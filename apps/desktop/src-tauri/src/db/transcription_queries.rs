@@ -582,13 +582,15 @@ mod tests {
             .connect(&name)
             .await
             .expect("shared in-memory pool must open");
-        for migration in crate::db::migrations() {
-            if migration.version < 104 {
-                sqlx::raw_sql(migration.sql)
-                    .execute(&pool)
-                    .await
-                    .expect("the schema before the marker must apply");
-            }
+        let marker = crate::db::migrations()
+            .into_iter()
+            .position(|migration| migration.description == "recovery_pending")
+            .expect("the recovery marker migration must be registered");
+        for migration in crate::db::migrations().into_iter().take(marker) {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .expect("the schema before the marker must apply");
         }
         sqlx::query(
             "INSERT INTO transcriptions (id, transcript, timestamp, audio_path)
@@ -597,13 +599,11 @@ mod tests {
         .execute(&pool)
         .await
         .expect("a row written before the upgrade must insert");
-        for migration in crate::db::migrations() {
-            if migration.version >= 104 {
-                sqlx::raw_sql(migration.sql)
-                    .execute(&pool)
-                    .await
-                    .expect("the marker migration must apply over existing rows");
-            }
+        for migration in crate::db::migrations().into_iter().skip(marker) {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .expect("the marker migration must apply over existing rows");
         }
 
         let rows = fetch_transcriptions(pool, 10, 0).await.expect("reload");

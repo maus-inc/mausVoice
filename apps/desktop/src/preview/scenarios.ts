@@ -182,6 +182,7 @@ const createPreviewPreferences = (): UserPreferences => ({
   dictationPillVisibility: "while_active",
   pillPlacement: "bottom",
   spokenCommandsEnabled: true,
+  voiceActivationEnabled: true,
 });
 
 const previewTerms: Term[] = [

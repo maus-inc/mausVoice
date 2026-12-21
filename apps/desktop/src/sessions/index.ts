@@ -97,6 +97,7 @@ const CLOUD_TRANSCRIPTION_PLANS: Readonly<
 export const createTranscriptionSession = (
   prefs: TranscriptionPrefs,
   getAdmission: () => AudioChunkAdmission | null = () => null,
+  activationOrigin = false,
 ): TranscriptionSession => {
   if (prefs.mode === "api") {
     const plan = CLOUD_TRANSCRIPTION_PLANS[prefs.provider];
@@ -106,7 +107,7 @@ export const createTranscriptionSession = (
   }
 
   if (prefs.mode === "local") {
-    return new LocalTranscriptionSession(getAdmission);
+    return new LocalTranscriptionSession(getAdmission, activationOrigin);
   }
 
   return new BatchTranscriptionSession();

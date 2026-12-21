@@ -82,6 +82,16 @@ const releaseStopGateBody = () =>
     "const releaseStopGate = useCallback(",
     "// Idle-reconciliation heartbeat",
   );
+const startRecordingBody = () =>
+  bodyBetween(
+    "const startRecording = useCallback(",
+    "const startDictationRecording = useCallback(",
+  );
+const startDictationRecordingBody = () =>
+  bodyBetween(
+    "const startDictationRecording = useCallback(",
+    "const stopDictationRecording = useCallback(",
+  );
 
 /**
  * The idle phase is the one signal that tells the user the pill is ready, and
@@ -196,6 +206,16 @@ describe("idle phase publication", () => {
   it("keeps the stop gate as the only stopping flag", () => {
     // Two flags is how the pill's phase and the start guard drifted apart.
     expect(source).not.toContain("isStoppingRef");
+  });
+});
+
+describe("voice take ownership", () => {
+  it("drops the ownership flag when the take stops", () => {
+    const body = beginDictationTakeBody();
+    expect(body).toContain("claimVoiceTakeForStop(takeVoiceActivatedRef)");
+    // Reading the flag without clearing it leaves a halt from a retiring worker
+    // able to cut the next manual take.
+    expect(body).not.toContain("takeVoiceActivatedRef.current");
   });
 });
 
@@ -679,6 +699,37 @@ describe("detached finalize", () => {
     // place the stop-time locality of the selection survives.
     expect(source).toContain(
       "liveSelectionTone: toneSnapshot(state, liveSelectedToneId)",
+    );
+  });
+});
+
+/**
+ * A rejected voice start must not leave its cue set. The cue is what suppresses
+ * a duplicate chime for a voice start with cues off, so a stale one would mute
+ * the next manual start's chime. The cue is consumed at entry, before the
+ * pending-review guard returns, and the successful start plays the captured
+ * value rather than the shared ref.
+ */
+describe("voice activation start cue", () => {
+  it("consumes the cue before the review guard can reject the start", () => {
+    // The consume and its clearing live in `consumeVoiceTake`, whose own test
+    // proves it clears the cue ref. This check pins the ordering only: the take
+    // is consumed before either rejection guard can return.
+    const body = startDictationRecordingBody();
+    const consume = body.indexOf("consumeVoiceTake(");
+    const reviewGuard = body.indexOf("pendingPillReview");
+    expect(consume).toBeGreaterThanOrEqual(0);
+    expect(reviewGuard).toBeGreaterThanOrEqual(0);
+    expect(consume).toBeLessThan(reviewGuard);
+  });
+
+  it("plays the start cue from the captured attempt, not the shared ref", () => {
+    const body = startRecordingBody();
+    expect(body).toContain(
+      'playActivationCue("start", activationCue, currentAudibleFeedback())',
+    );
+    expect(body).not.toContain(
+      'consumeActivationCue("start", voiceActivationCueRef)',
     );
   });
 });
