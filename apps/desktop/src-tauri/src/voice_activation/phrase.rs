@@ -185,31 +185,20 @@ fn cjk_compact_span(text: &str, phrase: &str) -> Option<(usize, usize)> {
 }
 
 fn is_latin_word_continuation(character: char) -> bool {
-    !is_cjk(character)
-        && (character.is_alphanumeric() || character == '\'' || character == '-')
+    !is_cjk(character) && (character.is_alphanumeric() || character == '\'' || character == '-')
 }
 
 /// A compact match removes the spaces between words, so a Latin phrase edge
 /// must not swallow the rest of a Latin word that the removed space hid.
-fn compact_edges_are_word_boundaries(
-    text: &str,
-    span: (usize, usize),
-    phrase: &str,
-) -> bool {
+fn compact_edges_are_word_boundaries(text: &str, span: (usize, usize), phrase: &str) -> bool {
     let before = span
         .0
         .checked_sub(1)
         .and_then(|index| text.chars().nth(index));
     let after = text.chars().nth(span.1);
-    let before_ok = phrase
-        .chars()
-        .next()
-        .is_some_and(is_cjk)
+    let before_ok = phrase.chars().next().is_some_and(is_cjk)
         || before.is_none_or(|character| !is_latin_word_continuation(character));
-    let after_ok = phrase
-        .chars()
-        .next_back()
-        .is_some_and(is_cjk)
+    let after_ok = phrase.chars().next_back().is_some_and(is_cjk)
         || after.is_none_or(|character| !is_latin_word_continuation(character));
     before_ok && after_ok
 }
