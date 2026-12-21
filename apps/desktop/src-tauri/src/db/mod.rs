@@ -759,6 +759,9 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 104,
             description: "voice_activation",
             sql: VOICE_ACTIVATION_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
             // The branch's own column, numbered after the base's 104 because
             // that one shipped first. It has never run anywhere but here.
             version: 105,
