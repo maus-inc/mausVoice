@@ -54,6 +54,14 @@ so the divergence stays visible rather than being quietly rewritten.
    runtimes and the document tools, and raised it again to 3,801,318,435 bytes across 22476
    blobs at tip `3025c92b`, measured on 2026-11-09.
 
+5. **The sysroot and `runtime-libs` trees must store soname links as symlinks.** Measured on
+   2026-12-20 in the Arena agent sandbox. Thirty-three entries under
+   `/tmp/sysroot/usr/lib/x86_64-linux-gnu` and more under `runtime-libs` arrived as small
+   regular files holding the target name, so a runtime lookup of `libgcrypt.so.20` or
+   `libatomic.so.1` failed with `file too short` and killed `Xvfb` and `WebKitWebDriver`.
+   `setup-toolchain.sh` now repairs both trees before `runtime-libs` is copied into the
+   sysroot, and a rebuilt payload should carry real symlinks so the repair has nothing to fix.
+
 None of these change what the payload contains, and none of them invalidate the gates.
 The branch is correct. The spec's arithmetic and two of its command snippets were not.
 
@@ -1995,3 +2003,35 @@ this sandbox**. Its package table is still a useful cross-check for G3, and its
 `warning: no default linker ('cc') was found`, `could not read refs from remote
 repository`) is a good template for your `README.md`'s trap list — those are the exact
 symptoms an incomplete G3 produces. See D-8.
+
+## Refreshing the cargo vendor tree
+
+The vendor archive keeps the same path across deliveries, so a base merge that adds a
+dependency leaves the old tree in place and an offline `cargo metadata` fails with `no
+matching package`. Refresh it whenever a `Cargo.lock` changes.
+
+```bash
+# One directory per workspace, with network reachable for this step only.
+for w in apps/desktop/src-tauri packages/rust_transcription packages/rust_pill_shared \
+         packages/rust_gtk_pill packages/rust_macos_pill packages/rust_windows_pill \
+         apps/windows-installer/src-tauri; do
+  n=$(echo "$w" | tr / _)
+  cargo vendor --locked --manifest-path "$w/Cargo.toml" "/tmp/vendor-$n"
+done
+```
+
+Merge the trees by `name-version` read from each crate's `Cargo.toml`, never by directory
+name. `cargo vendor` writes `name` for a single version and `name-version` for a
+disambiguated one, and the payload uses `name-version` throughout, so a merge by directory
+name duplicates crates and cargo rejects the source.
+
+Then prove the tree before packing it. `cargo metadata --locked --offline` must resolve
+every workspace with `CARGO_NET_OFFLINE=true` and a directory source pointing at the merged
+tree, and one crate should compile offline as an end-to-end check. Refresh
+`rust/Cargo.lock.sha256` first, because it is one of the files the manifest records: a
+digest written after the manifest rows leaves that row stale. Pack with `tar cJf`, split at
+30 MiB because the blobs API rejects a 60 MiB part, and only then generate the rows in
+`MANIFEST.sha256`. Never add a row for the joined archive. The joined file is not stored on
+the branch, so a row for it would fail `sha256sum -c`, and the verified parts are the
+record. The refreshed lockfile digest is what makes `setup-toolchain.sh` replace an older
+install instead of reporting ready.
