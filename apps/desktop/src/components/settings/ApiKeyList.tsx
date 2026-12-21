@@ -284,6 +284,39 @@ const configWithCustomApiKeyRequirement = (
   };
 };
 
+const apiKeyAttentionAlertSx = {
+  py: 0.5,
+  boxShadow: "none",
+  alignItems: "center",
+  "& .MuiAlert-action": {
+    pt: 0,
+    alignItems: "center",
+    pl: 1.5,
+  },
+  "@media (max-width:599.95px)": {
+    display: "grid",
+    gridTemplateColumns: "auto minmax(0, 1fr)",
+    alignItems: "start",
+    columnGap: 1,
+    "& .MuiAlert-icon": { gridColumn: 1, gridRow: 1 },
+    "& .MuiAlert-message": {
+      gridColumn: 2,
+      gridRow: 1,
+      minWidth: 0,
+    },
+    "& .MuiAlert-action": {
+      gridColumn: 2,
+      gridRow: 2,
+      justifySelf: "start",
+      mt: 0,
+      mr: 0,
+      mb: 0,
+      pl: 0,
+      pt: 0,
+    },
+  },
+} as const;
+
 const buildAddApiKeyOptionalFields = (
   fieldValues: Record<string, string>,
   includeV1Path: boolean,
@@ -508,16 +541,7 @@ const EditApiKeyAttentionAlert = ({
   return (
     <Alert
       severity="warning"
-      sx={{
-        py: 0.5,
-        boxShadow: "none",
-        alignItems: "center",
-        "& .MuiAlert-action": {
-          pt: 0,
-          alignItems: "center",
-          pl: 1.5,
-        },
-      }}
+      sx={apiKeyAttentionAlertSx}
       action={
         onResetKeyless ? (
           <Button
@@ -1235,16 +1259,7 @@ const ApiKeyCardAttentionAlert = ({
 }) => (
   <Alert
     severity="warning"
-    sx={{
-      py: 0.5,
-      boxShadow: "none",
-      alignItems: "center",
-      "& .MuiAlert-action": {
-        pt: 0,
-        alignItems: "center",
-        pl: 1.5,
-      },
-    }}
+    sx={apiKeyAttentionAlertSx}
     action={
       <Button
         size="small"
@@ -1316,9 +1331,9 @@ const ApiKeyCard = ({
       ]}
     >
       <Stack
-        direction="row"
+        direction={{ xs: "column", sm: "row" }}
         sx={{
-          alignItems: "flex-start",
+          alignItems: { xs: "stretch", sm: "flex-start" },
           justifyContent: "space-between",
           gap: 1,
           width: "100%",
@@ -1456,6 +1471,7 @@ const ApiKeyCard = ({
           spacing={1}
           sx={{
             alignItems: "center",
+            alignSelf: { xs: "flex-end", sm: "auto" },
             flexShrink: 0,
           }}
         >

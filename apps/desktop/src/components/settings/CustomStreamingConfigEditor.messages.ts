@@ -20,12 +20,7 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage:
       "Valid JSON data only; credentials belong in the API key field.",
   },
-  editorIntro: {
-    id: "configure_the_connection_authentication_audio_event_mapping",
-    defaultMessage:
-      "Configure the connection, authentication, audio, event mapping, and finalization in sections. Payload editors accept JSON data, never code.",
-  },
-  connectionTitle: { id: "1_connection", defaultMessage: "1. Connection" },
+  connectionTitle: { id: "connection", defaultMessage: "Connection" },
   connectionDescription: {
     id: "secure_endpoint_query_parameters_headers_timeout_and_startup",
     defaultMessage:
@@ -66,8 +61,8 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage: "Non-secret custom headers",
   },
   authenticationTitle: {
-    id: "2_authentication",
-    defaultMessage: "2. Authentication",
+    id: "authentication",
+    defaultMessage: "Authentication",
   },
   authenticationDescription: {
     id: "the_secret_comes_from_this_provider_s_encrypted_api_key_fiel",
@@ -168,8 +163,8 @@ export const customStreamingEditorMessages = defineMessages({
       "The API key is kept in encrypted key storage, then sent using the selected authentication method. Query authentication puts it in the WebSocket URL; subprotocol authentication sends it in the handshake. Credentials are not copied into the static configuration or application logs.",
   },
   modelAudioTitle: {
-    id: "3_model_and_audio",
-    defaultMessage: "3. Model and audio",
+    id: "model_and_audio",
+    defaultMessage: "Model and audio",
   },
   modelAudioDescription: {
     id: "model_hints_and_supported_audio_formats_are_sent_to_the_conf",
@@ -240,8 +235,8 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage: "JSON field path for base64 audio",
   },
   initializationTitle: {
-    id: "4_session_initialization",
-    defaultMessage: "4. Session initialization",
+    id: "session_initialization",
+    defaultMessage: "Session initialization",
   },
   initializationDescription: {
     id: "optional_json_sent_after_the_websocket_is_connected_an_empty",
@@ -253,8 +248,8 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage: "Initialization payload",
   },
   audioTransmissionTitle: {
-    id: "5_audio_transmission",
-    defaultMessage: "5. Audio transmission",
+    id: "audio_transmission",
+    defaultMessage: "Audio transmission",
   },
   audioTransmissionDescription: {
     id: "configure_an_optional_keepalive_message_audio_queues_are_bou",
@@ -279,8 +274,8 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage: "Keepalive payload",
   },
   transcriptMappingTitle: {
-    id: "6_transcript_mapping",
-    defaultMessage: "6. Transcript mapping",
+    id: "transcript_mapping",
+    defaultMessage: "Transcript mapping",
   },
   transcriptMappingDescription: {
     id: "map_provider_events_to_interim_final_error_and_completion_se",
@@ -344,8 +339,8 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage: "Error message JSON path",
   },
   finalizationTitle: {
-    id: "7_finalization",
-    defaultMessage: "7. Finalization",
+    id: "finalization",
+    defaultMessage: "Finalization",
   },
   finalizationDescription: {
     id: "send_an_optional_stop_message_and_wait_for_the_configured_co",

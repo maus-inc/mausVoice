@@ -519,7 +519,7 @@ describe("ApiKeyList", () => {
           "button[aria-expanded]",
         ),
       ].find((button) => button.textContent?.includes(title));
-    await act(async () => section("4. Session initialization")?.click());
+    await act(async () => section("Session initialization")?.click());
 
     const field = (labelText: string) => {
       const label = [
@@ -558,7 +558,7 @@ describe("ApiKeyList", () => {
     expect(action("Save")?.disabled).toBe(true);
     expect(action("Test")?.disabled).toBe(true);
 
-    await act(async () => section("3. Model and audio")?.click());
+    await act(async () => section("Model and audio")?.click());
     const model = field("Model identifier") as HTMLInputElement;
     expect(model).not.toBeNull();
     setFieldValue(model, "custom-model");
@@ -627,9 +627,7 @@ describe("ApiKeyList", () => {
 
     const section = [
       ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
-    ].find((button) =>
-      button.textContent?.includes("4. Session initialization"),
-    );
+    ].find((button) => button.textContent?.includes("Session initialization"));
     expect(section).toBeDefined();
     await act(async () => section?.click());
     const payloadLabel = [
@@ -688,7 +686,7 @@ describe("ApiKeyList", () => {
     ).toBe(false);
     const section = [
       ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
-    ].find((button) => button.textContent?.includes("2. Authentication"));
+    ].find((button) => button.textContent?.includes("Authentication"));
     await act(async () => section?.click());
     const authMethod = [
       ...container.querySelectorAll<HTMLElement>("[role=combobox]"),

@@ -137,7 +137,7 @@ describe("CustomStreamingConfigEditor", () => {
       onInvalidJsonChange: vi.fn(),
     });
 
-    openSection(container, "5. Audio transmission");
+    openSection(container, "Audio transmission");
     const payloadLabel = [
       ...container.querySelectorAll<HTMLLabelElement>("label"),
     ].find((label) => label.textContent?.includes("Keepalive payload"));
@@ -156,7 +156,7 @@ describe("CustomStreamingConfigEditor", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "Enter valid JSON before saving or testing this provider.",
     );
-    openSection(container, "5. Audio transmission");
+    openSection(container, "Audio transmission");
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "Enter valid JSON before saving or testing this provider.",
     );
@@ -183,7 +183,7 @@ describe("CustomStreamingConfigEditor", () => {
 
     const section = [
       ...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
-    ].find((button) => button.textContent?.includes("5. Audio transmission"));
+    ].find((button) => button.textContent?.includes("Audio transmission"));
     expect(section).toBeDefined();
     act(() => section?.click());
     const payloadLabel = [
@@ -245,7 +245,7 @@ describe("CustomStreamingConfigEditor", () => {
       onChange: vi.fn(),
     });
 
-    openSection(container, "2. Authentication");
+    openSection(container, "Authentication");
     selectOption(container, "WebSocket token target", "Named header");
     expect(
       JSON.parse(onChange.mock.calls.at(-1)?.[0] ?? "{}").auth.headerName,
@@ -279,7 +279,7 @@ describe("CustomStreamingConfigEditor", () => {
       onInvalidJsonChange,
     });
 
-    openSection(container, "2. Authentication");
+    openSection(container, "Authentication");
     const payloadLabel = [
       ...container.querySelectorAll<HTMLLabelElement>("label"),
     ].find((label) =>
@@ -320,11 +320,10 @@ describe("CustomStreamingConfigEditor", () => {
     );
     expect(summary).not.toBeNull();
     expect(summary?.tabIndex).toBe(0);
+    expect(summary?.getAttribute("aria-expanded")).toBe("true");
     act(() => summary?.focus());
     expect(document.activeElement).toBe(summary);
 
-    act(() => summary?.click());
-    expect(summary?.getAttribute("aria-expanded")).toBe("true");
     const accordion = summary?.closest<HTMLElement>(".MuiAccordion-root");
     expect(accordion).not.toBeNull();
     expect(accordion && getComputedStyle(accordion).width).toBe("100%");
@@ -347,13 +346,21 @@ describe("CustomStreamingConfigEditor", () => {
     });
 
     const text = container.textContent ?? "";
-    expect(text).toContain("1. Connection");
-    expect(text).toContain("2. Authentication");
-    expect(text).toContain("3. Model and audio");
-    expect(text).toContain("4. Session initialization");
-    expect(text).toContain("5. Audio transmission");
-    expect(text).toContain("6. Transcript mapping");
-    expect(text).toContain("7. Finalization");
+    expect(text).toContain("Connection");
+    expect(text).not.toMatch(
+      /[1-7]\. (Connection|Authentication|Model and audio|Session initialization|Audio transmission|Transcript mapping|Finalization)/,
+    );
+    expect(
+      container
+        .querySelector<HTMLButtonElement>("button[aria-expanded]")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(text).toContain("Authentication");
+    expect(text).toContain("Model and audio");
+    expect(text).toContain("Session initialization");
+    expect(text).toContain("Audio transmission");
+    expect(text).toContain("Transcript mapping");
+    expect(text).toContain("Finalization");
     expect(text).not.toContain("Streaming configuration JSON");
     const chevron = container.querySelector<SVGElement>(
       ".MuiAccordionSummary-expandIconWrapper svg",

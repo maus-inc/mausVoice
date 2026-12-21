@@ -32,6 +32,14 @@ type Props = {
 const stringify = (value: CustomWebSocketTranscriptionConfig) =>
   JSON.stringify(value, null, 2);
 
+const flatSelectMenuProps = {
+  slotProps: {
+    paper: {
+      sx: { boxShadow: "none !important", backgroundImage: "none" },
+    },
+  },
+};
+
 const defaultAuthFor = (
   type: CustomStreamingAuth["type"],
 ): CustomStreamingAuth => {
@@ -87,24 +95,71 @@ const section = (
   title: string,
   description: string,
   children: ReactNode,
+  defaultExpanded = false,
 ) => (
   <Accordion
     disableGutters
-    variant="outlined"
     key={title}
-    sx={{ width: "100%", minWidth: 0 }}
+    defaultExpanded={defaultExpanded}
+    sx={{
+      width: "100%",
+      minWidth: 0,
+      backgroundColor: "transparent",
+      backgroundImage: "none",
+      boxShadow: "none !important",
+      border: "0 !important",
+      borderBottom: (theme) =>
+        `1px solid ${theme.vars?.palette.divider ?? theme.palette.divider} !important`,
+      borderRadius: "0 !important",
+      "&::before": { display: "none" },
+      "&:last-of-type": { borderBottom: 0 },
+      "&.Mui-expanded": { margin: 0 },
+    }}
   >
-    <AccordionSummary expandIcon={<ChevronDown size={20} strokeWidth={1.9} />}>
-      <Box>
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-          {format(title)}
-        </Typography>
-        <Typography variant="caption" color="text.secondary">
-          {format(description)}
-        </Typography>
-      </Box>
+    <AccordionSummary
+      expandIcon={<ChevronDown size={20} strokeWidth={1.9} />}
+      sx={{
+        minHeight: 52,
+        px: 0,
+        py: 0.5,
+        "&.Mui-expanded": { minHeight: 52 },
+        "& .MuiAccordionSummary-content": {
+          my: 0.75,
+          alignItems: "baseline",
+          justifyContent: "space-between",
+          gap: 2,
+        },
+        "& .MuiAccordionSummary-expandIconWrapper": { ml: 1 },
+      }}
+    >
+      <Typography variant="body2" sx={{ flexShrink: 0, fontWeight: 600 }}>
+        {format(title)}
+      </Typography>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{
+          minWidth: 0,
+          textAlign: "right",
+          display: { xs: "none", sm: "block" },
+        }}
+      >
+        {format(description)}
+      </Typography>
     </AccordionSummary>
-    <AccordionDetails sx={{ display: "grid", gap: 1.5 }}>
+    <AccordionDetails
+      sx={{
+        display: "grid",
+        gridTemplateColumns: {
+          xs: "minmax(0, 1fr)",
+          sm: "repeat(2, minmax(0, 1fr))",
+        },
+        gap: 1.5,
+        px: 0,
+        pt: 0.5,
+        pb: 2.5,
+      }}
+    >
       {children}
     </AccordionDetails>
   </Accordion>
@@ -184,6 +239,7 @@ const StructuredStreamingConfigEditor = ({
       size="small"
       fullWidth
       disabled={disabled}
+      sx={props.multiline ? { gridColumn: "1 / -1" } : undefined}
       {...props}
     />
   );
@@ -227,20 +283,19 @@ const StructuredStreamingConfigEditor = ({
     );
 
   return (
-    <Box sx={{ display: "grid", gap: 1 }}>
-      <Typography variant="caption" color="text.secondary">
-        {format(
-          "Configure the connection, authentication, audio, event mapping, and finalization in sections. Payload editors accept JSON data, never code.",
-        )}
-      </Typography>
+    <Box sx={{ display: "grid", gap: 0 }}>
       {Object.values(drafts.invalid).some(Boolean) && (
-        <Alert severity="error" role="alert">
+        <Alert
+          severity="error"
+          role="alert"
+          sx={{ mb: 1.5, gridColumn: "1 / -1" }}
+        >
           {format("Enter valid JSON before saving or testing this provider.")}
         </Alert>
       )}
       {section(
         format,
-        "1. Connection",
+        "Connection",
         "Secure endpoint, query parameters, headers, timeout and startup retries.",
         <>
           {input("Provider display name", config.displayName, (displayName) =>
@@ -306,14 +361,16 @@ const StructuredStreamingConfigEditor = ({
             3,
           )}
         </>,
+        true,
       )}
       {section(
         format,
-        "2. Authentication",
+        "Authentication",
         "The secret comes from this provider's encrypted API-key field.",
         <>
           <TextField
             select
+            slotProps={{ select: { MenuProps: flatSelectMenuProps } }}
             label={format("Authentication method")}
             size="small"
             value={config.auth.type}
@@ -422,6 +479,7 @@ const StructuredStreamingConfigEditor = ({
               )}
               <TextField
                 select
+                slotProps={{ select: { MenuProps: flatSelectMenuProps } }}
                 label={format("WebSocket token target")}
                 size="small"
                 value={auth.tokenTarget}
@@ -529,7 +587,7 @@ const StructuredStreamingConfigEditor = ({
       )}
       {section(
         format,
-        "3. Model and audio",
+        "Model and audio",
         "Model hints and supported audio formats are sent to the configured service.",
         <>
           {input("Model identifier", config.model, (model) =>
@@ -574,6 +632,7 @@ const StructuredStreamingConfigEditor = ({
           )}
           <TextField
             select
+            slotProps={{ select: { MenuProps: flatSelectMenuProps } }}
             label={format("Audio frame mode")}
             size="small"
             value={config.audio.mode}
@@ -597,6 +656,7 @@ const StructuredStreamingConfigEditor = ({
           </TextField>
           <TextField
             select
+            slotProps={{ select: { MenuProps: flatSelectMenuProps } }}
             label={format("Audio encoding")}
             size="small"
             value={config.audio.encoding}
@@ -649,7 +709,7 @@ const StructuredStreamingConfigEditor = ({
       )}
       {section(
         format,
-        "4. Session initialization",
+        "Session initialization",
         "Optional JSON sent after the WebSocket is connected; an empty object sends nothing.",
         jsonInput(
           "Initialization payload",
@@ -663,11 +723,12 @@ const StructuredStreamingConfigEditor = ({
       )}
       {section(
         format,
-        "5. Audio transmission",
+        "Audio transmission",
         "Configure an optional keepalive message. Audio queues are bounded to protect microphone capture.",
         <>
           <TextField
             select
+            slotProps={{ select: { MenuProps: flatSelectMenuProps } }}
             label={format("Keepalive")}
             size="small"
             value={config.keepalive?.mode ?? "off"}
@@ -733,7 +794,7 @@ const StructuredStreamingConfigEditor = ({
       )}
       {section(
         format,
-        "6. Transcript mapping",
+        "Transcript mapping",
         "Map provider events to interim, final, error and completion semantics.",
         <>
           {input(
@@ -810,6 +871,7 @@ const StructuredStreamingConfigEditor = ({
           )}
           <TextField
             select
+            slotProps={{ select: { MenuProps: flatSelectMenuProps } }}
             label={format("Final text handling")}
             size="small"
             value={config.transcriptMapping.finalMode}
@@ -895,7 +957,7 @@ const StructuredStreamingConfigEditor = ({
       )}
       {section(
         format,
-        "7. Finalization",
+        "Finalization",
         "Send an optional stop message and wait for the configured completion event or timeout.",
         <>
           {jsonInput(
