@@ -2,11 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const getPillSurfaceStatus = vi.fn();
 
-vi.mock("@maus-inc/desktop-native-apis", () => ({
-  commands: {
-    getPillSurfaceStatus,
+vi.mock("../repos", () => ({
+  getNativeRepo: () => ({
+    pillSurfaceStatus: getPillSurfaceStatus,
     requestPillPosition: vi.fn(),
-  },
+  }),
 }));
 
 // A native answer is cached for the session, so each case imports a fresh copy

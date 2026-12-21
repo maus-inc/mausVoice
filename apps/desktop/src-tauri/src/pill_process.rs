@@ -413,6 +413,26 @@ struct PillStartupInner {
     overflow_reported: bool,
 }
 
+/// The erase declaration a queued frame carries, if it carries one.
+fn queued_erase_declaration(message: &str) -> Option<u64> {
+    serde_json::from_str::<serde_json::Value>(message)
+        .ok()?
+        .get("ack")?
+        .as_u64()
+}
+
+/// Withdraw the erase a queued frame declared, when that frame cannot arrive.
+///
+/// A queued `forget_position` or `reset_position` already returned success to
+/// its caller, which is what keeps the declaration live, so a frame dropped
+/// here has nobody left to withdraw it. Without this the latch stays closed and
+/// every later drag is discarded for the rest of the launch.
+fn withdraw_queued_erase(message: &str) {
+    if let Some(declaration) = queued_erase_declaration(message) {
+        crate::pill_position::withdraw_erase(declaration);
+    }
+}
+
 impl PillStartup {
     fn new() -> Self {
         Self {
@@ -512,13 +532,19 @@ impl PillStartup {
                     for (message, kind) in &batch {
                         if let Err(err) = send_to_pill(&pill, message, *kind) {
                             log::error!("Failed to deliver a queued pill message: {err}");
+                            withdraw_queued_erase(message);
                         }
                     }
                 }
-                None => log::error!(
-                    "The pill reported ready without a managed process; dropped {} queued message(s)",
-                    batch.len()
-                ),
+                None => {
+                    for (message, _) in &batch {
+                        withdraw_queued_erase(message);
+                    }
+                    log::error!(
+                        "The pill reported ready without a managed process; dropped {} queued message(s)",
+                        batch.len()
+                    );
+                }
             }
         }
         self.settled.notify_all();
@@ -2853,7 +2879,9 @@ mod pill_startup_tests {
 mod pill_startup_state_tests {
     // The parts of the startup state that need no child process, so they run
     // on every platform the app ships.
-    use super::{PillFailure, PillMessageKind, PillPhase, PillStartup, Routed};
+    use super::{
+        queued_erase_declaration, PillFailure, PillMessageKind, PillPhase, PillStartup, Routed,
+    };
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use tauri::Manager;
@@ -3009,5 +3037,64 @@ mod pill_startup_state_tests {
                 "{failure:?} leaked the type name: {message}"
             );
         }
+    }
+    #[test]
+    fn a_queued_forget_with_no_managed_pill_withdraws_its_declaration() {
+        // The drain is the last place a queued clear can be lost: the caller was
+        // already told the frame is on its way, so nothing else withdraws the
+        // declaration and the latch would stay closed for the launch.
+        let _turn = crate::pill_position::take_latch();
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = PillStartup::new();
+        let declaration = crate::pill_position::declare_erase_for_test();
+
+        assert!(crate::pill_position::outstanding_erases().contains(&declaration));
+        assert_eq!(
+            startup.deliver(
+                &handle,
+                &format!(r#"{{"type":"forget_position","ack":{declaration}}}"#),
+                PillMessageKind::Control,
+            ),
+            Routed::Queued
+        );
+
+        startup.settle_ready(&handle);
+
+        assert!(
+            !crate::pill_position::outstanding_erases().contains(&declaration),
+            "a queued forget that never reached the pill must withdraw its declaration"
+        );
+    }
+
+    #[test]
+    fn a_queued_frame_without_an_ack_leaves_the_declaration_alone() {
+        // The withdrawal is keyed on the frame's `ack`, so a dropped level frame
+        // must not take an unrelated clear's declaration with it.
+        let _turn = crate::pill_position::take_latch();
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = PillStartup::new();
+        let declaration = crate::pill_position::declare_erase_for_test();
+
+        assert_eq!(
+            startup.deliver(
+                &handle,
+                r#"{"type":"levels","levels":[0.2]}"#,
+                PillMessageKind::Levels,
+            ),
+            Routed::Queued
+        );
+        assert_eq!(
+            queued_erase_declaration(r#"{"type":"levels","levels":[]}"#),
+            None
+        );
+
+        startup.settle_ready(&handle);
+
+        assert!(
+            crate::pill_position::outstanding_erases().contains(&declaration),
+            "a frame with no ack withdrew a declaration it does not own"
+        );
     }
 }

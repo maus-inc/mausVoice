@@ -128,7 +128,8 @@ const mocks = vi.hoisted(() => {
   const listen = vi.fn();
   // Resolves so `runToast` receives a real promise to attach its handler to.
   const showToast = vi.fn((): Promise<void> => Promise.resolve());
-  return { invoke, getByLabel, listen, showToast };
+  const requestPillPosition = vi.fn((): Promise<void> => Promise.resolve());
+  return { invoke, getByLabel, listen, showToast, requestPillPosition };
 });
 
 /**
@@ -178,6 +179,13 @@ vi.mock("../actions/toast.actions", async () => ({
   showToast: (...args: Parameters<typeof mocks.showToast>) =>
     mocks.showToast(...args),
 }));
+// The pill probes go through the native repo, so the geometry request is
+// asserted here rather than on the IPC call it used to make.
+vi.mock("../repos", () => ({
+  getNativeRepo: () => ({
+    requestPillPosition: () => mocks.requestPillPosition(),
+  }),
+}));
 vi.mock("./log.utils", () => ({
   getLogger: () => ({
     info: vi.fn(),
@@ -200,6 +208,8 @@ const resetComposerMocks = () => {
   mocks.listen.mockReset();
   mocks.showToast.mockReset();
   mocks.showToast.mockImplementation(() => Promise.resolve());
+  mocks.requestPillPosition.mockReset();
+  mocks.requestPillPosition.mockImplementation(() => Promise.resolve());
 };
 
 /** Happy-path defaults: nothing fails and no window already exists. */
@@ -614,12 +624,11 @@ describe("ensurePillGeometry", () => {
 
   it("asks the pill for its geometry and caches the reply", async () => {
     const listeners = installPerEventListener();
-    mocks.invoke.mockImplementation(() => Promise.resolve());
 
     const pending = ensurePillGeometry();
     await flush(() => Boolean(listeners.get("pill-position-changed")?.[0]));
 
-    expect(mocks.invoke).toHaveBeenCalledWith("request_pill_position");
+    expect(mocks.requestPillPosition).toHaveBeenCalledTimes(1);
     listeners.get("pill-position-changed")?.[0]?.({
       payload: {
         hasSavedPosition: false,
@@ -638,12 +647,8 @@ describe("ensurePillGeometry", () => {
   it("registers the listener before requesting the geometry", async () => {
     const listeners = installPerEventListener();
     let listenerAtRequest = false;
-    mocks.invoke.mockImplementation((cmd: string) => {
-      if (cmd === "request_pill_position") {
-        listenerAtRequest = Boolean(
-          listeners.get("pill-position-changed")?.[0],
-        );
-      }
+    mocks.requestPillPosition.mockImplementation(() => {
+      listenerAtRequest = Boolean(listeners.get("pill-position-changed")?.[0]);
       return Promise.resolve();
     });
 

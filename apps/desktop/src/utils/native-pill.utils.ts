@@ -1,14 +1,11 @@
-import { commands } from "@maus-inc/desktop-native-apis";
+import { getNativeRepo } from "../repos";
 
 /**
  * Ask the native pill to publish its current geometry on
  * `pill-position-changed`. Throws when this session has no native pill.
  */
 export const requestPillPosition = async (): Promise<void> => {
-  const result = await commands.requestPillPosition();
-  if (result.status === "error") {
-    throw new Error(result.error);
-  }
+  await getNativeRepo().requestPillPosition();
 };
 
 /**
@@ -29,16 +26,18 @@ export const requestPillPosition = async (): Promise<void> => {
 let availability: Promise<boolean> | null = null;
 
 export const isNativePillAvailable = (): Promise<boolean> => {
-  availability ??= commands.getPillSurfaceStatus().then(
-    (status) => {
-      const native = status.surface === "native";
-      if (!native) availability = null;
-      return native;
-    },
-    () => {
-      availability = null;
-      return false;
-    },
-  );
+  availability ??= getNativeRepo()
+    .pillSurfaceStatus()
+    .then(
+      (status) => {
+        const native = status.surface === "native";
+        if (!native) availability = null;
+        return native;
+      },
+      () => {
+        availability = null;
+        return false;
+      },
+    );
   return availability;
 };

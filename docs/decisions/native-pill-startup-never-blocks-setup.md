@@ -69,3 +69,12 @@ same trail under `native-pill-spawn`.
 `PillStartup` is managed before the spawn, so a second startup attempt in one
 launch is rejected rather than overwriting the first. Tauri cannot replace managed
 state, and a second attempt would have nowhere to report into.
+
+A clear that was queued while the pill started and then could not be delivered
+withdraws its own declaration. The caller was already told the clear was on its
+way, so the drain in `PillStartup::settle_ready` is the last place that can take
+the declaration back. Left behind, the saved-position latch stays closed for the
+rest of the launch and every later drag is discarded. The withdrawal is keyed on
+the frame's `ack` field, so a level frame that is dropped cannot withdraw a
+declaration it does not own, and the tests that drive the latch take one
+process-wide turn so a concurrent test cannot clear the state they read.
