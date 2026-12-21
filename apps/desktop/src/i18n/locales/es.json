@@ -1082,6 +1082,7 @@
   "recording_failed": "Error al grabar",
   "recording_failed_partway_transcribing_what_was_captured": "La grabación falló a mitad de camino. Se transcribe lo capturado.",
   "recording_keys": "Grabando teclas...",
+  "recording_not_kept": "Grabación no conservada",
   "recording_stopped_duration_limit_reached": "Grabación detenida: se alcanzó el límite de duración",
   "recording_stopped_provider_duration_limit_reached": "Grabación detenida: se alcanzó el límite de duración del proveedor",
   "recording_will_stop_in_60_seconds": "La grabación se detendrá en 60 segundos",

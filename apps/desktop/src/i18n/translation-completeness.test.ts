@@ -40,6 +40,7 @@ const FAILURE_AUDIO_MESSAGES = [
   "keeps_the_audio_of_a_failed_transcription_so_you_can_replay",
   "no_audio_captured",
   "partial_result_audio_not_saved",
+  "recording_not_kept",
   "preserve_audio_on_failure",
   "saved_for_retry",
 ];

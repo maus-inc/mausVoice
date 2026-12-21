@@ -1,0 +1,100 @@
+import { describe, expect, it, vi } from "vitest";
+import type { PillOutcome } from "../../utils/overlay.utils";
+import {
+  outcomeSurfaceFor,
+  routeTerminalOutcome,
+} from "./dictation-outcome-delivery";
+
+const outcome: PillOutcome = { text: "Saved for retry", tone: "success" };
+
+const route = (overrides: {
+  ownsPill?: () => boolean;
+  visibilitySentToNative?: () => "hidden" | "while_active" | "persistent";
+  sendToPill?: () => Promise<void>;
+}) => {
+  const showSnackbar = vi.fn();
+  const onPillError = vi.fn();
+  routeTerminalOutcome({
+    outcome,
+    ownsPill: overrides.ownsPill ?? (() => true),
+    visibilitySentToNative:
+      overrides.visibilitySentToNative ?? (() => "persistent"),
+    sendToPill: overrides.sendToPill ?? (() => Promise.resolve()),
+    showSnackbar,
+    onPillError,
+  });
+  return { showSnackbar, onPillError };
+};
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("outcomeSurfaceFor", () => {
+  it.each(["persistent", "while_active"] as const)(
+    "keeps the outcome on the pill while it is set to %s",
+    (visibility) => {
+      expect(outcomeSurfaceFor(visibility)).toBe("pill");
+    },
+  );
+
+  it("moves the outcome to the app window when the pill is hidden", () => {
+    expect(outcomeSurfaceFor("hidden")).toBe("snackbar");
+  });
+});
+
+describe("routeTerminalOutcome", () => {
+  it("drops an outcome whose recording no longer owns the pill", async () => {
+    const sendToPill = vi.fn(() => Promise.resolve());
+    const { showSnackbar } = route({ ownsPill: () => false, sendToPill });
+    await settle();
+
+    expect(sendToPill).not.toHaveBeenCalled();
+    expect(showSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("sends the outcome to a visible pill and leaves the window alone", async () => {
+    const sendToPill = vi.fn(() => Promise.resolve());
+    const { showSnackbar } = route({ sendToPill });
+    await settle();
+
+    expect(sendToPill).toHaveBeenCalledWith(outcome, expect.any(Function));
+    expect(showSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("shows the outcome in the app window when the pill is hidden", async () => {
+    const sendToPill = vi.fn(() => Promise.resolve());
+    const { showSnackbar } = route({
+      visibilitySentToNative: () => "hidden",
+      sendToPill,
+    });
+    await settle();
+
+    expect(sendToPill).not.toHaveBeenCalled();
+    expect(showSnackbar).toHaveBeenCalledWith(outcome);
+  });
+
+  it("shows the outcome in the app window when the pill cannot be reached", async () => {
+    const failure = new Error("no pill window");
+    const { showSnackbar, onPillError } = route({
+      sendToPill: () => Promise.reject(failure),
+    });
+    await settle();
+
+    expect(onPillError).toHaveBeenCalledWith(failure);
+    expect(showSnackbar).toHaveBeenCalledWith(outcome);
+  });
+
+  it("keeps the outcome off the window when a newer recording took the pill", async () => {
+    let owned = true;
+    const { showSnackbar, onPillError } = route({
+      ownsPill: () => owned,
+      sendToPill: () => {
+        owned = false;
+        return Promise.reject(new Error("no pill window"));
+      },
+    });
+    await settle();
+
+    expect(onPillError).toHaveBeenCalled();
+    expect(showSnackbar).not.toHaveBeenCalled();
+  });
+});

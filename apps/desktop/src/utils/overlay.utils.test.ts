@@ -17,11 +17,14 @@ vi.mock("./log.utils", () => ({
 }));
 
 import {
+  getPillVisibilitySentToNative,
   PILL_OUTCOME_DEFAULT_MS,
   PILL_OUTCOME_MAX_MS,
   PILL_OUTCOME_MIN_MS,
   resetPillOutcomeSequenceForTest,
+  resetPillVisibilityForTest,
   sendPillOutcome,
+  syncPillVisibility,
 } from "./overlay.utils";
 
 /** Lets the pill command queue reach the IPC call it chains onto. */
@@ -136,13 +139,40 @@ describe("sendPillOutcome", () => {
     expect(lastPayload().text).toBe("Saved for retry");
   });
 
-  it("logs a failed IPC without throwing into the recording path", async () => {
+  it("hands a failed IPC to the caller instead of swallowing it", async () => {
     mocks.invoke.mockRejectedValueOnce(new Error("no pill window"));
-    expect(() => sendPillOutcome({ text: "Saved for retry" })).not.toThrow();
-    await flushPillQueue();
-    await flushPillQueue();
-    expect(mocks.warningMock).toHaveBeenCalledWith(
-      expect.stringContaining("Failed to show pill outcome"),
+    const sent = sendPillOutcome({ text: "Saved for retry" });
+
+    await expect(sent).rejects.toThrow("no pill window");
+  });
+});
+
+describe("syncPillVisibility", () => {
+  beforeEach(() => {
+    mocks.invoke.mockClear();
+    mocks.invoke.mockResolvedValue(undefined);
+    resetPillVisibilityForTest();
+  });
+
+  it("starts at the renderers' own default before anything is sent", () => {
+    expect(getPillVisibilitySentToNative()).toBe("while_active");
+  });
+
+  it("remembers the value the pill accepted", async () => {
+    await syncPillVisibility("hidden");
+    expect(mocks.invoke).toHaveBeenCalledWith("set_pill_visibility", {
+      visibility: "hidden",
+    });
+    expect(getPillVisibilitySentToNative()).toBe("hidden");
+  });
+
+  it("keeps the last accepted value when the write fails", async () => {
+    await syncPillVisibility("hidden");
+    mocks.invoke.mockRejectedValueOnce(new Error("no overlay"));
+
+    await expect(syncPillVisibility("persistent")).rejects.toThrow(
+      "no overlay",
     );
+    expect(getPillVisibilitySentToNative()).toBe("hidden");
   });
 });

@@ -64,9 +64,13 @@ import type { BaseStrategy } from "../../strategies/base.strategy";
 import { LIVE_PROVIDER_UNAVAILABLE_WARNING } from "./dictation-live-start";
 import type { ToastAction } from "../../types/toast.types";
 import {
+  enqueueHistoryPersist,
   flushHistoryPersist,
+  MAX_HISTORY_PERSIST_QUEUE,
   resetHistoryPersistQueue,
 } from "../../utils/history-persist.utils";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { getAppState, setAppState } from "../../store";
 
 type ToastCall = {
   message: string;
@@ -589,7 +593,7 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     });
   });
 
-  it("skips the audio store when strategy.shouldStoreTranscript() is false", async () => {
+  it("reports a suppressed recording as not kept rather than as a failure", async () => {
     const showOutcome = outcomeSink();
     const storeTranscriptionFn = storeWithoutAudio();
 
@@ -610,10 +614,85 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     });
 
     expect(storeTranscriptionFn).not.toHaveBeenCalled();
+    // Agent mode declines to store, so the recording is not lost to a failure.
+    // An error tone here would blame the app for the mode the user chose.
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Recording not kept",
+      tone: "info",
+    });
+  });
+
+  it("reports a full History queue as a lost recording, not as a suppression", async () => {
+    for (let index = 0; index < MAX_HISTORY_PERSIST_QUEUE; index += 1) {
+      void enqueueHistoryPersist(
+        () => new Promise<void>(() => {}),
+        "queue-full fixture",
+        { awaited: true },
+      );
+    }
+    const showOutcome = outcomeSink();
+    const storeTranscriptionFn = storeWithoutAudio();
+
+    await handleEmptyTranscriptionResult({
+      audio: { samples: new Float32Array([0.1]), sampleRate: 16000 },
+      transcribeResult: {
+        rawTranscript: null,
+        metadata: {},
+        warnings: ["provider failed"],
+      },
+      sessionKind: "live-streaming",
+      strategy: baseStrategyStub(),
+      formatMessage: (descriptor) => descriptor.defaultMessage,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
+      storeTranscriptionFn,
+      refreshMember: vi.fn(),
+    });
+
+    expect(storeTranscriptionFn).not.toHaveBeenCalled();
     expect(showOutcome).toHaveBeenCalledWith({
       text: "Audio not saved",
       tone: "error",
     });
+  });
+
+  it("keeps an ephemeral session out of History without reporting a failure", async () => {
+    const previous = getAppState();
+    setAppState(
+      {
+        ...previous,
+        local: { ...previous.local, ephemeralSessionActive: true },
+      },
+      true,
+    );
+    try {
+      const showOutcome = outcomeSink();
+      const storeTranscriptionFn = storeWithoutAudio();
+
+      await handleEmptyTranscriptionResult({
+        audio: { samples: new Float32Array([0.1]), sampleRate: 16000 },
+        transcribeResult: {
+          rawTranscript: null,
+          metadata: {},
+          warnings: ["provider failed"],
+        },
+        sessionKind: "live-streaming",
+        strategy: baseStrategyStub(),
+        formatMessage: (descriptor) => descriptor.defaultMessage,
+        showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+        showOutcome,
+        storeTranscriptionFn,
+        refreshMember: vi.fn(),
+      });
+
+      expect(storeTranscriptionFn).not.toHaveBeenCalled();
+      expect(showOutcome).toHaveBeenCalledWith({
+        text: "Recording not kept",
+        tone: "info",
+      });
+    } finally {
+      setAppState(structuredClone(INITIAL_APP_STATE), true);
+    }
   });
 
   it("returns handled: false when rawTranscript is non-empty (caller continues)", async () => {

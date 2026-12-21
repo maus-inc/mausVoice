@@ -1082,6 +1082,7 @@
   "recording_failed": "錄製失敗",
   "recording_failed_partway_transcribing_what_was_captured": "錄製中途失敗。正在轉寫已錄到的部分。",
   "recording_keys": "正在錄製金鑰…",
+  "recording_not_kept": "錄音未保留",
   "recording_stopped_duration_limit_reached": "錄製已停止：已達到時長限制",
   "recording_stopped_provider_duration_limit_reached": "錄音已停止：已達到服務商時長限制",
   "recording_will_stop_in_60_seconds": "錄製將在 60 秒後停止",

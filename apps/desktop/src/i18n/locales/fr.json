@@ -1082,6 +1082,7 @@
   "recording_failed": "Échec de l'enregistrement",
   "recording_failed_partway_transcribing_what_was_captured": "L'enregistrement a échoué en cours de route. La partie captée est transcrite.",
   "recording_keys": "Enregistrement des touches...",
+  "recording_not_kept": "Enregistrement non conservé",
   "recording_stopped_duration_limit_reached": "Enregistrement arrêté : limite de durée atteinte",
   "recording_stopped_provider_duration_limit_reached": "Enregistrement arrêté : la limite de durée du fournisseur est atteinte",
   "recording_will_stop_in_60_seconds": "L'enregistrement s'arrêtera dans 60 secondes",

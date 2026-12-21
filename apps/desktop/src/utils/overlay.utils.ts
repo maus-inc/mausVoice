@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DictationPillVisibility } from "@maus-inc/types";
 import {
   enqueuePillBannerCommand,
   runToast,
   showToast,
 } from "../actions/toast.actions";
-import { getLogger } from "./log.utils";
 
 export const sendPillFlashMessage = (message: string): void => {
   // Share the toast queue so a flash cannot race an actionable toast and appear
@@ -142,11 +142,15 @@ const clampDuration = (durationMs: number | undefined): number => {
  * queue. The caller's own check runs when the outcome is produced, and a
  * recording can start while an earlier banner is still queued, so the check has
  * to be repeated at delivery or the outcome lands over the new recording.
+ *
+ * The promise settles when the message reaches the pill, and rejects when the
+ * pill cannot be reached, so the caller can put the same text somewhere the
+ * user can see it instead of losing the outcome.
  */
 export const sendPillOutcome = (
   { text, tone = "info", durationMs }: PillOutcome,
   shouldShow?: () => boolean,
-): void => {
+): Promise<void> =>
   enqueuePillBannerCommand(
     {
       type: "outcome",
@@ -156,7 +160,33 @@ export const sendPillOutcome = (
       seq: nextOutcomeSequence(),
     },
     shouldShow,
-  ).catch((error: unknown) => {
-    getLogger().warning(`Failed to show pill outcome: ${error}`);
-  });
+  );
+
+/**
+ * The visibility the native pill last accepted.
+ *
+ * The preference is not the answer to "can the pill draw this": a hotkey start
+ * on a hidden pill sends `while_active` for the session without touching the
+ * stored preference, and only the pill knows which value it is drawing from.
+ * Recording the accepted value keeps the outcome publisher reading the same
+ * state the renderer does. It starts at `while_active` because that is the
+ * renderers' own default, used until the first write lands.
+ */
+let pillVisibilitySent: DictationPillVisibility = "while_active";
+
+/** Sends a visibility change and remembers the value the pill accepted. */
+export const syncPillVisibility = async (
+  visibility: DictationPillVisibility,
+): Promise<void> => {
+  await invoke("set_pill_visibility", { visibility });
+  pillVisibilitySent = visibility;
+};
+
+/** The visibility the native pill was last told, for outcome routing. */
+export const getPillVisibilitySentToNative = (): DictationPillVisibility =>
+  pillVisibilitySent;
+
+/** Resets the recorded visibility. Test-only: one pill per process. */
+export const resetPillVisibilityForTest = (): void => {
+  pillVisibilitySent = "while_active";
 };

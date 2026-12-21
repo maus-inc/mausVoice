@@ -17,6 +17,7 @@ import {
   sendChatMessage,
 } from "../../actions/chat.actions";
 import { refreshMember } from "../../actions/member.actions";
+import { showSnackbar } from "../../actions/app.actions";
 import { withAssistantMode } from "../../actions/assistant-mode.actions";
 import {
   getFastStyleTruncationMessage,
@@ -101,6 +102,7 @@ import {
   type SessionAudioIntake,
 } from "./dictation-recording-intake";
 import { createOutcomeSessionGate } from "./dictation-outcome-session";
+import { routeTerminalOutcome } from "./dictation-outcome-delivery";
 import { createSystemVolumeDim } from "./dictation-volume-dim";
 import {
   createDictationStopGate,
@@ -191,8 +193,10 @@ import {
   getTranscriptionAudioDisclosure,
 } from "../../utils/transcription-privacy.utils";
 import {
+  getPillVisibilitySentToNative,
   sendPillOutcome,
   sendPillStageText,
+  syncPillVisibility,
   type PillOutcome,
 } from "../../utils/overlay.utils";
 import {
@@ -422,6 +426,20 @@ const fireAndForgetToast = (
   }
 };
 
+/** What the empty-result outcome needs to know about one recording. */
+type EmptyOutcomeInput = {
+  showOutcome: (outcome: PillOutcome) => void;
+  formatMessage: HandleEmptyResultInput["formatMessage"];
+  recordingAudioSaved: boolean;
+  incompleteLiveAudio: boolean;
+  noAudioCaptured: boolean;
+  /**
+   * True when the mode or a privacy setting keeps this recording out of
+   * History by design, so losing it is expected rather than a failure.
+   */
+  storageSuppressed: boolean;
+};
+
 /**
  * The pill message for a recording that produced no transcript.
  *
@@ -430,14 +448,19 @@ const fireAndForgetToast = (
  * returned an audio snapshot, so the pill never promises a retry the disk did
  * not receive. The same rule covers a partial live transcript: the message
  * says what was kept, not what might have been.
+ *
+ * A suppressed write is neither of those. Incognito mode, an ephemeral session
+ * and Agent mode all decline to keep the recording, and reporting that as an
+ * error would blame the app for a setting the user chose.
  */
-const showEmptyTranscriptionOutcome = (
-  showOutcome: (outcome: PillOutcome) => void,
-  formatMessage: HandleEmptyResultInput["formatMessage"],
-  recordingAudioSaved: boolean,
-  incompleteLiveAudio = false,
-  noAudioCaptured = false,
-): void => {
+const showEmptyTranscriptionOutcome = ({
+  showOutcome,
+  formatMessage,
+  recordingAudioSaved,
+  incompleteLiveAudio,
+  noAudioCaptured,
+  storageSuppressed,
+}: EmptyOutcomeInput): void => {
   if (noAudioCaptured) {
     showOutcome({
       text: formatMessage({ defaultMessage: "No audio captured" }),
@@ -452,6 +475,8 @@ const showEmptyTranscriptionOutcome = (
     });
     return;
   }
+  // A partial result outranks the suppression: the words the provider lost are
+  // the news, and the missing audio half is what the person already chose.
   if (incompleteLiveAudio) {
     showOutcome({
       text: formatMessage({
@@ -461,9 +486,31 @@ const showEmptyTranscriptionOutcome = (
     });
     return;
   }
+  if (storageSuppressed) {
+    showOutcome({
+      text: formatMessage({ defaultMessage: "Recording not kept" }),
+      tone: "info",
+    });
+    return;
+  }
   showOutcome({
     text: formatMessage({ defaultMessage: "Audio not saved" }),
     tone: "error",
+  });
+};
+
+/**
+ * Puts a terminal outcome in the app window.
+ *
+ * This is the fallback for a pill the user hid or a pill that cannot be
+ * reached. It carries the same words as the pill banner, and it is not shown
+ * beside one: a caller reaches it only when the pill could not draw the
+ * outcome, so the two surfaces never describe the same recording twice.
+ */
+const showOutcomeSnackbar = (outcome: PillOutcome): void => {
+  showSnackbar(outcome.text, {
+    mode: outcome.tone ?? "info",
+    duration: outcome.tone === "error" ? 8_000 : 4_000,
   });
 };
 
@@ -511,18 +558,31 @@ const queueFailedTranscriptionHistory = (
   const incompleteLiveAudio =
     input.sessionKind === "live-streaming" && !!input.audioIntakeDiscontinuous;
   const noAudioCaptured = input.audio.samples.length === 0;
-  const canPersist =
-    input.strategy.shouldStoreTranscript() &&
-    persistAllowedAtCapture &&
-    isPersistenceAllowed();
-  if (!canPersist || isHistoryPersistQueueFull()) {
-    showEmptyTranscriptionOutcome(
-      input.showOutcome,
-      input.formatMessage,
-      false,
+  const showOutcome = (
+    recordingAudioSaved: boolean,
+    storageSuppressed = false,
+  ): void =>
+    showEmptyTranscriptionOutcome({
+      showOutcome: input.showOutcome,
+      formatMessage: input.formatMessage,
+      recordingAudioSaved,
       incompleteLiveAudio,
       noAudioCaptured,
-    );
+      storageSuppressed,
+    });
+  // The mode and the privacy gate decide before any write is attempted, so a
+  // refusal from either one is the expected outcome rather than a lost write.
+  // The queue below is the loss: those recordings were meant to be kept.
+  const storageSuppressed =
+    !input.strategy.shouldStoreTranscript() ||
+    !persistAllowedAtCapture ||
+    !isPersistenceAllowed();
+  if (storageSuppressed) {
+    showOutcome(false, true);
+    return;
+  }
+  if (isHistoryPersistQueueFull()) {
+    showOutcome(false);
     return;
   }
   enqueueTranscriptionHistory(
@@ -544,26 +604,14 @@ const queueFailedTranscriptionHistory = (
     "storing failed-transcription history",
     {
       onStored: (stored) => {
-        showEmptyTranscriptionOutcome(
-          input.showOutcome,
-          input.formatMessage,
-          stored.transcription?.audio != null,
-          incompleteLiveAudio,
-          noAudioCaptured,
-        );
+        showOutcome(stored.transcription?.audio != null);
       },
     },
   ).catch((error) => {
     getLogger().warning(
       `Could not preserve the failed recording: ${error instanceof Error ? error.message : String(error)}`,
     );
-    showEmptyTranscriptionOutcome(
-      input.showOutcome,
-      input.formatMessage,
-      false,
-      incompleteLiveAudio,
-      noAudioCaptured,
-    );
+    showOutcome(false);
   });
 };
 
@@ -1810,7 +1858,7 @@ export const DictationSideEffects = () => {
       return;
     }
     try {
-      await invoke("set_pill_visibility", { visibility: "while_active" });
+      await syncPillVisibility("while_active");
     } catch (error) {
       getLogger().error(`Failed to reveal pill: ${error}`);
     }
@@ -2082,21 +2130,27 @@ export const DictationSideEffects = () => {
    * clears its banner when a recording starts, and this gate is what stops a
    * stale outcome from painting over the pill again once that recording is
    * live, so only the session that still owns the pill may publish.
+   *
+   * The outcome also has to reach someone who hid the pill or whose pill
+   * process is gone, so the router sends it to the app window in those cases.
+   * The ownership check is handed to the router and asked again when the
+   * message reaches the pill queue, because a recording can start while an
+   * earlier banner is still queued.
    */
   const publishTerminalOutcome = useCallback(
     (session: number, outcome: PillOutcome): void => {
-      if (!outcomeSessionGateRef.current.owns(session)) {
-        getLogger().verbose(
-          "Skipping a terminal outcome from an older recording",
-        );
-        return;
-      }
-      // Asked again when the message reaches the pill queue: a recording can
-      // start while an earlier banner is still queued, and the queue is not
-      // ordered against the phase messages that start it.
-      sendPillOutcome(outcome, () =>
-        outcomeSessionGateRef.current.owns(session),
-      );
+      routeTerminalOutcome({
+        outcome,
+        ownsPill: () => outcomeSessionGateRef.current.owns(session),
+        visibilitySentToNative: getPillVisibilitySentToNative,
+        sendToPill: sendPillOutcome,
+        showSnackbar: showOutcomeSnackbar,
+        onPillError: (error: unknown) => {
+          getLogger().warning(
+            `Could not show the outcome on the pill: ${String(error)}`,
+          );
+        },
+      });
     },
     [],
   );
@@ -4573,9 +4627,7 @@ export const DictationSideEffects = () => {
 
   useEffect(() => {
     if (!isMainWindow) return;
-    invoke("set_pill_visibility", { visibility: pillVisibility }).catch(
-      console.error,
-    );
+    syncPillVisibility(pillVisibility).catch(console.error);
   }, [pillVisibility]);
 
   const pillHasContent = useAppStore((state) => {

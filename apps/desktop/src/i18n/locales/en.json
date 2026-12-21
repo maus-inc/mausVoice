@@ -1082,6 +1082,7 @@
   "recording_failed": "Recording failed",
   "recording_failed_partway_transcribing_what_was_captured": "Recording failed partway. Transcribing what was captured.",
   "recording_keys": "Recording keys...",
+  "recording_not_kept": "Recording not kept",
   "recording_stopped_duration_limit_reached": "Recording stopped: duration limit reached",
   "recording_stopped_provider_duration_limit_reached": "Recording stopped: provider duration limit reached",
   "recording_will_stop_in_60_seconds": "Recording will stop in 60 seconds",
