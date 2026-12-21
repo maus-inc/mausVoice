@@ -113,7 +113,8 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(
       container.querySelector('[data-testid="conversation-list-skeleton"]'),
     ).toBeNull();
-    expect(container.textContent).toContain("No conversations");
+    expect(container.textContent).toContain("No conversations yet");
+    expect(container.textContent).toContain("Start one with New Thread above.");
     expect(getAppState().chat.status).toBe("success");
 
     // Unmount and remount: settled empty state must remain visible without
@@ -175,5 +176,50 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     });
 
     expect(container.textContent).toContain("No conversations");
+  });
+
+  it("clears the search from the no-results state", async () => {
+    mocks.listConversations.mockResolvedValueOnce([
+      {
+        id: "one",
+        title: "Quarterly plan",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+
+    await mountSidebar();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const search = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Search chats"]',
+    );
+    expect(search).not.toBeNull();
+
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setValue?.call(search, "zzz");
+      search?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(container.textContent).toContain("No threads found");
+
+    const clearSearch = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Clear search",
+    );
+    expect(clearSearch).toBeDefined();
+
+    await act(async () => {
+      clearSearch?.click();
+    });
+
+    expect(container.textContent).not.toContain("No threads found");
+    expect(search?.value).toBe("");
+    expect(container.textContent).toContain("Quarterly plan");
   });
 });

@@ -1,7 +1,7 @@
-import { Box, Link, Stack, Typography } from "@mui/material";
+import { Box, Link, Stack } from "@mui/material";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
-import { loadTones } from "../../actions/tone.actions";
+import { loadTones, openToneEditorDialog } from "../../actions/tone.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
 import type { TonesLoadStatus } from "../../state/tones.state";
 import { produceAppState, useAppStore } from "../../store";
@@ -12,6 +12,7 @@ import {
 } from "../../utils/keyboard.utils";
 import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { getActiveManualToneIds } from "../../utils/tone.utils";
+import { EmptyState } from "../common/EmptyState";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
@@ -198,22 +199,16 @@ export function ManualStylingLayout() {
             onRetry={() => void retryTonesLoad()}
           />
         ) : (
-          <Stack
-            spacing={1}
-            sx={{
-              alignItems: "flex-start",
-              width: 300,
-              alignSelf: "center",
-              mx: "auto",
-            }}
-          >
-            <Typography variant="h6" component="h2">
-              <FormattedMessage defaultMessage="No styles yet" />
-            </Typography>
-            <Typography variant="body2">
+          <EmptyState
+            title={<FormattedMessage defaultMessage="No styles yet" />}
+            description={
               <FormattedMessage defaultMessage="Create a style to customize how your voice transcriptions are formatted and refined." />
-            </Typography>
-          </Stack>
+            }
+            action={{
+              label: <FormattedMessage defaultMessage="Create a style" />,
+              onClick: () => openToneEditorDialog({ mode: "create" }),
+            }}
+          />
         )
       }
     />

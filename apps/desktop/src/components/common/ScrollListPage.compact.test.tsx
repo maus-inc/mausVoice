@@ -48,6 +48,7 @@ it("emits the short-window scroll and header rules", () => {
           title="List"
           items={[1]}
           renderItem={() => <button>Item</button>}
+          emptyState={<div>Empty</div>}
         />,
       ),
     );

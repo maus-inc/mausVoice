@@ -504,7 +504,11 @@ export const SettingsLayout = () => {
                 resetKey={paneKey}
               >
                 {searching ? (
-                  <SettingsSearchResults hits={hits} onSelect={openHit} />
+                  <SettingsSearchResults
+                    hits={hits}
+                    onSelect={openHit}
+                    onClear={clearQuery}
+                  />
                 ) : (
                   <Outlet />
                 )}

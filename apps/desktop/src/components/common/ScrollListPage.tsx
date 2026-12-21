@@ -23,7 +23,11 @@ export type ScrollListPageProps<Item> = {
   contentMaxWidth?: ContainerProps["maxWidth"];
   itemWrapperSx?: SxProps<Theme>;
   itemContainerSx?: SxProps<Theme>;
-  emptyState?: ReactNode;
+  /**
+   * Required: a page with no rows must say why it has none. The generic filler
+   * this used to fall back to told the person nothing and named no action.
+   */
+  emptyState: ReactNode;
   /**
    * True only while the initial load is in flight and no settled rows exist yet.
    * Callers with cached rows must pass `false` on background refresh so the list
@@ -67,36 +71,9 @@ const EmptyScrollListView = ({
   contentMaxWidth: ContainerProps["maxWidth"];
   loading?: boolean;
   loadingState?: ReactNode;
-  emptyState?: ReactNode;
+  emptyState: ReactNode;
 }) => {
-  const body = loading
-    ? loadingState
-    : emptyState || (
-        <Stack
-          spacing={1}
-          sx={{
-            alignItems: "center",
-          }}
-        >
-          <Typography
-            variant="h6"
-            component="h2"
-            sx={{
-              color: "text.secondary",
-            }}
-          >
-            <FormattedMessage defaultMessage="It's quiet in here" />
-          </Typography>
-          <Typography
-            variant="body2"
-            sx={{
-              color: "text.secondary",
-            }}
-          >
-            <FormattedMessage defaultMessage="There are no items to display." />
-          </Typography>
-        </Stack>
-      );
+  const body = loading ? loadingState : emptyState;
   return (
     <>
       <Box

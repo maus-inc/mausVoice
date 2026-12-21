@@ -1,6 +1,7 @@
-import { Button, Stack, Typography } from "@mui/material";
+import { Button } from "@mui/material";
 import { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
+import { StateMessage } from "./StateMessage";
 
 type ListLoadErrorStateProps = {
   title: ReactNode;
@@ -16,28 +17,22 @@ export const ListLoadErrorState = ({
   title,
   onRetry,
 }: ListLoadErrorStateProps) => (
-  <Stack
+  <StateMessage
     role="status"
     data-testid="list-load-error-state"
-    spacing={1.5}
-    sx={{ alignItems: "center", px: 2 }}
-  >
-    <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>
-      {title}
-    </Typography>
-    <Typography
-      variant="body2"
-      sx={{ color: "text.secondary", textAlign: "center" }}
-    >
+    title={title}
+    description={
       <FormattedMessage defaultMessage="Try again, or restart mausVoice if the problem continues." />
-    </Typography>
-    <Button
-      size="small"
-      variant="outlined"
-      onClick={onRetry}
-      sx={{ textTransform: "none", borderRadius: 999 }}
-    >
-      <FormattedMessage defaultMessage="Try again" />
-    </Button>
-  </Stack>
+    }
+    action={
+      <Button
+        size="small"
+        variant="outlined"
+        onClick={onRetry}
+        sx={{ textTransform: "none", borderRadius: 999 }}
+      >
+        <FormattedMessage defaultMessage="Try again" />
+      </Button>
+    }
+  />
 );

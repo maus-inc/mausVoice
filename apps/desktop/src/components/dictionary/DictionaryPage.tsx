@@ -13,6 +13,7 @@ import { getAppState, produceAppState, useAppStore } from "../../store";
 import { createId } from "../../utils/id.utils";
 import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import { createDictionaryTerm } from "../../utils/term-mutation-queue";
+import { EmptyState } from "../common/EmptyState";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
@@ -170,7 +171,20 @@ export default function DictionaryPage() {
               }
               onRetry={() => void retryDictionaryLoad()}
             />
-          ) : undefined
+          ) : (
+            <EmptyState
+              title={
+                <FormattedMessage defaultMessage="No dictionary terms yet" />
+              }
+              description={
+                <FormattedMessage defaultMessage="Add a term when mausVoice mishears a name or a word." />
+              }
+              action={{
+                label: <FormattedMessage defaultMessage="Add a term" />,
+                onClick: () => setIsAddDialogOpen(true),
+              }}
+            />
+          )
         }
         items={termIds}
         computeItemKey={(id) => id}

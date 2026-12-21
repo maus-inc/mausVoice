@@ -140,6 +140,26 @@ describe("TranscriptionsPage loading, empty, error, and revisit states", () => {
     });
   });
 
+  it("offers the import action from the empty state", async () => {
+    mocks.list.mockResolvedValueOnce([]);
+
+    await mountPage();
+
+    const emptyState = container.querySelector("[data-empty-state]");
+    const importAction = Array.from(
+      emptyState?.querySelectorAll("button") ?? [],
+    ).find((btn) => btn.textContent?.trim() === "Import audio");
+    expect(importAction).toBeDefined();
+
+    await act(async () => {
+      importAction?.click();
+    });
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Import audio",
+    );
+  });
+
   it("renders the error state with a retry button when the repository fails", async () => {
     mocks.list.mockRejectedValueOnce(new Error("sqlite busy"));
 

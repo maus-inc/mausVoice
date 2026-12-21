@@ -29,6 +29,7 @@ import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions
 import { HistoryListSkeleton } from "./HistoryListSkeleton";
 import { TranscriptionsSideEffects } from "./TranscriptionsSideEffects";
 import { TranscriptionRow } from "./TranscriptRow";
+import { EmptyState } from "../common/EmptyState";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import {
@@ -135,9 +136,11 @@ const useTranscriptionDayLabels = (
 const HistoryEmptyState = ({
   status,
   onRetry,
+  onImport,
 }: {
   status: TranscriptionsState["status"];
   onRetry: () => void;
+  onImport: () => void;
 }) => {
   if (status === "error") {
     return (
@@ -150,17 +153,16 @@ const HistoryEmptyState = ({
     );
   }
   return (
-    <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
-      <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>
-        <FormattedMessage defaultMessage="No transcriptions yet." />
-      </Typography>
-      <Typography
-        variant="body2"
-        sx={{ color: "text.secondary", textAlign: "center" }}
-      >
+    <EmptyState
+      title={<FormattedMessage defaultMessage="No transcriptions yet." />}
+      description={
         <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
-      </Typography>
-    </Stack>
+      }
+      action={{
+        label: <FormattedMessage defaultMessage="Import audio" />,
+        onClick: onImport,
+      }}
+    />
   );
 };
 
@@ -471,6 +473,7 @@ export default function TranscriptionsPage() {
             <HistoryEmptyState
               status={transcriptionStatus}
               onRetry={() => void retryHistoryLoad(() => mountedRef.current)}
+              onImport={() => setImportDialogOpen(true)}
             />
           }
           items={transcriptionIds}

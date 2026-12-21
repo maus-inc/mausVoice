@@ -60,11 +60,15 @@ describe("SettingsSearchResults", () => {
     container.remove();
   });
 
-  const renderHits = (hits: SettingHit[]) =>
+  const renderHits = (
+    hits: SettingHit[],
+    onClear: () => void = () => undefined,
+  ) =>
     render(
       createElement(SettingsSearchResults, {
         hits,
         onSelect: () => undefined,
+        onClear,
       }),
     );
 
@@ -74,6 +78,7 @@ describe("SettingsSearchResults", () => {
         <SettingsSearchResults
           hits={[hitFor("microphone")]}
           onSelect={() => undefined}
+          onClear={() => undefined}
         />
         <SettingGroup title="Reference">
           <SettingRow settingKey="reference" title="Reference" />
@@ -120,10 +125,20 @@ describe("SettingsSearchResults", () => {
     expect(heading.textContent).toBe("Dictation");
   });
 
-  it("says so when nothing matches", () => {
-    renderHits([]);
+  it("says so when nothing matches and offers a way back to the page", () => {
+    const onClear = vi.fn();
+    renderHits([], onClear);
 
     expect(container.textContent).toContain("Nothing matches that search");
     expect(container.querySelector("h2")).toBeNull();
+
+    const clear = requireElement(
+      Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent === "Clear search",
+      ),
+      "the clear-search action",
+    );
+    act(() => clear.click());
+    expect(onClear).toHaveBeenCalledTimes(1);
   });
 });

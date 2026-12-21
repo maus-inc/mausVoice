@@ -1,4 +1,4 @@
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Button, Stack, Typography } from "@mui/material";
 import { useMemo } from "react";
 import { FormattedMessage } from "react-intl";
 import {
@@ -11,17 +11,24 @@ import { SETTINGS_PAGE_COPY } from "./settings-page-copy";
 export const SettingsSearchResults = ({
   hits,
   onSelect,
+  onClear,
 }: {
   hits: SettingHit[];
   onSelect: (hit: SettingHit) => void;
+  onClear: () => void;
 }) => {
   const groups = useMemo(() => searchResultsByPage(hits), [hits]);
 
   if (groups.length === 0) {
     return (
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
-        <FormattedMessage defaultMessage="Nothing matches that search. Try a shorter word, or pick a page from the rail." />
-      </Typography>
+      <Stack spacing={1.5} sx={{ alignItems: "flex-start" }}>
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          <FormattedMessage defaultMessage="Nothing matches that search. Try a shorter word, or pick a page from the rail." />
+        </Typography>
+        <Button size="small" variant="text" onClick={onClear}>
+          <FormattedMessage defaultMessage="Clear search" />
+        </Button>
+      </Stack>
     );
   }
 

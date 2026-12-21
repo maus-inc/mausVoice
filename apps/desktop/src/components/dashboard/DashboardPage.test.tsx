@@ -76,6 +76,7 @@ function DictionaryList() {
         title={title}
         items={items}
         renderItem={(item) => <p>{item}</p>}
+        emptyState={<div>Empty</div>}
       />
     </section>
   );
@@ -92,6 +93,7 @@ function HistoryList() {
         renderItem={(id) => (
           <p>{getAppState().transcriptionById[id]?.transcript}</p>
         )}
+        emptyState={<div>Empty</div>}
       />
       <Link to="?filter=today">Today</Link>
     </section>

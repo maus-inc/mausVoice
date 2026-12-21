@@ -3,6 +3,8 @@ import { History, MicNoneOutlined } from "@mui/icons-material";
 import { Box, Button, Stack, Switch, Typography } from "@mui/material";
 import { useState } from "react";
 import { FadingScrollArea } from "@desktop/components/common/FadingScrollArea";
+import { EmptyState } from "@desktop/components/common/EmptyState";
+import { ListLoadErrorState } from "@desktop/components/common/ListLoadErrorState";
 import { ListTile } from "@desktop/components/common/ListTile";
 import { PageLayout } from "@desktop/components/common/PageLayout";
 import { ScrollListPage } from "@desktop/components/common/ScrollListPage";
@@ -125,7 +127,7 @@ export const LayoutDemo = () => {
       </DemoSection>
       <DemoSection
         title="ScrollListPage"
-        hint="List template: header (title/action/subtitle, maxWidth sm) + items + emptyState + infinite onLoadMore. Used by Apps, Dictionary, Styling, Transcriptions."
+        hint="List template: header (title/action/subtitle, maxWidth sm) + items + a required emptyState + infinite onLoadMore. Used by Apps, Dictionary, Styling, Transcriptions. A settled empty surface uses EmptyState, a failed read uses ListLoadErrorState; both draw the shared StateMessage frame."
       >
         <Matrix>
           <State label="default" wide>
@@ -159,20 +161,43 @@ export const LayoutDemo = () => {
                     ),
                   ])
                 }
-                emptyState={<Typography>No items</Typography>}
+                emptyState={
+                  <EmptyState
+                    title="No items"
+                    description="Rows you add appear here."
+                  />
+                }
               />
             </Box>
           </State>
           <State label="empty">
-            <Box sx={{ height: 200, width: "100%", overflow: "hidden" }}>
+            <Box sx={{ height: 400, width: "100%", overflow: "hidden" }}>
               <ScrollListPage
                 title="Empty list"
+                subtitle="Nothing has been added yet"
                 items={[]}
                 renderItem={(item: string) => <Typography>{item}</Typography>}
                 emptyState={
-                  <Typography color="text.secondary">
-                    Nothing here yet.
-                  </Typography>
+                  <EmptyState
+                    title="No items yet"
+                    description="Add one to see it listed here."
+                    action={{ label: "Add an item", onClick: () => undefined }}
+                  />
+                }
+              />
+            </Box>
+          </State>
+          <State label="load error">
+            <Box sx={{ height: 400, width: "100%", overflow: "hidden" }}>
+              <ScrollListPage
+                title="Failed list"
+                items={[]}
+                renderItem={(item: string) => <Typography>{item}</Typography>}
+                emptyState={
+                  <ListLoadErrorState
+                    title="Couldn't load your items."
+                    onRetry={() => undefined}
+                  />
                 }
               />
             </Box>

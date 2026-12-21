@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   loadTones: vi.fn(async () => {}),
   loadAppTargets: vi.fn(async () => {}),
   setActiveTone: vi.fn(async () => {}),
+  openToneEditorDialog: vi.fn(),
   showErrorSnackbar: vi.fn(),
 }));
 
@@ -22,6 +23,7 @@ vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "windows" }));
 vi.mock("../../actions/tone.actions", () => ({
   loadTones: mocks.loadTones,
   setActiveTone: mocks.setActiveTone,
+  openToneEditorDialog: mocks.openToneEditorDialog,
 }));
 
 vi.mock("../../actions/app-target.actions", () => ({
@@ -134,6 +136,15 @@ describe("Styling layouts loading, error, and empty states", () => {
       });
     });
     expect(container.textContent).toContain("No styles yet");
+
+    const createStyle = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Create a style",
+    );
+    expect(createStyle).toBeDefined();
+    act(() => createStyle?.click());
+    expect(mocks.openToneEditorDialog).toHaveBeenCalledWith({
+      mode: "create",
+    });
   });
 
   it("distinguishes loading, error, and empty states in AppStylingLayout", async () => {

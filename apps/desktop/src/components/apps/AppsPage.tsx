@@ -1,4 +1,5 @@
 import { FormattedMessage } from "react-intl";
+import { EmptyState } from "../common/EmptyState";
 import { ScrollListPage } from "../common/ScrollListPage";
 
 export default function AppsPage() {
@@ -7,6 +8,14 @@ export default function AppsPage() {
       title={<FormattedMessage defaultMessage="Apps" />}
       subtitle={
         <FormattedMessage defaultMessage="Configure MCP servers and integrations." />
+      }
+      emptyState={
+        <EmptyState
+          title={<FormattedMessage defaultMessage="No integrations yet" />}
+          description={
+            <FormattedMessage defaultMessage="MCP servers and integrations appear here once they are set up." />
+          }
+        />
       }
       items={[]}
       computeItemKey={(id) => id}

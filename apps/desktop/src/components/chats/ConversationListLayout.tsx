@@ -34,19 +34,36 @@ type ConversationListLayoutProps = {
 const GROUP_ORDER: ThreadDayGroup[] = ["today", "yesterday", "earlier"];
 const SKELETON_TITLE_WIDTHS = ["74%", "62%", "80%"] as const;
 
-const EmptyListMessage = ({ message }: { message: ReactNode }) => (
+const EmptyListMessage = ({
+  title,
+  description,
+  action,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+}) => (
   <Box
     sx={{
       flexGrow: 1,
       display: "flex",
+      flexDirection: "column",
       alignItems: "center",
       justifyContent: "center",
-      px: 1,
+      gap: 0.75,
+      px: 1.5,
+      textAlign: "center",
     }}
   >
-    <Typography variant="body2" sx={{ color: "text.secondary" }}>
-      {message}
+    <Typography variant="body2" sx={{ fontWeight: 600 }}>
+      {title}
     </Typography>
+    {description ? (
+      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+        {description}
+      </Typography>
+    ) : null}
+    {action}
   </Box>
 );
 
@@ -113,7 +130,10 @@ const renderEmptyConversationList = (
   }
   return (
     <EmptyListMessage
-      message={<FormattedMessage defaultMessage="No conversations" />}
+      title={<FormattedMessage defaultMessage="No conversations yet" />}
+      description={
+        <FormattedMessage defaultMessage="Start one with New Thread above." />
+      }
     />
   );
 };
@@ -168,6 +188,7 @@ const ConversationListBody = ({
   intl,
   onSelect,
   onDelete,
+  onClearSearch,
 }: {
   status: ChatState["status"];
   hasConversations: boolean;
@@ -177,6 +198,7 @@ const ConversationListBody = ({
   intl: IntlShape;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
+  onClearSearch: () => void;
 }) => {
   if (!hasConversations) {
     return renderEmptyConversationList(
@@ -187,7 +209,15 @@ const ConversationListBody = ({
   if (!hasFilteredConversations) {
     return (
       <EmptyListMessage
-        message={<FormattedMessage defaultMessage="No threads found" />}
+        title={<FormattedMessage defaultMessage="No threads found" />}
+        description={
+          <FormattedMessage defaultMessage="Nothing matches that search." />
+        }
+        action={
+          <Button size="small" variant="text" onClick={onClearSearch}>
+            <FormattedMessage defaultMessage="Clear search" />
+          </Button>
+        }
       />
     );
   }
@@ -324,6 +354,7 @@ export const ConversationListLayout = ({
         intl={intl}
         onSelect={onSelect}
         onDelete={onDelete}
+        onClearSearch={() => setQuery("")}
       />
     </Box>
   );
