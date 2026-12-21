@@ -12,14 +12,17 @@ rearrangement may require updating the harness.
 
 The imported source tests run on a serial, synthetic **in-memory SQLite** pool.
 An additional test builds the production migration sequence through version
-102, inserts synthetic preferences, applies the actual version 103 SQL, and
-checks that an existing microphone value survives while a local-profile JSON
-value can be saved and read using the actual queries. It also checks that the
-listed migration versions are strictly increasing and end at 103. In the
-reconstructed offline toolchain, 17 tests passed, Clippy with warnings denied
-passed, and formatting passed. A temporary mutation replacing the
-`local_style_profiles` bind with another field made the imported local-profile
-round-trip test fail; the actual source was restored and all 17 tests rerun.
+102, inserts synthetic preferences, applies the actual version 103 and 104 SQL,
+and checks that an existing microphone value survives, the voice-activation
+default remains off, and a local-profile JSON value can be saved and reloaded
+with the actual queries. It also checks strictly increasing migration versions
+through 104. On the current sandbox's offline Rust cache, all 21 tests passed; `cargo clippy
+--all-targets -- -D warnings` and `cargo fmt --check` also passed. This is not a
+verified production toolchain or packaged desktop build. A prior
+temporary mutation replacing the `local_style_profiles` bind with another field
+made the imported local-profile round-trip test fail; the actual source was
+restored. Historical counts and toolchain limitations are documented here only
+as context, not as verification of the current tree.
 
 ```sh
 cargo test --locked --manifest-path docs/prototypes/preferences-integration/Cargo.toml -- --test-threads=1

@@ -53,7 +53,8 @@ mod integration_tests {
         let migrations = migrations();
         let versions: Vec<_> = migrations.iter().map(|m| m.version).collect();
         assert!(versions.windows(2).all(|pair| pair[0] < pair[1]));
-        assert_eq!(versions.last(), Some(&103));
+        assert!(versions.contains(&103));
+        assert_eq!(versions.last(), Some(&104));
         for migration in migrations.iter().filter(|m| m.version < 103) {
             sqlx::raw_sql(migration.sql)
                 .execute(&pool)
@@ -68,6 +69,11 @@ mod integration_tests {
             .unwrap();
         let upgrade = migrations.iter().find(|m| m.version == 103).unwrap();
         sqlx::raw_sql(upgrade.sql).execute(&pool).await.unwrap();
+        let following_upgrade = migrations.iter().find(|m| m.version == 104).unwrap();
+        sqlx::raw_sql(following_upgrade.sql)
+            .execute(&pool)
+            .await
+            .unwrap();
         let mut preferences = fetch_user_preferences(pool.clone(), "synthetic-user")
             .await
             .unwrap()
@@ -77,6 +83,7 @@ mod integration_tests {
             Some("synthetic-microphone")
         );
         assert_eq!(preferences.local_style_profiles, None);
+        assert!(!preferences.voice_activation_enabled);
         let profile = r#"{"default":{"register":"formal"}}"#;
         preferences.local_style_profiles = Some(profile.into());
         let saved = upsert_user_preferences(pool.clone(), &preferences)
