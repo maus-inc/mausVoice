@@ -160,6 +160,29 @@ describe("custom streaming configuration", () => {
     );
   });
 
+  it("rejects access-key names outside encrypted auth", () => {
+    for (const name of ["X-Customer-Access-Key", "X-PrivateKey"]) {
+      expect(
+        validateCustomWebSocketConfig({
+          ...config(),
+          headers: { [name]: "plaintext-secret" },
+        }),
+      ).toContain(
+        `Configure ${name} through the Authentication section so its value uses the encrypted API-key field.`,
+      );
+    }
+    for (const name of ["customer_access_key", "providerAccessKey"]) {
+      expect(
+        validateCustomWebSocketConfig({
+          ...config(),
+          queryParams: { [name]: "plaintext-secret" },
+        }),
+      ).toContain(
+        "Configure authentication query parameters through the Authentication section.",
+      );
+    }
+  });
+
   it("builds bearer and query auth only at connect time", () => {
     const bearer = buildCustomWebSocketConnectArgs(
       {

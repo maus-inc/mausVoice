@@ -51,22 +51,26 @@ const CREDENTIAL_QUERY_KEYS = new Set([
   "token",
 ]);
 const CREDENTIAL_SEGMENTS = new Set([
+  "apikey",
   "auth",
   "authorization",
   "bearer",
   "credential",
   "jwt",
+  "key",
   "password",
   "secret",
   "token",
 ]);
 const CREDENTIAL_SEGMENT_PAIRS = new Set([
+  "access-key",
   "access-token",
   "api-key",
   "client-secret",
 ]);
 const hasCredentialSegment = (name: string): boolean => {
-  const segments = name.toLowerCase().split(/[-_]/);
+  const normalized = name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+  const segments = normalized.split(/[^a-z0-9]+/).filter(Boolean);
   return (
     segments.some((segment) => CREDENTIAL_SEGMENTS.has(segment)) ||
     segments.some((segment, index) =>
@@ -556,7 +560,7 @@ const validateHeader = (key: string): string | null => {
   if (FORBIDDEN_HEADERS.has(normalized)) {
     return `The ${key} header is managed by the WebSocket transport.`;
   }
-  if (isCredentialHeader(normalized)) {
+  if (isCredentialHeader(key)) {
     return `Configure ${key} through the Authentication section so its value uses the encrypted API-key field.`;
   }
   return null;
