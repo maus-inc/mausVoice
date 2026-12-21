@@ -857,25 +857,26 @@ class PreviewRuntime {
   }
 
   private dispatchVoiceActivation(command: string): unknown {
-    const handlers: Record<string, () => unknown> = {
-      voice_activation_status: () =>
-        this.database.preferences?.voiceActivationEnabled === true
-          ? "Armed"
-          : "Disabled",
-      voice_activation_test_phrase: () => ({ heard: "", detected: false }),
-      voice_activation_record_sample: () => ({
-        id: null,
-        heard: "",
-        detected: false,
-        durationMs: 0,
-      }),
-      voice_activation_sample_audio: () => [],
-      voice_activation_start: () => undefined,
-      voice_activation_stop: () => undefined,
-      voice_activation_decline: () => undefined,
-      voice_activation_delete_sample: () => undefined,
-    };
-    const handler = handlers[command];
+    const handlers = new Map<string, () => unknown>([
+      [
+        "voice_activation_status",
+        () =>
+          this.database.preferences?.voiceActivationEnabled === true
+            ? "Armed"
+            : "Disabled",
+      ],
+      ["voice_activation_test_phrase", () => ({ heard: "", detected: false })],
+      [
+        "voice_activation_record_sample",
+        () => ({ id: null, heard: "", detected: false, durationMs: 0 }),
+      ],
+      ["voice_activation_sample_audio", () => []],
+      ["voice_activation_start", () => undefined],
+      ["voice_activation_stop", () => undefined],
+      ["voice_activation_decline", () => undefined],
+      ["voice_activation_delete_sample", () => undefined],
+    ]);
+    const handler = handlers.get(command);
     if (!handler) throw new PreviewOperationError(command);
     return handler();
   }
