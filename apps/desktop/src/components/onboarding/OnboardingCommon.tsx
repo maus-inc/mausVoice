@@ -30,7 +30,7 @@ import {
   reducedMotionQuery,
 } from "../../styles/motion";
 import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
-import { hairline } from "../../styles/shadows";
+import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 
 export const BackButton = ({
@@ -85,8 +85,6 @@ export type OnboardingFormLayoutProps = {
   hideActionsBelowMd?: boolean;
 };
 
-const EMPTY_PSEUDO_CONTENT = '""';
-
 export const OnboardingContinueButton = ({
   onClick,
   disabled,
@@ -105,18 +103,17 @@ export const OnboardingContinueButton = ({
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      sx={{
+      sx={(theme) => ({
         borderRadius: RADIUS_INPUT,
         px: 2.5,
         py: 1,
         fontWeight: 560,
         letterSpacing: "-0.01em",
         whiteSpace: "nowrap",
-        boxShadow: "none",
         transition: cssTransition("transform", duration.instant),
-        "&:hover": { boxShadow: "none" },
-        "&:active": { transform: "scale(0.975)" },
-      }}
+        ...flatCtaShadowSx(theme),
+        "&:active": { boxShadow: "none", transform: "scale(0.975)" },
+      })}
     >
       {label ?? <FormattedMessage defaultMessage="Continue" />}
     </Button>
@@ -193,6 +190,7 @@ export const OnboardingFormLayout = ({
         flex: 1,
         minHeight: 0,
         width: "100%",
+        justifyContent: "space-between",
       }}
     >
       {back && (
@@ -201,7 +199,7 @@ export const OnboardingFormLayout = ({
             flexShrink: 0,
             position: "relative",
             zIndex: 1,
-            pb: 0.5,
+            pb: 1,
           }}
         >
           {back}
@@ -215,13 +213,12 @@ export const OnboardingFormLayout = ({
           scrollbarGutter: "stable",
           display: "flex",
           flexDirection: "column",
-          pt: { xs: 1.5, sm: 2.5, md: 3.5 },
-          pb: 2,
+          py: { xs: 1.5, md: 2 },
           pl: 0.25,
           pr: 1.5,
         }}
       >
-        <Box sx={{ width: "100%" }}>{children}</Box>
+        <Box sx={{ width: "100%", my: { xs: 0, md: "auto" } }}>{children}</Box>
       </Box>
       {actions && (
         <Box
@@ -232,20 +229,11 @@ export const OnboardingFormLayout = ({
             justifyContent: "flex-end",
             flexWrap: "wrap",
             gap: 1.25,
-            pt: 1.75,
+            pt: 2,
+            borderTop: (theme) =>
+              `1px solid ${theme.palette.mode === "dark" ? highlight(0.08) : ink(0.07)}`,
             position: "relative",
             zIndex: 1,
-            "&::before": {
-              content: EMPTY_PSEUDO_CONTENT,
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: -16,
-              height: 16,
-              background: (theme) =>
-                `linear-gradient(to top, ${theme.vars?.palette.background.default}, transparent)`,
-              pointerEvents: "none",
-            },
           }}
         >
           {actions}
@@ -265,18 +253,18 @@ export type DualPaneLayoutProps = {
 };
 
 /**
- * Open two-column studio layout. Left task column sits directly on the window
- * canvas with zero wrapper box; right stage provides one calm tonal plane with
- * subtle overhead studio light so hero objects breathe without nested frames.
+ * Open two-column studio layout proportioned vertically inside the viewport
+ * so neither the task column nor the visual stage ever stretches into a hollow
+ * void.
  */
 const resolveStageChrome = (isDark: boolean) => ({
   bgcolor: isDark
-    ? surfaceAlpha(surfaces.dark.level1, 0.72)
-    : surfaceAlpha(surfaces.light.level2, 0.58),
+    ? surfaceAlpha(surfaces.dark.level1, 0.8)
+    : surfaceAlpha(surfaces.light.level2, 0.56),
   backgroundImage: isDark
-    ? `radial-gradient(75% 58% at 50% 18%, ${highlight(0.055)} 0%, transparent 72%)`
-    : `radial-gradient(75% 58% at 50% 18%, ${highlight(0.85)} 0%, transparent 74%)`,
-  border: isDark ? hairline.dark(0.055) : hairline.light(0.055),
+    ? `radial-gradient(68% 58% at 50% 42%, ${highlight(0.06)} 0%, transparent 72%)`
+    : `radial-gradient(72% 62% at 50% 42%, ${highlight(0.75)} 0%, transparent 76%)`,
+  border: isDark ? hairline.dark(0.08) : hairline.light(0.075),
 });
 
 const StagePane = ({
@@ -306,12 +294,14 @@ const StagePane = ({
         backgroundImage: chrome.backgroundImage,
         border: chrome.border,
         minWidth: 0,
-        minHeight: stackBelowMd ? { xs: 220, md: 0 } : 0,
+        minHeight: stackBelowMd ? { xs: 240, md: 480 } : { md: 480 },
+        maxHeight: { md: 610 },
+        height: { md: "100%" },
         width: "100%",
         maxWidth: stackBelowMd ? { xs: 560, md: "none" } : undefined,
         mx: stackBelowMd ? { xs: "auto", md: 0 } : undefined,
         overflow: stackBelowMd ? { xs: "visible", md: "hidden" } : "hidden",
-        p: { xs: 2.5, sm: 3.5, md: 4 },
+        p: { xs: 2.5, sm: 3, md: 3.5 },
         "& img": {
           maxWidth: "100%",
           maxHeight: "100%",
@@ -341,12 +331,13 @@ export const DualPaneLayout = ({
       sx={{
         display: "flex",
         flexDirection: stackBelowMd ? { xs: "column", md: "row" } : "row",
-        alignItems: "stretch",
+        alignItems: { xs: "stretch", md: "center" },
+        justifyContent: { md: "center" },
         gap: stackBelowMd
           ? { xs: 2.5, md: 4.5, lg: 6 }
           : { xs: 0, md: 4.5, lg: 6 },
         width: "100%",
-        maxWidth: 1120,
+        maxWidth: 1080,
         height: "100%",
         mx: "auto",
         px: { xs: 2.5, sm: 4, md: 5 },
@@ -362,7 +353,9 @@ export const DualPaneLayout = ({
             flex: leftFlex,
             display: "flex",
             flexDirection: "column",
-            minHeight: 0,
+            minHeight: { md: 480 },
+            maxHeight: { md: 610 },
+            height: { md: "100%" },
             minWidth: 0,
             width: "100%",
             maxWidth: { xs: 560, md: "none" },
@@ -552,7 +545,7 @@ export const OnboardingProgress = ({
       })}
       sx={{
         width: "100%",
-        maxWidth: 1120,
+        maxWidth: 1080,
         mx: "auto",
         px: { xs: 2.5, sm: 4, md: 5 },
         pt: { xs: 1.75, sm: 2.25 },

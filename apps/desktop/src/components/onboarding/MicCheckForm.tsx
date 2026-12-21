@@ -1,4 +1,4 @@
-import { RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_CARD, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import { ArrowRight, Check, Mic, RefreshCw, TriangleAlert } from "lucide-react";
 import {
   Alert,
@@ -23,7 +23,7 @@ import {
   reducedMotionQuery,
 } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
-import { hairline } from "../../styles/shadows";
+import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import {
   MicrophoneSelector,
@@ -40,6 +40,14 @@ import { useMicCheckRecording } from "./useMicCheckRecording";
 const SIGNAL_THRESHOLD = 0.08;
 const QUIET_HINT_DELAY_MS = 4_000;
 const METER_BAR_COUNT = 32;
+
+const IDLE_PROFILE = Array.from({ length: METER_BAR_COUNT }, (_, idx) => {
+  const center = (METER_BAR_COUNT - 1) / 2;
+  const dist = Math.abs(idx - center) / center;
+  return 0.16 + Math.pow(1 - dist, 1.8) * 0.22;
+});
+
+const DB_MARKS = ["-24", "-12", "-6", "0 dB"] as const;
 
 const PrecisionLevelMeter = ({
   levels,
@@ -62,63 +70,91 @@ const PrecisionLevelMeter = ({
           : -1;
       const raw = sampleIndex >= 0 ? (levels[sampleIndex] ?? 0) : 0;
       const clamped = Math.max(0, Math.min(1, raw));
-      out.push(active ? Math.max(0.14, clamped) : 0.14);
+      out.push(active ? Math.max(0.16, clamped) : (IDLE_PROFILE[i] ?? 0.16));
     }
     return out;
   }, [levels, active]);
 
-  const idleBarColor = isDark ? highlight(0.18) : ink(0.15);
-  const liveBarColor = isDark ? highlight(0.86) : ink(0.82);
+  const idleBarColor = isDark ? highlight(0.2) : ink(0.2);
+  const liveBarColor = isDark ? highlight(0.88) : ink(0.84);
 
   return (
-    <Box
-      role="img"
-      aria-label="Live microphone input level meter"
-      sx={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: "3px",
-        width: "100%",
-        height: 76,
-        px: 0.5,
-      }}
-    >
-      {bars.map((heightRatio, index) => {
-        const isLiveBar = active && heightRatio >= SIGNAL_THRESHOLD;
-        return (
-          <Box
-            key={index}
+    <Stack spacing={1.25} sx={{ width: "100%" }}>
+      <Box
+        role="img"
+        aria-label="Live microphone input level meter"
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "4px",
+          width: "100%",
+          height: 88,
+          px: 0.5,
+        }}
+      >
+        {bars.map((heightRatio, index) => {
+          const isLiveBar = active && heightRatio >= SIGNAL_THRESHOLD;
+          return (
+            <Box
+              key={index}
+              sx={{
+                flex: 1,
+                height: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <Box
+                sx={{
+                  width: "100%",
+                  maxWidth: 4.5,
+                  height: "100%",
+                  borderRadius: RADIUS_PILL,
+                  bgcolor: isLiveBar
+                    ? signalDetected
+                      ? "success.main"
+                      : liveBarColor
+                    : idleBarColor,
+                  transform: `scaleY(${heightRatio})`,
+                  transformOrigin: "center",
+                  transition: reducedMotion
+                    ? "none"
+                    : cssTransition("transform", duration.instant),
+                }}
+              />
+            </Box>
+          );
+        })}
+      </Box>
+      <Stack
+        direction="row"
+        aria-hidden="true"
+        sx={{
+          justifyContent: "space-between",
+          px: 0.5,
+          pt: 0.75,
+          borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.07),
+        }}
+      >
+        {DB_MARKS.map((mark) => (
+          <Typography
+            key={mark}
+            variant="caption"
             sx={{
-              flex: 1,
-              height: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
+              fontFamily: "var(--font-data)",
+              fontVariantNumeric: "tabular-nums",
+              fontSize: "0.64rem",
+              color: "text.secondary",
+              opacity: 0.72,
             }}
           >
-            <Box
-              sx={{
-                width: "100%",
-                maxWidth: 4,
-                height: "100%",
-                borderRadius: RADIUS_PILL,
-                bgcolor: isLiveBar
-                  ? signalDetected
-                    ? "success.main"
-                    : liveBarColor
-                  : idleBarColor,
-                transform: `scaleY(${heightRatio})`,
-                transformOrigin: "center",
-                transition: reducedMotion
-                  ? "none"
-                  : cssTransition("transform", duration.instant),
-              }}
-            />
-          </Box>
-        );
-      })}
-    </Box>
+            {mark}
+          </Typography>
+        ))}
+      </Stack>
+    </Stack>
   );
 };
 
@@ -228,18 +264,17 @@ const MicCheckActions = ({
       disabled={confirmDisabled}
       onClick={onConfirm}
       endIcon={<ArrowRight size={16} strokeWidth={1.85} />}
-      sx={{
+      sx={(theme) => ({
         borderRadius: RADIUS_INPUT,
         px: 2.5,
         py: 1,
         fontWeight: 560,
         letterSpacing: "-0.01em",
         whiteSpace: "nowrap",
-        boxShadow: "none",
         transition: cssTransition("transform", duration.instant),
-        "&:hover": { boxShadow: "none" },
-        "&:active": { transform: "scale(0.975)" },
-      }}
+        ...flatCtaShadowSx(theme),
+        "&:active": { boxShadow: "none", transform: "scale(0.975)" },
+      })}
     >
       <FormattedMessage defaultMessage="Looks good" />
     </Button>
@@ -366,45 +401,57 @@ const MicCheckStage = ({
     );
   }
 
-  const meterBorder = isDark ? hairline.dark(0.08) : hairline.light(0.08);
+  const meterBorder = isDark ? hairline.dark(0.09) : hairline.light(0.085);
   return (
-    <Stack spacing={2.75} sx={{ width: "100%", maxWidth: 400 }}>
+    <Stack spacing={2} sx={{ width: "100%", maxWidth: 400 }}>
       <Stack
-        direction="row"
-        spacing={1}
-        sx={{ alignItems: "center", justifyContent: "space-between" }}
+        spacing={2.25}
+        sx={{
+          p: 2.5,
+          borderRadius: RADIUS_CARD,
+          bgcolor: isDark ? highlight(0.03) : highlight(0.88),
+          border: meterBorder,
+        }}
       >
-        <MicStatusLine
-          isStarting={isStarting}
-          signalDetected={signalDetected}
-          isRecording={isRecording}
-          startError={startError}
-        />
-        <Typography
-          variant="caption"
-          sx={{
-            color: "text.secondary",
-            fontFamily: "var(--font-data)",
-            fontVariantNumeric: "tabular-nums",
-            fontSize: "0.75rem",
-          }}
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ alignItems: "center", justifyContent: "space-between" }}
         >
-          {isRecording ? `${peakPercent}%` : "0%"}
-        </Typography>
-      </Stack>
-      <Box sx={{ py: 2, borderTop: meterBorder, borderBottom: meterBorder }}>
+          <MicStatusLine
+            isStarting={isStarting}
+            signalDetected={signalDetected}
+            isRecording={isRecording}
+            startError={startError}
+          />
+          <Typography
+            variant="caption"
+            sx={{
+              color: "text.secondary",
+              fontFamily: "var(--font-data)",
+              fontVariantNumeric: "tabular-nums",
+              fontSize: "0.75rem",
+            }}
+          >
+            {isRecording ? `${peakPercent}%` : "0%"}
+          </Typography>
+        </Stack>
         <PrecisionLevelMeter
           levels={audioLevels}
           active={isRecording}
           signalDetected={signalDetected}
           isDark={isDark}
         />
-      </Box>
-      <MicMeterFooter
-        activeDeviceLabel={activeDeviceLabel}
-        startError={startError}
-        onRetry={onRetry}
-      />
+        <Box sx={{ pt: 0.5, borderTop: meterBorder }}>
+          <Box sx={{ pt: 1.5 }}>
+            <MicMeterFooter
+              activeDeviceLabel={activeDeviceLabel}
+              startError={startError}
+              onRetry={onRetry}
+            />
+          </Box>
+        </Box>
+      </Stack>
       <MicMeterAlerts
         startError={startError}
         quietWarning={quietWarning}

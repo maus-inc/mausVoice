@@ -1,4 +1,9 @@
-import { RADIUS_CONTROL, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import {
+  RADIUS_CARD,
+  RADIUS_CONTROL,
+  RADIUS_INPUT,
+  RADIUS_PILL,
+} from "../../styles/radii";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -73,7 +78,7 @@ import {
   easeOutQuint,
   reducedMotionQuery,
 } from "../../styles/motion";
-import { highlight, ink } from "../../styles/palette";
+import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { CPU_DEVICE_VALUE, type TranscriptionMode } from "../../types/ai.types";
 import { trackButtonClick } from "../../utils/analytics.utils";
@@ -288,6 +293,144 @@ const buildDataFlowNodes = (
   ];
 };
 
+const resolveDataFlowNodeChrome = (
+  isMiddle: boolean,
+  isDark: boolean,
+  isLocal: boolean,
+) => ({
+  cardBg: isMiddle
+    ? isDark
+      ? surfaceAlpha(surfaces.dark.level2, 0.92)
+      : highlight(0.95)
+    : isDark
+      ? highlight(0.03)
+      : ink(0.025),
+  cardBorder: isMiddle
+    ? isDark
+      ? hairline.dark(0.14)
+      : hairline.light(0.1)
+    : isDark
+      ? hairline.dark(0.07)
+      : hairline.light(0.06),
+  iconBg: isDark ? highlight(0.08) : ink(0.055),
+  iconColor: isMiddle && isLocal ? "success.main" : "text.primary",
+  connectorBg: isDark ? highlight(0.18) : ink(0.16),
+});
+
+const DataFlowNodeCard = ({
+  node,
+  index,
+  total,
+  isLocal,
+  isDark,
+  reducedMotion,
+}: {
+  node: ReturnType<typeof buildDataFlowNodes>[number];
+  index: number;
+  total: number;
+  isLocal: boolean;
+  isDark: boolean;
+  reducedMotion: boolean;
+}) => {
+  const stepCode = `0${index + 1}`;
+  const chrome = resolveDataFlowNodeChrome(index === 1, isDark, isLocal);
+
+  return (
+    <Box>
+      <motion.div
+        initial={reducedMotion ? false : { opacity: 0.72, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={reducedMotion ? { duration: 0 } : { duration: 0.2 }}
+      >
+        <Stack
+          direction="row"
+          spacing={1.5}
+          sx={{
+            alignItems: "center",
+            px: 1.75,
+            py: 1.5,
+            borderRadius: RADIUS_CARD,
+            bgcolor: chrome.cardBg,
+            border: chrome.cardBorder,
+          }}
+        >
+          <Box
+            aria-hidden="true"
+            sx={{
+              width: 34,
+              height: 34,
+              borderRadius: RADIUS_CONTROL,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              bgcolor: chrome.iconBg,
+              color: chrome.iconColor,
+              flexShrink: 0,
+            }}
+          >
+            {node.icon}
+          </Box>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography
+              variant="body2"
+              sx={{
+                fontWeight: 560,
+                letterSpacing: "-0.01em",
+                lineHeight: 1.25,
+              }}
+            >
+              {node.title}
+            </Typography>
+            <Typography
+              variant="caption"
+              sx={{
+                color: "text.secondary",
+                display: "block",
+                mt: 0.2,
+                lineHeight: 1.35,
+              }}
+            >
+              {node.detail}
+            </Typography>
+          </Box>
+          <Typography
+            variant="caption"
+            aria-hidden="true"
+            sx={{
+              fontFamily: "var(--font-data)",
+              fontVariantNumeric: "tabular-nums",
+              fontSize: "0.66rem",
+              color: "text.secondary",
+              opacity: 0.7,
+            }}
+          >
+            {stepCode}
+          </Typography>
+        </Stack>
+      </motion.div>
+      {index < total - 1 && (
+        <Box
+          aria-hidden="true"
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            height: 18,
+          }}
+        >
+          <Box
+            sx={{
+              width: "1px",
+              height: "100%",
+              bgcolor: chrome.connectorBg,
+            }}
+          />
+        </Box>
+      )}
+    </Box>
+  );
+};
+
 const DataFlowStage = () => {
   const isDark = useIsDarkMode();
   const reducedMotion = useMediaQuery(reducedMotionQuery);
@@ -300,7 +443,7 @@ const DataFlowStage = () => {
   const nodes = buildDataFlowNodes(isLocal, disclosure);
 
   return (
-    <Stack spacing={3.25} sx={{ width: "100%", maxWidth: 300 }}>
+    <Stack spacing={2.25} sx={{ width: "100%", maxWidth: 360 }}>
       <Stack
         direction="row"
         spacing={1}
@@ -310,26 +453,36 @@ const DataFlowStage = () => {
           variant="caption"
           sx={{
             color: "text.secondary",
-            fontWeight: 540,
-            letterSpacing: "0.01em",
+            fontFamily: "var(--font-data)",
+            fontSize: "0.7rem",
+            letterSpacing: "0.02em",
+            textTransform: "uppercase",
           }}
         >
           <FormattedMessage defaultMessage="Audio path" />
         </Typography>
         <Stack
           direction="row"
-          spacing={0.5}
+          spacing={0.6}
           sx={{
             alignItems: "center",
+            px: 1,
+            py: 0.35,
+            borderRadius: RADIUS_PILL,
+            bgcolor: isDark ? highlight(0.06) : ink(0.05),
+            border: isDark ? hairline.dark(0.09) : hairline.light(0.07),
             color: isLocal ? "success.main" : "text.secondary",
           }}
         >
           {isLocal ? (
-            <Lock size={12} strokeWidth={2} aria-hidden="true" />
+            <Lock size={11} strokeWidth={2.1} aria-hidden="true" />
           ) : (
-            <Cloud size={12} strokeWidth={1.9} aria-hidden="true" />
+            <Cloud size={11} strokeWidth={1.9} aria-hidden="true" />
           )}
-          <Typography variant="caption" sx={{ fontWeight: 560 }}>
+          <Typography
+            variant="caption"
+            sx={{ fontSize: "0.7rem", fontWeight: 560, lineHeight: 1 }}
+          >
             {isLocal ? (
               <FormattedMessage defaultMessage="On device" />
             ) : (
@@ -341,63 +494,15 @@ const DataFlowStage = () => {
 
       <Stack spacing={0}>
         {nodes.map((node, index) => (
-          <Box key={node.key}>
-            <motion.div
-              initial={reducedMotion ? false : { opacity: 0.65, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={reducedMotion ? { duration: 0 } : { duration: 0.22 }}
-            >
-              <Stack
-                direction="row"
-                spacing={2}
-                sx={{ alignItems: "flex-start" }}
-              >
-                <Box
-                  aria-hidden="true"
-                  sx={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: RADIUS_PILL,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    bgcolor: isDark ? highlight(0.08) : highlight(0.95),
-                    border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
-                    color: "text.primary",
-                    flexShrink: 0,
-                  }}
-                >
-                  {node.icon}
-                </Box>
-                <Box sx={{ pt: 0.2, minWidth: 0 }}>
-                  <Typography
-                    variant="body2"
-                    sx={{ fontWeight: 560, letterSpacing: "-0.01em" }}
-                  >
-                    {node.title}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    sx={{ color: "text.secondary", display: "block", mt: 0.15 }}
-                  >
-                    {node.detail}
-                  </Typography>
-                </Box>
-              </Stack>
-            </motion.div>
-            {index < nodes.length - 1 && (
-              <Box
-                aria-hidden="true"
-                sx={{
-                  width: "1px",
-                  height: 28,
-                  ml: "16.5px",
-                  my: 0.75,
-                  bgcolor: isDark ? highlight(0.14) : ink(0.12),
-                }}
-              />
-            )}
-          </Box>
+          <DataFlowNodeCard
+            key={node.key}
+            node={node}
+            index={index}
+            total={nodes.length}
+            isLocal={isLocal}
+            isDark={isDark}
+            reducedMotion={reducedMotion}
+          />
         ))}
       </Stack>
 
@@ -406,7 +511,7 @@ const DataFlowStage = () => {
           variant="caption"
           sx={{
             color: "text.secondary",
-            pt: 2,
+            pt: 1.5,
             borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.07),
             lineHeight: 1.5,
           }}
@@ -1264,6 +1369,7 @@ const ApiProvidersSection = ({
         startIcon={<KeyRound size={14} strokeWidth={1.85} />}
         endIcon={<ArrowRight size={14} strokeWidth={1.85} />}
         onClick={onOpenQuickSetup}
+        sx={{ ml: -0.75, px: 0.75, color: "text.secondary" }}
       >
         <FormattedMessage defaultMessage="Quick Deepgram / Groq setup" />
       </Button>

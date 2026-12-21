@@ -1,6 +1,26 @@
 import { accent, darkInk, highlight, ink } from "./palette";
 
 /**
+ * Shared sx override clearing MUI dark-mode `elevatedButtonStyle` shadow so
+ * flat monochrome CTAs sit cleanly on tonal studio planes.
+ */
+export const flatCtaShadowSx = (theme: {
+  applyStyles: (
+    scheme: "dark",
+    styles: Record<string, unknown>,
+  ) => Record<string, unknown>;
+}) => ({
+  boxShadow: "none",
+  "&:hover": { boxShadow: "none" },
+  "&:active": { boxShadow: "none" },
+  ...theme.applyStyles("dark", {
+    boxShadow: "none",
+    "&:hover": { boxShadow: "none" },
+    "&:active": { boxShadow: "none" },
+  }),
+});
+
+/**
  * The top-lit emboss on its own, without the drop.
  *
  * Split out so a surface that has to read as a separate plane can borrow the rim

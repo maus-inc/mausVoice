@@ -1,5 +1,10 @@
-import { RADIUS_CARD, RADIUS_INPUT } from "../../styles/radii";
-import { HardDrive, Lock, Mic } from "lucide-react";
+import {
+  RADIUS_CARD,
+  RADIUS_CONTROL,
+  RADIUS_INPUT,
+  RADIUS_PILL,
+} from "../../styles/radii";
+import { ArrowRight, HardDrive, Lock, Mic } from "lucide-react";
 import { Box, Button, Stack, Typography, useMediaQuery } from "@mui/material";
 import { motion } from "framer-motion";
 import { useEffect } from "react";
@@ -16,94 +21,186 @@ import {
   fadeVariants,
   reducedMotionQuery,
 } from "../../styles/motion";
-import { highlight, ink } from "../../styles/palette";
-import { hairline } from "../../styles/shadows";
+import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
+import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { isPersonalUseEnabled } from "../../utils/personal-use.utils";
 import { getShouldGoToOnboarding } from "../../utils/user.utils";
 import { Logo } from "../common/Logo";
 import { VectorField } from "./VectorField";
 
-const HIGHLIGHTS = [
+const PREVIEW_WAVE_BARS = [
+  0.24, 0.42, 0.68, 0.48, 0.9, 0.62, 0.78, 0.36, 0.56, 0.3, 0.2,
+] as const;
+
+const CAPABILITIES = [
   {
     key: "local",
     icon: Lock,
     title: <FormattedMessage defaultMessage="On-device or your own key" />,
-    detail: (
-      <FormattedMessage defaultMessage="Run Whisper or Parakeet locally, or connect Deepgram and Groq." />
-    ),
   },
   {
     key: "shortcut",
     icon: Mic,
     title: <FormattedMessage defaultMessage="Hold, speak, release" />,
-    detail: (
-      <FormattedMessage defaultMessage="Dictate straight into any app with one global shortcut." />
-    ),
   },
   {
     key: "private",
     icon: HardDrive,
     title: <FormattedMessage defaultMessage="No account required" />,
-    detail: (
-      <FormattedMessage defaultMessage="Settings and history stay locally on this computer." />
-    ),
   },
 ] as const;
 
-const WelcomeHighlights = ({ isDark }: { isDark: boolean }) => (
+const LiveCapsulePreview = ({ isDark }: { isDark: boolean }) => (
   <Stack
-    spacing={0}
+    spacing={1.25}
+    aria-hidden="true"
     sx={{
       width: "100%",
-      maxWidth: 440,
-      borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+      maxWidth: 484,
+      px: 2.5,
+      py: 1.85,
+      borderRadius: RADIUS_CARD,
+      bgcolor: isDark
+        ? surfaceAlpha(surfaces.dark.level1, 0.88)
+        : surfaceAlpha(surfaces.light.level1, 0.96),
+      border: isDark ? hairline.dark(0.11) : hairline.light(0.09),
+      boxShadow: isDark
+        ? `0 22px 48px -24px ${ink(0.85)}, inset 0 1px 0 ${highlight(0.08)}`
+        : `0 18px 40px -24px ${ink(0.16)}, inset 0 1px 0 ${highlight(0.9)}`,
     }}
   >
-    {HIGHLIGHTS.map(({ key, icon: Icon, title, detail }) => (
+    <Stack
+      direction="row"
+      spacing={1.25}
+      sx={{ alignItems: "center", justifyContent: "space-between" }}
+    >
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <Box
+          component="span"
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            minWidth: 26,
+            height: 22,
+            px: 0.75,
+            borderRadius: RADIUS_CONTROL,
+            fontFamily: "var(--font-pixel)",
+            fontSize: "0.7rem",
+            lineHeight: 1,
+            color: "text.primary",
+            bgcolor: isDark ? highlight(0.11) : ink(0.065),
+            border: isDark ? hairline.dark(0.14) : hairline.light(0.12),
+            boxShadow: isDark ? `0 1px 0 ${ink(0.7)}` : `0 1px 0 ${ink(0.1)}`,
+          }}
+        >
+          Fn
+        </Box>
+        <Stack
+          direction="row"
+          spacing="2.5px"
+          sx={{ alignItems: "center", height: 18 }}
+        >
+          {PREVIEW_WAVE_BARS.map((ratio, idx) => (
+            <Box
+              key={idx}
+              sx={{
+                width: 2.5,
+                height: Math.max(4, Math.round(ratio * 16)),
+                borderRadius: RADIUS_PILL,
+                bgcolor:
+                  idx >= 2 && idx <= 6
+                    ? "success.main"
+                    : isDark
+                      ? highlight(0.4)
+                      : ink(0.32),
+              }}
+            />
+          ))}
+        </Stack>
+      </Stack>
+
+      <Stack direction="row" spacing={0.55} sx={{ alignItems: "center" }}>
+        <Box
+          sx={{
+            width: 6,
+            height: 6,
+            borderRadius: RADIUS_PILL,
+            bgcolor: "success.main",
+          }}
+        />
+        <Typography
+          variant="caption"
+          sx={{
+            fontFamily: "var(--font-data)",
+            fontSize: "0.68rem",
+            color: "text.secondary",
+          }}
+        >
+          <FormattedMessage defaultMessage="On device" />
+        </Typography>
+      </Stack>
+    </Stack>
+
+    <Typography
+      variant="body2"
+      sx={{
+        textAlign: "left",
+        fontSize: "0.9rem",
+        fontWeight: 480,
+        letterSpacing: "-0.01em",
+        color: "text.primary",
+        lineHeight: 1.45,
+        pt: 0.75,
+        borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.06),
+      }}
+    >
+      <FormattedMessage defaultMessage="Speak anywhere. Your words land right where your cursor is." />
+      <Box
+        component="span"
+        sx={{
+          display: "inline-block",
+          width: 1.5,
+          height: "0.95em",
+          ml: 0.35,
+          verticalAlign: "-0.12em",
+          borderRadius: RADIUS_PILL,
+          bgcolor: isDark ? highlight(0.75) : ink(0.72),
+        }}
+      />
+    </Typography>
+  </Stack>
+);
+
+const CapabilityStrip = () => (
+  <Stack
+    direction={{ xs: "column", sm: "row" }}
+    spacing={{ xs: 1.25, sm: 2.5 }}
+    sx={{
+      alignItems: "center",
+      justifyContent: "center",
+      flexWrap: "wrap",
+    }}
+  >
+    {CAPABILITIES.map(({ key, icon: Icon, title }) => (
       <Stack
         key={key}
         direction="row"
-        spacing={2}
-        sx={{
-          alignItems: "flex-start",
-          py: 1.75,
-          borderBottom: isDark ? hairline.dark(0.06) : hairline.light(0.06),
-        }}
+        spacing={0.75}
+        sx={{ alignItems: "center", color: "text.secondary" }}
       >
-        <Box
-          aria-hidden="true"
+        <Icon size={13} strokeWidth={1.85} aria-hidden="true" />
+        <Typography
+          variant="caption"
           sx={{
-            mt: 0.35,
+            fontSize: "0.75rem",
+            fontWeight: 500,
             color: "text.secondary",
-            display: "inline-flex",
-            flexShrink: 0,
+            whiteSpace: "nowrap",
           }}
         >
-          <Icon size={16} strokeWidth={1.75} />
-        </Box>
-        <Box sx={{ minWidth: 0, textAlign: "left" }}>
-          <Typography
-            variant="body2"
-            sx={{
-              fontWeight: 560,
-              letterSpacing: "-0.01em",
-              color: "text.primary",
-            }}
-          >
-            {title}
-          </Typography>
-          <Typography
-            variant="caption"
-            sx={{
-              color: "text.secondary",
-              display: "block",
-              lineHeight: 1.45,
-              mt: 0.25,
-            }}
-          >
-            {detail}
-          </Typography>
-        </Box>
+          {title}
+        </Typography>
       </Stack>
     ))}
   </Stack>
@@ -169,34 +266,34 @@ export default function WelcomePage() {
           initial={enterInitial}
           animate={enterAnimate}
           transition={enterTransition}
-          style={{ width: "100%", maxWidth: 460 }}
+          style={{ width: "100%", maxWidth: 560 }}
         >
           <Stack
-            spacing={4}
+            spacing={3.75}
             sx={{
               alignItems: "center",
               textAlign: "center",
               width: "100%",
             }}
           >
-            <Stack spacing={2} sx={{ alignItems: "center" }}>
+            <Stack spacing={2.25} sx={{ alignItems: "center" }}>
               <Box
                 sx={{
                   display: "inline-flex",
                   borderRadius: RADIUS_CARD,
                   boxShadow: isDark
-                    ? `0 16px 40px -12px ${ink(0.75)}, inset 0 1px 0 ${highlight(0.14)}`
-                    : `0 14px 36px -14px ${ink(0.24)}`,
+                    ? `0 20px 44px -14px ${ink(0.85)}, inset 0 1px 0 ${highlight(0.18)}`
+                    : `0 18px 36px -14px ${ink(0.28)}`,
                 }}
               >
-                <Logo width="3.5rem" height="3.5rem" />
+                <Logo width="3.75rem" height="3.75rem" />
               </Box>
-              <Stack spacing={1} sx={{ alignItems: "center" }}>
+              <Stack spacing={0.9} sx={{ alignItems: "center" }}>
                 <Typography
                   component="h1"
                   sx={{
                     fontFamily: "var(--font-display)",
-                    fontSize: { xs: "2.35rem", sm: "2.85rem" },
+                    fontSize: { xs: "2.6rem", sm: "3.25rem" },
                     fontWeight: 500,
                     letterSpacing: "-0.02em",
                     lineHeight: 1.04,
@@ -206,41 +303,45 @@ export default function WelcomePage() {
                   mausVoice
                 </Typography>
                 <Typography
-                  variant="body1"
+                  variant="body2"
                   sx={{
                     color: "text.secondary",
-                    fontSize: "0.98rem",
+                    fontSize: "0.95rem",
                     lineHeight: 1.5,
-                    maxWidth: 340,
+                    maxWidth: 380,
                     textWrap: "balance",
                   }}
                 >
-                  <FormattedMessage defaultMessage="Speak anywhere. Your words land right where your cursor is." />
+                  <FormattedMessage defaultMessage="Run a private model on this computer or bring your own API key." />
                 </Typography>
               </Stack>
             </Stack>
 
-            <WelcomeHighlights isDark={isDark} />
+            <LiveCapsulePreview isDark={isDark} />
 
-            <Stack spacing={1.5} sx={{ width: "100%", maxWidth: 340 }}>
+            <Stack
+              spacing={1.5}
+              sx={{ width: "100%", maxWidth: 280, alignItems: "center" }}
+            >
               <Button
                 variant="contained"
                 size="large"
                 fullWidth
+                endIcon={<ArrowRight size={17} strokeWidth={1.9} />}
                 onClick={handleGetStarted}
-                sx={{
+                sx={(theme) => ({
                   borderRadius: RADIUS_INPUT,
-                  py: 1.35,
+                  py: 1.25,
                   fontSize: "0.95rem",
                   fontWeight: 560,
                   letterSpacing: "-0.01em",
-                  boxShadow: "none",
                   transition: cssTransition("transform", duration.instant),
-                  "&:hover": { boxShadow: "none" },
+                  ...flatCtaShadowSx(theme),
                   "&:active": {
+                    boxShadow: "none",
                     transform: "scale(0.975)",
                   },
-                }}
+                })}
               >
                 <FormattedMessage defaultMessage="Start setup" />
               </Button>
@@ -250,7 +351,7 @@ export default function WelcomePage() {
                   color: "text.secondary",
                   textAlign: "center",
                   lineHeight: 1.45,
-                  textWrap: "balance",
+                  whiteSpace: { sm: "nowrap" },
                 }}
               >
                 <FormattedMessage defaultMessage="A few quick steps. Change anything later in Settings." />
@@ -267,6 +368,8 @@ export default function WelcomePage() {
                 </Button>
               )}
             </Stack>
+
+            <CapabilityStrip />
           </Stack>
         </motion.div>
       </Stack>

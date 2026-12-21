@@ -1,4 +1,4 @@
-import { RADIUS_INPUT } from "../../styles/radii";
+import { RADIUS_CARD, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import { Check, ExternalLink, Lock, TriangleAlert } from "lucide-react";
 import {
   Alert,
@@ -21,6 +21,7 @@ import {
 } from "../../actions/personal-use.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
+import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { apiKeyNeedsReentry, isApiKeyUsable } from "../../utils/api-key.utils";
@@ -232,75 +233,180 @@ const ProviderKeySection = ({
   );
 };
 
-const CredentialsPreviewStage = () => {
+const ProviderVaultRow = ({
+  provider,
+  name,
+  summary,
+  connected,
+  isDark,
+}: {
+  provider: "deepgram" | "groq";
+  name: React.ReactNode;
+  summary: React.ReactNode;
+  connected: boolean;
+  isDark: boolean;
+}) => (
+  <Stack
+    direction="row"
+    spacing={1.5}
+    sx={{
+      alignItems: "flex-start",
+      px: 1.75,
+      py: 1.5,
+      borderRadius: RADIUS_CARD,
+      bgcolor: isDark ? highlight(0.035) : highlight(0.9),
+      border: isDark ? hairline.dark(0.09) : hairline.light(0.075),
+    }}
+  >
+    <Box
+      sx={{
+        width: 32,
+        height: 32,
+        borderRadius: RADIUS_INPUT,
+        bgcolor: isDark ? highlight(0.07) : ink(0.045),
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+        mt: 0.15,
+      }}
+    >
+      <ProviderLogo provider={provider} size={17} />
+    </Box>
+    <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Stack
+        direction="row"
+        spacing={1}
+        sx={{ alignItems: "center", justifyContent: "space-between", mb: 0.25 }}
+      >
+        <Typography variant="body2" sx={{ fontWeight: 560 }}>
+          {name}
+        </Typography>
+        <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+          <Box
+            aria-hidden="true"
+            sx={{
+              width: 6,
+              height: 6,
+              borderRadius: RADIUS_PILL,
+              bgcolor: connected
+                ? "success.main"
+                : isDark
+                  ? highlight(0.24)
+                  : ink(0.2),
+            }}
+          />
+          <Typography
+            variant="caption"
+            sx={{
+              fontSize: "0.68rem",
+              fontWeight: 520,
+              color: connected ? "success.main" : "text.secondary",
+            }}
+          >
+            {connected ? (
+              <FormattedMessage defaultMessage="Connected" />
+            ) : (
+              <FormattedMessage defaultMessage="Not added" />
+            )}
+          </Typography>
+        </Stack>
+      </Stack>
+      <Typography
+        variant="caption"
+        sx={{ color: "text.secondary", lineHeight: 1.45, display: "block" }}
+      >
+        {summary}
+      </Typography>
+    </Box>
+  </Stack>
+);
+
+const CredentialsPreviewStage = ({
+  deepgramReady,
+  groqReady,
+}: {
+  deepgramReady: boolean;
+  groqReady: boolean;
+}) => {
   const isDark = useIsDarkMode();
   return (
-    <Stack spacing={3} sx={{ width: "100%", maxWidth: 340 }}>
-      <Stack spacing={1.25}>
-        <Box
-          aria-hidden="true"
-          sx={{ color: "text.secondary", display: "inline-flex" }}
-        >
-          <Lock size={20} strokeWidth={1.6} />
-        </Box>
-        <Typography
-          sx={{
-            fontSize: "1.05rem",
-            fontWeight: 560,
-            letterSpacing: "-0.02em",
-            color: "text.primary",
-          }}
-        >
-          <FormattedMessage defaultMessage="Stored only on this device" />
-        </Typography>
-        <Typography
-          variant="caption"
-          sx={{ color: "text.secondary", lineHeight: 1.55 }}
-        >
-          <FormattedMessage defaultMessage="API keys stay in local encrypted storage and connect directly from your computer to the provider. mausVoice never proxies your audio or keys." />
-        </Typography>
-      </Stack>
-
+    <Stack spacing={0} sx={{ width: "100%", maxWidth: 360 }}>
       <Stack
-        spacing={2}
+        direction="row"
+        spacing={1.25}
         sx={{
-          pt: 2.5,
-          borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+          alignItems: "center",
+          px: 1.75,
+          py: 1.35,
+          borderRadius: RADIUS_CARD,
+          bgcolor: isDark
+            ? surfaceAlpha(surfaces.dark.level2, 0.92)
+            : highlight(0.95),
+          border: isDark ? hairline.dark(0.13) : hairline.light(0.1),
         }}
       >
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
-          <Box sx={{ mt: 0.25, flexShrink: 0 }}>
-            <ProviderLogo provider="deepgram" size={18} />
-          </Box>
-          <Box>
-            <Typography variant="body2" sx={{ fontWeight: 560 }}>
-              <FormattedMessage defaultMessage="Deepgram" />
-            </Typography>
-            <Typography
-              variant="caption"
-              sx={{ color: "text.secondary", lineHeight: 1.45 }}
-            >
-              <FormattedMessage defaultMessage="Streams audio live as you speak. Requires API credits, separate from consumer apps." />
-            </Typography>
-          </Box>
-        </Stack>
+        <Box
+          aria-hidden="true"
+          sx={{
+            width: 32,
+            height: 32,
+            borderRadius: RADIUS_INPUT,
+            bgcolor: isDark ? highlight(0.08) : ink(0.055),
+            color: "success.main",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          <Lock size={15} strokeWidth={1.9} />
+        </Box>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            variant="body2"
+            sx={{ fontWeight: 560, letterSpacing: "-0.01em" }}
+          >
+            <FormattedMessage defaultMessage="Stored only on this device" />
+          </Typography>
+          <Typography
+            variant="caption"
+            sx={{ color: "text.secondary", display: "block", lineHeight: 1.35 }}
+          >
+            <FormattedMessage defaultMessage="API keys stay in local encrypted storage and connect directly from your computer to the provider. mausVoice never proxies your audio or keys." />
+          </Typography>
+        </Box>
+      </Stack>
 
-        <Stack direction="row" spacing={1.5} sx={{ alignItems: "flex-start" }}>
-          <Box sx={{ mt: 0.25, flexShrink: 0 }}>
-            <ProviderLogo provider="groq" size={18} />
-          </Box>
-          <Box>
-            <Typography variant="body2" sx={{ fontWeight: 560 }}>
-              <FormattedMessage defaultMessage="Groq" />
-            </Typography>
-            <Typography
-              variant="caption"
-              sx={{ color: "text.secondary", lineHeight: 1.45 }}
-            >
-              <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
-            </Typography>
-          </Box>
-        </Stack>
+      <Box
+        aria-hidden="true"
+        sx={{
+          width: "1px",
+          height: 20,
+          alignSelf: "center",
+          bgcolor: isDark ? highlight(0.18) : ink(0.16),
+        }}
+      />
+
+      <Stack spacing={1.25}>
+        <ProviderVaultRow
+          provider="deepgram"
+          name={<FormattedMessage defaultMessage="Deepgram" />}
+          summary={
+            <FormattedMessage defaultMessage="Streams audio live as you speak. Requires API credits, separate from consumer apps." />
+          }
+          connected={deepgramReady}
+          isDark={isDark}
+        />
+        <ProviderVaultRow
+          provider="groq"
+          name={<FormattedMessage defaultMessage="Groq" />}
+          summary={
+            <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
+          }
+          connected={groqReady}
+          isDark={isDark}
+        />
       </Stack>
     </Stack>
   );
@@ -601,7 +707,17 @@ export const PersonalCredentialsForm = () => {
         confirmLabel={<FormattedMessage defaultMessage="Skip for now" />}
         cancelButtonProps={{ autoFocus: true }}
       />
-      <DualPaneLayout left={form} right={<CredentialsPreviewStage />} />
+      <DualPaneLayout
+        left={form}
+        right={
+          <CredentialsPreviewStage
+            deepgramReady={
+              state.deepgramUsable || Boolean(state.trimmedDeepgram)
+            }
+            groqReady={state.groqUsable || Boolean(state.trimmedGroq)}
+          />
+        }
+      />
     </>
   );
 };

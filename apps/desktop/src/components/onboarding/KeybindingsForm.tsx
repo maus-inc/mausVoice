@@ -1,4 +1,4 @@
-import { RADIUS_CARD, RADIUS_INPUT } from "../../styles/radii";
+import { RADIUS_CARD, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import { ArrowRight, Check, RefreshCw, TriangleAlert } from "lucide-react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import type { RefObject } from "react";
@@ -7,6 +7,7 @@ import { goToOnboardingPage } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { cssTransition, duration } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
+import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { KeyPressSimulator } from "../common/KeyPressSimulator";
@@ -159,12 +160,25 @@ const KeybindingsStage = ({
       },
     })}
   >
-    <KeybindingStatusLine
-      isListening={isListening}
-      listenerUnavailable={listenerUnavailable}
-      comboCurrentlyHeld={comboCurrentlyHeld}
-      shortcutDetected={shortcutDetected}
-    />
+    <Stack
+      direction="row"
+      spacing={0.6}
+      sx={{
+        alignItems: "center",
+        px: 1.25,
+        py: 0.45,
+        borderRadius: RADIUS_PILL,
+        bgcolor: isDark ? highlight(0.06) : ink(0.05),
+        border: isDark ? hairline.dark(0.08) : hairline.light(0.06),
+      }}
+    >
+      <KeybindingStatusLine
+        isListening={isListening}
+        listenerUnavailable={listenerUnavailable}
+        comboCurrentlyHeld={comboCurrentlyHeld}
+        shortcutDetected={shortcutDetected}
+      />
+    </Stack>
 
     <Box
       sx={{
@@ -173,8 +187,17 @@ const KeybindingsStage = ({
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        minHeight: 168,
+        minHeight: 210,
         width: "100%",
+        maxWidth: 320,
+        borderRadius: RADIUS_CARD,
+        bgcolor: isDark ? highlight(0.03) : highlight(0.75),
+        border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
+        boxShadow: isDark
+          ? `inset 0 1px 0 ${highlight(0.06)}`
+          : `inset 0 1px 0 ${highlight(0.95)}`,
+        px: 3,
+        py: 4,
       }}
     >
       <KeycapPreview
@@ -234,18 +257,17 @@ export const KeybindingsForm = () => {
         }}
         endIcon={<ArrowRight size={16} strokeWidth={1.85} />}
         disabled={!canConfirm}
-        sx={{
+        sx={(theme) => ({
           borderRadius: RADIUS_INPUT,
           px: 2.5,
           py: 1,
           fontWeight: 560,
           letterSpacing: "-0.01em",
           whiteSpace: "nowrap",
-          boxShadow: "none",
           transition: cssTransition("transform", duration.instant),
-          "&:hover": { boxShadow: "none" },
-          "&:active": { transform: "scale(0.975)" },
-        }}
+          ...flatCtaShadowSx(theme),
+          "&:active": { boxShadow: "none", transform: "scale(0.975)" },
+        })}
       >
         <FormattedMessage defaultMessage="It works" />
       </Button>

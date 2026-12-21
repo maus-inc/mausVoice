@@ -34,6 +34,131 @@ import type { TutorialReadiness } from "./tutorial-readiness";
 export type PracticeTemplate = "message" | "email";
 const PRACTICE_TEMPLATES: readonly PracticeTemplate[] = ["message", "email"];
 
+const CapturePillWaveform = ({ isListening }: { isListening: boolean }) => (
+  <Stack
+    direction="row"
+    spacing="2px"
+    aria-hidden="true"
+    sx={{ alignItems: "center", height: 12, ml: 0.25 }}
+  >
+    {[0.35, 0.75, 1, 0.6, 0.35].map((r, i) => (
+      <Box
+        key={i}
+        sx={{
+          width: 2,
+          height: Math.max(3, Math.round(r * 11)),
+          borderRadius: RADIUS_PILL,
+          bgcolor: isListening ? "error.main" : onDark(0.45),
+        }}
+      />
+    ))}
+  </Stack>
+);
+
+const resolveCapturePillContent = ({
+  isListening,
+  isTranscribing,
+  dictationVerified,
+  readiness,
+}: {
+  isListening: boolean;
+  isTranscribing: boolean;
+  dictationVerified: boolean;
+  readiness: TutorialReadiness;
+}): { leading: React.ReactNode; label: React.ReactNode } => {
+  if (dictationVerified) {
+    return {
+      leading: (
+        <Box
+          component="span"
+          aria-hidden="true"
+          sx={{
+            color: "success.main",
+            display: "inline-flex",
+            alignItems: "center",
+          }}
+        >
+          <Check size={13} strokeWidth={2.4} />
+        </Box>
+      ),
+      label: <FormattedMessage defaultMessage="Dictation confirmed" />,
+    };
+  }
+  if (isListening) {
+    return {
+      leading: (
+        <Box
+          component="span"
+          aria-hidden="true"
+          sx={{
+            width: 7,
+            height: 7,
+            borderRadius: RADIUS_PILL,
+            bgcolor: "error.main",
+            flexShrink: 0,
+          }}
+        />
+      ),
+      label: <FormattedMessage defaultMessage="Listening" />,
+    };
+  }
+  if (isTranscribing) {
+    return {
+      leading: (
+        <CircularProgress
+          size={11}
+          aria-hidden="true"
+          sx={{ color: onDark(0.85) }}
+        />
+      ),
+      label: <FormattedMessage defaultMessage="Transcribing" />,
+    };
+  }
+  if (readiness === "checking") {
+    return {
+      leading: (
+        <CircularProgress
+          size={11}
+          aria-hidden="true"
+          sx={{ color: onDark(0.75) }}
+        />
+      ),
+      label: <FormattedMessage defaultMessage="Checking setup..." />,
+    };
+  }
+  if (readiness !== "ready") {
+    return {
+      leading: (
+        <Box
+          component="span"
+          aria-hidden="true"
+          sx={{ color: "warning.main", display: "inline-flex" }}
+        >
+          <TriangleAlert size={12} strokeWidth={2.1} />
+        </Box>
+      ),
+      label:
+        readiness === "unavailable" ? (
+          <FormattedMessage defaultMessage="Unavailable" />
+        ) : (
+          <FormattedMessage defaultMessage="Setup needed" />
+        ),
+    };
+  }
+  return {
+    leading: (
+      <Box
+        component="span"
+        aria-hidden="true"
+        sx={{ color: onDark(0.7), display: "inline-flex" }}
+      >
+        <Mic size={12} strokeWidth={1.9} />
+      </Box>
+    ),
+    label: <FormattedMessage defaultMessage="Hold shortcut to dictate" />,
+  };
+};
+
 const FloatingCapturePill = ({
   isListening,
   isTranscribing,
@@ -46,103 +171,29 @@ const FloatingCapturePill = ({
   readiness: TutorialReadiness;
 }) => {
   const pillBg = surfaceAlpha(surfaces.dark.level1, 0.94);
-  let leading: React.ReactNode;
-  let label: React.ReactNode;
-
-  if (dictationVerified) {
-    leading = (
-      <Box
-        component="span"
-        aria-hidden="true"
-        sx={{
-          color: "success.main",
-          display: "inline-flex",
-          alignItems: "center",
-        }}
-      >
-        <Check size={13} strokeWidth={2.4} />
-      </Box>
-    );
-    label = <FormattedMessage defaultMessage="Dictation confirmed" />;
-  } else if (isListening) {
-    leading = (
-      <Box
-        component="span"
-        aria-hidden="true"
-        sx={{
-          width: 7,
-          height: 7,
-          borderRadius: RADIUS_PILL,
-          bgcolor: "error.main",
-          flexShrink: 0,
-        }}
-      />
-    );
-    label = <FormattedMessage defaultMessage="Listening" />;
-  } else if (isTranscribing) {
-    leading = (
-      <CircularProgress
-        size={11}
-        aria-hidden="true"
-        sx={{ color: onDark(0.85) }}
-      />
-    );
-    label = <FormattedMessage defaultMessage="Transcribing" />;
-  } else if (readiness === "checking") {
-    leading = (
-      <CircularProgress
-        size={11}
-        aria-hidden="true"
-        sx={{ color: onDark(0.75) }}
-      />
-    );
-    label = <FormattedMessage defaultMessage="Checking setup..." />;
-  } else if (readiness !== "ready") {
-    leading = (
-      <Box
-        component="span"
-        aria-hidden="true"
-        sx={{ color: "warning.main", display: "inline-flex" }}
-      >
-        <TriangleAlert size={12} strokeWidth={2.1} />
-      </Box>
-    );
-    label =
-      readiness === "unavailable" ? (
-        <FormattedMessage defaultMessage="Unavailable" />
-      ) : (
-        <FormattedMessage defaultMessage="Setup needed" />
-      );
-  } else {
-    leading = (
-      <Box
-        component="span"
-        aria-hidden="true"
-        sx={{ color: onDark(0.7), display: "inline-flex" }}
-      >
-        <Mic size={12} strokeWidth={1.9} />
-      </Box>
-    );
-    label = <FormattedMessage defaultMessage="Hold shortcut to dictate" />;
-  }
+  const { leading, label } = resolveCapturePillContent({
+    isListening,
+    isTranscribing,
+    dictationVerified,
+    readiness,
+  });
+  const showWave = (readiness === "ready" || isListening) && !dictationVerified;
 
   return (
     <Stack
       direction="row"
-      spacing={0.9}
+      spacing={1.1}
       sx={{
         alignItems: "center",
         alignSelf: "center",
-        px: 1.75,
-        py: 0.75,
+        px: 2,
+        py: 0.85,
         borderRadius: RADIUS_PILL,
         bgcolor: pillBg,
         color: onDark(0.92),
-        border: `1px solid ${highlight(0.1)}`,
-        boxShadow: `0 12px 28px -10px ${ink(0.5)}`,
-        mt: -2,
-        position: "relative",
-        zIndex: 1,
+        border: `1px solid ${highlight(0.11)}`,
+        boxShadow: `0 12px 28px -12px ${ink(0.55)}`,
+        mt: 2.25,
       }}
     >
       {leading}
@@ -157,6 +208,7 @@ const FloatingCapturePill = ({
       >
         {label}
       </Typography>
+      {showWave && <CapturePillWaveform isListening={isListening} />}
     </Stack>
   );
 };
@@ -208,6 +260,16 @@ const READINESS_BADGE_MAP: Record<
   },
 };
 
+const resolveStatusBadgeSpec = (
+  readiness: TutorialReadiness,
+  lastOutcome: OnboardingDictationOutcome | null,
+) => {
+  if (lastOutcome && lastOutcome.status !== "completed") {
+    return OUTCOME_BADGE_MAP[lastOutcome.status];
+  }
+  return readiness === "ready" ? READINESS_BADGE_MAP.ready : null;
+};
+
 const PracticeStatusBadge = ({
   readiness,
   dictationVerified,
@@ -257,10 +319,8 @@ const PracticeStatusBadge = ({
       </Typography>
     );
   }
-  const spec =
-    lastOutcome && lastOutcome.status !== "completed"
-      ? OUTCOME_BADGE_MAP[lastOutcome.status]
-      : READINESS_BADGE_MAP[readiness];
+  const spec = resolveStatusBadgeSpec(readiness, lastOutcome);
+  if (!spec) return null;
   return (
     <Typography
       variant="caption"
@@ -562,7 +622,7 @@ const PracticeComposeEditor = ({
   const name = userName || intl.formatMessage({ defaultMessage: "me" });
 
   return (
-    <Box sx={{ p: 2.25, pb: 3.75 }}>
+    <Box sx={{ p: 2.25, pb: 2.5 }}>
       {!isMessage && <EmailComposeMeta isDark={isDark} />}
       <TextField
         inputRef={inputRef}
@@ -580,6 +640,19 @@ const PracticeComposeEditor = ({
           },
           { name },
         )}
+        sx={{
+          "& .MuiInputBase-input, & .MuiInputLabel-root": {
+            fontFamily: "var(--font-ui)",
+          },
+          "& .MuiInputBase-input": {
+            fontSize: "0.9rem",
+            lineHeight: 1.55,
+          },
+          "& .MuiInputBase-input::placeholder": {
+            fontFamily: "var(--font-ui)",
+            opacity: 0.65,
+          },
+        }}
         slotProps={{
           input: { disableUnderline: true },
           inputLabel: { shrink: true },
