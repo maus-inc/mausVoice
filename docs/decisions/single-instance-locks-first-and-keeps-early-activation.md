@@ -56,7 +56,7 @@ the marker, so this cannot swallow a click.
 The trigger for a duplicate is now closed at the mechanism the plugin documents,
 rather than by hiding a second window after it exists.
 
-The plugin itself has one gap this change does not close, on Windows: its second
+The plugin itself has one gap this change does not close, on Windows. Its second
 launch path exits only when it can find the message window, so a second process
 that arrives between the mutex being created and that window being created runs
 in full. Closing that would need a second process-level guard, which the issue
@@ -65,7 +65,7 @@ few instructions between two calls in the plugin's setup hook.
 
 A launch that arrives before the dashboard exists now activates it, where it used
 to do nothing. That is a deliberate behaviour change and it is what the issue asks
-for. It is also why the deferred activation overrides a `TrayOnly` startup: the
+for. It is also why the deferred activation overrides a `TrayOnly` startup. The
 person asked for the dashboard by launching again.
 
 Registering the plugin first moves its setup hook ahead of the logging plugin's,
@@ -76,7 +76,7 @@ file. The app has no window and no session to show one in either way, so the
 cheaper side of that trade is the documented plugin order.
 
 The log now separates the three events a duplicate-window report has to tell
-apart: `Primary launch (autostart=..)`, `Secondary launch request ...`, and
+apart. `Primary launch (autostart=..)`, `Secondary launch request ...`, and
 `Dashboard activated`. `startup-diagnostics.txt` gains a `Launch:` line for the
 same reason.
 
@@ -85,7 +85,7 @@ original process to exit before launching the elevated copy, so the guard is fre
 when the replacement starts.
 
 The updater relaunch is untouched. `relaunchApp` calls the process plugin's
-`relaunch`, which reaches Tauri's `restart`: it spawns the replacement with
+`relaunch`, which reaches Tauri's `restart`. It spawns the replacement with
 `Command::spawn` and then calls `exit(0)`. The replacement needs a full dynamic
 link and Tauri build before it reaches the guard, which is far longer than the
 parent's exit, so the parent has released the guard first. Registering the plugin
