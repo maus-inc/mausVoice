@@ -269,4 +269,26 @@ describe("syncPillVisibility", () => {
     await older;
     expect(getPillVisibilitySentToNative()).toBe("persistent");
   });
+
+  it("restores the accepted value as soon as the newest write fails", async () => {
+    await syncPillVisibility("hidden");
+    let resolveOlder: () => void = () => undefined;
+    mocks.invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveOlder = resolve;
+        }),
+    );
+
+    const older = syncPillVisibility("persistent");
+    mocks.invoke.mockRejectedValueOnce(new Error("no overlay"));
+    await expect(syncPillVisibility("while_active")).rejects.toThrow(
+      "no overlay",
+    );
+    expect(getPillVisibilitySentToNative()).toBe("hidden");
+
+    resolveOlder();
+    await older;
+    expect(getPillVisibilitySentToNative()).toBe("persistent");
+  });
 });

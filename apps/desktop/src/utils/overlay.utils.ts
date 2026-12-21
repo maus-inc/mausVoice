@@ -197,10 +197,11 @@ let pillVisibilityInFlight = 0;
  * last accepted value so routing keeps matching what the pill is drawing.
  *
  * Only the newest accepted write may move that value: a late success from an
- * older write describes a state the pill has already left. With nothing left in
- * flight the pill holds the newest write it accepted, so routing returns to
- * that value whenever the newest write failed, including when an older success
- * lands after that failure.
+ * older write describes a state the pill has already left. A failed newest
+ * write restores the last accepted value straight away, even while older
+ * writes are still in flight, so routing never follows a value the pill
+ * refused. Once an older write does land, routing follows it, because the pill
+ * accepted it after the failure.
  */
 export const syncPillVisibility = async (
   visibility: DictationPillVisibility,
@@ -208,18 +209,21 @@ export const syncPillVisibility = async (
   const write = ++pillVisibilityWrite;
   pillVisibilitySent = visibility;
   pillVisibilityInFlight += 1;
+  let landed = false;
   try {
     await invoke("set_pill_visibility", { visibility });
+    landed = true;
     if (write > pillVisibilityAcceptedWrite) {
       pillVisibilityAcceptedWrite = write;
       pillVisibilityAccepted = visibility;
     }
   } finally {
     pillVisibilityInFlight -= 1;
-    if (
+    const newestFailed = !landed && write === pillVisibilityWrite;
+    const settledOnAnOlderWrite =
       pillVisibilityInFlight === 0 &&
-      pillVisibilityAcceptedWrite !== pillVisibilityWrite
-    ) {
+      pillVisibilityAcceptedWrite !== pillVisibilityWrite;
+    if (newestFailed || settledOnAnOlderWrite) {
       pillVisibilitySent = pillVisibilityAccepted;
     }
   }
