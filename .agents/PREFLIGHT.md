@@ -91,7 +91,24 @@ Whenever any required tool, scanner, browser, media utility, WebDriver driver, m
 - [ ] After the human confirmed the merge and it landed, the head branch is gone from the remote, checked with `gh api repos/<owner>/<repo>/branches/<head>`
 - [ ] I did not merge any branch without the explicit human confirmation `AGENTS.md` requires
 - [ ] I loaded `REVIEW.md` and ran the CodeRabbit re-review loop, up to three times, until the output is issue free
-- [ ] The PR body includes the Verification Gate results and the head SHA
+- [ ] The PR body carries the Verification Gate results and the receipt for the head I am pushing, and I updated it in the same step as the push rather than in a later pass. The `Full-diff coding standards review` job reads the body, so a body that still names the previous head fails it. The sequence is:
+
+  ```
+  git rev-parse HEAD                        # the SHA the receipt must name
+  git push origin HEAD:<branch>             # the check reads the pushed head
+  # edit /tmp/pr-body.md so the receipt and the head line carry that SHA
+  gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F body=@/tmp/pr-body.md
+  gh pr checks <n> | grep "Full-diff coding standards review"   # success on that head
+  ```
+
+  The body must name a commit the branch already carries. Patching the body for a
+  local commit that is not pushed leaves the job comparing the receipt with the
+  old head, so the push comes first. When the job already ran against the
+  previous body, patch the body again with a real content change and wait for the
+  run the `edited` event starts. Do not use `gh run rerun <run-id>` for this: a
+  rerun replays the event payload from the original trigger, so it still reads
+  the old body and keeps failing. Do not treat that stale failure as a code
+  defect.
 - [ ] I polled CI and the review bots to green rather than ending the session after one snapshot
 - [ ] No unresolved review thread remains, and I resolved only threads whose fix is on the new head
 - [ ] Sonar reports 0 New issues and empty annotations

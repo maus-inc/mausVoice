@@ -1285,4 +1285,28 @@ describe("browser preview transport", () => {
     expect(fixedEndpoint.credentialStatus).toBe("usable");
     expect(fixedEndpoint.credentialIssue).toBeNull();
   });
+
+  it("reports the voice activation status and rejects an unknown command", async () => {
+    const preferences = await invokePreviewCommand<Record<string, unknown>>(
+      "user_preferences_get",
+    );
+    await invokePreviewCommand("user_preferences_set", {
+      preferences: { ...preferences, voiceActivationEnabled: false },
+    });
+    await expect(invokePreviewCommand("voice_activation_status")).resolves.toBe(
+      "Disabled",
+    );
+
+    await invokePreviewCommand("user_preferences_set", {
+      preferences: { ...preferences, voiceActivationEnabled: true },
+    });
+
+    await expect(invokePreviewCommand("voice_activation_status")).resolves.toBe(
+      "Armed",
+    );
+
+    await expect(
+      invokePreviewCommand("voice_activation_bogus"),
+    ).rejects.toBeInstanceOf(PreviewOperationError);
+  });
 });
