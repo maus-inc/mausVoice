@@ -134,7 +134,11 @@ export default defineConfig(async ({ mode }) => {
               enforce: "pre" as const,
               async resolveId(source: string, importer: string | undefined) {
                 if (!importer) return null;
-                if (!source.endsWith("/sidecars") && !source.endsWith("/sidecars/index") && !source.endsWith("/sidecars/index.ts")) {
+                if (
+                  !source.endsWith("/sidecars") &&
+                  !source.endsWith("/sidecars/index") &&
+                  !source.endsWith("/sidecars/index.ts")
+                ) {
                   return null;
                 }
                 const resolved = await this.resolve(source, importer, {

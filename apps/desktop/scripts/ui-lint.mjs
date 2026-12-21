@@ -76,7 +76,11 @@ function enclosingJsxAttribute(node) {
 
 function isFormattedMessageDescription(node) {
   const attr = enclosingJsxAttribute(node);
-  if (!attr || !ts.isIdentifier(attr.name) || attr.name.text !== "description") {
+  if (
+    !attr ||
+    !ts.isIdentifier(attr.name) ||
+    attr.name.text !== "description"
+  ) {
     return false;
   }
   return isFormattedMessageTag(attr.parent?.parent);
