@@ -12914,7 +12914,8 @@ mod tests {
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
                 audio_duration_ms INTEGER,
-                timestamp INTEGER NOT NULL DEFAULT 0
+                timestamp INTEGER NOT NULL DEFAULT 0,
+                recovery_pending INTEGER
             )",
         )
         .execute(pool)
@@ -12982,14 +12983,16 @@ mod tests {
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
                 audio_duration_ms INTEGER,
-                recording_duration_ms INTEGER
+                recording_duration_ms INTEGER,
+                recovery_pending INTEGER
             )",
         )
         .execute(&pool)
         .await
         .expect("fixture table must be creatable");
         for (id, marker) in [("gone", "/audio/gone.m4a"), ("kept", "/audio/kept.m4a")] {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200, 4200)")
+            sqlx::query("INSERT INTO transcriptions (id, audio_path, audio_duration_ms, recording_duration_ms)
+             VALUES (?1, ?2, 4200, 4200)")
                 .bind(id)
                 .bind(marker)
                 .execute(&pool)

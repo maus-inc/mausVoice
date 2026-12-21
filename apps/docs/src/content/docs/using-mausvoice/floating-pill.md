@@ -9,16 +9,16 @@ The pill is the small always-on-top recording indicator implemented separately f
 
 ## Read the outcome message
 
-When a dictation finishes in a way you should know about, the pill shows a short message instead of dropping straight to idle. The message names what happened to the recording:
+When a dictation finishes in a way you should know about, and the pill is visible under your current Pill setting, the pill shows a short message instead of dropping straight to idle. The message names what happened to the recording:
 
 - **Saved for retry** when the audio was stored and the transcript can be produced later from History.
 - **Audio not saved** when the recording could not be stored, so it cannot be retried.
-- **Partial result saved** or **Partial result. Audio not saved** when only part of the audio reached the provider.
+- **Partial result. Audio not saved** when only part of the audio reached the provider and nothing was stored for a retry.
 - **No audio captured** when the microphone delivered nothing usable.
 - **Recording failed** when capture stopped with an error.
 - **Connection unavailable. Recording continues locally.** when the streaming provider could not connect while the microphone kept recording.
 
-The message stays for up to five seconds and never blocks the next recording. Starting a new dictation takes over the pill immediately, and a message from an earlier recording cannot replace it.
+The message stays for between one and five seconds and never blocks the next recording. With the pill set to hidden, the message is not drawn and the outcome appears nowhere else. Starting a new dictation takes over the pill immediately, and a message from an earlier recording cannot replace it.
 
 ## Reposition it
 

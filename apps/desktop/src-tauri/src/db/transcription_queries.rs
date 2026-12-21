@@ -566,6 +566,52 @@ mod tests {
         assert_eq!(retried[0].recovery_pending, None);
     }
 
+    /// The column arrives on an installation that already holds rows. Those rows
+    /// predate the marker, so the upgrade has to read them as ordinary History
+    /// entries: visible, and evictable when the window fills.
+    #[tokio::test]
+    async fn an_upgrade_reads_rows_written_before_the_column_as_not_pending() {
+        let name = format!(
+            "file:mau-transcriptions-upgrade-pending-{}?mode=memory&cache=shared",
+            std::process::id()
+        );
+        let pool = SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect(&name)
+            .await
+            .expect("shared in-memory pool must open");
+        for migration in crate::db::migrations() {
+            if migration.version < 104 {
+                sqlx::raw_sql(migration.sql)
+                    .execute(&pool)
+                    .await
+                    .expect("the schema before the marker must apply");
+            }
+        }
+        sqlx::query(
+            "INSERT INTO transcriptions (id, transcript, timestamp, audio_path)
+             VALUES ('legacy', 'spoken', 1, '/audio/legacy.wav')",
+        )
+        .execute(&pool)
+        .await
+        .expect("a row written before the upgrade must insert");
+        for migration in crate::db::migrations() {
+            if migration.version >= 104 {
+                sqlx::raw_sql(migration.sql)
+                    .execute(&pool)
+                    .await
+                    .expect("the marker migration must apply over existing rows");
+            }
+        }
+
+        let rows = fetch_transcriptions(pool, 10, 0).await.expect("reload");
+        assert_eq!(rows.len(), 1, "the upgrade must keep the row it found");
+        assert_eq!(
+            rows[0].recovery_pending, None,
+            "a row written before the marker is not a retry waiting for audio"
+        );
+    }
+
     #[tokio::test]
     async fn retention_keeps_a_pending_recovery_row_it_would_otherwise_evict() {
         let pool = transcription_pool("pending-retention").await;
