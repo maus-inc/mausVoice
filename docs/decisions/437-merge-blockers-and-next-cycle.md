@@ -1224,3 +1224,43 @@ The subsequent forced serial uncached Turbo run on staged tree
 PR #454 still pointed to `e69cb5a` with conflicting mergeability at the next
 check. This documentation-only update does not resolve native validation,
 full-diff review, hosted checks or incomplete audit coverage.
+
+### Nested style discard confirmations at synthetic zoom
+
+The earlier create/edit style checks measured dialog bounds and overflow at
+normal CSS scale. Rechecking the actual preview routes at 360 × 380 with CSS
+zoom 2 exposed a missed defect: both nested discard dialogs reported fitting
+bounds, yet the heading, warning or Cancel action was visibly clipped. The
+create and edit discard confirmations now opt into bounded whole-paper
+scrolling and a named, initially focused warning rather than autofocusing
+Cancel below the warning. Enter on the warning does not discard; the user must
+reach and activate Discard. These changes do not alter the separate delete
+confirmations, which need their own zoom audit.
+
+In the desktop preview using synthetic styles, keyboard tests read to the end
+of the warning, canceled with the draft intact, reopened and discarded, and
+checked the return to the correct trigger. The create flow passed this stronger
+keyboard oracle in light at both 360 × 380 and 800 × 600 with CSS zoom 1/2,
+and in dark at 360 × 380 with zoom 1/2. The edit flow passed it in both
+schemes at 360 × 380 zoom 2. Broader initial preview checks also exercised
+Escape, draft preservation, Discard and focus return at 360 × 380 and 800 × 600,
+in both schemes at zoom 2, but only the narrower keyboard cases above checked
+reaching the warning end. Two longer keyboard-matrix runs stalled loading the
+preview before a case began; they are not counted as passing that case.
+
+The [before/after captures](../assets/437-style-discard-zoom/) show synthetic
+preview data. The preview-only eye and mock success toast can cover content;
+the images are evidence of the layout state, not an unobstructed native view.
+Four focused suites passed 51 tests; TypeScript, targeted oxlint, formatting,
+and Fallow passed (warning verdict). The tests and preview do not establish
+translations at zoom, real device scaling, assistive-technology behavior or
+native persistence. No real style data was created or deleted. Full-diff and
+native gates, the hosted PR, and remaining individual overlay instances remain
+unresolved.
+
+The forced serial uncached Turbo run for staged tree
+`06fddb49f8f618032dfd71e54b79c0c097dd7b96` passed all 22 tasks; desktop had
+6,900 passing tests and 54 skipped. The next remote check still showed base
+`a58f914` and conflicting PR head `e69cb5a`. This documentation-only addition
+does not establish native validation, a full-diff review, hosted checks, or
+completion of the remaining overlay audit.

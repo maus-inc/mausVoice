@@ -66,7 +66,7 @@ it.each(["delete", "discard"] as const)(
 );
 
 it.each(["delete", "discard"] as const)(
-  "starts on Cancel and does not confirm when Cancel is activated in the %s confirmation",
+  "does not confirm when Cancel is activated in the %s confirmation",
   async (kind) => {
     const host = document.createElement("div");
     document.body.append(host);
@@ -93,9 +93,21 @@ it.each(["delete", "discard"] as const)(
           </IntlProvider>,
         );
       });
-      const cancel = document.activeElement as HTMLButtonElement;
-      expect(cancel.tagName).toBe("BUTTON");
-      expect(cancel.textContent).toBe("Cancel");
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const cancel = [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent === "Cancel",
+      )!;
+      if (kind === "discard") {
+        const explanation =
+          dialog.querySelector<HTMLElement>('[role="region"]')!;
+        expect(document.activeElement).toBe(explanation);
+        expect(explanation.textContent).toContain("unsaved changes");
+      } else {
+        expect(document.activeElement).toBe(cancel);
+      }
       // JSDOM does not dispatch the browser's synthesized click on Enter.
       await act(async () => cancel.click());
       expect(
