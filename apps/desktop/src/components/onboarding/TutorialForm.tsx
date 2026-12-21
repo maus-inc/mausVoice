@@ -239,16 +239,14 @@ const TutorialInstructionsPane = ({
         </Alert>
       )}
 
-      <Typography
-        variant="caption"
-        sx={{ color: "text.secondary", lineHeight: 1.5 }}
-      >
-        {dictationVerified ? (
+      {dictationVerified && (
+        <Typography
+          variant="caption"
+          sx={{ color: "success.main", fontWeight: 540, lineHeight: 1.5 }}
+        >
           <FormattedMessage defaultMessage="Your shortcut, microphone, and transcription path all worked together. Select Finish setup to open mausVoice." />
-        ) : (
-          <FormattedMessage defaultMessage="Only a real dictation marks this check complete. You can also skip this step and test later in any app." />
-        )}
-      </Typography>
+        </Typography>
+      )}
     </Stack>
   </OnboardingFormLayout>
 );

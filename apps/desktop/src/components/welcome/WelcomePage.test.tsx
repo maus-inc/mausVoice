@@ -63,14 +63,14 @@ describe("WelcomePage", () => {
     });
 
     expect(container.querySelector("h1")?.textContent).toBe("mausVoice");
-    expect(container.textContent).toContain("Start setup");
-    expect(container.textContent).toContain("No account required");
+    expect(container.textContent).toContain("Voice is your new keyboard.");
+    expect(container.textContent).toContain("Get started");
     expect(container.textContent).not.toContain("I already have an account");
 
     const startButton = [
       ...container.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent?.includes("Start setup"));
-    if (!startButton) throw new Error("Start setup button not found");
+    ].find((button) => button.textContent?.includes("Get started"));
+    if (!startButton) throw new Error("Get started button not found");
     act(() => startButton.click());
     expect(mocks.resetOnboarding).toHaveBeenCalledTimes(1);
   });

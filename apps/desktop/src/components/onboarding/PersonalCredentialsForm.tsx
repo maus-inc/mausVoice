@@ -4,13 +4,14 @@ import {
   Alert,
   Box,
   Button,
-  InputLabel,
+  ButtonBase,
   Link,
+  MenuItem,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { loadApiKeys } from "../../actions/api-key.actions";
 import { goToOnboardingPage } from "../../actions/onboarding.actions";
@@ -21,7 +22,7 @@ import {
 } from "../../actions/personal-use.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
-import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
+import { highlight, ink } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { apiKeyNeedsReentry, isApiKeyUsable } from "../../utils/api-key.utils";
@@ -37,6 +38,21 @@ import {
   OnboardingFormHeader,
   OnboardingFormLayout,
 } from "./OnboardingCommon";
+
+type PersonalProvider = "deepgram" | "groq";
+
+type ProviderStatusKind = "connected" | "unsaved" | "reentry" | "empty";
+
+const resolveProviderStatusKind = (
+  usable: boolean,
+  hasUnsaved: boolean,
+  needsReentry: boolean,
+): ProviderStatusKind => {
+  if (usable) return "connected";
+  if (hasUnsaved) return "unsaved";
+  if (needsReentry) return "reentry";
+  return "empty";
+};
 
 const ConsoleLink = ({
   url,
@@ -64,31 +80,24 @@ const ConsoleLink = ({
   </Link>
 );
 
-const ProviderKeyStatus = ({
-  usable,
-  needsReentry,
+const ProviderStatusIndicator = ({
+  status,
   suffix,
+  isDark,
 }: {
-  usable: boolean;
-  needsReentry: boolean;
-  suffix: string | null | undefined;
+  status: ProviderStatusKind;
+  suffix?: string | null;
+  isDark: boolean;
 }) => {
-  if (usable) {
+  if (status === "connected") {
     return (
       <Stack
         direction="row"
         spacing={0.5}
-        sx={{ alignItems: "center", color: "success.main" }}
+        sx={{ alignItems: "center", color: "success.main", flexShrink: 0 }}
       >
-        <Check size={13} strokeWidth={2.2} aria-hidden="true" />
-        <Typography
-          variant="caption"
-          sx={{
-            fontWeight: 540,
-            fontFamily: "var(--font-data)",
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
+        <Check size={12} strokeWidth={2.3} aria-hidden="true" />
+        <Typography variant="caption" sx={{ fontWeight: 560 }}>
           {suffix ? (
             <FormattedMessage
               defaultMessage="Connected ({suffix})"
@@ -101,314 +110,236 @@ const ProviderKeyStatus = ({
       </Stack>
     );
   }
-  if (needsReentry) {
+  if (status === "reentry") {
     return (
       <Stack
         direction="row"
         spacing={0.5}
-        sx={{ alignItems: "center", color: "warning.main" }}
+        sx={{ alignItems: "center", color: "warning.main", flexShrink: 0 }}
       >
-        <TriangleAlert size={13} strokeWidth={2} aria-hidden="true" />
-        <Typography variant="caption" sx={{ fontWeight: 540 }}>
+        <TriangleAlert size={12} strokeWidth={2} aria-hidden="true" />
+        <Typography variant="caption" sx={{ fontWeight: 560 }}>
           <FormattedMessage defaultMessage="Re-enter key" />
         </Typography>
       </Stack>
     );
   }
-  return (
-    <Typography variant="caption" sx={{ color: "text.secondary" }}>
-      <FormattedMessage defaultMessage="Not added" />
-    </Typography>
-  );
-};
-
-type ProviderKeySectionProps = {
-  provider: "deepgram" | "groq";
-  providerName: React.ReactNode;
-  fieldLabel: React.ReactNode;
-  usable: boolean;
-  needsReentry: boolean;
-  suffix?: string | null;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-  consoleUrl: string;
-  consoleLinkLabel: React.ReactNode;
-  isDark: boolean;
-  hasTopBorder?: boolean;
-};
-
-const ProviderKeySection = ({
-  provider,
-  providerName,
-  fieldLabel,
-  usable,
-  needsReentry,
-  suffix,
-  value,
-  onChange,
-  placeholder,
-  consoleUrl,
-  consoleLinkLabel,
-  isDark,
-  hasTopBorder = false,
-}: ProviderKeySectionProps) => {
-  const inputId = useId();
-  return (
-    <Stack
-      spacing={1.25}
-      sx={{
-        pt: hasTopBorder ? 2.5 : 0,
-        borderTop: hasTopBorder
-          ? isDark
-            ? hairline.dark(0.08)
-            : hairline.light(0.08)
-          : "none",
-      }}
-    >
+  if (status === "unsaved") {
+    return (
       <Stack
         direction="row"
-        spacing={1}
-        sx={{ alignItems: "center", justifyContent: "space-between" }}
-      >
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-          <ProviderLogo provider={provider} size={16} />
-          <InputLabel
-            htmlFor={inputId}
-            sx={{
-              fontSize: "0.84rem",
-              fontWeight: 560,
-              color: "text.primary",
-            }}
-          >
-            {providerName}
-          </InputLabel>
-        </Stack>
-        <ProviderKeyStatus
-          usable={usable}
-          needsReentry={needsReentry}
-          suffix={suffix}
-        />
-      </Stack>
-
-      <TextField
-        id={inputId}
-        variant="outlined"
-        size="small"
-        type="password"
-        placeholder={placeholder}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        autoComplete="off"
-        sx={{
-          "& .MuiOutlinedInput-root": {
-            borderRadius: RADIUS_INPUT,
-          },
-          "& input::placeholder": {
-            fontFamily: "var(--font-data)",
-            fontSize: "0.82rem",
-            letterSpacing: "0.01em",
-          },
-        }}
-        slotProps={{
-          htmlInput: {
-            "aria-label":
-              typeof fieldLabel === "string" ? fieldLabel : providerName,
-            "data-mausvoice-ignore": "true",
-          },
-        }}
-      />
-
-      <Stack
-        direction="row"
-        sx={{
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 1.5,
-        }}
-      >
-        <ConsoleLink url={consoleUrl}>{consoleLinkLabel}</ConsoleLink>
-      </Stack>
-    </Stack>
-  );
-};
-
-const ProviderVaultRow = ({
-  provider,
-  name,
-  summary,
-  connected,
-  isDark,
-}: {
-  provider: "deepgram" | "groq";
-  name: React.ReactNode;
-  summary: React.ReactNode;
-  connected: boolean;
-  isDark: boolean;
-}) => (
-  <Stack
-    direction="row"
-    spacing={1.5}
-    sx={{
-      alignItems: "flex-start",
-      px: 1.75,
-      py: 1.5,
-      borderRadius: RADIUS_CARD,
-      bgcolor: isDark ? highlight(0.035) : highlight(0.9),
-      border: isDark ? hairline.dark(0.09) : hairline.light(0.075),
-    }}
-  >
-    <Box
-      sx={{
-        width: 32,
-        height: 32,
-        borderRadius: RADIUS_INPUT,
-        bgcolor: isDark ? highlight(0.07) : ink(0.045),
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        mt: 0.15,
-      }}
-    >
-      <ProviderLogo provider={provider} size={17} />
-    </Box>
-    <Box sx={{ flex: 1, minWidth: 0 }}>
-      <Stack
-        direction="row"
-        spacing={1}
-        sx={{ alignItems: "center", justifyContent: "space-between", mb: 0.25 }}
-      >
-        <Typography variant="body2" sx={{ fontWeight: 560 }}>
-          {name}
-        </Typography>
-        <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-          <Box
-            aria-hidden="true"
-            sx={{
-              width: 6,
-              height: 6,
-              borderRadius: RADIUS_PILL,
-              bgcolor: connected
-                ? "success.main"
-                : isDark
-                  ? highlight(0.24)
-                  : ink(0.2),
-            }}
-          />
-          <Typography
-            variant="caption"
-            sx={{
-              fontSize: "0.68rem",
-              fontWeight: 520,
-              color: connected ? "success.main" : "text.secondary",
-            }}
-          >
-            {connected ? (
-              <FormattedMessage defaultMessage="Connected" />
-            ) : (
-              <FormattedMessage defaultMessage="Not added" />
-            )}
-          </Typography>
-        </Stack>
-      </Stack>
-      <Typography
-        variant="caption"
-        sx={{ color: "text.secondary", lineHeight: 1.45, display: "block" }}
-      >
-        {summary}
-      </Typography>
-    </Box>
-  </Stack>
-);
-
-const CredentialsPreviewStage = ({
-  deepgramReady,
-  groqReady,
-}: {
-  deepgramReady: boolean;
-  groqReady: boolean;
-}) => {
-  const isDark = useIsDarkMode();
-  return (
-    <Stack spacing={0} sx={{ width: "100%", maxWidth: 360 }}>
-      <Stack
-        direction="row"
-        spacing={1.25}
-        sx={{
-          alignItems: "center",
-          px: 1.75,
-          py: 1.35,
-          borderRadius: RADIUS_CARD,
-          bgcolor: isDark
-            ? surfaceAlpha(surfaces.dark.level2, 0.92)
-            : highlight(0.95),
-          border: isDark ? hairline.dark(0.13) : hairline.light(0.1),
-        }}
+        spacing={0.6}
+        sx={{ alignItems: "center", color: "text.primary", flexShrink: 0 }}
       >
         <Box
           aria-hidden="true"
           sx={{
-            width: 32,
-            height: 32,
-            borderRadius: RADIUS_INPUT,
-            bgcolor: isDark ? highlight(0.08) : ink(0.055),
-            color: "success.main",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
+            width: 6,
+            height: 6,
+            borderRadius: RADIUS_PILL,
+            bgcolor: "warning.main",
           }}
-        >
-          <Lock size={15} strokeWidth={1.9} />
-        </Box>
-        <Box sx={{ minWidth: 0 }}>
-          <Typography
-            variant="body2"
-            sx={{ fontWeight: 560, letterSpacing: "-0.01em" }}
-          >
-            <FormattedMessage defaultMessage="Stored only on this device" />
-          </Typography>
-          <Typography
-            variant="caption"
-            sx={{ color: "text.secondary", display: "block", lineHeight: 1.35 }}
-          >
-            <FormattedMessage defaultMessage="API keys stay in local encrypted storage and connect directly from your computer to the provider. mausVoice never proxies your audio or keys." />
-          </Typography>
-        </Box>
+        />
+        <Typography variant="caption" sx={{ fontWeight: 540 }}>
+          <FormattedMessage defaultMessage="Ready to save" />
+        </Typography>
       </Stack>
-
+    );
+  }
+  return (
+    <Stack
+      direction="row"
+      spacing={0.6}
+      sx={{ alignItems: "center", color: "text.secondary", flexShrink: 0 }}
+    >
       <Box
         aria-hidden="true"
         sx={{
-          width: "1px",
-          height: 20,
-          alignSelf: "center",
-          bgcolor: isDark ? highlight(0.18) : ink(0.16),
+          width: 6,
+          height: 6,
+          borderRadius: RADIUS_PILL,
+          bgcolor: isDark ? highlight(0.24) : ink(0.2),
         }}
       />
-
-      <Stack spacing={1.25}>
-        <ProviderVaultRow
-          provider="deepgram"
-          name={<FormattedMessage defaultMessage="Deepgram" />}
-          summary={
-            <FormattedMessage defaultMessage="Streams audio live as you speak. Requires API credits, separate from consumer apps." />
-          }
-          connected={deepgramReady}
-          isDark={isDark}
-        />
-        <ProviderVaultRow
-          provider="groq"
-          name={<FormattedMessage defaultMessage="Groq" />}
-          summary={
-            <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
-          }
-          connected={groqReady}
-          isDark={isDark}
-        />
-      </Stack>
+      <Typography variant="caption">
+        <FormattedMessage defaultMessage="Not added" />
+      </Typography>
     </Stack>
+  );
+};
+
+const ProviderSummaryRow = ({
+  provider,
+  name,
+  summary,
+  status,
+  suffix,
+  selected,
+  isDark,
+  hasTopBorder,
+  onSelect,
+}: {
+  provider: PersonalProvider;
+  name: React.ReactNode;
+  summary: React.ReactNode;
+  status: ProviderStatusKind;
+  suffix?: string | null;
+  selected: boolean;
+  isDark: boolean;
+  hasTopBorder: boolean;
+  onSelect: () => void;
+}) => (
+  <ButtonBase
+    onClick={onSelect}
+    aria-pressed={selected}
+    sx={{
+      width: "100%",
+      display: "flex",
+      alignItems: "center",
+      gap: 1.5,
+      textAlign: "left",
+      py: 1.5,
+      px: 1.5,
+      borderRadius: RADIUS_INPUT,
+      borderTop: hasTopBorder
+        ? isDark
+          ? hairline.dark(0.07)
+          : hairline.light(0.07)
+        : "none",
+      bgcolor: selected
+        ? isDark
+          ? highlight(0.05)
+          : ink(0.035)
+        : "transparent",
+      "&:hover": {
+        bgcolor: isDark ? highlight(0.06) : ink(0.045),
+      },
+    }}
+  >
+    <Box
+      sx={{
+        width: 34,
+        height: 34,
+        borderRadius: RADIUS_INPUT,
+        bgcolor: "level2",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+      }}
+    >
+      <ProviderLogo provider={provider} size={18} />
+    </Box>
+    <Box sx={{ flex: 1, minWidth: 0 }}>
+      <Typography variant="body2" sx={{ fontWeight: 560, lineHeight: 1.25 }}>
+        {name}
+      </Typography>
+      <Typography
+        variant="caption"
+        sx={{
+          color: "text.secondary",
+          display: "block",
+          mt: 0.25,
+          lineHeight: 1.35,
+        }}
+      >
+        {summary}
+      </Typography>
+    </Box>
+    <ProviderStatusIndicator status={status} suffix={suffix} isDark={isDark} />
+  </ButtonBase>
+);
+
+const CredentialsSummaryCard = ({
+  selectedProvider,
+  onSelectProvider,
+  deepgramStatus,
+  deepgramSuffix,
+  groqStatus,
+  groqSuffix,
+}: {
+  selectedProvider: PersonalProvider;
+  onSelectProvider: (provider: PersonalProvider) => void;
+  deepgramStatus: ProviderStatusKind;
+  deepgramSuffix?: string | null;
+  groqStatus: ProviderStatusKind;
+  groqSuffix?: string | null;
+}) => {
+  const isDark = useIsDarkMode();
+  return (
+    <Box
+      sx={{
+        width: "100%",
+        maxWidth: 388,
+        borderRadius: RADIUS_CARD,
+        bgcolor: "level1",
+        border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
+        boxShadow: isDark
+          ? `0 18px 40px -24px ${ink(0.75)}`
+          : `0 16px 36px -24px ${ink(0.16)}`,
+        p: 3,
+      }}
+    >
+      <Stack spacing={2}>
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ alignItems: "center", color: "text.secondary" }}
+        >
+          <Lock size={14} strokeWidth={1.9} aria-hidden="true" />
+          <Typography variant="caption" sx={{ fontWeight: 540 }}>
+            <FormattedMessage defaultMessage="Encrypted locally on this device" />
+          </Typography>
+        </Stack>
+
+        <Stack spacing={0}>
+          <ProviderSummaryRow
+            provider="deepgram"
+            name={<FormattedMessage defaultMessage="Deepgram" />}
+            summary={
+              <FormattedMessage defaultMessage="Live streaming transcription" />
+            }
+            status={deepgramStatus}
+            suffix={deepgramSuffix}
+            selected={selectedProvider === "deepgram"}
+            isDark={isDark}
+            hasTopBorder={false}
+            onSelect={() => onSelectProvider("deepgram")}
+          />
+          <ProviderSummaryRow
+            provider="groq"
+            name={<FormattedMessage defaultMessage="Groq" />}
+            summary={
+              <FormattedMessage defaultMessage="Fast batch transcription & AI" />
+            }
+            status={groqStatus}
+            suffix={groqSuffix}
+            selected={selectedProvider === "groq"}
+            isDark={isDark}
+            hasTopBorder
+            onSelect={() => onSelectProvider("groq")}
+          />
+        </Stack>
+
+        <Stack
+          direction="row"
+          spacing={2}
+          sx={{
+            pt: 1.5,
+            borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.07),
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+          }}
+        >
+          <ConsoleLink url="https://console.deepgram.com/">
+            <FormattedMessage defaultMessage="Open Deepgram console" />
+          </ConsoleLink>
+          <ConsoleLink url="https://console.groq.com/keys">
+            <FormattedMessage defaultMessage="Open Groq console" />
+          </ConsoleLink>
+        </Stack>
+      </Stack>
+    </Box>
   );
 };
 
@@ -493,6 +424,8 @@ const usePersonalCredentialsState = () => {
   const intl = useIntl();
   const apiKeyById = useAppStore((state) => state.apiKeyById);
   const apiKeysStatus = useAppStore((state) => state.settings.apiKeysStatus);
+  const [selectedProvider, setSelectedProvider] =
+    useState<PersonalProvider>("deepgram");
   const [groqKey, setGroqKey] = useState("");
   const [deepgramKey, setDeepgramKey] = useState("");
   const [saving, setSaving] = useState(false);
@@ -541,6 +474,8 @@ const usePersonalCredentialsState = () => {
 
   return {
     intl,
+    selectedProvider,
+    setSelectedProvider,
     groqKey,
     setGroqKey,
     deepgramKey,
@@ -557,65 +492,100 @@ const usePersonalCredentialsState = () => {
   };
 };
 
-const CredentialsKeyFields = ({
+const ProviderKeyFields = ({
   state,
-  isDark,
 }: {
   state: ReturnType<typeof usePersonalCredentialsState>;
-  isDark: boolean;
 }) => {
-  const { intl, existingDeepgram, existingGroq, deepgramUsable, groqUsable } =
-    state;
-  const deepgramPlaceholder = deepgramUsable
+  const { intl, selectedProvider } = state;
+  const isDeepgram = selectedProvider === "deepgram";
+  const isUsable = isDeepgram ? state.deepgramUsable : state.groqUsable;
+  const activeValue = isDeepgram ? state.deepgramKey : state.groqKey;
+  const setActiveValue = isDeepgram ? state.setDeepgramKey : state.setGroqKey;
+  const fieldLabel = isDeepgram
+    ? intl.formatMessage({ defaultMessage: "Deepgram API key" })
+    : intl.formatMessage({ defaultMessage: "Groq API key" });
+  const placeholder = isUsable
     ? intl.formatMessage({ defaultMessage: "Leave blank to keep existing key" })
-    : intl.formatMessage({ defaultMessage: "Paste Deepgram API key" });
-  const groqPlaceholder = groqUsable
-    ? intl.formatMessage({ defaultMessage: "Leave blank to keep existing key" })
-    : intl.formatMessage({ defaultMessage: "gsk_..." });
+    : isDeepgram
+      ? intl.formatMessage({ defaultMessage: "Paste Deepgram API key" })
+      : intl.formatMessage({ defaultMessage: "gsk_..." });
 
   return (
-    <>
-      <ProviderKeySection
-        provider="deepgram"
-        providerName={<FormattedMessage defaultMessage="Deepgram" />}
-        fieldLabel={intl.formatMessage({ defaultMessage: "Deepgram API key" })}
-        usable={deepgramUsable}
-        needsReentry={apiKeyNeedsReentry(existingDeepgram)}
-        suffix={existingDeepgram?.keySuffix}
-        value={state.deepgramKey}
-        onChange={state.setDeepgramKey}
-        placeholder={deepgramPlaceholder}
-        consoleUrl="https://console.deepgram.com/"
-        consoleLinkLabel={
-          <FormattedMessage defaultMessage="Open Deepgram console" />
+    <Stack spacing={2}>
+      <TextField
+        select
+        fullWidth
+        label={<FormattedMessage defaultMessage="Provider" />}
+        value={selectedProvider}
+        onChange={(event) =>
+          state.setSelectedProvider(event.target.value as PersonalProvider)
         }
-        isDark={isDark}
+        disabled={state.saving}
+      >
+        <MenuItem value="deepgram">
+          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+            <ProviderLogo provider="deepgram" size={16} />
+            <span>
+              <FormattedMessage defaultMessage="Deepgram" />
+            </span>
+          </Stack>
+        </MenuItem>
+        <MenuItem value="groq">
+          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+            <ProviderLogo provider="groq" size={16} />
+            <span>
+              <FormattedMessage defaultMessage="Groq" />
+            </span>
+          </Stack>
+        </MenuItem>
+      </TextField>
+
+      <Typography
+        variant="body2"
+        sx={{ color: "text.secondary", fontSize: "0.84rem", lineHeight: 1.5 }}
+      >
+        {isDeepgram ? (
+          <FormattedMessage defaultMessage="Streams audio live as you speak. Requires Deepgram API credits." />
+        ) : (
+          <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
+        )}
+      </Typography>
+
+      <TextField
+        fullWidth
+        variant="outlined"
+        type="password"
+        label={fieldLabel}
+        placeholder={placeholder}
+        value={activeValue}
+        onChange={(event) => setActiveValue(event.target.value)}
+        autoComplete="off"
+        disabled={state.saving}
+        slotProps={{
+          inputLabel: { shrink: true },
+          htmlInput: {
+            "data-mausvoice-ignore": "true",
+          },
+        }}
       />
-      <ProviderKeySection
-        provider="groq"
-        providerName={<FormattedMessage defaultMessage="Groq" />}
-        fieldLabel={intl.formatMessage({ defaultMessage: "Groq API key" })}
-        usable={groqUsable}
-        needsReentry={apiKeyNeedsReentry(existingGroq)}
-        suffix={existingGroq?.keySuffix}
-        value={state.groqKey}
-        onChange={state.setGroqKey}
-        placeholder={groqPlaceholder}
-        consoleUrl="https://console.groq.com/keys"
-        consoleLinkLabel={
-          <FormattedMessage defaultMessage="Open Groq console" />
-        }
-        isDark={isDark}
-        hasTopBorder
-      />
-    </>
+    </Stack>
   );
 };
 
 export const PersonalCredentialsForm = () => {
-  const isDark = useIsDarkMode();
   const state = usePersonalCredentialsState();
   const reusingExisting = !state.hasUnsavedInput && state.hasExistingUsable;
+  const deepgramStatus = resolveProviderStatusKind(
+    state.deepgramUsable,
+    Boolean(state.trimmedDeepgram),
+    apiKeyNeedsReentry(state.existingDeepgram),
+  );
+  const groqStatus = resolveProviderStatusKind(
+    state.groqUsable,
+    Boolean(state.trimmedGroq),
+    apiKeyNeedsReentry(state.existingGroq),
+  );
 
   const handleSkip = () => {
     if (state.hasUnsavedInput) {
@@ -665,30 +635,17 @@ export const PersonalCredentialsForm = () => {
         </Stack>
       }
     >
-      <Stack spacing={2.75}>
+      <Stack spacing={3}>
         <OnboardingFormHeader
           title={<FormattedMessage defaultMessage="Connect your API keys" />}
           subtitle={
-            <FormattedMessage defaultMessage="Add a Deepgram key for live streaming, a Groq key for fast chunks and post-processing, or both." />
+            <FormattedMessage defaultMessage="Select a provider and add your API key. You can switch and add both." />
           }
         />
 
         {state.error && <Alert severity="error">{state.error}</Alert>}
 
-        <CredentialsKeyFields state={state} isDark={isDark} />
-
-        {!state.hasUnsavedInput && !state.hasExistingUsable && (
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            <FormattedMessage defaultMessage="Enter at least one key to save, or choose Skip for now to use a local model." />
-          </Typography>
-        )}
-
-        <Typography
-          variant="caption"
-          sx={{ color: "text.secondary", lineHeight: 1.5 }}
-        >
-          <FormattedMessage defaultMessage="When Deepgram is selected, audio streams as you speak. When Groq is selected, audio uploads in chunks when you pause or stop." />
-        </Typography>
+        <ProviderKeyFields state={state} />
       </Stack>
     </OnboardingFormLayout>
   );
@@ -710,11 +667,13 @@ export const PersonalCredentialsForm = () => {
       <DualPaneLayout
         left={form}
         right={
-          <CredentialsPreviewStage
-            deepgramReady={
-              state.deepgramUsable || Boolean(state.trimmedDeepgram)
-            }
-            groqReady={state.groqUsable || Boolean(state.trimmedGroq)}
+          <CredentialsSummaryCard
+            selectedProvider={state.selectedProvider}
+            onSelectProvider={state.setSelectedProvider}
+            deepgramStatus={deepgramStatus}
+            deepgramSuffix={state.existingDeepgram?.keySuffix}
+            groqStatus={groqStatus}
+            groqSuffix={state.existingGroq?.keySuffix}
           />
         }
       />

@@ -1,4 +1,4 @@
-import { RADIUS_CARD, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_CARD, RADIUS_INPUT } from "../../styles/radii";
 import { ArrowRight, Check, RefreshCw, TriangleAlert } from "lucide-react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import type { RefObject } from "react";
@@ -6,7 +6,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { goToOnboardingPage } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { cssTransition, duration } from "../../styles/motion";
-import { highlight, ink } from "../../styles/palette";
+import { ink } from "../../styles/palette";
 import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
@@ -19,7 +19,7 @@ import {
 } from "./OnboardingCommon";
 import { useHotkeyCapture } from "./useHotkeyCapture";
 
-const KeybindingStatusLine = ({
+const KeybindingPromptHeading = ({
   isListening,
   listenerUnavailable,
   comboCurrentlyHeld,
@@ -32,15 +32,8 @@ const KeybindingStatusLine = ({
 }) => {
   if (isListening) {
     return (
-      <Typography
-        variant="caption"
-        sx={{
-          color: "text.primary",
-          fontWeight: 560,
-          letterSpacing: "0.01em",
-        }}
-      >
-        <FormattedMessage defaultMessage="Press your new shortcut, then release" />
+      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        <FormattedMessage defaultMessage="Press your hotkey combo, then release" />
       </Typography>
     );
   }
@@ -48,11 +41,11 @@ const KeybindingStatusLine = ({
     return (
       <Stack
         direction="row"
-        spacing={0.6}
+        spacing={0.75}
         sx={{ alignItems: "center", color: "warning.main" }}
       >
-        <TriangleAlert size={13} strokeWidth={2} aria-hidden="true" />
-        <Typography variant="caption" sx={{ fontWeight: 560 }}>
+        <TriangleAlert size={16} strokeWidth={2} aria-hidden="true" />
+        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
           <FormattedMessage defaultMessage="Listener unavailable" />
         </Typography>
       </Stack>
@@ -62,67 +55,75 @@ const KeybindingStatusLine = ({
     return (
       <Stack
         direction="row"
-        spacing={0.6}
+        spacing={0.75}
         sx={{ alignItems: "center", color: "success.main" }}
       >
-        <Check size={14} strokeWidth={2.2} aria-hidden="true" />
-        <Typography variant="caption" sx={{ fontWeight: 560 }}>
+        <Check size={16} strokeWidth={2.2} aria-hidden="true" />
+        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
           <FormattedMessage defaultMessage="Shortcut detected" />
         </Typography>
       </Stack>
     );
   }
   return (
-    <Typography
-      variant="caption"
-      sx={{ color: "text.secondary", fontWeight: 500 }}
-    >
-      <FormattedMessage defaultMessage="Hold your shortcut to test" />
+    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+      <Box
+        component="span"
+        sx={{ "@media (forced-colors: active)": { display: "none" } }}
+      >
+        <FormattedMessage defaultMessage="Does the key light up green when pressed?" />
+      </Box>
+      <Box
+        component="span"
+        sx={{
+          display: "none",
+          "@media (forced-colors: active)": { display: "inline" },
+        }}
+      >
+        <FormattedMessage defaultMessage="Does the shortcut highlight when pressed?" />
+      </Box>
     </Typography>
   );
 };
 
-const KeycapPreview = ({
+const KeycapWell = ({
   isListening,
   keysHeld,
   currentKeys,
-  isDark,
 }: {
   isListening: boolean;
   keysHeld: string[];
   currentKeys: string[];
-  isDark: boolean;
-}) => {
-  if (isListening) {
-    return keysHeld.length > 0 ? (
-      <KeyPressSimulator keys={keysHeld} />
+}) => (
+  <Box
+    sx={{
+      bgcolor: "level2",
+      borderRadius: RADIUS_INPUT,
+      px: 3,
+      py: 3.5,
+      display: "flex",
+      justifyContent: "center",
+      alignItems: "center",
+      minHeight: 196,
+      border: "2px solid",
+      borderColor: isListening ? "primary.main" : "transparent",
+    }}
+  >
+    {isListening ? (
+      keysHeld.length > 0 ? (
+        <KeyPressSimulator keys={keysHeld} />
+      ) : (
+        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+          <FormattedMessage defaultMessage="Press your new key combo..." />
+        </Typography>
+      )
     ) : (
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
-        <FormattedMessage defaultMessage="Press your new key combo..." />
-      </Typography>
-    );
-  }
-
-  return (
-    <>
       <KeyPressSimulator keys={currentKeys} />
-      <Box
-        aria-hidden="true"
-        sx={{
-          mt: 1.5,
-          width: currentKeys.length === 1 ? 132 : 200,
-          height: 18,
-          borderRadius: "50%",
-          background: isDark
-            ? `radial-gradient(closest-side, ${ink(0.65)}, transparent)`
-            : `radial-gradient(closest-side, ${ink(0.18)}, transparent)`,
-        }}
-      />
-    </>
-  );
-};
+    )}
+  </Box>
+);
 
-const KeybindingsStage = ({
+const KeybindingsCard = ({
   boxRef,
   isListening,
   listenerUnavailable,
@@ -131,6 +132,7 @@ const KeybindingsStage = ({
   keysHeld,
   currentKeys,
   isDark,
+  onChangeShortcut,
   onBlur,
 }: {
   boxRef: RefObject<HTMLDivElement | null>;
@@ -141,88 +143,65 @@ const KeybindingsStage = ({
   keysHeld: string[];
   currentKeys: string[];
   isDark: boolean;
+  onChangeShortcut: () => void;
   onBlur: (e: React.FocusEvent) => void;
 }) => (
   <Stack
     ref={boxRef}
     tabIndex={0}
     onBlur={onBlur}
-    spacing={3.5}
+    spacing={2.5}
     sx={(theme) => ({
-      alignItems: "center",
-      justifyContent: "center",
-      width: "100%",
-      py: 2,
-      outlineOffset: 4,
+      bgcolor: "level1",
       borderRadius: RADIUS_CARD,
+      border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
+      boxShadow: isDark
+        ? `0 18px 40px -24px ${ink(0.75)}`
+        : `0 16px 36px -24px ${ink(0.16)}`,
+      p: 3.5,
+      maxWidth: 400,
+      width: "100%",
+      outlineOffset: 4,
       "&:focus-visible": {
         outline: `2px solid ${theme.vars.palette.text.primary}`,
       },
     })}
   >
+    <KeybindingPromptHeading
+      isListening={isListening}
+      listenerUnavailable={listenerUnavailable}
+      comboCurrentlyHeld={comboCurrentlyHeld}
+      shortcutDetected={shortcutDetected}
+    />
+
+    <KeycapWell
+      isListening={isListening}
+      keysHeld={keysHeld}
+      currentKeys={currentKeys}
+    />
+
     <Stack
       direction="row"
-      spacing={0.6}
-      sx={{
-        alignItems: "center",
-        px: 1.25,
-        py: 0.45,
-        borderRadius: RADIUS_PILL,
-        bgcolor: isDark ? highlight(0.06) : ink(0.05),
-        border: isDark ? hairline.dark(0.08) : hairline.light(0.06),
-      }}
+      spacing={1}
+      sx={{ alignItems: "center", justifyContent: "space-between" }}
     >
-      <KeybindingStatusLine
-        isListening={isListening}
-        listenerUnavailable={listenerUnavailable}
-        comboCurrentlyHeld={comboCurrentlyHeld}
-        shortcutDetected={shortcutDetected}
-      />
+      <Typography variant="caption" sx={{ color: "text.secondary" }}>
+        {isListening ? (
+          <FormattedMessage defaultMessage="Press Escape to cancel recording." />
+        ) : (
+          <FormattedMessage defaultMessage="Hold to test" />
+        )}
+      </Typography>
+      <Button
+        size="small"
+        variant="text"
+        onClick={onChangeShortcut}
+        disabled={isListening}
+        sx={{ color: "text.primary", fontWeight: 540 }}
+      >
+        <FormattedMessage defaultMessage="Change hotkey" />
+      </Button>
     </Stack>
-
-    <Box
-      sx={{
-        position: "relative",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        minHeight: 210,
-        width: "100%",
-        maxWidth: 320,
-        borderRadius: RADIUS_CARD,
-        bgcolor: isDark ? highlight(0.03) : highlight(0.75),
-        border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
-        boxShadow: isDark
-          ? `inset 0 1px 0 ${highlight(0.06)}`
-          : `inset 0 1px 0 ${highlight(0.95)}`,
-        px: 3,
-        py: 4,
-      }}
-    >
-      <KeycapPreview
-        isListening={isListening}
-        keysHeld={keysHeld}
-        currentKeys={currentKeys}
-        isDark={isDark}
-      />
-    </Box>
-
-    <Typography
-      variant="caption"
-      sx={{
-        color: "text.secondary",
-        textAlign: "center",
-        maxWidth: 300,
-        lineHeight: 1.45,
-      }}
-    >
-      {isListening ? (
-        <FormattedMessage defaultMessage="Press Escape to cancel recording." />
-      ) : (
-        <FormattedMessage defaultMessage="Release after the keycap presses down to verify." />
-      )}
-    </Typography>
   </Stack>
 );
 
@@ -287,7 +266,7 @@ export const KeybindingsForm = () => {
           }
           subtitle={
             <FormattedMessage
-              defaultMessage="Hold {recommendedKey} to dictate from any app. Press it now to confirm it registers."
+              defaultMessage="Hold {recommendedKey} to dictate from any app."
               values={{
                 recommendedKey: (
                   <HotkeyBadge
@@ -330,37 +309,16 @@ export const KeybindingsForm = () => {
             <FormattedMessage defaultMessage="Running in compatibility listen mode. Shortcuts work, though some apps may also receive the keypress." />
           </Alert>
         )}
-
-        {!capture.shortcutDetected && !capture.listenerUnavailable && (
-          <Typography
-            variant="caption"
-            sx={{ color: "text.secondary", lineHeight: 1.5 }}
-          >
-            <FormattedMessage defaultMessage="Pressing your shortcut enables It works. Some system-reserved keys (such as Globe/Fn or OS shortcuts) cannot be captured by desktop apps." />
-          </Typography>
-        )}
-
-        <Box>
-          <Button
-            size="small"
-            variant="text"
-            onClick={capture.handleChangeShortcut}
-            disabled={capture.isListening}
-            sx={{ ml: -0.75, px: 0.75, color: "text.secondary" }}
-          >
-            <FormattedMessage defaultMessage="Change hotkey" />
-          </Button>
-        </Box>
       </Stack>
     </OnboardingFormLayout>
   );
 
   return (
     <DualPaneLayout
-      flex={[0.98, 1.02]}
+      flex={[0.92, 1.08]}
       left={form}
       right={
-        <KeybindingsStage
+        <KeybindingsCard
           boxRef={capture.boxRef}
           isListening={capture.isListening}
           listenerUnavailable={capture.listenerUnavailable}
@@ -369,16 +327,12 @@ export const KeybindingsForm = () => {
           keysHeld={capture.keysHeld}
           currentKeys={capture.currentKeys}
           isDark={isDark}
+          onChangeShortcut={capture.handleChangeShortcut}
           onBlur={capture.handleBlur}
         />
       }
       narrowActions={actions}
       stackBelowMd
-      rightSx={{
-        backgroundImage: isDark
-          ? `radial-gradient(70% 56% at 50% 42%, ${highlight(0.06)} 0%, transparent 72%)`
-          : `radial-gradient(70% 56% at 50% 42%, ${highlight(0.92)} 0%, transparent 74%)`,
-      }}
     />
   );
 };

@@ -1,88 +1,112 @@
-import { Box } from "@mui/material";
-import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
-import { highlight, ink } from "../../styles/palette";
+import { useTheme } from "@mui/material";
+import chroma from "chroma-js";
+import { useEffect, useMemo, useRef } from "react";
+import { useWindowSize } from "../../hooks/helper.hooks";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
+import { Perlin } from "../../utils/math.utils";
 
-const RING_RADII = [190, 290, 405, 535, 680];
-const TICK_ANGLES = Array.from({ length: 36 }, (_, idx) => idx * 10);
-
-/**
- * Calm monochrome studio canvas behind the welcome screen. Subtle calibrated
- * polar pickup arcs and cardinal ticks evoke a precision condenser microphone
- * field with warm tonal depth and zero distracting color noise.
- */
 export const VectorField = () => {
-  const isDark = useIsDarkMode();
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { width, height } = useWindowSize();
+  const theme = useTheme();
+  const prefersReducedMotion = usePrefersReducedMotion();
 
-  const spotlight = isDark
-    ? `radial-gradient(54% 48% at 50% 42%, ${highlight(0.11)} 0%, ${highlight(0.035)} 40%, transparent 72%)`
-    : `radial-gradient(58% 50% at 50% 42%, ${highlight(0.96)} 0%, ${ink(0.025)} 54%, transparent 78%)`;
-  const innerStroke = isDark ? highlight(0.14) : ink(0.11);
-  const outerStroke = isDark ? highlight(0.085) : ink(0.068);
-  const tickColor = isDark ? highlight(0.13) : ink(0.11);
-  const majorTickColor = isDark ? highlight(0.24) : ink(0.2);
+  // Initialize Perlin noise generator
+  const perlin = useMemo(() => new Perlin(), []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    // Handle high DPI displays
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.scale(dpr, dpr);
+
+    // Configuration
+    const GRID_SPACING = 40;
+    const TIME_SPEED = 0.0025;
+    const NOISE_SCALE = 0.0018;
+    const MAG_SCALE = 0.01;
+    const MAX_VECTOR_LENGTH = 24;
+    const LINE_WIDTH = 2;
+
+    // Color scale matching the original welcome screen
+    const colorScale = chroma.scale(["#3B82F6", "#FF9F1C"]).mode("rgb");
+
+    let animationFrameId: number;
+    let time = 0;
+
+    const render = () => {
+      time += TIME_SPEED;
+
+      ctx.clearRect(0, 0, width, height);
+
+      const cols = Math.ceil(width / GRID_SPACING) + 1;
+      const rows = Math.ceil(height / GRID_SPACING) + 1;
+
+      const offsetX = (width - (cols - 1) * GRID_SPACING) / 2;
+      const offsetY = (height - (rows - 1) * GRID_SPACING) / 2;
+
+      for (let i = 0; i < cols; i++) {
+        for (let j = 0; j < rows; j++) {
+          const x = i * GRID_SPACING + offsetX;
+          const y = j * GRID_SPACING + offsetY;
+
+          const nAngle = perlin.noise(x * NOISE_SCALE, y * NOISE_SCALE, time);
+          const angle = nAngle * Math.PI * 2;
+
+          const rawMag = perlin.noise(
+            x * MAG_SCALE + 2000,
+            y * MAG_SCALE + 2000,
+            time,
+          );
+          const magnitude = (rawMag + 1) / 2;
+          const length = magnitude * MAX_VECTOR_LENGTH;
+
+          const x2 = x + Math.cos(angle) * length;
+          const y2 = y + Math.sin(angle) * length;
+
+          ctx.strokeStyle = colorScale(magnitude).hex();
+          ctx.lineWidth = LINE_WIDTH;
+          ctx.lineCap = "round";
+          ctx.globalAlpha = 0.8;
+
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+      }
+
+      if (!prefersReducedMotion) {
+        animationFrameId = requestAnimationFrame(render);
+      }
+    };
+
+    render();
+
+    return () => {
+      cancelAnimationFrame(animationFrameId);
+    };
+  }, [width, height, perlin, theme, prefersReducedMotion]);
 
   return (
-    <Box
-      aria-hidden="true"
-      sx={{
+    <canvas
+      ref={canvasRef}
+      style={{
         position: "absolute",
-        inset: 0,
+        top: 0,
+        left: 0,
+        width: "100%",
+        height: "100%",
         zIndex: 0,
-        overflow: "hidden",
         pointerEvents: "none",
-        backgroundImage: spotlight,
       }}
-    >
-      <Box
-        sx={{
-          position: "absolute",
-          left: "50%",
-          top: "44%",
-          width: 0,
-          height: 0,
-          transform: "translate(-50%, -50%)",
-        }}
-      >
-        {RING_RADII.map((radius, index) => {
-          const size = radius * 2;
-          const opacity = Math.max(0.32, 1 - index * 0.16);
-          return (
-            <Box
-              key={radius}
-              sx={{
-                position: "absolute",
-                left: -radius,
-                top: -radius,
-                width: size,
-                height: size,
-                borderRadius: "50%",
-                border: `1px solid ${index === 0 ? innerStroke : outerStroke}`,
-                opacity,
-              }}
-            />
-          );
-        })}
-
-        {TICK_ANGLES.map((angle) => {
-          const isMajor = angle % 90 === 0;
-          const tickLength = isMajor ? 11 : 5;
-          return (
-            <Box
-              key={angle}
-              sx={{
-                position: "absolute",
-                left: 0,
-                top: 0,
-                width: "1px",
-                height: tickLength,
-                bgcolor: isMajor ? majorTickColor : tickColor,
-                transformOrigin: "50% 0",
-                transform: `rotate(${angle}deg) translateY(${290 - tickLength / 2}px)`,
-              }}
-            />
-          );
-        })}
-      </Box>
-    </Box>
+    />
   );
 };

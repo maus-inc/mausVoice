@@ -14,14 +14,12 @@ import {
   Cpu,
   KeyRound,
   Lock,
-  Mic,
   Pause,
   Play,
   RefreshCw,
   ShieldCheck,
   Trash2,
   TriangleAlert,
-  Type,
   X,
 } from "lucide-react";
 import {
@@ -39,9 +37,7 @@ import {
   Select,
   Stack,
   Typography,
-  useMediaQuery,
 } from "@mui/material";
-import { motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 import { loadApiKeys } from "../../actions/api-key.actions";
@@ -72,14 +68,9 @@ import {
   isLocalTranscriptionModelSelectable,
 } from "../../state/settings.state";
 import { useAppStore } from "../../store";
-import {
-  cssTransition,
-  duration,
-  easeOutQuint,
-  reducedMotionQuery,
-} from "../../styles/motion";
-import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
-import { hairline } from "../../styles/shadows";
+import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
+import { highlight, ink } from "../../styles/palette";
+import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { CPU_DEVICE_VALUE, type TranscriptionMode } from "../../types/ai.types";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { apiKeyNeedsReentry, isApiKeyUsable } from "../../utils/api-key.utils";
@@ -243,283 +234,259 @@ const SpecPips = ({
   );
 };
 
-const buildDataFlowNodes = (
+const EngineSpecRow = ({
+  label,
+  value,
+  isDark,
+}: {
+  label: React.ReactNode;
+  value: React.ReactNode;
+  isDark: boolean;
+}) => (
+  <Stack
+    direction="row"
+    spacing={2}
+    sx={{
+      alignItems: "center",
+      justifyContent: "space-between",
+      py: 1.35,
+      borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.075),
+    }}
+  >
+    <Typography variant="caption" sx={{ color: "text.secondary" }}>
+      {label}
+    </Typography>
+    <Typography
+      variant="caption"
+      sx={{
+        color: "text.primary",
+        fontWeight: 560,
+        fontFamily: "var(--font-data)",
+        fontVariantNumeric: "tabular-nums",
+        textAlign: "right",
+      }}
+    >
+      {value}
+    </Typography>
+  </Stack>
+);
+
+const EngineCardHeader = ({
+  isLocal,
+  provider,
+  isDark,
+}: {
+  isLocal: boolean;
+  provider: ReturnType<typeof getTranscriptionAudioDisclosure>["provider"];
+  isDark: boolean;
+}) => (
+  <Stack
+    direction="row"
+    spacing={1.5}
+    sx={{ alignItems: "center", justifyContent: "space-between" }}
+  >
+    <Box
+      aria-hidden="true"
+      sx={{
+        width: 44,
+        height: 44,
+        borderRadius: RADIUS_INPUT,
+        bgcolor: "level2",
+        color: isLocal ? "success.main" : "text.primary",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        flexShrink: 0,
+      }}
+    >
+      {isLocal ? (
+        <Cpu size={20} strokeWidth={1.75} />
+      ) : provider ? (
+        <ProviderLogo provider={provider} size={22} />
+      ) : (
+        <Cloud size={20} strokeWidth={1.75} />
+      )}
+    </Box>
+    <Stack
+      direction="row"
+      spacing={0.6}
+      sx={{
+        alignItems: "center",
+        px: 1.1,
+        py: 0.45,
+        borderRadius: RADIUS_PILL,
+        bgcolor: "level2",
+        color: isLocal ? "success.main" : "text.secondary",
+        border: isDark ? hairline.dark(0.06) : hairline.light(0.05),
+      }}
+    >
+      {isLocal ? (
+        <Lock size={11} strokeWidth={2.1} aria-hidden="true" />
+      ) : (
+        <Cloud size={11} strokeWidth={1.9} aria-hidden="true" />
+      )}
+      <Typography
+        variant="caption"
+        sx={{ fontSize: "0.7rem", fontWeight: 560, lineHeight: 1 }}
+      >
+        {isLocal ? (
+          <FormattedMessage defaultMessage="On device" />
+        ) : (
+          <FormattedMessage defaultMessage="Cloud API" />
+        )}
+      </Typography>
+    </Stack>
+  </Stack>
+);
+
+const EngineSpecList = ({
+  isLocal,
+  modelSize,
+  hasAnyDownloadedModel,
+  capabilitySummary,
+  isDark,
+}: {
+  isLocal: boolean;
+  modelSize: string;
+  hasAnyDownloadedModel: boolean;
+  capabilitySummary: string | null;
+  isDark: boolean;
+}) => (
+  <Stack spacing={0}>
+    {isLocal ? (
+      <>
+        <EngineSpecRow
+          label={<FormattedMessage defaultMessage="Download size" />}
+          value={modelSize}
+          isDark={isDark}
+        />
+        <EngineSpecRow
+          label={<FormattedMessage defaultMessage="Status" />}
+          value={
+            hasAnyDownloadedModel ? (
+              <FormattedMessage defaultMessage="Ready" />
+            ) : (
+              <FormattedMessage defaultMessage="Not downloaded" />
+            )
+          }
+          isDark={isDark}
+        />
+        {capabilitySummary && (
+          <EngineSpecRow
+            label={<FormattedMessage defaultMessage="Device" />}
+            value={capabilitySummary}
+            isDark={isDark}
+          />
+        )}
+      </>
+    ) : (
+      <>
+        <EngineSpecRow
+          label={<FormattedMessage defaultMessage="Key storage" />}
+          value={<FormattedMessage defaultMessage="Encrypted locally" />}
+          isDark={isDark}
+        />
+        <EngineSpecRow
+          label={<FormattedMessage defaultMessage="Audio routing" />}
+          value={<FormattedMessage defaultMessage="Direct to provider" />}
+          isDark={isDark}
+        />
+      </>
+    )}
+  </Stack>
+);
+
+const resolveEngineSubtitle = (
   isLocal: boolean,
   disclosure: ReturnType<typeof getTranscriptionAudioDisclosure>,
 ) => {
-  const middleNode = isLocal
-    ? {
-        key: "engine",
-        icon: <Cpu size={16} strokeWidth={1.75} />,
-        title: <FormattedMessage defaultMessage="On-device model" />,
-        detail: (
-          <FormattedMessage defaultMessage="Audio never leaves this computer" />
-        ),
-      }
-    : {
-        key: "engine",
-        icon: disclosure.provider ? (
-          <ProviderLogo provider={disclosure.provider} size={16} />
-        ) : (
-          <Cloud size={16} strokeWidth={1.75} />
-        ),
-        title: disclosure.providerName ?? (
-          <FormattedMessage defaultMessage="Selected provider" />
-        ),
-        detail:
-          disclosure.kind === "live-streaming" ? (
-            <FormattedMessage defaultMessage="Streams audio live" />
-          ) : (
-            <FormattedMessage defaultMessage="Uploads audio in chunks" />
-          ),
-      };
-
-  return [
-    {
-      key: "mic",
-      icon: <Mic size={16} strokeWidth={1.75} />,
-      title: <FormattedMessage defaultMessage="Microphone" />,
-      detail: <FormattedMessage defaultMessage="Captures speech" />,
-    },
-    middleNode,
-    {
-      key: "text",
-      icon: <Type size={16} strokeWidth={1.75} />,
-      title: <FormattedMessage defaultMessage="Cursor in any app" />,
-      detail: (
-        <FormattedMessage defaultMessage="Inserted right where you type" />
-      ),
-    },
-  ];
-};
-
-const resolveDataFlowNodeChrome = (
-  isMiddle: boolean,
-  isDark: boolean,
-  isLocal: boolean,
-) => ({
-  cardBg: isMiddle
-    ? isDark
-      ? surfaceAlpha(surfaces.dark.level2, 0.92)
-      : highlight(0.95)
-    : isDark
-      ? highlight(0.03)
-      : ink(0.025),
-  cardBorder: isMiddle
-    ? isDark
-      ? hairline.dark(0.14)
-      : hairline.light(0.1)
-    : isDark
-      ? hairline.dark(0.07)
-      : hairline.light(0.06),
-  iconBg: isDark ? highlight(0.08) : ink(0.055),
-  iconColor: isMiddle && isLocal ? "success.main" : "text.primary",
-  connectorBg: isDark ? highlight(0.18) : ink(0.16),
-});
-
-const DataFlowNodeCard = ({
-  node,
-  index,
-  total,
-  isLocal,
-  isDark,
-  reducedMotion,
-}: {
-  node: ReturnType<typeof buildDataFlowNodes>[number];
-  index: number;
-  total: number;
-  isLocal: boolean;
-  isDark: boolean;
-  reducedMotion: boolean;
-}) => {
-  const stepCode = `0${index + 1}`;
-  const chrome = resolveDataFlowNodeChrome(index === 1, isDark, isLocal);
-
-  return (
-    <Box>
-      <motion.div
-        initial={reducedMotion ? false : { opacity: 0.72, y: 4 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={reducedMotion ? { duration: 0 } : { duration: 0.2 }}
-      >
-        <Stack
-          direction="row"
-          spacing={1.5}
-          sx={{
-            alignItems: "center",
-            px: 1.75,
-            py: 1.5,
-            borderRadius: RADIUS_CARD,
-            bgcolor: chrome.cardBg,
-            border: chrome.cardBorder,
-          }}
-        >
-          <Box
-            aria-hidden="true"
-            sx={{
-              width: 34,
-              height: 34,
-              borderRadius: RADIUS_CONTROL,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              bgcolor: chrome.iconBg,
-              color: chrome.iconColor,
-              flexShrink: 0,
-            }}
-          >
-            {node.icon}
-          </Box>
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography
-              variant="body2"
-              sx={{
-                fontWeight: 560,
-                letterSpacing: "-0.01em",
-                lineHeight: 1.25,
-              }}
-            >
-              {node.title}
-            </Typography>
-            <Typography
-              variant="caption"
-              sx={{
-                color: "text.secondary",
-                display: "block",
-                mt: 0.2,
-                lineHeight: 1.35,
-              }}
-            >
-              {node.detail}
-            </Typography>
-          </Box>
-          <Typography
-            variant="caption"
-            aria-hidden="true"
-            sx={{
-              fontFamily: "var(--font-data)",
-              fontVariantNumeric: "tabular-nums",
-              fontSize: "0.66rem",
-              color: "text.secondary",
-              opacity: 0.7,
-            }}
-          >
-            {stepCode}
-          </Typography>
-        </Stack>
-      </motion.div>
-      {index < total - 1 && (
-        <Box
-          aria-hidden="true"
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            height: 18,
-          }}
-        >
-          <Box
-            sx={{
-              width: "1px",
-              height: "100%",
-              bgcolor: chrome.connectorBg,
-            }}
-          />
-        </Box>
-      )}
-    </Box>
+  if (isLocal) {
+    return (
+      <FormattedMessage defaultMessage="Audio stays private on this device." />
+    );
+  }
+  if (!disclosure.provider) {
+    return (
+      <FormattedMessage defaultMessage="Connect Deepgram or Groq to transcribe in the cloud." />
+    );
+  }
+  return disclosure.kind === "live-streaming" ? (
+    <FormattedMessage defaultMessage="Streams audio live as you speak." />
+  ) : (
+    <FormattedMessage defaultMessage="Uploads audio in chunks as you pause." />
   );
 };
 
-const DataFlowStage = () => {
+const EngineSummaryCard = ({
+  displayModel,
+  hasAnyDownloadedModel,
+  capabilitySummary,
+}: {
+  displayModel: LocalWhisperModel;
+  hasAnyDownloadedModel: boolean;
+  capabilitySummary: string | null;
+}) => {
+  const intl = useIntl();
   const isDark = useIsDarkMode();
-  const reducedMotion = useMediaQuery(reducedMotionQuery);
   const effectiveMode = useAppStore(getEffectiveTranscriptionMode);
   const disclosure = useAppStore(getTranscriptionAudioDisclosure);
-  const postProcessingMode = useAppStore(getEffectivePostProcessingMode);
-  const agentMode = useAppStore(getEffectiveAgentMode);
-  const hasExternalText = postProcessingMode === "api" || agentMode === "api";
   const isLocal = effectiveMode === "local";
-  const nodes = buildDataFlowNodes(isLocal, disclosure);
+  const modelOption =
+    LOCAL_MODEL_OPTIONS.find((option) => option.value === displayModel) ??
+    LOCAL_MODEL_OPTIONS[0];
+  const title = isLocal
+    ? stripTrailingSize(intl.formatMessage(modelOption.label))
+    : (disclosure.providerName ?? (
+        <FormattedMessage defaultMessage="Your own API key" />
+      ));
 
   return (
-    <Stack spacing={2.25} sx={{ width: "100%", maxWidth: 360 }}>
-      <Stack
-        direction="row"
-        spacing={1}
-        sx={{ alignItems: "center", justifyContent: "space-between" }}
-      >
-        <Typography
-          variant="caption"
-          sx={{
-            color: "text.secondary",
-            fontFamily: "var(--font-data)",
-            fontSize: "0.7rem",
-            letterSpacing: "0.02em",
-            textTransform: "uppercase",
-          }}
-        >
-          <FormattedMessage defaultMessage="Audio path" />
-        </Typography>
-        <Stack
-          direction="row"
-          spacing={0.6}
-          sx={{
-            alignItems: "center",
-            px: 1,
-            py: 0.35,
-            borderRadius: RADIUS_PILL,
-            bgcolor: isDark ? highlight(0.06) : ink(0.05),
-            border: isDark ? hairline.dark(0.09) : hairline.light(0.07),
-            color: isLocal ? "success.main" : "text.secondary",
-          }}
-        >
-          {isLocal ? (
-            <Lock size={11} strokeWidth={2.1} aria-hidden="true" />
-          ) : (
-            <Cloud size={11} strokeWidth={1.9} aria-hidden="true" />
-          )}
+    <Box
+      sx={{
+        width: "100%",
+        maxWidth: 372,
+        borderRadius: RADIUS_CARD,
+        bgcolor: "level1",
+        border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
+        boxShadow: isDark
+          ? `0 18px 40px -24px ${ink(0.75)}`
+          : `0 16px 36px -24px ${ink(0.16)}`,
+        p: 3.5,
+      }}
+    >
+      <Stack spacing={3}>
+        <EngineCardHeader
+          isLocal={isLocal}
+          provider={disclosure.provider}
+          isDark={isDark}
+        />
+        <Box>
           <Typography
-            variant="caption"
-            sx={{ fontSize: "0.7rem", fontWeight: 560, lineHeight: 1 }}
+            variant="h6"
+            sx={{
+              fontWeight: 600,
+              letterSpacing: "-0.02em",
+              lineHeight: 1.25,
+            }}
           >
-            {isLocal ? (
-              <FormattedMessage defaultMessage="On device" />
-            ) : (
-              <FormattedMessage defaultMessage="Cloud API" />
-            )}
+            {title}
           </Typography>
-        </Stack>
+          <Typography
+            variant="body2"
+            sx={{ color: "text.secondary", mt: 0.75, lineHeight: 1.5 }}
+          >
+            {resolveEngineSubtitle(isLocal, disclosure)}
+          </Typography>
+        </Box>
+        <EngineSpecList
+          isLocal={isLocal}
+          modelSize={MODEL_SPECS[displayModel].size}
+          hasAnyDownloadedModel={hasAnyDownloadedModel}
+          capabilitySummary={capabilitySummary}
+          isDark={isDark}
+        />
       </Stack>
-
-      <Stack spacing={0}>
-        {nodes.map((node, index) => (
-          <DataFlowNodeCard
-            key={node.key}
-            node={node}
-            index={index}
-            total={nodes.length}
-            isLocal={isLocal}
-            isDark={isDark}
-            reducedMotion={reducedMotion}
-          />
-        ))}
-      </Stack>
-
-      {hasExternalText && (
-        <Typography
-          variant="caption"
-          sx={{
-            color: "text.secondary",
-            pt: 1.5,
-            borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.07),
-            lineHeight: 1.5,
-          }}
-        >
-          <FormattedMessage defaultMessage="AI post-processing or Assistant Mode sends transcript text to its configured provider." />
-        </Typography>
-      )}
-    </Stack>
+    </Box>
   );
 };
 
@@ -659,25 +626,37 @@ const ModelRowActions = (props: {
         { model: props.cleanName },
       );
   return (
-    <IconButton
+    <Button
       size="small"
+      variant="contained"
       aria-label={label}
       onClick={() => props.onDownload(props.model)}
-      sx={{
-        width: 32,
-        height: 32,
-        border: props.isDark ? hairline.dark(0.14) : hairline.light(0.14),
-        color: "text.primary",
-        transition: cssTransition("background-color", duration.fast),
-        "&:hover": { bgcolor: props.isDark ? highlight(0.1) : ink(0.06) },
-      }}
+      startIcon={
+        hasErr ? (
+          <RefreshCw size={13} strokeWidth={2} />
+        ) : (
+          <ArrowDownToLine size={13} strokeWidth={2} />
+        )
+      }
+      sx={(theme) => ({
+        borderRadius: RADIUS_CONTROL,
+        px: 1.35,
+        py: 0.45,
+        minWidth: 0,
+        fontSize: "0.75rem",
+        fontWeight: 560,
+        whiteSpace: "nowrap",
+        transition: cssTransition("transform", duration.instant),
+        ...flatCtaShadowSx(theme),
+        "&:active": { boxShadow: "none", transform: "scale(0.97)" },
+      })}
     >
       {hasErr ? (
-        <RefreshCw size={14} strokeWidth={1.9} />
+        <FormattedMessage defaultMessage="Retry" />
       ) : (
-        <ArrowDownToLine size={14} strokeWidth={1.9} />
+        <FormattedMessage defaultMessage="Download" />
       )}
-    </IconButton>
+    </Button>
   );
 };
 
@@ -1239,7 +1218,15 @@ const LocalModelsSection = (props: {
         isChecking={isChecking}
         error={local.modelStatusesError}
       />
-      <Box sx={{ borderTop: border, borderBottom: border }}>
+      <Box
+        sx={{
+          bgcolor: "level1",
+          borderRadius: RADIUS_CARD,
+          border: border,
+          px: 2,
+          py: 0.25,
+        }}
+      >
         <LocalModelRow
           option={props.recommendedOption}
           isRecommended={Boolean(props.recommendedModel)}
@@ -1272,14 +1259,25 @@ const LocalModelsSection = (props: {
           ))}
         </Collapse>
       </Box>
-      {showNoneHint && (
-        <Typography
-          variant="caption"
-          sx={{ color: "text.secondary", lineHeight: 1.5 }}
-        >
-          <FormattedMessage defaultMessage="No local model is downloaded yet. Nothing will download in the background; start a download above or set one up later in Settings." />
-        </Typography>
-      )}
+      <Stack
+        direction="row"
+        spacing={1.5}
+        sx={{
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+        }}
+      >
+        <ToggleModelsButton
+          showAllModels={props.showAllModels}
+          onToggle={props.onToggleShowAll}
+        />
+        {showNoneHint && (
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            <FormattedMessage defaultMessage="Nothing will download in the background." />
+          </Typography>
+        )}
+      </Stack>
       {props.transcription.availableDevices.length > 1 && (
         <LocalDeviceSelect
           devices={props.transcription.availableDevices}
@@ -1288,10 +1286,6 @@ const LocalModelsSection = (props: {
           onChange={props.onDeviceChange}
         />
       )}
-      <ToggleModelsButton
-        showAllModels={props.showAllModels}
-        onToggle={props.onToggleShowAll}
-      />
     </Stack>
   );
 };
@@ -1685,5 +1679,20 @@ export const ChooseTranscriptionForm = () => {
     </OnboardingFormLayout>
   );
 
-  return <DualPaneLayout left={form} right={<DataFlowStage />} />;
+  return (
+    <DualPaneLayout
+      left={form}
+      right={
+        <EngineSummaryCard
+          displayModel={
+            vm.hasAnyDownloadedModel
+              ? vm.selectedModel
+              : vm.recommendedOption.value
+          }
+          hasAnyDownloadedModel={vm.hasAnyDownloadedModel}
+          capabilitySummary={formatCapabilitySummary(vm.capabilities)}
+        />
+      }
+    />
+  );
 };

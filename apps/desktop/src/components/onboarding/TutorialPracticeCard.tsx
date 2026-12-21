@@ -193,7 +193,6 @@ const FloatingCapturePill = ({
         color: onDark(0.92),
         border: `1px solid ${highlight(0.11)}`,
         boxShadow: `0 12px 28px -12px ${ink(0.55)}`,
-        mt: 2.25,
       }}
     >
       {leading}
@@ -526,53 +525,76 @@ const PracticeOutcomeFeedback = ({
 );
 
 const PracticeSheetHeader = ({
-  isMessage,
+  template,
   isDark,
+  tabRefs,
+  onTemplateChange,
+  onTemplateKeyDown,
 }: {
-  isMessage: boolean;
+  template: PracticeTemplate;
   isDark: boolean;
-}) => (
-  <Stack
-    direction="row"
-    spacing={0.75}
-    sx={{
-      alignItems: "center",
-      justifyContent: "space-between",
-      px: 2,
-      py: 1.15,
-      borderBottom: isDark ? hairline.dark(0.07) : hairline.light(0.07),
-    }}
-  >
-    <Stack direction="row" spacing={0.7} aria-hidden="true">
-      {[0, 1, 2].map((dot) => (
-        <Box
-          key={dot}
-          sx={{
-            width: 8,
-            height: 8,
-            borderRadius: RADIUS_PILL,
-            bgcolor: isDark ? highlight(0.16) : ink(0.14),
-          }}
-        />
-      ))}
-    </Stack>
-    <Typography
-      variant="caption"
+  tabRefs: RefObject<Array<HTMLButtonElement | null>>;
+  onTemplateChange: (next: PracticeTemplate) => void;
+  onTemplateKeyDown: (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => void;
+}) => {
+  const intl = useIntl();
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
       sx={{
-        fontSize: "0.71rem",
-        color: "text.secondary",
-        fontWeight: 520,
+        alignItems: "center",
+        justifyContent: "space-between",
+        px: 2,
+        py: 1,
+        bgcolor: isDark ? highlight(0.025) : ink(0.025),
+        borderBottom: isDark ? hairline.dark(0.07) : hairline.light(0.07),
       }}
     >
-      {isMessage ? (
-        <FormattedMessage defaultMessage="New Message" />
-      ) : (
-        <FormattedMessage defaultMessage="New Email" />
-      )}
-    </Typography>
-    <Box sx={{ width: 32 }} aria-hidden="true" />
-  </Stack>
-);
+      <Stack direction="row" spacing={0.7} aria-hidden="true">
+        {[0, 1, 2].map((dot) => (
+          <Box
+            key={dot}
+            sx={{
+              width: 8,
+              height: 8,
+              borderRadius: RADIUS_PILL,
+              bgcolor: isDark ? highlight(0.18) : ink(0.16),
+            }}
+          />
+        ))}
+      </Stack>
+      <Box
+        role="tablist"
+        aria-label={intl.formatMessage({ defaultMessage: "Practice format" })}
+        sx={{
+          display: "inline-flex",
+          gap: 0.25,
+          p: 0.3,
+          borderRadius: RADIUS_PILL,
+          bgcolor: isDark ? highlight(0.07) : ink(0.06),
+        }}
+      >
+        {PRACTICE_TEMPLATES.map((key, index) => (
+          <TemplateTabButton
+            key={key}
+            templateKey={key}
+            index={index}
+            active={template === key}
+            isDark={isDark}
+            tabRefs={tabRefs}
+            onSelect={onTemplateChange}
+            onKeyDown={onTemplateKeyDown}
+          />
+        ))}
+      </Box>
+      <Box sx={{ width: 32 }} aria-hidden="true" />
+    </Stack>
+  );
+};
 
 const EmailComposeMeta = ({ isDark }: { isDark: boolean }) => (
   <Stack
@@ -683,82 +705,61 @@ export const TutorialPracticeCard = (props: {
   typedWithoutDictation: boolean;
   onRetryPractice: () => void;
 }) => {
-  const intl = useIntl();
   const isDark = useIsDarkMode();
   const isMessage = props.template === "message";
 
   return (
-    <Stack spacing={2} sx={{ width: "100%", maxWidth: 440 }}>
-      <Stack
-        direction="row"
-        spacing={1}
+    <Stack spacing={1.75} sx={{ width: "100%", maxWidth: 440 }}>
+      <Box
+        id="tutorial-practice-panel"
+        role="tabpanel"
+        aria-labelledby={`tutorial-tab-${props.template}`}
         sx={{
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
+          borderRadius: RADIUS_CARD,
+          overflow: "hidden",
+          ...getSheetChrome(isDark),
         }}
       >
-        <Box
-          role="tablist"
-          aria-label={intl.formatMessage({ defaultMessage: "Practice format" })}
-          sx={{
-            display: "inline-flex",
-            gap: 0.35,
-            p: 0.4,
-            borderRadius: RADIUS_PILL,
-            bgcolor: isDark ? highlight(0.07) : ink(0.055),
-          }}
-        >
-          {PRACTICE_TEMPLATES.map((key, index) => (
-            <TemplateTabButton
-              key={key}
-              templateKey={key}
-              index={index}
-              active={props.template === key}
-              isDark={isDark}
-              tabRefs={props.tabRefs}
-              onSelect={props.onTemplateChange}
-              onKeyDown={props.onTemplateKeyDown}
-            />
-          ))}
-        </Box>
-        <PracticeStatusBadge
-          readiness={props.readiness}
-          dictationVerified={props.dictationVerified}
-          verifiedWordCount={props.verifiedWordCount}
-          isListening={props.isListening}
-          isTranscribing={props.isTranscribing}
-          lastOutcome={props.lastOutcome}
+        <PracticeSheetHeader
+          template={props.template}
+          isDark={isDark}
+          tabRefs={props.tabRefs}
+          onTemplateChange={props.onTemplateChange}
+          onTemplateKeyDown={props.onTemplateKeyDown}
         />
-      </Stack>
-      <Stack spacing={0}>
         <Box
-          id="tutorial-practice-panel"
-          role="tabpanel"
-          aria-labelledby={`tutorial-tab-${props.template}`}
           sx={{
-            borderRadius: RADIUS_CARD,
-            overflow: "hidden",
-            ...getSheetChrome(isDark),
+            px: 2.25,
+            pt: 1.5,
+            display: "flex",
+            justifyContent: "flex-end",
+            "&:empty": { display: "none" },
           }}
         >
-          <PracticeSheetHeader isMessage={isMessage} isDark={isDark} />
-          <PracticeComposeEditor
-            isMessage={isMessage}
-            isDark={isDark}
-            inputRef={props.inputRef}
-            practiceText={props.practiceText}
-            onPracticeChange={props.onPracticeChange}
-            userName={props.userName}
+          <PracticeStatusBadge
+            readiness={props.readiness}
+            dictationVerified={props.dictationVerified}
+            verifiedWordCount={props.verifiedWordCount}
+            isListening={props.isListening}
+            isTranscribing={props.isTranscribing}
+            lastOutcome={props.lastOutcome}
           />
         </Box>
-        <FloatingCapturePill
-          isListening={props.isListening}
-          isTranscribing={props.isTranscribing}
-          dictationVerified={props.dictationVerified}
-          readiness={props.readiness}
+        <PracticeComposeEditor
+          isMessage={isMessage}
+          isDark={isDark}
+          inputRef={props.inputRef}
+          practiceText={props.practiceText}
+          onPracticeChange={props.onPracticeChange}
+          userName={props.userName}
         />
-      </Stack>
+      </Box>
+      <FloatingCapturePill
+        isListening={props.isListening}
+        isTranscribing={props.isTranscribing}
+        dictationVerified={props.dictationVerified}
+        readiness={props.readiness}
+      />
       <PracticeOutcomeFeedback
         typedWithoutDictation={props.typedWithoutDictation}
         dictationVerified={props.dictationVerified}

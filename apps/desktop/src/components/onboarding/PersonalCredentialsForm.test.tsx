@@ -184,8 +184,14 @@ describe("PersonalCredentialsForm", () => {
 
   it("asks before discarding unsaved key input on skip", async () => {
     await renderForm();
-    const inputs = container.querySelectorAll<HTMLInputElement>("input");
-    setInputValue(inputs[1], "gsk_unsaved_test_value");
+    const input = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    if (!input) throw new Error("Password input not found");
+    setInputValue(input, "dg_unsaved_test_value");
+
+    expect(container.textContent).toContain("Ready to save");
+    expect(container.textContent).not.toContain("Connected");
 
     await click(findButton("Skip for now"));
     const dialog = findDialog();

@@ -45,7 +45,7 @@ const FAILURE_AUDIO_MESSAGES = [
 const REQUIRED_TRANSLATION_MESSAGES = [
   "could_not_activate_the_current_hotkey_please_try_again",
   "could_not_load_shortcuts",
-  "hold_recommendedkey_to_dictate_from_any_app_press_it_now_to",
+  "does_the_shortcut_highlight_when_pressed",
   "failed_to_load_hotkeys_please_try_again",
   "failed_to_save_hotkey_please_try_again",
   "mausvoice_is_taking_longer_than_expected_to_start",

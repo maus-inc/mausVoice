@@ -1,9 +1,4 @@
-import {
-  RADIUS_CONTROL,
-  RADIUS_INPUT,
-  RADIUS_PILL,
-  RADIUS_STAGE,
-} from "../../styles/radii";
+import { RADIUS_CONTROL, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import {
   Box,
@@ -29,8 +24,8 @@ import {
   easeOutQuint,
   reducedMotionQuery,
 } from "../../styles/motion";
-import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
-import { flatCtaShadowSx, hairline } from "../../styles/shadows";
+import { highlight, ink } from "../../styles/palette";
+import { flatCtaShadowSx } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 
 export const BackButton = ({
@@ -253,67 +248,49 @@ export type DualPaneLayoutProps = {
 };
 
 /**
- * Open two-column studio layout proportioned vertically inside the viewport
- * so neither the task column nor the visual stage ever stretches into a hollow
- * void.
+ * Open two-column layout proportioned vertically inside the viewport. The right
+ * pane stays transparent so each step's own card or object sits directly on
+ * the app canvas rather than inside an extra rounded slab.
  */
-const resolveStageChrome = (isDark: boolean) => ({
-  bgcolor: isDark
-    ? surfaceAlpha(surfaces.dark.level1, 0.8)
-    : surfaceAlpha(surfaces.light.level2, 0.56),
-  backgroundImage: isDark
-    ? `radial-gradient(68% 58% at 50% 42%, ${highlight(0.06)} 0%, transparent 72%)`
-    : `radial-gradient(72% 62% at 50% 42%, ${highlight(0.75)} 0%, transparent 76%)`,
-  border: isDark ? hairline.dark(0.08) : hairline.light(0.075),
-});
-
 const StagePane = ({
   children,
   flexValue,
   stackBelowMd,
-  isDark,
   rightSx,
 }: {
   children: React.ReactNode;
   flexValue: number;
   stackBelowMd: boolean;
-  isDark: boolean;
   rightSx?: SxProps;
-}) => {
-  const chrome = resolveStageChrome(isDark);
-  return (
-    <Box
-      sx={{
-        flex: stackBelowMd ? { xs: "0 0 auto", md: flexValue } : flexValue,
-        display: stackBelowMd ? "flex" : { xs: "none", md: "flex" },
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: RADIUS_STAGE,
-        bgcolor: chrome.bgcolor,
-        backgroundImage: chrome.backgroundImage,
-        border: chrome.border,
-        minWidth: 0,
-        minHeight: stackBelowMd ? { xs: 240, md: 480 } : { md: 480 },
-        maxHeight: { md: 610 },
-        height: { md: "100%" },
-        width: "100%",
-        maxWidth: stackBelowMd ? { xs: 560, md: "none" } : undefined,
-        mx: stackBelowMd ? { xs: "auto", md: 0 } : undefined,
-        overflow: stackBelowMd ? { xs: "visible", md: "hidden" } : "hidden",
-        p: { xs: 2.5, sm: 3, md: 3.5 },
-        "& img": {
-          maxWidth: "100%",
-          maxHeight: "100%",
-          objectFit: "contain",
-        },
-        ...rightSx,
-      }}
-    >
-      {children}
-    </Box>
-  );
-};
+}) => (
+  <Box
+    sx={{
+      flex: stackBelowMd ? { xs: "0 0 auto", md: flexValue } : flexValue,
+      display: stackBelowMd ? "flex" : { xs: "none", md: "flex" },
+      flexDirection: "column",
+      alignItems: "center",
+      justifyContent: "center",
+      bgcolor: "transparent",
+      minWidth: 0,
+      minHeight: stackBelowMd ? { xs: 240, md: 480 } : { md: 480 },
+      maxHeight: { md: 610 },
+      height: { md: "100%" },
+      width: "100%",
+      maxWidth: stackBelowMd ? { xs: 560, md: "none" } : undefined,
+      mx: stackBelowMd ? { xs: "auto", md: 0 } : undefined,
+      overflow: stackBelowMd ? { xs: "visible", md: "hidden" } : "hidden",
+      p: { xs: 1.5, sm: 2, md: 2.5 },
+      "& img": {
+        maxWidth: "100%",
+        maxHeight: "100%",
+        objectFit: "contain",
+      },
+      ...rightSx,
+    }}
+  >
+    {children}
+  </Box>
+);
 
 export const DualPaneLayout = ({
   left,
@@ -323,7 +300,6 @@ export const DualPaneLayout = ({
   flex = [1.02, 0.98],
   stackBelowMd = false,
 }: DualPaneLayoutProps) => {
-  const isDark = useIsDarkMode();
   const leftFlex = stackBelowMd ? { xs: "0 0 auto", md: flex[0] } : flex[0];
 
   return (
@@ -333,9 +309,7 @@ export const DualPaneLayout = ({
         flexDirection: stackBelowMd ? { xs: "column", md: "row" } : "row",
         alignItems: { xs: "stretch", md: "center" },
         justifyContent: { md: "center" },
-        gap: stackBelowMd
-          ? { xs: 2.5, md: 4.5, lg: 6 }
-          : { xs: 0, md: 4.5, lg: 6 },
+        gap: stackBelowMd ? { xs: 2.5, md: 5, lg: 7 } : { xs: 0, md: 5, lg: 7 },
         width: "100%",
         maxWidth: 1080,
         height: "100%",
@@ -370,7 +344,6 @@ export const DualPaneLayout = ({
         <StagePane
           flexValue={flex[1]}
           stackBelowMd={stackBelowMd}
-          isDark={isDark}
           rightSx={rightSx}
         >
           {right}
