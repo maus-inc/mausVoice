@@ -962,7 +962,6 @@
   "part_of_the_voquill_import_could_not_be_completed_your_origi": "Voquill 가져오기의 일부를 완료할 수 없었습니다. 기존 Voquill 파일은 수정되지 않았습니다.",
   "partial": "부분 완료",
   "partial_result_audio_not_saved": "부분 결과. 오디오가 저장되지 않았습니다",
-  "partial_result_saved": "부분 결과가 저장되었습니다",
   "partially_imported": "부분적으로 가져옴",
   "password": "비밀번호",
   "password_does_not_match": "비밀번호가 일치하지 않습니다",

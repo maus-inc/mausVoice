@@ -108,6 +108,22 @@ describe("sendPillOutcome", () => {
     expect(lastPayload().seq as number).toBeGreaterThanOrEqual(before);
   });
 
+  it("numbers past a mark the clock has stepped back under", async () => {
+    // A reload after a clock correction, a suspend or a manual change: the pill
+    // holds a number from the earlier reading, and the fresh page must not hand
+    // it something lower.
+    const future = Date.now() + 60_000;
+    globalThis.localStorage.setItem(
+      "mausvoice.pill-outcome-sequence",
+      String(future),
+    );
+    vi.resetModules();
+    const reloaded = await import("./overlay.utils");
+    reloaded.sendPillOutcome({ text: "after a clock change" });
+    await flushPillQueue();
+    expect(lastPayload().seq as number).toBeGreaterThan(future);
+  });
+
   it("drops an outcome whose recording no longer owns the pill", async () => {
     sendPillOutcome({ text: "Saved for retry" }, () => false);
     await flushPillQueue();

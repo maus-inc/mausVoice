@@ -53,25 +53,66 @@ export const PILL_OUTCOME_MAX_MS = 5_000;
 export const PILL_OUTCOME_DEFAULT_MS = 4_000;
 
 /**
+ * Where the last number sent to the pill is kept between page loads.
+ *
+ * The pill holds its own mark for the life of its process, and a reloaded
+ * webview keeps that process alive. A number this page starts below is dropped
+ * by the pill, so the mark has to outlive the page that allocated it.
+ */
+const PILL_OUTCOME_SEQUENCE_KEY = "mausvoice.pill-outcome-sequence";
+
+const readStoredOutcomeSequence = (): number => {
+  try {
+    const stored = Number(
+      globalThis.localStorage?.getItem(PILL_OUTCOME_SEQUENCE_KEY),
+    );
+    return Number.isFinite(stored) ? stored : 0;
+  } catch {
+    return 0;
+  }
+};
+
+const storeOutcomeSequence = (sequence: number): void => {
+  try {
+    globalThis.localStorage?.setItem(
+      PILL_OUTCOME_SEQUENCE_KEY,
+      String(sequence),
+    );
+  } catch {
+    // Storage unavailable or full. The page still numbers its own outcomes.
+  }
+};
+
+/**
  * The last number the pill was sent.
  *
  * A wall-clock reading rather than a count, because the pill keeps its own mark
  * across a desktop page reload. A counter restarts at one after a reload while
  * the pill still holds the number it last applied, and every outcome until the
- * counter caught up would be dropped. A reading always lands past the one
- * before it, and `Math.max` keeps it monotonic within one page lifetime when the
- * clock steps backwards.
+ * counter caught up would be dropped. A reading lands past the previous one, and
+ * `Math.max` against the remembered mark keeps it monotonic within one page
+ * lifetime and across a reload when a clock correction or a suspend stepped the
+ * reading back.
+ *
+ * The mark is a delivery stamp, not application state: nothing renders it and
+ * no control owns it, so it stays out of the store the UI reads from.
  */
-let lastOutcomeSequence = 0;
+let lastOutcomeSequence = readStoredOutcomeSequence();
 
 const nextOutcomeSequence = (): number => {
   lastOutcomeSequence = Math.max(Date.now(), lastOutcomeSequence + 1);
+  storeOutcomeSequence(lastOutcomeSequence);
   return lastOutcomeSequence;
 };
 
 /** Resets the mark. Test-only: production numbers are monotonic for the run. */
 export const resetPillOutcomeSequenceForTest = (): void => {
   lastOutcomeSequence = 0;
+  try {
+    globalThis.localStorage?.removeItem(PILL_OUTCOME_SEQUENCE_KEY);
+  } catch {
+    // Nothing to clear.
+  }
 };
 
 const clampDuration = (durationMs: number | undefined): number => {

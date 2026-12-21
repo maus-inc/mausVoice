@@ -10,7 +10,7 @@ use gtk_layer_shell::LayerShell;
 pub(crate) use rust_pill_shared::clock::monotonic_now as drag_clock_now;
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
-use rust_pill_shared::flash_banner::{OutcomeTone, OUTCOME_DEFAULT_DURATION_MS};
+use rust_pill_shared::flash_banner::{OutcomeTone, ToastContent, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::restore::ParkedWindow;
 
 use crate::constants::*;
@@ -134,18 +134,15 @@ fn on_toast(msg: InMessage, state_tick: &Rc<PillState>) {
     else {
         return;
     };
-    *state_tick.flash_message.borrow_mut() = message;
-    state_tick
-        .flash_is_error
-        .set(toast_type.as_deref() == Some("error"));
-    state_tick.flash_visible.set(true);
-    state_tick
-        .flash_timer
-        .set(duration.unwrap_or(FLASH_DURATION));
-    *state_tick.flash_action.borrow_mut() = action;
-    *state_tick.flash_action_label.borrow_mut() = action_label;
-    *state_tick.flash_reject_action.borrow_mut() = reject_action;
-    *state_tick.flash_reject_action_label.borrow_mut() = reject_action_label;
+    state_tick.show_flash(ToastContent {
+        message,
+        is_error: toast_type.as_deref() == Some("error"),
+        duration,
+        action,
+        action_label,
+        reject_action,
+        reject_action_label,
+    });
 }
 
 /// Applies `InMessage::DismissToast`.
@@ -638,6 +635,7 @@ fn frame_tick(
             state_tick.flash_reject_action.borrow().as_deref(),
         ),
         state_tick.ring.locate_active(),
+        state_tick.flash_visible.get(),
     );
     if should_show {
         win_tick.show();

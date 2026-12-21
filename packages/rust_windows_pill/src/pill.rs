@@ -20,7 +20,7 @@ use rust_pill_shared::drag::{DragBounds, DragController, DragFrame};
 use rust_pill_shared::edge::MonitorRect;
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
-use rust_pill_shared::flash_banner::{OutcomeTone, OUTCOME_DEFAULT_DURATION_MS};
+use rust_pill_shared::flash_banner::{OutcomeTone, ToastContent, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::hover::{HoverFrame, HoverIntent};
 use rust_pill_shared::restore::ParkedWindow;
 
@@ -987,16 +987,15 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
             reject_action,
             reject_action_label,
         } => {
-            *state.flash_message.borrow_mut() = message;
-            state
-                .flash_is_error
-                .set(toast_type.as_deref() == Some("error"));
-            state.flash_visible.set(true);
-            state.flash_timer.set(duration.unwrap_or(FLASH_DURATION));
-            *state.flash_action.borrow_mut() = action;
-            *state.flash_action_label.borrow_mut() = action_label;
-            *state.flash_reject_action.borrow_mut() = reject_action;
-            *state.flash_reject_action_label.borrow_mut() = reject_action_label;
+            state.show_flash(ToastContent {
+                message,
+                is_error: toast_type.as_deref() == Some("error"),
+                duration,
+                action,
+                action_label,
+                reject_action,
+                reject_action_label,
+            });
         }
         InMessage::DismissToast => {
             clear_flash(state);
@@ -1523,6 +1522,7 @@ fn update_visibility(hwnd: HWND, state: &PillState) {
             state.flash_reject_action.borrow().as_deref(),
         ),
         state.ring.locate_active(),
+        state.flash_visible.get(),
     );
 
     unsafe {

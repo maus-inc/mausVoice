@@ -445,9 +445,9 @@ const showEmptyTranscriptionOutcome = (
     });
     return;
   }
-  if (incompleteLiveAudio && recordingAudioSaved) {
+  if (recordingAudioSaved) {
     showOutcome({
-      text: formatMessage({ defaultMessage: "Partial result saved" }),
+      text: formatMessage({ defaultMessage: "Saved for retry" }),
       tone: "success",
     });
     return;
@@ -458,13 +458,6 @@ const showEmptyTranscriptionOutcome = (
         defaultMessage: "Partial result. Audio not saved",
       }),
       tone: "error",
-    });
-    return;
-  }
-  if (recordingAudioSaved) {
-    showOutcome({
-      text: formatMessage({ defaultMessage: "Saved for retry" }),
-      tone: "success",
     });
     return;
   }

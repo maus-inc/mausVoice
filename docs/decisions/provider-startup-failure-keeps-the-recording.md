@@ -45,8 +45,3 @@ unchanged, and an outcome shows beside them.
 Success and Info outcomes share the normal banner style; only Error paints red.
 The words carry that difference, and a future pill can style success separately
 without changing the wire format.
-
-The GTK, macOS and Windows crates cannot be compiled in a Linux sandbox without
-GTK development libraries and the offline registry entries for `objc` and
-`windows-numerics`, so the shared crate is tested here and the three handlers
-are compiled by their platform CI jobs.

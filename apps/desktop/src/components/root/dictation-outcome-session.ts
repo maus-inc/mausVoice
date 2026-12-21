@@ -18,9 +18,7 @@
  * the overwrite by calling the pill send directly.
  */
 export type OutcomeSessionGate = {
-  /** Takes the pill for a new recording and returns that recording's number. */
   begin: () => number;
-  /** The recording that currently owns the pill. */
   current: () => number;
   /**
    * Whether an outcome produced under `session` still owns the pill.

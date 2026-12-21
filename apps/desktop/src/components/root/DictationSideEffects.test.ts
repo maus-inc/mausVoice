@@ -389,7 +389,7 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     });
   });
 
-  it("names saved audio when a discontinuous live recording was retained", async () => {
+  it("names only the saved audio when a discontinuous live recording was retained", async () => {
     const showOutcome = outcomeSink();
     await handleEmptyTranscriptionResult({
       audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
@@ -404,8 +404,10 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       refreshMember: vi.fn(),
     });
     await flushHistoryPersist();
+    // The failed-transcription row keeps the waveform and every transcript
+    // field is null, so the pill promises a retry rather than a saved result.
     expect(showOutcome).toHaveBeenCalledWith({
-      text: "Partial result saved",
+      text: "Saved for retry",
       tone: "success",
     });
   });

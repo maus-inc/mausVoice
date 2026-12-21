@@ -1334,6 +1334,29 @@ impl OutcomeTone {
     }
 }
 
+/// How long a toast stays up when the sender names no duration.
+///
+/// The same 2.5 seconds every platform pill used to declare for itself, now in
+/// the one place that paints it.
+pub const TOAST_DEFAULT_DURATION_S: f64 = 2.5;
+
+/// The parts of a toast a pill paints.
+///
+/// One value rather than seven arguments, because the two action tokens and
+/// their two labels are the same type and a positional call could swap a pair
+/// without the compiler noticing.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ToastContent {
+    pub message: String,
+    pub is_error: bool,
+    /// Seconds; the shared default applies when the sender names none.
+    pub duration: Option<f64>,
+    pub action: Option<String>,
+    pub action_label: Option<String>,
+    pub reject_action: Option<String>,
+    pub reject_action_label: Option<String>,
+}
+
 /// Shortest an outcome stays up. A message that vanished before it could be
 /// read is the silent idle this mechanism exists to remove.
 pub const OUTCOME_MIN_DURATION_MS: u32 = 1_200;
@@ -1393,6 +1416,30 @@ pub trait FlashHost {
     /// Lives on the shared indicator so the three states cannot disagree about
     /// which outcome is the newest.
     fn outcome_sequence(&self) -> &Cell<u64>;
+    /// Paints a toast over whatever the banner was showing.
+    ///
+    /// The three platforms each wrote these assignments out, and each copy
+    /// leaked the celebration belonging to the banner it replaced: the burst is
+    /// separate state, so its remaining rockets launched from the new message's
+    /// centre. One method is one place to keep that pair in step.
+    fn show_flash(&self, toast: ToastContent)
+    where
+        Self: CelebrationHost,
+    {
+        // The message this burst announced is being replaced, so the burst goes
+        // with it. See `show_outcome` for the same transition.
+        self.cancel_celebration();
+        *self.flash_message().borrow_mut() = toast.message;
+        self.flash_is_error().set(toast.is_error);
+        self.flash_visible().set(true);
+        self.flash_timer()
+            .set(toast.duration.unwrap_or(TOAST_DEFAULT_DURATION_S));
+        *self.flash_action().borrow_mut() = toast.action;
+        *self.flash_action_label().borrow_mut() = toast.action_label;
+        *self.flash_reject_action().borrow_mut() = toast.reject_action;
+        *self.flash_reject_action_label().borrow_mut() = toast.reject_action_label;
+    }
+
     /// Clears every field back to "no toast showing".
     ///
     /// The three pills dismiss a toast from several places: the display
@@ -1425,7 +1472,10 @@ pub trait FlashHost {
     ///
     /// A sequence of zero is accepted every time, for a sender that does not
     /// number its outcomes.
-    fn show_outcome(&self, text: &str, tone: OutcomeTone, duration_ms: u32, seq: u64) {
+    fn show_outcome(&self, text: &str, tone: OutcomeTone, duration_ms: u32, seq: u64)
+    where
+        Self: CelebrationHost,
+    {
         if seq != 0 && seq < self.outcome_sequence().get() {
             return;
         }
@@ -1434,6 +1484,10 @@ pub trait FlashHost {
         if seq != 0 {
             self.outcome_sequence().set(seq);
         }
+        // The burst that may be running belonged to the banner this replaces.
+        // Left active, its remaining rockets launch from this message's centre
+        // and an error such as "Audio not saved" plays over a celebration.
+        self.cancel_celebration();
         *self.flash_message().borrow_mut() = text.to_string();
         self.flash_is_error().set(tone.is_error());
         *self.flash_action().borrow_mut() = None;
@@ -1461,7 +1515,14 @@ pub trait FlashHost {
     /// a chance to measure the banner: leaving the count from an error that
     /// was on screen a moment ago would launch them from where that taller
     /// banner used to be.
-    fn celebrate(&self, message: &str, duration: f64) {
+    fn celebrate(&self, message: &str, duration: f64)
+    where
+        Self: CelebrationHost,
+    {
+        // A second celebration replaces the first, and the first one's rockets
+        // must not finish under the new banner. The caller restarts the burst it
+        // wants immediately after this returns.
+        self.cancel_celebration();
         *self.flash_message().borrow_mut() = message.to_string();
         self.flash_is_error().set(false);
         *self.flash_action().borrow_mut() = None;
@@ -2050,6 +2111,40 @@ mod tests {
             state.flash_timer.get(),
             f64::from(OUTCOME_MIN_DURATION_MS) / 1_000.0
         );
+    }
+
+    /// A burst and its banner share one lifetime, so an outcome that replaces
+    /// the banner ends the burst. Left running, its remaining rockets launched
+    /// from the outcome's centre and played over a message that was not a
+    /// celebration at all.
+    #[test]
+    fn an_outcome_ends_the_celebration_it_replaces() {
+        let state = StubState::default();
+        state.activate_burst();
+        state.show_outcome("Audio not saved", OutcomeTone::Error, 4_000, 1);
+        assert!(!state.fireworks_active.get());
+    }
+
+    /// A rejected outcome has no side effects, and cancelling the burst is one.
+    #[test]
+    fn a_rejected_outcome_leaves_the_celebration_running() {
+        let state = StubState::default();
+        state.show_outcome("newer", OutcomeTone::Info, 4_000, 7);
+        state.activate_burst();
+        state.show_outcome("older", OutcomeTone::Error, 4_000, 3);
+        assert!(state.fireworks_active.get());
+    }
+
+    #[test]
+    fn a_toast_ends_the_celebration_it_replaces() {
+        let state = StubState::default();
+        state.activate_burst();
+        state.show_flash(ToastContent {
+            message: "Transcription resumed".to_string(),
+            ..ToastContent::default()
+        });
+        assert!(!state.fireworks_active.get());
+        assert_eq!(state.flash_timer.get(), super::TOAST_DEFAULT_DURATION_S);
     }
 
     #[test]
