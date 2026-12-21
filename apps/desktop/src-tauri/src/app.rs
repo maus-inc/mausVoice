@@ -610,6 +610,45 @@ fn navigation_url_for_log(url: &tauri::Url) -> String {
     }
 }
 
+/// Whether an interrupted local-data clear still needs its native barrier.
+///
+/// A marker that cannot be read fails closed, exactly like a marker confirmed
+/// to be pending: the alternative is opening a database the clear is about to
+/// wipe.
+fn resolve_clear_recovery_pending(app: &tauri::AppHandle) -> bool {
+    match crate::system::local_data_clear_marker::is_pending(app) {
+        Ok(true) => {
+            log::warn!("Recovering an interrupted local-data clear");
+            crate::db::local_data_write_gate::recover_pending_local_data_clear();
+            true
+        }
+        Ok(false) => false,
+        Err(error) => {
+            log::error!("Unable to inspect the local-data clear marker: {error}");
+            crate::db::local_data_write_gate::recover_pending_local_data_clear();
+            true
+        }
+    }
+}
+
+/// Apply History's hard retention limit during startup.
+///
+/// A failure is logged rather than returned: the limit is a cleanup, and a
+/// database that opened is still usable with more rows than the limit allows.
+fn enforce_startup_history_retention(app: &tauri::AppHandle, pool: &sqlx::SqlitePool) {
+    match tauri::async_runtime::block_on(crate::commands::run_startup_transcription_retention(
+        app.clone(),
+        pool.clone(),
+    )) {
+        Ok(report) => log::info!(
+            "History retention at startup evicted {} rows and cleared {} audio snapshots",
+            report.evicted_ids.len(),
+            report.cleared_audio_ids.len()
+        ),
+        Err(err) => log::error!("Failed to enforce the History retention limit: {err}"),
+    }
+}
+
 fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Chained rather than replaced. The previous hook wrote only to the log
     // file, and a setup failure exits without a console on Windows and
@@ -642,21 +681,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // accepting renderer commands; the clear dialog will retry and
     // remove the marker only after both native and browser cleanup.
     let clear_recovery_pending = timeline.stage("local-data-clear-recovery", || {
-        match crate::system::local_data_clear_marker::is_pending(app.handle()) {
-            Ok(true) => {
-                log::warn!("Recovering an interrupted local-data clear");
-                crate::db::local_data_write_gate::recover_pending_local_data_clear();
-                true
-            }
-            Ok(false) => false,
-            Err(error) => {
-                log::error!("Unable to inspect the local-data clear marker: {error}");
-                crate::db::local_data_write_gate::recover_pending_local_data_clear();
-                // A marker we cannot inspect must fail closed just like a
-                // marker confirmed to be pending.
-                true
-            }
-        }
+        resolve_clear_recovery_pending(app.handle())
     });
 
     // Preserve GGML files from the old app-data/models location before
@@ -785,22 +810,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // History or admit a new row, and it never runs over a clear that is still
     // being recovered: that database is about to be wiped.
     if !clear_recovery_pending {
-        timeline.stage(
-            "history-retention",
-            || match tauri::async_runtime::block_on(
-                crate::commands::run_startup_transcription_retention(
-                    app.handle().clone(),
-                    pool.clone(),
-                ),
-            ) {
-                Ok(report) => log::info!(
-                    "History retention at startup evicted {} rows and cleared {} audio snapshots",
-                    report.evicted_ids.len(),
-                    report.cleared_audio_ids.len()
-                ),
-                Err(err) => log::error!("Failed to enforce the History retention limit: {err}"),
-            },
-        );
+        timeline.stage("history-retention", || {
+            enforce_startup_history_retention(app.handle(), &pool);
+        });
     }
     drop(_startup_database_write_guard);
 
