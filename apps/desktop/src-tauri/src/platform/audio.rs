@@ -888,13 +888,17 @@ mod cpal_impl {
             chunk: Option<Arc<ChunkEmitter>>,
             preroll: Option<Arc<Mutex<Preroll>>>,
         ) -> (Arc<Mutex<Vec<f32>>>, usize) {
-            self.start_recording_trimmed(level, chunk, preroll, None, None)
+            self.start_recording_trimmed(level, chunk, preroll, None, None, usize::MAX)
         }
 
         /// Starts a recording and applies a wake boundary to the warm seed
         /// before the chunk callback sees it, so a streaming consumer never
         /// receives the start phrase. The stored origin is the first kept
         /// sample, which is what the recorder's timeline uses.
+        ///
+        /// `manual_preroll` is the pre-roll a manual press keeps, in samples.
+        /// `usize::MAX` keeps the whole ring, which is what a caller without a
+        /// device rate (a test) asks for.
         fn start_recording_trimmed(
             &self,
             level: Option<Arc<LevelEmitter>>,
@@ -902,15 +906,15 @@ mod cpal_impl {
             preroll: Option<Arc<Mutex<Preroll>>>,
             keep_from_sample: Option<u64>,
             seed_override: Option<(u64, Vec<f32>)>,
+            manual_preroll: usize,
         ) -> (Arc<Mutex<Vec<f32>>>, usize) {
             let mut state = self.lock();
             let (mut seed, seed_origin) = match seed_override {
                 Some((origin, samples)) => {
                     let mut seed = samples;
-                    // The wake seed ends at the worker's segment end, which sits
-                    // behind the live head. Keep the warm pre-roll tail that
-                    // follows it so speech between the segment end and this
-                    // switch is not lost.
+                    // The worker was blocked on the sidecar while this audio
+                    // arrived, so its seed ends behind the live head. Keep the
+                    // warm ring tail that follows it so the wait is not lost.
                     let seed_end = origin + seed.len() as u64;
                     if let SinkMode::Warm {
                         preroll: warm_preroll,
@@ -949,9 +953,8 @@ mod cpal_impl {
                     };
                     // The ring holds the wake handoff window, so a manual press
                     // takes only the pre-roll the user configured.
-                    let keep = self.manual_preroll_capacity();
-                    if seed.len() > keep {
-                        seed.drain(..seed.len() - keep);
+                    if seed.len() > manual_preroll {
+                        seed.drain(..seed.len() - manual_preroll);
                     }
                     let origin = self
                         .delivered_samples
@@ -1002,22 +1005,6 @@ mod cpal_impl {
                 chunk.dispatch_if_due();
             }
             (buffer, seed_len)
-        }
-
-        /// The pre-roll the user asked for, in samples at the current rate.
-        ///
-        /// The warm ring is larger so a wake handoff can keep the audio from
-        /// while the sidecar ran. A manual press still starts with only this
-        /// much audio from before the press. An unknown rate keeps everything,
-        /// which is the pre-handoff behaviour and what a test sink without a
-        /// device sees.
-        fn manual_preroll_capacity(&self) -> usize {
-            let rate = self.sample_rate.load(Ordering::Acquire);
-            if rate == 0 {
-                return usize::MAX;
-            }
-            let requested = Duration::from_micros(self.preroll_micros.load(Ordering::Acquire));
-            preroll_capacity(requested, rate)
         }
 
         /// Absolute index, on this stream's timeline, of the buffer's first
@@ -2816,6 +2803,10 @@ mod cpal_impl {
                 Some(Arc::clone(&self.preroll)),
                 keep_from_sample,
                 wake_seed,
+                preroll_capacity(
+                    Duration::from_micros(self.preroll_micros.load(Ordering::SeqCst)),
+                    warm.sample_rate,
+                ),
             );
             if seed_len != 0 {
                 log::info!(
@@ -5238,7 +5229,7 @@ mod cpal_impl {
         //
         // Its capacity is a sample count, so it is sized from this device's rate.
         if let Ok(mut ring) = hold.ring.lock() {
-            ring.cap = preroll_capacity(hold.preroll, sample_rate);
+            ring.cap = warm_ring_capacity(hold.preroll, sample_rate);
             ring.clear();
         }
 
@@ -5284,6 +5275,7 @@ mod cpal_impl {
             hold.hold_after_stop.then(|| Arc::clone(hold.ring)),
             keep_from_sample,
             seed_override.map(|seed| (seed.origin, seed.samples)),
+            preroll_capacity(hold.preroll, sample_rate),
         );
         log::info!("started on device '{label}'");
         let buffer_origin = sink.recording_origin();
@@ -6810,7 +6802,14 @@ mod cpal_impl {
             }));
 
             let (buffer, count) =
-                sink.start_recording_trimmed(None, Some(Arc::clone(&emitter)), None, Some(2), None);
+                sink.start_recording_trimmed(
+                    None,
+                    Some(Arc::clone(&emitter)),
+                    None,
+                    Some(2),
+                    None,
+                    usize::MAX,
+                );
             emitter.flush();
 
             assert_eq!(count, 1, "the trimmed prefix is not part of the take");
@@ -6832,7 +6831,14 @@ mod cpal_impl {
             sink.deliver(&[0.1, 0.2, 0.3, 0.4]);
 
             let (buffer, count) =
-                sink.start_recording_trimmed(None, None, None, None, Some((1, vec![0.2])));
+                sink.start_recording_trimmed(
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some((1, vec![0.2])),
+                    usize::MAX,
+                );
 
             assert_eq!(
                 count, 3,
@@ -6855,7 +6861,14 @@ mod cpal_impl {
             sink.deliver(&[0.1, 0.2, 0.3, 0.4]);
 
             let (buffer, count) =
-                sink.start_recording_trimmed(None, None, None, None, Some((0, vec![0.2])));
+                sink.start_recording_trimmed(
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some((0, vec![0.2])),
+                    usize::MAX,
+                );
 
             assert_eq!(count, 4, "one seed, one silence, two tail samples");
             assert_eq!(sink.recording_origin(), 0);
@@ -6892,13 +6905,11 @@ mod cpal_impl {
             let sink = StreamSink::new(SinkMode::Warm {
                 preroll: Arc::clone(&ring),
             });
-            sink.set_sample_rate(48_000);
-            sink.preroll_micros.store(1_000, Ordering::SeqCst);
             sink.deliver(&vec![0.5; 100]);
 
-            let (buffer, count) = sink.start_recording_trimmed(None, None, None, None, None);
+            let (buffer, count) = sink.start_recording_trimmed(None, None, None, None, None, 48);
 
-            assert_eq!(count, 48, "1 ms at 48 kHz is 48 samples");
+            assert_eq!(count, 48, "the configured pre-roll is 48 samples");
             assert_eq!(sink.recording_origin(), 52);
             assert_eq!(buffer.lock().unwrap().len(), 48);
         }
