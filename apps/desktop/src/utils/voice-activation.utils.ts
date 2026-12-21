@@ -300,7 +300,7 @@ const cjkCompactDetected = (text: string, phrase: string): boolean => {
     originalIndex.push(index);
   });
   const startsCjk = isCjk(phraseChars[0]);
-  const endsCjk = isCjk(phraseChars[phraseChars.length - 1]);
+  const endsCjk = isCjk(phraseChars.at(-1) ?? "");
   for (
     let from = 0;
     from <= compactChars.length - phraseChars.length;

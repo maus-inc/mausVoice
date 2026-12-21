@@ -1798,6 +1798,18 @@ const EnableCard = ({
   onEnableChange: (next: boolean) => void;
 }) => {
   const modelMissing = useVoiceActivationModelMissing(enabled, enabling);
+  let description = (
+    <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
+  );
+  if (enabling) {
+    description = (
+      <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
+    );
+  } else if (!canEnable && !enabled) {
+    description = (
+      <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
+    );
+  }
   return (
     <Box sx={dialogCardSx}>
       <SettingToggleRow
@@ -1805,15 +1817,7 @@ const EnableCard = ({
         title={
           <FormattedMessage defaultMessage="Hands-free voice activation" />
         }
-        description={
-          enabling ? (
-            <FormattedMessage defaultMessage="Preparing the local speech model. The first run downloads about 226 MB." />
-          ) : !canEnable && !enabled ? (
-            <FormattedMessage defaultMessage="Set both phrases to turn voice activation on." />
-          ) : (
-            <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
-          )
-        }
+        description={description}
         checked={enabled}
         disabled={busy || (!canEnable && !enabled)}
         icon={<Mic {...settingGlyphProps} />}
