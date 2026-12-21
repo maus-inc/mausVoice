@@ -21,7 +21,10 @@ export type AiProviderSummary =
       kind: "loading";
     }
   | {
-      /** Transcription runs on this computer. */
+      /**
+       * The task runs on this computer with no provider: local transcription,
+       * or Local post-processing, which styles the transcript on device.
+       */
       kind: "local";
     }
   | {
@@ -165,20 +168,21 @@ type AiProviderSummaryArgs =
   | ({
       /** The task this summary reports on. */
       task: "post-processing";
-      /** The post-processing mode: api or none. */
+      /** The post-processing mode: api, local or none. */
       mode: PostProcessingMode;
     } & BaseAiProviderSummaryArgs);
 
 /**
  * The state one AI task's row reports.
  *
- * Every surface that says which provider does a task reads this, so the
- * settings page, the overview card and any future surface agree on what each
- * combination of mode, selection and credential means. The order of the checks
- * is the precedence: a mode that needs no credential is answered from the mode
- * alone, a local or off mode outranks a stale selection, nothing about a
- * credential is judged before the key list loads, and a selected record's own
- * provider and credential status decide the rest.
+ * The AI and models page reads this. The overview card reports the same mode
+ * answer in its two-line presentation, and both surfaces switch over the whole
+ * mode union so a mode added later cannot fall through to the provider branch
+ * and report a key the app is not using. The order of the checks is the
+ * precedence: a mode that needs no credential is answered from the mode alone,
+ * a local or off mode outranks a stale selection, nothing about a credential is
+ * judged before the key list loads, and a selected record's own provider and
+ * credential status decide the rest.
  */
 export const resolveAiProviderSummary = ({
   apiKeysStatus,
@@ -191,16 +195,41 @@ export const resolveAiProviderSummary = ({
   willRun,
 }: AiProviderSummaryArgs): AiProviderSummary => {
   // A mode that needs no credential is answered from the mode alone, so it is
-  // read before the key list is. Local transcription and switched-off post
-  // processing are true facts about the task whether the keys have loaded,
-  // failed to load or are still on their way; gating them on the key list made
-  // the row say nothing at all for as long as that list was unsettled, and
-  // permanently after a failed load.
-  if (task === "transcription" && mode === "local") {
-    return { kind: "local" };
-  }
-  if (task === "post-processing" && mode === "none") {
-    return { kind: "off" };
+  // read before the key list is. Local transcription, Local post-processing
+  // and switched-off post processing are true facts about the task whether the
+  // keys have loaded, failed to load or are still on their way; gating them on
+  // the key list made the row say nothing at all for as long as that list was
+  // unsettled, and permanently after a failed load.
+  //
+  // Each task switches over its whole mode union. Post processing gained
+  // `local` after this resolver was written for `api | none`, and the missing
+  // case fell through to the credential checks, so a Local task reported the
+  // provider that was still selected as if it were doing the work. The `never`
+  // arm makes the next mode a compile error instead of a silently wrong row.
+  if (task === "transcription") {
+    switch (mode) {
+      case "local":
+        return { kind: "local" };
+      case "api":
+        break;
+      default: {
+        const _exhaustive: never = mode;
+        return _exhaustive;
+      }
+    }
+  } else {
+    switch (mode) {
+      case "local":
+        return { kind: "local" };
+      case "none":
+        return { kind: "off" };
+      case "api":
+        break;
+      default: {
+        const _exhaustive: never = mode;
+        return _exhaustive;
+      }
+    }
   }
   // Everything below this line is a statement about a selected credential, and
   // that selection cannot be judged before the records carrying it arrive.

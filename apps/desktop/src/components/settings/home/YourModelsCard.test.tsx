@@ -2,14 +2,18 @@
 import { ThemeProvider } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import type { ApiKey, PostProcessingMode } from "@maus-inc/types";
 import { IntlProvider } from "react-intl";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../../test/helpers/jsdom-ui-harness";
 import en from "../../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../../state/app.state";
-import { setAppState } from "../../../store";
+import { produceAppState, setAppState } from "../../../store";
 import { theme } from "../../../theme";
+import { createDefaultPreferences } from "../../../actions/user-actions-core";
+import { setPreferredPostProcessingMode } from "../../../actions/user.actions";
+import { setUserPreferences } from "../../../utils/user.utils";
 import { YourModelsCard } from "./YourModelsCard";
 
 vi.mock("react-intl", async (importOriginal) => {
@@ -35,10 +39,7 @@ afterEach(() => {
   container.remove();
 });
 
-const renderWithMode = (mode: "api" | "local" | "none") => {
-  const state = structuredClone(INITIAL_APP_STATE);
-  state.settings.aiPostProcessing.mode = mode;
-  setAppState(state, true);
+const render = () =>
   act(() =>
     root.render(
       createElement(
@@ -52,6 +53,29 @@ const renderWithMode = (mode: "api" | "local" | "none") => {
       ),
     ),
   );
+
+const renderWithMode = (mode: PostProcessingMode) => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.settings.aiPostProcessing.mode = mode;
+  setAppState(state, true);
+  render();
+};
+
+const row = (title: string) =>
+  Array.from(container.querySelectorAll("button")).find((button) =>
+    button.textContent?.includes(title),
+  );
+
+const rowText = (title: string) => row(title)?.textContent ?? "";
+
+const groqKey: ApiKey = {
+  id: "key-1",
+  name: "Personal Groq",
+  provider: "groq",
+  keyFull: "placeholder-key-value",
+  credentialStatus: "usable",
+  credentialIssue: null,
+  createdAt: "2026-01-01T00:00:00.000Z",
 };
 
 describe("YourModelsCard post processing row", () => {
@@ -65,5 +89,59 @@ describe("YourModelsCard post processing row", () => {
     renderWithMode("none");
     expect(container.textContent).not.toContain("Local engine");
     expect(container.textContent).toContain("Off");
+  });
+
+  it("follows a mode switch without a manual refresh", async () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.aiPostProcessing.mode = "api";
+    state.settings.aiPostProcessing.selectedApiKeyId = groqKey.id;
+    state.apiKeyById = { [groqKey.id]: groqKey };
+    setAppState(state, true);
+    render();
+
+    expect(rowText("AI post processing")).toContain("Groq");
+
+    // The write needs the Tauri backend, which jsdom does not provide. The
+    // store update the card renders happens before the write is attempted.
+    await act(async () => {
+      await setPreferredPostProcessingMode("local").catch(() => {});
+    });
+
+    expect(rowText("AI post processing")).toContain("Local engine");
+    expect(rowText("AI post processing")).toContain("On this computer");
+    expect(rowText("AI post processing")).not.toContain("Groq");
+
+    await act(async () => {
+      await setPreferredPostProcessingMode("none").catch(() => {});
+    });
+
+    expect(rowText("AI post processing")).toContain("Off");
+    expect(rowText("AI post processing")).not.toContain("Local engine");
+  });
+
+  it("reflects the persisted mode after a restart", () => {
+    // Hydration is the restart path: the settings slice starts empty and the
+    // stored preferences fill it in. Local must survive that round trip, or the
+    // card reports the provider the last session left behind.
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.apiKeyById = { [groqKey.id]: groqKey };
+    setAppState(state, true);
+    render();
+
+    expect(rowText("AI post processing")).toContain("Off");
+
+    act(() => {
+      produceAppState((draft) => {
+        setUserPreferences(draft, {
+          ...createDefaultPreferences(),
+          postProcessingMode: "local",
+          postProcessingApiKeyId: groqKey.id,
+        });
+      });
+    });
+
+    expect(rowText("AI post processing")).toContain("Local engine");
+    expect(rowText("AI post processing")).toContain("On this computer");
+    expect(rowText("AI post processing")).not.toContain("Groq");
   });
 });

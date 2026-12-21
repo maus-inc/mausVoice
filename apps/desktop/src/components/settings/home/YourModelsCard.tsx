@@ -213,16 +213,35 @@ const optionalCapabilitySummaryOf = (
  * Post processing has three modes where the other capabilities have two, and
  * the on-device engine is not a provider: it runs here, with no key and no
  * network, so it must not read "Not configured".
+ *
+ * The switch covers the whole mode union. The AI and models page reads the
+ * same three answers from `resolveAiProviderSummary`; this row presents them in
+ * two lines, and both surfaces are exhaustive so a mode added later cannot fall
+ * through to the provider branch and report a key the app is not using.
  */
 const postProcessingSummaryOf = (
   mode: PostProcessingMode,
   key: SettingsApiKey | null,
   dispatches: boolean,
   copy: SummaryCopy,
-): ModelSummary =>
-  mode === "local"
-    ? { model: copy.localEngine, location: copy.onThisComputer, tone: "active" }
-    : optionalCapabilitySummaryOf(mode === "none", key, dispatches, copy);
+): ModelSummary => {
+  switch (mode) {
+    case "local":
+      return {
+        model: copy.localEngine,
+        location: copy.onThisComputer,
+        tone: "active",
+      };
+    case "none":
+      return { model: copy.off, location: null, tone: "inactive" };
+    case "api":
+      return apiSummaryOf(key, "post-processing", dispatches, copy);
+    default: {
+      const _exhaustive: never = mode;
+      return _exhaustive;
+    }
+  }
+};
 
 /**
  * Leading mark helper audited by `settings-row-icon-coverage.test.ts`.
