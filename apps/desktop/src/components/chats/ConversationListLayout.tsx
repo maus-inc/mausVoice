@@ -8,7 +8,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { loadConversations } from "../../actions/chat.actions";
 import type { ChatState } from "../../state/chat.state";
@@ -271,6 +271,7 @@ export const ConversationListLayout = ({
   const status = useAppStore((s) => s.chat.status);
   const conversationById = useAppStore((s) => s.conversationById);
   const [query, setQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement | null>(null);
 
   const { conversations, filtered, grouped } = useConversationListGroups(
     conversationIds,
@@ -321,6 +322,7 @@ export const ConversationListLayout = ({
 
       {conversations.length > 0 ? (
         <InputBase
+          inputRef={searchInput}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={intl.formatMessage({ defaultMessage: "Search chats" })}
@@ -354,7 +356,10 @@ export const ConversationListLayout = ({
         intl={intl}
         onSelect={onSelect}
         onDelete={onDelete}
-        onClearSearch={() => setQuery("")}
+        onClearSearch={() => {
+          setQuery("");
+          searchInput.current?.focus();
+        }}
       />
     </Box>
   );

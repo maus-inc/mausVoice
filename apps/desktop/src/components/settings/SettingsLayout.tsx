@@ -373,6 +373,12 @@ export const SettingsLayout = () => {
   );
 
   const clearQuery = useCallback(() => setQuery(""), []);
+  // The clear action lives inside the results it removes, so focus has to
+  // land on the field that stays mounted rather than on the document body.
+  const clearSearchAndFocus = useCallback(() => {
+    setQuery("");
+    searchInput.current?.focus();
+  }, []);
   const searching = query.trim().length > 0;
   const {
     highlight,
@@ -507,7 +513,7 @@ export const SettingsLayout = () => {
                   <SettingsSearchResults
                     hits={hits}
                     onSelect={openHit}
-                    onClear={clearQuery}
+                    onClear={clearSearchAndFocus}
                   />
                 ) : (
                   <Outlet />

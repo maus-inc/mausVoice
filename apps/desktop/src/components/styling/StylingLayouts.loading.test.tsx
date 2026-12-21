@@ -141,6 +141,9 @@ describe("Styling layouts loading, error, and empty states", () => {
       (btn) => btn.textContent?.trim() === "Create a style",
     );
     expect(createStyle).toBeDefined();
+    // The header already carries the contained primary, so a second filled
+    // button in the empty page would compete with it.
+    expect(createStyle?.className).toContain("MuiButton-outlined");
     act(() => createStyle?.click());
     expect(mocks.openToneEditorDialog).toHaveBeenCalledWith({
       mode: "create",

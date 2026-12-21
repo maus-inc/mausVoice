@@ -220,6 +220,7 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
 
     expect(container.textContent).not.toContain("No threads found");
     expect(search?.value).toBe("");
+    expect(document.activeElement).toBe(search);
     expect(container.textContent).toContain("Quarterly plan");
   });
 });

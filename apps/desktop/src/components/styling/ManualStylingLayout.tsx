@@ -207,6 +207,7 @@ export function ManualStylingLayout() {
             action={{
               label: <FormattedMessage defaultMessage="Create a style" />,
               onClick: () => openToneEditorDialog({ mode: "create" }),
+              variant: "outlined",
             }}
           />
         )
