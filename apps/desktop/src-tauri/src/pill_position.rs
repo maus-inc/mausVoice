@@ -243,54 +243,27 @@ pub fn apply_published_position(
 /// The save path reads a mirror flag rather than taking the lock. Writes to the
 /// mirror happen only while the list is locked, so it is always a value the list
 /// held, and it is cleared only once nothing is outstanding.
-static ERASE: Mutex<EraseState> = Mutex::new(EraseState::new());
+static ERASE: Mutex<EraseState> = Mutex::new(EraseState {
+    next_id: 0,
+    outstanding: Vec::new(),
+});
 
 /// What is under [`ERASE`].
 struct EraseState {
-    /// The id of the last declaration; only ever moves forward inside one
-    /// desktop process, so an id is never reused here.
-    next_id: u64,
-    /// Declarations that no report has answered yet.
-    outstanding: Vec<u64>,
-}
-
-impl EraseState {
-    const fn new() -> Self {
-        EraseState {
-            next_id: 0,
-            outstanding: Vec::new(),
-        }
-    }
-
-    /// Mint the next declaration id.
+    /// The id of the last declaration.
     ///
     /// The counter is process-local and starts at zero, so the first clear a
     /// desktop sends carries id 1 and a restarted desktop hands out ids a
-    /// previous one already used. [`Self::retire`] is sound under that only
+    /// previous one already used. Retiring by `ack` is sound under that only
     /// because a pill is a child of the desktop that started it: its reports
     /// arrive on that child's stdout, so an id minted before a restart cannot
     /// come back after one. A pill that could outlive its desktop would let an
     /// old pill's high `ack` retire declarations it never applied, which is why
     /// `docs/decisions/pill-clear-ids-are-scoped-to-one-desktop-process.md`
     /// records the invariant and the test that pins it.
-    fn declare(&mut self) -> u64 {
-        self.next_id += 1;
-        self.outstanding.push(self.next_id);
-        self.next_id
-    }
-
-    /// Retire every declaration the pill's answer covers, returning whether any
-    /// declaration is still outstanding.
-    fn retire(&mut self, ack: u64) -> bool {
-        self.outstanding.retain(|id| *id > ack);
-        !self.outstanding.is_empty()
-    }
-
-    /// Drop one declaration, returning whether any is still outstanding.
-    fn withdraw(&mut self, generation: u64) -> bool {
-        self.outstanding.retain(|id| *id != generation);
-        !self.outstanding.is_empty()
-    }
+    next_id: u64,
+    /// Declarations that no report has answered yet.
+    outstanding: Vec<u64>,
 }
 
 /// The mirror [`erase_is_undeclared`] reads, written only while [`ERASE`] is held.
@@ -312,7 +285,9 @@ fn mark_position_erased() -> u64 {
     // released could land on top of a report that had already retired this
     // declaration, and leave the latch closed with nothing outstanding.
     let mut state = erase_state();
-    let id = state.declare();
+    state.next_id += 1;
+    let id = state.next_id;
+    state.outstanding.push(id);
     ERASE_DECLARED.store(true, Ordering::Release);
     id
 }
@@ -358,7 +333,8 @@ pub(crate) fn withdraw_erase(generation: u64) {
     // the lock, or a declaration that lands between the check and the store is
     // wiped by the store.
     let mut state = erase_state();
-    if !state.withdraw(generation) {
+    state.outstanding.retain(|id| *id != generation);
+    if state.outstanding.is_empty() {
         ERASE_DECLARED.store(false, Ordering::Release);
     }
 }
@@ -404,7 +380,8 @@ pub(crate) fn note_report(has_saved_position: bool, ack: Option<u64>) -> bool {
         // That ordering is the whole proof: without it, a clear declared second
         // can reach the pill first, and its answer would retire a declaration
         // whose clear the pill has not seen.
-        if !state.retire(ack) {
+        state.outstanding.retain(|id| *id > ack);
+        if state.outstanding.is_empty() {
             ERASE_DECLARED.store(false, Ordering::Release);
         }
     }
@@ -839,35 +816,12 @@ mod tests {
     }
 
     /// The ids are process-local, and a restarted desktop starts numbering at
-    /// one again. Nothing in the `ack` comparison can tell an id minted by an
-    /// earlier desktop from one minted by this one, so the uniqueness the
-    /// comparison relies on comes from the pill's lifetime: a pill is a child of
-    /// the desktop that started it, so its reports stop when that desktop does.
-    /// This test pins both halves of that coupling, because the day a pill can
-    /// outlive its desktop, a stale acknowledgement silently opens the latch.
-    #[test]
-    fn clear_ids_restart_at_one_and_only_the_pills_lifetime_keeps_them_unique() {
-        let mut fresh = EraseState::new();
-        assert_eq!(fresh.next_id, 0, "a desktop starts numbering from zero");
-        assert_eq!(
-            fresh.declare(),
-            1,
-            "the first clear a desktop sends carries id 1, as it did before the restart"
-        );
-        assert_eq!(fresh.declare(), 2, "ids only move forward in one process");
-
-        // The answer a pill from the previous desktop would have sent names an
-        // id above every declaration here, and the comparison retires them all.
-        // That is only correct while no such pill can exist.
-        assert!(
-            !fresh.retire(5),
-            "an ack above every declaration retires them all"
-        );
-        assert!(fresh.outstanding.is_empty());
-    }
-
-    /// The same hazard through the functions the report path uses, so the shape
-    /// is named in the place a future change would reach for.
+    /// one again, so nothing in the `ack` comparison can tell an id minted by an
+    /// earlier desktop from one minted by this one. The uniqueness it relies on
+    /// comes from the pill's lifetime: a pill is a child of the desktop that
+    /// started it, so its reports stop when that desktop does. This test pins
+    /// the hazard itself, because the day a pill can outlive its desktop, a
+    /// stale acknowledgement silently opens the latch.
     #[test]
     fn an_ack_from_before_a_restart_would_spend_a_new_declaration() {
         let _turn = latch();
