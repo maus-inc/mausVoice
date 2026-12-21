@@ -19,6 +19,7 @@ import {
   type ThreadDayGroup,
 } from "../../utils/date.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
+import { useClearSearchFocus } from "../common/use-clear-search-focus";
 import { MetalChrome } from "../common/MetalChrome";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { ConversationListItem } from "./ConversationListItem";
@@ -272,6 +273,7 @@ export const ConversationListLayout = ({
   const conversationById = useAppStore((s) => s.conversationById);
   const [query, setQuery] = useState("");
   const searchInput = useRef<HTMLInputElement | null>(null);
+  const clearSearch = useClearSearchFocus(setQuery, searchInput);
 
   const { conversations, filtered, grouped } = useConversationListGroups(
     conversationIds,
@@ -356,10 +358,7 @@ export const ConversationListLayout = ({
         intl={intl}
         onSelect={onSelect}
         onDelete={onDelete}
-        onClearSearch={() => {
-          setQuery("");
-          searchInput.current?.focus();
-        }}
+        onClearSearch={clearSearch}
       />
     </Box>
   );
