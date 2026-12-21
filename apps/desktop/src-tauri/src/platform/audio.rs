@@ -914,10 +914,7 @@ mod cpal_impl {
                             // between them is gone. Pad the gap with silence so
                             // later stop positions still map to the live stream;
                             // joining the ranges would shift every one of them.
-                            seed.resize(
-                                seed.len() + (tail_start - seed_end) as usize,
-                                0.0,
-                            );
+                            seed.resize(seed.len() + (tail_start - seed_end) as usize, 0.0);
                             seed.extend_from_slice(&tail);
                         }
                     }
