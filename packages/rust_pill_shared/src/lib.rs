@@ -1764,11 +1764,7 @@ pub fn toast_dismiss_matches(
 /// interactive prompt, and a terminal outcome keeps it because it is the only
 /// report of whether the take was kept and must not expire unseen behind a
 /// hover.
-pub fn flash_banner_target(
-    flash_visible: bool,
-    keeps_strip: bool,
-    tooltip_revealed: bool,
-) -> f64 {
+pub fn flash_banner_target(flash_visible: bool, keeps_strip: bool, tooltip_revealed: bool) -> f64 {
     if flash_visible && (keeps_strip || !tooltip_revealed) {
         1.0
     } else {
