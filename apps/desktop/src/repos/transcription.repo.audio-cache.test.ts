@@ -20,7 +20,7 @@ beforeEach(() => {
     command === "transcription_audio_load"
       ? audio
       : command === "purge_stale_transcription_audio"
-        ? ["a"]
+        ? { evictedIds: ["a"], clearedAudioIds: [] }
         : undefined,
   );
 });
@@ -125,7 +125,7 @@ it.each(["createTranscription", "updateTranscription"] as const)(
         command === "transcription_update"
       ) {
         await mutation;
-        return args.transcription;
+        return { transcription: args.transcription, evictedIds: [] };
       }
       return undefined;
     });

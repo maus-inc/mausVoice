@@ -56,7 +56,7 @@ it("round-trips independent duration through create, update and reload without a
       if (command === "transcription_list") return [...rows.values()];
       const row = structuredClone(args.transcription!);
       rows.set(String(row.id), row);
-      return row;
+      return { transcription: row, evictedIds: [] };
     },
   );
   const repo = new LocalTranscriptionRepo();
@@ -69,8 +69,12 @@ it("round-trips independent duration through create, update and reload without a
     recordingDurationMs: 12_345,
   });
   expect(rows.get("duration")?.recordingDurationMs).toBe(12_345);
-  expect(created.recordingDurationMs).toBe(12_345);
-  await repo.updateTranscription({ ...created, transcript: "edited text" });
+  expect(created.transcription.recordingDurationMs).toBe(12_345);
+  expect(created.evictedIds).toEqual([]);
+  await repo.updateTranscription({
+    ...created.transcription,
+    transcript: "edited text",
+  });
   const [reloaded] = await repo.listTranscriptions();
   expect(reloaded?.recordingDurationMs).toBe(12_345);
   expect(reloaded?.transcript).toBe("edited text");
