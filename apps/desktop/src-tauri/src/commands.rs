@@ -13709,6 +13709,24 @@ pub struct VoiceActivationStartArgs {
     pub sensitivity: crate::voice_activation::phrase::Sensitivity,
 }
 
+/// Closes a warm stream this start opened after a failure. The close is bounded
+/// so a wedged capture worker cannot hold `CAPTURE_LEASE` forever, and a
+/// cleanup that times out is reported so the caller knows the microphone
+/// release is unconfirmed.
+fn close_warm_after_failed_start(
+    warm: &dyn crate::platform::WarmCapture,
+    was_ready: bool,
+    error: String,
+) -> String {
+    if was_ready {
+        return error;
+    }
+    match warm.finish_capture_teardown(VOICE_ACTIVATION_TEARDOWN_TIMEOUT) {
+        Ok(()) => error,
+        Err(cleanup) => format!("{error}; {cleanup}"),
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn voice_activation_start(
@@ -13758,19 +13776,21 @@ pub async fn voice_activation_start(
             .warm_sample_rate()
             .or_else(|| recorder.current_sample_rate())
         else {
-            if !was_ready {
-                warm.warm_close();
-            }
-            return Err("the microphone capture rate is unknown".to_owned());
+            return Err(close_warm_after_failed_start(
+                warm.as_ref(),
+                was_ready,
+                "the microphone capture rate is unknown".to_owned(),
+            ));
         };
         // A clear that started during the warm open released the microphone and
         // invalidated this start. Close only a stream this attempt opened, and bail
         // rather than spawn a worker the wipe would leave running.
         if !crate::db::local_data_write_gate::is_write_generation_current(write_generation) {
-            if !was_ready {
-                warm.warm_close();
-            }
-            return Err("local data was cleared while voice activation was starting".to_owned());
+            return Err(close_warm_after_failed_start(
+                warm.as_ref(),
+                was_ready,
+                "local data was cleared while voice activation was starting".to_owned(),
+            ));
         }
         let (handle, tap) = match crate::voice_activation::worker::spawn(
             crate::voice_activation::worker::WorkerConfig {
@@ -13785,10 +13805,11 @@ pub async fn voice_activation_start(
         ) {
             Ok(pair) => pair,
             Err(error) => {
-                if !was_ready {
-                    warm.warm_close();
-                }
-                return Err(error);
+                return Err(close_warm_after_failed_start(
+                    warm.as_ref(),
+                    was_ready,
+                    error,
+                ));
             }
         };
         // Install the tap under the same lock that replaces the worker, so a stale
@@ -13800,11 +13821,10 @@ pub async fn voice_activation_start(
         }) {
             Ok(outcome) => outcome,
             Err(error) => {
-                if !was_ready {
-                    warm.warm_close();
-                }
-                return Err(format!(
-                    "voice activation could not attach to the microphone: {error}"
+                return Err(close_warm_after_failed_start(
+                    warm.as_ref(),
+                    was_ready,
+                    format!("voice activation could not attach to the microphone: {error}"),
                 ));
             }
         };
@@ -13813,10 +13833,11 @@ pub async fn voice_activation_start(
             // worker is already stopped and no tap was installed, so nothing owns
             // the warm stream this attempt opened. Close it unless readiness owned
             // it, and report the start as failed rather than as running.
-            if !was_ready {
-                warm.warm_close();
-            }
-            return Err("voice activation was stopped while it was starting".to_owned());
+            return Err(close_warm_after_failed_start(
+                warm.as_ref(),
+                was_ready,
+                "voice activation was stopped while it was starting".to_owned(),
+            ));
         }
         // The replaced worker owned a take, so that take lost its stop phrase
         // detector. Close it, or it keeps recording until the user stops it by

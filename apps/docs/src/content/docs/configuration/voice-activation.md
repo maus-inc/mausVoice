@@ -46,7 +46,7 @@ Recognition compares normalised text from SenseVoice, so it is not tied to one a
 
 ## Test and record your phrases
 
-Each phrase row has two actions. **Test** records a short clip and reports whether the phrase was recognised. The clip is saved only when **Keep recordings on this device** is on. **Record phrase** opens a flow that reads the phrase from your voice.
+Each phrase row has two actions. **Test** records a short clip and reports whether the phrase was recognised. The clip is not saved. **Record phrase** opens a flow that reads the phrase from your voice and saves samples while **Keep recordings on this device** is on.
 
 To configure a phrase by voice, choose **Record phrase** and say the phrase three times. The flow reads the phrase from what the local model hears, shows each sample, and lets you edit the phrase before saving. Three samples are required, and you can record more. A sample that is not recognised is listed as **Not detected**.
 

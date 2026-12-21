@@ -204,6 +204,39 @@ describe("VoiceActivationSettingsSection", () => {
     expect(cancel?.disabled).toBe(false);
   });
 
+  it("counts saved samples after a phrase retag clears detection", () => {
+    setPrefs({
+      voiceActivationSamples: JSON.stringify([
+        {
+          id: "a",
+          kind: "start",
+          phrase: "hey maus",
+          durationMs: 1_000,
+          createdAt: 1,
+        },
+        {
+          id: "b",
+          kind: "start",
+          phrase: "hey maus",
+          durationMs: 1_000,
+          createdAt: 2,
+        },
+        {
+          id: "c",
+          kind: "start",
+          phrase: "hey maus",
+          durationMs: 1_000,
+          createdAt: 3,
+        },
+      ]),
+    });
+    openDialog();
+
+    const panel = document.querySelector<HTMLElement>('[role="region"]');
+    expect(panel?.textContent).toContain("Recorded 3 of 3 samples");
+    expect(panel?.textContent).not.toContain("Confirmed");
+  });
+
   it("hides the behavior settings until the feature is on", () => {
     openDialog();
     expect(

@@ -685,6 +685,35 @@ describe("voice activation samples", () => {
     expect(saved.map((entry) => entry.id)).toEqual(["a", "b", "c"]);
   });
 
+  it("restores a later clip in order after an earlier delete expires", async () => {
+    vi.useFakeTimers();
+    setPrefs({
+      voiceActivationRetainSamples: true,
+      voiceActivationSamples: JSON.stringify([
+        sampleRecord("a", 0),
+        sampleRecord("b", 1),
+        sampleRecord("c", 2),
+      ]),
+    });
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
+      applyPrefsUpdate(update as never);
+      return Promise.resolve();
+    });
+
+    await deleteVoiceActivationSample("a");
+    await vi.advanceTimersByTimeAsync(1_000);
+    await deleteVoiceActivationSample("b");
+    // A's window closes before B's, so its position leaves the pending map.
+    await vi.advanceTimersByTimeAsync(VOICE_SAMPLE_UNDO_MS - 1_000);
+    await undoVoiceActivationSampleDeletes(["b"]);
+
+    const saved = JSON.parse(
+      (userPrefs() as { voiceActivationSamples: string })
+        .voiceActivationSamples,
+    ) as Array<{ id: string }>;
+    expect(saved.map((entry) => entry.id)).toEqual(["b", "c"]);
+  });
+
   it("puts a cancelled delete back on the deletion path when the restore write never runs", async () => {
     vi.useFakeTimers();
     setPrefs({

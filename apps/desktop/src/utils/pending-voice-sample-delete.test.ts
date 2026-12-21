@@ -66,6 +66,21 @@ describe("pending voice sample deletes", () => {
     expect(getAppState().pendingVoiceSampleDeletes.a).toBeUndefined();
   });
 
+  it("moves later pending positions up when an earlier delete expires", async () => {
+    scheduleVoiceSampleDelete({ sample: sample("a"), index: 0 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    scheduleVoiceSampleDelete({ sample: sample("b"), index: 1 });
+
+    await vi.advanceTimersByTimeAsync(VOICE_SAMPLE_UNDO_MS - 1_000);
+
+    expect(getAppState().pendingVoiceSampleDeletes.a).toBeUndefined();
+    expect(getAppState().pendingVoiceSampleDeletes.b).toMatchObject({
+      index: 0,
+    });
+    expect(deleteSample).toHaveBeenCalledWith("a");
+    expect(deleteSample).not.toHaveBeenCalledWith("b");
+  });
+
   it("flushes every pending file on pagehide", () => {
     scheduleVoiceSampleDelete({ sample: sample("a"), index: 0 });
     scheduleVoiceSampleDelete({ sample: sample("b"), index: 1 });

@@ -70,7 +70,15 @@ const commit = (id: string): void => {
   const entry = pendingEntries()[id];
   clearTimer(id);
   if (!entry) return;
-  removeEntry(id);
+  produceAppState((draft) => {
+    delete draft.pendingVoiceSampleDeletes[id];
+    // The clip is now permanently gone from the saved list, so every pending
+    // clip that sat after it moves one place earlier. Without this, an undo
+    // after an earlier delete expires restores the clip one place too far.
+    for (const pending of Object.values(draft.pendingVoiceSampleDeletes)) {
+      if (pending.index > entry.index) pending.index -= 1;
+    }
+  });
   deleteFile(entry.sample);
   detachFlush();
 };

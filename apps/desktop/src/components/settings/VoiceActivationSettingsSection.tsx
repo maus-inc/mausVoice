@@ -820,16 +820,28 @@ type PhraseOutcome = {
   heard: string;
 };
 
+const matchingSamples = (
+  samples: VoiceActivationSample[],
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+): VoiceActivationSample[] =>
+  samples.filter(
+    (sample) => sample.kind === kind && sampleMatchesPhrase(sample, phrase),
+  );
+
+const countSavedSamples = (
+  samples: VoiceActivationSample[],
+  kind: VoiceActivationSampleKind,
+  phrase: string,
+): number => matchingSamples(samples, kind, phrase).length;
+
 const countDetectedSamples = (
   samples: VoiceActivationSample[],
   kind: VoiceActivationSampleKind,
   phrase: string,
 ): number =>
-  samples.filter(
-    (sample) =>
-      sample.kind === kind &&
-      sampleMatchesPhrase(sample, phrase) &&
-      sample.detected === true,
+  matchingSamples(samples, kind, phrase).filter(
+    (sample) => sample.detected === true,
   ).length;
 
 const usePhraseTest = (value: string) => {
@@ -890,6 +902,7 @@ const PhrasePractice = ({
   const { running, outcome, error, recordedCount, setRecordedCount, run } =
     usePhraseTest(value);
 
+  const savedCount = countSavedSamples(samples, kind, value);
   const detectedCount = countDetectedSamples(samples, kind, value);
 
   const testDisabled = isPracticeDisabled(enabled, running, value);
@@ -946,7 +959,7 @@ const PhrasePractice = ({
       ) : null}
       <PracticeCaption
         confirmed={confirmed}
-        count={Math.max(detectedCount, recordedCount)}
+        count={confirmed ? detectedCount : Math.max(savedCount, recordedCount)}
         recording={recorderOpen}
       />
       <PhraseRecorder
@@ -1558,7 +1571,7 @@ const RetentionNote = ({
 }) => {
   if (!retain) {
     return (
-      <FormattedMessage defaultMessage="New test clips are not saved while keeping recordings is off. Existing recordings stay until you delete them." />
+      <FormattedMessage defaultMessage="Test does not save a clip. Use Record phrase to keep a sample while keeping recordings is on. Existing recordings stay until you delete them." />
     );
   }
   if (empty) {
@@ -1568,7 +1581,7 @@ const RetentionNote = ({
           defaultMessage="Up to {max} clips are kept."
           values={{ max: MAX_VOICE_ACTIVATION_SAMPLES }}
         />{" "}
-        <FormattedMessage defaultMessage="No recordings yet. Test a phrase to save one." />
+        <FormattedMessage defaultMessage="No recordings yet. Use Record phrase to save one." />
       </>
     );
   }
@@ -1604,7 +1617,7 @@ const SavedRecordingsSection = ({
           <FormattedMessage defaultMessage="Keep recordings on this device" />
         }
         description={
-          <FormattedMessage defaultMessage="Save the clips you test so you can replay them. Recordings never leave this device." />
+          <FormattedMessage defaultMessage="Save the clips you record with Record phrase so you can replay them. Recordings never leave this device." />
         }
         checked={retain}
         icon={<HardDrive {...settingGlyphProps} />}

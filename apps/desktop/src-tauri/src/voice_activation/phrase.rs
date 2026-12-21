@@ -140,6 +140,20 @@ pub fn phrase_detected(text: &str, phrase: &str) -> bool {
     phrase.chars().any(is_cjk) && cjk_compact_span(text, &phrase).is_some()
 }
 
+/// Every boundary-valid occurrence of `phrase` in `text`, literal and compact,
+/// ordered by character position. A CJK phrase can appear both as written and
+/// with the spaces removed, so callers compare both forms before choosing a
+/// span.
+fn phrase_spans(text: &str, phrase: &str) -> Vec<(usize, usize)> {
+    let mut spans = timed_spans(text, phrase);
+    if phrase.chars().any(is_cjk) {
+        spans.extend(cjk_compact_spans(text, phrase));
+        spans.sort_unstable();
+        spans.dedup();
+    }
+    spans
+}
+
 /// Character span of the first boundary-valid occurrence of `phrase`, as
 /// fractions of `text`'s character length.
 ///
@@ -161,17 +175,8 @@ pub fn phrase_span_fraction(text: &str, phrase: &str) -> Option<(f64, f64)> {
     }
     // Share the boundary policy `phrase_detected` and `timed_spans` use, so a
     // CJK character beside the phrase is accepted here too.
-    if let Some((begin, end)) = timed_spans(text, &phrase).into_iter().next() {
-        return Some((begin as f64 / total as f64, end as f64 / total as f64));
-    }
-    // CJK text has no spaces, so a whitespace-insensitive match is safe there
-    // because CJK characters are not part of a Latin word.
-    if phrase.chars().any(is_cjk) {
-        if let Some((begin, end)) = cjk_compact_span(text, &phrase) {
-            return Some((begin as f64 / total as f64, end as f64 / total as f64));
-        }
-    }
-    None
+    let (begin, end) = phrase_spans(text, &phrase).into_iter().next()?;
+    Some((begin as f64 / total as f64, end as f64 / total as f64))
 }
 
 /// Character span of a CJK phrase in `text`, ignoring whitespace on both sides.
@@ -297,13 +302,7 @@ pub fn phrase_span_tokens(tokens: &[VoiceActivationToken], phrase: &str) -> Opti
         return None;
     }
     let (text, token_map) = build_token_text(tokens);
-    let span = timed_spans(&text, &phrase).into_iter().next().or_else(|| {
-        phrase
-            .chars()
-            .any(is_cjk)
-            .then(|| cjk_compact_span(&text, &phrase))
-            .flatten()
-    });
+    let span = phrase_spans(&text, &phrase).into_iter().next();
     token_span(tokens, &token_map, span?)
 }
 
@@ -320,15 +319,7 @@ pub fn phrase_span_tokens_after(
         return None;
     }
     let (text, token_map) = build_token_text(tokens);
-    let mut spans = timed_spans(&text, &phrase);
-    if phrase.chars().any(is_cjk) {
-        // A repeated CJK phrase can have several compact occurrences, and the
-        // first may start before `min_start_seconds`. Consider all of them so a
-        // later occurrence after the wake is found.
-        spans.extend(cjk_compact_spans(&text, &phrase));
-        spans.sort_unstable();
-        spans.dedup();
-    }
+    let spans = phrase_spans(&text, &phrase);
     spans
         .into_iter()
         .filter_map(|span| token_span(tokens, &token_map, span))
@@ -703,5 +694,40 @@ mod tests {
             },
         ];
         assert_eq!(phrase_span_tokens(&tokens, "你好"), Some((0.0, 0.2)));
+    }
+
+    #[test]
+    fn phrase_span_tokens_prefers_the_earliest_cjk_match() {
+        let tokens = vec![
+            VoiceActivationToken {
+                text: "你".to_string(),
+                start: 0.0,
+                end: 0.1,
+            },
+            VoiceActivationToken {
+                text: "好".to_string(),
+                start: 0.1,
+                end: 0.2,
+            },
+            VoiceActivationToken {
+                text: "世界".to_string(),
+                start: 0.2,
+                end: 1.0,
+            },
+            VoiceActivationToken {
+                text: "你好".to_string(),
+                start: 1.0,
+                end: 1.2,
+            },
+        ];
+        assert_eq!(phrase_span_tokens(&tokens, "你好"), Some((0.0, 0.2)));
+    }
+
+    #[test]
+    fn phrase_span_fraction_prefers_the_earliest_cjk_match() {
+        assert_eq!(
+            phrase_span_fraction("你 好 世界 你好", "你好"),
+            Some((0.0, 3.0 / 9.0))
+        );
     }
 }
