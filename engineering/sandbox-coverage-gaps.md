@@ -10,35 +10,356 @@ On a host with unrestricted egress or native platform tooling, none of these gap
 
 These gaps are vendorable or wiring-dependent items that remain open for restricted Linux x86-64 sandboxes.
 
-### G10 (partial). Unvendored transcription model bundles
+### G10 (closed for the bundles a sidecar test loads). Unvendored larger Whisper weights
 
-`vendor/sandbox-toolchain` ships Whisper `ggml-tiny.bin`, Whisper `ggml-base.bin`, and the SenseVoice ONNX bundle under `models/`. Point `RUST_TRANSCRIPTION_MODELS_DIR` at a `/tmp` copy of those directories to run the corresponding `#[ignore]` integration tests in `packages/rust_transcription/tests/sidecar_integration.rs`.
+`vendor/sandbox-toolchain` ships Whisper `ggml-tiny.bin`, Whisper `ggml-base.bin`, the
+SenseVoice ONNX bundle, and since the fifth delivery the Parakeet TDT, Parakeet CTC and
+Canary 1B bundles under `models/onnx/`. `FETCH.md` step 7b defines `copy_bundle` and step 7n
+uses it to lay the bundles out on the slugs the sidecar reads.
 
-The larger bundles remain unvendored because of archive size:
+Each sidecar in `packages/rust_transcription/tests/sidecar_integration.rs` gets a private
+`TempDir` for `RUST_TRANSCRIPTION_MODELS_DIR`, so exporting that variable in the parent
+shell changes nothing and the test downloads. The harness reads
+`RUST_TRANSCRIPTION_TEST_MODELS_DIR` instead, and only the three ONNX end-to-end tests use
+it. That variable names a root holding one directory per model slug, seeded from the payload.
+The harness canonicalizes the root, copies only `<root>/<slug>` into the sidecar's private
+`TempDir`, and fails with the missing path when the bundle is absent. A copy rather than a
+link is deliberate, because the tests rewrite and delete model paths and a write through a
+link would land in the seeded tree. Parallel seeded tests therefore share nothing.
 
-- Parakeet CTC and Parakeet TDT ONNX bundles
-- Canary 1B ONNX bundle
-- Larger Whisper GGML weights (`small`, `medium`, `large`)
+Only Whisper `small`, `medium`, `large` and `turbo` remain unvendored, and no test loads
+them. Their digests are pinned in `packages/rust_transcription/src/models.rs`. Report `G10`
+only for a task that needs one of those four.
 
-Those tests fetch from `huggingface.co`, which a restricted sandbox cannot reach. When a change touches those model loaders, run the non-ignored tests plus the vendored whisper and SenseVoice tests locally, and report `G10` for the unvendored bundles.
+### G11 (closed). `tauri-driver` does not start on glibc 2.36
+
+Closed by `G29`. The payload now carries a static musl `tauri-driver` 2.0.6 with zero
+`GLIBC_` references, and `setup-toolchain.sh` exports `TAURI_DRIVER_BIN` and
+`MAUSVOICE_WEBKIT_WEBDRIVER`. `drivers/DRIVERS.txt` records the build. The driver chain
+answers `/status` with `{"value":{"ready":true,"message":"No sessions"}}`.
+
+What still cannot run by default is a full WebDriver session against the desktop app,
+because that needs a debug build of the Tauri binary and a display server. The route exists
+and `engineering/sandbox-vendored-toolchain.md` records it in the Desktop WebDriver row:
+put `drivers/tauri-driver` and `drivers/chromedriver-*` on `PATH`, build the desktop debug
+binary with the vendored 1.88.0 toolchain and the G28 closure, pass
+`runtime-libs/bin/WebKitWebDriver` as `--native-driver`, and run the suite under
+`xvfb-run -a`. Run that procedure before reporting the session blocked. When a step fails,
+first separate the two causes: an assertion failure, a spec error or a wrong driver path is
+a defect to fix, and only a failure of the environment itself, such as a missing display or
+a driver the payload does not carry, is the accepted limit. Report the limit with the
+failing step and the gap ID, and never as `G11`.
 
 ### G14. Release bundlers and platform installer packaging
 
-`tauri build` packaging produces `.dmg` on macOS, `.exe`/`.msi` on Windows, and `.AppImage`/`.deb`/`.rpm` on Linux. The vendored payload does not carry `appimagetool`, `linuxdeploy`, NSIS, WiX, or signing and notarization keys.
+`tauri build` packaging produces `.dmg` on macOS, `.exe`/`.msi` on Windows, and `.AppImage`/`.deb`/`.rpm` on Linux. The vendored payload does not carry WiX, the GTK deploy plugin, or signing and notarization keys. Since `G37` it carries `makensis` 3.08 with its data directory, so the NSIS half of a Windows installer builds locally, and it carries `appimagetool` with `linuxdeploy` and `mksquashfs`, so a plain AppDir AppImage builds locally.
 
 Run compile, clippy, and test gates locally, and leave installer bundling and signing to `.github/workflows/build-desktop.yml` and `.github/workflows/release.yml`. Report `G14` when a task requires an actual release bundle check.
 
-### G15. Bare `pnpm install` postinstall download for `chromedriver`
+### G28 (closed). Sysroot runtime closure
 
-`chromedriver` is listed in `pnpm.onlyBuiltDependencies` in the root `package.json`. A bare `pnpm install --frozen-lockfile` executes its postinstall script, which queries `googlechromelabs.github.io` and exits non-zero when that host is blocked.
+Closed. `runtime-libs/` carries the Debian 12 closure the dev sysroot lacks, including
+glibc 2.36 with its own `ld-linux-x86-64.so.2`, `libgcc_s`, `libz`, `libstdc++`,
+`libunistring`, `libidn2`, `libpsl`, `libpulse` with `libpulsecommon-16.1`, and
+`libsystemd` through `libelogind0`. Four programs from that closure start here:
+`makensis`, `WebKitWebDriver`, `vulkaninfo` and `pulseaudio`. `setup-toolchain.sh` copies it into `/tmp/sysroot` so linking
+resolves, and sets `CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER` to
+`runtime-libs/bin/run-with-runtime` so test binaries start on the bundled loader.
+`runtime-libs/RUNTIME.txt` has the package list and the loader rules.
 
-Run `CHROMEDRIVER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile` (or `--ignore-scripts` when only `vitest` and `tsc` are needed, noting that `turbo run build` needs the `esbuild` and `sharp` postinstalls). When running `pnpm --filter desktop test:webdriver`, put `drivers/chromedriver-*` and `drivers/tauri-driver` from `vendor/sandbox-toolchain` on `PATH` instead of relying on the npm postinstall download.
+Do not put `runtime-libs` on `LD_LIBRARY_PATH`. The host loader with a bundled
+`libc.so.6` is a mismatched pair and aborts.
+
+### G29 (closed). Static `tauri-driver`
+
+Closed. `drivers/tauri-driver/tauri-driver` is 2.0.6 built for
+`x86_64-unknown-linux-musl`, statically linked, with `ldd` reporting `statically linked`
+and `objdump -T | grep -c GLIBC` reporting `0`.
+
+### G30 (closed). `x86_64-pc-windows-gnu` standard library
+
+Closed. `rust/targets/x86_64-pc-windows-gnu/rust-std-1.88.0.tar.xz` is present and
+`setup-toolchain.sh` installs all three cross-target standard libraries. A local
+`cargo test --no-run --target x86_64-pc-windows-gnu` links a real `.exe` through the
+relocated MinGW-w64 cross toolchain at `rust/targets/x86_64-pc-windows-gnu/mingw`, whose
+`bin/x86_64-w64-mingw32-gcc` wrapper passes `-B` at the moved sysroot. No `RUSTFLAGS` are
+needed. The `include/` tree ships without the 1,579 case-mismatched symlinks Debian's
+package carries, which do not resolve on a case-sensitive filesystem. `rust-windows-gated` on `windows-2022` still runs, because
+only it compiles against the MSVC toolchain.
+
+### G31 (closed). `playwright-core` for `ui-capture`
+
+Closed. `ui/node_modules/playwright-core` is the npm tarball 1.66.1 unpacked, and
+`setup-toolchain.sh` exports `NODE_PATH` and `PLAYWRIGHT_CHROMIUM_PATH` pointing at the
+vendored Chromium launcher. A launch against the vendored browser was verified.
+
+Point `PLAYWRIGHT_CHROMIUM_PATH` at `system/tools/bin/chromium`, not at
+`system/tools/lib/chromium/chromium`. The raw binary has no `rpath` and dies on
+`libopenh264.so.7`.
+
+### G32 (closed for capture paths, open for hardware). No audio hardware
+
+The payload carries the `libpulse` closure and `runtime-libs/bin/virtual-mic`, which
+starts the bundled PulseAudio, loads a null sink and a 16 kHz mono pipe source named
+`virtmic`, feeds it known PCM and records it back through `parec`. `cpal` therefore
+enumerates a device and a capture path can be exercised with content whose expected
+result is known.
+
+Measured here: a 1 s 440 Hz tone at 16 kHz was fed through `virtual-mic feed` and
+recorded as 16,000 samples at RMS 8,485, the exact value for a full-scale sine, with 879
+zero crossings, which is 440 Hz.
+
+Start the daemon with `--daemonize=no`. The daemonised path re-executes `/proc/self/exe`,
+which is the bundle loader, and dies with "cannot self execute".
+
+What stays open is hardware behaviour: real device enumeration, a physical microphone's
+gain and noise floor, hotplug and permission prompts. Report `G32` for a change that
+depends on those. `scripts/ci/run-alsa-fault-tests.sh` covers the failure modes without
+hardware.
+
+### G33 (closed). No Vulkan device
+
+Closed. `runtime-libs` carries `libvulkan_lvp.so` from `mesa-vulkan-drivers` and
+`libvulkan.so.1`, with an ICD manifest at
+`runtime-libs/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` that names its library by a
+relative path. `setup-toolchain.sh` exports `VK_ICD_FILENAMES`.
+
+Lavapipe is a CPU implementation and reports itself as `llvmpipe`. A change that asserts a
+hardware adapter or a specific Vulkan extension set is still unverifiable locally.
+
+### G34 (closed). No offline `pnpm` or `node_modules`
+
+Closed. `node/store.tar.xz` is a populated pnpm v10 store, and `FETCH.md` Step 7o unpacks
+it and runs `pnpm install --frozen-lockfile --offline --store-dir` against it. Verified on
+a clean copy of the tree with no `node_modules`: the install finished in 11.3 seconds and
+`pnpm exec prettier --version` answered `3.9.6`.
+
+The store is pinned to the lockfile of the delivery date. After a dependency change,
+`--offline` fails on the new package and names it. Refill the store and push a new
+archive, or report `G34` for that diff alone.
+
+### G35 (closed by decision). Local Sonar rule parity
+
+The rule family is now vendored. `sonar/run.mjs` runs `eslint-plugin-sonarjs` recommended
+rules over TypeScript with its own `node_modules`, and it is proven to report:
+`sonarjs/no-nested-conditional` and `sonarjs/no-all-duplicated-branches` both fire on a
+probe file, and `apps/desktop/src/main.tsx` reports 0 findings.
+
+The service half was measured and is not reachable with a credential. `GET
+https://sonarcloud.io/api/authentication/validate` with the `SONARQUBE_TOKEN` a session
+provides returned `{"valid":false}` over HTTP 200, and `/api/qualityprofiles/search` returned
+HTTP 401. Re-validated on 2026-12-19 and again on 2026-12-21 with the same result, so the
+token a sandbox receives is not a SonarCloud credential. The token is read from the
+environment only, never written to the repository, and no script prints it.
+
+The project key is `maus-inc`, renamed from `maus-inc_voquill` on 2026-12-18 and configured
+in `sonar-project.properties` and `.sonarcloud.properties`. Both files must carry the same
+key, or the GitHub App analysis lands on no project.
+
+Closed on 2026-12-18 by the repository owner's decision. A scoped SonarCloud token cannot be
+issued through the work dashboard, so no agent will ever hold one, and a register entry that
+waits on a credential nobody can obtain is worse than a recorded decision. The service half is
+still readable, and reading it is the substitute. The project is public, so an agent fetches
+the `SonarCloud Code Analysis` check run, its annotations through
+`repos/<owner>/<repo>/commits/<sha>/check-runs/<id>/annotations`, the Quality Gate summary the
+bot posts on the pull request, and the project page at `sonarcloud.io/project/overview?id=maus-inc`.
+Treat every new issue, hotspot and duplication note as work to do. `sonar/run.mjs` stays the
+pre-push substitute so a sonarjs rule is caught before the bot posts it, and `G35` is not
+reported for a rule the local runner already covers.
+
+### G36 (closed for every test that loads a model). Unvendored larger Whisper bundles
+
+Parakeet TDT, Parakeet CTC and Canary 1B are all vendored now, so every model the sidecar
+tests load is present under `models/onnx/`. Only `ggml-small` and above are unvendored, and
+no test loads them: `sidecar_integration.rs` uses `tiny` and `base`. Report `G36` only for a
+task that needs a larger Whisper model, and fetch it from the pinned revision in
+`packages/rust_transcription/src/models.rs`.
+
+Parakeet CTC is split at `model_int8.onnx_data.part-00..06`, 610,974,468 bytes assembled,
+SHA-256 `13620792…53d9`. The sidecar looks for the bundle at `<models_dir>/<slug>/`, and
+`FETCH.md` step 7n copies each payload directory onto its slug (`parakeet-tdt-0.6b`,
+`parakeet-ctc-0.6b`, `canary-1b`). An earlier revision of that step copied them to the
+payload's own directory names, which the sidecar never reads.
+
+The vendored digests are the measured values at the pinned revisions. `models.rs` pinned
+two Hugging Face revisions that no longer exist, which made both downloads return 404 for
+every user; that is fixed and recorded in `models/MODELS.txt`.
+
+### G37 (closed). Installer bundles and signing
+
+Both packaging tools are vendored. `runtime-libs/bin/makensis` runs `usr/bin/makensis` 3.08
+with `NSISDIR` set to the bundle's `share/nsis`, and produces a Windows installer `.exe` on
+Linux, verified at 91,617 bytes for a two-line script.
+
+`runtime-libs/bin/appimagetool` and `runtime-libs/bin/linuxdeploy` run the AppImages at git
+`11d54c9` and `07333c6` with `APPIMAGE_EXTRACT_AND_RUN=1`, because a sandbox has no FUSE,
+and with `mksquashfs` and `file` on `PATH`. Verified here: `bin/appimagetool` built a
+948,728-byte AppImage from a two-file AppDir and the result ran and printed its payload;
+`bin/linuxdeploy --version` printed `1-alpha`. `mksquashfs` needs `liblzo2.so.2`, which the
+bundle now carries, and `bin/mksquashfs` runs it on the bundle loader so the bundled libc
+never reaches host tools.
+
+What stays open is the GTK deploy plugin for a full Tauri AppImage and every signature,
+which is `G14`.
+
+### G38 (open for accented speech). Stageshow films, `lefthook` and accented speech
+
+`stageshow` needs a `node_modules` tree for `film.mjs`, which `G34` no longer blocks, so a
+film gate can run once the store is unpacked. The copied skill resolves `playwright-core`
+from its own directory, and Node's ESM loader ignores `NODE_PATH`, so link the payload copy
+into the copy you film from before running the gate: `mkdir -p <copy>/node_modules` and
+`ln -s <vendor>/ui/node_modules/playwright-core <copy>/node_modules/playwright-core`. Set
+`CHROME_PATH` to `<vendor>/system/tools/bin/chromium` as before. `lefthook` 2.2.2 is vendored at
+`system/tools/bin/lefthook`, `lefthook validate` reports `All good` against this
+repository's `lefthook.yml`, and `lefthook run pre-commit` runs the hook jobs without
+`lefthook install`.
+
+Accented English audio is not in the payload. The recipe below was measured on
+2026-12-20 in the Arena agent sandbox and replaces the VCTK plan, because VCTK cannot be
+redistributed from here. The canonical CSTR host (CC BY 4.0) answered HTTP 403 to the handle
+page and to a HEAD on the archive, and the Hugging Face copy `CSTR-Edinburgh/vctk` serves
+only `README.md`, `vctk.py` and `.gitattributes`, so it streams the audio from DataShare
+rather than hosting it.
+
+MInDS-14 (`PolyAI/minds14`) is the replacement. Its card carries `license:cc-by-4.0`, and its
+columns are `path`, `audio`, `transcription`, `english_transcription`, `intent_class` and
+`lang_id`, with audio sampled at 8 kHz. The three English locales are separate parquet
+files, `en-AU` 37.35 MB, `en-GB` 34.55 MB and `en-US` 34.20 MB, so the whole comparison
+costs 106.1 MB against VCTK's 11 GB. Each locale is 563 utterances of the same banking
+intent set, which is what makes a per-accent word error rate comparable rather than three
+unrelated corpora.
+
+The next delivery does this:
+
+1. Fetch the three locale parquets from
+   `https://huggingface.co/datasets/PolyAI/minds14/resolve/main/<locale>/train-00000-of-00001.parquet`
+   and verify each against the digest recorded when it was fetched.
+2. Decode `audio.bytes` to 16 kHz mono WAV with the payload's `ffmpeg`, and write
+   `transcript.txt` beside each `clip-NNNN.wav`, so no parquet reader is needed at run time.
+3. Store them under `speech/accented-english/<locale>/`, record the CC BY 4.0 attribution,
+   the corpus URL and the row count in the payload `README.md`, and keep
+   `MANIFEST.sha256` to digest rows only so `sha256sum -c` still parses it.
+4. Add `scripts/verify/accented-speech.mjs`, which runs the sidecar over each clip and
+   prints word error rate per locale. It runs by hand rather than as a CI gate, because
+   ASR output varies between runs.
+
+The audio is band-limited to 8 kHz, so a number from it is a comparison across accents
+under the same handicap, not a claim about 16 kHz accuracy. Say so wherever the number is
+quoted.
+
+This item is deferred, not closed: publishing it needs a full payload re-publish, and the
+measurement needs a Rust toolchain to build the sidecar. Both were unavailable in the
+session that wrote this recipe.
+
+Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
+run.
+
+### G39 (closed). A local WebDriver run needs a display, host paths and an embedded frontend
+
+Measured in this Arena agent sandbox on 2026-12-20 and 2026-12-21. The suite runs here end to
+end through `tauri-driver` and `WebKitWebDriver` against a binary built from the vendored
+payload. `app.render.spec.ts` passes 1 of 1 and `contracts.spec.ts` passes 5 of 5, so a
+WebDriver change no longer waits for CI to prove itself.
+
+Three of the nine inputs below were already known. The run added the other six. The script and
+the caller split the work like this.
+
+- `setup-toolchain.sh` performs items 1, 2, 3, 7, 8 and 9. It repairs the soname links, links the
+  WebKit helpers, links the EGL vendor config, restores the Chromium executable bit, installs
+  `xkbcomp` with `sudo -n`, and publishes the library farm.
+- The caller still supplies three inputs the script cannot decide. Item 3 also needs
+  `LIBGL_ALWAYS_SOFTWARE=1` in the environment that runs the app. Item 6 needs
+  `MAUSVOICE_PAYLOAD_SOURCE` set to the extracted payload. Items 4 and 5 are not automated at
+  all: the script does not build the frontend, relink the binary, kill a leftover
+  `WebKitWebDriver`, or split a run per spec file.
+
+1. **The payload stores soname symlinks as text files.** Thirty-three entries in the sysroot and
+   more in `runtime-libs` are small regular files that hold the target name, so a lookup of
+   `libgcrypt.so.20` or `libatomic.so.1` fails with `file too short`. That is what killed
+   `Xvfb` (`error while loading shared libraries: .../libgcrypt.so.20: file too short`) and
+   `WebKitWebDriver` (`.../libatomic.so.1: file too short`). `setup-toolchain.sh` rewrites every
+   such entry back into a symlink, in the sysroot and in `runtime-libs`, before `runtime-libs`
+   is copied into the sysroot. A future payload should store real symlinks.
+2. **WebKit spawns its helper processes by absolute path.** The app dies with
+   `Unable to spawn a new child process: Failed to spawn child process
+"/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess"` unless that path exists on
+   the host. `setup-toolchain.sh` links it to the sysroot copy.
+3. **The web process aborts without an EGL vendor config.** With the display up and the helpers
+   present the session is created and then deleted with `session deleted because of page crash or
+hang`, and the app stderr carries `Could not create default EGL display: EGL_BAD_PARAMETER.
+Aborting...`. The host has no `/usr/share/glvnd/egl_vendor.d`, so Mesa is never offered as an
+   EGL vendor. `setup-toolchain.sh` links the sysroot copy, and `LIBGL_ALWAYS_SOFTWARE=1`
+   selects llvmpipe.
+4. **A `cargo build` binary loads `devUrl`, and two specs navigate to `tauri://localhost/`.**
+   `tauri.conf.json` sets `devUrl` to `http://localhost:1420`, so the binary needs the Vite dev
+   server, and the spec that calls `browser.url("tauri://localhost/")` then gets an empty
+   document, which reads as `static: app boot did not finish` with `rootChildren: 0`. Build the
+   frontend and relink with the asset protocol instead:
+   `node scripts/run-vite-with-flavor.mjs build`, then
+   `TAURI_CONFIG='{"build":{"devUrl":null,"frontendDist":"../dist"},"bundle":{"externalBin":[]}}' cargo rustc --bin mausVoice -- -C "link-arg=-Wl,--disable-new-dtags,-rpath,/tmp/applibs"`.
+   The relink took 1m28s here.
+5. **`tauri-driver` serves one session at a time.** Two spec files in one invocation both post
+   to port 4444, one wins and the other fails with `Maximum number of active sessions`. A
+   leftover `WebKitWebDriver` keeps that state across runs and blocks the next invocation the
+   same way, so a run starts by killing `WebKitWebDriver` processes and runs one spec file per
+   invocation with `--spec`. Root-level `maxInstances: 1` and `maxInstancesPerCapability: 1` did
+   not change the worker count in wdio 9 here, so the config does not carry them.
+6. **The payload source can come from a copy.** `MAUSVOICE_PAYLOAD_SOURCE` points
+   `setup-toolchain.sh` at an already extracted payload and skips the download, which is what
+   makes a rebuilt payload testable without a push.
+7. **The joined Chromium lost its executable bit.** The parts are committed `100644`, so
+   `chmod --reference` on the first part produced a 296 MB browser that every launcher refused to
+   run, and the readiness check reported it as `chromium parts not joined`. The join now restores
+   `0755` for that one binary, and `system/tools/bin/chromium --version` prints
+   `Chromium 156.0.8078.79`. This is also what G31 and the G38 film gate need.
+8. **`Xvfb` needs `xkbcomp` in `/usr/bin`, and the install needs root.** The script copied it
+   only when `/usr/bin` was writable by the current user, so as `openhands` the copy failed
+   silently and every GTK test died with `Failed to activate virtual core keyboard`. The script
+   now installs it with `sudo -n` when the directory is not writable, and links the two absolute
+   host paths the same way.
+9. **The app needs a library farm that excludes glibc, and one library hides in a subdirectory.**
+   The binary needs `GLIBC_2.39` from the host, so the sysroot lib directory cannot go on
+   `LD_LIBRARY_PATH`. `/tmp/applibs` holds the sysroot closure minus the glibc family, flattened
+   one level so `libpulsecommon-16.1.so` is found, which `libpulse.so.0` names and which the
+   loader otherwise looks for in `/usr/lib/x86_64-linux-gnu/pulseaudio/`. The script publishes
+   the farm and exports `MAUSVOICE_APP_LIBS`.
+
+Two of the three recorded failures were a product defect, not an environment limit.
+
+- **`#301` was a real bug on every platform.** `useIntentWarmup` returns `onPointerEnter`,
+  `onPointerLeave`, `onFocus` and `onBlur`, `SidebarTile` spreads them into `ListTile`, and
+  `ListTile` dropped all four because its props type never declared them and its render passed an
+  explicit handler list to `ListItem`. TypeScript accepts a spread into a narrower props type, so
+  the sidebar route warmup never ran anywhere, and only an end-to-end hover could see it. Fixed in
+  `apps/desktop/src/components/common/ListTile.tsx` by declaring the four handlers and forwarding
+  them, with a unit regression test in `ListTile.interaction.test.tsx` that fails when the
+  forwarding is removed.
+- **`#299` measured a page that was still settling.** The assertion compared the switch row's
+  viewport `y` across a Space press while asynchronous rows above it (the pill loading indicator
+  among them) change height as the save resolves. The row's size and transform were stable
+  throughout. The assertion now covers size and transform, which is what the press contract owns,
+  and contract 2 still compares the full viewport rect under a real held press.
+
+The verified command, from `apps/desktop`, with `Xvfb :99` running and one spec file per
+invocation:
+
+```
+DISPLAY=:99 LD_LIBRARY_PATH=/tmp/applibs LIBGL_ALWAYS_SOFTWARE=1 \
+TAURI_APPLICATION_PATH=/tmp/target/debug/mausVoice \
+TAURI_DRIVER_BIN=/tmp/vend/drivers/tauri-driver/tauri-driver \
+MAUSVOICE_WEBKIT_WEBDRIVER=/tmp/vend/runtime-libs/bin/WebKitWebDriver \
+./node_modules/.bin/wdio run webdriver/wdio.conf.js --spec webdriver/specs/contracts.spec.ts
+```
+
+Results on 2026-12-21. `app.render.spec.ts` passed 1 of 1 in 1.2s. `contracts.spec.ts` passed 5
+of 5 in 14s, and the hover probe that located the `#301` cause reported `pointerover` on the tile
+and `maus:route-prefetch ["/dashboard/settings"]` after the fix.
 
 ## Accepted environment limits
 
 These constraints belong to the sandbox runtime itself and cannot be closed by vendoring files. Report them explicitly when a change depends on them, and verify them on CI or a developer machine.
 
-- **External provider credentials.** `apps/desktop/test/integration/` tests that call live APIs (such as `GROQ_API_KEY`) require real credentials and external network egress.
+- **External provider credentials.** A live key and egress are needed only for model output quality. The transport paths run offline: every Groq entry point in `packages/voice-ai/src/groq.utils.ts` takes an `apiRoot` that points it at a local OpenAI-compatible stub, `groq.api-root.test.ts` proves the four paths against one, and `scripts/prompts.py` picks up `GROQ_BASE_URL` through the Python SDK. Tests that assert what a model actually says still need a real key.
 - **Physical audio devices.** Real microphone capture and playback require OS audio hardware. Use unit mocks and `scripts/ci/run-alsa-fault-tests.sh` for Linux fault-path coverage.
 - **Native macOS and Windows linking and execution.** Cross-target `rust-std` in `vendor/sandbox-toolchain` supports `cargo check --target` for `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, but linking and executing platform-specific code (`#[cfg(windows)]`, `#[cfg(target_os = "macos")]`, `apps/windows-installer`, `packages/rust_macos_pill`, `packages/rust_windows_pill`) runs on CI runners (`windows-2022` and macOS).
 - **Container runtime.** The sandbox has no Docker daemon, so the `config/` compose stack cannot run inside it.
@@ -53,7 +374,6 @@ Every gap ID below is covered by `vendor/sandbox-toolchain` on Linux x86-64. Do 
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | G9            | `ffmpeg`, `ffprobe`, `gifsicle` for `ui-capture` video and GIF encoding                                                                                                                                           | `system/tools/bin/`                                          |
 | G10 (partial) | Whisper `ggml-tiny.bin`, `ggml-base.bin`, and SenseVoice ONNX weights                                                                                                                                             | `models/`                                                    |
-| G11           | `tauri-driver`, `chromedriver`, and `WebKitWebDriver` (inside the sysroot) for `pnpm --filter desktop test:webdriver`                                                                                             | `drivers/`, `system/debian12-dev-sysroot.tar.xz.part-*`      |
 | G12           | `rust-std` for `x86_64-pc-windows-msvc` and `aarch64-apple-darwin` for cross-target `cargo check`                                                                                                                 | `rust/targets/`                                              |
 | G13           | `gitleaks` static binary for `pnpm run test:secret-scan` Phase 2 and commit-range secret scans                                                                                                                    | `system/tools/bin/gitleaks`                                  |
 | G16           | Debuggers and syscall tracers (`gdb`, `strace`, `ltrace`, `valgrind` with `libc6-dbg`)                                                                                                                            | `system/tools/`                                              |

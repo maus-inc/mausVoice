@@ -48,7 +48,7 @@ const SidebarTile = ({
     location.key,
     ROUTE_WARMUP_DELAY_MS,
   );
-  return <ListTile {...props} {...intent} />;
+  return <ListTile {...props} shellHandlers={intent} />;
 };
 
 const settingsPath = "/dashboard/settings";
