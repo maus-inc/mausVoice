@@ -10,6 +10,7 @@ use gtk_layer_shell::LayerShell;
 pub(crate) use rust_pill_shared::clock::monotonic_now as drag_clock_now;
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
+use rust_pill_shared::flash_banner::{OutcomeTone, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::restore::ParkedWindow;
 
 use crate::constants::*;
@@ -74,6 +75,18 @@ fn drain_messages(
             InMessage::FlashBlue => on_flash_blue(state_tick),
             InMessage::BroadcastTranscript { text } => on_broadcast_transcript(text, state_tick),
             InMessage::StageText { text } => on_stage_text(text, state_tick),
+            InMessage::Outcome {
+                text,
+                tone,
+                duration_ms,
+                seq,
+            } => on_outcome(
+                &text,
+                OutcomeTone::from_wire(tone.as_deref()),
+                duration_ms.unwrap_or(OUTCOME_DEFAULT_DURATION_MS),
+                seq,
+                state_tick,
+            ),
             InMessage::Visibility { visibility } => on_visibility(visibility, state_tick),
             InMessage::WindowSize { ref size } => on_window_size(size, state_tick),
             InMessage::AssistantState { .. } => on_assistant_state(msg, state_tick, entry_tick),
@@ -182,6 +195,17 @@ fn on_broadcast_transcript(text: String, state_tick: &Rc<PillState>) {
 fn on_stage_text(text: Option<String>, state_tick: &Rc<PillState>) {
     let stage = rust_pill_shared::active_stage_text(text.as_deref());
     *state_tick.stage_text.borrow_mut() = stage.map(str::to_owned);
+}
+
+/// Applies `InMessage::Outcome`.
+fn on_outcome(
+    text: &str,
+    tone: OutcomeTone,
+    duration_ms: u32,
+    seq: u64,
+    state_tick: &Rc<PillState>,
+) {
+    state_tick.show_outcome(text, tone, duration_ms, seq);
 }
 
 /// Applies `InMessage::Visibility`.

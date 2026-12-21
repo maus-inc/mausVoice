@@ -20,6 +20,7 @@ use rust_pill_shared::drag::{DragBounds, DragController, DragFrame};
 use rust_pill_shared::edge::MonitorRect;
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
+use rust_pill_shared::flash_banner::{OutcomeTone, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::hover::{HoverFrame, HoverIntent};
 use rust_pill_shared::restore::ParkedWindow;
 
@@ -1033,6 +1034,19 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
         InMessage::StageText { text } => {
             let stage = rust_pill_shared::active_stage_text(text.as_deref());
             *state.stage_text.borrow_mut() = stage.map(str::to_owned);
+        }
+        InMessage::Outcome {
+            text,
+            tone,
+            duration_ms,
+            seq,
+        } => {
+            state.show_outcome(
+                &text,
+                OutcomeTone::from_wire(tone.as_deref()),
+                duration_ms.unwrap_or(OUTCOME_DEFAULT_DURATION_MS),
+                seq,
+            );
         }
         InMessage::Visibility { visibility } => {
             state.visibility.set(visibility);

@@ -1303,6 +1303,53 @@ impl FlashFrame {
     }
 }
 
+/// How a terminal dictation outcome reads.
+///
+/// A toast is either an error or not. An outcome names its intent on the wire
+/// so the desktop owns the wording and the pill owns only the presentation.
+/// The pill paints `Error` in the error style and shows `Success` and `Info` in
+/// the normal banner style: the words carry the difference, and a recovered
+/// recording reads as the success it is rather than as a failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutcomeTone {
+    Success,
+    Info,
+    Error,
+}
+
+impl OutcomeTone {
+    /// Reads the wire string. An unknown value is `Info`, so a newer desktop
+    /// that names a tone this pill does not know still shows its message.
+    pub fn from_wire(wire: Option<&str>) -> Self {
+        match wire {
+            Some("success") => Self::Success,
+            Some("error") => Self::Error,
+            _ => Self::Info,
+        }
+    }
+
+    /// Whether the banner paints in the error style.
+    pub fn is_error(self) -> bool {
+        matches!(self, Self::Error)
+    }
+}
+
+/// Shortest an outcome stays up. A message that vanished before it could be
+/// read is the silent idle this mechanism exists to remove.
+pub const OUTCOME_MIN_DURATION_MS: u32 = 1_200;
+
+/// Longest an outcome stays up. The issue bounds terminal feedback to five
+/// seconds, and the cap is enforced here so a sender cannot pin the banner.
+pub const OUTCOME_MAX_DURATION_MS: u32 = 5_000;
+
+/// How long an outcome stays up when the sender names no duration.
+pub const OUTCOME_DEFAULT_DURATION_MS: u32 = 4_000;
+
+/// Clamps a requested outcome duration into the outcome window.
+pub fn clamp_outcome_duration_ms(requested: u32) -> u32 {
+    requested.clamp(OUTCOME_MIN_DURATION_MS, OUTCOME_MAX_DURATION_MS)
+}
+
 /// The banner fields a pill's state carries, reachable by one method.
 ///
 /// A pill's `PillState` is platform-specific, but its toast is not: the same
@@ -1341,6 +1388,11 @@ pub trait FlashHost {
     fn flash_lines(&self) -> &Cell<usize>;
     /// Where the banner's centre was on the frame it was last painted.
     fn banner_center(&self) -> &Cell<Option<(f64, f64)>>;
+    /// The last terminal-outcome sequence this pill applied.
+    ///
+    /// Lives on the shared indicator so the three states cannot disagree about
+    /// which outcome is the newest.
+    fn outcome_sequence(&self) -> &Cell<u64>;
     /// Clears every field back to "no toast showing".
     ///
     /// The three pills dismiss a toast from several places: the display
@@ -1358,6 +1410,37 @@ pub trait FlashHost {
         // A cleared banner has no lines. The celebration reads this, so
         // leaving the count from the message that just went away would launch
         // the next one from a height that banner no longer has.
+        self.banner_center().set(None);
+        self.flash_lines().set(1);
+    }
+
+    /// Shows a terminal dictation outcome.
+    ///
+    /// An outcome differs from a toast in three ways, and each one is the
+    /// reason this is a separate method rather than a toast with different
+    /// copy: it carries no buttons, its duration is clamped into the outcome
+    /// window, and it is numbered so an outcome from an older recording can
+    /// never replace a newer one. The pill's phase is untouched, so the
+    /// outcome shows beside idle rather than borrowing a loading label.
+    ///
+    /// A sequence of zero is accepted every time, for a sender that does not
+    /// number its outcomes.
+    fn show_outcome(&self, text: &str, tone: OutcomeTone, duration_ms: u32, seq: u64) {
+        if seq != 0 && seq < self.outcome_sequence().get() {
+            return;
+        }
+        self.outcome_sequence().set(seq);
+        *self.flash_message().borrow_mut() = text.to_string();
+        self.flash_is_error().set(tone.is_error());
+        *self.flash_action().borrow_mut() = None;
+        *self.flash_action_label().borrow_mut() = None;
+        *self.flash_reject_action().borrow_mut() = None;
+        *self.flash_reject_action_label().borrow_mut() = None;
+        self.flash_visible().set(true);
+        self.flash_timer()
+            .set(f64::from(clamp_outcome_duration_ms(duration_ms)) / 1_000.0);
+        // Same reason as a celebration: the burst that may have been showing
+        // belonged to the previous message and its height.
         self.banner_center().set(None);
         self.flash_lines().set(1);
     }
@@ -1456,6 +1539,9 @@ macro_rules! impl_flash_host {
             }
             fn banner_center(&self) -> &std::cell::Cell<Option<(f64, f64)>> {
                 &self.indicator.banner_center
+            }
+            fn outcome_sequence(&self) -> &std::cell::Cell<u64> {
+                &self.indicator.outcome_sequence
             }
         }
     };
@@ -1930,6 +2016,73 @@ mod tests {
 
     impl_flash_host!(StubState);
     impl_celebration_host!(StubState);
+
+    #[test]
+    fn outcome_shows_a_buttonless_banner_with_a_clamped_duration() {
+        let state = StubState::default();
+        state.show_outcome("Saved for retry", OutcomeTone::Success, 60_000, 1);
+
+        assert_eq!(*state.flash_message.borrow(), "Saved for retry");
+        assert!(state.flash_visible.get());
+        // Success is not an error, and the duration is capped rather than
+        // trusting a sender that asks for a minute.
+        assert!(!state.flash_is_error.get());
+        assert_eq!(
+            state.flash_timer.get(),
+            f64::from(OUTCOME_MAX_DURATION_MS) / 1_000.0
+        );
+        // No buttons: a terminal outcome is not an actionable toast.
+        assert!(state.flash_action.borrow().is_none());
+        assert!(state.flash_action_label.borrow().is_none());
+        assert!(state.flash_reject_action.borrow().is_none());
+    }
+
+    #[test]
+    fn outcome_duration_has_a_floor() {
+        let state = StubState::default();
+        state.show_outcome("Audio not saved", OutcomeTone::Error, 10, 1);
+        assert!(state.flash_is_error.get());
+        assert_eq!(
+            state.flash_timer.get(),
+            f64::from(OUTCOME_MIN_DURATION_MS) / 1_000.0
+        );
+    }
+
+    #[test]
+    fn a_late_outcome_does_not_replace_a_newer_one() {
+        let state = StubState::default();
+        state.show_outcome("newer", OutcomeTone::Info, 4_000, 7);
+        state.show_outcome("older", OutcomeTone::Error, 4_000, 3);
+        assert_eq!(*state.flash_message.borrow(), "newer");
+        assert!(!state.flash_is_error.get());
+    }
+
+    #[test]
+    fn an_unnumbered_outcome_is_always_accepted() {
+        let state = StubState::default();
+        state.show_outcome("first", OutcomeTone::Info, 4_000, 0);
+        state.show_outcome("second", OutcomeTone::Info, 4_000, 0);
+        assert_eq!(*state.flash_message.borrow(), "second");
+    }
+
+    #[test]
+    fn outcome_tone_reads_the_wire_and_falls_back_to_info() {
+        assert_eq!(
+            OutcomeTone::from_wire(Some("success")),
+            OutcomeTone::Success
+        );
+        assert_eq!(OutcomeTone::from_wire(Some("error")), OutcomeTone::Error);
+        assert_eq!(OutcomeTone::from_wire(Some("info")), OutcomeTone::Info);
+        // A newer desktop may name a tone this pill does not know yet. The
+        // message still shows, so the fallback is Info rather than a drop.
+        assert_eq!(
+            OutcomeTone::from_wire(Some("celebratory")),
+            OutcomeTone::Info
+        );
+        assert_eq!(OutcomeTone::from_wire(None), OutcomeTone::Info);
+        assert!(OutcomeTone::Error.is_error());
+        assert!(!OutcomeTone::Success.is_error());
+    }
 
     fn spec() -> FlashBannerSpec {
         FlashBannerSpec {
