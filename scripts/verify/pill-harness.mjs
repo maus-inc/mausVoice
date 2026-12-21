@@ -399,14 +399,20 @@ const archiveCacheValid = (prefix, outFile) => {
   const rows = partRows(prefix);
   if (rows.length === 0) return false;
   const dir = join(VENDOR, "parts", basename(outFile));
-  let bytes = 0;
+  const parts = [];
   for (const row of rows) {
     const part = join(dir, `part-${partSuffix(prefix, row)}`);
     if (!existsSync(part)) return false;
     if (digestProblem(part, row)) return false;
-    bytes += statSync(part).size;
+    parts.push(part);
   }
-  return statSync(outFile).size === bytes;
+  // Equal length would only prove that something of the right size sits at
+  // outFile: a stale or damaged join of the correct byte count would pass.
+  // Hashing the concatenation of the verified parts and comparing it with the
+  // cached archive checks exactly what FETCH.md specifies for a fresh download.
+  const hash = createHash("sha256");
+  for (const part of parts) hash.update(readFileSync(part));
+  return hash.digest("hex") === sha256(outFile);
 };
 
 const ensureArchive = (prefix, outFile) => {
