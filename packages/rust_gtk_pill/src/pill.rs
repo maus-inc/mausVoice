@@ -2332,9 +2332,9 @@ fn tick(state: &PillState, dt: f64) {
     }
 
     // The pause/cancel/scroll springs, the drag-label and inflate springs and
-    // the ring step exactly once per frame: `tick_hold_and_ring` owns their
-    // policy in rust_pill_shared, and a second copy of the same springs here
-    // would advance them at twice dt.
+    // the ring step exactly once per frame in the GTK frame loop;
+    // `tick_hold_and_ring` owns their policy in rust_pill_shared, and a second
+    // copy of the same springs here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
 }
 
@@ -2650,9 +2650,9 @@ mod gesture_tests {
     #[test]
     fn movement_cancels_the_pending_hold_before_it_arms() {
         let state = initial_state(Backend::X11, None);
-        state.pointer_down.set(true);
-        state.long_press_active.set(true);
         state.long_press_elapsed.set(0.0);
+        state.long_press_active.set(true);
+        state.pointer_down.set(true);
         state.long_press_start_x.set(100.0);
         state.long_press_start_y.set(100.0);
 
@@ -2688,8 +2688,8 @@ mod gesture_tests {
         // Press: the shared frame tick advances the press clock on the same
         // frame the button goes down.
         state.pointer_down.set(true);
-        state.long_press_active.set(true);
         state.long_press_elapsed.set(0.0);
+        state.long_press_active.set(true);
         tick_long_press(&state, frame);
         RingHost::tick_hold_and_ring(&*state, frame);
         let pressed = state.press_feedback.dip(0.0);

@@ -207,7 +207,7 @@ pub(crate) struct PillState {
     // The long-press outline and the locate replay. Owned by the shared crate so
     // the field list and the tick exist once for all three platforms.
     pub(crate) ring: rust_pill_shared::RingState,
-    /// The click's own press clock, kept beside the ring because the frame
+    /// The click's own press clock, kept beside the ring because the GTK frame
     /// tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
 
