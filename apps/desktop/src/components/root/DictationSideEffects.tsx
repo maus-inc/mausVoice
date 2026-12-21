@@ -157,10 +157,11 @@ import {
 } from "../../utils/dictation-limit.utils";
 import {
   createUtteranceToneSnapshots,
-  getEffectiveToneIdAtFinalize,
+  getEffectiveToneAtFinalize,
   isActivationComboHeld,
   resolveInDictationArrowStyleSwitch,
   resolveNewlyPressedDictationArrow,
+  type ToneSnapshot,
 } from "../../utils/dictation-style.utils";
 import { getEffectiveStylingMode } from "../../utils/feature.utils";
 import {
@@ -213,6 +214,7 @@ import {
   getManuallySelectedToneId,
   getToneById,
   getToneIdToUse,
+  toneSnapshot,
 } from "../../utils/tone.utils";
 import { withTimeout } from "../../utils/timeout.utils";
 import {
@@ -756,6 +758,11 @@ export type PostTranscriptInput = {
   a11yInfo: TextFieldInfo | null;
   appTarget: AppTarget | null;
   toneId: string | null;
+  /**
+   * Whether the captured style ran on this machine, read with `toneId`.
+   * Undefined when the id answered for nothing at capture.
+   */
+  toneIsLocal?: boolean;
   /** Language captured for this recording, so delayed recovery uses the same language. */
   languageCode?: string | null;
   rawTranscript: string;
@@ -1188,6 +1195,7 @@ const startTranscriptHandling = (
     processedTranscript: input.transcribeResult.processedTranscript,
     serverPostProcessMetadata: input.transcribeResult.postProcessMetadata,
     toneId: input.toneId,
+    toneIsLocal: input.toneIsLocal,
     a11yInfo: input.a11yInfo,
     currentApp: input.appTarget,
     loadingToken: null,
@@ -1320,13 +1328,19 @@ const readTakeShape = (
 const readOpeningTakeState = (
   state: AppState,
   recordingLanguage: string | null,
-) => ({
-  stylingModeAtStop: getEffectiveStylingMode(state),
-  liveSelectedToneId: getManuallySelectedToneId(state),
-  languageCode: recordingLanguage ?? getMyDictationLanguage(state),
-  isAgentMode: state.activeRecordingMode === "agent",
-  reviewBeforeInsert: prefersReviewBeforeInsert(state),
-});
+) => {
+  const liveSelectedToneId = getManuallySelectedToneId(state);
+  return {
+    stylingModeAtStop: getEffectiveStylingMode(state),
+    liveSelectedToneId,
+    // Captured with the id it names, so a profile deleted or reused while the
+    // take finalizes cannot turn a local selection into a cloud one.
+    liveSelectionTone: toneSnapshot(state, liveSelectedToneId),
+    languageCode: recordingLanguage ?? getMyDictationLanguage(state),
+    isAgentMode: state.activeRecordingMode === "agent",
+    reviewBeforeInsert: prefersReviewBeforeInsert(state),
+  };
+};
 
 /**
  * Give the intake this stop captured back to the audio layer.
@@ -1463,6 +1477,7 @@ export const postProcessFinalizedTranscript = async (
 type StopContext = {
   a11yInfo: TextFieldInfo | null;
   appTarget: AppTarget | null;
+  appTargetTone: ToneSnapshot;
 };
 
 /**
@@ -1486,15 +1501,17 @@ type DictationTake = CancellableDictationTake & {
   strategy: BaseStrategy;
   audio: StopRecordingResponse;
   context: Promise<StopContext>;
+  appTargetToneRef: { value: ToneSnapshot | null };
   createdAt: string;
   persistAllowedAtCapture: boolean;
   recordingSessionKind: TranscriptionSessionKind;
   audioIntakeSubscriptionFailed: boolean;
   audioIntakeDiscontinuous: boolean;
-  /** Style snapshots taken while the recording was open. */
-  tones: { start: string | null; stop: string | null };
+  /** Style snapshots taken while the recording was open, with locality. */
+  tones: { start: ToneSnapshot; stop: ToneSnapshot };
   /** Manual selection at stop, so a later switch cannot restyle this take. */
   liveSelectedToneId: string | null;
+  liveSelectionTone: ToneSnapshot;
   /** Styling mode at stop, for the same reason as the selection above. */
   stylingModeAtStop: StylingMode;
   /**
@@ -1539,18 +1556,6 @@ type DictationTakeStart =
   | { status: "captured"; take: DictationTake }
   | { status: "failed"; message?: AbortMessage };
 
-const resolveFinalizationContext = async (
-  context: Promise<StopContext>,
-): Promise<StopContext> =>
-  withTimeout(context, STOP_CONTEXT_TIMEOUT_MS, "stop context").catch(
-    (error: unknown) => {
-      getLogger().warning(
-        `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
-      );
-      return { a11yInfo: null, appTarget: null };
-    },
-  );
-
 const saveTakeStyleForApp = async (
   take: DictationTake,
   appTarget: AppTarget | null,
@@ -1564,21 +1569,6 @@ const saveTakeStyleForApp = async (
   );
 };
 
-const toneIdForFinalizedTake = (
-  take: DictationTake,
-  appTarget: AppTarget | null,
-): string | null =>
-  getEffectiveToneIdAtFinalize({
-    stylingMode: take.stylingModeAtStop,
-    toneIdAtStart: take.tones.start,
-    toneIdAtStop: take.tones.stop,
-    liveSelectedToneId: take.liveSelectedToneId,
-    appTargetToneId: appTarget?.toneId ?? null,
-  });
-
-const recordFinalizedAppUsage = (appTarget: AppTarget | null): void =>
-  trackAppUsed(appTarget?.name ?? "Unknown");
-
 const markTakeTranscriptionComplete = (trace: PipelineTrace | null): void => {
   markPipeline(trace, "audioFinalized");
   if (!trace?.marks.transcribed) markPipeline(trace, "transcribed");
@@ -1588,6 +1578,8 @@ type FinalizedRecording = DictationTake & {
   a11yInfo: TextFieldInfo | null;
   appTarget: AppTarget | null;
   toneId: string | null;
+  /** Whether the captured style ran on this machine, read with `toneId`. */
+  toneIsLocal?: boolean;
   rawTranscript: string;
   transcribeResult: TranscriptionSessionResult;
   /**
@@ -2291,6 +2283,7 @@ export const DictationSideEffects = () => {
   const captureStopRecordingInfo = useCallback(async (): Promise<{
     audio: StopRecordingResponse | null;
     context: Promise<StopContext>;
+    appTargetToneRef: { value: ToneSnapshot | null };
     createdAt: string;
     persistAllowedAtCapture: boolean;
   }> => {
@@ -2300,16 +2293,39 @@ export const DictationSideEffects = () => {
     // Focus/app lookups (accessibility tree walk, icon extraction, app
     // target upsert) only feed post-processing and history, so they resolve
     // alongside transcription instead of gating the audio handoff.
+    // The target lookup resolves before the accessibility walk, so the holder
+    // keeps the tone it captured even when the walk stalls. Finalization reads
+    // the holder, so a lookup that resolves before it runs still supplies its
+    // local tone.
+    const appTargetToneRef: { value: ToneSnapshot | null } = { value: null };
     const context = Promise.all([
       invoke<TextFieldInfo>("get_text_field_info").catch((error) => {
         getLogger().verbose(`Failed to get text field info: ${error}`);
         return null;
       }),
-      tryRegisterCurrentAppTarget().catch((error) => {
-        getLogger().verbose(`Failed to get current app target: ${error}`);
-        return null;
-      }),
-    ]).then(([a11yInfo, appTarget]) => ({ a11yInfo, appTarget }));
+      tryRegisterCurrentAppTarget()
+        .then((appTarget) => {
+          // Captured when the target lookup resolves, not after the
+          // accessibility walk: a profile deleted or reused while that walk is
+          // pending must not turn this take's local app style into a cloud one.
+          const appTargetTone = toneSnapshot(
+            getAppState(),
+            appTarget?.toneId ?? null,
+          );
+          appTargetToneRef.value = appTargetTone;
+          return { appTarget, appTargetTone };
+        })
+        .catch((error) => {
+          getLogger().verbose(`Failed to get current app target: ${error}`);
+          const appTargetTone = toneSnapshot(getAppState(), null);
+          appTargetToneRef.value = appTargetTone;
+          return { appTarget: null, appTargetTone };
+        }),
+    ]).then(([a11yInfo, { appTarget, appTargetTone }]) => ({
+      a11yInfo,
+      appTarget,
+      appTargetTone,
+    }));
 
     const audio = await getLogger().stopwatch("stopRecording", async () => {
       try {
@@ -2375,6 +2391,7 @@ export const DictationSideEffects = () => {
     return {
       audio: audio?.outAudio ?? null,
       context,
+      appTargetToneRef,
       createdAt: audio?.createdAt ?? dayjs().toISOString(),
       persistAllowedAtCapture,
     };
@@ -2411,6 +2428,7 @@ export const DictationSideEffects = () => {
       a11yInfo,
       appTarget,
       toneId,
+      toneIsLocal,
       languageCode,
       rawTranscript,
       transcribeResult,
@@ -2534,6 +2552,7 @@ export const DictationSideEffects = () => {
         a11yInfo,
         appTarget,
         toneId,
+        toneIsLocal,
         languageCode,
         rawTranscript,
         transcribeResult,
@@ -2571,6 +2590,7 @@ export const DictationSideEffects = () => {
       const {
         audio,
         context,
+        appTargetToneRef,
         createdAt,
         persistAllowedAtCapture,
         audioIntakeSubscriptionFailed,
@@ -2632,9 +2652,27 @@ export const DictationSideEffects = () => {
       // Bounded: a focus lookup that never answers must not hold this take's
       // place in the insertion order behind it, because every later take's
       // insert waits on this one's slot. The words are transcribed either way;
-      // post-processing simply runs without the accessibility text.
-      const { a11yInfo, appTarget } = await resolveFinalizationContext(context);
-      recordFinalizedAppUsage(appTarget);
+      // post-processing simply runs without the accessibility text. The holder
+      // keeps the tone the target lookup already resolved, so a lookup that
+      // finished before this wait still routes a local app style on device.
+      const { a11yInfo, appTarget, appTargetTone } = await withTimeout(
+        context,
+        STOP_CONTEXT_TIMEOUT_MS,
+        "stop context",
+      ).catch((error: unknown): StopContext => {
+        getLogger().warning(
+          `Finalize: ${error instanceof Error ? error.message : String(error)}; continuing without focus context`,
+        );
+        return {
+          a11yInfo: null,
+          appTarget: null,
+          appTargetTone: appTargetToneRef.value ?? {
+            id: null,
+            kind: "missing" as const,
+          },
+        };
+      });
+      trackAppUsed(appTarget?.name ?? "Unknown");
 
       // Awaited so an out-of-order finalize cannot overwrite a newer selection.
       await saveTakeStyleForApp(take, appTarget);
@@ -2646,9 +2684,23 @@ export const DictationSideEffects = () => {
       // switch made for a later take cannot restyle this one.
       // Streamed interim text is never restyled here — DictationStrategy
       // skips post-processing once segments are inserted.
-      // The take's own stop-time mode and style snapshots prevent a later
-      // switch from restyling text that belongs to this recording.
-      const toneId = toneIdForFinalizedTake(take, appTarget);
+      const liveState = getAppState();
+      const finalizeTone = getEffectiveToneAtFinalize({
+        // The mode this take stopped in. Reading the live one here would let a
+        // switch made while the take finalizes restyle text the user has
+        // already spoken, and the switch belongs to the next recording.
+        stylingMode: take.stylingModeAtStop,
+        toneAtStart: take.tones.start,
+        toneAtStop: take.tones.stop,
+        liveTone: toneSnapshot(liveState, take.liveSelectedToneId),
+        liveSelectionTone: take.liveSelectionTone,
+        appTargetTone,
+      });
+      const toneId = finalizeTone.id;
+      const toneIsLocal =
+        finalizeTone.kind === "missing"
+          ? undefined
+          : finalizeTone.kind === "local";
       const transcribeResult = await transcription;
       if (take.cancelled) {
         getLogger().info("dictation take cancelled before delivery");
@@ -2669,6 +2721,7 @@ export const DictationSideEffects = () => {
         a11yInfo,
         appTarget,
         toneId,
+        toneIsLocal,
         rawTranscript,
         transcribeResult,
         isCancelled: () => take.cancelled,
@@ -2967,6 +3020,7 @@ export const DictationSideEffects = () => {
         status: "captured";
         audio: StopRecordingResponse;
         context: Promise<StopContext>;
+        appTargetToneRef: { value: ToneSnapshot | null };
         createdAt: string;
         persistAllowedAtCapture: boolean;
         session: TranscriptionSession;
@@ -2987,8 +3041,13 @@ export const DictationSideEffects = () => {
     if (!refs) return { status: "failed" };
     const { session, strategy } = refs;
 
-    const { audio, context, createdAt, persistAllowedAtCapture } =
-      await captureStopRecordingInfo();
+    const {
+      audio,
+      context,
+      appTargetToneRef,
+      createdAt,
+      persistAllowedAtCapture,
+    } = await captureStopRecordingInfo();
     if (!audio) {
       getLogger().warning("captureStopForTake: no audio data received");
       return {
@@ -3042,6 +3101,7 @@ export const DictationSideEffects = () => {
       status: "captured",
       audio,
       context,
+      appTargetToneRef,
       createdAt,
       persistAllowedAtCapture,
       session,
@@ -3067,6 +3127,7 @@ export const DictationSideEffects = () => {
       const {
         stylingModeAtStop,
         liveSelectedToneId,
+        liveSelectionTone,
         languageCode,
         isAgentMode,
         reviewBeforeInsert,
@@ -3091,7 +3152,13 @@ export const DictationSideEffects = () => {
 
       const captured = await captureStopForTake();
       if (captured.status === "failed") return captured;
-      const { audio, context, createdAt, persistAllowedAtCapture } = captured;
+      const {
+        audio,
+        context,
+        appTargetToneRef,
+        createdAt,
+        persistAllowedAtCapture,
+      } = captured;
       const { session, strategy } = captured;
       const recordingSessionKind =
         recordingSessionKindBySessionRef.current.get(session) ??
@@ -3131,6 +3198,7 @@ export const DictationSideEffects = () => {
         strategy,
         audio,
         context,
+        appTargetToneRef,
         createdAt,
         persistAllowedAtCapture,
         recordingSessionKind,
@@ -3138,6 +3206,7 @@ export const DictationSideEffects = () => {
         audioIntakeDiscontinuous,
         tones,
         liveSelectedToneId,
+        liveSelectionTone,
         stylingModeAtStop,
         languageCode,
         pipelineTrace,
@@ -3202,10 +3271,14 @@ export const DictationSideEffects = () => {
     // Capture the live tone at stop: this is the style the whole utterance is
     // finalized with, so a mid-dictation style switch restyles the entire
     // transcript (and, being persisted, starts the next recording too).
+    const stopState = getAppState();
     utteranceTonesRef.current.snapshotAtStop(
-      getToneIdToUse(getAppState(), {
-        currentAppToneId: null,
-      }),
+      toneSnapshot(
+        stopState,
+        getToneIdToUse(stopState, {
+          currentAppToneId: null,
+        }),
+      ),
     );
 
     // The ordering lives in `runDictationStop` so a test can execute it: the
@@ -3590,10 +3663,14 @@ export const DictationSideEffects = () => {
         // Seed the start snapshot after app-based style load. It is the
         // fallback style for the utterance; the snapshot taken at stop (which
         // includes any mid-dictation switch) is the authoritative one.
+        const seedState = getAppState();
         utteranceTonesRef.current.seed(
-          getToneIdToUse(getAppState(), {
-            currentAppToneId: null,
-          }),
+          toneSnapshot(
+            seedState,
+            getToneIdToUse(seedState, {
+              currentAppToneId: null,
+            }),
+          ),
         );
 
         const preferredMicrophone = getMyPreferredMicrophone(state);

@@ -96,6 +96,7 @@ import {
   BaseRemoteReceiverRepo,
   LocalRemoteReceiverRepo,
 } from "./remote-receiver.repo";
+import { BaseBackupRepo, LocalBackupRepo } from "./backup.repo";
 import { BaseStorageRepo, LocalStorageRepo } from "./storage.repo";
 import { BaseTermRepo, LocalTermRepo } from "./term.repo";
 import { BaseToneRepo, LocalToneRepo } from "./tone.repo";
@@ -182,6 +183,10 @@ export const getToneRepo = (): BaseToneRepo => {
 
 export const getStorageRepo = (): BaseStorageRepo => {
   return new LocalStorageRepo();
+};
+
+export const getBackupRepo = (): BaseBackupRepo => {
+  return new LocalBackupRepo();
 };
 
 export const getConversationRepo = (): BaseConversationRepo => {

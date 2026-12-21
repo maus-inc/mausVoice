@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
-  copyFileSync,
+  cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,16 +15,24 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 let dir;
+let targetDir;
 let artifact;
+let marker;
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "webdriver-build-"));
-  artifact = join(dir, "desktop-app");
-  // onPrepare locates its npm project relative to the config, not cwd.
-  mkdirSync(join(dir, "webdriver"));
-  copyFileSync(
-    new URL("../webdriver/wdio.conf.js", import.meta.url),
-    join(dir, "webdriver/wdio.conf.js"),
+  targetDir = join(dir, "target");
+  artifact = join(
+    targetDir,
+    "debug",
+    process.platform === "win32" ? "mausVoice.exe" : "mausVoice",
   );
+  marker = join(dir, "build-ran");
+  // onPrepare locates its npm project relative to the config, not cwd, and the
+  // config imports its helpers as siblings.
+  cpSync(new URL("../webdriver", import.meta.url), join(dir, "webdriver"), {
+    recursive: true,
+  });
   symlinkSync(
     fileURLToPath(new URL("../node_modules", import.meta.url)),
     join(dir, "node_modules"),
@@ -37,9 +46,10 @@ beforeEach(() => {
     }),
   );
 });
+
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function prepare(buildScript) {
+function prepare(buildScript, env = {}) {
   writeFileSync(join(dir, "build.cjs"), buildScript);
   const result = spawnSync(
     process.execPath,
@@ -51,29 +61,74 @@ function prepare(buildScript) {
     ],
     {
       cwd: dir,
-      env: { ...process.env, TAURI_APPLICATION_PATH: artifact },
+      env: {
+        ...process.env,
+        TAURI_APPLICATION_PATH: "",
+        CARGO_TARGET_DIR: targetDir,
+        ...env,
+      },
       encoding: "utf8",
-      timeout: 15_000,
+      timeout: 30_000,
     },
   );
   expect(result.error).toBeUndefined();
   return result;
 }
 
-it("refuses an existing artifact when this build fails", () => {
-  writeFileSync(artifact, "old");
-  const result = prepare("process.exit(17)");
-  expect(result.status, result.stderr).toBe(17);
-});
+const writeArtifact = (contents) =>
+  `const fs = require("node:fs");
+   const path = require("node:path");
+   fs.mkdirSync(path.dirname(process.env.ARTIFACT), { recursive: true });
+   fs.writeFileSync(process.env.ARTIFACT, ${JSON.stringify(contents)});`;
 
-// macOS prepares a Chrome preview rather than a native binary.
 it.skipIf(process.platform === "darwin")(
-  "accepts the binary created by a successful build",
+  "fails the run when the build fails",
   () => {
-    const result = prepare(
-      'require("node:fs").writeFileSync(process.env.TAURI_APPLICATION_PATH, "new")',
-    );
+    const result = prepare("process.exit(17)");
+    expect(result.status, result.stderr).toBe(17);
+  },
+);
+
+it.skipIf(process.platform === "darwin")(
+  "accepts the binary the build produced",
+  () => {
+    const result = prepare(writeArtifact("new"), { ARTIFACT: artifact });
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(artifact, "utf8")).toBe("new");
+  },
+);
+
+it.skipIf(process.platform === "darwin")(
+  "reports a build that produced no binary",
+  () => {
+    const result = prepare("process.exit(0)");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Expected Tauri binary");
+  },
+);
+
+it.skipIf(process.platform === "darwin")(
+  "does not rebuild when the caller supplies the binary",
+  () => {
+    mkdirSync(join(targetDir, "debug"), { recursive: true });
+    writeFileSync(artifact, "prebuilt");
+    const result = prepare(
+      `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");
+       process.exit(17)`,
+      { TAURI_APPLICATION_PATH: artifact },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "darwin")(
+  "rejects a supplied binary that does not exist",
+  () => {
+    const result = prepare("process.exit(0)", {
+      TAURI_APPLICATION_PATH: join(dir, "missing"),
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Expected Tauri binary");
   },
 );

@@ -1,5 +1,6 @@
 pub mod audio_feedback;
 pub mod audio_store;
+pub mod backup;
 pub mod bridge_server;
 pub mod capabilities;
 pub mod crypto;

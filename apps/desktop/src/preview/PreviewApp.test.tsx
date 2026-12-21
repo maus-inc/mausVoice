@@ -27,5 +27,8 @@ describe("preview router", () => {
     getBrowserRouter();
     getBrowserRouter();
     expect(createBrowserRouterMock).toHaveBeenCalledTimes(2);
-  }, 20_000);
+    // The import pulls the whole app graph through the transform pipeline, and
+    // a full parallel run stretched that past 20s and timed out on a loaded
+    // machine. The budget is for the import, not for the assertions.
+  }, 60_000);
 });

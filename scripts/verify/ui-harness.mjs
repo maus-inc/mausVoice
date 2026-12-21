@@ -67,7 +67,13 @@ const CHROMIUM_DIR = resolve(
   process.env.UI_CAPTURE_CHROMIUM_DIR ?? "/tmp/chr",
 );
 const CHROMIUM = join(CHROMIUM_DIR, "chromium");
-const CHROMIUM_LIBS = `${CHROMIUM_DIR}/lib:${CHROMIUM_DIR}`;
+// The payload keeps the launcher in `system/tools/bin` and its closure in
+// `system/tools/lib`, so a directory named by `UI_CAPTURE_CHROMIUM_DIR` may hold
+// the binary without a `lib` beside it. Fall back to the sibling that does.
+const CHROMIUM_LIB_DIR = existsSync(join(CHROMIUM_DIR, "lib"))
+  ? join(CHROMIUM_DIR, "lib")
+  : resolve(CHROMIUM_DIR, "..", "lib");
+const CHROMIUM_LIBS = `${CHROMIUM_LIB_DIR}:${CHROMIUM_DIR}`;
 const DEPS_DIR = resolve(
   ROOT,
   process.env.UI_CAPTURE_DEPS_DIR ?? "/tmp/ui-capture-deps",

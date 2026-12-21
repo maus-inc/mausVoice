@@ -1004,6 +1004,33 @@ Patch-only: the glyph size, the lane and the danger tint are constants in \`sett
 `,
   ],
   [
+    "local-style",
+    `# LocalStyleProfilesSettings (\`local-style\`)
+
+- Status: **reused**: the demo renders the real \`LocalStyleProfilesSettings\` from \`${D}/components/settings/LocalStyleProfilesSettings.tsx\`.
+- Source of truth: \`${D}/components/settings/LocalStyleProfilesSettings.tsx\` over the shared \`SettingRow\` / \`SettingCard\` chassis.
+- Used in: \`${D}/components/settings/AIPostProcessingConfiguration.tsx\`, the Local panel of the AI post-processing dialog.
+
+## Purpose
+The on-device style editor. It tunes one style at a time, a built-in style or a custom local profile, and previews the result beside the controls so a setting's effect is visible without leaving the dialog. Everything it edits runs locally: no provider, no network call.
+
+## Visual tokens
+Wrapper: \`container-type: inline-size\` with \`container-name: local-style-panel\`. Grid: one column at \`gap: 3\` (24px); at \`@container local-style-panel (min-width: 820px)\` the tracks become \`minmax(0, 1fr) 300px\`. The preview sits in column 2, row 1 and scrolls with the page; the controls lead in the DOM, so the stacked layout reads and tabs through the knobs before the result. Cards are \`SettingGroup surface="flat"\` on the dialog paper face, radius 14 from the shared card, hairlines between rows. Tabs: \`labelMedium\`, \`min-height: 0\`, \`py: 1\`, \`px: 0\`, \`mr: 3\`, 2px \`text.primary\` indicator, selected label \`text.primary\` and the rest \`text.secondary\`. The override marker is a 5px dot 6px clear of the tab label. Preview result: a removed token is \`text.secondary\` with a line-through, an added token is \`text.primary\` with a 1px underline, and the count sits in \`labelSmall\`.
+
+## Motion
+\`AnimateSwitch\` swaps the API, Local and Off panels. The preview column does not animate. Rows keep the shared hover and focus transitions.
+
+## States
+Built-in style / custom profile (name, base style, delete) / overrides present (Reset to defaults, per-section marker, Reset section) / profile limit reached (New profile disabled, explained in text) / delete confirmation. Preview: English only, blank sample, cleanup that keeps the original text, unchanged, capitals and sentence marks only, a sample too long to diff, and an edited sample with Restore sample.
+
+## Accessibility
+Tabs carry \`id\`, \`aria-controls\` and \`aria-labelledby\` to their panels, and an unselected panel is \`hidden\`. Switches are named by the row title through \`aria-labelledby\` and described through \`aria-describedby\`. The override dot is \`aria-hidden\` and paired with a visually hidden "customized" label inside the tab. The change count is a polite \`role="status"\`. Focus is visible on every control: 2px outline at offset 2 on buttons and switches, a 2px border swap on the outlined selects and fields.
+
+## Live-spec mapping
+Patch-only: the container query and the 300px preview track are constants in \`LocalStyleProfilesSettings.tsx\`. The rows, selects and switches follow the shared chassis, so a change there moves this panel too.
+`,
+  ],
+  [
     "titlebar",
     `# TitleBar · ThemeModeToggle · WindowResizeHandles (\`titlebar\`)
 
@@ -1247,6 +1274,40 @@ Persist motion values in \`${D}/styles/motion.ts\` (odometer, odometerRoll,
 odometerRollEase, odometerWheelSpring) and the
 strip logic in \`RollingNumber.tsx\`. The Home snapshot and settle timing live in
 \`${D}/components/home/useHomeMetricDisplay.ts\` and \`${D}/state/home.state.ts\`.
+`,
+  ],
+  [
+    "backup-flow",
+    `# Create backup · restore · clear local data (\`backup-flow\`)
+
+- Status: **recreated**. The step rail, notices, summary, archive card and operation stage are the real shared components; the dialog shell is a local Frame with Paper, and the data is fixture.
+- Source of truth: \`${D}/components/settings/CreateBackupDialog.tsx\`, \`${D}/components/settings/RestoreBackupDialog.tsx\`, \`${D}/components/settings/ClearLocalDataDialog.tsx\`, \`${D}/components/settings/BackupDialogShell.tsx\`, \`${D}/components/settings/BackupFlow.tsx\`, \`${D}/components/settings/BackupSummary.tsx\`, \`${D}/components/settings/BackupDialogFields.tsx\`.
+- Used in: \`${D}/components/settings/pages/PrivacyDataSettingsPage.tsx\` opens the create, restore and clear flows.
+
+## Purpose
+One frame and one vocabulary for the three destructive or portable data actions. The person sees the same chrome, the same step rail and the same inventory before creating an archive and before replacing a profile with it.
+
+## Visual tokens
+- Dialog: MUI \`Dialog fullWidth maxWidth="sm"\` (600px), theme paper radius 14px, \`DialogTitle\` with close button.
+- Step rail: 18px circles, \`labelSmall\` 12px, completed step shows a 12px check at 1.9 stroke, active step is ink, upcoming step is secondary.
+- Body: \`BackupFlowHeader\` title \`titleMedium\` 17px, description \`body2\` 13.5px secondary; stack spacing 24px.
+- Group label: \`labelSmall\` 12px, 600, secondary. It names a decision without competing with the step heading.
+- Notice: 1px divider border, theme radius 1 (14px), \`level1\` fill; title \`titleSmall\` 15px, body \`body2\` 13.5px. Tones: info, success, warning, error.
+- Summary card: \`level2\` surface, 1px divider border, theme radius 1 (14px), padding 16px sides and 12px top and bottom. Header title \`titleSmall\` 15px, group labels \`labelSmall\` 12px, rows \`bodySmall\` 13px, values 600 with tabular numerals. The archive header sits above a divider.
+- Footer: \`DialogActions\` with 24px horizontal padding, 16px vertical padding when the restore confirmation is present; hint is \`caption\` 11px secondary, actions right aligned.
+- Restore review confirmation: the typed phrase lives in the footer above the actions, so it stays visible while the body scrolls at short viewports.
+
+## Motion
+Dialog enter 250ms and exit 180ms through the theme transitions. Step changes swap content without a slide. Reduced motion follows the global MUI and app motion rules.
+
+## States
+Create: destination, password, progress, result, cancelled, error. Restore: open, review, progress, restart required, error. Clear: idle, busy, recovery required, error. Each state keeps the same shell and footer placement.
+
+## Accessibility
+Focus moves to the new body heading when a step changes and to the operation heading when a run starts. The step rail exposes its labels and the active step, the close button has a name, the destructive button keeps its label while busy, and the typed confirmation is associated with its instruction.
+
+## Live-spec mapping
+The 600px width and 18px radius are theme-driven. Everything else is patch-only: the shell in \`BackupDialogShell.tsx\`, the rail, notices and operation stage in \`BackupFlow.tsx\`, the inventory in \`BackupSummary.tsx\`, and the per-flow bodies in the three dialog files.
 `,
   ],
 ];

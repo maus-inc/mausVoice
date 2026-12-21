@@ -10,7 +10,6 @@ import mixpanel from "mixpanel-browser";
 import { connectAuthEmulator } from "firebase/auth";
 import { connectDatabaseEmulator, getDatabase } from "firebase/database";
 import React, { useMemo } from "react";
-import ReactDOM from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { AppWithLoading } from "./components/root/AppWithLoading";
 import { SnackbarEmitter } from "./components/root/SnackbarEmitter";
@@ -22,8 +21,13 @@ import {
 } from "./theme";
 import { createEffectiveAuth } from "./utils/auth.utils";
 import { applyDomMutationGuards } from "./utils/dom-guard.utils";
+import { getOrCreateReactRoot } from "./utils/react-root.utils";
 import { installThemeSchemeGuard } from "./utils/theme-transition.utils";
 import { flushPendingTranscriptionDeletes } from "./utils/pending-transcription-delete";
+import {
+  installBackupRestoredListener,
+  recoverPendingRestoreAtStartup,
+} from "./utils/backup-events.utils";
 import { getIsEmulators } from "./utils/env.utils";
 import {
   isLocalDataClearRequested,
@@ -45,6 +49,8 @@ applyDomMutationGuards();
 
 // Snap every scheme change that is not an explicit, animated user choice.
 installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
+installBackupRestoredListener();
+void recoverPendingRestoreAtStartup();
 
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
@@ -129,13 +135,7 @@ if (mixpanelToken) {
 }
 
 const rootElement = document.getElementById("root") as HTMLElement;
-
-// Prevent HMR from creating multiple React roots.
-// Store the root on the DOM element so we can reuse it across hot reloads.
-const existingRoot = (rootElement as unknown as { _reactRoot?: ReactDOM.Root })
-  ._reactRoot;
-const root = existingRoot ?? ReactDOM.createRoot(rootElement);
-(rootElement as unknown as { _reactRoot?: ReactDOM.Root })._reactRoot = root;
+const root = getOrCreateReactRoot(rootElement);
 
 type ChildrenProps = {
   children: React.ReactNode;

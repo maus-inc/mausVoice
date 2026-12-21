@@ -32,6 +32,7 @@ import {
 import {
   getActiveManualToneIds,
   getManuallySelectedToneId,
+  isToneReadOnly,
 } from "../../utils/tone.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { ListTile } from "../common/ListTile";
@@ -72,6 +73,7 @@ const useToneRowActions = ({
   intl,
   canEdit,
   canDeselect,
+  canViewPrompt,
   onEdit,
   onViewPrompt,
   onDeselect,
@@ -80,6 +82,7 @@ const useToneRowActions = ({
   intl: ReturnType<typeof useIntl>;
   canEdit: boolean;
   canDeselect: boolean;
+  canViewPrompt: boolean;
   onEdit: () => void;
   onViewPrompt: () => void;
   onDeselect: () => void;
@@ -95,12 +98,14 @@ const useToneRowActions = ({
         onClick: onEdit,
       });
     }
-    actions.push({
-      id: "view-prompt",
-      label: intl.formatMessage({ defaultMessage: "View full prompt" }),
-      icon: <Info size={16} strokeWidth={1.9} />,
-      onClick: onViewPrompt,
-    });
+    if (canViewPrompt) {
+      actions.push({
+        id: "view-prompt",
+        label: intl.formatMessage({ defaultMessage: "View full prompt" }),
+        icon: <Info size={16} strokeWidth={1.9} />,
+        onClick: onViewPrompt,
+      });
+    }
     if (canDeselect) {
       actions.push({
         id: "deselect",
@@ -119,7 +124,16 @@ const useToneRowActions = ({
       });
     }
     return actions;
-  }, [canDeselect, canEdit, intl, onDelete, onDeselect, onEdit, onViewPrompt]);
+  }, [
+    canDeselect,
+    canEdit,
+    canViewPrompt,
+    intl,
+    onDelete,
+    onDeselect,
+    onEdit,
+    onViewPrompt,
+  ]);
 
 const toContextMenuItems = (actions: ToneRowAction[]): ContextMenuItem[] =>
   actions.flatMap((action) => {
@@ -317,8 +331,7 @@ export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
   }, [id]);
 
   const isGlobal = tone?.isGlobal === true;
-  const isSystem = tone?.isSystem === true;
-  const canEdit = !isGlobal && !isSystem;
+  const canEdit = tone ? !isToneReadOnly(tone) : false;
   const canDeselect = activeToneCount > 1;
   const ctxMenu = useContextMenu();
   const {
@@ -335,6 +348,8 @@ export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
     intl,
     canEdit,
     canDeselect,
+    // A synthesized local tone carries no prompt, so the dialog would be empty.
+    canViewPrompt: tone?.localProfileId === undefined,
     onEdit: handleEdit,
     onViewPrompt: handleViewPrompt,
     onDeselect: handleDeselect,

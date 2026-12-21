@@ -12,6 +12,7 @@ import {
   theme,
 } from "@desktop/theme";
 import { installThemeSchemeGuard } from "@desktop/utils/theme-transition.utils";
+import { installNativeBridge } from "./lib/native-bridge";
 import { ContextMenuProvider } from "@desktop/components/common/ContextMenu";
 import { App } from "./App";
 import {
@@ -22,6 +23,11 @@ import {
 
 // Same guard as the desktop entry: snap every non-crossfade scheme change.
 installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
+
+// The preview renders the real components, so it installs the native seam they
+// save through. Without it a control shows its optimistic value and the save is
+// refused, which reads as a preview of a state the app never stores.
+installNativeBridge();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

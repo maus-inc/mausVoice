@@ -5,10 +5,14 @@ import type { DailyWordActivity } from "../types/home.types";
 import { dateFromLocalDateKey, toLocalDateKey } from "../utils/date.utils";
 import { toLocalUser } from "../repos/user.repo";
 import { toLocalTranscription } from "../repos/transcription.repo";
+import { BACKUP_PROGRESS_EVENT } from "../repos/backup.repo";
 import { toLocalPreferences } from "../repos/preferences.repo";
 import { getAppState, produceAppState, setAppState } from "../store";
 import { LOCAL_USER_ID } from "../utils/user.utils";
+import { getPendingTranscriptionDeleteIds } from "../utils/pending-transcription-delete";
+import { applyTranscriptionRetention } from "../utils/transcription-retention";
 import { PreviewOperationError } from "./PreviewOperationError";
+import { emit } from "./tauri/event";
 import {
   EMPTY_PREVIEW_DATA,
   createPreviewScenario,
@@ -488,6 +492,32 @@ const toDatabase = (data: PreviewData): PreviewDatabase => ({
 const getList = (records: Map<string, WireRecord>): WireRecord[] =>
   [...records.values()].map(clone);
 
+const getStringList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : [];
+
+/**
+ * How many persisted transcriptions the mock database keeps. It mirrors the
+ * native retention window so the preview shows the same History the app does;
+ * the value is duplicated rather than imported because the native build owns it.
+ */
+export const PREVIEW_RETENTION_WINDOW = 20;
+
+// SQLite compares ids with binary collation, so both the retention pass and the
+// list order compare code units rather than using a locale-aware order.
+const compareIds = (left: string, right: string): number => {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+};
+
+const compareTranscriptionsOldestFirst = (
+  a: WireRecord,
+  b: WireRecord,
+): number =>
+  Number(a.timestamp) - Number(b.timestamp) ||
+  compareIds(String(a.id), String(b.id));
+
 /**
  * The nullable `api_key_update` columns, in the wire casing the request uses.
  * Each one is written through `CASE WHEN ?n IS NOT NULL THEN ?n ELSE <column>
@@ -505,11 +535,59 @@ const NULL_GUARDED_API_KEY_FIELDS = [
   "includeV1Path",
 ] as const;
 
+const PREVIEW_BACKUP_ARCHIVE_PATH =
+  "/Users/preview/Documents/mausVoice-backup.mvbackup";
+const PREVIEW_BACKUP_PHRASE = "preview archive phrase";
+const PREVIEW_BACKUP_COUNTS = {
+  transcriptions: 128,
+  recordings: 126,
+  missingRecordings: 2,
+  dictionaryTerms: 34,
+  tones: 6,
+  apiKeys: 3,
+  conversations: 12,
+  chatMessages: 48,
+  pairedDevices: 1,
+  appTargets: 5,
+  hotkeys: 8,
+  dailyActivityDays: 21,
+};
+const PREVIEW_BACKUP_INCLUDED = {
+  database: true,
+  frontend: true,
+  recordings: true,
+  assets: true,
+  models: true,
+  credentials: true,
+};
+const PREVIEW_BACKUP_CREATE_STAGES = [
+  ["preparing", 0, 320],
+  ["database", 12, 320],
+  ["recordings", 38, 320],
+  ["assets", 58, 320],
+  ["models", 74, 320],
+  ["credentials", 86, 320],
+  ["encrypting", 94, 320],
+  ["verifying", 100, 320],
+] as const;
+const PREVIEW_BACKUP_INSPECT_STAGES = [
+  ["decrypting", 40, 250],
+  ["decrypting", 100, 350],
+  ["validating", 100, 250],
+] as const;
+const PREVIEW_BACKUP_RESTORE_STAGES = [
+  ["restoring", 0, 700],
+  ["restoring", 35, 700],
+  ["restoring", 70, 700],
+  ["restoring", 100, 700],
+] as const;
+
 class PreviewRuntime {
   private database: PreviewDatabase = toDatabase(
     createPreviewScenario("populated").data,
   );
   private scenario: PreviewScenarioId = "populated";
+  private backupCancelled = false;
 
   reset(scenario: PreviewScenarioId): void {
     const snapshot = createPreviewScenario(scenario);
@@ -690,7 +768,11 @@ class PreviewRuntime {
    * rejection rather than a synchronous throw.
    */
   invoke(command: string, args: WireRecord = {}): Promise<unknown> {
-    return Promise.resolve().then(() => this.dispatch(command, args));
+    return Promise.resolve().then(() =>
+      command.startsWith("backup_")
+        ? this.dispatchBackup(command, args)
+        : this.dispatch(command, args),
+    );
   }
 
   private upsertUser(user: WireRecord): WireRecord {
@@ -1100,7 +1182,10 @@ class PreviewRuntime {
     });
   }
 
-  private insertTranscription(transcription: WireRecord): WireRecord {
+  private insertTranscription(
+    transcription: WireRecord,
+    protectedIds: readonly string[] = [],
+  ): { transcription: WireRecord; evictedIds: string[] } {
     const id = String(transcription.id);
     if (this.database.transcriptions.has(id)) {
       throw new Error("Transcription already exists");
@@ -1110,7 +1195,40 @@ class PreviewRuntime {
     // preview performs validation and metering before its infallible Map insert.
     this.recordTranscriptionUsage(transcription);
     this.database.transcriptions.set(id, transcription);
-    return clone(transcription);
+    // The saved row is protected like the native command protects it, so a
+    // backdated record is never deleted by the insert that created it.
+    const evictedIds = this.evictTranscriptionsBeyondWindow([
+      id,
+      ...protectedIds,
+    ]);
+    return { transcription: clone(transcription), evictedIds };
+  }
+
+  /**
+   * The mock database's copy of the native retention pass: delete the oldest
+   * rows until `PREVIEW_RETENTION_WINDOW` remain, skipping protected ones. Kept
+   * here rather than imported so the preview never claims to share a constant
+   * with the Rust build that enforces it.
+   */
+  private evictTranscriptionsBeyondWindow(
+    protectedIds: readonly string[],
+  ): string[] {
+    const excess = this.database.transcriptions.size - PREVIEW_RETENTION_WINDOW;
+    if (excess <= 0) return [];
+
+    const protectedSet = new Set(protectedIds);
+    const oldestFirst = getList(this.database.transcriptions).sort(
+      compareTranscriptionsOldestFirst,
+    );
+    const evictedIds: string[] = [];
+    for (const row of oldestFirst) {
+      if (evictedIds.length >= excess) break;
+      const id = String(row.id);
+      if (protectedSet.has(id)) continue;
+      this.database.transcriptions.delete(id);
+      evictedIds.push(id);
+    }
+    return evictedIds;
   }
 
   /**
@@ -1139,7 +1257,10 @@ class PreviewRuntime {
       transcriptionMode: "local",
       transcriptionDurationMs: 960,
     };
-    this.insertTranscription(toLocalTranscription(storeTranscription));
+    const inserted = this.insertTranscription(
+      toLocalTranscription(storeTranscription),
+      getPendingTranscriptionDeleteIds(),
+    );
     produceAppState((draft) => {
       draft.transcriptionById[id] = storeTranscription;
       draft.transcriptions.transcriptionIds = [
@@ -1167,6 +1288,7 @@ class PreviewRuntime {
         ];
       }
     });
+    applyTranscriptionRetention(inserted.evictedIds);
   }
 
   private recordUsageWords(args: WireRecord): WireRecord {
@@ -1389,11 +1511,14 @@ class PreviewRuntime {
         const limit = Number(args.limit ?? 20);
         const offset = Number(args.offset ?? 0);
         return getList(this.database.transcriptions)
-          .sort((a, b) => Number(b.timestamp) - Number(a.timestamp))
+          .sort((a, b) => compareTranscriptionsOldestFirst(b, a))
           .slice(offset, offset + limit);
       },
       transcription_create: () =>
-        this.insertTranscription(clone(asRecord(args.transcription))),
+        this.insertTranscription(
+          clone(asRecord(args.transcription)),
+          getStringList(args.protectedIds),
+        ),
       transcription_update: () => {
         const transcription = clone(asRecord(args.transcription));
         this.database.transcriptions.set(
@@ -1414,7 +1539,14 @@ class PreviewRuntime {
       // null follows the native cancellation contract without pretending a
       // local file was read.
       transcription_import_audio: () => null,
-      purge_stale_transcription_audio: () => [],
+      // The preview keeps no managed audio, so the sweep only enforces the row
+      // window, which is the part a mounted History list can observe.
+      purge_stale_transcription_audio: () => ({
+        evictedIds: this.evictTranscriptionsBeyondWindow(
+          getStringList(args.protectedIds),
+        ),
+        clearedAudioIds: [],
+      }),
     };
     const handler = handlers[command];
     return handler ? handler() : this.invokeRemote(command, args);
@@ -1531,6 +1663,132 @@ class PreviewRuntime {
       default:
         return this.invokeSystem(command);
     }
+  }
+
+  /**
+   * Capture-only backup backend. The real archive, encryption and restore work
+   * live in Rust; this answers the same command shapes so the dialogs can be
+   * recorded against the real components in the browser preview.
+   */
+  private dispatchBackup(command: string, args: WireRecord): unknown {
+    const handlers: Record<string, () => unknown> = {
+      backup_pick_destination: () => ({
+        path: PREVIEW_BACKUP_ARCHIVE_PATH,
+        replaceExisting: false,
+      }),
+      backup_pick_archive: () =>
+        "/Users/preview/Downloads/mausVoice-backup.mvbackup",
+      backup_create: () => this.createPreviewBackup(args),
+      backup_inspect: () => this.inspectPreviewBackup(args),
+      backup_restore: () => this.restorePreviewBackup(),
+      backup_mark_restore_applied: () => null,
+      backup_complete_restore: () => null,
+      backup_abort_restore: () => null,
+      backup_recover_restore: () => "none",
+      backup_cancel: () => {
+        this.backupCancelled = true;
+        return true;
+      },
+    };
+    const handler = handlers[command];
+    if (!handler) throw new PreviewOperationError(command);
+    return handler();
+  }
+
+  private async runPreviewBackupStages(
+    command: string,
+    stages: readonly (readonly [string, number, number])[],
+    cancelMessage: string,
+  ): Promise<void> {
+    const runStage = async (index: number): Promise<void> => {
+      const stage = stages[index];
+      if (!stage) return;
+      const [name, processedBytes, delayMs] = stage;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (this.backupCancelled) {
+        throw new Error(cancelMessage);
+      }
+      await emit(BACKUP_PROGRESS_EVENT, {
+        operation: command,
+        stage: name,
+        processedBytes,
+        totalBytes: 100,
+      });
+      await runStage(index + 1);
+    };
+    await runStage(0);
+  }
+
+  private async createPreviewBackup(args: WireRecord): Promise<unknown> {
+    this.backupCancelled = false;
+    const request = asRecord(args.request ?? {});
+    const includeModels = request.includeModels !== false;
+    await this.runPreviewBackupStages(
+      "backup_create",
+      includeModels
+        ? PREVIEW_BACKUP_CREATE_STAGES
+        : PREVIEW_BACKUP_CREATE_STAGES.filter(([stage]) => stage !== "models"),
+      "The backup was cancelled.",
+    );
+    return {
+      path:
+        typeof request.destination === "string"
+          ? request.destination
+          : PREVIEW_BACKUP_ARCHIVE_PATH,
+      sizeBytes: 1_284_112_384,
+      counts: PREVIEW_BACKUP_COUNTS,
+      included: { ...PREVIEW_BACKUP_INCLUDED, models: includeModels },
+      warnings: ["2 recordings could not be found and were skipped."],
+    };
+  }
+
+  private async inspectPreviewBackup(args: WireRecord): Promise<unknown> {
+    this.backupCancelled = false;
+    await this.runPreviewBackupStages(
+      "backup_inspect",
+      PREVIEW_BACKUP_INSPECT_STAGES,
+      "The operation was cancelled.",
+    );
+    if (args.password !== PREVIEW_BACKUP_PHRASE) {
+      throw new Error("The password is incorrect.");
+    }
+    return {
+      formatVersion: 1,
+      appVersion: "0.1.6",
+      sourcePlatform: "macos",
+      createdAt: "2026-12-07T05:00:00.000Z",
+      included: PREVIEW_BACKUP_INCLUDED,
+      counts: PREVIEW_BACKUP_COUNTS,
+      databaseSchemaVersion: 12,
+      databaseSchemaSupported: true,
+      archiveSizeBytes: 1_284_112_384,
+      archiveModifiedMs: 1_765_083_600_000,
+      archiveSha256: "a".repeat(64),
+      compatibilityWarnings: [
+        "This backup was created by mausVoice 0.1.5. It will be upgraded when restored.",
+      ],
+      credentialIssues: [
+        "OpenAI API key could not be decrypted and will need to be entered again.",
+      ],
+    };
+  }
+
+  private async restorePreviewBackup(): Promise<unknown> {
+    this.backupCancelled = false;
+    await this.runPreviewBackupStages(
+      "backup_restore",
+      PREVIEW_BACKUP_RESTORE_STAGES,
+      "The operation was cancelled.",
+    );
+    return {
+      counts: PREVIEW_BACKUP_COUNTS,
+      credentialsRestored: 2,
+      credentialIssues: ["OpenAI API key could not be decrypted."],
+      orphanRecordings: 0,
+      frontendIncluded: false,
+      frontendState: null,
+      applicationStorage: null,
+    };
   }
 
   private invokeSystem(command: string): unknown {

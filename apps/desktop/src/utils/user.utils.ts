@@ -26,6 +26,7 @@ import {
   AUTO_LANGUAGE,
   coerceToDictationLanguage,
   DictationLanguageCode,
+  toDictationLanguage,
   KEYBOARD_LAYOUT_LANGUAGE,
   PRIMARY_LANGUAGE_SENTINEL,
 } from "./language.utils";
@@ -177,7 +178,9 @@ export const resolveConcreteDictationLanguage = async (
         return "en";
       },
     );
-    return coerceToDictationLanguage(detected);
+    // A layout the app cannot map falls back to auto-detect: throwing here
+    // would abort a dictation because the OS named a layout in its own shape.
+    return toDictationLanguage(detected) ?? AUTO_LANGUAGE;
   }
 
   return coerceToDictationLanguage(language);
@@ -234,6 +237,7 @@ export const setCurrentUser = (draft: AppState, user: User): void => {
 export const setUserPreferences = (
   draft: AppState,
   value: UserPreferences,
+  options: { clearStaleAssignments?: boolean } = {},
 ): void => {
   // Invariant enforcement, one write-site wide: realtime output and
   // review-before-insert cannot both be on (interim streaming always runs
@@ -245,7 +249,7 @@ export const setUserPreferences = (
       ? { ...value, reviewBeforeInsert: false }
       : value;
   draft.userPrefs = normalized;
-  applyAiPreferences(draft, normalized);
+  applyAiPreferences(draft, normalized, options);
 };
 
 /**
@@ -371,6 +375,7 @@ const buildApiTranscriptionPrefs = (
   apiKeyId,
   apiKeyValue: selectedApiKey.keyFull ?? "",
   baseUrl: selectedApiKey.baseUrl ?? null,
+  azureRegion: selectedApiKey.azureRegion ?? null,
   includeV1Path: selectedApiKey.includeV1Path ?? null,
   transcriptionPath: selectedApiKey.transcriptionPath ?? null,
   transcriptionModel: selectedApiKey.transcriptionModel ?? null,
@@ -450,43 +455,55 @@ export type NoneGenerativePrefs = BaseGenerativePrefs & {
   mode: "none";
 };
 
-export type GenerativePrefs = ApiGenerativePrefs | NoneGenerativePrefs;
+/** Every dictation is styled on this device; no provider is called. */
+export type LocalGenerativePrefs = BaseGenerativePrefs & {
+  mode: "local";
+};
+
+export type GenerativePrefs =
+  ApiGenerativePrefs | NoneGenerativePrefs | LocalGenerativePrefs;
 
 type GenerativeConfigInput = {
-  mode: "none" | "api" | null;
+  mode: "none" | "api" | "local" | null;
   selectedApiKeyId: string | null;
 };
 
-const canUseGenerativeApi = (
+/** Ollama and compatible endpoints run locally and accept an empty key. */
+const keylessProvider = (provider: ApiKeyProvider | undefined): boolean =>
+  provider === "ollama" || provider === "openai-compatible";
+
+/**
+ * The warning that stops the API mode being usable, or null when it is usable.
+ * Reported through the caller's warning list so the settings copy can explain
+ * which key is missing or unusable.
+ */
+const apiUnusableWarning = (
+  selectedApiKey: AppState["apiKeyById"][string] | undefined,
   apiKey: string | null | undefined,
-  provider: ApiKeyProvider | undefined,
-): boolean =>
-  Boolean(apiKey) || provider === "ollama" || provider === "openai-compatible";
+  context: GenerativeWarningContext,
+): string | null => {
+  const unusable = getGenerativeUnusableKeyWarning(selectedApiKey, context);
+  if (unusable) return unusable;
+  if (apiKey || keylessProvider(selectedApiKey?.provider)) return null;
+  return `No API key configured for API ${context}.`;
+};
 
 const resolveApiGenerativePrefs = (
   state: AppState,
   config: GenerativeConfigInput,
   context: GenerativeWarningContext,
-  apiKey: string | null | undefined,
   warnings: string[],
 ): ApiGenerativePrefs | null => {
   const selectedApiKey = getRec(state.apiKeyById, config.selectedApiKeyId);
-  const provider = selectedApiKey?.provider;
-  const unusableWarning = getGenerativeUnusableKeyWarning(
-    selectedApiKey,
-    context,
-  );
-  if (unusableWarning) {
-    warnings.push(unusableWarning);
-    return null;
-  }
-  if (!canUseGenerativeApi(apiKey, provider)) {
-    warnings.push(`No API key configured for API ${context}.`);
+  const apiKey = selectedApiKey?.keyFull;
+  const unusable = apiUnusableWarning(selectedApiKey, apiKey, context);
+  if (unusable) {
+    warnings.push(unusable);
     return null;
   }
   return {
     mode: "api",
-    provider: provider ?? "groq",
+    provider: selectedApiKey?.provider ?? "groq",
     apiKeyId: config.selectedApiKeyId!,
     apiKeyValue: apiKey ?? "",
     postProcessingModel: selectedApiKey?.postProcessingModel ?? null,
@@ -504,19 +521,20 @@ const getGenPrefsInternal = ({
   context: GenerativeWarningContext;
 }): GenerativePrefs => {
   const mode = resolveMode(config.mode, "none");
-  const apiKey = getRec(state.apiKeyById, config.selectedApiKeyId)?.keyFull;
   const warnings: string[] = [];
-  if (mode === "api") {
-    const apiPrefs = resolveApiGenerativePrefs(
-      state,
-      config,
-      context,
-      apiKey,
-      warnings,
-    );
-    if (apiPrefs) return apiPrefs;
+
+  if (mode === "local") {
+    return { mode: "local", warnings };
   }
-  return { mode: "none", warnings };
+  if (mode !== "api") {
+    return { mode: "none", warnings };
+  }
+  return (
+    resolveApiGenerativePrefs(state, config, context, warnings) ?? {
+      mode: "none",
+      warnings,
+    }
+  );
 };
 
 export const getGenerativePrefs = (state: AppState): GenerativePrefs => {
@@ -534,16 +552,22 @@ export type OpenClawGenerativePrefs = {
   warnings: string[];
 };
 
-export type AgentModePrefs = GenerativePrefs | OpenClawGenerativePrefs;
+export type AgentModePrefs =
+  ApiGenerativePrefs | NoneGenerativePrefs | OpenClawGenerativePrefs;
 
 export const getAgentModePrefs = (state: AppState): AgentModePrefs => {
   const agentMode = state.settings.agentMode;
 
-  return getGenPrefsInternal({
+  const prefs = getGenPrefsInternal({
     state,
     config: agentMode as GenerativeConfigInput,
     context: "agent mode",
   });
+  // Agent mode's own union has no "local" member, so this branch cannot be
+  // reached from a stored preference. It exists so the return type is honest.
+  return prefs.mode === "local"
+    ? { mode: "none", warnings: prefs.warnings }
+    : prefs;
 };
 
 export const getEffectiveStreak = (state: AppState): number => {

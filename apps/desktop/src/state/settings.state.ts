@@ -1,3 +1,4 @@
+import type { LocalStyleProfilesConfig } from "../utils/local-style/local-style.types";
 import {
   ApiKey,
   ApiKeyProvider,
@@ -21,6 +22,10 @@ import {
   type TranscriptionMode,
 } from "../types/ai.types";
 import { ActionStatus } from "../types/state.types";
+import {
+  INITIAL_BACKUP_DIALOGS_STATE,
+  type BackupDialogsState,
+} from "./backup.state";
 
 export type SettingsApiKeyProvider = ApiKeyProvider;
 
@@ -70,6 +75,9 @@ export type SettingsState = {
   audioDialogOpen: boolean;
   shortcutsDialogOpen: boolean;
   clearLocalDataDialogOpen: boolean;
+  createBackupDialogOpen: boolean;
+  restoreBackupDialogOpen: boolean;
+  backupDialogs: BackupDialogsState;
   profileDialogOpen: boolean;
   aiTranscriptionDialogOpen: boolean;
   aiPostProcessingDialogOpen: boolean;
@@ -93,6 +101,14 @@ export type SettingsState = {
   inDictationStyleSwitchingEnabled: boolean;
   hallucinationFilterEnabled: boolean;
   fastStyleShortDictationsEnabled: boolean;
+  /** Local style profiles for the on-device writing engine. */
+  localStyleProfiles: LocalStyleProfilesConfig;
+  /**
+   * Whether the stored profile payload could be read. An unreadable payload
+   * reads as an empty config, and an empty config is not proof that a profile
+   * was deleted, so every sweep checks this before it clears an assignment.
+   */
+  localStyleProfilesReadable: boolean;
   reviewBeforeInsert: boolean;
   agentEnabledTools: string[] | null;
   agentMaxIterations: number;
@@ -158,6 +174,9 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   audioDialogOpen: false,
   shortcutsDialogOpen: false,
   clearLocalDataDialogOpen: false,
+  createBackupDialogOpen: false,
+  restoreBackupDialogOpen: false,
+  backupDialogs: INITIAL_BACKUP_DIALOGS_STATE,
   profileDialogOpen: false,
   aiTranscriptionDialogOpen: false,
   aiPostProcessingDialogOpen: false,
@@ -198,6 +217,8 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   inDictationStyleSwitchingEnabled: false,
   hallucinationFilterEnabled: true,
   fastStyleShortDictationsEnabled: true,
+  localStyleProfiles: { builtIn: {}, custom: [] },
+  localStyleProfilesReadable: true,
   reviewBeforeInsert: false,
   agentEnabledTools: null,
   agentMaxIterations: 20,

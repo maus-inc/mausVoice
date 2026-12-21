@@ -1016,6 +1016,41 @@ export const REGISTRY: RegistryEntry[] = [
     spec: [radiusField("radius", "Dialog radius", "MuiDialog", 18, "paper")],
   },
   {
+    id: "backup-flow",
+    name: "Create backup · Restore · Clear local data",
+    category: "dialogs",
+    status: "recreated",
+    statusNote:
+      "Store-bound (Zustand dialogs, Tauri backup commands, progress events). Recreated from the real dialog shell, step rail, notice, summary, archive card and operation stage; the fixture data matches the preview runtime.",
+    sources: [
+      `${D}components/settings/CreateBackupDialog.tsx`,
+      `${D}components/settings/RestoreBackupDialog.tsx`,
+      `${D}components/settings/ClearLocalDataDialog.tsx`,
+      `${D}components/settings/BackupDialogShell.tsx`,
+      `${D}components/settings/BackupDialogFields.tsx`,
+      `${D}components/settings/BackupFlow.tsx`,
+      `${D}components/settings/BackupSummary.tsx`,
+    ],
+    usedIn: [
+      `${D}components/settings/pages/PrivacyDataSettingsPage.tsx (opens the flows)`,
+    ],
+    demo: "backup-flow",
+    spec: [
+      {
+        key: "flow-frame",
+        label: "Flow frame (docs)",
+        type: "text",
+        default: "600px · 18px radius",
+        target: {
+          kind: "source",
+          file: `${D}components/settings/BackupDialogShell.tsx`,
+        },
+        mapsTo: `${D}components/settings/BackupDialogShell.tsx → Dialog fullWidth maxWidth sm, theme MuiDialog paper 18px radius, step rail under DialogTitle; BackupFlow.tsx owns the rail, notices and operation stage — patch-only`,
+        patch: `<Dialog fullWidth maxWidth="sm">\n  <DialogTitleWithClose … />\n  {steps ? <BackupStepRail … /> : null}\n…`,
+      },
+    ],
+  },
+  {
     id: "confirm-dialog",
     name: "ConfirmDialog",
     category: "dialogs",
@@ -1708,6 +1743,45 @@ export const REGISTRY: RegistryEntry[] = [
         },
         mapsTo: `${D}components/settings/setting-row-chassis.tsx → dangerGlyphSx color error.main, selected by iconTone="danger" — patch-only`,
         patch: `const dangerGlyphSx: SystemStyleObject<Theme> = { color: "error.main" };`,
+      },
+    ],
+  },
+  {
+    id: "local-style",
+    name: "LocalStyleProfilesSettings",
+    category: "layout",
+    status: "reused",
+    sources: [`${D}components/settings/LocalStyleProfilesSettings.tsx`],
+    usedIn: [
+      `${D}components/settings/AIPostProcessingConfiguration.tsx (Local mode)`,
+    ],
+    demo: "local-style",
+    spec: [
+      {
+        key: "panel-breakpoint",
+        label: "Two-column breakpoint (docs)",
+        type: "number",
+        default: 820,
+        unit: "px",
+        target: {
+          kind: "source",
+          file: `${D}components/settings/LocalStyleProfilesSettings.tsx`,
+        },
+        mapsTo: `${D}components/settings/LocalStyleProfilesSettings.tsx → @container local-style-panel (min-width: 820px) switches the grid from one column to the control column plus the pinned preview — patch-only`,
+        patch: `"@container local-style-panel (min-width: 820px)": { gridTemplateColumns: "minmax(0, 1fr) 300px" },`,
+      },
+      {
+        key: "preview-column",
+        label: "Preview column (docs)",
+        type: "number",
+        default: 300,
+        unit: "px",
+        target: {
+          kind: "source",
+          file: `${D}components/settings/LocalStyleProfilesSettings.tsx`,
+        },
+        mapsTo: `${D}components/settings/LocalStyleProfilesSettings.tsx → the second track is a fixed 300px so the live preview keeps one measure while the controls take the rest — patch-only`,
+        patch: `gridTemplateColumns: "minmax(0, 1fr) 300px",`,
       },
     ],
   },

@@ -62,59 +62,56 @@ export const resolveInDictationArrowStyleSwitch = (args: {
 };
 
 /**
- * Inputs for choosing the tone that post-processing applies to the utterance
- * being finalized.
+ * A style id paired with what it named at the instant it was captured. The
+ * pairing is the record: a profile can be deleted while a take is in flight and
+ * a cloud style can later hold the same id, so the id alone stops proving what
+ * the person selected. "missing" is an id nothing answered for, which is not
+ * the same as a cloud style.
+ */
+export type ToneSnapshot = {
+  id: string | null;
+  kind: "local" | "cloud" | "missing";
+};
+
+const NO_TONE: ToneSnapshot = { id: null, kind: "missing" };
+
+/**
+ * Tone that post-processing applies to the utterance being finalized.
  *
  * Contract (manual mode): ONE style applies to the WHOLE utterance, and the
  * latest style chosen while recording wins. The tone snapshotted when STOP was
  * initiated is that style, so switching mid-dictation restyles the entire
  * final transcript (not just the words spoken after the switch) and, because
  * the switch also writes `user.selectedToneId`, it becomes the default for the
- * next recording. Switches that arrive after stop live in `liveSelectedToneId`
- * and are ignored for this utterance; `toneIdAtStart` is the last-resort
- * fallback if no stop snapshot was taken.
+ * next recording. Switches that arrive after stop live in the live tone and are
+ * ignored for this utterance; the start snapshot is the last-resort fallback if
+ * no stop snapshot was taken.
  *
- * Automatic mode prefers the app-target tone captured at stop. If the
- * focused app has no assigned tone, fall back to `liveSelectedToneId` so
- * finalize still has a concrete style (labeling and post-processing both
- * assume one). Manual mode never consults `appTargetToneId`: that value is
- * the automatic-mode assignment and must not override an explicit manual
- * selection. Styling mode is read at finalize, so a mid-session toggle to
- * automatic picks up the app tone via the automatic branch.
+ * Automatic mode prefers the app-target tone captured at stop. If the focused
+ * app has no assigned tone, fall back to the live tone so finalize still has a
+ * concrete style (labeling and post-processing both assume one). Manual mode
+ * never consults the app-target tone: that value is the automatic-mode
+ * assignment and must not override an explicit manual selection. Styling mode
+ * is read at finalize, so a mid-session toggle to automatic picks up the app
+ * tone via the automatic branch.
  *
  * Already-inserted realtime text is never restyled here: streamed sessions
  * skip post-processing in DictationStrategy, and a mid-stream switch applies
  * from the next interim segment only.
  */
-export type FinalizeToneArgs = {
+export const getEffectiveToneAtFinalize = (args: {
   stylingMode: StylingMode;
-  /** Manual selection when recording started. Fallback only. */
-  toneIdAtStart: string | null;
-  /**
-   * Manual selection snapshotted when stop was initiated, including any
-   * mid-dictation switch. The authoritative utterance style.
-   */
-  toneIdAtStop: string | null;
-  /** Live selection at the moment we ask. Fallback when stop never snapshotted. */
-  liveSelectedToneId: string | null;
-  /** App-target tone captured at stop. Automatic mode only. */
-  appTargetToneId: string | null;
-};
-
-/**
- * Tone used for the FINAL post-processed output of the current utterance.
- *
- * Manual: `toneIdAtStop ?? liveSelectedToneId ?? toneIdAtStart`.
- * Never `appTargetToneId` — that belongs only to automatic mode.
- * Automatic: `appTargetToneId ?? liveSelectedToneId`.
- */
-export const getEffectiveToneIdAtFinalize = (
-  args: FinalizeToneArgs,
-): string | null => {
-  if (args.stylingMode !== "manual") {
-    return args.appTargetToneId ?? args.liveSelectedToneId;
-  }
-  return args.toneIdAtStop ?? args.liveSelectedToneId ?? args.toneIdAtStart;
+  toneAtStart: ToneSnapshot;
+  toneAtStop: ToneSnapshot;
+  liveTone: ToneSnapshot;
+  liveSelectionTone: ToneSnapshot;
+  appTargetTone: ToneSnapshot;
+}): ToneSnapshot => {
+  const firstNamed = (...candidates: ToneSnapshot[]): ToneSnapshot =>
+    candidates.find((candidate) => candidate.id !== null) ?? NO_TONE;
+  return args.stylingMode !== "manual"
+    ? firstNamed(args.appTargetTone, args.liveSelectionTone, args.liveTone)
+    : firstNamed(args.toneAtStop, args.liveTone, args.toneAtStart);
 };
 
 /**
@@ -122,26 +119,26 @@ export const getEffectiveToneIdAtFinalize = (
  * when stop is initiated, clear on abort / type-mode / stop teardown.
  */
 export type UtteranceToneSnapshotStore = {
-  seed: (toneId: string | null) => void;
-  snapshotAtStop: (toneId: string | null) => void;
+  seed: (tone: ToneSnapshot) => void;
+  snapshotAtStop: (tone: ToneSnapshot) => void;
   clear: () => void;
-  read: () => { start: string | null; stop: string | null };
+  read: () => { start: ToneSnapshot; stop: ToneSnapshot };
 };
 
 export const createUtteranceToneSnapshots = (): UtteranceToneSnapshotStore => {
-  let start: string | null = null;
-  let stop: string | null = null;
+  let start: ToneSnapshot = NO_TONE;
+  let stop: ToneSnapshot = NO_TONE;
   return {
-    seed(toneId) {
-      start = toneId;
-      stop = toneId;
+    seed(tone) {
+      start = tone;
+      stop = tone;
     },
-    snapshotAtStop(toneId) {
-      stop = toneId;
+    snapshotAtStop(tone) {
+      stop = tone;
     },
     clear() {
-      start = null;
-      stop = null;
+      start = NO_TONE;
+      stop = NO_TONE;
     },
     read() {
       return { start, stop };

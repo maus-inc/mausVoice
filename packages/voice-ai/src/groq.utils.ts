@@ -303,9 +303,45 @@ export const TRANSCRIPTION_MODELS = [
 ] as const;
 export type TranscriptionModel = (typeof TRANSCRIPTION_MODELS)[number];
 
-const createClient = (apiKey: string, customFetch?: CustomFetch) => {
+export const GROQ_API_ROOT = "https://api.groq.com";
+
+// Every entry point takes the API root so the eval suite can point the Groq
+// paths at a local OpenAI-compatible stub. One meaning everywhere: the value
+// the SDK takes as `baseURL`, and the OpenAI-compatible client appends
+// `/openai/v1` to it. A value that is not an absolute http or https URL is
+// rejected here, because it would otherwise surface as an opaque fetch failure.
+const resolveApiRoot = (apiRoot?: string): string => {
+  if (apiRoot === undefined) return GROQ_API_ROOT;
+  let parsed: URL | undefined;
+  try {
+    parsed = new URL(apiRoot);
+  } catch {
+    parsed = undefined;
+  }
+  if (
+    !parsed ||
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error(
+      `Groq API root must be an absolute http or https URL without a query or fragment, got ${apiRoot}`,
+    );
+  }
+  return (parsed.origin + parsed.pathname).replace(/\/$/, "");
+};
+
+const openAiCompatibleBaseUrl = (apiRoot?: string): string =>
+  `${resolveApiRoot(apiRoot)}/openai/v1`;
+
+const createClient = (
+  apiKey: string,
+  apiRoot?: string,
+  customFetch?: CustomFetch,
+) => {
   return new Groq({
     apiKey: apiKey.trim(),
+    baseURL: resolveApiRoot(apiRoot),
     // Runs inside a Tauri WebView where the SDK's browser check would
     // otherwise reject; the key is never persisted and the request goes
     // through the desktop's secure-fetch bridge when customFetch is set.
@@ -327,6 +363,7 @@ export type GroqTranscriptionArgs = {
   ext: string;
   prompt?: string;
   language?: string;
+  apiRoot?: string;
   customFetch?: CustomFetch;
 };
 
@@ -340,9 +377,10 @@ export const groqTranscribeAudio = async ({
   ext,
   prompt,
   language,
+  apiRoot,
   customFetch,
 }: GroqTranscriptionArgs): Promise<GroqTranscribeAudioOutput> => {
-  const client = createClient(apiKey, customFetch);
+  const client = createClient(apiKey, apiRoot, customFetch);
   const file = await toFile(blob, `audio.${ext}`);
   return runSdkTranscription(
     (body) =>
@@ -371,6 +409,7 @@ export type GroqGenerateTextArgs = {
   maxTokens?: number;
   reasoningEffort?: ReasoningEffort;
   signal?: AbortSignal;
+  apiRoot?: string;
   customFetch?: CustomFetch;
 };
 
@@ -389,6 +428,7 @@ export const groqGenerateTextResponse = async ({
   maxTokens,
   reasoningEffort,
   signal,
+  apiRoot,
   customFetch,
 }: GroqGenerateTextArgs): Promise<GroqGenerateResponseOutput> => {
   return retry({
@@ -420,7 +460,7 @@ export const groqGenerateTextResponse = async ({
     // own wait, so a cancelled caller stops there instead of sitting it out.
     signal,
     fn: async () => {
-      const client = createClient(apiKey, customFetch);
+      const client = createClient(apiKey, apiRoot, customFetch);
 
       const messages: ChatCompletionMessageParam[] = [
         ...(system ? [{ role: "system" as const, content: system }] : []),
@@ -495,14 +535,16 @@ export const groqGenerateTextResponse = async ({
 
 export type GroqTestIntegrationArgs = {
   apiKey: string;
+  apiRoot?: string;
   customFetch?: CustomFetch;
 };
 
 export const groqTestIntegration = async ({
   apiKey,
+  apiRoot,
   customFetch,
 }: GroqTestIntegrationArgs): Promise<boolean> => {
-  const client = createClient(apiKey, customFetch);
+  const client = createClient(apiKey, apiRoot, customFetch);
   await client.models.list();
   return true;
 };
@@ -515,6 +557,7 @@ export type GroqStreamChatArgs = {
   apiKey: string;
   model: string;
   input: LlmChatInput;
+  apiRoot?: string;
   customFetch?: CustomFetch;
 };
 
@@ -522,11 +565,12 @@ export async function* groqStreamChat({
   apiKey,
   model,
   input,
+  apiRoot,
   customFetch,
 }: GroqStreamChatArgs): AsyncGenerator<LlmStreamEvent> {
   const client = new OpenAI({
     apiKey: apiKey.trim(),
-    baseURL: "https://api.groq.com/openai/v1",
+    baseURL: openAiCompatibleBaseUrl(apiRoot),
     // Same WebView constraint as createClient above; requests are routed
     // through the desktop secure-fetch bridge when customFetch is set.
     dangerouslyAllowBrowser: true,

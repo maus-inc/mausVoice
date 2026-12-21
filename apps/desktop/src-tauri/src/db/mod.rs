@@ -28,7 +28,7 @@ pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
 /// renderer-only state.
 pub const START_MINIMIZED_MIGRATION_SQL: &str = include_str!("migrations/102_start_minimized.sql");
 pub const API_KEY_CUSTOM_STREAMING_CONFIG_MIGRATION_SQL: &str =
-    include_str!("migrations/103_api_key_custom_streaming_config.sql");
+    include_str!("migrations/104_api_key_custom_streaming_config.sql");
 
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
@@ -228,6 +228,10 @@ pub const PILL_LOCATE_GESTURE_MIGRATION_SQL: &str =
 pub const PILL_POSITION_MIGRATION_SQL: &str = include_str!("migrations/097_pill_position.sql");
 pub const MICROPHONE_READINESS_MIGRATION_SQL: &str =
     include_str!("migrations/098_microphone_readiness.sql");
+/// Per-style overrides for the on-device writing engine, as a JSON object keyed
+/// by tone id. NULL keeps every built-in style on its built-in profile.
+pub const LOCAL_STYLE_PROFILES_MIGRATION_SQL: &str =
+    include_str!("migrations/103_local_style_profiles.sql");
 /// Schema pieces folded into [`CONSOLIDATED_V0_1_6_MIGRATION_SQL`] /
 /// [`migrations`]: `preserve_audio_on_failure`, `transcription_path`,
 /// `pill_placement`, `hands_free_delay_ms`, `auto_learn_dictionary_enabled`,
@@ -739,7 +743,16 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
         tauri_plugin_sql::Migration {
+            // Version 103 is the base branch's local-style profile migration.
             version: 103,
+            description: "local_style_profiles",
+            sql: LOCAL_STYLE_PROFILES_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            // The custom streaming config migration was not released before this
+            // base update, so reserve the next version rather than colliding.
+            version: 104,
             description: "add_api_key_custom_streaming_config",
             sql: API_KEY_CUSTOM_STREAMING_CONFIG_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,

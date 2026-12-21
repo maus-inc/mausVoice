@@ -676,4 +676,37 @@ describe("detached finalize", () => {
       "strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail())",
     );
   });
+
+  it("captures the app target tone when the target lookup resolves", () => {
+    // A profile deleted or reused while the accessibility walk is still
+    // pending must not turn this take's local app style into a cloud one, so
+    // the snapshot is built in the target callback, not in the final join.
+    const body = captureBody();
+    const target = body.indexOf("tryRegisterCurrentAppTarget()");
+    const snapshot = body.indexOf("const appTargetTone = toneSnapshot(");
+    const join = body.indexOf("]).then(([a11yInfo");
+    expect(target).toBeGreaterThanOrEqual(0);
+    expect(snapshot).toBeGreaterThan(target);
+    expect(join).toBeGreaterThan(snapshot);
+  });
+
+  it("keeps the captured tone when the focus context times out", () => {
+    // The accessibility walk can stall after the target lookup resolved, so
+    // the fallback reads the holder at finalization rather than recording a
+    // missing tone. Dropping it would route a local app style through the cloud.
+    const body = finalizeCapturedTakeBody();
+    const fallback = body.indexOf("continuing without focus context");
+    expect(fallback).toBeGreaterThanOrEqual(0);
+    expect(body.indexOf("appTargetToneRef.value ??", fallback)).toBeGreaterThan(
+      fallback,
+    );
+  });
+
+  it("captures the manual selection's locality at stop", () => {
+    // Automatic mode seeds the stop snapshot with no id, so this is the only
+    // place the stop-time locality of the selection survives.
+    expect(source).toContain(
+      "liveSelectionTone: toneSnapshot(state, liveSelectedToneId)",
+    );
+  });
 });

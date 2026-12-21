@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { LocalDataWriteLease } from "../utils/local-data-write-gate";
 import { getLogger } from "../utils/log.utils";
 import { getDefaultSystemTones } from "../utils/tone.utils";
+import { LOCAL_PROFILE_TONE_PREFIX } from "../utils/local-style/local-style.types";
 import { BaseRepo, withLocalDataWrite } from "./base.repo";
 
 type LocalTone = {
@@ -44,7 +45,17 @@ const getSystemToneById = (id: string): Tone | undefined =>
 
 const mergeSystemTones = (userTones: Tone[]): Tone[] => {
   const systemTones = getDefaultSystemTones();
-  const combined = [...systemTones, ...userTones];
+  // The local: prefix is reserved for synthesized local profile tones. A user
+  // tone that claims it would shadow the profile and route a take the person
+  // styled on device to a provider.
+  const allowed = userTones.filter((tone) => {
+    if (!tone.id.startsWith(LOCAL_PROFILE_TONE_PREFIX)) return true;
+    getLogger().warning(
+      `Ignoring user style ${tone.id}: the ${LOCAL_PROFILE_TONE_PREFIX} prefix is reserved for local profiles`,
+    );
+    return false;
+  });
+  const combined = [...systemTones, ...allowed];
   return combined.sort((left, right) => left.sortOrder - right.sortOrder);
 };
 
@@ -60,34 +71,46 @@ export abstract class BaseToneRepo extends BaseRepo {
     lease?: LocalDataWriteLease,
   ): Promise<void>;
 
-  async listTones(): Promise<Tone[]> {
+  /**
+   * Every style, plus whether the user-defined read actually succeeded.
+   *
+   * A failed read falls back to the built-in styles so the picker still works,
+   * but the result is then incomplete: a style missing from it was not proved
+   * gone, and callers that clear assignments on a missing style need to know.
+   */
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
+  async listTonesWithStatus(): Promise<{
+    tones: Tone[];
+    userTonesComplete: boolean;
+  }> {
     // The remote tone-overrides fetch (a mausVoice Cloud feature) was removed
     // in 0.1.6: built-in and user-defined styles are used as-is.
-    const userTones = await this.listTonesInternal().catch((error) => {
+    try {
+      const userTones = await this.listTonesInternal();
+      return { tones: mergeSystemTones(userTones), userTonesComplete: true };
+    } catch (error) {
       getLogger().warning(
         `Failed to load user-defined styles, falling back to built-in styles: ${error}`,
       );
-      return [];
-    });
-
-    return mergeSystemTones(userTones);
-  }
-
-  async getTone(id: string): Promise<Tone | null> {
-    const systemTone = getSystemToneById(id);
-    if (systemTone) {
-      return systemTone;
+      return { tones: mergeSystemTones([]), userTonesComplete: false };
     }
-    return this.getToneInternal(id);
   }
 
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
   async upsertTone(tone: Tone, lease?: LocalDataWriteLease): Promise<Tone> {
     if (tone.isSystem) {
       throw new Error("System tones cannot be modified.");
     }
+    if (tone.id.startsWith(LOCAL_PROFILE_TONE_PREFIX)) {
+      throw new Error("The local: prefix is reserved for local profiles.");
+    }
     return this.upsertToneInternal(tone, lease);
   }
 
+  // Called through getToneRepo(): BaseToneRepo in actions/tone.actions.ts.
+  // fallow-ignore-next-line unused-class-member
   async deleteTone(id: string, lease?: LocalDataWriteLease): Promise<void> {
     if (getSystemToneById(id)) {
       throw new Error("System tones cannot be deleted.");
