@@ -254,6 +254,10 @@ fn on_assistant_state(msg: InMessage, state_tick: &Rc<PillState>, entry_tick: &g
     // refuse them in the meantime.
     if state_tick.panel_identity() != previous_owner {
         state_tick.presented_owner.borrow_mut().changed();
+        // The new owner's buttons and editor exist only once a frame has been drawn, and
+        // a review change moves nothing the tick would otherwise repaint. That frame is
+        // owed, so ask for it, as a phase change does.
+        state_tick.stale.set(true);
     }
 
     // The entry is the review surface: a new transcript loads
@@ -6826,10 +6830,16 @@ mod painted_deformation_tests {
             assert!(record_draw_outcome(Ok(()), &state).is_ok());
             assert!(state.presented_owner.borrow().is_current());
 
+            // Drop the request the A frame answered, so only the owner change can set it.
+            state.stale.set(false);
             on_assistant_state(assistant("B"), &state, &entry);
             assert!(
                 !state.presented_owner.borrow().is_current(),
                 "a replaced review must stale the buttons presented for the old one"
+            );
+            assert!(
+                state.stale.get(),
+                "a replaced review must ask for the frame that presents its owner"
             );
             draw::draw_all(&cr, &state);
             assert!(record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state).is_err());
