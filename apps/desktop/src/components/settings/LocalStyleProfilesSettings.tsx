@@ -12,7 +12,6 @@ import {
   Baseline,
   CircleCheck,
   FileOutput,
-  Gauge,
   Hash,
   Heading1,
   IdCard,
@@ -24,6 +23,7 @@ import {
   Plus,
   Quote,
   Replace,
+  Scale,
   Scissors,
   ShieldCheck,
   SlidersHorizontal,
@@ -595,7 +595,7 @@ const LocalCorrectionsCard = ({
   <SettingCard surface="flat">
     <SettingRow
       settingKey="local-style-strictness"
-      icon={<Gauge {...settingGlyphProps} />}
+      icon={<Scale {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Correction strictness" />}
       description={
         // Both option names come from the labels the select renders, so a
