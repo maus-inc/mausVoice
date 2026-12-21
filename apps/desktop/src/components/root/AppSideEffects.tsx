@@ -24,6 +24,7 @@ import {
   runStartupElevationPreflight,
 } from "../../actions/elevation.actions";
 import { loadPairedRemoteDevices } from "../../actions/paired-remote-device.actions";
+import { restoreVoiceActivation } from "../../actions/voice-activation.actions";
 import {
   openPostProcessingSettings,
   openTranscriptionsHistory,
@@ -180,6 +181,7 @@ export const AppSideEffects = () => {
   // definition here is intentionally small.
   const authResolvedRef = useRef(false);
   const startupElevationAttemptedRef = useRef(false);
+  const voiceActivationRestoredRef = useRef(false);
   // Tracks whether we've already notified about the current listener-failure episode, so the
   // 30s Rust slow-retry churn (failed -> connected -> failed) doesn't re-toast every cycle.
   const listenerFailureNotifiedRef = useRef(false);
@@ -200,6 +202,9 @@ export const AppSideEffects = () => {
     (state) => state.userById[LOCAL_USER_ID] ?? null,
   );
   const prefs = useAppStore((state) => getMyUserPreferences(state));
+  const voiceActivationEnabled = useAppStore(
+    (state) => state.userPrefs?.voiceActivationEnabled === true,
+  );
   const playInteractionChime = useAppStore(
     (state) => getMyUser(state)?.playInteractionChime ?? true,
   );
@@ -277,6 +282,16 @@ export const AppSideEffects = () => {
       console.warn("[AppSideEffects] logging init failed", error);
     });
   }, []);
+
+  // The worker is a process, so a restart leaves the persisted toggle on with
+  // nothing listening. Re-arm it once the app is ready, in the main window
+  // only, because the worker owns the microphone.
+  useEffect(() => {
+    if (!isMainWindow || !initialized || !voiceActivationEnabled) return;
+    if (voiceActivationRestoredRef.current) return;
+    voiceActivationRestoredRef.current = true;
+    void restoreVoiceActivation();
+  }, [initialized, isMainWindow, voiceActivationEnabled]);
 
   // A23: Keep the native thock gate in sync with the persisted
   // playInteractionChime preference (initial value + changes). The native
