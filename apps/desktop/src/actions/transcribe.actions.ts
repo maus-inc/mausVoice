@@ -1262,12 +1262,32 @@ const applyNoProviderFallback = async (
   metadata: PostProcessMetadata,
   warnings: string[],
 ): Promise<string> => {
+  const route = resolvePostProcessingRoute({
+    transcript: rawTranscript,
+    toneId,
+    enabled: state.settings.fastStyleShortDictationsEnabled,
+    language: dictationLanguage,
+  });
+  if (route.route !== "local") {
+    getLogger().info(
+      `No post-processing repo configured; leaving dictation unchanged (${route.reason})`,
+    );
+    metadata.postProcessMode = "none";
+    if (
+      route.reason === "api-non-english-dictation" &&
+      !isLocalLanguageSupported(dictationLanguage, metadata, true)
+    ) {
+      pushLocalUnsupportedWarning("language", warnings);
+    }
+    return rawTranscript;
+  }
+
   const fast = await applyFastLocalStyle({
     rawTranscript,
     toneId,
     metadata,
     warnings,
-    reason: "no-llm",
+    reason: "short-input",
     dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
     reportUnsupported: true,
