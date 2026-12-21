@@ -1189,6 +1189,26 @@ pub trait CelebrationHost {
         self.fireworks_rockets().borrow_mut().clear();
     }
 
+    /// The flame this pill draws, when it draws one.
+    ///
+    /// A streak lights a flame that burns on its own clock for several seconds,
+    /// and every pill paints it while it is lit. An error banner must not play
+    /// over that flame, so the shared outcome path needs a way to put it out
+    /// without knowing which platform's state holds it.
+    fn flame(&self) -> Option<crate::flame::Flame<'_>> {
+        None
+    }
+
+    /// Puts out the flame, if one is burning.
+    fn cancel_flame(&self) {
+        let Some(flame) = self.flame() else {
+            return;
+        };
+        flame.active.set(false);
+        flame.elapsed.set(0.0);
+        flame.tongues.borrow_mut().clear();
+    }
+
     /// The burst's state as the shared fireworks animation wants it.
     fn fireworks(&self) -> crate::fireworks::Fireworks<'_> {
         crate::fireworks::Fireworks {
@@ -1236,6 +1256,13 @@ macro_rules! impl_celebration_host {
             }
             fn fireworks_rockets(&self) -> &std::cell::RefCell<Vec<$crate::fireworks::Rocket>> {
                 &self.fireworks_rockets
+            }
+            fn flame(&self) -> Option<$crate::flame::Flame<'_>> {
+                Some($crate::flame::Flame {
+                    active: &self.flame_active,
+                    elapsed: &self.flame_elapsed,
+                    tongues: &self.flame_tongues,
+                })
             }
         }
     };
@@ -1411,6 +1438,11 @@ pub trait FlashHost {
     fn flash_lines(&self) -> &Cell<usize>;
     /// Where the banner's centre was on the frame it was last painted.
     fn banner_center(&self) -> &Cell<Option<(f64, f64)>>;
+    /// Whether the banner on screen keeps the strip above the pill.
+    ///
+    /// Lives on the shared indicator so the three states cannot disagree about
+    /// who owns the strip.
+    fn keeps_strip(&self) -> &Cell<bool>;
     /// The last terminal-outcome sequence this pill applied.
     ///
     /// Lives on the shared indicator so the three states cannot disagree about
@@ -1429,6 +1461,9 @@ pub trait FlashHost {
         // The message this burst announced is being replaced, so the burst goes
         // with it. See `show_outcome` for the same transition.
         self.cancel_celebration();
+        self.cancel_flame();
+        self.keeps_strip()
+            .set(toast.action.is_some() || toast.reject_action.is_some());
         *self.flash_message().borrow_mut() = toast.message;
         self.flash_is_error().set(toast.is_error);
         self.flash_visible().set(true);
@@ -1459,6 +1494,7 @@ pub trait FlashHost {
         // the next one from a height that banner no longer has.
         self.banner_center().set(None);
         self.flash_lines().set(1);
+        self.keeps_strip().set(false);
     }
 
     /// Shows a terminal dictation outcome.
@@ -1488,6 +1524,13 @@ pub trait FlashHost {
         // Left active, its remaining rockets launch from this message's centre
         // and an error such as "Audio not saved" plays over a celebration.
         self.cancel_celebration();
+        // A streak's flame burns for seconds after its banner has gone, and the
+        // outcome is the only report of whether the take was kept, so the two
+        // must not paint over each other.
+        self.cancel_flame();
+        // The outcome has no button, so without this a hover would hand the
+        // strip to the style tooltip and the message would expire unseen.
+        self.keeps_strip().set(true);
         *self.flash_message().borrow_mut() = text.to_string();
         self.flash_is_error().set(tone.is_error());
         *self.flash_action().borrow_mut() = None;
@@ -1604,6 +1647,9 @@ macro_rules! impl_flash_host {
             }
             fn banner_center(&self) -> &std::cell::Cell<Option<(f64, f64)>> {
                 &self.indicator.banner_center
+            }
+            fn keeps_strip(&self) -> &std::cell::Cell<bool> {
+                &self.indicator.keeps_strip
             }
             fn outcome_sequence(&self) -> &std::cell::Cell<u64> {
                 &self.indicator.outcome_sequence
@@ -2062,6 +2108,9 @@ mod tests {
         fireworks_elapsed: Cell<f64>,
         fireworks_next_launch: Cell<usize>,
         fireworks_rockets: RefCell<Vec<crate::fireworks::Rocket>>,
+        flame_active: Cell<bool>,
+        flame_elapsed: Cell<f64>,
+        flame_tongues: RefCell<Vec<crate::flame::FlameTongue>>,
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -2100,6 +2149,56 @@ mod tests {
         assert!(state.flash_action.borrow().is_none());
         assert!(state.flash_action_label.borrow().is_none());
         assert!(state.flash_reject_action.borrow().is_none());
+    }
+
+    #[test]
+    fn outcome_keeps_the_strip_and_a_plain_toast_yields_it() {
+        let state = StubState::default();
+        state.show_outcome("Audio not saved", OutcomeTone::Error, 4_000, 1);
+        assert!(
+            state.indicator.keeps_strip.get(),
+            "an outcome has no button, so it must hold the strip itself"
+        );
+
+        state.show_flash(ToastContent {
+            message: "Retranscribing".to_string(),
+            is_error: false,
+            duration: Some(3.0),
+            action: None,
+            action_label: None,
+            reject_action: None,
+            reject_action_label: None,
+        });
+        assert!(
+            !state.indicator.keeps_strip.get(),
+            "an informational toast yields the strip to the style tooltip"
+        );
+    }
+
+    #[test]
+    fn outcome_puts_out_a_lit_flame() {
+        let state = StubState::default();
+        state.flame_active.set(true);
+        state.flame_elapsed.set(1.5);
+        state
+            .flame_tongues
+            .borrow_mut()
+            .push(crate::flame::FlameTongue {
+                t: 0.5,
+                height: 10.0,
+                width: 4.0,
+                phase: 0.0,
+                speed: 1.0,
+            });
+
+        state.show_outcome("Audio not saved", OutcomeTone::Error, 4_000, 1);
+
+        assert!(
+            !state.flame_active.get(),
+            "an error banner must not paint over a burning streak flame"
+        );
+        assert_eq!(state.flame_elapsed.get(), 0.0);
+        assert!(state.flame_tongues.borrow().is_empty());
     }
 
     #[test]

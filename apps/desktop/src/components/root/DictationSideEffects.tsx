@@ -32,7 +32,13 @@ import type {
   PostProcessFeedback,
   PostProcessFeedbackMetadata,
 } from "../../actions/post-process-feedback";
-import { dismissToast, runToast, showToast } from "../../actions/toast.actions";
+import {
+  dismissToast,
+  dismissToastIfGeneration,
+  runToast,
+  showToast,
+} from "../../actions/toast.actions";
+import { getNativeToastGeneration } from "../../utils/native-toast-generation";
 import { getIntl } from "../../i18n/intl";
 import { applyInDictationStyleSwitch } from "../../actions/tone.actions";
 import {
@@ -847,7 +853,7 @@ const showEmptyTranscriptionOutcome = ({
       incompleteLiveAudio
         ? {
             text: formatMessage({
-              defaultMessage: "Incomplete result saved for retry",
+              defaultMessage: "Incomplete result. Audio saved for retry",
             }),
             tone: "info",
           }
@@ -2578,6 +2584,9 @@ export const DictationSideEffects = () => {
         ownsPill: () => outcomeSessionGateRef.current.owns(session),
         visibilitySentToNative: getPillVisibilitySentToNative,
         sendToPill: sendPillOutcome,
+        retractFromPill: () => {
+          void dismissToastIfGeneration(getNativeToastGeneration());
+        },
         surfaceWindow: surfaceMainWindowDetached,
         showSnackbar: showOutcomeSnackbar,
         onPillError: (error: unknown) => {

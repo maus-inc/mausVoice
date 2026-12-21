@@ -2453,7 +2453,7 @@ fn tick_flash(state: &PillState, tooltip_revealed: bool, dt: f64) {
     rust_pill_shared::flash_banner::tick_banner_timer(state, dt);
     let flash_target = rust_pill_shared::flash_banner_target(
         state.flash_visible.get(),
-        state.flash_action.borrow().is_some() || state.flash_reject_action.borrow().is_some(),
+        state.indicator.keeps_strip.get(),
         tooltip_revealed,
     );
     rust_pill_shared::spring::spring_01(

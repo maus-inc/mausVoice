@@ -693,7 +693,7 @@
   "include_incognito_in_stats": "Includi incognito nelle statistiche",
   "include_v1_path": "Includi il percorso /v1",
   "incognito_mode": "Modalità in incognito",
-  "incomplete_result_saved_for_retry": "Risultato incompleto salvato per riprovare",
+  "incomplete_result_audio_saved_for_retry": "Risultato incompleto. Audio salvato per riprovare",
   "input_output": "Input: ... Output: ...",
   "input_permissions": "Permessi di input",
   "input_permissions_configured": "Autorizzazioni di input configurate.",

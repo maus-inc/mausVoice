@@ -163,81 +163,64 @@ export const sendPillOutcome = (
     shouldShow,
   );
 
-/**
- * The visibility the pill was last told, which outcome routing reads.
- *
- * The preference is not the answer to "can the pill draw this": a hotkey start
- * on a hidden pill sends `while_active` for the session without touching the
- * stored preference, and only the pill knows which value it is drawing from.
- * Recording the value as it is sent keeps the outcome publisher reading the
- * same state the renderer does, including a change that is still in flight. It
- * starts at `while_active` because that is the renderers' own default, used
- * until the first write lands.
- */
-let pillVisibilitySent: DictationPillVisibility = "while_active";
-
-/** The value the pill last accepted, which a failed write falls back to. */
+/** The visibility the pill last accepted. */
 let pillVisibilityAccepted: DictationPillVisibility = "while_active";
 
-/** Identifies the newest write, so an older failure cannot undo a newer one. */
-let pillVisibilityWrite = 0;
-
-/** Identifies the newest write the pill accepted. */
+/** Identifies the newest accepted write, so a late success cannot overwrite it. */
 let pillVisibilityAcceptedWrite = 0;
 
-/** Writes still waiting on the pill. */
-let pillVisibilityInFlight = 0;
+/** Identifies the newest write, so only it may hold the routing value. */
+let pillVisibilityWrite = 0;
 
 /**
- * Sends a visibility change and remembers the value the pill was told.
+ * The newest write still waiting on the pill, or `null` once it settled.
  *
- * The value is recorded before the round trip. An outcome can arrive while the
- * change is still in flight, and routing it by the previous value would send
- * it to a pill that has already been told to hide. A failed write restores the
- * last accepted value so routing keeps matching what the pill is drawing.
+ * Outcome routing reads this before the accepted value: an outcome can arrive
+ * while a visibility change is in flight, and routing it by the accepted value
+ * would send it to a pill that has already been told to hide. The preference
+ * is not the answer to "can the pill draw this" either, because a hotkey start
+ * on a hidden pill sends `while_active` for the session without touching the
+ * stored preference. Deriving the routing value from these two fields means no
+ * failure has to roll anything back, so a late success and a late failure can
+ * never undo each other.
+ */
+let pillVisibilityPending: {
+  write: number;
+  value: DictationPillVisibility;
+} | null = null;
+
+/**
+ * Sends a visibility change and records what the pill was told.
  *
- * Only the newest accepted write may move that value: a late success from an
- * older write describes a state the pill has already left. A failed newest
- * write restores the last accepted value straight away, even while older
- * writes are still in flight, so routing never follows a value the pill
- * refused. Once an older write does land, routing follows it, because the pill
- * accepted it after the failure.
+ * The value holds the routing slot until the write settles, then routing falls
+ * back to the last accepted value. A refused write therefore leaves routing on
+ * what the pill is still drawing, and an older write that lands afterwards
+ * moves it, because the pill accepted that value last.
  */
 export const syncPillVisibility = async (
   visibility: DictationPillVisibility,
 ): Promise<void> => {
   const write = ++pillVisibilityWrite;
-  pillVisibilitySent = visibility;
-  pillVisibilityInFlight += 1;
-  let landed = false;
+  pillVisibilityPending = { write, value: visibility };
   try {
     await invoke("set_pill_visibility", { visibility });
-    landed = true;
     if (write > pillVisibilityAcceptedWrite) {
       pillVisibilityAcceptedWrite = write;
       pillVisibilityAccepted = visibility;
     }
   } finally {
-    pillVisibilityInFlight -= 1;
-    const newestFailed = !landed && write === pillVisibilityWrite;
-    const settledOnAnOlderWrite =
-      pillVisibilityInFlight === 0 &&
-      pillVisibilityAcceptedWrite !== pillVisibilityWrite;
-    if (newestFailed || settledOnAnOlderWrite) {
-      pillVisibilitySent = pillVisibilityAccepted;
-    }
+    if (pillVisibilityPending?.write === write) pillVisibilityPending = null;
   }
 };
 
-/** The visibility the native pill was last told, for outcome routing. */
+/** The visibility the pill is drawing or is about to draw. */
 export const getPillVisibilitySentToNative = (): DictationPillVisibility =>
-  pillVisibilitySent;
+  pillVisibilityPending?.value ?? pillVisibilityAccepted;
 
 /** Resets the recorded visibility. Test-only: one pill per process. */
 export const resetPillVisibilityForTest = (): void => {
-  pillVisibilitySent = "while_active";
   pillVisibilityAccepted = "while_active";
-  pillVisibilityWrite = 0;
   pillVisibilityAcceptedWrite = 0;
-  pillVisibilityInFlight = 0;
+  pillVisibilityWrite = 0;
+  pillVisibilityPending = null;
 };

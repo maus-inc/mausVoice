@@ -13,6 +13,6 @@ Turn post-processing Off and make a short recording. If raw transcription succee
 
 A streaming provider that cannot connect no longer ends the recording. The microphone keeps capturing and the pill says the connection is unavailable. Fix the credentials or the connection, then transcribe the recording again from History.
 
-History keeps that recording only when **Preserve audio on failure** is on and History may write it. Incognito mode skips the save, and so does a full History storage limit or a disk error. The pill reports which happened: "Saved for retry" means the audio is in History, and "Audio not saved" means nothing was kept, so check the pill before you close the session.
+History keeps that recording only when **Preserve audio on failure** is on and History may write it. Incognito mode skips the save, and so does a full History storage limit or a disk error. The app reports which happened: "Saved for retry" means the audio is in History, and "Audio not saved" means nothing was kept. With the pill hidden, or when its process is gone, that report arrives as a notification in the app window instead, so check both surfaces before you close the session.
 
 For custom endpoints, inspect `/v1` path handling and confirm localhost refers to the desktop host. For Azure, do not confuse Speech region with Azure OpenAI endpoint. Preserve status codes and sanitized response messages in Diagnostics.

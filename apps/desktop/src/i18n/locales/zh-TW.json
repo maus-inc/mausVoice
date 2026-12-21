@@ -693,7 +693,7 @@
   "include_incognito_in_stats": "在統計中包含隱身模式",
   "include_v1_path": "包含 /v1 路徑",
   "incognito_mode": "隱身模式",
-  "incomplete_result_saved_for_retry": "已儲存不完整的結果，稍後可重試",
+  "incomplete_result_audio_saved_for_retry": "結果不完整。音訊已儲存，稍後可重試",
   "input_output": "輸入：…… 輸出：……",
   "input_permissions": "輸入權限",
   "input_permissions_configured": "輸入權限已設定。",

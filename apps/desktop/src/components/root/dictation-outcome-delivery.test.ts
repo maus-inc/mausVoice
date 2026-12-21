@@ -18,17 +18,19 @@ const route = (overrides: {
   const showSnackbar = vi.fn();
   const onPillError = vi.fn();
   const surfaceWindow = vi.fn();
+  const retractFromPill = vi.fn();
   routeTerminalOutcome({
     outcome,
     ownsPill: overrides.ownsPill ?? (() => true),
     visibilitySentToNative:
       overrides.visibilitySentToNative ?? (() => "persistent"),
     sendToPill: overrides.sendToPill ?? (() => Promise.resolve(true)),
+    retractFromPill,
     surfaceWindow,
     showSnackbar,
     onPillError,
   });
-  return { showSnackbar, onPillError, surfaceWindow };
+  return { showSnackbar, onPillError, surfaceWindow, retractFromPill };
 };
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -65,6 +67,29 @@ describe("routeTerminalOutcome", () => {
     expect(showSnackbar).not.toHaveBeenCalled();
   });
 
+  it("retracts a message that landed after a newer recording took the pill", async () => {
+    let owns = true;
+    const sendToPill = vi.fn(async () => {
+      owns = false;
+      return true;
+    });
+    const { retractFromPill, showSnackbar } = route({
+      ownsPill: () => owns,
+      sendToPill,
+    });
+    await settle();
+
+    expect(retractFromPill).toHaveBeenCalledTimes(1);
+    expect(showSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("keeps a message that landed while its recording still owns the pill", async () => {
+    const { retractFromPill } = route({});
+    await settle();
+
+    expect(retractFromPill).not.toHaveBeenCalled();
+  });
+
   it("leaves the window alone when the pill takes the outcome", async () => {
     const { surfaceWindow } = route({});
     await settle();
@@ -92,6 +117,7 @@ describe("routeTerminalOutcome", () => {
       ownsPill: () => true,
       visibilitySentToNative: () => "hidden",
       sendToPill: () => Promise.resolve(true),
+      retractFromPill: () => order.push("retract"),
       surfaceWindow: () => order.push("surface"),
       showSnackbar: () => order.push("snackbar"),
       onPillError: () => undefined,

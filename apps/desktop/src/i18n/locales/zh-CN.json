@@ -693,7 +693,7 @@
   "include_incognito_in_stats": "在统计中包含无痕模式的数据",
   "include_v1_path": "包含 /v1 路径",
   "incognito_mode": "无痕模式",
-  "incomplete_result_saved_for_retry": "已保存不完整的结果，稍后可重试",
+  "incomplete_result_audio_saved_for_retry": "结果不完整。音频已保存，稍后可重试",
   "input_output": "输入：…… 输出：……",
   "input_permissions": "输入权限",
   "input_permissions_configured": "输入权限已配置。",

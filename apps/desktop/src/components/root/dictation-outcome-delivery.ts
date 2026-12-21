@@ -35,6 +35,13 @@ export type TerminalOutcomeRoute = {
   surfaceWindow: () => void;
   showSnackbar: (outcome: PillOutcome) => void;
   /**
+   * Removes the message the pill just took, for a take that lost the pill
+   * during the round trip. The window between the ownership check and the
+   * native write is small but real, and a banner that landed after a newer
+   * recording started would otherwise sit over that recording.
+   */
+  retractFromPill: () => void;
+  /**
    * Reports a pill delivery failure only. A failure while showing the window is
    * not a pill error and never reaches this callback.
    */
@@ -73,7 +80,11 @@ export const routeTerminalOutcome = (route: TerminalOutcomeRoute): void => {
   const stillOurs = (): boolean => route.ownsPill() && pillDrawsOutcome(route);
   void route.sendToPill(route.outcome, stillOurs).then(
     (delivered) => {
-      if (!delivered && route.ownsPill()) showOnWindow(route);
+      if (!delivered) {
+        if (route.ownsPill()) showOnWindow(route);
+        return;
+      }
+      if (!route.ownsPill()) route.retractFromPill();
     },
     (error: unknown) => {
       route.onPillError(error);

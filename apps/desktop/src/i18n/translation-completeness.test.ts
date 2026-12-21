@@ -37,6 +37,7 @@ const HOLD_FAILURE_MESSAGES = [
 const FAILURE_AUDIO_MESSAGES = [
   "audio_not_saved",
   "connection_unavailable_recording_continues_locally",
+  "incomplete_result_audio_saved_for_retry",
   "keeps_the_audio_of_a_failed_transcription_so_you_can_replay",
   "no_audio_captured",
   "partial_result_audio_not_saved",

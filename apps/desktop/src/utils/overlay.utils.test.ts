@@ -270,6 +270,39 @@ describe("syncPillVisibility", () => {
     expect(getPillVisibilitySentToNative()).toBe("persistent");
   });
 
+  it("follows a mid-flight success after the newest write already failed", async () => {
+    let resolveOldest: () => void = () => undefined;
+    mocks.invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveOldest = resolve;
+        }),
+    );
+    const oldest = syncPillVisibility("persistent");
+
+    let resolveMiddle: () => void = () => undefined;
+    mocks.invoke.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveMiddle = resolve;
+        }),
+    );
+    const middle = syncPillVisibility("hidden");
+
+    mocks.invoke.mockRejectedValueOnce(new Error("no overlay"));
+    await expect(syncPillVisibility("while_active")).rejects.toThrow(
+      "no overlay",
+    );
+
+    resolveMiddle();
+    await middle;
+    expect(getPillVisibilitySentToNative()).toBe("hidden");
+
+    resolveOldest();
+    await oldest;
+    expect(getPillVisibilitySentToNative()).toBe("hidden");
+  });
+
   it("restores the accepted value as soon as the newest write fails", async () => {
     await syncPillVisibility("hidden");
     let resolveOlder: () => void = () => undefined;

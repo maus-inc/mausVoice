@@ -1756,14 +1756,20 @@ pub fn toast_dismiss_matches(
 /// e.g. the retranscribing banner).
 ///
 /// The banner and the style tooltip share the strip above the pill, so one
-/// must yield. A banner without an action button is informational and yields
-/// to a revealed tooltip: hovering the pill swaps the banner for the style
-/// selector without cancelling the banner, which returns once the pointer
-/// leaves and it has not expired. A banner with an action button (for
-/// example the cancel-dictation confirm) keeps the strip; it is an
-/// interactive prompt, so the tooltip stays suppressed beneath it.
-pub fn flash_banner_target(flash_visible: bool, has_action: bool, tooltip_revealed: bool) -> f64 {
-    if flash_visible && (has_action || !tooltip_revealed) {
+/// must yield. A plain informational banner yields to a revealed tooltip:
+/// hovering the pill swaps the banner for the style selector without cancelling
+/// the banner, which returns once the pointer leaves and it has not expired.
+/// A banner that keeps the strip holds it instead. A toast with an action
+/// button (for example the cancel-dictation confirm) keeps it because it is an
+/// interactive prompt, and a terminal outcome keeps it because it is the only
+/// report of whether the take was kept and must not expire unseen behind a
+/// hover.
+pub fn flash_banner_target(
+    flash_visible: bool,
+    keeps_strip: bool,
+    tooltip_revealed: bool,
+) -> f64 {
+    if flash_visible && (keeps_strip || !tooltip_revealed) {
         1.0
     } else {
         0.0
@@ -3768,9 +3774,11 @@ mod tests {
     }
 
     #[test]
-    fn flash_banner_with_an_action_keeps_the_strip() {
-        // An interactive banner (cancel-dictation confirm) must not vanish
-        // the moment the pill is hovered; the tooltip waits beneath it.
+    fn a_banner_that_keeps_the_strip_ignores_the_tooltip() {
+        // An interactive banner (cancel-dictation confirm) and a terminal
+        // outcome must not vanish the moment the pill is hovered. The outcome
+        // is the only report of whether the take was kept, so it must not
+        // expire behind the selector; the tooltip waits beneath either banner.
         assert_eq!(flash_banner_target(true, true, true), 1.0);
         assert_eq!(flash_banner_target(true, true, false), 1.0);
     }

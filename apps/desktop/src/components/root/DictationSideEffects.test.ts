@@ -415,9 +415,10 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     await flushHistoryPersist();
     // The waveform is kept, but the transcript is missing the words the
     // stream dropped and some of them may already be inserted. Reporting a
-    // clean save would hide both facts.
+    // clean save would hide both facts, and the message names the audio so it
+    // is not read as a failed save.
     expect(showOutcome).toHaveBeenCalledWith({
-      text: "Incomplete result saved for retry",
+      text: "Incomplete result. Audio saved for retry",
       tone: "info",
     });
   });

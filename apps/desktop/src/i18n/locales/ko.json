@@ -693,7 +693,7 @@
   "include_incognito_in_stats": "통계에 시크릿 모드 포함",
   "include_v1_path": "/v1 경로 포함",
   "incognito_mode": "시크릿 모드",
-  "incomplete_result_saved_for_retry": "다시 시도할 수 있도록 불완전한 결과를 저장했습니다",
+  "incomplete_result_audio_saved_for_retry": "불완전한 결과입니다. 오디오는 다시 시도할 수 있도록 저장되었습니다",
   "input_output": "입력: ... 출력: ...",
   "input_permissions": "입력 권한",
   "input_permissions_configured": "입력 권한이 설정되었습니다.",
