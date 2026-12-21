@@ -1,9 +1,4 @@
-import {
-  RADIUS_CARD,
-  RADIUS_CONTROL,
-  RADIUS_INPUT,
-  RADIUS_PILL,
-} from "../../styles/radii";
+import { RADIUS_CONTROL, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -13,7 +8,6 @@ import {
   Cloud,
   Cpu,
   KeyRound,
-  Lock,
   Pause,
   Play,
   RefreshCw,
@@ -70,7 +64,7 @@ import {
 import { useAppStore } from "../../store";
 import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
-import { flatCtaShadowSx, hairline } from "../../styles/shadows";
+import { hairline } from "../../styles/shadows";
 import { CPU_DEVICE_VALUE, type TranscriptionMode } from "../../types/ai.types";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { apiKeyNeedsReentry, isApiKeyUsable } from "../../utils/api-key.utils";
@@ -98,7 +92,6 @@ import {
   getEffectiveTranscriptionMode,
   TRANSCRIPTION_CAPABLE_PROVIDERS,
 } from "../../utils/user.utils";
-import { ProviderLogo } from "../common/provider-logos/ProviderLogo";
 import { ApiKeyList } from "../settings/ApiKeyList";
 import { AudioTransmissionDisclosure } from "../settings/AudioTransmissionDisclosure";
 import { getProviderDisplayName } from "../settings/api-key-provider-config";
@@ -109,6 +102,7 @@ import {
   OnboardingFormHeader,
   OnboardingFormLayout,
 } from "./OnboardingCommon";
+import { ProcessingWireframe } from "./OnboardingWireframe";
 
 type ModelSpec = {
   size: string;
@@ -234,260 +228,13 @@ const SpecPips = ({
   );
 };
 
-const EngineSpecRow = ({
-  label,
-  value,
-  isDark,
-}: {
-  label: React.ReactNode;
-  value: React.ReactNode;
-  isDark: boolean;
-}) => (
-  <Stack
-    direction="row"
-    spacing={2}
-    sx={{
-      alignItems: "center",
-      justifyContent: "space-between",
-      py: 1.35,
-      borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.075),
-    }}
-  >
-    <Typography variant="caption" sx={{ color: "text.secondary" }}>
-      {label}
-    </Typography>
-    <Typography
-      variant="caption"
-      sx={{
-        color: "text.primary",
-        fontWeight: 560,
-        fontFamily: "var(--font-data)",
-        fontVariantNumeric: "tabular-nums",
-        textAlign: "right",
-      }}
-    >
-      {value}
-    </Typography>
-  </Stack>
-);
-
-const EngineCardHeader = ({
-  isLocal,
-  provider,
-  isDark,
-}: {
-  isLocal: boolean;
-  provider: ReturnType<typeof getTranscriptionAudioDisclosure>["provider"];
-  isDark: boolean;
-}) => (
-  <Stack
-    direction="row"
-    spacing={1.5}
-    sx={{ alignItems: "center", justifyContent: "space-between" }}
-  >
-    <Box
-      aria-hidden="true"
-      sx={{
-        width: 44,
-        height: 44,
-        borderRadius: RADIUS_INPUT,
-        bgcolor: "level2",
-        color: isLocal ? "success.main" : "text.primary",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-      }}
-    >
-      {isLocal ? (
-        <Cpu size={20} strokeWidth={1.75} />
-      ) : provider ? (
-        <ProviderLogo provider={provider} size={22} />
-      ) : (
-        <Cloud size={20} strokeWidth={1.75} />
-      )}
-    </Box>
-    <Stack
-      direction="row"
-      spacing={0.6}
-      sx={{
-        alignItems: "center",
-        px: 1.1,
-        py: 0.45,
-        borderRadius: RADIUS_PILL,
-        bgcolor: "level2",
-        color: isLocal ? "success.main" : "text.secondary",
-        border: isDark ? hairline.dark(0.06) : hairline.light(0.05),
-      }}
-    >
-      {isLocal ? (
-        <Lock size={11} strokeWidth={2.1} aria-hidden="true" />
-      ) : (
-        <Cloud size={11} strokeWidth={1.9} aria-hidden="true" />
-      )}
-      <Typography
-        variant="caption"
-        sx={{ fontSize: "0.7rem", fontWeight: 560, lineHeight: 1 }}
-      >
-        {isLocal ? (
-          <FormattedMessage defaultMessage="On device" />
-        ) : (
-          <FormattedMessage defaultMessage="Cloud API" />
-        )}
-      </Typography>
-    </Stack>
-  </Stack>
-);
-
-const EngineSpecList = ({
-  isLocal,
-  modelSize,
-  hasAnyDownloadedModel,
-  capabilitySummary,
-  isDark,
-}: {
-  isLocal: boolean;
-  modelSize: string;
-  hasAnyDownloadedModel: boolean;
-  capabilitySummary: string | null;
-  isDark: boolean;
-}) => (
-  <Stack spacing={0}>
-    {isLocal ? (
-      <>
-        <EngineSpecRow
-          label={<FormattedMessage defaultMessage="Download size" />}
-          value={modelSize}
-          isDark={isDark}
-        />
-        <EngineSpecRow
-          label={<FormattedMessage defaultMessage="Status" />}
-          value={
-            hasAnyDownloadedModel ? (
-              <FormattedMessage defaultMessage="Ready" />
-            ) : (
-              <FormattedMessage defaultMessage="Not downloaded" />
-            )
-          }
-          isDark={isDark}
-        />
-        {capabilitySummary && (
-          <EngineSpecRow
-            label={<FormattedMessage defaultMessage="Device" />}
-            value={capabilitySummary}
-            isDark={isDark}
-          />
-        )}
-      </>
-    ) : (
-      <>
-        <EngineSpecRow
-          label={<FormattedMessage defaultMessage="Key storage" />}
-          value={<FormattedMessage defaultMessage="Encrypted locally" />}
-          isDark={isDark}
-        />
-        <EngineSpecRow
-          label={<FormattedMessage defaultMessage="Audio routing" />}
-          value={<FormattedMessage defaultMessage="Direct to provider" />}
-          isDark={isDark}
-        />
-      </>
-    )}
-  </Stack>
-);
-
-const resolveEngineSubtitle = (
-  isLocal: boolean,
-  disclosure: ReturnType<typeof getTranscriptionAudioDisclosure>,
-) => {
-  if (isLocal) {
-    return (
-      <FormattedMessage defaultMessage="Audio stays private on this device." />
-    );
-  }
-  if (!disclosure.provider) {
-    return (
-      <FormattedMessage defaultMessage="Connect Deepgram or Groq to transcribe in the cloud." />
-    );
-  }
-  return disclosure.kind === "live-streaming" ? (
-    <FormattedMessage defaultMessage="Streams audio live as you speak." />
-  ) : (
-    <FormattedMessage defaultMessage="Uploads audio in chunks as you pause." />
-  );
-};
-
-const EngineSummaryCard = ({
-  displayModel,
-  hasAnyDownloadedModel,
-  capabilitySummary,
-}: {
-  displayModel: LocalWhisperModel;
-  hasAnyDownloadedModel: boolean;
-  capabilitySummary: string | null;
-}) => {
-  const intl = useIntl();
-  const isDark = useIsDarkMode();
-  const effectiveMode = useAppStore(getEffectiveTranscriptionMode);
-  const disclosure = useAppStore(getTranscriptionAudioDisclosure);
-  const isLocal = effectiveMode === "local";
-  const modelOption =
-    LOCAL_MODEL_OPTIONS.find((option) => option.value === displayModel) ??
-    LOCAL_MODEL_OPTIONS[0];
-  const title = isLocal
-    ? stripTrailingSize(intl.formatMessage(modelOption.label))
-    : (disclosure.providerName ?? (
-        <FormattedMessage defaultMessage="Your own API key" />
-      ));
-
-  return (
-    <Box
-      sx={{
-        width: "100%",
-        maxWidth: 372,
-        borderRadius: RADIUS_CARD,
-        bgcolor: "level1",
-        border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
-        boxShadow: isDark
-          ? `0 18px 40px -24px ${ink(0.75)}`
-          : `0 16px 36px -24px ${ink(0.16)}`,
-        p: 3.5,
-      }}
-    >
-      <Stack spacing={3}>
-        <EngineCardHeader
-          isLocal={isLocal}
-          provider={disclosure.provider}
-          isDark={isDark}
-        />
-        <Box>
-          <Typography
-            variant="h6"
-            sx={{
-              fontWeight: 600,
-              letterSpacing: "-0.02em",
-              lineHeight: 1.25,
-            }}
-          >
-            {title}
-          </Typography>
-          <Typography
-            variant="body2"
-            sx={{ color: "text.secondary", mt: 0.75, lineHeight: 1.5 }}
-          >
-            {resolveEngineSubtitle(isLocal, disclosure)}
-          </Typography>
-        </Box>
-        <EngineSpecList
-          isLocal={isLocal}
-          modelSize={MODEL_SPECS[displayModel].size}
-          hasAnyDownloadedModel={hasAnyDownloadedModel}
-          capabilitySummary={capabilitySummary}
-          isDark={isDark}
-        />
-      </Stack>
-    </Box>
-  );
+const resolveModelTier = (
+  model: LocalWhisperModel,
+): "fast" | "balanced" | "accurate" => {
+  const { speed, accuracy } = MODEL_SPECS[model];
+  if (speed >= 5 && accuracy <= 3) return "fast";
+  if (accuracy >= 5 && speed <= 3) return "accurate";
+  return "balanced";
 };
 
 const DownloadProgressControls = ({
@@ -628,28 +375,33 @@ const ModelRowActions = (props: {
   return (
     <Button
       size="small"
-      variant="contained"
+      variant="text"
       aria-label={label}
       onClick={() => props.onDownload(props.model)}
       startIcon={
         hasErr ? (
-          <RefreshCw size={13} strokeWidth={2} />
+          <RefreshCw size={13} strokeWidth={1.95} />
         ) : (
-          <ArrowDownToLine size={13} strokeWidth={2} />
+          <ArrowDownToLine size={13} strokeWidth={1.95} />
         )
       }
-      sx={(theme) => ({
+      sx={{
         borderRadius: RADIUS_CONTROL,
         px: 1.35,
-        py: 0.45,
+        py: 0.5,
         minWidth: 0,
         fontSize: "0.75rem",
         fontWeight: 560,
         whiteSpace: "nowrap",
-        transition: cssTransition("transform", duration.instant),
-        ...flatCtaShadowSx(theme),
-        "&:active": { boxShadow: "none", transform: "scale(0.97)" },
-      })}
+        color: hasErr ? "warning.main" : "text.primary",
+        bgcolor: props.isDark ? highlight(0.1) : ink(0.065),
+        border: props.isDark ? hairline.dark(0.12) : hairline.light(0.1),
+        transition: cssTransition("background-color, transform", duration.fast),
+        "&:hover": {
+          bgcolor: props.isDark ? highlight(0.16) : ink(0.11),
+        },
+        "&:active": { transform: "scale(0.97)" },
+      }}
     >
       {hasErr ? (
         <FormattedMessage defaultMessage="Retry" />
@@ -1206,10 +958,8 @@ const LocalModelsSection = (props: {
     !props.hasAnyDownloadedModel &&
     !local.modelStatusesLoading &&
     !local.modelStatusesError;
-  const border = props.isDark ? hairline.dark(0.08) : hairline.light(0.08);
-
   return (
-    <Stack spacing={1.5}>
+    <Stack spacing={1.25}>
       <LocalCapabilityHeader
         loading={props.capabilitiesLoading}
         summary={props.capabilitySummary}
@@ -1220,11 +970,10 @@ const LocalModelsSection = (props: {
       />
       <Box
         sx={{
-          bgcolor: "level1",
-          borderRadius: RADIUS_CARD,
-          border: border,
-          px: 2,
-          py: 0.25,
+          borderTop: props.isDark ? hairline.dark(0.08) : hairline.light(0.08),
+          borderBottom: props.isDark
+            ? hairline.dark(0.08)
+            : hairline.light(0.08),
         }}
       >
         <LocalModelRow
@@ -1259,25 +1008,20 @@ const LocalModelsSection = (props: {
           ))}
         </Collapse>
       </Box>
-      <Stack
-        direction="row"
-        spacing={1.5}
-        sx={{
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-        }}
-      >
+      {showNoneHint && (
+        <Typography
+          variant="caption"
+          sx={{ color: "text.secondary", lineHeight: 1.5, pt: 0.25 }}
+        >
+          <FormattedMessage defaultMessage="No local model is downloaded yet. Nothing will download in the background; start a download above or set one up later in Settings." />
+        </Typography>
+      )}
+      <Box sx={{ pt: 0.25 }}>
         <ToggleModelsButton
           showAllModels={props.showAllModels}
           onToggle={props.onToggleShowAll}
         />
-        {showNoneHint && (
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            <FormattedMessage defaultMessage="Nothing will download in the background." />
-          </Typography>
-        )}
-      </Stack>
+      </Box>
       {props.transcription.availableDevices.length > 1 && (
         <LocalDeviceSelect
           devices={props.transcription.availableDevices}
@@ -1679,18 +1423,18 @@ export const ChooseTranscriptionForm = () => {
     </OnboardingFormLayout>
   );
 
+  const displayModel = vm.hasAnyDownloadedModel
+    ? vm.selectedModel
+    : vm.recommendedOption.value;
+
   return (
     <DualPaneLayout
       left={form}
       right={
-        <EngineSummaryCard
-          displayModel={
-            vm.hasAnyDownloadedModel
-              ? vm.selectedModel
-              : vm.recommendedOption.value
-          }
-          hasAnyDownloadedModel={vm.hasAnyDownloadedModel}
-          capabilitySummary={formatCapabilitySummary(vm.capabilities)}
+        <ProcessingWireframe
+          mode={vm.effectiveMode}
+          modelTier={resolveModelTier(displayModel)}
+          isStreaming={vm.disclosure.kind === "live-streaming"}
         />
       }
     />

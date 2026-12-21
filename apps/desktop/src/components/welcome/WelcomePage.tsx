@@ -19,12 +19,17 @@ export default function WelcomePage() {
     nav("/onboarding");
   };
 
+  const handleLogin = () => {
+    resetOnboarding();
+    nav("/login?mode=login");
+  };
+
   useEffect(() => {
     if (shouldGotoOnboarding) {
       nav("/onboarding");
       void clearGotStartedAt().catch(() => {});
     }
-  }, [shouldGotoOnboarding, nav]);
+  }, [shouldGotoOnboarding]);
 
   return (
     <Box
@@ -62,19 +67,45 @@ export default function WelcomePage() {
             p: 4,
           }}
         >
-          <Stack spacing={2} sx={{ alignItems: "center" }}>
-            <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          <Stack
+            spacing={2}
+            sx={{
+              alignItems: "center",
+            }}
+          >
+            <Stack
+              direction="row"
+              spacing={1}
+              sx={{
+                alignItems: "center",
+              }}
+            >
               <Logo width="4rem" height="4rem" />
-              <Typography variant="h3" component="h1" sx={{ fontWeight: 700 }}>
+              <Typography
+                variant="h3"
+                sx={{
+                  fontWeight: 700,
+                }}
+              >
                 mausVoice
               </Typography>
             </Stack>
-            <Typography variant="body1" sx={{ color: "text.secondary" }}>
+            <Typography
+              variant="body1"
+              sx={{
+                color: "text.secondary",
+              }}
+            >
               <FormattedMessage defaultMessage="Voice is your new keyboard." />
             </Typography>
           </Stack>
 
-          <Stack spacing={1.5} sx={{ width: "100%" }}>
+          <Stack
+            spacing={1.5}
+            sx={{
+              width: "100%",
+            }}
+          >
             <Button
               variant="contained"
               size="large"
@@ -82,6 +113,9 @@ export default function WelcomePage() {
               onClick={handleGetStarted}
             >
               <FormattedMessage defaultMessage="Get started" />
+            </Button>
+            <Button variant="text" size="large" fullWidth onClick={handleLogin}>
+              <FormattedMessage defaultMessage="I already have an account" />
             </Button>
           </Stack>
         </Stack>

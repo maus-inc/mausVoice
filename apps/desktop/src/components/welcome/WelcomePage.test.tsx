@@ -51,7 +51,7 @@ describe("WelcomePage", () => {
     container.remove();
   });
 
-  it("shows a local-first welcome screen without a misleading login CTA on personal builds", async () => {
+  it("matches the base welcome screen with Get started and account sign-in", async () => {
     await act(async () => {
       root.render(
         createElement(
@@ -62,10 +62,10 @@ describe("WelcomePage", () => {
       );
     });
 
-    expect(container.querySelector("h1")?.textContent).toBe("mausVoice");
+    expect(container.textContent).toContain("mausVoice");
     expect(container.textContent).toContain("Voice is your new keyboard.");
     expect(container.textContent).toContain("Get started");
-    expect(container.textContent).not.toContain("I already have an account");
+    expect(container.textContent).toContain("I already have an account");
 
     const startButton = [
       ...container.querySelectorAll<HTMLButtonElement>("button"),
@@ -73,5 +73,14 @@ describe("WelcomePage", () => {
     if (!startButton) throw new Error("Get started button not found");
     act(() => startButton.click());
     expect(mocks.resetOnboarding).toHaveBeenCalledTimes(1);
+
+    const loginButton = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) =>
+      button.textContent?.includes("I already have an account"),
+    );
+    if (!loginButton) throw new Error("Account login button not found");
+    act(() => loginButton.click());
+    expect(mocks.resetOnboarding).toHaveBeenCalledTimes(2);
   });
 });

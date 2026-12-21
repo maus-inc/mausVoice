@@ -1,17 +1,28 @@
-import { RADIUS_CARD, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
-import { Check, ExternalLink, Lock, TriangleAlert } from "lucide-react";
+import { RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import {
+  Check,
+  ChevronDown,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  TriangleAlert,
+} from "lucide-react";
 import {
   Alert,
   Box,
   Button,
   ButtonBase,
+  IconButton,
+  InputAdornment,
+  InputLabel,
   Link,
+  Menu,
   MenuItem,
+  OutlinedInput,
   Stack,
-  TextField,
   Typography,
 } from "@mui/material";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { loadApiKeys } from "../../actions/api-key.actions";
 import { goToOnboardingPage } from "../../actions/onboarding.actions";
@@ -22,6 +33,7 @@ import {
 } from "../../actions/personal-use.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
+import { cssTransition, duration } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
@@ -38,6 +50,7 @@ import {
   OnboardingFormHeader,
   OnboardingFormLayout,
 } from "./OnboardingCommon";
+import { CredentialsWireframe } from "./OnboardingWireframe";
 
 type PersonalProvider = "deepgram" | "groq";
 
@@ -168,181 +181,6 @@ const ProviderStatusIndicator = ({
   );
 };
 
-const ProviderSummaryRow = ({
-  provider,
-  name,
-  summary,
-  status,
-  suffix,
-  selected,
-  isDark,
-  hasTopBorder,
-  onSelect,
-}: {
-  provider: PersonalProvider;
-  name: React.ReactNode;
-  summary: React.ReactNode;
-  status: ProviderStatusKind;
-  suffix?: string | null;
-  selected: boolean;
-  isDark: boolean;
-  hasTopBorder: boolean;
-  onSelect: () => void;
-}) => (
-  <ButtonBase
-    onClick={onSelect}
-    aria-pressed={selected}
-    sx={{
-      width: "100%",
-      display: "flex",
-      alignItems: "center",
-      gap: 1.5,
-      textAlign: "left",
-      py: 1.5,
-      px: 1.5,
-      borderRadius: RADIUS_INPUT,
-      borderTop: hasTopBorder
-        ? isDark
-          ? hairline.dark(0.07)
-          : hairline.light(0.07)
-        : "none",
-      bgcolor: selected
-        ? isDark
-          ? highlight(0.05)
-          : ink(0.035)
-        : "transparent",
-      "&:hover": {
-        bgcolor: isDark ? highlight(0.06) : ink(0.045),
-      },
-    }}
-  >
-    <Box
-      sx={{
-        width: 34,
-        height: 34,
-        borderRadius: RADIUS_INPUT,
-        bgcolor: "level2",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-      }}
-    >
-      <ProviderLogo provider={provider} size={18} />
-    </Box>
-    <Box sx={{ flex: 1, minWidth: 0 }}>
-      <Typography variant="body2" sx={{ fontWeight: 560, lineHeight: 1.25 }}>
-        {name}
-      </Typography>
-      <Typography
-        variant="caption"
-        sx={{
-          color: "text.secondary",
-          display: "block",
-          mt: 0.25,
-          lineHeight: 1.35,
-        }}
-      >
-        {summary}
-      </Typography>
-    </Box>
-    <ProviderStatusIndicator status={status} suffix={suffix} isDark={isDark} />
-  </ButtonBase>
-);
-
-const CredentialsSummaryCard = ({
-  selectedProvider,
-  onSelectProvider,
-  deepgramStatus,
-  deepgramSuffix,
-  groqStatus,
-  groqSuffix,
-}: {
-  selectedProvider: PersonalProvider;
-  onSelectProvider: (provider: PersonalProvider) => void;
-  deepgramStatus: ProviderStatusKind;
-  deepgramSuffix?: string | null;
-  groqStatus: ProviderStatusKind;
-  groqSuffix?: string | null;
-}) => {
-  const isDark = useIsDarkMode();
-  return (
-    <Box
-      sx={{
-        width: "100%",
-        maxWidth: 388,
-        borderRadius: RADIUS_CARD,
-        bgcolor: "level1",
-        border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
-        boxShadow: isDark
-          ? `0 18px 40px -24px ${ink(0.75)}`
-          : `0 16px 36px -24px ${ink(0.16)}`,
-        p: 3,
-      }}
-    >
-      <Stack spacing={2}>
-        <Stack
-          direction="row"
-          spacing={1}
-          sx={{ alignItems: "center", color: "text.secondary" }}
-        >
-          <Lock size={14} strokeWidth={1.9} aria-hidden="true" />
-          <Typography variant="caption" sx={{ fontWeight: 540 }}>
-            <FormattedMessage defaultMessage="Encrypted locally on this device" />
-          </Typography>
-        </Stack>
-
-        <Stack spacing={0}>
-          <ProviderSummaryRow
-            provider="deepgram"
-            name={<FormattedMessage defaultMessage="Deepgram" />}
-            summary={
-              <FormattedMessage defaultMessage="Live streaming transcription" />
-            }
-            status={deepgramStatus}
-            suffix={deepgramSuffix}
-            selected={selectedProvider === "deepgram"}
-            isDark={isDark}
-            hasTopBorder={false}
-            onSelect={() => onSelectProvider("deepgram")}
-          />
-          <ProviderSummaryRow
-            provider="groq"
-            name={<FormattedMessage defaultMessage="Groq" />}
-            summary={
-              <FormattedMessage defaultMessage="Fast batch transcription & AI" />
-            }
-            status={groqStatus}
-            suffix={groqSuffix}
-            selected={selectedProvider === "groq"}
-            isDark={isDark}
-            hasTopBorder
-            onSelect={() => onSelectProvider("groq")}
-          />
-        </Stack>
-
-        <Stack
-          direction="row"
-          spacing={2}
-          sx={{
-            pt: 1.5,
-            borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.07),
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-          }}
-        >
-          <ConsoleLink url="https://console.deepgram.com/">
-            <FormattedMessage defaultMessage="Open Deepgram console" />
-          </ConsoleLink>
-          <ConsoleLink url="https://console.groq.com/keys">
-            <FormattedMessage defaultMessage="Open Groq console" />
-          </ConsoleLink>
-        </Stack>
-      </Stack>
-    </Box>
-  );
-};
-
 const applyExistingApiKeys = async (
   nextPage: "micPerms" | "keybindings",
   intl: ReturnType<typeof useIntl>,
@@ -382,13 +220,14 @@ const persistEnteredApiKeys = async (
   try {
     if (trimmedGroq) await savePersonalGroqApiKey(trimmedGroq);
     if (trimmedDeepgram) await savePersonalDeepgramApiKey(trimmedDeepgram);
+    await configurePersonalDefaults();
     goToOnboardingPage(nextPage);
   } catch (err) {
     setError(
       err instanceof Error
         ? err.message
         : intl.formatMessage({
-            defaultMessage: "Unable to save these API keys.",
+            defaultMessage: "Unable to save your API keys. Please try again.",
           }),
     );
   } finally {
@@ -403,20 +242,20 @@ const resolveCredentialsFlags = (
   deepgramKey: string,
   saving: boolean,
 ) => {
-  const deepgramUsable = isApiKeyUsable(existingDeepgram);
   const groqUsable = isApiKeyUsable(existingGroq);
-  const hasExistingUsable = deepgramUsable || groqUsable;
+  const deepgramUsable = isApiKeyUsable(existingDeepgram);
   const trimmedGroq = groqKey.trim();
   const trimmedDeepgram = deepgramKey.trim();
+  const hasExistingUsable = groqUsable || deepgramUsable;
   const hasUnsavedInput = Boolean(trimmedGroq || trimmedDeepgram);
   return {
-    deepgramUsable,
     groqUsable,
-    hasExistingUsable,
+    deepgramUsable,
     trimmedGroq,
     trimmedDeepgram,
+    hasExistingUsable,
     hasUnsavedInput,
-    canContinue: (hasUnsavedInput || hasExistingUsable) && !saving,
+    canContinue: (hasExistingUsable || hasUnsavedInput) && !saving,
   };
 };
 
@@ -492,12 +331,157 @@ const usePersonalCredentialsState = () => {
   };
 };
 
-const ProviderKeyFields = ({
+const ProviderSwitcher = ({
+  selectedProvider,
+  status,
+  suffix,
+  disabled,
+  isDark,
+  onSelect,
+}: {
+  selectedProvider: PersonalProvider;
+  status: ProviderStatusKind;
+  suffix?: string | null;
+  disabled: boolean;
+  isDark: boolean;
+  onSelect: (provider: PersonalProvider) => void;
+}) => {
+  const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
+  const menuId = useId();
+  const isOpen = Boolean(anchorEl);
+  const isDeepgram = selectedProvider === "deepgram";
+
+  const handleChoose = (provider: PersonalProvider) => {
+    onSelect(provider);
+    setAnchorEl(null);
+  };
+
+  return (
+    <Stack
+      direction="row"
+      spacing={1.5}
+      sx={{
+        alignItems: "center",
+        justifyContent: "space-between",
+        pb: 1.5,
+        borderBottom: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+      }}
+    >
+      <ButtonBase
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? menuId : undefined}
+        disabled={disabled}
+        onClick={(event) => setAnchorEl(event.currentTarget)}
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 1.1,
+          px: 1.25,
+          py: 0.7,
+          borderRadius: RADIUS_INPUT,
+          bgcolor: isDark ? highlight(0.06) : ink(0.045),
+          border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
+          color: "text.primary",
+          transition: cssTransition("background-color", duration.fast),
+          "&:hover": {
+            bgcolor: isDark ? highlight(0.1) : ink(0.075),
+          },
+        }}
+      >
+        <ProviderLogo provider={selectedProvider} size={18} />
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: 600, letterSpacing: "-0.01em" }}
+        >
+          {isDeepgram ? (
+            <FormattedMessage defaultMessage="Deepgram" />
+          ) : (
+            <FormattedMessage defaultMessage="Groq" />
+          )}
+        </Typography>
+        <ChevronDown
+          size={14}
+          strokeWidth={2}
+          aria-hidden="true"
+          style={{ opacity: 0.65 }}
+        />
+      </ButtonBase>
+
+      <Menu
+        id={menuId}
+        anchorEl={anchorEl}
+        open={isOpen}
+        onClose={() => setAnchorEl(null)}
+        slotProps={{
+          paper: {
+            sx: {
+              mt: 0.75,
+              minWidth: 260,
+              borderRadius: RADIUS_INPUT,
+            },
+          },
+        }}
+      >
+        <MenuItem
+          selected={isDeepgram}
+          onClick={() => handleChoose("deepgram")}
+          sx={{ py: 1.1, gap: 1.25, alignItems: "flex-start" }}
+        >
+          <Box sx={{ pt: 0.25, display: "flex" }}>
+            <ProviderLogo provider="deepgram" size={18} />
+          </Box>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 580 }}>
+              <FormattedMessage defaultMessage="Deepgram" />
+            </Typography>
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              <FormattedMessage defaultMessage="Live streaming transcription" />
+            </Typography>
+          </Box>
+        </MenuItem>
+        <MenuItem
+          selected={!isDeepgram}
+          onClick={() => handleChoose("groq")}
+          sx={{ py: 1.1, gap: 1.25, alignItems: "flex-start" }}
+        >
+          <Box sx={{ pt: 0.25, display: "flex" }}>
+            <ProviderLogo provider="groq" size={18} />
+          </Box>
+          <Box>
+            <Typography variant="body2" sx={{ fontWeight: 580 }}>
+              <FormattedMessage defaultMessage="Groq" />
+            </Typography>
+            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+              <FormattedMessage defaultMessage="Fast batch transcription & AI" />
+            </Typography>
+          </Box>
+        </MenuItem>
+      </Menu>
+
+      <ProviderStatusIndicator
+        status={status}
+        suffix={suffix}
+        isDark={isDark}
+      />
+    </Stack>
+  );
+};
+
+const ProviderKeyField = ({
   state,
+  activeStatus,
+  activeSuffix,
+  isDark,
 }: {
   state: ReturnType<typeof usePersonalCredentialsState>;
+  activeStatus: ProviderStatusKind;
+  activeSuffix?: string | null;
+  isDark: boolean;
 }) => {
   const { intl, selectedProvider } = state;
+  const [showKey, setShowKey] = useState(false);
+  const inputId = useId();
   const isDeepgram = selectedProvider === "deepgram";
   const isUsable = isDeepgram ? state.deepgramUsable : state.groqUsable;
   const activeValue = isDeepgram ? state.deepgramKey : state.groqKey;
@@ -513,37 +497,21 @@ const ProviderKeyFields = ({
 
   return (
     <Stack spacing={2}>
-      <TextField
-        select
-        fullWidth
-        label={<FormattedMessage defaultMessage="Provider" />}
-        value={selectedProvider}
-        onChange={(event) =>
-          state.setSelectedProvider(event.target.value as PersonalProvider)
-        }
+      <ProviderSwitcher
+        selectedProvider={selectedProvider}
+        status={activeStatus}
+        suffix={activeSuffix}
         disabled={state.saving}
-      >
-        <MenuItem value="deepgram">
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
-            <ProviderLogo provider="deepgram" size={16} />
-            <span>
-              <FormattedMessage defaultMessage="Deepgram" />
-            </span>
-          </Stack>
-        </MenuItem>
-        <MenuItem value="groq">
-          <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
-            <ProviderLogo provider="groq" size={16} />
-            <span>
-              <FormattedMessage defaultMessage="Groq" />
-            </span>
-          </Stack>
-        </MenuItem>
-      </TextField>
+        isDark={isDark}
+        onSelect={(provider) => {
+          state.setSelectedProvider(provider);
+          setShowKey(false);
+        }}
+      />
 
       <Typography
         variant="body2"
-        sx={{ color: "text.secondary", fontSize: "0.84rem", lineHeight: 1.5 }}
+        sx={{ color: "text.secondary", fontSize: "0.86rem", lineHeight: 1.5 }}
       >
         {isDeepgram ? (
           <FormattedMessage defaultMessage="Streams audio live as you speak. Requires Deepgram API credits." />
@@ -552,28 +520,76 @@ const ProviderKeyFields = ({
         )}
       </Typography>
 
-      <TextField
-        fullWidth
-        variant="outlined"
-        type="password"
-        label={fieldLabel}
-        placeholder={placeholder}
-        value={activeValue}
-        onChange={(event) => setActiveValue(event.target.value)}
-        autoComplete="off"
-        disabled={state.saving}
-        slotProps={{
-          inputLabel: { shrink: true },
-          htmlInput: {
-            "data-mausvoice-ignore": "true",
-          },
-        }}
-      />
+      <Stack spacing={0.85}>
+        <InputLabel
+          htmlFor={inputId}
+          sx={{
+            fontSize: "0.78rem",
+            fontWeight: 540,
+            color: "text.secondary",
+          }}
+        >
+          {fieldLabel}
+        </InputLabel>
+        <OutlinedInput
+          id={inputId}
+          size="small"
+          fullWidth
+          type={showKey ? "text" : "password"}
+          placeholder={placeholder}
+          value={activeValue}
+          onChange={(event) => setActiveValue(event.target.value)}
+          autoComplete="off"
+          disabled={state.saving}
+          inputProps={{ "data-mausvoice-ignore": "true" }}
+          endAdornment={
+            <InputAdornment position="end">
+              <IconButton
+                size="small"
+                edge="end"
+                aria-label={
+                  showKey
+                    ? intl.formatMessage({ defaultMessage: "Hide API key" })
+                    : intl.formatMessage({ defaultMessage: "Show API key" })
+                }
+                onClick={() => setShowKey((prev) => !prev)}
+                disabled={state.saving}
+                sx={{ color: "text.secondary" }}
+              >
+                {showKey ? (
+                  <EyeOff size={15} strokeWidth={1.85} />
+                ) : (
+                  <Eye size={15} strokeWidth={1.85} />
+                )}
+              </IconButton>
+            </InputAdornment>
+          }
+          sx={{
+            borderRadius: RADIUS_INPUT,
+            bgcolor: isDark ? highlight(0.03) : "background.paper",
+          }}
+        />
+      </Stack>
+
+      <Stack
+        direction="row"
+        spacing={2.5}
+        useFlexGap
+        sx={{ alignItems: "center", flexWrap: "wrap", pt: 0.25 }}
+      >
+        <ConsoleLink url="https://console.deepgram.com/">
+          <FormattedMessage defaultMessage="Open Deepgram console" />
+        </ConsoleLink>
+        <ConsoleLink url="https://console.groq.com/keys">
+          <FormattedMessage defaultMessage="Open Groq console" />
+        </ConsoleLink>
+      </Stack>
     </Stack>
   );
 };
 
 export const PersonalCredentialsForm = () => {
+  const isDark = useIsDarkMode();
   const state = usePersonalCredentialsState();
   const reusingExisting = !state.hasUnsavedInput && state.hasExistingUsable;
   const deepgramStatus = resolveProviderStatusKind(
@@ -586,6 +602,13 @@ export const PersonalCredentialsForm = () => {
     Boolean(state.trimmedGroq),
     apiKeyNeedsReentry(state.existingGroq),
   );
+  const isDeepgram = state.selectedProvider === "deepgram";
+  const activeStatus = isDeepgram ? deepgramStatus : groqStatus;
+  const activeSuffix = isDeepgram
+    ? state.existingDeepgram?.keySuffix
+    : state.existingGroq?.keySuffix;
+  const otherProvider: PersonalProvider = isDeepgram ? "groq" : "deepgram";
+  const otherStatus = isDeepgram ? groqStatus : deepgramStatus;
 
   const handleSkip = () => {
     if (state.hasUnsavedInput) {
@@ -618,7 +641,7 @@ export const PersonalCredentialsForm = () => {
     <OnboardingFormLayout
       back={<BackButton />}
       actions={
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+        <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
           <Button
             onClick={handleSkip}
             disabled={state.saving}
@@ -643,40 +666,95 @@ export const PersonalCredentialsForm = () => {
           }
         />
 
-        {state.error && <Alert severity="error">{state.error}</Alert>}
+        <ProviderKeyField
+          state={state}
+          activeStatus={activeStatus}
+          activeSuffix={activeSuffix}
+          isDark={isDark}
+        />
 
-        <ProviderKeyFields state={state} />
+        <Stack
+          direction="row"
+          spacing={1.5}
+          sx={{
+            alignItems: "center",
+            justifyContent: "space-between",
+            pt: 1.5,
+            borderTop: isDark ? hairline.dark(0.06) : hairline.light(0.06),
+          }}
+        >
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            {isDeepgram ? (
+              <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
+            ) : (
+              <FormattedMessage defaultMessage="Streams audio live as you speak. Requires Deepgram API credits." />
+            )}
+          </Typography>
+          <ButtonBase
+            onClick={() => state.setSelectedProvider(otherProvider)}
+            sx={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 0.75,
+              flexShrink: 0,
+              px: 1,
+              py: 0.4,
+              borderRadius: RADIUS_PILL,
+              bgcolor: isDark ? highlight(0.04) : ink(0.03),
+              border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
+              "&:hover": {
+                bgcolor: isDark ? highlight(0.08) : ink(0.06),
+              },
+            }}
+          >
+            <ProviderLogo provider={otherProvider} size={13} />
+            <Typography
+              variant="caption"
+              sx={{ color: "text.primary", fontWeight: 540 }}
+            >
+              {isDeepgram ? (
+                <FormattedMessage defaultMessage="Groq" />
+              ) : (
+                <FormattedMessage defaultMessage="Deepgram" />
+              )}
+            </Typography>
+            <ProviderStatusIndicator status={otherStatus} isDark={isDark} />
+          </ButtonBase>
+        </Stack>
+
+        {state.error && (
+          <Alert
+            severity="error"
+            sx={{ boxShadow: "none", borderRadius: RADIUS_INPUT }}
+          >
+            {state.error}
+          </Alert>
+        )}
+
+        <ConfirmDialog
+          isOpen={state.discardDialogOpen}
+          title={<FormattedMessage defaultMessage="Skip without saving?" />}
+          content={
+            <FormattedMessage defaultMessage="The API key you typed has not been saved yet. If you skip now, it will be discarded and you can add it later in Settings." />
+          }
+          confirmLabel={<FormattedMessage defaultMessage="Skip for now" />}
+          cancelLabel={<FormattedMessage defaultMessage="Go back" />}
+          onConfirm={handleConfirmSkip}
+          onCancel={handleCancelSkip}
+        />
       </Stack>
     </OnboardingFormLayout>
   );
 
   return (
-    <>
-      <ConfirmDialog
-        isOpen={state.discardDialogOpen}
-        title={<FormattedMessage defaultMessage="Skip without saving?" />}
-        content={
-          <FormattedMessage defaultMessage="You entered an API key that has not been saved yet. Continuing will discard this input and you can add your keys later in Settings." />
-        }
-        onCancel={handleCancelSkip}
-        onConfirm={handleConfirmSkip}
-        cancelLabel={<FormattedMessage defaultMessage="Go back" />}
-        confirmLabel={<FormattedMessage defaultMessage="Skip for now" />}
-        cancelButtonProps={{ autoFocus: true }}
-      />
-      <DualPaneLayout
-        left={form}
-        right={
-          <CredentialsSummaryCard
-            selectedProvider={state.selectedProvider}
-            onSelectProvider={state.setSelectedProvider}
-            deepgramStatus={deepgramStatus}
-            deepgramSuffix={state.existingDeepgram?.keySuffix}
-            groqStatus={groqStatus}
-            groqSuffix={state.existingGroq?.keySuffix}
-          />
-        }
-      />
-    </>
+    <DualPaneLayout
+      left={form}
+      right={
+        <CredentialsWireframe
+          provider={state.selectedProvider}
+          status={activeStatus}
+        />
+      }
+    />
   );
 };
