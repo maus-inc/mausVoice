@@ -182,47 +182,11 @@ impl PillProcess {
 /// Publish `process` as the managed pill, killing the child it owns if the app already has
 /// one.
 ///
-/// Returns whether THIS CALL installed the handle -- not whether a managed pill exists. The
-/// distinction is the same-handle branch below, which returns `false` while the app's pill is
-/// very much still running.
-///
-/// So `false` is NOT equally justified in both branches, and the reasons are worth keeping
-/// apart. On the kill branch it is right REGARDLESS of whether the kill succeeded: the answer
-/// this function owes its caller is "did THIS CALL install the handle", and a spawn whose kill
-/// failed did not install it either. What a failed kill changes is the residual state -- the
-/// process may still be running beside the live one -- which is what the error log says, and it
-/// is the one outcome here that leaves two pill processes alive.
-///
-/// On the same-handle branch `false` is right only because nothing can reach it:
-/// `try_spawn_pill` builds a fresh `PillProcess` on every call, so it never offers a handle it
-/// already owns.
-///
-/// That is a latent hazard rather than a settled design, and it takes TWO things that are not
-/// both true today. A caller has to publish a handle the app may already be managing, which needs
-/// a second caller since `try_spawn_pill` builds a fresh handle every time. AND a caller has to
-/// ACT on `false` by drawing a Tauri overlay, which nothing currently does: the caller in
-/// `platform/common.rs` turns a rejected publish into `PillFailure::AlreadyManaged`, and there is
-/// no Tauri-drawn pill to fall back to. So today a second publish would leave the live native
-/// pill alone.
-///
-/// `Manager::manage` is `self.manager().state().set(state)` (tauri-2.10.3/src/lib.rs:694), and
-/// `StateManager::set` returns `!already_set` WITHOUT inserting when the type is already
-/// present (tauri-2.10.3/src/state.rs:118) -- tauri's own `two_put_get` asserts that a second
-/// `set::<String>` returns false and leaves the first value in place, and `test_no_drop_on_set`
-/// exists to pin that the rejected value does not displace it. So a rejected `PillProcess` is
-/// dropped at the end of `set`, and the result used to be discarded here.
-///
-/// That made a second spawn leak a process: `command.spawn()` had already succeeded,
-/// `wait_for_ready` had returned a reader, and then the new `PillProcess` -- holding the only
-/// handle to that `Child` -- was dropped. `Child`'s `Drop` does not kill, so the overlay ran
-/// with nothing owning it while the app kept writing to the first one.
-///
-/// Split out of `try_spawn_pill` so this branch is reachable from a test. Getting here the
-/// obvious way needs a real overlay executable, which a test runner does not have, so the
-/// branch was both untested and unreachable in tests -- and untested is not the same as
-/// unreachable: `try_spawn_pill` has one caller today (`try_spawn_native_overlays`, from
-/// `setup`), but nothing about this function prevents a second one, and the failure mode is
-/// an orphaned overlay process rather than an error message.
+/// Returns whether THIS CALL installed the handle, not whether a managed pill exists, so the
+/// caller in `platform/common.rs` turns `false` into `PillFailure::AlreadyManaged`. The kill is
+/// this function's job rather than the caller's because `Child`'s `Drop` does not kill: a
+/// `PillProcess` that `Manager::manage` rejects is dropped at the end of `set`, and without
+/// this the overlay would run with nothing owning it.
 fn publish_pill_process<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     process: std::sync::Arc<PillProcess>,
