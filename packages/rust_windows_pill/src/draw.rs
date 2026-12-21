@@ -90,12 +90,10 @@ pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f
     // it diagonally, the way a physical pill would.
     // A brief anticipation dip on press: the pill "gives" a little before it
     // inflates, so the press registers physically. It decays in ~70ms and is
-    // suppressed as soon as the inflate spring takes over.
-    let dip = if state.long_press_active.get() {
-        rust_pill_shared::press_dip(state.long_press_elapsed.get(), inflate)
-    } else {
-        0.0
-    };
+    // suppressed as soon as the inflate spring takes over. The clock is the
+    // physical pointer's, so the restore after release is the tail of the
+    // same curve instead of a snap back to full size.
+    let dip = state.press_feedback.dip(inflate);
     let scale = (1.0 + inflate * DRAG_INFLATE_SCALE) * (1.0 - dip);
     let pill_w = base_w * scale;
     let pill_h = base_h * scale;
