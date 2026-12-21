@@ -134,6 +134,20 @@ describe("createGlossaryTerms", () => {
     expect(termMocks.setLocalStorageValue).toHaveBeenCalledTimes(2);
   });
 
+  it("does not log a dictionary value included in an uncertain write error", async () => {
+    termMocks.createTerm.mockRejectedValue(
+      new Error("database rejected private Soniya"),
+    );
+    const result = await createGlossaryTerms(["Soniya"]);
+    expect(result.failed).toBe(1);
+    expect(termMocks.warning).toHaveBeenCalledWith(
+      "Could not confirm glossary term creation.",
+    );
+    expect(JSON.stringify(termMocks.warning.mock.calls)).not.toContain(
+      "Soniya",
+    );
+  });
+
   it("exposes the current limitation when a per-term response is lost after commit", async () => {
     const written: Term[] = [];
     termMocks.createTerm.mockImplementation(async (term: Term) => {

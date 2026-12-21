@@ -1742,8 +1742,8 @@ const persistTranscription = async (
     applyTranscriptionRetention(stored.evictedIds, [], lease);
     recordDictationLifecycle(lifecycle, "history-row-registered");
     return stored.transcription;
-  } catch (error) {
-    getLogger().error("Failed to store transcription", error);
+  } catch {
+    getLogger().error("Could not confirm transcription save.");
     // A rejected response does not prove the native create did not commit.
     // A new dictation has a fresh ID, so blindly repeating it can duplicate it.
     showSnackbar(

@@ -26,6 +26,14 @@ vi.mock("../utils/log.utils", () => ({
 
 import { addSelectedTextToDictionary } from "./selection-dictionary.actions";
 
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
 const intl = {
   formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>
     defaultMessage,
@@ -55,6 +63,8 @@ it("warns when a committed selection loses its response, without claiming failur
 });
 
 it("does not start a second repository insert while the same selection is pending", async () => {
+  const firstRead = deferred<string | null>();
+  const secondRead = deferred<string | null>();
   let complete!: (term: Term) => void;
   let written!: Term;
   const pending = new Promise<Term>((resolve) => {
@@ -64,14 +74,19 @@ it("does not start a second repository insert while the same selection is pendin
     written ??= term;
     return pending;
   });
+  mocks.invoke
+    .mockReturnValueOnce(firstRead.promise)
+    .mockReturnValueOnce(secondRead.promise);
   const first = addSelectedTextToDictionary(intl);
   const second = addSelectedTextToDictionary(intl);
-  await vi.waitFor(() => expect(mocks.create).toHaveBeenCalled());
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  const count = mocks.create.mock.calls.length;
+  await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+  firstRead.resolve("Quokka");
+  await vi.waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+  secondRead.resolve("quokka");
+  await second;
+  expect(mocks.create).toHaveBeenCalledTimes(1);
   complete(written);
-  await Promise.all([first, second]);
-  expect(count).toBe(1);
+  await first;
   expect(getAppState().dictionary.termIds).toHaveLength(1);
   expect(mocks.notice).toHaveBeenCalledOnce();
 });

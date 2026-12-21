@@ -147,8 +147,7 @@ describe("pending transcription delete", () => {
       await import("./pending-transcription-delete");
 
     memory.set(PENDING_DELETE_STORAGE_KEY, JSON.stringify(["t1"]));
-    resumePendingTranscriptionDeletes();
-    await Promise.resolve();
+    await resumePendingTranscriptionDeletes();
     expect(deleteTranscription).toHaveBeenCalledWith("t1", expect.any(Object));
   });
 
@@ -202,15 +201,13 @@ describe("pending transcription delete", () => {
     );
     const first = await import("./pending-transcription-delete");
     memory.set(first.PENDING_DELETE_STORAGE_KEY, JSON.stringify(["t1"]));
-    first.resumePendingTranscriptionDeletes();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await first.resumePendingTranscriptionDeletes();
     expect(
       JSON.parse(memory.get(first.PENDING_DELETE_STORAGE_KEY) ?? "[]"),
     ).toEqual(["t1"]);
     vi.resetModules();
     const next = await import("./pending-transcription-delete");
-    next.resumePendingTranscriptionDeletes();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await next.resumePendingTranscriptionDeletes();
     expect(deleteTranscription).toHaveBeenCalledTimes(2);
     expect(memory.has(first.PENDING_DELETE_STORAGE_KEY)).toBe(false);
   });

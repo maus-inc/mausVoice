@@ -25,8 +25,8 @@ export const addSelectedTextToDictionary = async (
     const selectedText = await invoke<string | null>("get_selected_text");
     if (!selectedText?.trim()) return;
     text = selectedText.trim();
-  } catch (error) {
-    getLogger().error(`Could not read selected text: ${error}`);
+  } catch {
+    getLogger().error("Could not read selected text.");
     sendPillFlashMessage(
       intl.formatMessage({ defaultMessage: "Could not read the selection." }),
       { toastType: "error", duration: UNCONFIRMED_SELECTION_NOTICE_MS },
@@ -85,9 +85,9 @@ export const addSelectedTextToDictionary = async (
         ),
       );
     }
-  } catch (error) {
+  } catch {
     // Unexpected errors after dispatch cannot prove that the write failed.
-    getLogger().error(`Could not confirm dictionary addition: ${error}`);
+    getLogger().error("Could not confirm dictionary addition.");
     warnUnconfirmed();
   } finally {
     pendingSelections.delete(key);

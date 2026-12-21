@@ -301,13 +301,21 @@ describe("storeTranscription audio retention", () => {
 
   it("does not advise a blind retry when a History create rejects", async () => {
     setPrefs({});
-    createTranscriptionMock.mockRejectedValueOnce(new Error("response lost"));
+    createTranscriptionMock.mockRejectedValueOnce(
+      new Error("native error includes private transcript hello world"),
+    );
 
     const result = await storeTranscription(
       buildInput({ audio: { samples: [], sampleRate: 16000 } }),
     );
 
     expect(result.transcription).toBeNull();
+    expect(loggerMock.error).toHaveBeenCalledWith(
+      "Could not confirm transcription save.",
+    );
+    expect(JSON.stringify(loggerMock.error.mock.calls)).not.toContain(
+      "private transcript hello world",
+    );
     expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
     expect(getAppState().snackbarRequests).toContainEqual(
       expect.objectContaining({

@@ -121,14 +121,14 @@ const addGlossaryTerm = async (
       // All glossary creation paths satisfy the onboarding checklist.
       markDictionaryChecklist(lease);
     },
-    (error) => {
+    () => {
       produceAppState((draft) => {
         delete draft.termById[newTerm.id];
         draft.dictionary.termIds = draft.dictionary.termIds.filter(
           (id) => id !== newTerm.id,
         );
       }, lease);
-      getLogger().warning(`Could not confirm glossary term creation: ${error}`);
+      getLogger().warning("Could not confirm glossary term creation.");
       result.failed += 1;
     },
     lease,

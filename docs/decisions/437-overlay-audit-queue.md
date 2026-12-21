@@ -144,27 +144,30 @@ warning. It did not add durable reconciliation or draft recovery. See the later
 [interaction evidence](overlay-interaction-evidence.md) before relying on the
 implementation details below.
 
-The partial-save result in the interaction evidence is not resolved by the
-post-create callback fix. The current page issues independent inserts with a new
-UUID for each entry; the native `term_create` handler calls `insert_term` once,
-and `insert_term` uses one ordinary SQLite `INSERT`. There is no batch transaction
-in this path. The dialog's callbacks are typed as returning `void`, although the
-page supplies async functions, and the dialog closes without awaiting them.
-Failures are handled by a per-item optimistic rollback and an error snackbar.
-This is source-traced and exercised with an injected repository failure, not a
-native fault injection.
+At the time this queue row was first recorded, the page issued independent
+inserts and closed without awaiting them; that is historical behavior, not the
+current Add term glossary path. The current Add term dialog sends all glossary
+lines through one generation-fenced native batch and updates the list only after
+the batch response. Replacement mode and the separate `createGlossaryTerms`
+paths (auto-learn, selected-text hotkey and edit-watch proposals) still use
+individual inserts. See the later [batch-wiring and uncertainty evidence](overlay-interaction-evidence.md#dictionary-glossary-batch-wired-supersedes-earlier-separate-insert-observations).
 
-Before choosing an implementation, trace the whole effect boundary: a failed
-response does not prove an insert never committed, list reads omit soft-deleted
-rows, and the create command currently rejects duplicate IDs. Consider an atomic
-batch command with stable operation/item identities and outcome reconciliation,
-or an explicitly partial workflow with stable IDs and a way to resolve unknown
-writes. Neither "retry all" with new IDs nor silent success after a callback
-error is acceptable. Account for concurrent local-data clear, a parent that
-unmounts or reopens, and another action touching a newly created row; do not
-replay cleared data or overwrite newer edits. Any change to native commands must
-include Tauri registration, generated bindings, preview command parity and real
-SQLite transaction tests, as well as upgrade/backward compatibility as relevant.
+The batch transaction prevents partial commits when an insert fails before
+commit, but a lost response after commit still leaves the renderer uncertain.
+There is no durable operation identity or authoritative result reconciliation;
+a refresh can race a delayed write, and the copyable draft is only in memory.
+The `term_create` command remains a single-row insert for the separate paths.
+These boundaries are source-traced and covered by mock, preview and isolated
+SQLite tests, not by a trusted packaged native fault-injection run.
+
+Required follow-up remains: distinguish a pre-commit rollback from a committed
+batch whose response is lost; make any retry safe without duplicating identical
+terms; handle clear, dismissal, a hung native invocation, and edits/deletes that
+race the uncertain result; and verify reload reads the exact producer's data.
+The native transaction tests, generation fencing and preview parity are useful
+evidence, but they do not supply durable reconciliation, crash/power-loss
+coverage, packaged IPC, or migration/backward-compatibility proof. Do not infer
+merge readiness from the atomic transaction alone.
 
 Required discriminating scenarios include: one item succeeds and the next
 fails; an insert commits but the response fails; the list/reconciliation read
@@ -191,9 +194,9 @@ The default and per-app style selectors lacked purpose-specific accessible names
 
 “New style” did not respond in the per-app Chromium fixture because a wrapper swallowed MUI Select's injected props. The direct-child fix and limited keyboard/pointer evidence are recorded in `overlay-interaction-evidence.md`. Separately, a nested edit button was not reached by Tab. The later independent-edit-menu follow-up removed the nested button and checked keyboard and pointer flows, focus return and unchanged selection in synthetic preview. See “Independent editing action for writing styles” in the interaction evidence. Native WebKit, screen-reader announcements, real persistence and localized/duplicate names remain unverified, so this is not a completed picker audit.
 
-#### Partial-save mitigation and remaining design work
+#### Add term transaction and remaining reconciliation work
 
-The Add term producer now stops on an unconfirmed item, and the dialog awaits it and retains a copyable draft with a warning instead of silently closing. This is intentionally **not** the atomic/stable-identity design above and does not clear the merge blocker. The new jsdom tests include a fake commit followed by a rejected response and a simulated clear between writes; the preview fault injection rejects before the second write. See `overlay-interaction-evidence.md` for exact coverage and limits, including an indefinitely pending save and the in-memory-only draft. Next, resolve stable operation identity, duplicate lines, ambiguous commit, deletion/edit races, durable outcome reconciliation and native transaction/clear tests; do not offer blind retry or mark the issue complete based on this mitigation.
+The Add term producer now sends glossary lines as one atomic SQLite batch, and the dialog awaits the result and retains a copyable in-memory draft with a warning when the response is unconfirmed. The batch is generation-fenced and the list is published only after a confirmed response; duplicate lines retain distinct generated IDs. A real pre-commit failure rolls the transaction back, but a lost response after commit can leave all rows saved while the UI still warns. There is no durable operation identity, authoritative reconciliation, durable draft, or safe automatic retry, so the merge blocker remains open. Focused JS/preview tests, isolated SQLite rollback/reopen tests, and process-termination checks are recorded in `overlay-interaction-evidence.md`; they do not prove packaged Tauri/SQLCipher behavior or power-loss recovery. A hung invocation still holds the local-data write lease and can delay clear. Continue with late-result, clear, draft recovery and retry-safe reconciliation design; do not offer blind retry or mark the issue complete based on the mitigation.
 
 #### Microphone settings at extreme effective zoom
 

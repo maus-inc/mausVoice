@@ -83,6 +83,15 @@ export const AudioDialog = () => {
               width: "calc(100% - 24px)",
               maxHeight: "calc(100% - 24px)",
             },
+            "@container (max-width: 280px)": {
+              "& .MuiDialogContent-root > .MuiStack-root": {
+                flexDirection: "column",
+                alignItems: "stretch",
+              },
+              "& .MuiDialogContent-root > .MuiStack-root > .MuiBox-root": {
+                alignSelf: "flex-end",
+              },
+            },
             "@container (max-width: 220px)": {
               "& .MuiDialogContent-root": {
                 flex: "0 0 auto",

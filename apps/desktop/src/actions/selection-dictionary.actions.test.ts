@@ -24,6 +24,14 @@ import {
   UNCONFIRMED_SELECTION_NOTICE_MS,
 } from "./selection-dictionary.actions";
 
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
 const intl = {
   formatMessage: (
     { defaultMessage }: { defaultMessage: string },
@@ -47,49 +55,52 @@ describe("selection dictionary hotkey", () => {
   });
 
   it("coalesces simultaneous hotkeys for the same normalized selection", async () => {
-    let finish!: (result: {
+    const firstRead = deferred<string | null>();
+    const secondRead = deferred<string | null>();
+    const pendingWrite = deferred<{
       created: { id: string }[];
       failed: number;
-    }) => void;
-    const pending = new Promise<{ created: { id: string }[]; failed: number }>(
-      (resolve) => {
-        finish = resolve;
-      },
-    );
-    mocks.create.mockReturnValue(pending);
+    }>();
+    mocks.create.mockReturnValue(pendingWrite.promise);
     mocks.invoke
-      .mockResolvedValueOnce(" Quokka ")
-      .mockResolvedValueOnce("qUoKkA");
+      .mockReturnValueOnce(firstRead.promise)
+      .mockReturnValueOnce(secondRead.promise);
     const first = addSelectedTextToDictionary(intl);
     const second = addSelectedTextToDictionary(intl);
-    await vi.waitFor(() => expect(mocks.create).toHaveBeenCalled());
-    // Let both selected-text reads resume before resolving the write.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const callsWhilePending = mocks.create.mock.calls.length;
-    finish({ created: [{ id: "a" }], failed: 0 });
-    await Promise.all([first, second]);
-    expect(callsWhilePending).toBe(1);
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+    firstRead.resolve(" Quokka ");
+    await vi.waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    secondRead.resolve("qUoKkA");
+    await second;
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    pendingWrite.resolve({ created: [{ id: "a" }], failed: 0 });
+    await first;
+    expect(mocks.notice).toHaveBeenCalledOnce();
   });
 
   it("does not serialize different selections behind one pending write", async () => {
-    let finish!: (value: { created: { id: string }[]; failed: number }) => void;
-    const pending = new Promise<{ created: { id: string }[]; failed: number }>(
-      (resolve) => {
-        finish = resolve;
-      },
-    );
+    const firstRead = deferred<string | null>();
+    const secondRead = deferred<string | null>();
+    const pendingWrite = deferred<{
+      created: { id: string }[];
+      failed: number;
+    }>();
     mocks.create
-      .mockReturnValueOnce(pending)
+      .mockReturnValueOnce(pendingWrite.promise)
       .mockResolvedValueOnce({ created: [{ id: "b" }], failed: 0 });
     mocks.invoke
-      .mockResolvedValueOnce("Quokka")
-      .mockResolvedValueOnce("Platypus");
+      .mockReturnValueOnce(firstRead.promise)
+      .mockReturnValueOnce(secondRead.promise);
     const first = addSelectedTextToDictionary(intl);
     const second = addSelectedTextToDictionary(intl);
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+    firstRead.resolve("Quokka");
+    await vi.waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
+    secondRead.resolve("Platypus");
     await second;
     expect(mocks.create).toHaveBeenCalledTimes(2);
     expect(mocks.notice).toHaveBeenCalledWith('Added "Platypus" to dictionary');
-    finish({ created: [{ id: "a" }], failed: 0 });
+    pendingWrite.resolve({ created: [{ id: "a" }], failed: 0 });
     await first;
   });
 
@@ -128,20 +139,31 @@ describe("selection dictionary hotkey", () => {
     );
   });
 
-  it("treats an unexpected rejection from the write as uncertain", async () => {
-    mocks.create.mockRejectedValue(new Error("response lost"));
+  it("treats an unexpected rejection from the write as uncertain without logging its contents", async () => {
+    mocks.create.mockRejectedValue(
+      new Error("private dictionary value: Quokka"),
+    );
     await addSelectedTextToDictionary(intl);
     expect(mocks.notice).toHaveBeenCalledWith(
       expect.stringContaining("may have been added"),
       expect.anything(),
     );
-    expect(mocks.error).toHaveBeenCalled();
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Could not confirm dictionary addition.",
+    );
+    expect(JSON.stringify(mocks.error.mock.calls)).not.toContain("Quokka");
   });
 
-  it("distinguishes selection-read failure before any write", async () => {
-    mocks.invoke.mockRejectedValue(new Error("selection unavailable"));
+  it("distinguishes selection-read failure without logging native error contents", async () => {
+    mocks.invoke.mockRejectedValue(
+      new Error("native error included private selection text"),
+    );
     await addSelectedTextToDictionary(intl);
     expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.error).toHaveBeenCalledWith("Could not read selected text.");
+    expect(JSON.stringify(mocks.error.mock.calls)).not.toContain(
+      "private selection text",
+    );
     expect(mocks.notice).toHaveBeenCalledWith("Could not read the selection.", {
       toastType: "error",
       duration: UNCONFIRMED_SELECTION_NOTICE_MS,
