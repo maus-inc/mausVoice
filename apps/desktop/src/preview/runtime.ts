@@ -857,25 +857,27 @@ class PreviewRuntime {
   }
 
   private dispatchVoiceActivation(command: string): unknown {
-    switch (command) {
-      case "voice_activation_status":
-        return this.database.preferences?.voiceActivationEnabled === true
+    const handlers: Record<string, () => unknown> = {
+      voice_activation_status: () =>
+        this.database.preferences?.voiceActivationEnabled === true
           ? "Armed"
-          : "Disabled";
-      case "voice_activation_test_phrase":
-        return { heard: "", detected: false };
-      case "voice_activation_record_sample":
-        return { id: null, heard: "", detected: false, durationMs: 0 };
-      case "voice_activation_sample_audio":
-        return [];
-      case "voice_activation_start":
-      case "voice_activation_stop":
-      case "voice_activation_decline":
-      case "voice_activation_delete_sample":
-        return undefined;
-      default:
-        throw new PreviewOperationError(command);
-    }
+          : "Disabled",
+      voice_activation_test_phrase: () => ({ heard: "", detected: false }),
+      voice_activation_record_sample: () => ({
+        id: null,
+        heard: "",
+        detected: false,
+        durationMs: 0,
+      }),
+      voice_activation_sample_audio: () => [],
+      voice_activation_start: () => undefined,
+      voice_activation_stop: () => undefined,
+      voice_activation_decline: () => undefined,
+      voice_activation_delete_sample: () => undefined,
+    };
+    const handler = handlers[command];
+    if (!handler) throw new PreviewOperationError(command);
+    return handler();
   }
 
   private dispatchUser(command: string, args: WireRecord): unknown {

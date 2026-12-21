@@ -249,6 +249,41 @@ const isLatinWordContinuation = (code: number): boolean => {
 };
 
 /**
+ * Whether the compact match starting at `from` sits on a valid word edge.
+ * A Latin edge needs a boundary, so `你好go` does not match inside
+ * `你好good`, while `你好go now` does because a space follows it.
+ */
+const compactCjkEdgesMatch = (
+  textChars: string[],
+  originalIndex: number[],
+  from: number,
+  phraseLength: number,
+  startsCjk: boolean,
+  endsCjk: boolean,
+): boolean => {
+  const begin = originalIndex[from];
+  const end = originalIndex[from + phraseLength - 1] + 1;
+  const before = begin > 0 ? textChars[begin - 1].codePointAt(0) : undefined;
+  const after =
+    end < textChars.length ? textChars[end].codePointAt(0) : undefined;
+  return (
+    (startsCjk || before === undefined || !isLatinWordContinuation(before)) &&
+    (endsCjk || after === undefined || !isLatinWordContinuation(after))
+  );
+};
+
+const compactMatchesAt = (
+  compactChars: string[],
+  phraseChars: string[],
+  from: number,
+): boolean => {
+  for (let offset = 0; offset < phraseChars.length; offset += 1) {
+    if (compactChars[from + offset] !== phraseChars[offset]) return false;
+  }
+  return true;
+};
+
+/**
  * Whitespace-free CJK match that mirrors `cjk_compact_spans` in `phrase.rs`.
  * A Latin edge still needs a word boundary, so `你好go` does not match inside
  * `你好good`, while `你好go now` does match because a space follows it.
@@ -266,29 +301,24 @@ const cjkCompactDetected = (text: string, phrase: string): boolean => {
   });
   const startsCjk = isCjk(phraseChars[0]);
   const endsCjk = isCjk(phraseChars[phraseChars.length - 1]);
-  let from = 0;
-  while (from <= compactChars.length - phraseChars.length) {
-    let matches = true;
-    for (let offset = 0; offset < phraseChars.length; offset += 1) {
-      if (compactChars[from + offset] !== phraseChars[offset]) {
-        matches = false;
-        break;
-      }
+  for (
+    let from = 0;
+    from <= compactChars.length - phraseChars.length;
+    from += 1
+  ) {
+    if (
+      compactMatchesAt(compactChars, phraseChars, from) &&
+      compactCjkEdgesMatch(
+        textChars,
+        originalIndex,
+        from,
+        phraseChars.length,
+        startsCjk,
+        endsCjk,
+      )
+    ) {
+      return true;
     }
-    if (matches) {
-      const begin = originalIndex[from];
-      const end = originalIndex[from + phraseChars.length - 1] + 1;
-      const before =
-        begin > 0 ? textChars[begin - 1].codePointAt(0) : undefined;
-      const after =
-        end < textChars.length ? textChars[end].codePointAt(0) : undefined;
-      const beforeOk =
-        startsCjk || before === undefined || !isLatinWordContinuation(before);
-      const afterOk =
-        endsCjk || after === undefined || !isLatinWordContinuation(after);
-      if (beforeOk && afterOk) return true;
-    }
-    from += 1;
   }
   return false;
 };
