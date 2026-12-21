@@ -1166,3 +1166,61 @@ The forced serial uncached Turbo run on staged tree
 was still conflicting at `e69cb5a` on the following remote check. This paragraph
 is documentation only; it does not close the native, ancestry, review or audit
 blockers.
+
+### Local Git ancestry integration
+
+The earlier content-only state has now been committed locally. The pending
+`07faa740` merge was recorded as `3673f07`, then the actual current base
+`a58f914` was merged as `cc33723`. Git's automatic merge produced no changes
+outside conflicted files; resolving the 22 conflicted paths to the previously
+integrated versions yielded exactly the same tree
+`9849814aa4cf6257fe92699cd8cf36f2c0d000bf` as before the merge. Thus the
+recent full verification applies to the same code and assets (the successor to
+verified `546f8d1` added only documentation), and `a58f914` is now a local
+ancestor. This records the prior base-content resolutions; it is not an
+independent new review of every resolution or native validation.
+
+An ordinary push was attempted and **failed**: the pre-push hook reported a
+missing or stale full-diff standards review, and its Rust gates could not find
+`cargo` on the default PATH. Cached lint, type-check and tests passed in that
+hook, but they do not replace the failed gates. The remote PR still has the old
+head and its conflict status; the local merge has not been published. Do not
+bypass the review or Rust gates, forge a receipt, or treat these local commits as
+hosted checks. A trusted native toolchain/dependency set and an honest full-diff
+review of the final head remain necessary. Earlier descriptions in this log
+of pending Git ancestry describe the state at those earlier points, not the
+current local graph.
+
+### Input-permission confirmation at compact size
+
+The System page's configure-input-permissions confirmation is a separate
+privileged-action surface. With a synthetic Windows, macOS or Linux platform
+and mocked bridge, the original shared dialog clipped the title and hid the
+permission explanation and actions at 360 × 380 with CSS zoom 2. It now opts
+into bounded whole-paper scrolling and initial focus on the named explanation.
+The platform-specific copy and existing single-owner native setup behavior are
+unchanged; users must scroll to reach the actions in the smallest test case.
+
+In Chromium, 24 platform/theme/size/zoom combinations read to the end of the
+explanation, canceled using the keyboard, returned focus to the trigger and
+made no mocked setup call. At 360 × 380 and CSS zoom 2, all ten catalogs, three
+platform-copy branches and both themes (60 cases) passed the same read/cancel
+checks. Twelve separate pointer-confirmation cases made exactly one mocked call
+returning cancelled. Three focused suites passed 14 tests, including the
+existing in-flight single-owner tests and a new no-call-on-cancel test;
+TypeScript, targeted oxlint and Fallow passed (Fallow warning verdict).
+The [before light](../assets/437-input-permissions/before-light-360-zoom2.png),
+[after light](../assets/437-input-permissions/after-light-360-zoom2.png),
+[before dark](../assets/437-input-permissions/before-dark-360-zoom2.png), and
+[after dark](../assets/437-input-permissions/after-dark-360-zoom2.png) captures
+are of the real page with synthetic Windows copy and a mocked native bridge.
+No actual system permissions or UAC requests were made. These observations do
+not establish native platform behavior, real OS scaling, assistive-technology
+behavior, or translation quality.
+
+The subsequent forced serial uncached Turbo run on staged tree
+`11502371692777a6b9d7967ed57149319411b56d` passed 22/22 tasks; desktop had
+6,900 passing tests and 54 skipped. The remote base was still `a58f914` and
+PR #454 still pointed to `e69cb5a` with conflicting mergeability at the next
+check. This documentation-only update does not resolve native validation,
+full-diff review, hosted checks or incomplete audit coverage.
