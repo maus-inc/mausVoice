@@ -5895,7 +5895,27 @@ mod tests {
 
     #[test]
     fn a_side_crossover_finishes_when_only_requested_frames_are_painted() {
-        fn contact(horizontal: bool, side: i8) -> WindowContact {
+        // Vary both the sampling interval and the interruption of the old
+        // trajectory. Reversals can start while the old dent is still growing
+        // or while it is falling toward the opposite edge.
+        for horizontal in [true, false] {
+            for wanted in [-1, 1] {
+                for dt in [0.001, 1.0 / 120.0, 1.0 / 60.0, 0.05] {
+                    for rise in [1, 3, 10, 30, 120] {
+                        for reverse in [0, 1, 3, 10, 30] {
+                            assert_crossover_lands(horizontal, wanted, dt, rise, reverse);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One crossover case: the rig leans toward `wanted`, reverses for `reverse`
+    /// frames, then is asked for `wanted` again. It must land on that side at full
+    /// depth, and stop asking for frames once it has.
+    fn assert_crossover_lands(horizontal: bool, wanted: i8, dt: f64, rise: usize, reverse: usize) {
+        let contact = |side: i8| {
             if horizontal {
                 WindowContact {
                     depth_x: 1.0,
@@ -5911,53 +5931,45 @@ mod tests {
                     toward_y: side,
                 }
             }
+        };
+        let mut rig = BoundaryRig::new();
+        rig.set_target(contact(wanted));
+        for _ in 0..rise {
+            rig.advance(RENDERER_STIFFNESS, dt, false);
+            rig.mark_painted();
         }
-        // Vary both the sampling interval and the interruption of the old
-        // trajectory. Reversals can start while the old dent is still growing
-        // or while it is falling toward the opposite edge.
-        for horizontal in [true, false] {
-            for wanted in [-1, 1] {
-                for dt in [0.001, 1.0 / 120.0, 1.0 / 60.0, 0.05] {
-                    for rise in [1, 3, 10, 30, 120] {
-                        for reverse in [0, 1, 3, 10, 30] {
-                            let mut rig = BoundaryRig::new();
-                            rig.set_target(contact(horizontal, wanted));
-                            for _ in 0..rise {
-                                rig.advance(RENDERER_STIFFNESS, dt, false);
-                                rig.mark_painted();
-                            }
-                            rig.set_target(contact(horizontal, -wanted));
-                            for _ in 0..reverse {
-                                rig.advance(RENDERER_STIFFNESS, dt, false);
-                                rig.mark_painted();
-                            }
-                            rig.set_target(contact(horizontal, wanted));
-                            for _ in 0..3000 {
-                                if !rig.needs_frame() {
-                                    break;
-                                }
-                                rig.advance(RENDERER_STIFFNESS, dt, false);
-                                rig.mark_painted();
-                            }
-                            let pose = rig.influence();
-                            let (depth, side) = if horizontal {
-                                (pose.depth_x, pose.toward_x)
-                            } else {
-                                (pose.depth_y, pose.toward_y)
-                            };
-                            assert_eq!(
-                                side, wanted,
-                                "wrong side: horizontal={horizontal}, wanted={wanted}, dt={dt}, rise={rise}, reverse={reverse}"
-                            );
-                            assert_eq!(
-                                depth, 1.0,
-                                "unfinished depth: horizontal={horizontal}, wanted={wanted}, dt={dt}, rise={rise}, reverse={reverse}"
-                            );
-                            assert!(!rig.needs_frame(), "landed shape keeps repainting");
-                        }
-                    }
-                }
+        rig.set_target(contact(-wanted));
+        for _ in 0..reverse {
+            rig.advance(RENDERER_STIFFNESS, dt, false);
+            rig.mark_painted();
+        }
+        rig.set_target(contact(wanted));
+        settle_painted(&mut rig, dt);
+        let pose = rig.influence();
+        let (depth, side) = if horizontal {
+            (pose.depth_x, pose.toward_x)
+        } else {
+            (pose.depth_y, pose.toward_y)
+        };
+        assert_eq!(
+            side, wanted,
+            "wrong side: horizontal={horizontal}, wanted={wanted}, dt={dt}, rise={rise}, reverse={reverse}"
+        );
+        assert_eq!(
+            depth, 1.0,
+            "unfinished depth: horizontal={horizontal}, wanted={wanted}, dt={dt}, rise={rise}, reverse={reverse}"
+        );
+        assert!(!rig.needs_frame(), "landed shape keeps repainting");
+    }
+
+    /// Advances and paints only while the rig asks for frames, up to a fixed cap.
+    fn settle_painted(rig: &mut BoundaryRig, dt: f64) {
+        for _ in 0..3000 {
+            if !rig.needs_frame() {
+                break;
             }
+            rig.advance(RENDERER_STIFFNESS, dt, false);
+            rig.mark_painted();
         }
     }
 

@@ -4243,53 +4243,111 @@ mod painted_deformation_tests {
         }
     }
 
+    /// The contact each blue-flash case paints against. Case 5 repeats case 0 with
+    /// the expand collapsed; case 4 is a seam, handled by the caller.
+    fn blue_flash_contact(case: usize) -> rust_pill_shared::boundary::WindowContact {
+        use rust_pill_shared::boundary::{WindowContact, PRESS_RIGHT};
+        match case {
+            0 | 5 => WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: PRESS_RIGHT,
+                toward_y: 0,
+            },
+            1 => WindowContact {
+                depth_x: 1.0,
+                depth_y: 1.0,
+                toward_x: -1,
+                toward_y: 1,
+            },
+            2 => WindowContact {
+                depth_x: 0.0,
+                depth_y: 1.0,
+                toward_x: 0,
+                toward_y: -1,
+            },
+            _ => WindowContact::NONE,
+        }
+    }
+
+    /// Lets the boundary settle over 60 frames. With `travel`, the pill moves by that
+    /// step each frame, so the lean samples are real.
+    fn settle_boundary(state: &PillState, travel: Option<(f64, f64)>) {
+        for frame in 0..60 {
+            if let Some((step_x, step_y)) = travel {
+                state.boundary.borrow().note_travel(
+                    frame as f64 * step_x,
+                    frame as f64 * step_y,
+                    1.0 / 60.0,
+                );
+            }
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+    }
+
+    /// Strokes one closed polygon, the way the flash is meant to look.
+    fn stroke_polygon(
+        cr: &cairo::Context,
+        points: &[(f64, f64)],
+        rgb: (f64, f64, f64),
+        alpha: f64,
+        width: f64,
+    ) {
+        let (first, rest) = points.split_first().unwrap();
+        cr.move_to(first.0, first.1);
+        for &(x, y) in rest {
+            cr.line_to(x, y);
+        }
+        cr.close_path();
+        cr.set_source_rgba(rgb.0, rgb.1, rgb.2, alpha);
+        cr.set_line_width(width);
+        cr.stroke().unwrap();
+    }
+
+    /// The reference the flash is compared against: the two contour rings, stroked
+    /// independently of the painter under test.
+    fn stroke_flash_reference(
+        expected: &cairo::ImageSurface,
+        state: &PillState,
+        body: &rust_pill_shared::boundary::BodyPlan,
+    ) {
+        let cr = cairo::Context::new(expected).expect("reference context");
+        let (ox, oy) = state.content_offset();
+        cr.translate(ox, oy);
+        for (outset, color, width) in [
+            (
+                FLASH_BLUE_INSET + 1.5,
+                FLASH_BLUE_GLOW_COLOR,
+                FLASH_BLUE_BORDER_WIDTH + 2.0,
+            ),
+            (FLASH_BLUE_INSET, FLASH_BLUE_COLOR, FLASH_BLUE_BORDER_WIDTH),
+        ] {
+            let alpha = if outset > FLASH_BLUE_INSET { 0.35 } else { 1.0 };
+            let contour = body.outline.outset(outset);
+            stroke_polygon(&cr, contour.points(), color, alpha, width);
+        }
+    }
+
     #[test]
     fn blue_flash_follows_painted_press_and_lean_contours() {
         with_gtk(|| {
-            use rust_pill_shared::boundary::{frame_for, WindowContact, PRESS_RIGHT};
+            use rust_pill_shared::boundary::frame_for;
             for case in 0..6 {
                 let state = recording_state();
                 if case == 5 {
                     state.expand_t.set(0.0);
                 }
-                let contact = match case {
-                    0 | 5 => WindowContact {
-                        depth_x: 1.0,
-                        depth_y: 0.0,
-                        toward_x: PRESS_RIGHT,
-                        toward_y: 0,
-                    },
-                    1 => WindowContact {
-                        depth_x: 1.0,
-                        depth_y: 1.0,
-                        toward_x: -1,
-                        toward_y: 1,
-                    },
-                    2 => WindowContact {
-                        depth_x: 0.0,
-                        depth_y: 1.0,
-                        toward_x: 0,
-                        toward_y: -1,
-                    },
-                    _ => WindowContact::NONE,
-                };
-                state.boundary.borrow_mut().set_target(contact);
+                state
+                    .boundary
+                    .borrow_mut()
+                    .set_target(blue_flash_contact(case));
                 if case == 4 {
                     engage_test_seam(&state);
                 }
-                for frame in 0..60 {
-                    if case == 3 {
-                        state.boundary.borrow().note_travel(
-                            frame as f64 * 8.0,
-                            frame as f64 * -3.0,
-                            1.0 / 60.0,
-                        );
-                    }
-                    state
-                        .boundary
-                        .borrow_mut()
-                        .advance(200.0, 1.0 / 60.0, false);
-                }
+                settle_boundary(&state, (case == 3).then_some((8.0, -3.0)));
                 let ww = state.draw_width.get();
                 let wh = state.draw_height.get();
                 let (transform, body) = frame_for(
@@ -4311,31 +4369,7 @@ mod painted_deformation_tests {
                     baseline.stride as i32,
                 )
                 .expect("reference surface");
-                {
-                    let cr = cairo::Context::new(&expected).expect("reference context");
-                    let (ox, oy) = state.content_offset();
-                    cr.translate(ox, oy);
-                    for (outset, color, width) in [
-                        (
-                            FLASH_BLUE_INSET + 1.5,
-                            FLASH_BLUE_GLOW_COLOR,
-                            FLASH_BLUE_BORDER_WIDTH + 2.0,
-                        ),
-                        (FLASH_BLUE_INSET, FLASH_BLUE_COLOR, FLASH_BLUE_BORDER_WIDTH),
-                    ] {
-                        let contour = body.outline.outset(outset);
-                        let (first, rest) = contour.points().split_first().unwrap();
-                        cr.move_to(first.0, first.1);
-                        for &(x, y) in rest {
-                            cr.line_to(x, y);
-                        }
-                        cr.close_path();
-                        let alpha = if outset > FLASH_BLUE_INSET { 0.35 } else { 1.0 };
-                        cr.set_source_rgba(color.0, color.1, color.2, alpha);
-                        cr.set_line_width(width);
-                        cr.stroke().unwrap();
-                    }
-                }
+                stroke_flash_reference(&expected, &state, &body);
                 state.flash_blue_active.set(true);
                 state.flash_blue_elapsed.set(FLASH_BLUE_DURATION / 2.0);
                 let actual = paint(&state);
@@ -4353,52 +4387,94 @@ mod painted_deformation_tests {
         });
     }
 
+    /// Recording of the ring painter, used as the reference for the long-press ring.
+    struct ReferenceRing<'a>(&'a cairo::Context);
+
+    impl rust_pill_shared::RingPainter for ReferenceRing<'_> {
+        fn set_round_caps(&mut self) {
+            self.0.set_line_cap(cairo::LineCap::Round);
+        }
+        fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
+            self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+            self.0.set_line_width(width);
+            self.0.new_sub_path();
+        }
+        fn move_to(&mut self, x: f64, y: f64) {
+            self.0.move_to(x, y);
+        }
+        fn line_to(&mut self, x: f64, y: f64) {
+            self.0.line_to(x, y);
+        }
+        fn stroke(&mut self) {
+            self.0.stroke().unwrap();
+        }
+        fn fill_circle(&mut self, x: f64, y: f64, radius: f64, rgba: [f64; 4]) {
+            self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+            self.0.new_sub_path();
+            self.0.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+            self.0.fill().unwrap();
+        }
+        fn shaded_segments<I: Iterator<Item = rust_pill_shared::RingSegment>>(
+            &mut self,
+            segments: I,
+        ) {
+            for s in segments {
+                self.0.set_line_width(s.width);
+                self.0
+                    .set_source_rgba(s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3]);
+                self.0.move_to(s.x1, s.y1);
+                self.0.line_to(s.x2, s.y2);
+                self.0.stroke().unwrap();
+            }
+        }
+    }
+
+    /// Drives one ring case to the state under test: an optional locate ramp of
+    /// `ticks` frames, then the arm pulse, with both halos active.
+    fn drive_ring_case(state: &PillState, ticks: usize) {
+        state.ring.start_locate(Default::default());
+        for _ in 0..ticks {
+            state.ring.tick(Default::default(), 1.0 / 60.0);
+        }
+        state.ring.arm();
+        for _ in 0..12 {
+            state.ring.tick(Default::default(), 1.0 / 60.0);
+        }
+        assert!(state.ring.alpha() > 0.0);
+        assert!(rust_pill_shared::pulse_is_running(state.ring.arm_pulse()));
+        assert!(
+            rust_pill_shared::pulse_progress(state.ring.arm_pulse())
+                > rust_pill_shared::RING_PULSE_ECHO_DELAY,
+            "both halos must be active"
+        );
+    }
+
+    /// Paints the ring onto the reference surface, through the contour it is meant to follow.
+    fn paint_ring_reference(
+        expected: &cairo::ImageSurface,
+        state: &PillState,
+        rect: (f64, f64, f64, f64),
+        body: &rust_pill_shared::boundary::BodyPlan,
+    ) {
+        let (x, y, w, h) = rect;
+        let cr = cairo::Context::new(expected).unwrap();
+        let (ox, oy) = state.content_offset();
+        cr.translate(ox, oy);
+        cr.set_line_cap(cairo::LineCap::Round);
+        cr.set_line_join(cairo::LineJoin::Round);
+        assert!(rust_pill_shared::paint_ring_frame_on_body(
+            &mut ReferenceRing(&cr),
+            state,
+            rust_pill_shared::PillRect::new(x, y, w, h),
+            body,
+            rust_pill_shared::LONG_PRESS_OUTLINE_COLOR
+        ));
+    }
+
     #[test]
     fn long_press_ring_and_pulse_follow_the_painted_contour() {
         with_gtk(|| {
-            use rust_pill_shared::{
-                boundary::{frame_for, WindowContact, PRESS_RIGHT},
-                RingPainter,
-            };
-            struct ReferenceRing<'a>(&'a cairo::Context);
-            impl RingPainter for ReferenceRing<'_> {
-                fn set_round_caps(&mut self) {
-                    self.0.set_line_cap(cairo::LineCap::Round);
-                }
-                fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
-                    self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
-                    self.0.set_line_width(width);
-                    self.0.new_sub_path();
-                }
-                fn move_to(&mut self, x: f64, y: f64) {
-                    self.0.move_to(x, y);
-                }
-                fn line_to(&mut self, x: f64, y: f64) {
-                    self.0.line_to(x, y);
-                }
-                fn stroke(&mut self) {
-                    self.0.stroke().unwrap();
-                }
-                fn fill_circle(&mut self, x: f64, y: f64, radius: f64, rgba: [f64; 4]) {
-                    self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
-                    self.0.new_sub_path();
-                    self.0.arc(x, y, radius, 0.0, std::f64::consts::TAU);
-                    self.0.fill().unwrap();
-                }
-                fn shaded_segments<I: Iterator<Item = rust_pill_shared::RingSegment>>(
-                    &mut self,
-                    segments: I,
-                ) {
-                    for s in segments {
-                        self.0.set_line_width(s.width);
-                        self.0
-                            .set_source_rgba(s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3]);
-                        self.0.move_to(s.x1, s.y1);
-                        self.0.line_to(s.x2, s.y2);
-                        self.0.stroke().unwrap();
-                    }
-                }
-            }
+            use rust_pill_shared::boundary::{frame_for, WindowContact, PRESS_RIGHT};
             for (ticks, seam, collapsed) in [
                 (8, false, false),
                 (24, false, false),
@@ -4423,18 +4499,7 @@ mod painted_deformation_tests {
                     }
                 };
                 state.boundary.borrow_mut().set_target(contact);
-                for frame in 0..60 {
-                    if !seam {
-                        state
-                            .boundary
-                            .borrow()
-                            .note_travel(frame as f64 * 5.0, 0.0, 1.0 / 60.0);
-                    }
-                    state
-                        .boundary
-                        .borrow_mut()
-                        .advance(200.0, 1.0 / 60.0, false);
-                }
+                settle_boundary(&state, (!seam).then_some((5.0, 0.0)));
                 let (ww, wh) = (state.draw_width.get(), state.draw_height.get());
                 let (x, y, w, h) = crate::draw::pill_position(&state, ww, wh);
                 let (transform, body) =
@@ -4444,21 +4509,7 @@ mod painted_deformation_tests {
                     assert!(!transform.has_deformed_contour());
                 }
                 let baseline = paint(&state);
-                state.ring.start_locate(Default::default());
-                for _ in 0..ticks {
-                    state.ring.tick(Default::default(), 1.0 / 60.0);
-                }
-                state.ring.arm();
-                for _ in 0..12 {
-                    state.ring.tick(Default::default(), 1.0 / 60.0);
-                }
-                assert!(state.ring.alpha() > 0.0);
-                assert!(rust_pill_shared::pulse_is_running(state.ring.arm_pulse()));
-                assert!(
-                    rust_pill_shared::pulse_progress(state.ring.arm_pulse())
-                        > rust_pill_shared::RING_PULSE_ECHO_DELAY,
-                    "both halos must be active"
-                );
+                drive_ring_case(&state, ticks);
                 let mut expected = cairo::ImageSurface::create_for_data(
                     baseline.pixels,
                     cairo::Format::ARgb32,
@@ -4467,20 +4518,7 @@ mod painted_deformation_tests {
                     baseline.stride as i32,
                 )
                 .unwrap();
-                {
-                    let cr = cairo::Context::new(&expected).unwrap();
-                    let (ox, oy) = state.content_offset();
-                    cr.translate(ox, oy);
-                    cr.set_line_cap(cairo::LineCap::Round);
-                    cr.set_line_join(cairo::LineJoin::Round);
-                    assert!(rust_pill_shared::paint_ring_frame_on_body(
-                        &mut ReferenceRing(&cr),
-                        &*state,
-                        rust_pill_shared::PillRect::new(x, y, w, h),
-                        &body,
-                        rust_pill_shared::LONG_PRESS_OUTLINE_COLOR
-                    ));
-                }
+                paint_ring_reference(&expected, &state, (x, y, w, h), &body);
                 let actual = paint(&state);
                 let reference = expected.data().unwrap();
                 let delta: u64 = reference

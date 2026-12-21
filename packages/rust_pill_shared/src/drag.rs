@@ -231,6 +231,19 @@ pub struct DragController {
     launch_vy: f64,
 }
 
+/// The geometry a settle target was mapped against. Work dimensions only decide
+/// whether edge mapping is active; bounds and exposed sides decide the map. Invalid
+/// work sizes are ignored, so a NaN does not look like a topology change each frame.
+fn settle_geometry(frame: &DragFrame) -> (DragBounds, Option<EdgeMask>) {
+    (
+        frame.bounds,
+        frame
+            .edge_work
+            .filter(EdgeWork::active)
+            .map(|work| work.edges),
+    )
+}
+
 fn bounded_launch_velocity(velocity: f64, displacement: f64) -> f64 {
     let limit = displacement * SETTLE_STIFFNESS.sqrt();
     velocity.clamp(limit.min(0.0), limit.max(0.0))
@@ -582,151 +595,144 @@ impl DragController {
     /// One frame of the release settle: a critically damped spring toward the
     /// glide target, integrated in substeps. Launch velocity is bounded to
     /// approach the clamped target without overshooting it.
-    fn track_settle(&mut self, frame: &DragFrame, dt: f64) -> DragOutput {
-        let speed = (self.release_vx * self.release_vx + self.release_vy * self.release_vy).sqrt();
-        // Work dimensions only control whether edge mapping is active; bounds and
-        // exposed sides determine the map itself. Ignore invalid work sizes so a
-        // NaN does not look like a topology change on every frame.
-        let geometry = (
-            frame.bounds,
-            frame
-                .edge_work
-                .filter(EdgeWork::active)
-                .map(|work| work.edges),
+    /// Re-maps the unmapped glide destination after the frame's geometry changed.
+    fn remap_settle_target(&mut self, frame: &DragFrame, (tx, ty): (f64, f64)) -> (f64, f64) {
+        // Re-map the original unmapped glide destination, not the already
+        // mapped target or spring position. That lets an exposed edge gain
+        // its gap and an opened seam recover the original destination.
+        let raw = self.settle_raw_target.unwrap_or((tx, ty));
+        let raw = frame.bounds.clamp_point(raw.0, raw.1);
+        let bounds = frame.bounds;
+        let mapped = rest_point(
+            raw.0,
+            raw.1,
+            (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
+            frame.edge_work,
         );
-        let (tx, ty) = match self.settle_target {
-            Some((tx, ty)) if self.settle_geometry == Some(geometry) => (tx, ty),
-            Some((tx, ty)) => {
-                // Re-map the original unmapped glide destination, not the already
-                // mapped target or spring position. That lets an exposed edge gain
-                // its gap and an opened seam recover the original destination.
-                let raw = self.settle_raw_target.unwrap_or((tx, ty));
-                let raw = frame.bounds.clamp_point(raw.0, raw.1);
-                let bounds = frame.bounds;
-                let mapped = rest_point(
-                    raw.0,
-                    raw.1,
-                    (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
-                    frame.edge_work,
-                );
-                let target = frame.bounds.clamp_point(mapped.0, mapped.1);
-                self.settle_target = Some(target);
-                self.settle_geometry = Some(geometry);
-                // Keep the current trajectory, but bound its velocity to the new
-                // target. A new target also gets a full settle instead of snapping
-                // immediately because the old target had nearly timed out.
-                self.settle_vx = bounded_launch_velocity(self.settle_vx, target.0 - self.settle_x);
-                self.settle_vy = bounded_launch_velocity(self.settle_vy, target.1 - self.settle_y);
-                self.settle_elapsed = 0.0;
-                target
-            }
-            None => {
-                // Recover the raw release origin, not the already edge-mapped
-                // held output. Map the destination exactly once; both spring
-                // state and target then remain in displayed coordinates.
-                let (px, py) = self
-                    .release_anchor
-                    .unwrap_or((self.settle_x + self.grab_dx, self.settle_y + self.grab_dy));
-                let origin = frame
-                    .bounds
-                    .clamp_point(px - self.grab_dx, py - self.grab_dy);
-                let (gx, gy) = if frame.reduced_motion || speed < SETTLE_MIN_FLING_SPEED {
-                    (0.0, 0.0)
-                } else {
-                    bounded_glide(
-                        self.release_vx * SETTLE_GLIDE_TIME,
-                        self.release_vy * SETTLE_GLIDE_TIME,
-                    )
-                };
-                let raw = frame.bounds.clamp_point(origin.0 + gx, origin.1 + gy);
-                let bounds = frame.bounds;
-                let mapped = rest_point(
-                    raw.0,
-                    raw.1,
-                    (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
-                    frame.edge_work,
-                );
-                // The edge map can expand distances inside its transition, so the
-                // cap is applied again in displayed coordinates. It is applied to the
-                // *glide* alone, though, not to the edge correction riding on it.
-                //
-                // The correction is mandatory: `rest_point` is what puts the drop on
-                // the resting line, and a cap that scaled it would land the pill inside
-                // the gap the drag map promises it will never rest in. The two parts
-                // are separable -- `raw` is the glided point and `mapped` is where the
-                // edge map moved it -- so the correction is measured off the vector
-                // and only what is left over is capped.
-                let correction = (mapped.0 - raw.0, mapped.1 - raw.1);
-                let budget = (SETTLE_MAX_GLIDE - correction.0.hypot(correction.1)).max(0.0);
-                let glide = (raw.0 - self.settle_x, raw.1 - self.settle_y);
-                let glide_distance = glide.0.hypot(glide.1);
-                let glide = if glide_distance > budget {
-                    let scale = if glide_distance > 0.0 {
-                        budget / glide_distance
-                    } else {
-                        0.0
-                    };
-                    (glide.0 * scale, glide.1 * scale)
-                } else {
-                    glide
-                };
-                // `rest_point` again rather than adding `correction` back by hand: a
-                // capped glide can cross into a different edge's transition, and the
-                // map is the answer, not the delta it happened to apply this time.
-                let map_target = |fraction: f64| {
-                    let raw = (
-                        self.settle_x + glide.0 * fraction,
-                        self.settle_y + glide.1 * fraction,
-                    );
-                    let mapped = rest_point(
-                        raw.0,
-                        raw.1,
-                        (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
-                        frame.edge_work,
-                    );
-                    (raw, frame.bounds.clamp_point(mapped.0, mapped.1))
-                };
-                let (mut raw_target, mut clamped) = map_target(1.0);
-                if (clamped.0 - self.settle_x).hypot(clamped.1 - self.settle_y) > SETTLE_MAX_GLIDE {
-                    // Mapping a shortened glide can introduce a *new* edge
-                    // correction. Search for a raw point whose mapped destination
-                    // is within the cap, rather than scaling the mandatory resting
-                    // gap. Keep only tested feasible candidates: no monotonicity of
-                    // the combined distance is needed to preserve the cap.
-                    let (mut low, mut high) = (0.0, 1.0);
-                    (raw_target, clamped) = map_target(low);
-                    if (clamped.0 - self.settle_x).hypot(clamped.1 - self.settle_y)
+        let target = frame.bounds.clamp_point(mapped.0, mapped.1);
+        self.settle_target = Some(target);
+        self.settle_geometry = Some(settle_geometry(frame));
+        // Keep the current trajectory, but bound its velocity to the new
+        // target. A new target also gets a full settle instead of snapping
+        // immediately because the old target had nearly timed out.
+        self.settle_vx = bounded_launch_velocity(self.settle_vx, target.0 - self.settle_x);
+        self.settle_vy = bounded_launch_velocity(self.settle_vy, target.1 - self.settle_y);
+        self.settle_elapsed = 0.0;
+        target
+    }
+
+    /// Starts a settle from the release: the glide, mapped onto the resting gap and capped.
+    fn start_settle(&mut self, frame: &DragFrame, speed: f64) -> (f64, f64) {
+        // Recover the raw release origin, not the already edge-mapped
+        // held output. Map the destination exactly once; both spring
+        // state and target then remain in displayed coordinates.
+        let (px, py) = self
+            .release_anchor
+            .unwrap_or((self.settle_x + self.grab_dx, self.settle_y + self.grab_dy));
+        let origin = frame
+            .bounds
+            .clamp_point(px - self.grab_dx, py - self.grab_dy);
+        let (gx, gy) = if frame.reduced_motion || speed < SETTLE_MIN_FLING_SPEED {
+            (0.0, 0.0)
+        } else {
+            bounded_glide(
+                self.release_vx * SETTLE_GLIDE_TIME,
+                self.release_vy * SETTLE_GLIDE_TIME,
+            )
+        };
+        let raw = frame.bounds.clamp_point(origin.0 + gx, origin.1 + gy);
+        let bounds = frame.bounds;
+        let mapped = rest_point(
+            raw.0,
+            raw.1,
+            (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
+            frame.edge_work,
+        );
+        // The edge map can expand distances inside its transition, so the
+        // cap is applied again in displayed coordinates. It is applied to the
+        // *glide* alone, though, not to the edge correction riding on it.
+        //
+        // The correction is mandatory: `rest_point` is what puts the drop on
+        // the resting line, and a cap that scaled it would land the pill inside
+        // the gap the drag map promises it will never rest in. The two parts
+        // are separable -- `raw` is the glided point and `mapped` is where the
+        // edge map moved it -- so the correction is measured off the vector
+        // and only what is left over is capped.
+        let correction = (mapped.0 - raw.0, mapped.1 - raw.1);
+        let budget = (SETTLE_MAX_GLIDE - correction.0.hypot(correction.1)).max(0.0);
+        let glide = (raw.0 - self.settle_x, raw.1 - self.settle_y);
+        let glide_distance = glide.0.hypot(glide.1);
+        let glide = if glide_distance > budget {
+            let scale = if glide_distance > 0.0 {
+                budget / glide_distance
+            } else {
+                0.0
+            };
+            (glide.0 * scale, glide.1 * scale)
+        } else {
+            glide
+        };
+        // `rest_point` again rather than adding `correction` back by hand: a
+        // capped glide can cross into a different edge's transition, and the
+        // map is the answer, not the delta it happened to apply this time.
+        let map_target = |fraction: f64| {
+            let raw = (
+                self.settle_x + glide.0 * fraction,
+                self.settle_y + glide.1 * fraction,
+            );
+            let mapped = rest_point(
+                raw.0,
+                raw.1,
+                (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y),
+                frame.edge_work,
+            );
+            (raw, frame.bounds.clamp_point(mapped.0, mapped.1))
+        };
+        let (mut raw_target, mut clamped) = map_target(1.0);
+        if (clamped.0 - self.settle_x).hypot(clamped.1 - self.settle_y) > SETTLE_MAX_GLIDE {
+            // Mapping a shortened glide can introduce a *new* edge
+            // correction. Search for a raw point whose mapped destination
+            // is within the cap, rather than scaling the mandatory resting
+            // gap. Keep only tested feasible candidates: no monotonicity of
+            // the combined distance is needed to preserve the cap.
+            let (mut low, mut high) = (0.0, 1.0);
+            (raw_target, clamped) = map_target(low);
+            if (clamped.0 - self.settle_x).hypot(clamped.1 - self.settle_y) <= SETTLE_MAX_GLIDE {
+                for _ in 0..48 {
+                    let middle = (low + high) / 2.0;
+                    let candidate = map_target(middle);
+                    if (candidate.1 .0 - self.settle_x).hypot(candidate.1 .1 - self.settle_y)
                         <= SETTLE_MAX_GLIDE
                     {
-                        for _ in 0..48 {
-                            let middle = (low + high) / 2.0;
-                            let candidate = map_target(middle);
-                            if (candidate.1 .0 - self.settle_x)
-                                .hypot(candidate.1 .1 - self.settle_y)
-                                <= SETTLE_MAX_GLIDE
-                            {
-                                low = middle;
-                                (raw_target, clamped) = candidate;
-                            } else {
-                                high = middle;
-                            }
-                        }
+                        low = middle;
+                        (raw_target, clamped) = candidate;
+                    } else {
+                        high = middle;
                     }
-                    // When even the zero-glide correction exceeds the cap, a
-                    // changed work area makes both constraints impossible; keep
-                    // the hard clamp and resting gap instead of parking outside it.
                 }
-                self.settle_target = Some(clamped);
-                self.settle_raw_target = Some(raw_target);
-                self.settle_geometry = Some(geometry);
-                // Critical damping alone cannot prevent overshoot when the
-                // launch velocity exceeds the distance remaining to the cap.
-                let room_x = clamped.0 - self.settle_x;
-                let room_y = clamped.1 - self.settle_y;
-                self.settle_vx = bounded_launch_velocity(self.launch_vx, room_x);
-                self.settle_vy = bounded_launch_velocity(self.launch_vy, room_y);
-                clamped
             }
+            // When even the zero-glide correction exceeds the cap, a
+            // changed work area makes both constraints impossible; keep
+            // the hard clamp and resting gap instead of parking outside it.
+        }
+        self.settle_target = Some(clamped);
+        self.settle_raw_target = Some(raw_target);
+        self.settle_geometry = Some(settle_geometry(frame));
+        // Critical damping alone cannot prevent overshoot when the
+        // launch velocity exceeds the distance remaining to the cap.
+        let room_x = clamped.0 - self.settle_x;
+        let room_y = clamped.1 - self.settle_y;
+        self.settle_vx = bounded_launch_velocity(self.launch_vx, room_x);
+        self.settle_vy = bounded_launch_velocity(self.launch_vy, room_y);
+        clamped
+    }
+
+    fn track_settle(&mut self, frame: &DragFrame, dt: f64) -> DragOutput {
+        let speed = (self.release_vx * self.release_vx + self.release_vy * self.release_vy).sqrt();
+        let (tx, ty) = match self.settle_target {
+            Some((tx, ty)) if self.settle_geometry == Some(settle_geometry(frame)) => (tx, ty),
+            Some(raw) => self.remap_settle_target(frame, raw),
+            None => self.start_settle(frame, speed),
         };
 
         if frame.reduced_motion {
