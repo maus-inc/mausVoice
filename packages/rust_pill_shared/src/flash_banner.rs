@@ -1572,6 +1572,11 @@ pub trait FlashHost {
         *self.flash_action_label().borrow_mut() = None;
         *self.flash_reject_action().borrow_mut() = None;
         *self.flash_reject_action_label().borrow_mut() = None;
+        // A celebration has no buttons, so it yields the strip the way an
+        // informational toast does. Left set, an outcome from a moment earlier
+        // would keep the banner pinned over the style tooltip for the whole
+        // celebration.
+        self.keeps_strip().set(false);
         self.flash_visible().set(true);
         self.flash_timer().set(duration);
         // Clearing the recorded centre is the same guard as the line count:
@@ -2172,6 +2177,20 @@ mod tests {
         assert!(
             !state.indicator.keeps_strip.get(),
             "an informational toast yields the strip to the style tooltip"
+        );
+    }
+
+    #[test]
+    fn a_celebration_yields_the_strip_an_outcome_was_holding() {
+        let state = StubState::default();
+        state.show_outcome("Audio not saved", OutcomeTone::Error, 4_000, 1);
+        assert!(state.indicator.keeps_strip.get());
+
+        state.celebrate("7 day streak", 3.0);
+
+        assert!(
+            !state.indicator.keeps_strip.get(),
+            "a celebration has no button, so it yields the strip to the style tooltip"
         );
     }
 
