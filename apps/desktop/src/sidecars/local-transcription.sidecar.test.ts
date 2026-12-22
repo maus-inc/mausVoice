@@ -163,3 +163,100 @@ describe("LocalTranscriptionSidecar abort handling", () => {
     expect(secureFetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe("LocalTranscriptionSidecar stale session handling", () => {
+  const streamingInput = {
+    model: "tiny" as const,
+    sampleRate: 16000,
+    preferGpu: false,
+  };
+
+  const prepare = async () => {
+    const sidecar = new LocalTranscriptionSidecar("cpu");
+    const internals = sidecar as unknown as SidecarInternals;
+    vi.spyOn(sidecar, "ensureStarted").mockResolvedValue({
+      baseUrl: "http://127.0.0.1:1",
+    } as Awaited<ReturnType<typeof sidecar.ensureStarted>>);
+    vi.spyOn(internals, "ensureModelReady").mockResolvedValue();
+    return { sidecar, internals };
+  };
+
+  it("reports a session the sidecar already dropped as one actionable error", async () => {
+    const { sidecar, internals } = await prepare();
+    const resetRuntime = vi
+      .spyOn(internals, "resetRuntime")
+      .mockResolvedValue();
+    const calls: string[] = [];
+    secureFetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const call = `${init?.method ?? "GET"} ${new URL(url).pathname}`;
+      calls.push(call);
+      if (call === "POST /v1/transcriptions/sessions") {
+        return Promise.resolve(json({ sessionId: "s1" }));
+      }
+      if (call === "POST /v1/transcriptions/sessions/s1/finalize") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: {
+                code: "session_not_found",
+                message:
+                  "transcription session does not exist or has already completed",
+              },
+            }),
+            { status: 404, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(json({}));
+    });
+
+    const session = await sidecar.createStreamingSession(streamingInput);
+    session.writeAudioChunk(new Float32Array(16));
+
+    await expect(session.finalize()).rejects.toThrow(
+      "does not exist or has already completed",
+    );
+    expect(calls.filter((call) => call.endsWith("/finalize"))).toHaveLength(1);
+    expect(resetRuntime).not.toHaveBeenCalled();
+  });
+
+  it("keeps the transcript when the sidecar dropped the session before release", async () => {
+    const { sidecar } = await prepare();
+    secureFetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const call = `${init?.method ?? "GET"} ${new URL(url).pathname}`;
+      if (call === "POST /v1/transcriptions/sessions") {
+        return Promise.resolve(json({ sessionId: "s1" }));
+      }
+      if (call === "POST /v1/transcriptions/sessions/s1/finalize") {
+        return Promise.resolve(
+          json({
+            text: "hello",
+            model: "tiny",
+            inferenceDevice: "CPU",
+            durationMs: 1,
+            segments: [],
+          }),
+        );
+      }
+      if (call === "DELETE /v1/transcriptions/sessions/s1") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              error: {
+                code: "session_not_found",
+                message: "transcription session does not exist",
+              },
+            }),
+            { status: 404, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(json({}));
+    });
+
+    const session = await sidecar.createStreamingSession(streamingInput);
+    session.writeAudioChunk(new Float32Array(16));
+
+    await expect(session.finalize()).resolves.toMatchObject({ text: "hello" });
+  });
+});

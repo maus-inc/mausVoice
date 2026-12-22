@@ -73,3 +73,44 @@ A CPU with AVX and no F16C is now refused rather than served slowly. Serving bot
 would need runtime dispatch between ggml variants, which is `GGML_BACKEND_DL`
 plus shipping every variant, or two sidecar binaries selected at startup. That is
 a packaging change across three platforms and is not part of this fix.
+
+## Reproduction on 2026-12-22
+
+Both variants were rebuilt from this tree and the flag was read back from the
+CMake cache rather than trusted from the directory name. `GGML_AVX:BOOL=ON` and
+`GGML_F16C:BOOL=ON` for the shipped toolchain,
+`GGML_F16C:BOOL=OFF` for the comparison copy of
+`cmake/linux-ci-toolchain.cmake`.
+
+    CARGO_TARGET_DIR=/tmp/rt-f16c CMAKE_TOOLCHAIN_FILE=.../linux-ci-toolchain.cmake \
+      cargo build --locked --release --bin rust-transcription-cpu
+    CARGO_TARGET_DIR=/tmp/rt-nof16c CMAKE_TOOLCHAIN_FILE=/tmp/nof16c-toolchain.cmake \
+      cargo build --locked --release --bin rust-transcription-cpu
+
+Each server ran with `RUST_TRANSCRIPTION_MODELS_DIR` pointing at `ggml-tiny.bin`
+and `ggml-base.bin`. The request is the sidecar's own HTTP session API, the same
+one the desktop calls: create a session, append 8 s of 44.1 kHz float32 audio
+from `apps/desktop/test/assets/transcript-0.wav`, finalize, read `text`.
+
+| build | model | clip | finalize time |
+| --- | --- | --- | --- |
+| AVX plus F16C | Tiny | 8 s | 2.08 s |
+| AVX only | Tiny | 8 s | 15.35 s |
+| AVX plus F16C | Base | 8 s | 3.10 s |
+| AVX only | Base | 8 s | 19.26 s |
+
+That is 7.4x on Tiny and 6.2x on Base on a 4 core sandbox, the same direction
+and close to the 6.9x and 7.9x recorded above on a different clip set.
+
+The runtime proof that the shipped baseline actually transcribes is separate
+from the timing. The F16C release build took all 44.1 s of the fixture in 12
+streamed chunks and returned this in 22.8 s on Tiny.
+
+    The morning light slipped through the blinds in thin bright stripes, turning
+    dust into slow-moving constellations, and making the room feel briefly
+    waitless.
+
+Session lifecycle on the same run: a second finalize replays the stored result
+instead of failing, append to a finished session returns 404 `session_not_found`,
+finalize of an unknown id returns 404 `session_not_found`, and DELETE after
+finalize returns 200. No request hung and no entry stayed stuck.
