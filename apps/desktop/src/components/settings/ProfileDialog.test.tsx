@@ -521,9 +521,20 @@ describe("ProfileDialog", () => {
         "the Discard confirmation",
       ).click(),
     );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 350));
-    });
+    // The exit choreography spans two nesting modals, so the flag flips and
+    // focus moves only once their transitions finish. Flush React work in
+    // bounded steps instead of sleeping for a fixed wall-clock guess.
+    for (
+      let attempt = 0;
+      attempt < 80 &&
+      (getAppState().settings.profileDialogOpen ||
+        document.activeElement !== opener);
+      attempt += 1
+    ) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    }
     expect(getAppState().settings.profileDialogOpen).toBe(false);
     // The discard path hands focus back through two nesting modals, which is
     // the step a keyboard user feels. It has to land on the opener.
