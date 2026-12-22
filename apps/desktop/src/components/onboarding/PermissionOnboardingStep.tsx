@@ -302,6 +302,8 @@ const PermissionStatusChip = ({
     <Stack
       direction="row"
       spacing={0.85}
+      role="status"
+      aria-live="polite"
       sx={{
         alignItems: "center",
         color: status.color,
