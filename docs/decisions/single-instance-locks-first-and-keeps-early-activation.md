@@ -19,9 +19,10 @@ registration order, and Tauri creates the windows from `tauri.conf.json` later, 
 
 A launch that arrives before the guard exists is not recognised as a second
 launch at all. It starts a complete second instance, and each instance creates its
-own `main` window, so the person sees two dashboards. The position of the two
-windows is then whatever each instance's `center: true` produces, which is why
-multi-monitor setups made the report look like a positioning problem.
+own `main` window, so the person sees two dashboards. The second window lands
+wherever its own `center: true` puts it, so a second display makes the duplicate
+easier to notice. The issue says the displays are not the cause, only the most
+visible symptom.
 
 The guard also opens a second, quieter hole. Because the guard is live before the
 dashboard window exists, the callback's `get_webview_window("main")` can return
@@ -51,13 +52,19 @@ arrives while mausVoice is already running asked to stay in the background, so i
 does not pull the dashboard forward. A launch the person started never carries
 the marker, so this cannot swallow a click.
 
-Surface the dashboard through one call, `platform::surface_dashboard_window`,
-which retries a plain `show` when the platform surface call fails. A click the
-person made must not end with a hidden window because the window manager refused
-one call, and the startup first show and the tray toggle already recover that
-way. When startup itself put the dashboard on screen, a request recorded during
-startup is not surfaced a second time, because the window the person asked for is
-already there.
+Surface the dashboard through one call, `platform::surface_dashboard_window`. It
+raises the window through the platform adapter, and when that reports the window
+never got there it finishes the surface directly through
+`window_surface::finish_surface`: unminimize, show, focus, then the same
+on-screen verdict the adapters use. A click the person made must not end with a
+hidden window because the window manager refused one call, and a show that
+returns success is not proof the window is on screen, because a minimized window
+still reports itself visible. Startup, the deferred activation, the tray toggle
+and the `surface_main_window` command all call it, so none of them can end in the
+shape where the platform error was logged and the person was left looking at
+nothing. When startup itself put the dashboard on screen, a request recorded
+during startup is not surfaced a second time, because the window the person
+asked for is already there.
 
 ## Consequences
 

@@ -113,8 +113,8 @@ enum Activation {
 /// apply it once the window exists.
 ///
 /// Requests that arrive before then collapse into one activation, because one
-/// visible dashboard answers all of them and a second surface call could move
-/// the window between displays.
+/// visible dashboard answers all of them and running the platform surface call
+/// once per launch is redundant work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ActivationGate {
     dashboard_ready: bool,
