@@ -115,7 +115,8 @@ grid and records each caption's end in `timeline.json`. This matters when the
 last caption ends before the blank tail, and when GIF optimization merges still
 frames into longer holds. Missing or stale GIF samples fail the caption check
 when OCR is available. The inspection sheet and subtitle strip also sample the
-GIF by time rather than compressed frame number. They cannot prove behavior on
+GIF's decoded frames at evenly spaced indices, always including the first and last. With
+unequal frame delays, those samples are not evenly spaced in time. They cannot prove behavior on
 a real window manager or on macOS and Windows.
 
 Options: `--out DIR`, `--width PX`. `PILL_DISPLAY` chooses the X display number,

@@ -756,12 +756,16 @@ const reap = () => {
   waitChildren(pending);
   // The display lock is released only once the server has exited: a display that
   // still answers a probe would be picked up by the next run and then vanish under
-  // it when this one's SIGTERM lands.
+  // it when this one's SIGTERM lands. This wait is synchronous, and Node records a
+  // child's exit from the event loop, which does not run during it. The loop below
+  // can therefore see an exit only if it already happened; otherwise the quarantine
+  // is kept, which is the safe default.
   if (server && server.exitCode === null && server.signalCode === null) {
     for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
   }
   // A display this process started and has now stopped cannot keep a button held,
-  // so a failed release there needs no quarantine. A display that still answers, or
+  // so a failed release there needs no quarantine. Only an exit already recorded
+  // counts: see the wait above. A display that still answers, or
   // one whose ownership is unknown, keeps the quarantine so the next run skips it.
   // A reused display is not ours to stop, so its exit tells us nothing: keep the quarantine.
   const displayGone =

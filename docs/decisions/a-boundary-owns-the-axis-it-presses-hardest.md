@@ -33,8 +33,8 @@ into it.
 
 `EdgeContact` measures pressure rather than crossing: how much further than its
 resting line the pointer is pulling the pill, in units of the edge system's own
-resting gap. The clamp is what makes this readable -- it holds the pill still, so
-the suppressed travel keeps growing while the drag continues, which is exactly
+resting gap. The rubber band is what makes this readable: it slows the pill as the pointer
+reaches the edge, so the suppressed travel keeps growing while the drag continues, which is exactly
 "the user is pushing the pill into this edge". Expressing it in units of the gap
 keeps the indication a property of the edge rather than of the display, so a 4K
 and a 1080p screen behave alike.

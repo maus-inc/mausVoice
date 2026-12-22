@@ -156,7 +156,9 @@ exposed edges needs at least 24px of _footprint-adjusted origin span_, and below
 two resting lines cannot both exist: `rest_axis_between_edges` falls back to a hard clamp
 between the edges rather than pushing the pill past the far one to honour a line that does
 not fit. (An axis that fits the gaps exactly still has room: the two lines meet in the
-middle.) Footprint-adjusted means the pill's own extent is already subtracted, so the span
+middle.) The held map follows the same rule on `drag_point`: on a span too narrow for
+both gaps the rubber band gives way to the hard clamp, so the pill can reach the edge
+instead of keeping the 6px floor. Footprint-adjusted means the pill's own extent is already subtracted, so the span
 is the range the pill's _origin_ may occupy, not the work area itself -- applying the
 pill's width to the check a second time is the easy mistake here.
 
