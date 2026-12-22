@@ -17,6 +17,7 @@ import {
   sendChatMessage,
 } from "../../actions/chat.actions";
 import { refreshMember } from "../../actions/member.actions";
+import { showSnackbar } from "../../actions/app.actions";
 import {
   declineVoiceActivationWake,
   recoverVoiceActivationSidecar,
@@ -31,7 +32,13 @@ import type {
   PostProcessFeedback,
   PostProcessFeedbackMetadata,
 } from "../../actions/post-process-feedback";
-import { dismissToast, runToast, showToast } from "../../actions/toast.actions";
+import {
+  dismissToast,
+  dismissToastIfGeneration,
+  runToast,
+  showToast,
+} from "../../actions/toast.actions";
+import { getNativeToastGeneration } from "../../utils/native-toast-generation";
 import { getIntl } from "../../i18n/intl";
 import { applyInDictationStyleSwitch } from "../../actions/tone.actions";
 import {
@@ -62,6 +69,7 @@ import {
 } from "../../sessions";
 import type { AudioChunkAdmission } from "../../sessions/audio-chunk-events";
 import {
+  LIVE_PROVIDER_UNAVAILABLE_WARNING,
   shouldForwardInterimSegment,
   startLiveProviderRecording,
   type PendingProviderStartup,
@@ -104,6 +112,8 @@ import {
   trackNativeStartHandle,
   type SessionAudioIntake,
 } from "./dictation-recording-intake";
+import { createOutcomeSessionGate } from "./dictation-outcome-session";
+import { routeTerminalOutcome } from "./dictation-outcome-delivery";
 import { createSystemVolumeDim } from "./dictation-volume-dim";
 import {
   createDictationStopGate,
@@ -194,7 +204,13 @@ import {
   getTranscriptionAudioDisclosure,
   getTranscriptionAudioDisclosureForPrefs,
 } from "../../utils/transcription-privacy.utils";
-import { sendPillStageText } from "../../utils/overlay.utils";
+import {
+  getPillVisibilitySentToNative,
+  sendPillOutcome,
+  sendPillStageText,
+  syncPillVisibility,
+  type PillOutcome,
+} from "../../utils/overlay.utils";
 import {
   markPipeline,
   startPipelineTrace,
@@ -242,7 +258,10 @@ import {
   getMyUserPreferences,
   getTranscriptionPrefs,
 } from "../../utils/user.utils";
-import { surfaceMainWindow } from "../../utils/window.utils";
+import {
+  surfaceMainWindow,
+  surfaceMainWindowDetached,
+} from "../../utils/window.utils";
 import { resetHotkeyFilter } from "../../utils/hotkey-filter.utils";
 import {
   ActiveRecordingError,
@@ -283,7 +302,7 @@ const revealPillForActivityIfHidden = async (): Promise<void> => {
     return;
   }
   try {
-    await invoke("set_pill_visibility", { visibility: "while_active" });
+    await syncPillVisibility("while_active");
   } catch (error) {
     getLogger().error(`Failed to reveal pill: ${error}`);
   }
@@ -735,9 +754,17 @@ export type HandleEmptyResultInput = {
   sessionKind: TranscriptionSessionKind;
   audioIntakeSubscriptionFailed?: boolean;
   audioIntakeDiscontinuous?: boolean;
+  /**
+   * True when the live provider never started for this recording. The take's
+   * audio is complete, so the stop path stores it for retry rather than
+   * finalizing against a socket that never opened.
+   */
+  liveProviderUnavailable?: boolean;
   strategy: Pick<BaseStrategy, "shouldStoreTranscript">;
   formatMessage: (descriptor: { defaultMessage: string }) => string;
   showToast: ShowDictationToast;
+  /** The pill surface for a terminal outcome. */
+  showOutcome: (outcome: PillOutcome) => void;
   storeTranscriptionFn: typeof storeTranscription;
   refreshMember: () => void;
   /** Clears Transcribing before the background History write is scheduled. */
@@ -797,39 +824,105 @@ const fireAndForgetToast = (
   }
 };
 
-const toastEmptyTranscriptionOutcome = (
-  showToast: ShowDictationToast,
-  formatMessage: HandleEmptyResultInput["formatMessage"],
-  recordingAudioSaved: boolean,
-  incompleteLiveAudio = false,
-): void => {
-  let message: string;
-  if (incompleteLiveAudio && recordingAudioSaved) {
-    message = formatMessage({
-      defaultMessage:
-        "Incomplete transcription: recording saved for retry. Some text may already have been inserted.",
+/** What the empty-result outcome needs to know about one recording. */
+type EmptyOutcomeInput = {
+  showOutcome: (outcome: PillOutcome) => void;
+  formatMessage: HandleEmptyResultInput["formatMessage"];
+  recordingAudioSaved: boolean;
+  incompleteLiveAudio: boolean;
+  noAudioCaptured: boolean;
+  /**
+   * True when the mode or a privacy setting keeps this recording out of
+   * History by design, so losing it is expected rather than a failure.
+   */
+  storageSuppressed: boolean;
+};
+
+/**
+ * The pill message for a recording that produced no transcript.
+ *
+ * It is a terminal outcome rather than a toast because it reports what
+ * happened to the recording. The saved wording is only used after storage
+ * returned an audio snapshot, so the pill never promises a retry the disk did
+ * not receive. The same rule covers a partial live transcript: the message
+ * says what was kept, not what might have been.
+ *
+ * A suppressed write is neither of those. Incognito mode, an ephemeral session
+ * and Agent mode all decline to keep the recording, and reporting that as an
+ * error would blame the app for a setting the user chose.
+ */
+const showEmptyTranscriptionOutcome = ({
+  showOutcome,
+  formatMessage,
+  recordingAudioSaved,
+  incompleteLiveAudio,
+  noAudioCaptured,
+  storageSuppressed,
+}: EmptyOutcomeInput): void => {
+  if (noAudioCaptured) {
+    showOutcome({
+      text: formatMessage({ defaultMessage: "No audio captured" }),
+      tone: "error",
     });
-  } else if (incompleteLiveAudio) {
-    message = formatMessage({
-      defaultMessage:
-        "Incomplete transcription: recording audio not saved. Some text may already have been inserted.",
-    });
-  } else if (recordingAudioSaved) {
-    message = formatMessage({
-      defaultMessage:
-        "Transcription failed. Your recording is saved so you can retry.",
-    });
-  } else {
-    message = formatMessage({
-      defaultMessage:
-        "Transcription failed. The recording audio was not saved.",
-    });
+    return;
   }
-  fireAndForgetToast(
-    showToast,
-    { message, toastType: "error", duration: 8_000 },
-    "empty-transcription recovery toast",
-  );
+  if (recordingAudioSaved) {
+    // A partial live result is not a clean save: some text may already have
+    // been inserted, and the words the provider lost are what the retry will
+    // recover. The audio half is kept, so this is informational rather than an
+    // error.
+    showOutcome(
+      incompleteLiveAudio
+        ? {
+            text: formatMessage({
+              defaultMessage: "Incomplete result. Audio saved for retry",
+            }),
+            tone: "info",
+          }
+        : {
+            text: formatMessage({ defaultMessage: "Saved for retry" }),
+            tone: "success",
+          },
+    );
+    return;
+  }
+  // A partial result outranks the suppression: the words the provider lost are
+  // the news, and the missing audio half is what the person already chose.
+  if (incompleteLiveAudio) {
+    showOutcome({
+      text: formatMessage({
+        defaultMessage: "Partial result. Audio not saved",
+      }),
+      tone: "error",
+    });
+    return;
+  }
+  if (storageSuppressed) {
+    showOutcome({
+      text: formatMessage({ defaultMessage: "Recording not kept" }),
+      tone: "info",
+    });
+    return;
+  }
+  showOutcome({
+    text: formatMessage({ defaultMessage: "Audio not saved" }),
+    tone: "error",
+  });
+};
+
+/**
+ * Puts a terminal outcome in the app window.
+ *
+ * This is the fallback for a pill the user hid or a pill that cannot be
+ * reached. It carries the same words as the pill banner, and it is not shown
+ * beside one: a caller reaches it only when the pill could not draw the
+ * outcome, so the two surfaces never describe the same recording twice.
+ */
+const showOutcomeSnackbar = (outcome: PillOutcome): void => {
+  showSnackbar(outcome.text, {
+    mode: outcome.tone ?? "info",
+    duration: outcome.tone === "error" ? 8_000 : 4_000,
+  });
 };
 
 const notifyHistoryQueueFull = (showToast: ShowDictationToast): void => {
@@ -855,11 +948,16 @@ const recoveryWarningsForEmptyResult = (
   sessionKind: TranscriptionSessionKind,
   audioIntakeSubscriptionFailed: boolean,
   transcriptionWarnings: string[],
+  liveProviderUnavailable = false,
 ): string[] => {
-  if (!requiresLiveIntakeRecovery(sessionKind, audioIntakeSubscriptionFailed)) {
-    return transcriptionWarnings;
+  const warnings = [...transcriptionWarnings];
+  if (liveProviderUnavailable) {
+    warnings.push(LIVE_PROVIDER_UNAVAILABLE_WARNING);
   }
-  return [...transcriptionWarnings, liveIntakeRecoveryWarning];
+  if (!requiresLiveIntakeRecovery(sessionKind, audioIntakeSubscriptionFailed)) {
+    return warnings;
+  }
+  return [...warnings, liveIntakeRecoveryWarning];
 };
 
 const queueFailedTranscriptionHistory = (
@@ -870,17 +968,32 @@ const queueFailedTranscriptionHistory = (
     input.persistAllowedAtCapture ?? isPersistenceAllowed();
   const incompleteLiveAudio =
     input.sessionKind === "live-streaming" && !!input.audioIntakeDiscontinuous;
-  const canPersist =
-    input.strategy.shouldStoreTranscript() &&
-    persistAllowedAtCapture &&
-    isPersistenceAllowed();
-  if (!canPersist || isHistoryPersistQueueFull()) {
-    toastEmptyTranscriptionOutcome(
-      input.showToast,
-      input.formatMessage,
-      false,
+  const noAudioCaptured = input.audio.samples.length === 0;
+  const showOutcome = (
+    recordingAudioSaved: boolean,
+    storageSuppressed = false,
+  ): void =>
+    showEmptyTranscriptionOutcome({
+      showOutcome: input.showOutcome,
+      formatMessage: input.formatMessage,
+      recordingAudioSaved,
       incompleteLiveAudio,
-    );
+      noAudioCaptured,
+      storageSuppressed,
+    });
+  // The mode and the privacy gate decide before any write is attempted, so a
+  // refusal from either one is the expected outcome rather than a lost write.
+  // The queue below is the loss: those recordings were meant to be kept.
+  const storageSuppressed =
+    !input.strategy.shouldStoreTranscript() ||
+    !persistAllowedAtCapture ||
+    !isPersistenceAllowed();
+  if (storageSuppressed) {
+    showOutcome(false, true);
+    return;
+  }
+  if (isHistoryPersistQueueFull()) {
+    showOutcome(false);
     return;
   }
   enqueueTranscriptionHistory(
@@ -902,24 +1015,14 @@ const queueFailedTranscriptionHistory = (
     "storing failed-transcription history",
     {
       onStored: (stored) => {
-        toastEmptyTranscriptionOutcome(
-          input.showToast,
-          input.formatMessage,
-          stored.transcription?.audio != null,
-          incompleteLiveAudio,
-        );
+        showOutcome(stored.transcription?.audio != null);
       },
     },
   ).catch((error) => {
     getLogger().warning(
       `Could not preserve the failed recording: ${error instanceof Error ? error.message : String(error)}`,
     );
-    toastEmptyTranscriptionOutcome(
-      input.showToast,
-      input.formatMessage,
-      false,
-      incompleteLiveAudio,
-    );
+    showOutcome(false);
   });
 };
 
@@ -945,6 +1048,7 @@ export const handleEmptyTranscriptionResult = async (
     sessionKind,
     audioIntakeSubscriptionFailed,
     transcribeResult?.warnings ?? [],
+    input.liveProviderUnavailable,
   );
   if (incompleteLiveAudio) {
     recoveryWarnings.push(
@@ -1874,6 +1978,14 @@ type DictationTake = CancellableDictationTake & {
   recordingSessionKind: TranscriptionSessionKind;
   audioIntakeSubscriptionFailed: boolean;
   audioIntakeDiscontinuous: boolean;
+  /**
+   * True when this recording's live provider never started. The native
+   * waveform is complete, so the stop path stores it for retry instead of
+   * finalizing a socket that never opened.
+   */
+  liveProviderUnavailable: boolean;
+  /** The recording that owns the pill, captured when the take was made. */
+  outcomeSession: number;
   /** Style snapshots taken while the recording was open, with locality. */
   tones: { start: ToneSnapshot; stop: ToneSnapshot };
   /** Manual selection at stop, so a later switch cannot restyle this take. */
@@ -2120,6 +2232,17 @@ export const DictationSideEffects = () => {
     hasActiveTakeRef.current = false;
   }, []);
   const audioIntakeSubscriptionFailedRef = useRef(false);
+  /** True when this recording's live provider failed to start. */
+  const liveProviderUnavailableRef = useRef(false);
+  /**
+   * The recording that owns the pill's terminal outcome.
+   *
+   * A take carries the number it was made under, and an outcome it publishes
+   * later is dropped once a newer recording has taken the pill, so an old
+   * take's result can never overwrite a new recording's Connecting, Recording
+   * or Loading state.
+   */
+  const outcomeSessionGateRef = useRef(createOutcomeSessionGate());
   /** Session kind of the open recording; read at stop by the empty-result handler. */
   const recordingSessionKindRef = useRef<TranscriptionSessionKind>("local");
   const recordingSessionKindBySessionRef = useRef(
@@ -2234,14 +2357,6 @@ export const DictationSideEffects = () => {
     getEffectivePillVisibility(state.userPrefs?.dictationPillVisibility),
   );
 
-  /**
-   * A pill set to "hidden" stays off-screen even while recording, so a
-   * hotkey-started dictation would have no visual feedback. Revealing it for
-   * the session (without touching the persisted preference) means the first
-   * shortcut use after hiding brings the pill back; it hides again when idle.
-   * Resolves once the visibility change has been applied, so callers can
-   * start recording only after the pill is on screen.
-   */
   const dictationControllerRef = useRef<ActivationController | null>(null);
   const voiceOriginRef = useRef(false);
   const takeVoiceActivatedRef = useRef(false);
@@ -2396,6 +2511,7 @@ export const DictationSideEffects = () => {
       // arm timers or dim the volume after teardown.
       invalidateRecordingOperation();
       audioIntakeSubscriptionFailedRef.current = false;
+      liveProviderUnavailableRef.current = false;
       audioIntakeRef.current = null;
       providerStartupAbortControllerRef.current?.abort(
         new DOMException("Dictation view unmounted", "AbortError"),
@@ -2551,6 +2667,43 @@ export const DictationSideEffects = () => {
     if (idleWasHeld) void publishIdle();
   }, [publishIdle]);
 
+  /**
+   * Shows a terminal outcome for the recording that owns the pill.
+   *
+   * The session number is captured when a take is made, so a take that
+   * finishes after the next recording started is refused. The native pill
+   * clears its banner when a recording starts, and this gate is what stops a
+   * stale outcome from painting over the pill again once that recording is
+   * live, so only the session that still owns the pill may publish.
+   *
+   * The outcome also has to reach someone who hid the pill or whose pill
+   * process is gone, so the router sends it to the app window in those cases.
+   * The ownership check is handed to the router and asked again when the
+   * message reaches the pill queue, because a recording can start while an
+   * earlier banner is still queued.
+   */
+  const publishTerminalOutcome = useCallback(
+    (session: number, outcome: PillOutcome): void => {
+      routeTerminalOutcome({
+        outcome,
+        ownsPill: () => outcomeSessionGateRef.current.owns(session),
+        visibilitySentToNative: getPillVisibilitySentToNative,
+        sendToPill: sendPillOutcome,
+        retractFromPill: () => {
+          void dismissToastIfGeneration(getNativeToastGeneration());
+        },
+        surfaceWindow: surfaceMainWindowDetached,
+        showSnackbar: showOutcomeSnackbar,
+        onPillError: (error: unknown) => {
+          getLogger().warning(
+            `Could not show the outcome on the pill: ${String(error)}`,
+          );
+        },
+      });
+    },
+    [],
+  );
+
   // Idle-reconciliation heartbeat: if nothing is recording and the pill was
   // not last told to idle, re-send idle so a dropped phase IPC self-heals.
   // It goes through `publishIdle` for the same reason every other path does: a
@@ -2594,6 +2747,7 @@ export const DictationSideEffects = () => {
       // live microphone, and a press on it would be refused by the start guard.
       const operationAtAbort = recordingOperationRef.current;
       audioIntakeSubscriptionFailedRef.current = false;
+      liveProviderUnavailableRef.current = false;
       audioIntakeRef.current = null;
       providerStartupAbortControllerRef.current?.abort(
         new DOMException("Dictation canceled", "AbortError"),
@@ -2718,6 +2872,10 @@ export const DictationSideEffects = () => {
     persistAllowedAtCapture: boolean;
   }> => {
     const persistAllowedAtCapture = isPersistenceAllowed();
+    // The recording this stop belongs to, read before any await. A stop that
+    // fails while the next recording is already running must not paint its
+    // failure over that recording's pill.
+    const outcomeSession = outcomeSessionGateRef.current.current();
     consumeActivationCue("stop", voiceActivationCueRef);
     getLogger().verbose("Invoking stop_recording and fetching a11y info");
     // Focus/app lookups (accessibility tree walk, icon extraction, app
@@ -2805,15 +2963,10 @@ export const DictationSideEffects = () => {
         return { outAudio, createdAt: dayjs().toISOString() };
       } catch (error) {
         getLogger().error(`Failed to stop recording: ${error}`);
-        runToast(
-          showToast({
-            message: intl.formatMessage({
-              defaultMessage: "Failed to stop recording",
-            }),
-            toastType: "error",
-            duration: 8_000,
-          }),
-        );
+        publishTerminalOutcome(outcomeSession, {
+          text: intl.formatMessage({ defaultMessage: "Recording failed" }),
+          tone: "error",
+        });
         return null;
       }
     });
@@ -2825,7 +2978,7 @@ export const DictationSideEffects = () => {
       createdAt: audio?.createdAt ?? dayjs().toISOString(),
       persistAllowedAtCapture,
     };
-  }, [intl, sendPhaseToPill]);
+  }, [intl, publishTerminalOutcome, sendPhaseToPill]);
 
   /**
    * The idle a finished utterance may still owe the pill.
@@ -3052,9 +3205,12 @@ export const DictationSideEffects = () => {
           sessionKind: recordingSessionKind,
           audioIntakeSubscriptionFailed,
           audioIntakeDiscontinuous,
+          liveProviderUnavailable: take.liveProviderUnavailable,
           strategy,
           formatMessage: intl.formatMessage,
           showToast,
+          showOutcome: (outcome) =>
+            publishTerminalOutcome(take.outcomeSession, outcome),
           storeTranscriptionFn: storeUnlessStale,
           refreshMember,
           sendIdle: () => publishIdleForTake(take.detached, take.lifecycle),
@@ -3063,6 +3219,15 @@ export const DictationSideEffects = () => {
           persistAllowedAtCapture,
         });
 
+      if (
+        recordingSessionKind === "live-streaming" &&
+        take.liveProviderUnavailable
+      ) {
+        // The provider never opened a socket, so finalize could only hang or
+        // return nothing. The waveform is complete, so the stop path keeps it.
+        await preserveFailedRecording(undefined);
+        return { shouldContinue: false };
+      }
       if (
         recordingSessionKind === "live-streaming" &&
         audioIntakeDiscontinuous &&
@@ -3168,7 +3333,7 @@ export const DictationSideEffects = () => {
           take.clearGeneration !== getLocalDataClearGeneration(),
       });
     },
-    [processFinalizedRecording, publishIdleForTake],
+    [processFinalizedRecording, publishIdleForTake, publishTerminalOutcome],
   );
 
   /**
@@ -3416,6 +3581,7 @@ export const DictationSideEffects = () => {
     sessionRef.current = null;
     strategyRef.current = null;
     audioIntakeSubscriptionFailedRef.current = false;
+    liveProviderUnavailableRef.current = false;
     providerStartupRef.current = null;
     // Invalidate the operation token so an in-flight start tail can never arm
     // timers for this recording now that it has ended.
@@ -3564,6 +3730,7 @@ export const DictationSideEffects = () => {
       const pendingProviderStartup = providerStartupRef.current;
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
+      const outcomeSession = outcomeSessionGateRef.current.current();
       const tones = utteranceTonesRef.current.read();
       // Read once, at this take's own stop. Finalization uses these values
       // instead of the live ones: a switch made while this take finalizes is a
@@ -3627,6 +3794,11 @@ export const DictationSideEffects = () => {
       // this stop retained is measured against what the provider actually
       // received, and a start still opening has not received it yet.
       const audioIntakeDiscontinuous = captured.sealLiveAudio();
+      // Read after the startup wait: a stop pressed mid-handshake learns the
+      // provider failed only when that promise settles, and the take has to
+      // carry the answer. A start that superseded this one has already made
+      // the stop return above, so a reset flag cannot be misread here.
+      const liveProviderUnavailable = liveProviderUnavailableRef.current;
       // Read the accepted-stop marks after the capture, so a stop the worker
       // accepts while the audio is being sealed still trims the phrase. No next
       // take can start while the controller is stopping, so these still belong
@@ -3662,6 +3834,8 @@ export const DictationSideEffects = () => {
         recordingSessionKind,
         audioIntakeSubscriptionFailed,
         audioIntakeDiscontinuous,
+        liveProviderUnavailable,
+        outcomeSession,
         tones,
         liveSelectedToneId,
         liveSelectionTone,
@@ -3987,25 +4161,21 @@ export const DictationSideEffects = () => {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
       const needsRestart = errorMessage.includes("restart MausVoice");
-      runToast(
-        showToast({
-          message: needsRestart
-            ? intl.formatMessage({
-                defaultMessage: "Please restart MausVoice to continue",
-              })
-            : intl.formatMessage({
-                defaultMessage: "Recording failed",
-              }),
-          toastType: "error",
-          duration: 8_000,
-        }),
-      );
+      publishTerminalOutcome(outcomeSessionGateRef.current.current(), {
+        text: needsRestart
+          ? intl.formatMessage({
+              defaultMessage: "Please restart MausVoice to continue",
+            })
+          : intl.formatMessage({ defaultMessage: "Recording failed" }),
+        tone: "error",
+      });
     },
     [
       abortRecording,
       clearRecordingState,
       clearRecordingTimers,
       hardResetHotkeyState,
+      publishTerminalOutcome,
       releaseVoiceTake,
     ],
   );
@@ -4092,6 +4262,10 @@ export const DictationSideEffects = () => {
       // before session initialization begins and must wait for it before finalize.
       const startupBarrier = createStartupCompletionBarrier(operationId);
       providerStartupRef.current = startupBarrier.entry;
+      // A new recording takes the pill from any take still finishing, so its
+      // terminal outcome can no longer paint over this one.
+      outcomeSessionGateRef.current.begin();
+      liveProviderUnavailableRef.current = false;
       // The recording that is starting, for the cancel prompt's identity. Taken
       // here, before anything else in the start can suspend.
       utteranceRef.current += 1;
@@ -4386,13 +4560,33 @@ export const DictationSideEffects = () => {
             isCurrentStart,
             cleanupStartedSession,
             replayStartupAudio,
-            onStartupAudioDiscarded: () => {
+            onLiveProviderUnavailable: (error, stillRecording) => {
+              // The provider is dead but the microphone is not. Keep the
+              // native waveform as the recording of record, stop feeding the
+              // dead session, and mark the take so the stop path stores it for
+              // retry instead of finalizing against a socket that never opened.
+              liveProviderUnavailableRef.current = true;
+              intake.stopForwarding();
               startupAudioBuffer.reset();
               audioForwardingReady = true;
+              if (stillRecording) {
+                publishTerminalOutcome(
+                  outcomeSessionGateRef.current.current(),
+                  {
+                    text: intl.formatMessage({
+                      defaultMessage:
+                        "Connection unavailable. Recording continues locally.",
+                    }),
+                    tone: "info",
+                  },
+                );
+              }
+              getLogger().info(
+                `Live provider unavailable; continuing local capture: ${String(error).slice(0, 120)}`,
+              );
             },
             isStopping: () => stopGateRef.current.isHeld(),
             sendPillStageText,
-            stopRecording,
             providerStartupRef,
             providerStartupAbortControllerRef,
           });
@@ -4450,6 +4644,7 @@ export const DictationSideEffects = () => {
       prepareAutoStyle,
       hardResetHotkeyState,
       intl,
+      publishTerminalOutcome,
       releaseVoiceTake,
       stopRecording,
       startProviderRecordingTimers,
@@ -4744,6 +4939,7 @@ export const DictationSideEffects = () => {
     const hadTake = hasActiveTakeRef.current;
     invalidateRecordingOperation();
     audioIntakeSubscriptionFailedRef.current = false;
+    liveProviderUnavailableRef.current = false;
     audioIntakeRef.current = null;
     providerStartupAbortControllerRef.current?.abort(
       new DOMException("Switched to text mode", "AbortError"),
@@ -5056,9 +5252,7 @@ export const DictationSideEffects = () => {
 
   useEffect(() => {
     if (!isMainWindow) return;
-    invoke("set_pill_visibility", { visibility: pillVisibility }).catch(
-      console.error,
-    );
+    syncPillVisibility(pillVisibility).catch(console.error);
   }, [pillVisibility]);
 
   const pillHasContent = useAppStore((state) => {

@@ -12,6 +12,15 @@ export type PendingProviderStartup = {
   promise: Promise<void>;
 };
 
+/**
+ * The History warning a take carries when its live provider never started.
+ *
+ * Stored verbatim like the other recovery warnings, so a row written today
+ * still reads the same after the wording of a pill message changes.
+ */
+export const LIVE_PROVIDER_UNAVAILABLE_WARNING =
+  "The transcription provider was unavailable when the recording started; the recording was kept for retry.";
+
 export type LiveProviderStartContext = {
   operationId: number;
   session: TranscriptionSession;
@@ -21,18 +30,28 @@ export type LiveProviderStartContext = {
   isCurrentStart: () => boolean;
   cleanupStartedSession: () => void;
   replayStartupAudio: () => void;
-  onStartupAudioDiscarded: () => void;
+  /**
+   * The provider could not start. The caller marks the take as needing
+   * recovery and detaches the dead session from the audio path; the microphone
+   * keeps running. `stillRecording` is false when the user stopped while the
+   * handshake was still pending, so no "recording continues" message is due.
+   */
+  onLiveProviderUnavailable: (error: unknown, stillRecording: boolean) => void;
   isStopping: () => boolean;
   sendPillStageText: (text: string | null) => void;
-  stopRecording: () => unknown;
   providerStartupRef: RefObject<PendingProviderStartup | null>;
   providerStartupAbortControllerRef: RefObject<AbortController | null>;
 };
 
 /**
  * The live-provider leg of a recording start. The session is already
- * registered on the row, so every exit path either replays the buffered
- * startup audio or preserves what was captured and stops the recording.
+ * registered on the row, so a successful start replays the buffered audio.
+ *
+ * A failed start no longer ends the recording. The microphone is the user's
+ * capture, and the provider is one way to transcribe it; treating a failed
+ * handshake as a failed dictation threw away a recording the user had already
+ * spoken. The caller keeps the native waveform, marks the take so the stop
+ * path stores it for retry, and the user is told the recording continues.
  */
 export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
   const {
@@ -44,10 +63,9 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
     isCurrentStart,
     cleanupStartedSession,
     replayStartupAudio,
-    onStartupAudioDiscarded,
+    onLiveProviderUnavailable,
     isStopping,
     sendPillStageText,
-    stopRecording,
     providerStartupRef,
     providerStartupAbortControllerRef,
   } = ctx;
@@ -73,15 +91,17 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
         cleanupStartedSession();
         return;
       }
+      const stillRecording = !isStopping();
       getLogger().warning(
-        `Live provider startup failed; preserving the captured recording: ${error}`,
+        stillRecording
+          ? `Live provider startup failed; keeping the microphone open: ${error}`
+          : `Live provider startup failed as the recording stopped: ${error}`,
       );
       cleanupStartedSession();
-      onStartupAudioDiscarded();
-      if (!isStopping()) {
+      if (stillRecording) {
         sendPillStageText(null);
-        void stopRecording();
       }
+      onLiveProviderUnavailable(error, stillRecording);
     } finally {
       if (providerStartupRef.current?.operationId === operationId) {
         providerStartupRef.current = null;

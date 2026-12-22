@@ -1736,6 +1736,10 @@ const buildTranscriptionRecord = ({
   warnings: warnings.length > 0 ? warnings : null,
   remoteStatus: orNull(input.remoteStatus),
   remoteDeviceId: orNull(input.remoteDeviceId),
+  // A failed transcription with its audio still on disk is a recording the
+  // person can retry, so retention keeps it instead of counting it out of the
+  // window. Without a snapshot there is nothing to retry, so it is not pending.
+  recoveryPending: transcriptionFailed && audioSnapshot ? true : null,
 });
 
 const persistTranscription = async (

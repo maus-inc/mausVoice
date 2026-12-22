@@ -1282,6 +1282,17 @@ where
         }
     }
     orphaned += relink_recordings(&pool, &relinks, state).await?;
+    // The archived snapshot carries no audio paths, so a row that was waiting
+    // for a retry is only still waiting if this restore relinked its recording.
+    // Without that recording the flag would promise a retry that cannot run.
+    sqlx::query("UPDATE transcriptions SET recovery_pending = NULL WHERE audio_path IS NULL")
+        .execute(&pool)
+        .await
+        .map_err(|error| {
+            BackupError::Io(format!(
+                "Could not retire retries whose recording is absent: {error}"
+            ))
+        })?;
     Ok(orphaned)
 }
 
