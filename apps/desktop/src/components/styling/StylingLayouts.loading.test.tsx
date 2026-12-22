@@ -136,18 +136,11 @@ describe("Styling layouts loading, error, and empty states", () => {
       });
     });
     expect(container.textContent).toContain("No styles yet");
-
-    const createStyle = Array.from(container.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "Create a style",
-    );
-    expect(createStyle).toBeDefined();
-    // The header already carries the contained primary, so a second filled
-    // button in the empty page would compete with it.
-    expect(createStyle?.className).toContain("MuiButton-outlined");
-    act(() => createStyle?.click());
-    expect(mocks.openToneEditorDialog).toHaveBeenCalledWith({
-      mode: "create",
-    });
+    // The header carries the contained "Add Style", so the empty page explains
+    // the state and leaves the action where it already is.
+    expect(
+      container.querySelector("[data-empty-state]")?.querySelector("button"),
+    ).toBeNull();
   });
 
   it("distinguishes loading, error, and empty states in AppStylingLayout", async () => {
@@ -193,5 +186,14 @@ describe("Styling layouts loading, error, and empty states", () => {
       });
     });
     expect(container.textContent).toContain("How it works");
+
+    const frame = container.querySelector("[data-state-message]");
+    expect(frame).not.toBeNull();
+    expect(frame?.querySelector("h2")?.textContent).toBe("How it works");
+    // The registration steps are the only guidance this page offers, so the
+    // shared frame has to keep all three rather than collapse them.
+    for (const step of ["1.", "2.", "3."]) {
+      expect(frame?.textContent).toContain(step);
+    }
   });
 });

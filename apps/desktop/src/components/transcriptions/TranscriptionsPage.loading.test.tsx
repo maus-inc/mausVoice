@@ -140,19 +140,22 @@ describe("TranscriptionsPage loading, empty, error, and revisit states", () => {
     });
   });
 
-  it("offers the import action from the empty state", async () => {
+  it("leaves the import action to the header, so the empty state does not repeat it", async () => {
     mocks.list.mockResolvedValueOnce([]);
 
     await mountPage();
 
     const emptyState = container.querySelector("[data-empty-state]");
-    const importAction = Array.from(
-      emptyState?.querySelectorAll("button") ?? [],
-    ).find((btn) => btn.textContent?.trim() === "Import audio");
-    expect(importAction).toBeDefined();
+    expect(emptyState?.querySelector("button")).toBeNull();
+    expect(container.textContent).toContain("No transcriptions yet.");
+
+    const headerImport = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Import audio",
+    );
+    expect(headerImport).toBeDefined();
 
     await act(async () => {
-      importAction?.click();
+      headerImport?.click();
     });
 
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(

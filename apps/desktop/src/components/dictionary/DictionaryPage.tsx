@@ -182,6 +182,7 @@ export default function DictionaryPage() {
               action={{
                 label: <FormattedMessage defaultMessage="Add a term" />,
                 onClick: () => setIsAddDialogOpen(true),
+                icon: <Plus size={16} strokeWidth={2} />,
               }}
             />
           )

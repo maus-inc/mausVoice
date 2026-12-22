@@ -200,6 +200,27 @@ describe("ApiKeyList", () => {
     await flush();
   };
 
+  it("renders the shared empty frame and opens the add card from its one action", async () => {
+    seedApiKeys([]);
+    await renderList("post-processing", null);
+
+    const empty = container.querySelector("[data-empty-state]");
+    expect(empty).not.toBeNull();
+    expect(empty?.querySelector("h2")?.textContent).toBe("No API keys yet");
+
+    const add = [...empty!.querySelectorAll("button")].find(
+      (candidate) => candidate.textContent?.trim() === "Add API key",
+    );
+    expect(add).toBeDefined();
+    await act(async () => {
+      add!.click();
+    });
+    await flush();
+
+    // The card form replaces the empty frame once the action fires.
+    expect(container.querySelector("[data-empty-state]")).toBeNull();
+  });
+
   it("keeps the card header a flat accessibility tree: selection region has no interactive descendants", async () => {
     seedApiKeys([groqKey, openRouterKey]);
     await renderList("post-processing");

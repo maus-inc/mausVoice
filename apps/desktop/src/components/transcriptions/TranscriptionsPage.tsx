@@ -136,11 +136,9 @@ const useTranscriptionDayLabels = (
 const HistoryEmptyState = ({
   status,
   onRetry,
-  onImport,
 }: {
   status: TranscriptionsState["status"];
   onRetry: () => void;
-  onImport: () => void;
 }) => {
   if (status === "error") {
     return (
@@ -158,10 +156,6 @@ const HistoryEmptyState = ({
       description={
         <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
       }
-      action={{
-        label: <FormattedMessage defaultMessage="Import audio" />,
-        onClick: onImport,
-      }}
     />
   );
 };
@@ -473,7 +467,6 @@ export default function TranscriptionsPage() {
             <HistoryEmptyState
               status={transcriptionStatus}
               onRetry={() => void retryHistoryLoad(() => mountedRef.current)}
-              onImport={() => setImportDialogOpen(true)}
             />
           }
           items={transcriptionIds}

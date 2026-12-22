@@ -1,7 +1,7 @@
 import { Box, Link, Stack } from "@mui/material";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
-import { loadTones, openToneEditorDialog } from "../../actions/tone.actions";
+import { loadTones } from "../../actions/tone.actions";
 import { useAsyncEffect } from "../../hooks/async.hooks";
 import type { TonesLoadStatus } from "../../state/tones.state";
 import { produceAppState, useAppStore } from "../../store";
@@ -204,11 +204,6 @@ export function ManualStylingLayout() {
             description={
               <FormattedMessage defaultMessage="Create a style to customize how your voice transcriptions are formatted and refined." />
             }
-            action={{
-              label: <FormattedMessage defaultMessage="Create a style" />,
-              onClick: () => openToneEditorDialog({ mode: "create" }),
-              variant: "outlined",
-            }}
           />
         )
       }
