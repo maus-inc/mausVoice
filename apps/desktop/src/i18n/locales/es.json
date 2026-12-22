@@ -1449,6 +1449,7 @@
   "start_on_system_startup": "Iniciar al arrancar el sistema",
   "start_phrase": "Frase de inicio",
   "start_receiver_automatically": "Iniciar receptor automáticamente",
+  "start_right_away_on_this_device_or_create_an_email_profile": "Empieza de inmediato en este dispositivo o crea un perfil de correo.",
   "starting": "Iniciando",
   "starts_from": "Empieza en",
   "startup": "Inicio",

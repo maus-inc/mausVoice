@@ -1449,6 +1449,7 @@
   "start_on_system_startup": "开机自启",
   "start_phrase": "起始短语",
   "start_receiver_automatically": "自动启动接收器",
+  "start_right_away_on_this_device_or_create_an_email_profile": "立即在此设备上开始使用，或创建一个电子邮箱配置。",
   "starting": "正在启动",
   "starts_from": "起始于",
   "startup": "启动",

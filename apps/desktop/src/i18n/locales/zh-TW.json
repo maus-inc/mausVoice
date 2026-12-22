@@ -1449,6 +1449,7 @@
   "start_on_system_startup": "系統啟動時啟動",
   "start_phrase": "起始短語",
   "start_receiver_automatically": "自動啟動接收器",
+  "start_right_away_on_this_device_or_create_an_email_profile": "立即在此裝置上開始使用，或建立一個電子郵件設定檔。",
   "starting": "正在啟動",
   "starts_from": "起始於",
   "startup": "啟動",
