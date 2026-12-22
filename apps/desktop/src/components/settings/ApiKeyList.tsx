@@ -41,6 +41,7 @@ import {
 } from "../../state/settings.state";
 import { useAppStore } from "../../store";
 import { EmptyState } from "../common/EmptyState";
+import { EmptyStateArt } from "../common/empty-state-art";
 import { ProviderLogo } from "../common/provider-logos/ProviderLogo";
 import { getModelProviderRepo } from "../../repos";
 import type { FetchModelsOptions } from "../../repos/model-provider.repo";
@@ -1411,6 +1412,7 @@ export const ApiKeyList = ({
 
   const emptyState = (
     <EmptyState
+      art={<EmptyStateArt variant="keys" />}
       title={<FormattedMessage defaultMessage="No API keys yet" />}
       description={
         <FormattedMessage defaultMessage="Connect a transcription provider like Groq with your API key." />

@@ -152,3 +152,62 @@ A third finding was real and is fixed. The new Dictionary action had copied a
 `strokeWidth` of `2` from that page's header, while 124 icons under
 `apps/desktop/src` use `1.9` and only 18 use `2`. Both Dictionary controls now
 use `1.9`, which is what the API-key card and its header already used.
+
+## The figure above the title, 2026-12-22
+
+The first pass shipped text-only empty states, which every comparable product
+does better: SAP Fiori pairs a line illustration with the message, Carbon's
+empty states lead with one, and both keep it decorative so the heading still
+carries the meaning. A screen that says "No transcriptions yet" beside an empty
+white pane reads as a surface that failed to load. A hairline preview of the
+surface the person is about to fill reads as a surface waiting for them.
+
+`common/empty-state-art.tsx` draws six figures in the app's own ink
+(`text.secondary`, 1.5 stroke, round caps and joins), one per empty surface that
+has a distinct shape:
+
+| Variant | Figure | Surface |
+| --- | --- | --- |
+| `history` | A recording row: play ring and an eleven-bar waveform | History |
+| `dictionary` | Two term cards joined by an arrow | Dictionary |
+| `styles` | A document with a slider and a switch beside it | Writing styles, manual |
+| `apps` | Two app tiles joined by a dashed link | Apps |
+| `keys` | A masked key field with a key glyph | Settings, API keys |
+| `chat` | Two speech bubbles | Chat pane |
+
+The figures follow three rules, because each one was a defect in the first
+draft.
+
+- One object, drawn in one ink, never a row stack. The first draft drew three
+  stacked rounded rectangles for history and read as a loading skeleton, which
+  is the one thing an empty state must not look like.
+- No icon tile and no glyph lifted from the icon set. The frame is the figure's
+  own shape, so it cannot be mistaken for a heading with an oversized icon.
+- The mark inside the frame mirrors a control the product already draws. The
+  styles figure's switch is the app's switch, and the keys figure's dots are a
+  masked field, so the figure reads as this app rather than as decoration.
+
+Timing. Each stroke draws on once with `stroke-dasharray` from a normalised
+`pathLength` of 1, staggered 30ms per part, then stops. It never loops: WCAG
+2.2.2 applies to moving content that runs past five seconds and would then need
+a pause control beside the message, and an empty state is the wrong place for a
+control the person has to dismiss. The whole sequence settles inside one second,
+which `common/empty-state-art.test.tsx` asserts against the timing constant
+rather than a literal. Under `prefers-reduced-motion` the figure renders already
+drawn.
+
+Two findings came from rendering the pages rather than reading the diff.
+
+- The manual styles page always lists the built-in styles, so its empty branch is
+  defensive rather than reachable in a seeded install. The figure stays, because
+  the branch can still render when the tone store is empty, and the frame is
+  inspected on the preview surface at `#/c/layout`.
+- The API-key empty state is not on the settings page. It renders inside the
+  "AI post processing" dialog once the API tab is chosen, so the capture has to
+  open the dialog and switch tabs. A capture of the settings page alone would
+  have shown the row and missed the frame entirely.
+
+`EmptyState` and `StateMessage` take the figure as an `art` node rather than a
+`variant`, so the shared frame stays free of the art module and an inline note
+can omit it. The frame renders the node above the title, which
+`common/EmptyState.test.tsx` holds in place.

@@ -4,6 +4,10 @@ import { Box, Button, Stack, Switch, Typography } from "@mui/material";
 import { useState } from "react";
 import { FadingScrollArea } from "@desktop/components/common/FadingScrollArea";
 import { EmptyState } from "@desktop/components/common/EmptyState";
+import {
+  EmptyStateArt,
+  type EmptyStateArtVariant,
+} from "@desktop/components/common/empty-state-art";
 import { ListLoadErrorState } from "@desktop/components/common/ListLoadErrorState";
 import { ListTile } from "@desktop/components/common/ListTile";
 import { PageLayout } from "@desktop/components/common/PageLayout";
@@ -123,6 +127,36 @@ export const LayoutDemo = () => {
                 </Box>
               </SplitLayout>
             </Box>
+          </State>
+        </Matrix>
+      </DemoSection>
+      <DemoSection
+        title="EmptyStateArt"
+        hint="The figure a settled empty state leads with: a hairline preview of the surface the person is about to fill, one per empty surface. Strokes draw on once, staggered, then stop, because a loop longer than five seconds would need a pause control (WCAG 2.2.2). It is decorative, so it is aria-hidden and the heading beside it carries the message. Reduced motion renders it already drawn."
+      >
+        <Matrix>
+          {(
+            [
+              "history",
+              "dictionary",
+              "styles",
+              "apps",
+              "keys",
+              "chat",
+            ] as EmptyStateArtVariant[]
+          ).map((variant) => (
+            <State key={variant} label={variant}>
+              <EmptyStateArt variant={variant} />
+            </State>
+          ))}
+        </Matrix>
+        <Matrix>
+          <State label="page" wide>
+            <EmptyState
+              art={<EmptyStateArt variant="history" />}
+              title="No transcriptions yet."
+              description="Dictate something, or import an audio file to get started."
+            />
           </State>
         </Matrix>
       </DemoSection>

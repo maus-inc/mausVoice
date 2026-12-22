@@ -14,6 +14,7 @@ import { createId } from "../../utils/id.utils";
 import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import { createDictionaryTerm } from "../../utils/term-mutation-queue";
 import { EmptyState } from "../common/EmptyState";
+import { EmptyStateArt } from "../common/empty-state-art";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
@@ -173,6 +174,7 @@ export default function DictionaryPage() {
             />
           ) : (
             <EmptyState
+              art={<EmptyStateArt variant="dictionary" />}
               title={
                 <FormattedMessage defaultMessage="No dictionary terms yet" />
               }

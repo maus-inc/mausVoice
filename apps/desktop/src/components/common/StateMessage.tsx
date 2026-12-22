@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 export type StateMessageDensity = "page" | "compact";
 
 export type StateMessageProps = Omit<StackProps, "children" | "title"> & {
+  /** Decorative figure above the title. `EmptyStateArt` supplies the set. */
+  art?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
@@ -27,6 +29,7 @@ const densitySx = (density: StateMessageDensity) =>
  * each drawing their own copy of it.
  */
 export const StateMessage = ({
+  art,
   title,
   description,
   action,
@@ -46,6 +49,7 @@ export const StateMessage = ({
       ]}
       {...stackProps}
     >
+      {art}
       {density === "compact" ? (
         <Typography component="p" sx={{ fontWeight: 600 }}>
           {title}

@@ -12,6 +12,8 @@ export type EmptyStateAction = {
 };
 
 export type EmptyStateProps = {
+  /** The figure that previews this surface. Omitted by inline notes. */
+  art?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   action?: EmptyStateAction;
@@ -24,9 +26,15 @@ export type EmptyStateProps = {
  * their own paths, the `loadingState` prop and `ListLoadErrorState`, because a
  * skeleton and a retry answer other questions.
  */
-export const EmptyState = ({ title, description, action }: EmptyStateProps) => (
+export const EmptyState = ({
+  art,
+  title,
+  description,
+  action,
+}: EmptyStateProps) => (
   <StateMessage
     data-empty-state=""
+    art={art}
     title={title}
     description={description}
     action={

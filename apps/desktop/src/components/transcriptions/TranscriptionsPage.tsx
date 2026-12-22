@@ -27,6 +27,7 @@ import {
 } from "../../utils/date.utils";
 import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
 import { EmptyState } from "../common/EmptyState";
+import { EmptyStateArt } from "../common/empty-state-art";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { HistoryListSkeleton } from "./HistoryListSkeleton";
@@ -152,6 +153,7 @@ const HistoryEmptyState = ({
   }
   return (
     <EmptyState
+      art={<EmptyStateArt variant="history" />}
       title={<FormattedMessage defaultMessage="No transcriptions yet." />}
       description={
         <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />

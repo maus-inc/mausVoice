@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { EmptyState } from "./EmptyState";
+import { EmptyStateArt } from "./empty-state-art";
 
 ensureUiHarness();
 
@@ -38,6 +39,23 @@ describe("EmptyState", () => {
     const { host, unmount } = mount(<EmptyState title="Nothing here" />);
     try {
       expect(host.querySelector("button")).toBeNull();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("leads with the figure that previews the surface, above the title", () => {
+    const { host, unmount } = mount(
+      <EmptyState
+        art={<EmptyStateArt variant="dictionary" />}
+        title="No terms yet"
+      />,
+    );
+    try {
+      const frame = host.querySelector("[data-state-message]");
+      const children = [...(frame?.children ?? [])];
+      expect(children[0]?.getAttribute("data-empty-art")).toBe("dictionary");
+      expect(children[1]?.tagName).toBe("H2");
     } finally {
       unmount();
     }

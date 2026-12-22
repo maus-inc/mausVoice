@@ -9,6 +9,7 @@ import { getLogger } from "../../utils/log.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { StateMessage } from "../common/StateMessage";
+import { EmptyStateArt } from "../common/empty-state-art";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { AgentLiveAnnouncer } from "./AgentLiveAnnouncer";
 import { ChatMessageBubble } from "./ChatMessageBubble";
@@ -199,6 +200,7 @@ const ConversationZeroMessagesView = ({
       }}
     >
       <StateMessage
+        art={<EmptyStateArt variant="chat" />}
         title={<FormattedMessage defaultMessage="No messages yet" />}
         sx={{ maxWidth: 420 }}
         action={

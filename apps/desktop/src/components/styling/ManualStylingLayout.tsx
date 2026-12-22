@@ -13,6 +13,7 @@ import {
 import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { getActiveManualToneIds } from "../../utils/tone.utils";
 import { EmptyState } from "../common/EmptyState";
+import { EmptyStateArt } from "../common/empty-state-art";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
@@ -200,6 +201,7 @@ export function ManualStylingLayout() {
           />
         ) : (
           <EmptyState
+            art={<EmptyStateArt variant="styles" />}
             title={<FormattedMessage defaultMessage="No styles yet" />}
             description={
               <FormattedMessage defaultMessage="Create a style to customize how your voice transcriptions are formatted and refined." />
