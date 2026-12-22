@@ -17,6 +17,6 @@ If dictation works but the pill is absent, investigate overlay support rather th
 
 A failed pill is a missing surface, not a failed launch. The dashboard, the tray, dictation and the composer review window do not depend on the pill, so mausVoice keeps running when the sidecar cannot start, reports that it is not ready, or exits during startup. Reviews then open in the composer window instead, and the app answers "no native pill" for the rest of that launch rather than retrying on every review.
 
-The desktop writes one line per startup stage to the log file, with the stage name, the result and both its own duration and the total since the process started. The pill contributes two stages of its own, `native-pill-spawn` and `native-pill-ready`, and a failure line names the reason, such as a missing binary, an exit before ready, or a readiness deadline. See [Diagnostic report](./diagnostic-report/) for where that log lives.
+The desktop writes one line per startup stage to the log file, with the stage name, the result and both its own duration and the total since the process started. The sidecar pill contributes three stages of its own: `native-pill-attempt` for the lookup, then `native-pill-spawn` and `native-pill-ready`. A failure line names the reason, such as a missing binary, an exit before ready, or a readiness deadline. See [Diagnostic report](./diagnostic-report/) for where that log lives.
 
 Restart after fixing the cause. The pill's answer is decided once per launch, so a repaired sidecar is picked up by the next start rather than mid-session.

@@ -709,11 +709,6 @@ pub fn wait_for_pill_phase<R: tauri::Runtime>(
         .map(|startup| startup.wait(timeout))
 }
 
-/// Whether a native pill startup has been recorded for this launch.
-pub fn pill_startup_recorded(app: &tauri::AppHandle) -> bool {
-    app.try_state::<Arc<PillStartup>>().is_some()
-}
-
 fn deliver_message(
     app: &tauri::AppHandle,
     message: &str,
