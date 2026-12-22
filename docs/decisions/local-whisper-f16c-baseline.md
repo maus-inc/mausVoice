@@ -52,7 +52,9 @@ the toolchain files were written for.
 `GGML_F16C ON` in the Linux, macOS and Windows x86-64 toolchain files. The
 Windows ARM64 file is unaffected. `src/cpu_requirements.rs` now requires AVX and
 F16C before the socket binds, so a Sandy Bridge or Bulldozer CPU is refused with
-a message that names the requirement instead of faulting mid-request.
+a message that names the instruction it lacks instead of faulting mid-request.
+The message reports the gap rather than the baseline, because a Sandy Bridge CPU
+has AVX and was previously told it lacked AVX as well.
 
 The floor moves from Sandy Bridge and Bulldozer, January and October 2011, to Ivy
 Bridge and Piledriver, April and October 2012. Every Intel Mac that runs a
