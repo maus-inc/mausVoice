@@ -60,6 +60,13 @@ export const isOffForm = (line, option) =>
 const optionIsOff = (lines, option) =>
   optionAssignments(lines, option).some((line) => isOffForm(line, option));
 
+/** The one form a baseline option may ever be set to when it is enabled. */
+const onForm = (option) => `set(${option} ON CACHE BOOL "" FORCE)`;
+
+/** True when this assignment sets `option` to exactly the ON form. */
+export const isOnForm = (line, option) =>
+  canonical(line).toUpperCase() === onForm(option).toUpperCase();
+
 /**
  * Every active CMAKE_TOOLCHAIN_FILE assignment in a workflow, with the line it
  * sits on. Comments are excluded because prose about the variable is not an
@@ -167,12 +174,14 @@ const ARM_TOOLCHAINS = { windowsArm64: TOOLCHAINS.windowsArm64 };
 
 // ggml has no runtime dispatch between instruction-set variants in this static
 // build, so anything in this list becomes a hard requirement of the binary.
+// F16C is deliberately absent: it is part of the baseline, because whisper's
+// weights are f16 and converting them without it costs roughly seven times the
+// decode time. It is asserted as enabled below instead.
 const WIDER_THAN_BASELINE = [
   "GGML_AVX2",
   "GGML_AVX_VNNI",
   "GGML_BMI2",
   "GGML_FMA",
-  "GGML_F16C",
   "GGML_AVX512",
   "GGML_AVX512_VBMI",
   "GGML_AVX512_VNNI",
@@ -257,11 +266,11 @@ describe("transcription sidecar CPU baseline", () => {
       }
     });
 
-    it(`keeps AVX enabled as the shipped ${platform} baseline`, () => {
+    it(`keeps AVX and F16C enabled as the shipped ${platform} baseline`, () => {
       const lines = activeLines(read(path));
 
-      // The startup guard in src/cpu_requirements.rs names AVX, so the build
-      // and the check have to agree on the same floor.
+      // The startup guard in src/cpu_requirements.rs names AVX and F16C, so the
+      // build and the check have to agree on the same floor.
       assert.ok(
         !optionIsOff(lines, "GGML_AVX"),
         "the shipped baseline cannot be below AVX, which the startup guard requires",
@@ -270,6 +279,22 @@ describe("transcription sidecar CPU baseline", () => {
         !optionIsOff(lines, "GGML_SSE42"),
         "SSE4.2 is part of the AVX baseline and must not be turned off",
       );
+
+      // F16C is the one extension the baseline adds. GGML_NATIVE=OFF leaves it
+      // to ggml's default otherwise, and ggml's default is not a decision this
+      // repository made.
+      const f16c = optionAssignments(lines, "GGML_F16C");
+
+      assert.ok(
+        f16c.length > 0,
+        "GGML_F16C must be forced on outside a comment, or ggml's default decides the baseline",
+      );
+      for (const line of f16c) {
+        assert.ok(
+          isOnForm(line, "GGML_F16C"),
+          `GGML_F16C must only ever be set ON, got: ${line}`,
+        );
+      }
     });
   }
 
@@ -525,11 +550,13 @@ describe("transcription sidecar CPU baseline", () => {
     );
   });
 
-  it("documents the AVX requirement next to the startup guard", () => {
-    assert.match(
-      read("packages/rust_transcription/src/cpu_requirements.rs"),
-      /REQUIRED_X86_FEATURE: &str = "AVX"/,
-    );
+  it("documents the AVX plus F16C requirement next to the startup guard", () => {
+    const guard = read("packages/rust_transcription/src/cpu_requirements.rs");
+
+    assert.match(guard, /REQUIRED_X86_FEATURE: &str = "AVX and F16C"/);
+    // The message and the detection have to name the same extensions as the
+    // toolchain files, or the guard passes a CPU the binary faults on.
+    assert.match(guard, /is_x86_feature_detected!\("f16c"\)/);
     assert.match(
       read("packages/rust_transcription/src/lib.rs"),
       /cpu_requirements::check\(\)\?;/,

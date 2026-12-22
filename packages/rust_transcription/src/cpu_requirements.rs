@@ -1,15 +1,20 @@
 //! Startup guard for the x86-64 instruction set the shipped sidecar needs.
 //!
-//! The release builds pin ggml to an AVX baseline, set by
+//! The release builds pin ggml to an AVX plus F16C baseline, set by
 //! `packages/rust_transcription/cmake/*-ci-toolchain.cmake`, because this
 //! static ggml build has no runtime dispatch between instruction-set variants.
-//! On a CPU without AVX the first quantized kernel faults with an illegal
-//! instruction, the process disappears mid-request, and the desktop only sees
-//! a dropped loopback connection. Checking before the socket is bound turns
-//! that into one explicit stderr line that names the requirement.
+//! On a CPU without those extensions the first kernel that uses them faults
+//! with an illegal instruction, the process disappears mid-request, and the
+//! desktop only sees a dropped loopback connection. Checking before the socket
+//! is bound turns that into one explicit stderr line that names the requirement.
+//!
+//! F16C is the extension that matters for speed, not just for correctness.
+//! Whisper's weights are f16, and without it ggml converts every element with a
+//! scalar bit-twiddle. Measured against an otherwise identical release build,
+//! disabling F16C cost 6.9x on Tiny and 7.9x on Base.
 
-/// Lowest x86-64 extension the shipped sidecar is compiled against.
-pub(crate) const REQUIRED_X86_FEATURE: &str = "AVX";
+/// Lowest x86-64 extensions the shipped sidecar is compiled against.
+pub(crate) const REQUIRED_X86_FEATURE: &str = "AVX and F16C";
 
 /// Escape hatch for a local build that targets the machine it runs on.
 ///
@@ -30,8 +35,8 @@ pub(crate) fn requirement_error(has_required_feature: bool) -> Option<String> {
 
     Some(format!(
         "this CPU does not support {REQUIRED_X86_FEATURE}, which the local transcription engine requires. \
-The engine is built for an AVX baseline, the instruction set Intel shipped from Sandy Bridge and AMD from \
-Bulldozer in 2011, and a few entry-level parts from those lines shipped with AVX disabled. \
+The engine is built for an AVX plus F16C baseline, the instruction set Intel shipped from Ivy Bridge and AMD \
+from Piledriver in 2012, and the F16C conversion is what keeps whisper's f16 weights fast on a CPU. \
 Set {ALLOW_UNSUPPORTED_CPU_ENV}=1 to start anyway, which only makes sense for a build compiled on this machine."
     ))
 }
@@ -39,6 +44,15 @@ Set {ALLOW_UNSUPPORTED_CPU_ENV}=1 to start anyway, which only makes sense for a 
 /// Reads the escape hatch the way an operator would write it.
 pub(crate) fn override_requested(value: Option<&str>) -> bool {
     matches!(value.map(str::trim), Some("1" | "true" | "yes"))
+}
+
+/// Whether the detected extensions cover the shipped baseline.
+///
+/// Kept pure for the same reason as `evaluate`: the CI runners all have F16C,
+/// so a regression that drops it from the requirement would be invisible if the
+/// check were inlined into the detection.
+pub(crate) fn baseline_supported(has_avx: bool, has_f16c: bool) -> bool {
+    has_avx && has_f16c
 }
 
 /// Decides startup from the detected capability and the operator's override.
@@ -66,10 +80,12 @@ pub(crate) fn evaluate(
 pub(crate) fn check() -> Result<(), String> {
     let override_value = std::env::var(ALLOW_UNSUPPORTED_CPU_ENV).ok();
 
-    match evaluate(
+    let supported = baseline_supported(
         std::arch::is_x86_feature_detected!("avx"),
-        override_value.as_deref(),
-    )? {
+        std::arch::is_x86_feature_detected!("f16c"),
+    );
+
+    match evaluate(supported, override_value.as_deref())? {
         Some(message) => {
             eprintln!("warning: {message}");
             Ok(())
@@ -87,7 +103,20 @@ pub(crate) fn check() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{evaluate, override_requested, requirement_error, ALLOW_UNSUPPORTED_CPU_ENV};
+    use super::{
+        baseline_supported, evaluate, override_requested, requirement_error,
+        ALLOW_UNSUPPORTED_CPU_ENV,
+    };
+
+    #[test]
+    fn the_baseline_needs_f16c_as_well_as_avx() {
+        // Sandy Bridge and Bulldozer have AVX and no F16C. They must be refused
+        // rather than run the 6.9x slower scalar conversion path or fault.
+        assert!(baseline_supported(true, true));
+        assert!(!baseline_supported(true, false));
+        assert!(!baseline_supported(false, true));
+        assert!(!baseline_supported(false, false));
+    }
 
     #[test]
     fn supported_cpu_reports_no_error() {
@@ -99,10 +128,11 @@ mod tests {
         let message = requirement_error(false).expect("missing AVX must fail startup");
 
         assert!(message.contains("AVX"));
+        assert!(message.contains("F16C"));
         assert!(message.contains("CPU"));
         // The operator reading the log needs the baseline, not just the
         // failure name: it is what separates a bad machine from a bad build.
-        assert!(message.contains("AVX baseline"));
+        assert!(message.contains("AVX plus F16C baseline"));
         assert!(message.contains(ALLOW_UNSUPPORTED_CPU_ENV));
     }
 

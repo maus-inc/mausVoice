@@ -7,15 +7,21 @@ set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod" CACHE STRING "" FORCE)
 # default, and this static build has no runtime dispatch between
 # instruction-set variants, so an x86_64 binary built that way faults with an
 # illegal instruction on pre-Haswell Macs, which covers the 2011 through 2013
-# models. A few entry-level parts of those years shipped with AVX disabled.
-# Pin the shipped x86_64 baseline to AVX and leave every wider extension off.
-# The ARM values above are unaffected. src/cpu_requirements.rs checks AVX at
-# startup.
+# models. Pin the shipped x86_64 baseline to AVX plus F16C and leave every
+# wider extension off. The ARM values above are unaffected.
+#
+# F16C is the one extension worth raising the floor for. Whisper's weights are
+# f16, so every dot product converts them, and without F16C ggml falls back to
+# a scalar bit-twiddle per element. Measured against an otherwise identical
+# release build: Tiny on a 2.8 s clip 7.50 s -> 1.08 s, Tiny on a 40.7 s clip
+# 18.96 s -> 2.91 s, Base on a 2.8 s clip 18.33 s -> 2.31 s. Every Mac that
+# runs a supported macOS release has F16C, which arrived with Ivy Bridge in
+# 2012, and src/cpu_requirements.rs checks it at startup.
 set(GGML_AVX2 OFF CACHE BOOL "" FORCE)
 set(GGML_AVX_VNNI OFF CACHE BOOL "" FORCE)
 set(GGML_BMI2 OFF CACHE BOOL "" FORCE)
 set(GGML_FMA OFF CACHE BOOL "" FORCE)
-set(GGML_F16C OFF CACHE BOOL "" FORCE)
+set(GGML_F16C ON CACHE BOOL "" FORCE)
 set(GGML_AVX512 OFF CACHE BOOL "" FORCE)
 set(GGML_AVX512_VBMI OFF CACHE BOOL "" FORCE)
 set(GGML_AVX512_VNNI OFF CACHE BOOL "" FORCE)

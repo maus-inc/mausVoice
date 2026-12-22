@@ -17,6 +17,12 @@ Whisper is the safe default across languages and hardware. The ONNX models are f
 
 Open **Settings → AI and processing → AI transcription → Local** to see the full list. Each row shows the model, its size, and its download state.
 
+## CPU requirements
+
+Whisper runs on the CPU, and the shipped engine is compiled for an AVX plus F16C baseline. That is every Intel CPU from Ivy Bridge (2012) and every AMD CPU from Piledriver (2012) onward. A CPU from one generation earlier, Sandy Bridge or Bulldozer, is refused with a startup message that names the missing instruction instead of producing a transcript.
+
+F16C is the instruction that converts Whisper's half-precision weights, and leaving it out of the build made local dictation roughly seven times slower than it needed to be. On a four-thread laptop CPU, Tiny transcribes several seconds of speech per second of audio, and Base roughly one. If a transcription does not finish inside the finalization limit, the error names the model and suggests a smaller one or a cloud provider.
+
 ## Downloads
 
 A model is selectable only when it reports **Downloaded** after validation. A file merely existing on disk is not enough. The sidecar loads the artifact through its runtime, whisper.cpp for `.bin` or ONNX Runtime for `.onnx`, before marking it ready.

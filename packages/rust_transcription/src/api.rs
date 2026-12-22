@@ -1295,7 +1295,18 @@ fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
     // Match the engine's exact abort messages, not a substring: a device id or
     // model path that happens to contain "timed out" must stay a 400.
     if lower.starts_with("inference timed out") {
-        return ApiError::gateway_timeout("inference_timeout", error);
+        // The engine's message carries the bound. What it cannot say is which
+        // model ran out of it or what the person can do about it, and a bare
+        // "timed out" sends them to support instead of to the two settings that
+        // fix it. Keep the original prefix so the status stays 504.
+        return ApiError::gateway_timeout(
+            "inference_timeout",
+            format!(
+                "{error} on model '{}'. Local inference on this CPU did not finish within the limit: \
+choose a smaller local model, or switch transcription to a cloud provider.",
+                model.as_slug()
+            ),
+        );
     }
     if lower.starts_with("inference cancelled") {
         return ApiError::client_closed("inference_cancelled", error);
@@ -1333,6 +1344,29 @@ mod tests {
     use crate::config::SidecarConfig;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_timeout_names_the_model_and_the_two_ways_out() {
+        use axum::response::IntoResponse;
+
+        let response = map_transcription_error(
+            WhisperModel::Tiny,
+            "inference timed out after 75000ms".to_string(),
+        )
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("timeout body");
+        let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+        assert!(body.contains("inference_timeout"), "{body}");
+        // The bound alone leaves the reader with nothing to change.
+        assert!(body.contains("75000ms"), "{body}");
+        assert!(body.contains("'tiny'"), "{body}");
+        assert!(body.contains("smaller local model"), "{body}");
+        assert!(body.contains("cloud provider"), "{body}");
+    }
 
     #[tokio::test]
     async fn dropping_the_cancel_guard_cancels_the_inference() {
