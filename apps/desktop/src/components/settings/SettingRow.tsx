@@ -74,7 +74,6 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
 /** A destructive row's glyph, in the palette's destructive colour. */
 const dangerSlotSx: SystemStyleObject<Theme> = { color: "error.main" };
 
-/** The leading slot for one row, tinted for a destructive action. */
 const leadingSlotSxFor = (
   iconTone: SettingIconTone | undefined,
 ): SystemStyleObject<Theme>[] =>
