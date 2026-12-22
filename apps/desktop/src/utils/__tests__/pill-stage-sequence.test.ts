@@ -113,6 +113,15 @@ describe("pill stage sequencing", () => {
     expect(painted).toEqual(["Transcribing"]);
   });
 
+  it("drops a queued label when the newest request is the one on screen", () => {
+    const { sequencer, painted, advance } = harness();
+    sequencer.send("Finalizing audio");
+    sequencer.send("Transcribing");
+    sequencer.send("Finalizing audio");
+    advance(STAGE_MIN_VISIBLE_MS);
+    expect(painted).toEqual(["Finalizing audio"]);
+  });
+
   it("does not repeat a clear when nothing is on screen", () => {
     const { sequencer, painted } = harness();
     sequencer.send(null);

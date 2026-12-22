@@ -61,7 +61,14 @@ export const createPillStageSequencer = (
       if (shown !== null) paintNow(null);
       return;
     }
-    if (text === shown && pending === null) return;
+    if (text === shown) {
+      if (pending !== null) {
+        pending = null;
+        stopTimer();
+      }
+      return;
+    }
+    if (text === pending) return;
     const remaining = minVisibleMs - (now() - shownAt);
     if (shown === null || remaining <= 0) {
       stopTimer();
