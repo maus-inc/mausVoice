@@ -131,3 +131,24 @@ which is why the pair of captures lives in the pull request.
   carries no button, and the header's "Import audio" still opens the dialog.
 - `common/ScrollListPage.loading.test.tsx`: the page picks loading, error or
   empty from the props rather than guessing.
+
+## Two review findings that were checked and declined, 2026-12-22
+
+A review bot flagged `sx={{ typography: "body2" }}` on the description `Box` as
+an invalid prop. It is valid. `@mui/system` declares `typography` in
+`defaultSxConfig` with `cssProperty: false` and `themeKey: "typography"`, which
+expands the whole variant onto the element. The `Box` is deliberate rather than
+a `Typography`, because the children include a `Stack` of numbered steps, and a
+`Typography` would nest block elements inside a paragraph. The rendered
+Dictionary and Styles frames show the description at body2 size.
+
+The same bot asked for the compact title to become an `h2` with an inherited
+font size. It stays a paragraph. The rail is 232px wide, its page already has an
+`h1`, and the base rail rendered this text as a `body2` paragraph, so an `h2`
+would add an outline entry for a state rather than for content. The pane-level
+frame, which is the one a person reads as a titled state, does render an `h2`.
+
+A third finding was real and is fixed. The new Dictionary action had copied a
+`strokeWidth` of `2` from that page's header, while 124 icons under
+`apps/desktop/src` use `1.9` and only 18 use `2`. Both Dictionary controls now
+use `1.9`, which is what the API-key card and its header already used.
