@@ -1,0 +1,12 @@
+-- Marks a History row whose transcription failed and whose audio snapshot is
+-- still on disk waiting for a retry.
+--
+-- Retention is a 20 row window, so a provider outage used to cost the recording
+-- as soon as the person dictated 20 more times. The retention pass keeps the
+-- newest pending rows so a retry still has audio to send, and the bound is a
+-- count rather than an open-ended promise, so a failing provider cannot pin
+-- storage forever.
+--
+-- Nullable with no default: NULL is "not pending", which is every row that
+-- already exists and every row a successful dictation writes.
+ALTER TABLE transcriptions ADD COLUMN recovery_pending INTEGER;

@@ -138,6 +138,31 @@ describe("createAudioChunkBuffer", () => {
     expect(buffer.pendingSampleCount()).toBe(2000);
   });
 
+  it("drops buffered audio once the socket has closed", () => {
+    // A socket that closed mid-recording never consumes another byte. Keeping
+    // the samples would grow for the rest of the take while the native
+    // recorder already holds the audio the stop path will store.
+    const mockWs = {
+      readyState: 3, // WebSocket.CLOSED
+      send: vi.fn(),
+    } as unknown as WebSocket;
+
+    const buffer = createAudioChunkBuffer(() => mockWs, config);
+    buffer.push(new Float32Array(2000));
+    buffer.flush();
+
+    expect(mockWs.send).not.toHaveBeenCalled();
+    expect(buffer.pendingSampleCount()).toBe(0);
+  });
+
+  it("drops buffered audio when the socket reference is already cleared", () => {
+    const buffer = createAudioChunkBuffer(() => null, config);
+    buffer.push(new Float32Array(2000));
+    buffer.flush();
+
+    expect(buffer.pendingSampleCount()).toBe(0);
+  });
+
   it("clears all pending samples on reset", () => {
     const buffer = createAudioChunkBuffer(() => null, config);
     buffer.push(new Float32Array(2000));
