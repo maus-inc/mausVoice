@@ -113,3 +113,12 @@ The local session no longer blocks the microphone on a model download, so a
 first-run dictation captures audio while the model arrives. Its transcript can
 still exceed the 90 s finalize bound on a slow connection, in which case the
 recording is preserved with a warning instead of lost.
+
+A stop that lands before the recorder admitted the take still shows "Finalizing
+audio" for the abort that cancels the start, because the stop labels the pill
+before its gate decides whether there is a take. The window is one abort round
+trip and the label is cleared by the idle the abort publishes, so the pill goes
+from "Starting" to hidden with no transcript attempted. Moving the label behind
+the liveness check was rejected: the worker-detected stop reaches the same code
+with a real take, and the label has to be on screen before the stop IPC, not
+after it.

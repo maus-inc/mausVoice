@@ -336,12 +336,17 @@ const fetchParts = (prefix, count, outFile, minimumBytes) => {
   const total = manifestPartCount(prefix) || count;
   for (let i = 0; i < total; i += 1)
     parts.push(fetchPart(prefix, i, dir, minimumBytes));
-  writeFileSync(
-    outFile,
-    Buffer.concat(parts.map((part) => readFileSync(part))),
-  );
+  // One part at a time, so the join never holds the archive and its parts in
+  // memory together.
+  writeFileSync(outFile, "");
+  for (const part of parts) appendFileSync(outFile, readFileSync(part));
   const problem = joinedProblem(prefix, total, outFile);
   if (problem) fail(problem);
+  // A manifest that lists fewer parts than the archive needs still joins to a
+  // file whose digest matches its own parts, so the floor is what catches a
+  // truncated payload before `tar` reports it as a corrupt archive.
+  if (statSync(outFile).size < minimumBytes)
+    fail(`${basename(outFile)} is smaller than the payload it replaces`, 1);
   return outFile;
 };
 
