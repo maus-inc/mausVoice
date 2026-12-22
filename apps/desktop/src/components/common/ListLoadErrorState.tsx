@@ -1,11 +1,12 @@
 import { Button } from "@mui/material";
 import { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
-import { StateMessage } from "./StateMessage";
+import { StateMessage, type StateMessageDensity } from "./StateMessage";
 
 type ListLoadErrorStateProps = {
   title: ReactNode;
   onRetry: () => void;
+  density?: StateMessageDensity;
 };
 
 /**
@@ -16,10 +17,12 @@ type ListLoadErrorStateProps = {
 export const ListLoadErrorState = ({
   title,
   onRetry,
+  density,
 }: ListLoadErrorStateProps) => (
   <StateMessage
     role="status"
     data-testid="list-load-error-state"
+    density={density}
     title={title}
     description={
       <FormattedMessage defaultMessage="Try again, or restart mausVoice if the problem continues." />

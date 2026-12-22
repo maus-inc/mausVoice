@@ -10,6 +10,7 @@ import { PageLayout } from "@desktop/components/common/PageLayout";
 import { ScrollListPage } from "@desktop/components/common/ScrollListPage";
 import { Section } from "@desktop/components/common/Section";
 import { SettingSection } from "@desktop/components/common/SettingSection";
+import { StateMessage } from "@desktop/components/common/StateMessage";
 import { SplitLayout } from "@desktop/components/common/SplitLayout";
 import { TitleBar } from "@desktop/components/root/TitleBar";
 import { ThemeModeToggle } from "@desktop/components/root/ThemeModeToggle";
@@ -127,7 +128,7 @@ export const LayoutDemo = () => {
       </DemoSection>
       <DemoSection
         title="ScrollListPage"
-        hint="List template: header (title/action/subtitle, maxWidth sm) + items + a required emptyState + infinite onLoadMore. Used by Apps, Dictionary, Styling, Transcriptions. A settled empty surface uses EmptyState, a failed read uses ListLoadErrorState; both draw the shared StateMessage frame."
+        hint="List template: header (title/action/subtitle, maxWidth sm) + items + a required emptyState + infinite onLoadMore. Used by Apps, Dictionary, Styling, Transcriptions. A settled empty surface uses EmptyState, a failed read uses ListLoadErrorState; both draw the shared StateMessage frame, and both pass density=compact in a narrow rail so the title drops from h2 to a body2 paragraph. An empty state offers a button only when the page header does not already carry that action, and the button takes the same leading icon as its header twin."
       >
         <Matrix>
           <State label="default" wide>
@@ -184,6 +185,26 @@ export const LayoutDemo = () => {
                     action={{ label: "Add an item", onClick: () => undefined }}
                   />
                 }
+              />
+            </Box>
+          </State>
+          <State label="rail density">
+            <Box
+              sx={{
+                width: 232,
+                height: 320,
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 2,
+              }}
+            >
+              <StateMessage
+                density="compact"
+                title="No conversations yet"
+                description="Start one with New Thread above."
               />
             </Box>
           </State>

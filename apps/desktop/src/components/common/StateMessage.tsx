@@ -1,11 +1,23 @@
-import { Stack, Typography, type StackProps } from "@mui/material";
+import { Box, Stack, Typography, type StackProps } from "@mui/material";
 import type { ReactNode } from "react";
+
+export type StateMessageDensity = "page" | "compact";
 
 export type StateMessageProps = Omit<StackProps, "children" | "title"> & {
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
+  /**
+   * `page` fills a routed page body with an `h2` and page spacing. `compact`
+   * fits a narrow panel or a rail, where a display heading would shout.
+   */
+  density?: StateMessageDensity;
 };
+
+const densitySx = (density: StateMessageDensity) =>
+  density === "compact"
+    ? { px: 1.5, py: 0, spacing: 0.75 }
+    : { px: 2, py: 2, spacing: 1.5 };
 
 /**
  * Shared layout for the state that replaces a list or pane body once the
@@ -18,28 +30,43 @@ export const StateMessage = ({
   title,
   description,
   action,
+  density = "page",
   sx,
   ...stackProps
-}: StateMessageProps) => (
-  <Stack
-    spacing={1.5}
-    sx={[
-      { alignItems: "center", px: 2, py: 2, textAlign: "center" },
-      ...(Array.isArray(sx) ? sx : [sx]),
-    ]}
-    {...stackProps}
-  >
-    <Typography variant="h6" component="h2" sx={{ fontWeight: 600 }}>
-      {title}
-    </Typography>
-    {description ? (
-      <Typography
-        variant="body2"
-        sx={{ color: "text.secondary", maxWidth: "46ch" }}
-      >
-        {description}
-      </Typography>
-    ) : null}
-    {action}
-  </Stack>
-);
+}: StateMessageProps) => {
+  const { px, py, spacing } = densitySx(density);
+  return (
+    <Stack
+      data-state-message=""
+      data-density={density}
+      spacing={spacing}
+      sx={[
+        { alignItems: "center", px, py, textAlign: "center" },
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
+      {...stackProps}
+    >
+      {density === "compact" ? (
+        <Typography component="p" sx={{ fontWeight: 600 }}>
+          {title}
+        </Typography>
+      ) : (
+        <Typography variant="h6" component="h2" sx={{ fontWeight: 600 }}>
+          {title}
+        </Typography>
+      )}
+      {description ? (
+        <Box
+          sx={{
+            typography: "body2",
+            color: "text.secondary",
+            maxWidth: density === "compact" ? "none" : "46ch",
+          }}
+        >
+          {description}
+        </Box>
+      ) : null}
+      {action}
+    </Stack>
+  );
+};

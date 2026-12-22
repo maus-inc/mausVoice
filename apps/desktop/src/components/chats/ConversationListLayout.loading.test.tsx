@@ -117,6 +117,13 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(container.textContent).toContain("Start one with New Thread above.");
     expect(getAppState().chat.status).toBe("success");
 
+    // The rail is 232px wide, so its settled state uses the compact density of
+    // the shared frame rather than the page heading.
+    const frame = container.querySelector('[data-state-message=""]');
+    expect(frame?.getAttribute("data-density")).toBe("compact");
+    expect(frame?.querySelector("h2")).toBeNull();
+    expect(frame?.querySelector("p")?.textContent).toBe("No conversations yet");
+
     // Unmount and remount: settled empty state must remain visible without
     // flashing the initial skeleton again.
     act(() => {

@@ -19,6 +19,8 @@ import {
   type ThreadDayGroup,
 } from "../../utils/date.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
+import { StateMessage } from "../common/StateMessage";
 import { useClearSearchFocus } from "../common/use-clear-search-focus";
 import { MetalChrome } from "../common/MetalChrome";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
@@ -33,40 +35,16 @@ type ConversationListLayoutProps = {
 };
 
 const GROUP_ORDER: ThreadDayGroup[] = ["today", "yesterday", "earlier"];
-const SKELETON_TITLE_WIDTHS = ["74%", "62%", "80%"] as const;
 
-const EmptyListMessage = ({
-  title,
-  description,
-  action,
-}: {
-  title: ReactNode;
-  description?: ReactNode;
-  action?: ReactNode;
-}) => (
-  <Box
-    sx={{
-      flexGrow: 1,
-      display: "flex",
-      flexDirection: "column",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 0.75,
-      px: 1.5,
-      textAlign: "center",
-    }}
-  >
-    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-      {title}
-    </Typography>
-    {description ? (
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
-        {description}
-      </Typography>
-    ) : null}
-    {action}
-  </Box>
-);
+// The rail is a narrow column, so its states centre in the space they fill
+// rather than taking the page frame's own padding.
+const railStateSx = {
+  flexGrow: 1,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+};
+const SKELETON_TITLE_WIDTHS = ["74%", "62%", "80%"] as const;
 
 const ConversationListSkeleton = ({ label }: { label: string }) => {
   const barSx = useSkeletonBarSx();
@@ -102,40 +80,27 @@ const renderEmptyConversationList = (
   }
   if (status === "error") {
     return (
-      <Stack
-        role="status"
-        spacing={1}
-        sx={{
-          flexGrow: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          px: 1.5,
-        }}
-      >
-        <Typography
-          variant="body2"
-          sx={{ color: "text.secondary", textAlign: "center" }}
-        >
-          <FormattedMessage defaultMessage="Couldn't load your conversations." />
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() => void loadConversations()}
-          sx={{ textTransform: "none", borderRadius: 999 }}
-        >
-          <FormattedMessage defaultMessage="Try again" />
-        </Button>
-      </Stack>
+      <Box sx={railStateSx}>
+        <ListLoadErrorState
+          density="compact"
+          title={
+            <FormattedMessage defaultMessage="Couldn't load your conversations." />
+          }
+          onRetry={() => void loadConversations()}
+        />
+      </Box>
     );
   }
   return (
-    <EmptyListMessage
-      title={<FormattedMessage defaultMessage="No conversations yet" />}
-      description={
-        <FormattedMessage defaultMessage="Start one with New Thread above." />
-      }
-    />
+    <Box sx={railStateSx}>
+      <StateMessage
+        density="compact"
+        title={<FormattedMessage defaultMessage="No conversations yet" />}
+        description={
+          <FormattedMessage defaultMessage="Start one with New Thread above." />
+        }
+      />
+    </Box>
   );
 };
 
@@ -209,17 +174,20 @@ const ConversationListBody = ({
   }
   if (!hasFilteredConversations) {
     return (
-      <EmptyListMessage
-        title={<FormattedMessage defaultMessage="No threads found" />}
-        description={
-          <FormattedMessage defaultMessage="Nothing matches that search." />
-        }
-        action={
-          <Button size="small" variant="text" onClick={onClearSearch}>
-            <FormattedMessage defaultMessage="Clear search" />
-          </Button>
-        }
-      />
+      <Box sx={railStateSx}>
+        <StateMessage
+          density="compact"
+          title={<FormattedMessage defaultMessage="No threads found" />}
+          description={
+            <FormattedMessage defaultMessage="Nothing matches that search." />
+          }
+          action={
+            <Button size="small" variant="text" onClick={onClearSearch}>
+              <FormattedMessage defaultMessage="Clear search" />
+            </Button>
+          }
+        />
+      </Box>
     );
   }
   return (
