@@ -1,14 +1,10 @@
 /**
  * Paces the progress labels the pill draws while it works.
  *
- * The dictation pipeline announces each step it reaches, and the pill paints
- * whatever label it holds last. A step that finishes in a few milliseconds
- * would otherwise be replaced before a frame draws it, so the pill would show
- * one label for a whole take that ran four. This holds each label on screen for
- * a readable minimum before a different one may replace it.
- *
- * A clear is never paced. The pill must stop naming work the moment the take
- * ends, so the last label keeps only the time the work itself takes.
+ * The pill paints whatever label it holds last, so a step that finishes in a
+ * few milliseconds is replaced before a frame draws it. This holds each label
+ * for a readable minimum before a different one may replace it. A clear is
+ * never paced, because the pill must stop naming work the moment it ends.
  */
 
 /** The shortest a stage label stays up before a different one replaces it. */

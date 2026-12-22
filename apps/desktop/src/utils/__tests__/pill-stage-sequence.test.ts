@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createPillStageSequencer,
   STAGE_MIN_VISIBLE_MS,
-} from "../../utils/pill-stage-sequence";
+} from "../pill-stage-sequence";
 
 type FakeTimer = { run: () => void; at: number };
 
@@ -97,6 +97,13 @@ describe("pill stage sequencing", () => {
     expect(painted).toEqual(["Inserting", null, "Starting"]);
     advance(STAGE_MIN_VISIBLE_MS);
     expect(painted).toEqual(["Inserting", null, "Starting"]);
+  });
+
+  it("writes straight through when the hold is zero", () => {
+    const { sequencer, painted } = harness(0);
+    sequencer.send("Transcribing");
+    sequencer.send("Polishing");
+    expect(painted).toEqual(["Transcribing", "Polishing"]);
   });
 
   it("ignores a repeat of the label already on screen", () => {
