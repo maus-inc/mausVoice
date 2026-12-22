@@ -209,17 +209,34 @@ export const assertDictationStartAvailable = (
 /** A shortcut can only stop the operation it claimed, even if its controller
  * outlives a cancel, a settings change, or a later shortcut's recording. */
 export const bindRecordingActivation = (
-  start: (claim: (operation: number) => void) => Promise<void>,
+  start: (
+    claim: (operation: number) => void,
+    isStillWanted: () => boolean,
+    generation: number,
+  ) => Promise<void>,
   getCurrentOperation: () => number,
   stop: () => Promise<void>,
+  isCancelled: () => boolean = () => false,
 ) => {
   let ownedOperation: number | null = null;
   return {
-    start: async () => {
+    start: async (generation: number) => {
       ownedOperation = null;
-      await start((operation) => {
-        ownedOperation ??= operation;
-      });
+      // A start can await the pill reveal, and an abort during that wait bumps
+      // the operation counter. A toggle during the reveal latches a stop in the
+      // controller instead, so `isCancelled` covers that cancel too. Both are
+      // checked before the microphone opens, so a cancelled start does not
+      // resume into a recording.
+      const requested = getCurrentOperation();
+      const isStillWanted = () =>
+        getCurrentOperation() === requested && !isCancelled();
+      await start(
+        (operation) => {
+          ownedOperation ??= operation;
+        },
+        isStillWanted,
+        generation,
+      );
     },
     stop: async () => {
       const owned = ownedOperation;

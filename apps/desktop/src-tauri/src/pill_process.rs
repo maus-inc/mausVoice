@@ -845,8 +845,14 @@ pub fn pill_is_running<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
         .is_some_and(|pill| pill.reader_running.load(Ordering::Acquire))
 }
 
-pub fn notify_assistant_state(app: &tauri::AppHandle, payload: &str) {
-    send_control(app, payload, "assistant state");
+pub fn notify_assistant_state(app: &tauri::AppHandle, payload: &str) -> Result<(), String> {
+    let pill = app
+        .try_state::<std::sync::Arc<PillProcess>>()
+        .ok_or_else(|| "no managed pill process to notify".to_string())?;
+    // The caller may have another surface to fall back to, so the delivery
+    // result is returned rather than logged and dropped here.
+    pill.send(payload)
+        .map_err(|err| format!("failed to notify pill of assistant state: {err}"))
 }
 
 /// Ask the pill to re-publish its geometry so the desktop can anchor windows

@@ -23,9 +23,6 @@ export type {
   LocalSidecarDevice,
   LocalSidecarDownloadSnapshot,
   LocalSidecarModelStatus,
-  LocalSidecarStreamingSessionInput,
-  LocalSidecarTranscribeInput,
-  LocalSidecarTranscribeOutput,
 } from "./local-transcription.sidecar";
 
 class LocalTranscriptionSidecarFacade {
@@ -86,6 +83,26 @@ class LocalTranscriptionSidecarFacade {
     }
 
     return devices;
+  }
+
+  async getBaseUrl(): Promise<string> {
+    const runtime = await this.cpuSidecar.ensureStarted();
+    return runtime.baseUrl;
+  }
+
+  /**
+   * Pins the CPU sidecar for the lifetime of the voice activation worker, so a
+   * long silence cannot idle-dispose the process its segments are posted to.
+   * Returns a release function (safe to call multiple times).
+   */
+  async acquireActivationLease(): Promise<() => void> {
+    await this.cpuSidecar.ensureStarted();
+    return this.cpuSidecar.acquireActivityLease();
+  }
+
+  /** Installs the voice activation detector before a stream is opened. */
+  async prepareVoiceActivation(): Promise<void> {
+    await this.cpuSidecar.prepareVoiceActivation();
   }
 
   async listModelStatuses({

@@ -27,6 +27,8 @@ pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
 /// startup path before the renderer loads, which is why it is a column and not
 /// renderer-only state.
 pub const START_MINIMIZED_MIGRATION_SQL: &str = include_str!("migrations/102_start_minimized.sql");
+pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
+    include_str!("migrations/104_voice_activation.sql");
 
 pub const DB_FILENAME: &str = "mausvoice.db";
 pub const DB_CONNECTION: &str = "sqlite:mausvoice.db";
@@ -230,6 +232,10 @@ pub const MICROPHONE_READINESS_MIGRATION_SQL: &str =
 /// by tone id. NULL keeps every built-in style on its built-in profile.
 pub const LOCAL_STYLE_PROFILES_MIGRATION_SQL: &str =
     include_str!("migrations/103_local_style_profiles.sql");
+/// Marks a History row whose transcription failed and whose audio is waiting for
+/// a retry, so audio retention keeps a bounded number of them.
+pub const RECOVERY_PENDING_MIGRATION_SQL: &str =
+    include_str!("migrations/105_recovery_pending.sql");
 /// Schema pieces folded into [`CONSOLIDATED_V0_1_6_MIGRATION_SQL`] /
 /// [`migrations`]: `preserve_audio_on_failure`, `transcription_path`,
 /// `pill_placement`, `hands_free_delay_ms`, `auto_learn_dictionary_enabled`,
@@ -747,6 +753,20 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 103,
             description: "local_style_profiles",
             sql: LOCAL_STYLE_PROFILES_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 104,
+            description: "voice_activation",
+            sql: VOICE_ACTIVATION_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            // The branch's own column, numbered after the base's 104 because
+            // that one shipped first. It has never run anywhere but here.
+            version: 105,
+            description: "recovery_pending",
+            sql: RECOVERY_PENDING_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

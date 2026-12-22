@@ -230,7 +230,11 @@ describe("sealAndCheckLiveAudioDiscontinuity", () => {
         audio,
       ),
     ).toBe(false);
-    expect(sealLiveAudio).toHaveBeenCalledWith(audio.samples, audio.sampleRate);
+    expect(sealLiveAudio).toHaveBeenCalledWith(
+      audio.samples,
+      audio.sampleRate,
+      0,
+    );
     sealLiveAudio.mockReturnValue(false);
     expect(
       sealAndCheckLiveAudioDiscontinuity(
@@ -239,6 +243,27 @@ describe("sealAndCheckLiveAudioDiscontinuity", () => {
         audio,
       ),
     ).toBe(true);
+  });
+
+  it("passes the intentional voice trim through to the live seal", () => {
+    const audio = {
+      samples: new Float32Array([0.25]),
+      sampleRate: 16_000,
+      trimmedSamples: 3,
+    };
+    const sealLiveAudio = vi.fn().mockReturnValue(true);
+    expect(
+      sealAndCheckLiveAudioDiscontinuity(
+        "live-streaming",
+        { sealLiveAudio },
+        audio,
+      ),
+    ).toBe(false);
+    expect(sealLiveAudio).toHaveBeenCalledWith(
+      audio.samples,
+      audio.sampleRate,
+      3,
+    );
   });
 });
 
@@ -264,6 +289,29 @@ describe("audio intake ownership", () => {
     expect(write).toHaveBeenCalledOnce();
     expect(Array.from(write.mock.calls[0]![0] as Float32Array)).toEqual([0.25]);
     expect(intake.sealLiveAudio(new Float32Array([0.25]), 16_000)).toBe(true);
+  });
+
+  it("stops forwarding to a session that never opened, without calling it discontinuous", async () => {
+    // A live provider that could not start leaves a dead socket. Feeding it
+    // would grow a buffer behind a consumer that will never read, and the
+    // audio is not lost: the native recorder keeps the waveform for the stop
+    // path, so the take is not marked discontinuous either.
+    const write = vi.fn();
+    const intake = await attachSessionAudioIntake(
+      sessionWith(write),
+      () => true,
+      () => true,
+      noOverflow,
+      () => testAdmission,
+    );
+    emitChunk([0.25], 0);
+    expect(write).toHaveBeenCalledOnce();
+
+    intake.stopForwarding();
+    emitChunk([0.5], 1);
+
+    expect(write).toHaveBeenCalledOnce();
+    expect(intake.hasDiscontinuity()).toBe(false);
   });
 
   it("cannot seal a live recording before an admission exists", async () => {
@@ -357,6 +405,21 @@ describe("audio intake ownership", () => {
     emitChunk([0.25, 0.5], 0);
     expect(intake.sealLiveAudio(new Float32Array(1), 16_000)).toBe(false);
     expect(intake.hasDiscontinuity()).toBe(true);
+  });
+
+  it("allows the intentional voice trim to seal a shorter final waveform", async () => {
+    const write = vi.fn();
+    const intake = await attachSessionAudioIntake(
+      sessionWith(write),
+      () => true,
+      () => true,
+      noOverflow,
+    );
+    emitChunk([0.25, 0.5, 0.75], 0);
+    expect(intake.sealLiveAudio(new Float32Array([0.25]), 16_000, 2)).toBe(
+      true,
+    );
+    expect(intake.hasDiscontinuity()).toBe(false);
   });
 
   it("replays a short missing tail in bounded chunks", async () => {

@@ -53,6 +53,9 @@ impl RecordingMetrics {
 pub struct RecordedAudio {
     pub samples: Vec<f32>,
     pub sample_rate: u32,
+    /// Samples a voice stop removed from the tail, so the live intake can tell
+    /// an intentional trim from a capture gap.
+    pub trimmed_samples: u32,
 }
 
 #[derive(Clone, Debug)]

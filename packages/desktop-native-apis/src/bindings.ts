@@ -1124,6 +1124,79 @@ async startRecording(ownerId: string, generation: number, args: StartRecordingAr
     else return { status: "error", error: e  as any };
 }
 },
+async voiceActivationStart(args: VoiceActivationStartArgs) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_start", { args }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceActivationStop() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_stop") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceActivationDecline() : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_decline") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceActivationStatus() : Promise<string> {
+    return await TAURI_INVOKE("voice_activation_status");
+},
+/**
+ * Records a short clip from the warm microphone and runs the local matcher on
+ * it, so a user can confirm a phrase works with their voice before enabling.
+ */
+async voiceActivationTestPhrase(args: VoiceActivationTestArgs) : Promise<Result<VoiceActivationTestResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_test_phrase", { args }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Records a pronunciation sample, runs the matcher on it, and keeps the clip on
+ * disk when the user asked to retain samples. The descriptor list lives in the
+ * preferences row, so the renderer owns it and only the audio file is written
+ * here.
+ */
+async voiceActivationRecordSample(args: VoiceActivationRecordSampleArgs) : Promise<Result<VoiceActivationRecordSampleResult, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_record_sample", { args }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Returns the stored WAV bytes so the renderer can replay a sample without the
+ * asset protocol or a second device open.
+ */
+async voiceActivationSampleAudio(id: string) : Promise<Result<number[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_sample_audio", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async voiceActivationDeleteSample(id: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("voice_activation_delete_sample", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async stopKeyListener() : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("stop_key_listener") };
@@ -1188,6 +1261,21 @@ async syncHotkeyCombos(combos: string[][], generation: number) : Promise<Result<
 },
 async syncNativePillAssistant(payload: string) : Promise<void> {
     await TAURI_INVOKE("sync_native_pill_assistant", { payload });
+},
+/**
+ * Deliver a terminal outcome to the pill and report whether it arrived.
+ * Separate from `sync_native_pill_assistant` because the two have different
+ * contracts. A toast or an assistant-state update has no other surface, so it
+ * is sent and forgotten. An outcome has the app window behind it, so its
+ * caller needs the failure in order to route the message there.
+ */
+async deliverPillOutcome(payload: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deliver_pill_outcome", { payload }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 async termCreate(term: Term) : Promise<Result<Term, string>> {
     try {
@@ -1689,8 +1777,15 @@ export type RemoteSenderPairArgs = { receiverDeviceId: string; receiverName: str
 export type RunTerminalCommandResponse = { stdout: string; stderr: string; exitCode: number }
 export type ScreenContextInfo = { screenContext: string | null }
 export type ScreenVisibleArea = { topInset: number; bottomInset: number; leftInset: number; rightInset: number }
+/**
+ * The three user-facing sensitivity levels.
+ * 
+ * The UI never exposes engine parameters. The detector thresholds live in the
+ * sidecar; the timing guards here keep the state machine in step with them.
+ */
+export type Sensitivity = "low" | "balanced" | "high"
 export type SimulatedTypingOutcome = "completed" | "cancelled_before_start"
-export type StartRecordingArgs = { preferredMicrophone: string | null; waitForRelease?: boolean }
+export type StartRecordingArgs = { preferredMicrophone: string | null; waitForRelease?: boolean; keepFromSample?: number | null }
 export type StartRecordingResponse = { sampleRate: number }
 export type StartRemoteReceiverArgs = { port?: number | null }
 export type StorageUploadArgs = { path: string; data: number[] }
@@ -1756,7 +1851,11 @@ postProcessError?: string | null;
  * stored transcript instead. Persisted so the row still reads as
  * degraded after a save/load cycle.
  */
-postProcessFallback?: boolean | null; transcriptionDurationMs?: number | null; postprocessDurationMs?: number | null; warnings?: string[] | null; remoteStatus?: string | null; remoteDeviceId?: string | null }
+postProcessFallback?: boolean | null; transcriptionDurationMs?: number | null; postprocessDurationMs?: number | null; warnings?: string[] | null; remoteStatus?: string | null; remoteDeviceId?: string | null; 
+/**
+ * True while a failed transcription's audio is still waiting for a retry.
+ */
+recoveryPending?: boolean | null }
 export type TranscriptionAudioData = { 
 /**
  * Little-endian signed 16-bit mono PCM. The IPC serializer still carries
@@ -1898,6 +1997,16 @@ microphonePrerollSeconds?: number;
  */
 microphoneLingerMs?: number; 
 /**
+ * Opt-in: detect a start phrase while idle and a stop phrase while
+ * dictating. Disabled by default because the microphone stays active.
+ */
+voiceActivationEnabled?: boolean; voiceActivationStartPhrase?: string | null; voiceActivationStopPhrase?: string | null; voiceActivationSensitivity?: string; voiceActivationVisualFeedback?: boolean; voiceActivationAudibleFeedback?: boolean; voiceActivationRetainSamples?: boolean; 
+/**
+ * JSON array of retained sample descriptors. Audio files live beside the
+ * database; this column only describes them.
+ */
+voiceActivationSamples?: string; 
+/**
  * Which loading indicator the native pill draws: `verbatim` (the sweeping
  * bar and text), `circular`, `circular-only`, `text-only`, or `line-only`.
  * A missing or unknown value reads as `verbatim`.
@@ -1906,6 +2015,11 @@ pillLoadingIndicator?: string }
 export type UserPreferencesCompareSetExpansionFlagsArgs = { expected: string; flags: string }
 export type UserPreferencesGetArgs = { userId: string }
 export type UserPreferencesSetExpansionFlagsArgs = { flags: string }
+export type VoiceActivationRecordSampleArgs = { sidecarUrl: string; model: string; language: string; phrase: string; durationMs: number; retain: boolean }
+export type VoiceActivationRecordSampleResult = { id: string | null; heard: string; detected: boolean; durationMs: number }
+export type VoiceActivationStartArgs = { sidecarUrl: string; model: string; language: string; startPhrase: string; stopPhrase: string; sensitivity: Sensitivity }
+export type VoiceActivationTestArgs = { sidecarUrl: string; model: string; language: string; phrase: string; durationMs: number }
+export type VoiceActivationTestResult = { heard: string; detected: boolean }
 export type VoquillMigrationActionItem = { kind: string; targetSection: string; count: number; providers: string[] }
 export type VoquillMigrationCounts = { hasProfile: boolean; hasPreferences: boolean; transcriptions: number; dictionaryTerms: number; hotkeys: number; tones: number; appTargets: number; providerEntries: number; providersNeedingAttention: number; localModelsMigrated: number; audioFilesMigrated: number; storageFilesMigrated: number }
 export type VoquillMigrationIssue = { category: string; code: string; detail: string }

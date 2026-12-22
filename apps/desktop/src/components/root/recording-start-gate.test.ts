@@ -314,10 +314,60 @@ describe("recording shortcut ownership", () => {
       () => operation,
       stop,
     );
-    await shortcut.start();
+    await shortcut.start(1);
     operation = 2;
     await shortcut.stop();
     expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("tells a start it was cancelled while it awaited the pill reveal", async () => {
+    let operation = 0;
+    const opened: number[] = [];
+    let releaseReveal!: () => void;
+    const reveal = new Promise<void>((resolve) => {
+      releaseReveal = resolve;
+    });
+    const shortcut = bindRecordingActivation(
+      async (claim, isStillWanted) => {
+        await reveal;
+        if (!isStillWanted()) return;
+        opened.push(++operation);
+        claim(operation);
+      },
+      () => operation,
+      () => Promise.resolve(),
+    );
+    const pending = shortcut.start(1);
+    operation += 1; // an abort invalidates the start while the reveal waits
+    releaseReveal();
+    await pending;
+    expect(opened).toEqual([]);
+  });
+
+  it("tells a start a toggle cancelled while it awaited the pill reveal", async () => {
+    let operation = 0;
+    const opened: number[] = [];
+    let stopLatched = false;
+    let releaseReveal!: () => void;
+    const reveal = new Promise<void>((resolve) => {
+      releaseReveal = resolve;
+    });
+    const shortcut = bindRecordingActivation(
+      async (claim, isStillWanted) => {
+        await reveal;
+        if (!isStillWanted()) return;
+        opened.push(++operation);
+        claim(operation);
+      },
+      () => operation,
+      () => Promise.resolve(),
+      () => stopLatched,
+    );
+    const pending = shortcut.start(1);
+    stopLatched = true; // a toggle during the reveal latches a stop
+    releaseReveal();
+    await pending;
+    expect(opened).toEqual([]);
   });
 
   it("ignores controls from an unclaimed or superseded shortcut", async () => {
@@ -328,7 +378,7 @@ describe("recording shortcut ownership", () => {
       () => operation,
       stop,
     );
-    await ignored.start();
+    await ignored.start(1);
     await ignored.stop();
     const old = bindRecordingActivation(
       (claim) => {
@@ -338,7 +388,7 @@ describe("recording shortcut ownership", () => {
       () => operation,
       stop,
     );
-    await old.start();
+    await old.start(1);
     operation += 1;
     await old.stop();
     expect(stop).not.toHaveBeenCalled();

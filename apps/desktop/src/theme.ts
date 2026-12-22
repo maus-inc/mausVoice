@@ -552,6 +552,10 @@ export const theme = createTheme({
           }),
         }),
         switchBase: ({ theme }) => ({
+          // DESIGN.md: grey track with a black thumb in light and a chalk thumb
+          // in dark. MUI's default unchecked thumb is white, which reads as a
+          // blank control on the pale track.
+          color: inkSolid.base,
           "&.Mui-checked:not(.Mui-disabled)": {
             // The thumb must contrast with the checked track so the on state
             // retains a visible position indicator in both color schemes.
@@ -562,6 +566,7 @@ export const theme = createTheme({
             },
           },
           ...theme.applyStyles("dark", {
+            color: chalkSolid.base,
             "&.Mui-checked:not(.Mui-disabled)": {
               color: darkSwitchThumbInk,
               "& + .MuiSwitch-track": {
@@ -813,6 +818,37 @@ export const theme = createTheme({
               boxShadow: premiumSurface.dark.rest,
               border: hairline.dark(0.04),
             }),
+          }),
+        },
+      ],
+    },
+
+    MuiAlert: {
+      // An alert is an in-flow note inside a card, not a floating layer. The
+      // Paper `flat` variant would give it the machined lift and a hairline on
+      // every side, which reads as a pop-up sitting on the card. A caution is
+      // drawn instead as a broken amber outline over no fill, so the card shows
+      // through and the note reads as annotation rather than as a panel.
+      variants: [
+        {
+          props: { severity: "warning", variant: "standard" },
+          // The `MuiAlert-root` qualifier is load-bearing: the Paper `flat`
+          // variant paints its dark shadow and hairline inside an
+          // `applyStyles("dark")` block, which is emitted after this variant and
+          // wins on equal specificity. One extra class keeps the alert flat in
+          // both schemes.
+          style: ({ theme }) => ({
+            "&.MuiAlert-root": {
+              backgroundColor: "transparent",
+              border: `1px dashed ${theme.vars.palette.warning.main}`,
+              borderRadius: theme.shape.borderRadius,
+              boxShadow: "none",
+              color: theme.vars.palette.text.primary,
+            },
+            "& .MuiAlert-icon": { color: theme.vars.palette.warning.main },
+            "& .MuiAlert-action .MuiButton-root": {
+              color: theme.vars.palette.warning.main,
+            },
           }),
         },
       ],

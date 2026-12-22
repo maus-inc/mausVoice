@@ -33,9 +33,18 @@ export type SessionAudioIntake = {
   sealLiveAudio: (
     samples: number[] | Float32Array,
     sampleRate?: number,
+    trimmedSamples?: number,
   ) => boolean;
   /** Forward replayed startup audio while tracking synchronous write failures. */
   forward: (chunk: Float32Array, offset: number) => void;
+  /**
+   * Stop sending live audio to the session. Later chunks are dropped without
+   * touching the discontinuity flag, because they are not lost: the native
+   * recorder keeps the full waveform for the stop path. This is what a live
+   * provider that could not start calls, so its dead socket is never fed and
+   * no buffer grows behind it.
+   */
+  stopForwarding: () => void;
 };
 
 /**
@@ -64,7 +73,13 @@ export const sealAndCheckLiveAudioDiscontinuity = (
   audio: StopRecordingResponse,
 ): boolean =>
   sessionKind === "live-streaming" &&
-  !(intake?.sealLiveAudio(audio.samples, audio.sampleRate) ?? false);
+  !(
+    intake?.sealLiveAudio(
+      audio.samples,
+      audio.sampleRate,
+      audio.trimmedSamples ?? 0,
+    ) ?? false
+  );
 
 /**
  * A recording start is current only while its operation id, session, and
@@ -127,11 +142,13 @@ export const attachSessionAudioIntake = async (
   let sealed = false;
   let sealResult = false;
   let nextOffset = 0;
+  let forwarding = true;
   const buffer = createAudioChunkStartupBuffer((droppedSamples) => {
     discontinuity = true;
     onOverflow(droppedSamples);
   });
   const forward = (chunk: Float32Array, offset: number) => {
+    if (!forwarding) return;
     if (!forwardAudioChunk(session, chunk, offset)) discontinuity = true;
   };
   const fillMissingTail = (
@@ -165,9 +182,13 @@ export const attachSessionAudioIntake = async (
     buffer,
     hasDiscontinuity: () => discontinuity,
     forward,
+    stopForwarding: () => {
+      forwarding = false;
+    },
     sealLiveAudio: (
       samples: number[] | Float32Array,
       sampleRate?: number,
+      trimmedSamples = 0,
     ): boolean => {
       // Native event delivery is asynchronous. Once native stop returns, use
       // its retained waveform to fill a short contiguous suffix and ignore late
@@ -175,7 +196,11 @@ export const attachSessionAudioIntake = async (
       // not flood a provider if delivery has stalled for a long time.
       if (sealed) return sealResult;
       sealed = true;
-      if (nextOffset > samples.length || !getAdmission()) {
+      // A voice stop removes the stop phrase from the tail, so the final
+      // waveform can be shorter than what the provider already received. Allow
+      // exactly the samples the native side reported as trimmed; anything more
+      // is a real gap.
+      if (nextOffset > samples.length + trimmedSamples || !getAdmission()) {
         discontinuity = true;
       }
       if (discontinuity) return false;

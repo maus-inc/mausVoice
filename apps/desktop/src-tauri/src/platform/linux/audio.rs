@@ -521,6 +521,7 @@ fn capture_samples(
         audio: RecordedAudio {
             samples: all_samples,
             sample_rate,
+            trimmed_samples: 0,
         },
         capture_failed,
     }

@@ -30,6 +30,10 @@ vi.mock("../../actions/app.actions", () => ({
   showSnackbar: (...args: unknown[]) => mocks.showSnackbar(...args),
 }));
 
+vi.mock("../../actions/voice-activation.actions", () => ({
+  stopVoiceActivation: vi.fn(() => Promise.resolve()),
+}));
+
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
     await import("../../../test/helpers/react-intl-mock");

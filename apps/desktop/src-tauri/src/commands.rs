@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -29,6 +29,45 @@ const TRANSCRIPTION_CLEARED_DURING_SAVE: &str =
 const MAX_AUDIO_SNAPSHOT_RESERVATION_IDS: usize = 4_096;
 const AUDIO_SNAPSHOT_RESERVATION_LIMIT_REACHED: &str =
     "Audio snapshot reservation capacity is exhausted";
+
+/// How long a local-data wipe waits for each capture teardown step before it
+/// reports the step and carries on. The wipe deletes the user's data and must
+/// finish even when a device operation wedged.
+///
+/// The capture worker picks a queued task up on its 25 ms tick, so 500 ms is
+/// twenty ticks: enough for the close the task performs on a real backend, and
+/// at most one second of the wipe across the two steps.
+const VOICE_ACTIVATION_TEARDOWN_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// How long a voice activation start waits for the capture worker to accept its
+/// tap. A worker wedged in a driver call would otherwise hold the service lock
+/// for the length of the wedge, and the start would report a running detector
+/// with no audio. The capture worker picks a queued task up on its 25 ms tick, so
+/// this is twenty ticks for a swap that only locks and clones.
+const VOICE_ACTIVATION_TAP_INSTALL_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Stable identifier for the one wipe failure the renderer translates. The
+/// English detail follows it, so a log still names the step that held the
+/// device.
+pub const CAPTURE_TEARDOWN_UNCONFIRMED: &str = "capture-teardown-unconfirmed";
+
+/// The error a wipe reports when a capture teardown step did not confirm.
+///
+/// The wipe erases the user's data before this is checked, so the message says
+/// the data is gone and names the step that still holds the device. An empty
+/// list is the only success: a step that did not confirm leaves a microphone
+/// open, and reporting success would hide it.
+fn unconfirmed_capture_teardown_message(steps: &[&str]) -> Option<String> {
+    if steps.is_empty() {
+        return None;
+    }
+    // The code leads the message so the renderer can show a translated text to
+    // a user who does not read English. The detail after it is for the log.
+    Some(format!(
+        "{CAPTURE_TEARDOWN_UNCONFIRMED}: Local data was cleared, but the microphone could not be released ({steps}). Quit and reopen the app to release it.",
+        steps = steps.join(", ")
+    ))
+}
 
 #[derive(Default)]
 struct AudioSnapshotReservations {
@@ -362,6 +401,12 @@ pub fn encode_recorded_audio(samples: &[f32], sample_rate: u32) -> Vec<u8> {
 /// anything, so a false positive needs four consecutive samples to spell a
 /// 32-bit constant and the last sample to have an odd bit pattern.
 pub const CAPTURE_TRAILER_MAGIC: u32 = 0x4341_5054;
+
+/// Marks the 16-byte trailer a voice stop appends after the capture trailer:
+/// `[trimmed_samples: u32 LE][0: u32][0: u32][magic: u32 LE]`. The value is the
+/// number of samples the stop phrase removed from the tail, so the live intake
+/// can tell that intentional trim from a capture gap.
+pub const TRIM_TRAILER_MAGIC: u32 = 0x5452_494D;
 
 /// Set in the trailer's flags word when the host reported the stream gone.
 ///
@@ -788,6 +833,8 @@ pub struct StartRecordingArgs {
     pub preferred_microphone: Option<String>,
     #[serde(default)]
     pub wait_for_release: bool,
+    #[serde(default)]
+    pub keep_from_sample: Option<u64>,
 }
 
 #[derive(Debug, serde::Deserialize, specta::Type)]
@@ -3639,6 +3686,7 @@ async fn clear_local_data_from_database(
     Ok(audio_ids)
 }
 
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 #[specta::specta]
 pub async fn clear_local_data(
@@ -3648,6 +3696,8 @@ pub async fn clear_local_data(
     recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
     ownership: State<'_, RecordingOwnerState>,
     floating_window_state: State<'_, crate::state::FloatingWindowState>,
+    voice_activation: State<'_, crate::voice_activation::service::VoiceActivationState>,
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
 ) -> Result<(), String> {
     // Audio storage and transcription insertion are separate IPC calls. Keep
     // their reservation lock through the wipe so pre-clear inserts cannot run
@@ -3666,6 +3716,30 @@ pub async fn clear_local_data(
     let native_clear_guard = crate::db::local_data_write_gate::begin_local_data_clear()
         .await
         .map_err(|err| err.to_string())?;
+    // Stop any activation worker and detach its tap so no microphone stream
+    // survives the wipe. `begin_local_data_clear` drained in-flight starts and
+    // blocks new ones; this closes a worker that was already running, and one
+    // whose start resumed after the JS stop but before this gate closed. A
+    // take it owned is still closed, then the warm stream is released.
+    voice_activation.bump_generation();
+    // Each teardown step has a deadline. A capture worker wedged in a driver
+    // operation must not stop the wipe from reaching the marker and the
+    // database, so a step that does not confirm is collected and the wipe
+    // continues. The result reports every collected step, because a wipe that
+    // says it succeeded while a microphone is still open is a lie.
+    let mut unconfirmed_capture_teardown: Vec<&'static str> = Vec::new();
+    if let Err(error) = warm.detach_audio_tap(VOICE_ACTIVATION_TEARDOWN_TIMEOUT) {
+        log::warn!("voice activation tap teardown did not confirm before the wipe: {error}");
+        unconfirmed_capture_teardown.push("voice activation tap");
+    }
+    let activation_final = voice_activation.stop();
+    if let Err(error) = warm.finish_capture_teardown(VOICE_ACTIVATION_TEARDOWN_TIMEOUT) {
+        log::warn!("capture teardown did not confirm before the wipe: {error}");
+        unconfirmed_capture_teardown.push("warm capture stream");
+    }
+    if activation_final.is_some_and(|worker| worker.owns_take) {
+        crate::voice_activation::worker::emit_stop(&app);
+    }
     // Read the database pool only after acquiring the write gate so an active
     // Voquill migration retry cannot swap out and close the captured pool
     // before the clear query executes. If a prior failed migration retry left
@@ -3788,6 +3862,25 @@ pub async fn clear_local_data(
     let app_data_dir = app.path().app_data_dir().map_err(|error| {
         format!("Database cleared, but the app data directory could not be inspected: {error}")
     })?;
+    let samples_dir = app_data_dir.join("voice-activation-samples");
+    let removed =
+        tauri::async_runtime::spawn_blocking(move || std::fs::remove_dir_all(samples_dir))
+            .await
+            .map_err(|error| {
+                format!(
+                    "Database cleared, but voice activation sample cleanup task failed: {error}"
+                )
+            })?;
+    match removed {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            log::error!("Failed to delete voice activation samples during clear: {error}");
+            return Err(format!(
+                "Database cleared, but voice activation sample cleanup failed: {error}"
+            ));
+        }
+    }
     crate::db::open::delete_quarantined_databases(&app_data_dir).map_err(|error| {
         log::error!(
             "Failed to delete quarantined database copies in app data dir during clear: {error}"
@@ -3826,6 +3919,11 @@ pub async fn clear_local_data(
             "Database cleared, but recording or keyboard monitoring could not be stopped"
                 .to_string(),
         );
+    }
+
+    if let Some(message) = unconfirmed_capture_teardown_message(&unconfirmed_capture_teardown) {
+        log::error!("{message}");
+        return Err(message);
     }
 
     // The pill still holds the pre-clear position in memory. Tell it to forget
@@ -4286,7 +4384,7 @@ fn encode_recording_result(
             } else {
                 rate
             };
-            Ok(encode_recorded_audio_with_capture(
+            let mut bytes = encode_recorded_audio_with_capture(
                 &result.audio.samples,
                 header,
                 result
@@ -4300,7 +4398,14 @@ fn encode_recording_result(
                     .as_millis()
                     .min(u128::from(u32::MAX)) as u32,
                 result.metrics.capture_fault.as_deref(),
-            ))
+            );
+            if result.audio.trimmed_samples > 0 {
+                bytes.extend_from_slice(&result.audio.trimmed_samples.to_le_bytes());
+                bytes.extend_from_slice(&0u32.to_le_bytes());
+                bytes.extend_from_slice(&0u32.to_le_bytes());
+                bytes.extend_from_slice(&TRIM_TRAILER_MAGIC.to_le_bytes());
+            }
+            Ok(bytes)
         }
         None => Ok(encode_recorded_audio(&[], 0)),
     }
@@ -4638,7 +4743,11 @@ pub async fn start_recording(
                         .map_err(|_| "Local data is being restored".to_string())?;
                 worker_recorder.set_preferred_input_device(options.preferred_microphone);
                 worker_recorder
-                    .start(Some(level_emitter), Some(chunk_emitter))
+                    .start_with_trim(
+                        Some(level_emitter),
+                        Some(chunk_emitter),
+                        options.keep_from_sample,
+                    )
                     .map_err(|err| err.to_string())?;
                 Ok(StartRecordingResponse {
                     sample_rate: worker_recorder.current_sample_rate().unwrap_or(16_000),
@@ -5600,6 +5709,10 @@ async fn clear_audio_metadata_for_deleted_files(
 
 /// The one statement that retires a row's claim on a snapshot that is really gone.
 ///
+/// A row that was waiting for a retry stops waiting in the same update: with no
+/// snapshot there is nothing to send, so leaving `recovery_pending` set would
+/// pin a retention slot for a retry that cannot run.
+///
 /// Both the repair pass and the marker-release pass need this exact update, each
 /// inside its own transaction, and they were written out separately — same SQL,
 /// same bind, same error mapping. That is a redundant write per row per sweep, and
@@ -5613,7 +5726,8 @@ async fn clear_audio_metadata(
         sqlx::query(
             "UPDATE transcriptions
              SET audio_path = NULL,
-                 audio_duration_ms = NULL
+                 audio_duration_ms = NULL,
+                 recovery_pending = NULL
              WHERE id = ?1",
         )
         .bind(id)
@@ -5758,7 +5872,20 @@ pub fn set_pill_window_size(
 #[tauri::command]
 #[specta::specta]
 pub fn sync_native_pill_assistant(app: AppHandle, payload: String) {
-    crate::platform::overlay::notify_assistant_state(&app, &payload);
+    if let Err(err) = crate::platform::overlay::notify_assistant_state(&app, &payload) {
+        log::warn!("Native pill message not delivered: {err}");
+    }
+}
+
+/// Deliver a terminal outcome to the pill and report whether it arrived.
+/// Separate from `sync_native_pill_assistant` because the two have different
+/// contracts. A toast or an assistant-state update has no other surface, so it
+/// is sent and forgotten. An outcome has the app window behind it, so its
+/// caller needs the failure in order to route the message there.
+#[tauri::command]
+#[specta::specta]
+pub fn deliver_pill_outcome(app: AppHandle, payload: String) -> Result<(), String> {
+    crate::platform::overlay::notify_assistant_state(&app, &payload)
 }
 
 #[tauri::command]
@@ -8611,6 +8738,7 @@ mod tests {
                     audio: crate::domain::RecordedAudio {
                         samples: vec![0.5, -1.0],
                         sample_rate: 48000,
+                        trimmed_samples: 0,
                     },
                     capture_failed: false,
                 })
@@ -8733,6 +8861,7 @@ mod tests {
                     audio: crate::domain::RecordedAudio {
                         samples: vec![0.5],
                         sample_rate: 16_000,
+                        trimmed_samples: 0,
                     },
                     capture_failed: true,
                 })
@@ -8915,6 +9044,7 @@ mod tests {
                     audio: crate::domain::RecordedAudio {
                         samples: vec![0.5],
                         sample_rate: 16000,
+                        trimmed_samples: 0,
                     },
                     capture_failed: self.partial,
                 })
@@ -8966,6 +9096,7 @@ mod tests {
             audio: crate::domain::RecordedAudio {
                 samples: vec![0.5],
                 sample_rate: 16_000,
+                trimmed_samples: 0,
             },
             capture_failed: true,
         };
@@ -8975,6 +9106,32 @@ mod tests {
             0x8000_0000 | 16_000
         );
         assert_eq!(&encoded[4..], &0.5_f32.to_le_bytes());
+    }
+
+    #[test]
+    fn trim_trailer_carries_the_intentional_trim() {
+        let result = crate::domain::RecordingResult {
+            metrics: crate::domain::RecordingMetrics {
+                duration: std::time::Duration::ZERO,
+                has_live_samples: false,
+                expected_duration: std::time::Duration::ZERO,
+                capture_fault: None,
+                size_bytes: 8,
+            },
+            audio: crate::domain::RecordedAudio {
+                samples: vec![0.5, -1.0],
+                sample_rate: 16_000,
+                trimmed_samples: 400,
+            },
+            capture_failed: false,
+        };
+        let encoded = encode_recording_result(Some(result)).unwrap();
+        assert_eq!(encoded.len(), 4 + 2 * 4 + 16);
+        assert_eq!(u32::from_le_bytes(encoded[12..16].try_into().unwrap()), 400);
+        assert_eq!(
+            u32::from_le_bytes(encoded[24..28].try_into().unwrap()),
+            TRIM_TRAILER_MAGIC
+        );
     }
 
     #[test]
@@ -9106,6 +9263,7 @@ mod tests {
                 audio: RecordedAudio {
                     samples,
                     sample_rate: 16_000,
+                    trimmed_samples: 0,
                 },
             }))
             .unwrap();
@@ -11520,6 +11678,7 @@ mod tests {
             warnings: None,
             remote_status: None,
             remote_device_id: None,
+            recovery_pending: None,
         };
         let create_result = create_transcription_with_reservations(
             pool.clone(),
@@ -12926,7 +13085,8 @@ mod tests {
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
                 audio_duration_ms INTEGER,
-                timestamp INTEGER NOT NULL DEFAULT 0
+                timestamp INTEGER NOT NULL DEFAULT 0,
+                recovery_pending INTEGER
             )",
         )
         .execute(pool)
@@ -12994,14 +13154,16 @@ mod tests {
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
                 audio_duration_ms INTEGER,
-                recording_duration_ms INTEGER
+                recording_duration_ms INTEGER,
+                recovery_pending INTEGER
             )",
         )
         .execute(&pool)
         .await
         .expect("fixture table must be creatable");
         for (id, marker) in [("gone", "/audio/gone.m4a"), ("kept", "/audio/kept.m4a")] {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200, 4200)")
+            sqlx::query("INSERT INTO transcriptions (id, audio_path, audio_duration_ms, recording_duration_ms)
+             VALUES (?1, ?2, 4200, 4200)")
                 .bind(id)
                 .bind(marker)
                 .execute(&pool)
@@ -13484,6 +13646,7 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
                     audio: crate::domain::RecordedAudio {
                         samples: Vec::new(),
                         sample_rate: 16_000,
+                        trimmed_samples: 0,
                     },
                     capture_failed: false,
                 })
@@ -13572,5 +13735,644 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
         crate::db::local_data_write_gate::complete_local_data_clear()
             .await
             .expect("reopen clear gate after test");
+    }
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationStartArgs {
+    pub sidecar_url: String,
+    pub model: String,
+    pub language: String,
+    pub start_phrase: String,
+    pub stop_phrase: String,
+    pub sensitivity: crate::voice_activation::phrase::Sensitivity,
+}
+
+/// Closes a warm stream this start opened after a failure. The close is bounded
+/// so a wedged capture worker cannot hold `CAPTURE_LEASE` forever, and a
+/// cleanup that times out is reported so the caller knows the microphone
+/// release is unconfirmed.
+fn close_warm_after_failed_start(
+    warm: &dyn crate::platform::WarmCapture,
+    was_ready: bool,
+    error: String,
+) -> String {
+    if was_ready {
+        return error;
+    }
+    match warm.finish_capture_teardown(VOICE_ACTIVATION_TEARDOWN_TIMEOUT) {
+        Ok(()) => error,
+        Err(cleanup) => format!("{error}; {cleanup}"),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_activation_start(
+    app: AppHandle,
+    recorder: State<'_, Arc<dyn crate::platform::Recorder>>,
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    args: VoiceActivationStartArgs,
+) -> Result<(), String> {
+    let recorder = recorder.inner().clone();
+    let warm = warm.inner().clone();
+    // The start opens the microphone and blocks on the worker's first status for
+    // up to 30s, so run it off the IPC thread. The service is resolved from the
+    // app inside the task because a borrowed State cannot cross the boundary.
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<crate::voice_activation::service::VoiceActivationState>();
+        crate::voice_activation::phrase::validate_phrases(&args.start_phrase, &args.stop_phrase)
+            .map_err(|error| format!("invalid voice activation phrases: {error:?}"))?;
+        // Refuse a start that races a local-data clear. The clear gate blocks and
+        // drains in-flight starts, and this check keeps a start that slipped past
+        // that drain from reopening the microphone mid-wipe.
+        let Some(write_generation) = crate::db::local_data_write_gate::current_write_generation()
+        else {
+            return Err("local data is being cleared".to_owned());
+        };
+        // Read the generation before the blocking sidecar stream create so a stop
+        // that lands during it can invalidate this start.
+        let generation = service.generation();
+        let client = crate::voice_activation::client::VoiceActivationClient::new(
+            &args.sidecar_url,
+            &args.model,
+            &args.language,
+        )?;
+        let _lease = crate::voice_activation::lock_or_recover(&CAPTURE_LEASE);
+        // Whether this attempt opened the stream, so a later failure does not close
+        // a hold that "Keep microphone ready" already owned.
+        let was_ready = warm.is_ready();
+        // Open the warm stream before reading the capture rate. The rate is only
+        // known once the stream is open, and a readiness open may still be in
+        // flight, so reading it first can fail enabling from idle.
+        if let Err(error) = warm.warm_open(Duration::from_millis(200)) {
+            return Err(format!("could not open the microphone: {error}"));
+        }
+        // The tap is attached to the warm stream, so the worker must segment and
+        // resample at that stream's rate. Prefer it over the recorder's last rate,
+        // which can be stale after a device change.
+        let Some(sample_rate) = warm
+            .warm_sample_rate()
+            .or_else(|| recorder.current_sample_rate())
+        else {
+            return Err(close_warm_after_failed_start(
+                warm.as_ref(),
+                was_ready,
+                "the microphone capture rate is unknown".to_owned(),
+            ));
+        };
+        // A clear that started during the warm open released the microphone and
+        // invalidated this start. Close only a stream this attempt opened, and bail
+        // rather than spawn a worker the wipe would leave running.
+        if !crate::db::local_data_write_gate::is_write_generation_current(write_generation) {
+            return Err(close_warm_after_failed_start(
+                warm.as_ref(),
+                was_ready,
+                "local data was cleared while voice activation was starting".to_owned(),
+            ));
+        }
+        let (handle, tap) = match crate::voice_activation::worker::spawn(
+            crate::voice_activation::worker::WorkerConfig {
+                start_phrase: args.start_phrase,
+                stop_phrase: args.stop_phrase,
+                sensitivity: args.sensitivity,
+            },
+            sample_rate,
+            client,
+            recorder.clone(),
+            app.clone(),
+        ) {
+            Ok(pair) => pair,
+            Err(error) => {
+                return Err(close_warm_after_failed_start(
+                    warm.as_ref(),
+                    was_ready,
+                    error,
+                ));
+            }
+        };
+        // Install the tap under the same lock that replaces the worker, so a stale
+        // start that loses the generation check never overwrites a newer tap. The
+        // install is bounded: a capture worker wedged in a driver call fails the
+        // start instead of holding the lock and leaving a worker with no audio.
+        let outcome = match service.replace_if_current(handle, generation, || {
+            warm.install_audio_tap(tap, VOICE_ACTIVATION_TAP_INSTALL_TIMEOUT)
+        }) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                return Err(close_warm_after_failed_start(
+                    warm.as_ref(),
+                    was_ready,
+                    format!("voice activation could not attach to the microphone: {error}"),
+                ));
+            }
+        };
+        if !outcome.accepted {
+            // A stop or clear landed while this start was opening the stream. The
+            // worker is already stopped and no tap was installed, so nothing owns
+            // the warm stream this attempt opened. Close it unless readiness owned
+            // it, and report the start as failed rather than as running.
+            return Err(close_warm_after_failed_start(
+                warm.as_ref(),
+                was_ready,
+                "voice activation was stopped while it was starting".to_owned(),
+            ));
+        }
+        // The replaced worker owned a take, so that take lost its stop phrase
+        // detector. Close it, or it keeps recording until the user stops it by
+        // hand.
+        if outcome.retired_take {
+            crate::voice_activation::worker::emit_stop(&app);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("voice activation start task failed: {error}"))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_activation_stop(
+    app: AppHandle,
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+) -> Result<(), String> {
+    let warm = warm.inner().clone();
+    // Stopping joins the worker, so run it off the IPC thread. The service is
+    // resolved from the app inside the task because a borrowed State cannot
+    // cross the boundary.
+    tauri::async_runtime::spawn_blocking(move || {
+        let service = app.state::<crate::voice_activation::service::VoiceActivationState>();
+        let _lease = crate::voice_activation::lock_or_recover(&CAPTURE_LEASE);
+        // Bump first so an in-flight start fails its replace_if_current check.
+        service.bump_generation();
+        warm.set_audio_tap(None);
+        // Stop before clearing the seed. The worker checks its stop flag before it
+        // processes a segment, so a request that was already in flight cannot write
+        // a fresh seed after this clear. The final state is read after the join, so
+        // a wake that landed during shutdown still closes the take it started: a
+        // take the worker started has no stop phrase detector once the worker is
+        // gone.
+        let final_state = service.stop();
+        warm.clear_wake_seed();
+        if final_state.is_some_and(|worker| worker.owns_take) {
+            crate::voice_activation::worker::emit_stop(&app);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("voice activation stop task failed: {error}"))?
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_activation_decline(
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+) -> Result<(), String> {
+    // The renderer's own controller already owns the take, so only release the
+    // wake: reset the worker to armed and drop the seed. Do not stop the
+    // recorder, because the manual take must keep running.
+    let declined = service.decline();
+    warm.clear_wake_seed();
+    if !declined {
+        log::debug!("voice activation decline ignored: no worker is running");
+    }
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_activation_status(
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+) -> String {
+    service.status()
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationTestArgs {
+    pub sidecar_url: String,
+    pub model: String,
+    pub language: String,
+    pub phrase: String,
+    pub duration_ms: u64,
+}
+
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationTestResult {
+    pub heard: String,
+    pub detected: bool,
+}
+
+/// Serializes clip capture with start and stop, so a one-off clip cannot remove
+/// or close the stream an activation owns, and an activation cannot replace a
+/// clip mid-capture.
+static CAPTURE_LEASE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A clip tap keeps only audio captured with no recording subscribed. A
+/// recording that starts during the clip owns the microphone, so its blocks are
+/// dropped and the clip cannot retain dictation audio.
+fn clip_accepts_block(recording: bool) -> bool {
+    !recording
+}
+
+/// A clip closes the microphone only if it opened it and no recording took it
+/// over during the clip. A stream that was already warm stays open.
+fn clip_closes_warm(was_ready: bool, recording_seen: bool) -> bool {
+    !was_ready && !recording_seen
+}
+
+/// Opens the warm microphone for `duration`, collects the audio, and returns it
+/// resampled to 16 kHz. It closes the microphone again unless it was already
+/// held, so a one-off capture never leaves the mic running.
+fn capture_clip(
+    app: &AppHandle,
+    warm: &dyn crate::platform::WarmCapture,
+    duration: Duration,
+) -> Result<Vec<f32>, String> {
+    let _lease = crate::voice_activation::lock_or_recover(&CAPTURE_LEASE);
+    // Refuse a clip that races a local-data clear. The clear closes the warm
+    // stream and bumps the generation; a clip that slipped past that drain must
+    // not reopen the microphone mid-wipe.
+    let Some(write_generation) = crate::db::local_data_write_gate::current_write_generation()
+    else {
+        return Err("local data is being cleared".to_owned());
+    };
+    // Reject while any worker exists, not only while it holds a take. The tap
+    // is owned by start and stop, not by the worker state, so it can still be
+    // attached while the worker is Initialising (the Armed transition is
+    // asynchronous) or Unavailable (the worker failed without clearing it).
+    // Opening a second stream in those states would contend with the held one.
+    // Checking under the lease serializes this with start's tap install, so a
+    // start that slips in between cannot lose its tap to this clip's cleanup.
+    if app
+        .state::<crate::voice_activation::service::VoiceActivationState>()
+        .status()
+        != "Disabled"
+    {
+        return Err("Turn off voice activation before capturing a clip.".to_owned());
+    }
+    let was_ready = warm.is_ready();
+    if !was_ready {
+        warm.warm_open(Duration::from_millis(200))?;
+    }
+    // A clear that started during the warm open invalidated this clip. Close a
+    // stream this attempt opened and bail rather than capture into the wipe.
+    if !crate::db::local_data_write_gate::is_write_generation_current(write_generation) {
+        if !was_ready {
+            warm.warm_close();
+        }
+        return Err("local data was cleared while capturing a clip".to_owned());
+    }
+    // Resolve the rate before capturing. Guessing a default would resample a
+    // clip recorded at another rate and misrecognise the phrase.
+    let Some(rate) = warm.warm_sample_rate() else {
+        if !was_ready {
+            warm.warm_close();
+        }
+        return Err("the microphone capture rate is unknown".to_owned());
+    };
+    let collected = Arc::new(std::sync::Mutex::new(Vec::<f32>::new()));
+    let sink = Arc::clone(&collected);
+    let recording_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let recording_flag = Arc::clone(&recording_seen);
+    warm.set_audio_tap(Some(Arc::new(
+        move |block: &crate::platform::AudioTapBlock| {
+            if block.recording {
+                recording_flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            // A recording that started during the clip owns the microphone. Drop
+            // its blocks so the clip cannot retain dictation audio, while a clip
+            // with no competing recording still collects normally.
+            if !clip_accepts_block(block.recording) {
+                return;
+            }
+            if let Ok(mut buffer) = sink.lock() {
+                buffer.extend_from_slice(block.samples);
+            }
+        },
+    )));
+    std::thread::sleep(duration);
+    warm.set_audio_tap(None);
+    // A recording that adopted the warm stream during the clip now holds it, so
+    // closing it here would cut that recording short.
+    if clip_closes_warm(
+        was_ready,
+        recording_seen.load(std::sync::atomic::Ordering::Relaxed),
+    ) {
+        warm.warm_close();
+    }
+    let samples = collected
+        .lock()
+        .map_or_else(|_| Vec::new(), |buffer| buffer.clone());
+    if samples.is_empty() {
+        return Err("the microphone delivered no audio".to_owned());
+    }
+    Ok(crate::voice_activation::resample::resample_band_limited(
+        &samples, rate, 16_000,
+    ))
+}
+
+fn match_phrase(
+    transcriber: &crate::voice_activation::client::HttpTranscriber,
+    samples: &[f32],
+    phrase: &str,
+) -> Result<(String, bool), String> {
+    if samples.is_empty() {
+        return Ok((String::new(), false));
+    }
+    let heard =
+        crate::voice_activation::client::Transcriber::transcribe(transcriber, samples, 16_000)?;
+    let detected = crate::voice_activation::phrase::phrase_detected(
+        &crate::voice_activation::phrase::normalize_phrase(&heard),
+        &crate::voice_activation::phrase::normalize_phrase(phrase),
+    );
+    Ok((heard, detected))
+}
+
+fn new_sample_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!("s{nanos}")
+}
+
+/// The largest retained voice-activation sample the playback command will read.
+/// A clip is at most a few seconds, so a multi-megabyte cap stops a planted or
+/// oversized file from allocating without bound.
+const MAX_VOICE_ACTIVATION_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
+
+fn sample_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("voice-activation-samples"))
+        .map_err(|error| format!("failed to resolve the samples directory: {error}"))
+}
+
+fn sample_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    if !crate::voice_activation::sample::is_safe_id(id) {
+        return Err("invalid sample id".to_owned());
+    }
+    Ok(sample_dir(app)?.join(format!("{id}.wav")))
+}
+
+/// Opens a stored sample through a held directory handle with no symlink
+/// following, so the type and size checked here describe the bytes that are
+/// read. Reading the path directly would open it a second time and could return
+/// a different or larger file.
+fn open_sample_file(app: &AppHandle, id: &str) -> Result<std::fs::File, String> {
+    if !crate::voice_activation::sample::is_safe_id(id) {
+        return Err("invalid sample id".to_owned());
+    }
+    let dir_path = sample_dir(app)?;
+    let dir = Dir::open_ambient_dir(&dir_path, cap_std::ambient_authority())
+        .map_err(|error| format!("failed to open the samples directory: {error}"))?;
+    let mut options = OpenOptions::new();
+    // A saved sample replaced by a FIFO would block this open until a writer
+    // appeared, so the regular-file check below would never run.
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
+    let file = dir
+        .open_with(format!("{id}.wav"), &options)
+        .map_err(|error| format!("failed to read the sample: {error}"))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("failed to read the sample: {error}"))?;
+    if !metadata.is_file() {
+        return Err("the sample is not a regular file".to_owned());
+    }
+    if metadata.len() > MAX_VOICE_ACTIVATION_SAMPLE_BYTES {
+        return Err("the sample is too large".to_owned());
+    }
+    Ok(file.into_std())
+}
+
+fn write_sample_file(app: &AppHandle, id: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = sample_path(app, id)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create the samples directory: {error}"))?;
+    }
+    std::fs::write(&path, bytes).map_err(|error| format!("failed to write the sample: {error}"))
+}
+
+fn delete_sample_file(app: &AppHandle, id: &str) -> Result<(), String> {
+    let path = sample_path(app, id)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("failed to delete the sample: {error}")),
+    }
+}
+
+async fn capture_and_match(
+    app: AppHandle,
+    warm: Arc<dyn crate::platform::WarmCapture>,
+    sidecar_url: String,
+    model: String,
+    language: String,
+    phrase: String,
+    duration_ms: u64,
+) -> Result<(Vec<f32>, String, bool), String> {
+    let duration = Duration::from_millis(duration_ms.clamp(1_500, 6_000));
+    tauri::async_runtime::spawn_blocking(move || {
+        let samples = capture_clip(&app, warm.as_ref(), duration)?;
+        let transcriber =
+            crate::voice_activation::client::HttpTranscriber::new(&sidecar_url, &model, &language)?;
+        let (heard, detected) = match_phrase(&transcriber, &samples, &phrase)?;
+        Ok::<(Vec<f32>, String, bool), String>((samples, heard, detected))
+    })
+    .await
+    .map_err(|error| format!("capture task failed: {error}"))?
+}
+
+/// Records a short clip from the warm microphone and runs the local matcher on
+/// it, so a user can confirm a phrase works with their voice before enabling.
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_activation_test_phrase(
+    app: AppHandle,
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+    args: VoiceActivationTestArgs,
+) -> Result<VoiceActivationTestResult, String> {
+    if service.status() != "Disabled" {
+        return Err("Turn off voice activation before testing a phrase.".to_owned());
+    }
+    let (_samples, heard, detected) = capture_and_match(
+        app.clone(),
+        Arc::clone(&warm),
+        args.sidecar_url,
+        args.model,
+        args.language,
+        args.phrase,
+        args.duration_ms,
+    )
+    .await?;
+    Ok(VoiceActivationTestResult { heard, detected })
+}
+
+#[derive(serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationRecordSampleArgs {
+    pub sidecar_url: String,
+    pub model: String,
+    pub language: String,
+    pub phrase: String,
+    pub duration_ms: u64,
+    pub retain: bool,
+}
+
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceActivationRecordSampleResult {
+    pub id: Option<String>,
+    pub heard: String,
+    pub detected: bool,
+    pub duration_ms: u64,
+}
+
+/// Records a pronunciation sample, runs the matcher on it, and keeps the clip on
+/// disk when the user asked to retain samples. The descriptor list lives in the
+/// preferences row, so the renderer owns it and only the audio file is written
+/// here.
+#[tauri::command]
+#[specta::specta]
+pub async fn voice_activation_record_sample(
+    app: AppHandle,
+    warm: State<'_, Arc<dyn crate::platform::WarmCapture>>,
+    service: State<'_, crate::voice_activation::service::VoiceActivationState>,
+    args: VoiceActivationRecordSampleArgs,
+) -> Result<VoiceActivationRecordSampleResult, String> {
+    if service.status() != "Disabled" {
+        return Err("Turn off voice activation before recording a sample.".to_owned());
+    }
+    // Capture the write generation before the capture starts, so a clear that
+    // begins during the capture rejects the retained write instead of letting
+    // a sample outlive the wipe.
+    let write_generation = crate::db::local_data_write_gate::current_write_generation();
+    let (samples, heard, detected) = capture_and_match(
+        app.clone(),
+        Arc::clone(&warm),
+        args.sidecar_url,
+        args.model,
+        args.language,
+        args.phrase,
+        args.duration_ms,
+    )
+    .await?;
+    let duration_ms = (samples.len() as u64) * 1_000 / 16_000;
+    let id = if args.retain && !samples.is_empty() {
+        let id = new_sample_id();
+        let wav = crate::voice_activation::sample::encode_wav(&samples, 16_000)?;
+        let Some(generation) = write_generation else {
+            return Err("Local data is being cleared".to_owned());
+        };
+        let _write_guard =
+            crate::db::local_data_write_gate::lock_local_data_write(Some(generation))
+                .await
+                .map_err(|err| err.to_string())?;
+        write_sample_file(&app, &id, &wav)?;
+        Some(id)
+    } else {
+        None
+    };
+    Ok(VoiceActivationRecordSampleResult {
+        id,
+        heard,
+        detected,
+        duration_ms,
+    })
+}
+
+/// Returns the stored WAV bytes so the renderer can replay a sample without the
+/// asset protocol or a second device open.
+#[tauri::command]
+#[specta::specta]
+pub fn voice_activation_sample_audio(app: AppHandle, id: String) -> Result<Vec<u8>, String> {
+    let file = open_sample_file(&app, &id)?;
+    // Read through a cap of one byte past the limit, so a file that grows after
+    // the metadata check cannot make this command allocate without bound.
+    let mut bytes = Vec::new();
+    file.take(MAX_VOICE_ACTIVATION_SAMPLE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("failed to read the sample: {error}"))?;
+    if bytes.len() as u64 > MAX_VOICE_ACTIVATION_SAMPLE_BYTES {
+        return Err("the sample is too large".to_owned());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn voice_activation_delete_sample(app: AppHandle, id: String) -> Result<(), String> {
+    delete_sample_file(&app, &id)
+}
+
+#[cfg(test)]
+mod capture_teardown_tests {
+    use super::{unconfirmed_capture_teardown_message, VOICE_ACTIVATION_TEARDOWN_TIMEOUT};
+
+    #[test]
+    fn a_confirmed_teardown_is_the_only_success() {
+        assert_eq!(unconfirmed_capture_teardown_message(&[]), None);
+    }
+
+    #[test]
+    fn a_step_that_did_not_confirm_fails_the_wipe_and_is_named() {
+        let message = unconfirmed_capture_teardown_message(&["warm capture stream"])
+            .expect("an unconfirmed step must not report success");
+        assert!(message.starts_with(super::CAPTURE_TEARDOWN_UNCONFIRMED));
+        assert!(message.contains("warm capture stream"));
+        assert!(message.contains("could not be released"));
+
+        let both =
+            unconfirmed_capture_teardown_message(&["voice activation tap", "warm capture stream"])
+                .expect("both unconfirmed steps must be reported");
+        assert!(both.contains("voice activation tap, warm capture stream"));
+    }
+
+    #[test]
+    fn the_teardown_deadline_covers_the_worker_tick_and_stays_bounded() {
+        // The capture worker picks a task up on its 25 ms tick, so the deadline
+        // has to cover several ticks or a healthy teardown is cut off. It also
+        // runs twice inside a wipe, so it has to stay well inside a second.
+        assert!(VOICE_ACTIVATION_TEARDOWN_TIMEOUT >= std::time::Duration::from_millis(200));
+        assert!(VOICE_ACTIVATION_TEARDOWN_TIMEOUT <= std::time::Duration::from_secs(1));
+    }
+}
+
+#[cfg(test)]
+mod clip_lease_tests {
+    use super::{clip_accepts_block, clip_closes_warm, CAPTURE_LEASE};
+
+    #[test]
+    fn a_clip_closes_only_the_microphone_it_opened() {
+        // The clip opened the stream and nothing took it over: close it.
+        assert!(clip_closes_warm(false, false));
+        // The stream was already warm before the clip: leave it open.
+        assert!(!clip_closes_warm(true, false));
+        // A recording adopted the stream during the clip: leave it for that recording.
+        assert!(!clip_closes_warm(false, true));
+    }
+
+    #[test]
+    fn a_clip_drops_audio_from_a_competing_recording() {
+        // The clip collects only audio captured with no recording subscribed.
+        assert!(clip_accepts_block(false));
+        // A recording that starts during the clip owns its blocks.
+        assert!(!clip_accepts_block(true));
+    }
+
+    #[test]
+    fn the_capture_lease_serialises_a_clip_with_a_start() {
+        // The clip, start and stop share one lease, so a clip cannot open or
+        // close the stream an activation owns. Holding it must block a second
+        // acquirer, and releasing it must free the lease again.
+        let guard = CAPTURE_LEASE.lock().unwrap();
+        assert!(CAPTURE_LEASE.try_lock().is_err());
+        drop(guard);
+        assert!(CAPTURE_LEASE.try_lock().is_ok());
     }
 }

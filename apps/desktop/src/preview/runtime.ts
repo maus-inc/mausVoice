@@ -840,6 +840,8 @@ class PreviewRuntime {
         return this.listDailyActivity(args);
       case "voquill":
         return this.dispatchVoquillMigration(command);
+      case "voice":
+        return this.dispatchVoiceActivation(command);
       case "clear":
       case "complete":
         // The desktop command wipes the SQLite database and the managed audio
@@ -852,6 +854,31 @@ class PreviewRuntime {
       default:
         return this.invokeHistory(command, args);
     }
+  }
+
+  private dispatchVoiceActivation(command: string): unknown {
+    const handlers = new Map<string, () => unknown>([
+      [
+        "voice_activation_status",
+        () =>
+          this.database.preferences?.voiceActivationEnabled === true
+            ? "Armed"
+            : "Disabled",
+      ],
+      ["voice_activation_test_phrase", () => ({ heard: "", detected: false })],
+      [
+        "voice_activation_record_sample",
+        () => ({ id: null, heard: "", detected: false, durationMs: 0 }),
+      ],
+      ["voice_activation_sample_audio", () => []],
+      ["voice_activation_start", () => undefined],
+      ["voice_activation_stop", () => undefined],
+      ["voice_activation_decline", () => undefined],
+      ["voice_activation_delete_sample", () => undefined],
+    ]);
+    const handler = handlers.get(command);
+    if (!handler) throw new PreviewOperationError(command);
+    return handler();
   }
 
   private dispatchUser(command: string, args: WireRecord): unknown {

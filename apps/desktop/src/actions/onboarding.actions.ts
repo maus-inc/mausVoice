@@ -47,6 +47,7 @@ import {
   beginLocalDataWrite,
   type LocalDataWriteLease,
 } from "../utils/local-data-write-gate";
+import { VOICE_ACTIVATION_DEFAULT_PREFERENCES } from "../utils/voice-activation.utils";
 
 export const CURRENT_ONBOARDING_FLOW_VERSION = 3;
 
@@ -385,6 +386,9 @@ const createOnboardingPreferences = (
   // No post-recording window either: it costs the microphone indicator for a
   // few seconds after every dictation, which is a trade the user has to choose.
   microphoneLingerMs: 0,
+  // Voice activation is opt-in and off until the user configures phrases and
+  // turns it on in its own settings section.
+  ...VOICE_ACTIVATION_DEFAULT_PREFERENCES,
   ignoreUpdateDialog: false,
   incognitoModeEnabled: false,
   incognitoModeIncludeInStats: false,

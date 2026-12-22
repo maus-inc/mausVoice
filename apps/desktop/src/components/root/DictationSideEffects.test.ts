@@ -45,11 +45,16 @@ vi.mock("../../utils/log.utils", () => ({
 }));
 
 import {
+  claimVoiceTakeForStop,
+  consumeVoiceTake,
   createPhaseBookkeeper,
+  endVoiceTake,
   orderExternalPhaseWrite,
   formatReviewPersistenceFailure,
   handleEmptyTranscriptionResult,
   postProcessFinalizedTranscript,
+  releaseCancelledWake,
+  releaseWakeOnAbort,
   runCurrentRecordingControl,
   surfacePersistedReviewInHistory,
 } from "./DictationSideEffects";
@@ -61,11 +66,16 @@ import type {
   PostTranscriptInput,
 } from "./DictationSideEffects";
 import type { BaseStrategy } from "../../strategies/base.strategy";
+import { LIVE_PROVIDER_UNAVAILABLE_WARNING } from "./dictation-live-start";
 import type { ToastAction } from "../../types/toast.types";
 import {
+  enqueueHistoryPersist,
   flushHistoryPersist,
+  MAX_HISTORY_PERSIST_QUEUE,
   resetHistoryPersistQueue,
 } from "../../utils/history-persist.utils";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { getAppState, setAppState } from "../../store";
 
 type ToastCall = {
   message: string;
@@ -211,13 +221,10 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     resetHistoryPersistQueue();
   });
 
-  it("shows a recovery toast and stores a failure marker without emitting recording_failed", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>(() =>
-      Promise.resolve(undefined),
-    );
-    const storeTranscriptionFn = vi.fn<
-      HandleEmptyResultInput["storeTranscriptionFn"]
-    >(() =>
+  const outcomeSink = () => vi.fn<HandleEmptyResultInput["showOutcome"]>();
+
+  const storeWithAudio = () =>
+    vi.fn<HandleEmptyResultInput["storeTranscriptionFn"]>(() =>
       Promise.resolve({
         transcription: {
           id: "failure-row",
@@ -225,10 +232,20 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
           createdByUserId: "user",
           transcript: "",
           isDeleted: false,
+          audio: { filePath: "failure.wav", durationMs: 1 },
         },
         wordCount: 0,
       }),
     );
+
+  const storeWithoutAudio = () =>
+    vi.fn<HandleEmptyResultInput["storeTranscriptionFn"]>(() =>
+      Promise.resolve({ transcription: null, wordCount: 0 }),
+    );
+
+  it("reports the outcome on the pill and stores a failure marker without emitting recording_failed", async () => {
+    const showOutcome = outcomeSink();
+    const storeTranscriptionFn = storeWithoutAudio();
     const refreshMember = vi.fn();
 
     const result = await handleEmptyTranscriptionResult({
@@ -241,19 +258,19 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       sessionKind: "live-streaming",
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn,
       refreshMember,
     });
     await flushHistoryPersist();
 
     expect(result).toEqual({ handled: true });
-    expect(showToast).toHaveBeenCalledTimes(1);
-    const toastCall = asToastCall(showToast);
-    expect(toastCall.toastType).toBe("error");
-    expect(toastCall.message).toBe(
-      "Transcription failed. The recording audio was not saved.",
-    );
+    expect(showOutcome).toHaveBeenCalledTimes(1);
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Audio not saved",
+      tone: "error",
+    });
     expect(storeTranscriptionFn).toHaveBeenCalledTimes(1);
     expect(asStoreCall(storeTranscriptionFn)).toMatchObject({
       rawTranscript: null,
@@ -261,31 +278,13 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       warnings: ["provider timed out"],
     });
     // The synthetic `recording_failed` emission was removed along with the
-    // `emitFailed` input: this path owns its own recovery toast, and
-    // forwarding to the global listener stacked a second generic error
-    // toast over it.
+    // `emitFailed` input: this path owns its own outcome, and forwarding to
+    // the global listener stacked a second generic error over it.
     expect(refreshMember).toHaveBeenCalledTimes(1);
   });
 
   it("only claims recovery audio was saved when storage returned an audio snapshot", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>(() =>
-      Promise.resolve(undefined),
-    );
-    const storeTranscriptionFn = vi.fn<
-      HandleEmptyResultInput["storeTranscriptionFn"]
-    >(() =>
-      Promise.resolve({
-        transcription: {
-          id: "failure-row",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          createdByUserId: "user",
-          transcript: "",
-          isDeleted: false,
-          audio: { filePath: "failure.wav", durationMs: 1 },
-        },
-        wordCount: 0,
-      }),
-    );
+    const showOutcome = outcomeSink();
 
     await handleEmptyTranscriptionResult({
       audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
@@ -297,36 +296,22 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       sessionKind: "live-streaming",
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
-      storeTranscriptionFn,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
+      storeTranscriptionFn: storeWithAudio(),
       refreshMember: vi.fn(),
     });
     await flushHistoryPersist();
 
-    expect(asToastCall(showToast).message).toBe(
-      "Transcription failed. Your recording is saved so you can retry.",
-    );
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Saved for retry",
+      tone: "success",
+    });
   });
 
   it("retains audio when the intake subscription failed without provider warnings", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>(() =>
-      Promise.resolve(undefined),
-    );
-    const storeTranscriptionFn = vi.fn<
-      HandleEmptyResultInput["storeTranscriptionFn"]
-    >(() =>
-      Promise.resolve({
-        transcription: {
-          id: "failure-row",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          createdByUserId: "user",
-          transcript: "",
-          isDeleted: false,
-          audio: { filePath: "failure.wav", durationMs: 1 },
-        },
-        wordCount: 0,
-      }),
-    );
+    const showOutcome = outcomeSink();
+    const storeTranscriptionFn = storeWithAudio();
 
     await handleEmptyTranscriptionResult({
       audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
@@ -335,7 +320,8 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       audioIntakeSubscriptionFailed: true,
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn,
       refreshMember: vi.fn(),
     });
@@ -344,18 +330,46 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     expect(asStoreCall(storeTranscriptionFn).warnings).toContain(
       "Live audio could not be sent to the transcription provider because the audio-chunk subscription failed.",
     );
-    expect(asToastCall(showToast).message).toBe(
-      "Transcription failed. Your recording is saved so you can retry.",
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Saved for retry",
+      tone: "success",
+    });
+  });
+
+  it("keeps the recording when the live provider never started", async () => {
+    // A provider that could not open its socket produced no warnings of its
+    // own. Without the explicit flag this result is an honest empty transcript
+    // and would be dropped, taking the spoken audio with it.
+    const showOutcome = outcomeSink();
+    const storeTranscriptionFn = storeWithAudio();
+
+    const result = await handleEmptyTranscriptionResult({
+      audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
+      transcribeResult: undefined,
+      sessionKind: "live-streaming",
+      liveProviderUnavailable: true,
+      strategy: baseStrategyStub(),
+      formatMessage: (descriptor) => descriptor.defaultMessage,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
+      storeTranscriptionFn,
+      refreshMember: vi.fn(),
+    });
+    await flushHistoryPersist();
+
+    expect(result).toEqual({ handled: true });
+    expect(asStoreCall(storeTranscriptionFn).warnings).toContain(
+      LIVE_PROVIDER_UNAVAILABLE_WARNING,
     );
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Saved for retry",
+      tone: "success",
+    });
   });
 
   it("recovers rather than accepting a nonempty partial live transcript after audio loss", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>(() =>
-      Promise.resolve(),
-    );
-    const storeTranscriptionFn = vi.fn<
-      HandleEmptyResultInput["storeTranscriptionFn"]
-    >(() => Promise.resolve({ transcription: null, wordCount: 0 }));
+    const showOutcome = outcomeSink();
+    const storeTranscriptionFn = storeWithoutAudio();
     const result = await handleEmptyTranscriptionResult({
       audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
       transcribeResult: {
@@ -367,7 +381,8 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       audioIntakeDiscontinuous: true,
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn,
       refreshMember: vi.fn(),
     });
@@ -377,30 +392,14 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     expect(asStoreCall(storeTranscriptionFn).warnings).toContain(
       "Live audio was incomplete; the transcript may be missing words.",
     );
-    expect(asToastCall(showToast).message).toBe(
-      "Incomplete transcription: recording audio not saved. Some text may already have been inserted.",
-    );
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Partial result. Audio not saved",
+      tone: "error",
+    });
   });
 
-  it("names saved audio when a discontinuous live recording was retained", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>(() =>
-      Promise.resolve(),
-    );
-    const storeTranscriptionFn = vi.fn<
-      HandleEmptyResultInput["storeTranscriptionFn"]
-    >(() =>
-      Promise.resolve({
-        transcription: {
-          id: "failure-row",
-          createdAt: "2026-01-01T00:00:00.000Z",
-          createdByUserId: "user",
-          transcript: "",
-          isDeleted: false,
-          audio: { filePath: "failure.wav", durationMs: 1 },
-        },
-        wordCount: 0,
-      }),
-    );
+  it("says the result was incomplete when a discontinuous live recording was retained", async () => {
+    const showOutcome = outcomeSink();
     await handleEmptyTranscriptionResult({
       audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
       transcribeResult: undefined,
@@ -408,21 +407,45 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       audioIntakeDiscontinuous: true,
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
-      storeTranscriptionFn,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
+      storeTranscriptionFn: storeWithAudio(),
       refreshMember: vi.fn(),
     });
     await flushHistoryPersist();
-    expect(asToastCall(showToast).message).toBe(
-      "Incomplete transcription: recording saved for retry. Some text may already have been inserted.",
-    );
+    // The waveform is kept, but the transcript is missing the words the
+    // stream dropped and some of them may already be inserted. Reporting a
+    // clean save would hide both facts, and the message names the audio so it
+    // is not read as a failed save.
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Incomplete result. Audio saved for retry",
+      tone: "info",
+    });
+  });
+
+  it("says no audio was captured when the take holds no samples", async () => {
+    const showOutcome = outcomeSink();
+    await handleEmptyTranscriptionResult({
+      audio: { samples: new Float32Array(0), sampleRate: 16_000 },
+      transcribeResult: undefined,
+      sessionKind: "live-streaming",
+      liveProviderUnavailable: true,
+      strategy: baseStrategyStub(),
+      formatMessage: (descriptor) => descriptor.defaultMessage,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
+      storeTranscriptionFn: storeWithoutAudio(),
+      refreshMember: vi.fn(),
+    });
+    await flushHistoryPersist();
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "No audio captured",
+      tone: "error",
+    });
   });
 
   it("preserves failed audio even when the pill cannot return to idle", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>();
-    const storeTranscriptionFn = vi.fn<
-      HandleEmptyResultInput["storeTranscriptionFn"]
-    >(() => Promise.resolve({ transcription: null, wordCount: 0 }));
+    const storeTranscriptionFn = storeWithoutAudio();
     await expect(
       handleEmptyTranscriptionResult({
         audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
@@ -431,7 +454,8 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
         audioIntakeDiscontinuous: true,
         strategy: baseStrategyStub(),
         formatMessage: (descriptor) => descriptor.defaultMessage,
-        showToast,
+        showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+        showOutcome: outcomeSink(),
         storeTranscriptionFn,
         refreshMember: vi.fn(),
         sendIdle: () => Promise.reject(new Error("pill unavailable")),
@@ -444,9 +468,7 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
   it("preserves failed audio when returning the pill to idle hangs", async () => {
     vi.useFakeTimers();
     try {
-      const storeTranscriptionFn = vi.fn<
-        HandleEmptyResultInput["storeTranscriptionFn"]
-      >(() => Promise.resolve({ transcription: null, wordCount: 0 }));
+      const storeTranscriptionFn = storeWithoutAudio();
       const handling = handleEmptyTranscriptionResult({
         audio: { samples: new Float32Array([0.1]), sampleRate: 16_000 },
         transcribeResult: undefined,
@@ -454,7 +476,8 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
         audioIntakeDiscontinuous: true,
         strategy: baseStrategyStub(),
         formatMessage: (descriptor) => descriptor.defaultMessage,
-        showToast: vi.fn(),
+        showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+        showOutcome: outcomeSink(),
         storeTranscriptionFn,
         refreshMember: vi.fn(),
         sendIdle: () => new Promise(() => {}),
@@ -469,7 +492,7 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
   });
 
   it("does not persist incomplete live audio when the capture policy forbids it", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>();
+    const showOutcome = outcomeSink();
     const storeTranscriptionFn =
       vi.fn<HandleEmptyResultInput["storeTranscriptionFn"]>();
     await handleEmptyTranscriptionResult({
@@ -479,19 +502,22 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       audioIntakeDiscontinuous: true,
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn,
       refreshMember: vi.fn(),
       persistAllowedAtCapture: false,
     });
     await flushHistoryPersist();
     expect(storeTranscriptionFn).not.toHaveBeenCalled();
-    expect(asToastCall(showToast).message).toBe(
-      "Incomplete transcription: recording audio not saved. Some text may already have been inserted.",
-    );
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Partial result. Audio not saved",
+      tone: "error",
+    });
   });
 
   it("ignores live audio loss for non-live sessions with a complete result", async () => {
+    const showOutcome = outcomeSink();
     const storeTranscriptionFn =
       vi.fn<HandleEmptyResultInput["storeTranscriptionFn"]>();
     const result = await handleEmptyTranscriptionResult({
@@ -505,19 +531,21 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       audioIntakeDiscontinuous: true,
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast: vi.fn(),
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn,
       refreshMember: vi.fn(),
     });
     expect(result).toEqual({ handled: false });
     expect(storeTranscriptionFn).not.toHaveBeenCalled();
+    expect(showOutcome).not.toHaveBeenCalled();
   });
 
   it("ignores a failed intake subscription for a batch/after-stop session", async () => {
     // The failure only disables pause pretranscription for these kinds; the
     // full recording is still transcribed at stop, so an empty provider result
     // must not gain the live-provider warning or be stored as a failure.
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>();
+    const showOutcome = outcomeSink();
     const storeTranscriptionFn =
       vi.fn<HandleEmptyResultInput["storeTranscriptionFn"]>();
 
@@ -528,20 +556,19 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       audioIntakeSubscriptionFailed: true,
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn,
       refreshMember: vi.fn(),
     });
 
     expect(result).toEqual({ handled: false });
     expect(storeTranscriptionFn).not.toHaveBeenCalled();
-    expect(showToast).not.toHaveBeenCalled();
+    expect(showOutcome).not.toHaveBeenCalled();
   });
 
   it("reports a storage failure without rejecting the stop flow", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>(() =>
-      Promise.resolve(undefined),
-    );
+    const showOutcome = outcomeSink();
     const storeTranscriptionFn = vi.fn<
       HandleEmptyResultInput["storeTranscriptionFn"]
     >(() => Promise.reject(new Error("disk full")));
@@ -557,7 +584,8 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
         sessionKind: "live-streaming",
         strategy: baseStrategyStub(),
         formatMessage: (descriptor) => descriptor.defaultMessage,
-        showToast,
+        showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+        showOutcome,
         storeTranscriptionFn,
         refreshMember: vi.fn(),
       }),
@@ -566,21 +594,18 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     expect(warningMock).toHaveBeenCalledWith(
       expect.stringContaining("Could not preserve the failed recording"),
     );
-    expect(asToastCall(showToast).message).toBe(
-      "Transcription failed. The recording audio was not saved.",
-    );
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Audio not saved",
+      tone: "error",
+    });
   });
 
-  it("skips the audio store when strategy.shouldStoreTranscript() is false", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>(() =>
-      Promise.resolve(undefined),
-    );
-    const storeTranscriptionFn = vi.fn<
-      HandleEmptyResultInput["storeTranscriptionFn"]
-    >(() => Promise.resolve({ transcription: null, wordCount: 0 }));
+  it("reports a suppressed recording as not kept rather than as a failure", async () => {
+    const showOutcome = outcomeSink();
+    const storeTranscriptionFn = storeWithoutAudio();
 
     await handleEmptyTranscriptionResult({
-      audio: { samples: new Float32Array(0), sampleRate: 16000 },
+      audio: { samples: new Float32Array([0.1]), sampleRate: 16000 },
       transcribeResult: {
         rawTranscript: null,
         metadata: {},
@@ -589,19 +614,96 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       sessionKind: "live-streaming",
       strategy: baseStrategyStub({ shouldStoreTranscript: () => false }),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn,
       refreshMember: vi.fn(),
     });
 
     expect(storeTranscriptionFn).not.toHaveBeenCalled();
-    expect(showToast).toHaveBeenCalledTimes(1);
-    expect(asToastCall(showToast).message).toBe(
-      "Transcription failed. The recording audio was not saved.",
+    // Agent mode declines to store, so the recording is not lost to a failure.
+    // An error tone here would blame the app for the mode the user chose.
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Recording not kept",
+      tone: "info",
+    });
+  });
+
+  it("reports a full History queue as a lost recording, not as a suppression", async () => {
+    for (let index = 0; index < MAX_HISTORY_PERSIST_QUEUE; index += 1) {
+      void enqueueHistoryPersist(
+        () => new Promise<void>(() => {}),
+        "queue-full fixture",
+        { awaited: true },
+      );
+    }
+    const showOutcome = outcomeSink();
+    const storeTranscriptionFn = storeWithoutAudio();
+
+    await handleEmptyTranscriptionResult({
+      audio: { samples: new Float32Array([0.1]), sampleRate: 16000 },
+      transcribeResult: {
+        rawTranscript: null,
+        metadata: {},
+        warnings: ["provider failed"],
+      },
+      sessionKind: "live-streaming",
+      strategy: baseStrategyStub(),
+      formatMessage: (descriptor) => descriptor.defaultMessage,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
+      storeTranscriptionFn,
+      refreshMember: vi.fn(),
+    });
+
+    expect(storeTranscriptionFn).not.toHaveBeenCalled();
+    expect(showOutcome).toHaveBeenCalledWith({
+      text: "Audio not saved",
+      tone: "error",
+    });
+  });
+
+  it("keeps an ephemeral session out of History without reporting a failure", async () => {
+    const previous = getAppState();
+    setAppState(
+      {
+        ...previous,
+        local: { ...previous.local, ephemeralSessionActive: true },
+      },
+      true,
     );
+    try {
+      const showOutcome = outcomeSink();
+      const storeTranscriptionFn = storeWithoutAudio();
+
+      await handleEmptyTranscriptionResult({
+        audio: { samples: new Float32Array([0.1]), sampleRate: 16000 },
+        transcribeResult: {
+          rawTranscript: null,
+          metadata: {},
+          warnings: ["provider failed"],
+        },
+        sessionKind: "live-streaming",
+        strategy: baseStrategyStub(),
+        formatMessage: (descriptor) => descriptor.defaultMessage,
+        showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+        showOutcome,
+        storeTranscriptionFn,
+        refreshMember: vi.fn(),
+      });
+
+      expect(storeTranscriptionFn).not.toHaveBeenCalled();
+      expect(showOutcome).toHaveBeenCalledWith({
+        text: "Recording not kept",
+        tone: "info",
+      });
+    } finally {
+      setAppState(structuredClone(INITIAL_APP_STATE), true);
+    }
   });
 
   it("returns handled: false when rawTranscript is non-empty (caller continues)", async () => {
+    const showOutcome = outcomeSink();
     const result = await handleEmptyTranscriptionResult({
       audio: { samples: new Float32Array(0), sampleRate: 16000 },
       transcribeResult: {
@@ -613,16 +715,18 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
       showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn:
         vi.fn<HandleEmptyResultInput["storeTranscriptionFn"]>(),
       refreshMember: vi.fn(),
     });
 
     expect(result).toEqual({ handled: false });
+    expect(showOutcome).not.toHaveBeenCalled();
   });
 
   it("returns handled: false when warnings are empty (caller continues with no-op)", async () => {
-    const showToast = vi.fn<HandleEmptyResultInput["showToast"]>();
+    const showOutcome = outcomeSink();
     const result = await handleEmptyTranscriptionResult({
       audio: { samples: new Float32Array(0), sampleRate: 16000 },
       transcribeResult: {
@@ -633,14 +737,15 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
       sessionKind: "live-streaming",
       strategy: baseStrategyStub(),
       formatMessage: (descriptor) => descriptor.defaultMessage,
-      showToast,
+      showToast: vi.fn<HandleEmptyResultInput["showToast"]>(),
+      showOutcome,
       storeTranscriptionFn:
         vi.fn<HandleEmptyResultInput["storeTranscriptionFn"]>(),
       refreshMember: vi.fn(),
     });
 
     expect(result).toEqual({ handled: false });
-    expect(showToast).not.toHaveBeenCalled();
+    expect(showOutcome).not.toHaveBeenCalled();
   });
 });
 
@@ -1602,5 +1707,213 @@ describe("postProcessFinalizedTranscript", () => {
       "store",
       "refresh",
     ]);
+  });
+});
+
+describe("consumeVoiceTake", () => {
+  it("returns the wake values and clears them from the refs", () => {
+    const origin = { current: true };
+    const keepFromSample = { current: 4_800 };
+    const cue = { current: "start" as "start" | "stop" | null };
+    expect(consumeVoiceTake({ origin, keepFromSample }, cue)).toEqual({
+      activated: true,
+      keepFromSample: 4_800,
+      cue: "start",
+    });
+    expect(origin.current).toBe(false);
+    expect(keepFromSample.current).toBeNull();
+    expect(cue.current).toBeNull();
+  });
+
+  it("reports a manual take with no wake values", () => {
+    const origin = { current: false };
+    const keepFromSample = { current: null };
+    const cue = { current: null };
+    expect(consumeVoiceTake({ origin, keepFromSample }, cue)).toEqual({
+      activated: false,
+      keepFromSample: undefined,
+      cue: null,
+    });
+  });
+});
+
+describe("releaseCancelledWake", () => {
+  const refsFor = (generation: number) => ({
+    generation: { current: generation },
+    origin: { current: true },
+    keepFromSample: { current: 4_800 },
+  });
+
+  it("clears and declines the attempt that set the refs", () => {
+    const refs = refsFor(3);
+    const cue = { current: "start" as "start" | "stop" | null };
+    const decline = vi.fn();
+
+    releaseCancelledWake(refs, cue, 3, decline);
+
+    expect(refs.origin.current).toBe(false);
+    expect(refs.keepFromSample.current).toBeNull();
+    expect(cue.current).toBeNull();
+    expect(decline).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a newer wake's refs and worker wake alone", () => {
+    const refs = refsFor(4);
+    const cue = { current: "start" as "start" | "stop" | null };
+    const decline = vi.fn();
+
+    releaseCancelledWake(refs, cue, 3, decline);
+
+    expect(refs.origin.current).toBe(true);
+    expect(refs.keepFromSample.current).toBe(4_800);
+    expect(cue.current).toBe("start");
+    expect(decline).not.toHaveBeenCalled();
+  });
+});
+
+describe("releaseWakeOnAbort", () => {
+  it("declines the wake and clears the ref when the take owns it", () => {
+    const take = { current: true };
+    const decline = vi.fn();
+    releaseWakeOnAbort(take, decline);
+    expect(decline).toHaveBeenCalledTimes(1);
+    expect(take.current).toBe(false);
+  });
+
+  it("leaves a manual take alone", () => {
+    const take = { current: false };
+    const decline = vi.fn();
+    releaseWakeOnAbort(take, decline);
+    expect(decline).not.toHaveBeenCalled();
+    expect(take.current).toBe(false);
+  });
+});
+
+describe("endVoiceTake", () => {
+  const stop = (accepted: boolean) => ({ kind: "stop", cue: "stop", accepted });
+  const setup = () => ({
+    cue: { current: null as "start" | "stop" | null },
+    refs: {
+      origin: { current: true },
+      takeActivated: { current: true },
+      keepFromSample: { current: null },
+      stopCommand: { current: false },
+      stopSealed: { current: false },
+      generation: { current: 0 },
+    },
+  });
+  const noController = { current: null };
+
+  it("marks the take when the stop phrase was accepted", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(true), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(true);
+    expect(cue.current).toBe("stop");
+  });
+
+  it("keeps the mark when a retire halt follows an accepted stop", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(true), cue, noController, refs);
+    endVoiceTake(stop(false), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(true);
+  });
+
+  it("records whether native capture sealed the accepted stop phrase", () => {
+    const known = setup();
+    endVoiceTake(
+      { kind: "stop", cue: "stop", accepted: true, phraseStartSample: 8_000 },
+      known.cue,
+      noController,
+      known.refs,
+    );
+    expect(known.refs.stopSealed.current).toBe(true);
+
+    // A rebuilt sink sends u64::MAX, so the capture kept the phrase and the
+    // text fallback still has to remove it.
+    const kept = setup();
+    endVoiceTake(
+      {
+        kind: "stop",
+        cue: "stop",
+        accepted: true,
+        phraseStartSample: 18_446_744_073_709_552_000,
+      },
+      kept.cue,
+      noController,
+      kept.refs,
+    );
+    expect(kept.refs.stopSealed.current).toBe(false);
+  });
+
+  it("does not mark the take for a halt alone", () => {
+    const { cue, refs } = setup();
+    endVoiceTake(stop(false), cue, noController, refs);
+    expect(refs.stopCommand.current).toBe(false);
+  });
+
+  it("leaves a manual take and its cue alone when a halt arrives", () => {
+    const { cue, refs } = setup();
+    refs.origin.current = false;
+    refs.takeActivated.current = false;
+    const toggle = vi.fn();
+    endVoiceTake(
+      stop(false),
+      cue,
+      { current: { isActive: true, isStopping: false, toggle } },
+      refs,
+    );
+    expect(toggle).not.toHaveBeenCalled();
+    expect(cue.current).toBeNull();
+  });
+
+  it("cancels a voice start that is still waiting for the pill", () => {
+    // `beginVoiceTake` sets origin before the controller resolves its start.
+    // A halt in that window must reach the controller, or the pending start
+    // opens a recording after the worker that hears the stop phrase is gone.
+    const { cue, refs } = setup();
+    refs.takeActivated.current = false;
+    const toggle = vi.fn();
+    endVoiceTake(
+      stop(false),
+      cue,
+      { current: { isActive: true, isStopping: false, toggle } },
+      refs,
+    );
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(cue.current).toBeNull();
+  });
+
+  it("ends a voice take when the halt reaches it", () => {
+    // Rust only declines to emit a stop when the retired worker does not own
+    // the take, and that is never a voice take: ownership survives every
+    // dictating state. So a halt that arrives for a voice take must reach the
+    // controller, or the recording and its listening indicator never end.
+    const { cue, refs } = setup();
+    const controller = {
+      current: {
+        isActive: true,
+        isStopping: false,
+        toggle: vi.fn(() => {
+          // The controller goes idle once the take's stop runs.
+          controller.current.isActive = false;
+          return 0;
+        }),
+      },
+    };
+    endVoiceTake(stop(false), cue, controller, refs);
+    expect(controller.current.toggle).toHaveBeenCalledTimes(1);
+    // The take's own stop path drops ownership, so a second halt cannot cut
+    // whatever records next.
+    expect(claimVoiceTakeForStop(refs.takeActivated)).toBe(true);
+    endVoiceTake(stop(false), cue, controller, refs);
+    expect(controller.current.toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the voice ownership when the take stops", () => {
+    const ref = { current: true };
+    expect(claimVoiceTakeForStop(ref)).toBe(true);
+    expect(ref.current).toBe(false);
+    // A second stop for the same take finds nothing to cut.
+    expect(claimVoiceTakeForStop(ref)).toBe(false);
   });
 });

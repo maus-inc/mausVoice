@@ -1,6 +1,7 @@
 /**
  * Shared jsdom UI harness for component tests. jsdom has no
- * ResizeObserver or matchMedia and MUI needs both, so every jsdom
+ * ResizeObserver, matchMedia or scrollIntoView and MUI and the settings
+ * panels need all three, so every jsdom
  * component test ran its own copy of this setup. Call
  * {@link ensureUiHarness} once at module scope and
  * {@link setMatchMedia} wherever a test needs a Viewport match state.
@@ -21,6 +22,11 @@ export const ensureUiHarness = (): void => {
     disconnect() {
       /* jsdom stub: nothing tracked */
     }
+  };
+
+  // jsdom has no layout, so an element that brings itself into view throws.
+  Element.prototype.scrollIntoView ??= function scrollIntoView() {
+    /* jsdom stub: no layout to scroll */
   };
 };
 

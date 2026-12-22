@@ -62,6 +62,7 @@ import {
 } from "../../../utils/language.utils";
 import { settingsPagePath, settingAnchorId } from "../settings-routes";
 import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
+import { VoiceActivationSettingsSection } from "../VoiceActivationSettingsSection";
 import { SettingNumberField, SettingSelect } from "../SettingRowControls";
 import { settingGlyphProps } from "../setting-row-chassis";
 import { logOnRejection } from "../../../utils/promise.utils";
@@ -277,6 +278,8 @@ export default function DictationSettingsPage() {
           onClick={() => openDialog("audioDialogOpen")}
         />
       </SettingGroup>
+
+      <VoiceActivationSettingsSection />
 
       <SettingGroup title={<FormattedMessage defaultMessage="Language" />}>
         <SettingRow

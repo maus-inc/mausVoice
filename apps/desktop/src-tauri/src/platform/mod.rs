@@ -248,6 +248,35 @@ pub(crate) const MAX_CHUNK_EVENT_SAMPLES: usize = 256 * 1024;
 /// timeline instead of assuming every batch is contiguous.
 pub type ChunkCallback = Arc<dyn Fn(Vec<f32>, u64) + Send + Sync>;
 
+/// A native consumer of captured audio, called on the capture thread with the
+/// block, the absolute index of its first sample, and the sample rate the block
+/// was captured at.
+///
+/// Voice activation uses this to feed a recognition worker without routing idle
+/// microphone audio through React or Tauri events. It runs on the audio thread,
+/// so an implementation must only hand the block to a bounded queue and must not
+/// block, allocate heavily, or run inference.
+///
+/// One block handed to a native tap. Carries the sink's generation and whether a
+/// recording was subscribed when the block was captured, so a consumer can tell a
+/// rebuilt device apart from a continuous stream, and can exclude audio that
+/// belonged to a recording. The rate travels with every block because the capture
+/// device can be reopened under a long-lived tap.
+pub struct AudioTapBlock<'a> {
+    /// The delivered samples.
+    pub samples: &'a [f32],
+    /// Absolute index of the first sample on the sink's timeline.
+    pub offset: u64,
+    /// The sink's capture rate.
+    pub rate: u32,
+    /// The sink's generation, bumped each time the sink is rebuilt.
+    pub generation: u64,
+    /// True when a recording was subscribed when this block was captured.
+    pub recording: bool,
+}
+
+pub type AudioTap = Arc<dyn Fn(&AudioTapBlock<'_>) + Send + Sync>;
+
 /// The pre-warm surface: holding a capture device open between dictations.
 ///
 /// Separate from [`Recorder`] rather than folded into it, because recording and
@@ -322,6 +351,16 @@ pub trait WarmCapture: Send + Sync {
     /// release the device.
     fn is_ready(&self) -> bool;
 
+    /// The capture rate of the held stream, if one is open.
+    ///
+    /// The voice activation worker resamples from this rate to 16 kHz, so a
+    /// wrong value would pitch-shift every phrase it recognises. A held stream
+    /// is already running, so its rate is the one a press will record at, and
+    /// it is the correct source before any recording has started.
+    fn warm_sample_rate(&self) -> Option<u32> {
+        None
+    }
+
     /// Whether a stream is held right now, usable or not.
     ///
     /// This is the structural question, and the exit path is why it exists: a
@@ -353,6 +392,45 @@ pub trait WarmCapture: Send + Sync {
         0
     }
 
+    /// Installs or clears the native voice-activation tap.
+    ///
+    /// The tap is applied to the live stream, and to every stream this manager
+    /// builds afterwards, so a rebuilt device does not silently stop feeding
+    /// recognition. `None` removes it and releases the worker.
+    fn set_audio_tap(&self, _tap: Option<AudioTap>) {}
+
+    /// Installs the tap, waiting at most `timeout` for the capture worker to
+    /// confirm. A start that cannot attach must fail within its deadline rather
+    /// than hold the service lock behind a wedged device operation, so the
+    /// failure comes back as an error the caller reports.
+    fn install_audio_tap(&self, tap: AudioTap, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.set_audio_tap(Some(tap));
+        Ok(())
+    }
+
+    /// Removes the tap, waiting at most `timeout` for the capture worker to
+    /// confirm. A wedged device operation must not block a caller that has to
+    /// finish anyway, such as a local-data wipe, so the failure comes back as an
+    /// error the caller can report instead of waiting it out.
+    fn detach_audio_tap(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.set_audio_tap(None);
+        Ok(())
+    }
+
+    /// Drops any unused wake seed and closes the held stream, waiting at most
+    /// `timeout` for the capture worker to confirm.
+    fn finish_capture_teardown(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.clear_wake_seed();
+        self.warm_close();
+        Ok(())
+    }
+
+    /// Drop a wake seed that will never be used.
+    fn clear_wake_seed(&self) {}
+
     /// One readable line of policy and last-start state.
     fn status_line(&self) -> String;
 
@@ -362,12 +440,54 @@ pub trait WarmCapture: Send + Sync {
     }
 }
 
+/// What the capture layer knows about the stream the activation tap is on.
+///
+/// A voice worker that stops receiving blocks has to decide whether the
+/// microphone died or the device simply went quiet. The host reports a fatal
+/// stream error through cpal's error callback, and a dropped stream removes the
+/// object, so those two cases are distinguishable from an open stream that has
+/// no audio to deliver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureHealth {
+    /// The stream object is open and the host has not reported a fault.
+    Live,
+    /// The stream is open and the host has reported nothing, but it has
+    /// delivered audio and then gone silent past the staleness window. A
+    /// running input stream delivers blocks continuously, so this is a stalled
+    /// stream rather than a quiet room.
+    Stalled,
+    /// The host reported an error that ended the stream.
+    Faulted(String),
+    /// No stream is open, so nothing can deliver audio.
+    Absent,
+    /// The capture layer could not answer in time, so nothing proves it is
+    /// delivering.
+    Unknown,
+}
+
 pub trait Recorder: Send + Sync {
     fn start(
         &self,
         level_callback: Option<LevelCallback>,
         chunk_callback: Option<ChunkCallback>,
     ) -> Result<(), Box<dyn std::error::Error>>;
+    /// Start a recording, dropping samples before `keep_from_sample`, an offset
+    /// in capture-rate samples on the sink's native stream timeline (not the
+    /// 16 kHz recognition timeline).
+    ///
+    /// A pending wake seed is drained here. A warm adoption keeps only a
+    /// same-generation seed, because a different generation means the stream was
+    /// replaced under it. A cold reopen may resample a seed from an earlier
+    /// generation, since it is the speech between the wake phrase and the device
+    /// open.
+    fn start_with_trim(
+        &self,
+        level_callback: Option<LevelCallback>,
+        chunk_callback: Option<ChunkCallback>,
+        _keep_from_sample: Option<u64>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.start(level_callback, chunk_callback)
+    }
     fn stop(&self) -> Result<crate::domain::RecordingResult, Box<dyn std::error::Error>>;
     /// A successful result must contain a sealed buffer. Implementations may
     /// return an explicitly failed capture while physical release is pending.
@@ -395,4 +515,42 @@ pub trait Recorder: Send + Sync {
         None
     }
     fn is_recording(&self) -> bool;
+    /// Whether a start has been accepted and the recording is running at a
+    /// known rate, as opposed to a device that is still opening.
+    ///
+    /// `is_recording` is deliberately conservative and stays true while the
+    /// device opens, so it cannot confirm that a take exists. The voice worker
+    /// uses this to decide when a wake has become a real recording. Release and
+    /// shutdown decisions keep using `is_recording`, because they must also
+    /// cover a start that never completed.
+    fn is_take_confirmed(&self) -> bool {
+        self.current_sample_rate().is_some()
+    }
+    /// The wake boundary this take was started from, or `None` for a manual
+    /// take. The voice worker uses it to bind a deferred stop to its take.
+    fn wake_origin(&self) -> Option<u64> {
+        None
+    }
+    /// Provide audio captured after the wake phrase but before the recorder
+    /// starts, on the capture timeline at `sample_rate`. `generation` identifies
+    /// the sink the samples came from. The next `start_with_trim` drains it.
+    ///
+    /// Two rules govern the drain. A warm-sink adoption rejects a seed from
+    /// another generation, because the stream was replaced under it. A cold
+    /// reopen consumes a seed across generations, resampling it to the rate the
+    /// new sink opened at. Changing generation alone therefore does not
+    /// invalidate a pending cold seed.
+    fn set_wake_seed(&self, _origin: u64, _sample_rate: u32, _generation: u64, _samples: Vec<f32>) {
+    }
+    /// What the capture layer knows about the stream the activation tap is on.
+    ///
+    /// The voice worker asks this before it treats a quiet stream as a dead
+    /// one. Implementations that cannot answer return `Unknown`, which the
+    /// worker treats as a stop, so a silent implementation never hides a
+    /// microphone that went away.
+    fn capture_health(&self) -> CaptureHealth {
+        CaptureHealth::Unknown
+    }
+    /// Drop a wake seed that will never be used.
+    fn clear_wake_seed(&self) {}
 }
