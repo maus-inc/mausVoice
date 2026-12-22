@@ -226,6 +226,30 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.unlisten).toHaveBeenCalled();
   });
 
+  it("does not attach a pretranscriber to a take that began finalizing during the warm", async () => {
+    // The warm can outlast the press, and the stop that ends the take starts
+    // its own transcription. A pretranscriber built after that point would cut
+    // spans nobody reads, so the buffered audio must reach only the request the
+    // finalize already made.
+    let releaseWarm: () => void = () => {};
+    mocks.getModelStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseWarm = () => resolve(modelStatus);
+        }),
+    );
+    mocks.transcribeAudio.mockImplementationOnce(() => new Promise(() => {}));
+    const session = makeSession();
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.getModelStatus).toHaveBeenCalled());
+    streamRecording(recording);
+    void session.finalize({ samples: recording, sampleRate: RATE });
+    releaseWarm();
+    await starting;
+
+    expect(requestedAudio()).toEqual([recording.length]);
+  });
+
   it("drops a chunk with no offset instead of treating it as sample zero", async () => {
     // `offset === null` is how the stream reports that it is no longer
     // contiguous. Anchoring it at 0 instead would align the whole stream

@@ -90,6 +90,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       ASSUMED_STARTUP_SAMPLE_RATE,
     );
   private startupBufferOverflowed = false;
+  /** The take has begun finalizing, so nothing may attach to it any more. */
+  private finalizeStarted = false;
 
   constructor(
     private readonly getAdmission: () => AudioChunkAdmission | null,
@@ -158,12 +160,14 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         await this.startListening();
       }
       // The model download runs here, after capture, never in front of it.
-      // The stop path's transcription request waits on the same readiness
-      // check, so a warm that has not finished by the stop is not lost work.
+      // A stop during the warm is not lost work: the transcription request
+      // performs the same check, and the sidecar hands back the download job it
+      // already has running rather than starting a second one.
       await this.warmModel(state.settings.aiTranscription);
-      if (this.abortScope.isAborted) {
-        // The recording ended while the model warmed. Building a pretranscriber
-        // now would attach one to a take that already cleaned up.
+      if (this.abortScope.isAborted || this.finalizeStarted) {
+        // The take ended while the model warmed, either cancelled or already
+        // finalizing. Attaching a pretranscriber now would issue spans for a
+        // take nobody waits for.
         getLogger().info(
           "[local-session] recording ended while the model warmed; skipping pretranscription",
         );
@@ -229,6 +233,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   async finalize(
     audio: StopRecordingResponse,
   ): Promise<TranscriptionSessionResult> {
+    this.finalizeStarted = true;
     const warnings = [...this.startupWarnings];
     // A user-initiated discard must not come back looking like a failure.
     // `handleEmptyTranscriptionResult` treats a null transcript *with* warnings
@@ -275,6 +280,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
   cleanup(): void {
     this.abortScope.abort();
+    this.finalizeStarted = false;
     getLogger().info(
       `[local-session] cleanup (hasUnlisten=${Boolean(this.unlisten)}, hasPretranscriber=${Boolean(this.pretranscriber)})`,
     );

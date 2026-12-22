@@ -53,10 +53,11 @@ left the microphone open with neither.
 
 **The local model warm runs after capture, never in front of it.**
 `onBeforeRecordingStart` subscribes and nothing else. `onRecordingStart` listens,
-warms, and bails if the recording ended while the warm ran, so a slow download
-cannot attach a pretranscriber to a take that already cleaned up. A stop during
-the download is covered by the stop path's own readiness check, which joins the
-same download.
+warms, and bails when the take was cancelled or its finalize already began
+while the warm ran, so a slow download cannot attach a pretranscriber to a take
+nobody will read. A stop during the download is covered by the stop path's own
+readiness check, which asks the sidecar for the download job it already has
+running rather than starting a second one.
 
 **A stop with no live native recording cancels the start.** `captureStopForTake`
 reads `hasLiveNativeRecording()` before it invokes the native stop. Until the
