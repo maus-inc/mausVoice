@@ -600,13 +600,13 @@ fn refresh_warm_device(app_handle: &tauri::AppHandle) {
 /// Every request-driven activation goes through here, so the log separates a
 /// launch request from a dashboard activation, which is the pair a
 /// duplicate-window report has to tell apart. The startup visibility decision
-/// below keeps its own path because it reports a platform error inline.
+/// below keeps its own log context for the same call.
 fn activate_dashboard(app_handle: &tauri::AppHandle) {
     let Some(window) = app_handle.get_webview_window("main") else {
         log::error!("Dashboard activation failed: the main window is not registered");
         return;
     };
-    match crate::platform::window::surface_main_window(&window) {
+    match crate::platform::surface_dashboard_window(&window) {
         Ok(()) => log::info!("Dashboard activated"),
         Err(err) => log::error!("Dashboard activation failed: {err}"),
     }
@@ -948,6 +948,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(desktop)]
     {
+        // Whether startup itself put the dashboard on screen. A launch request
+        // that arrived during startup is already answered in that case.
+        let mut dashboard_on_screen = false;
         if let Some(main_window) = app.get_webview_window("main") {
             sanitize_restored_main_window(&main_window);
             // The preferences are read here rather than from the renderer
@@ -962,23 +965,15 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             log::info!("Startup dashboard visibility: {visibility:?}");
             let applied = match visibility {
                 StartupVisibility::Dashboard => {
-                    crate::platform::window::surface_main_window(&main_window)
+                    crate::platform::surface_dashboard_window(&main_window)
                 }
                 StartupVisibility::TrayOnly => {
                     crate::platform::window::hide_main_window(&main_window)
                 }
             };
+            dashboard_on_screen = visibility == StartupVisibility::Dashboard && applied.is_ok();
             if let Err(err) = applied {
                 log::error!("Failed to apply startup window visibility {visibility:?}: {err}");
-                // A launch that decided to show the dashboard must not end
-                // hidden because the platform surface call failed: the plain
-                // show is the last thing that can still put it on screen, and
-                // a visible window is the only state the person can act on.
-                if visibility == StartupVisibility::Dashboard {
-                    if let Err(show_err) = main_window.show() {
-                        log::error!("Failed to show the main window directly: {show_err}");
-                    }
-                }
             }
         }
 
@@ -989,8 +984,12 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         // deferring every later request forever.
         let deferred_activation = activation_gate().mark_dashboard_ready();
         if deferred_activation {
-            log::info!("Activating the dashboard for a request that arrived during startup");
-            activate_dashboard(app.handle());
+            if dashboard_on_screen {
+                log::info!("A launch request that arrived during startup is already on screen");
+            } else {
+                log::info!("Activating the dashboard for a request that arrived during startup");
+                activate_dashboard(app.handle());
+            }
         }
 
         #[cfg(target_os = "windows")]
@@ -1627,8 +1626,8 @@ mod tests {
     #[test]
     fn requests_before_readiness_collapse_into_one_activation() {
         // Several quick launches during startup are one request for a visible
-        // dashboard. Fulfilling them one by one would surface the same window
-        // several times, which is what can move it between displays.
+        // dashboard. Fulfilling them one by one would run the same platform
+        // surface call once per launch for one person's click, so they collapse.
         let mut gate = ActivationGate::new();
         for _ in 0..5 {
             assert_eq!(gate.request(), Activation::Deferred);

@@ -315,7 +315,7 @@ fn toggle_dashboard(app: &tauri::AppHandle) {
         if visible {
             crate::platform::window::hide_main_window(&window)
         } else {
-            crate::platform::window::surface_main_window(&window)
+            crate::platform::surface_dashboard_window(&window)
         }
     });
     if let Err(err) = result {

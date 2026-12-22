@@ -42,14 +42,22 @@ Hold a secondary launch request in an `ActivationGate` until `setup_app` has
 created the dashboard and applied its startup visibility. A request that arrives
 earlier is recorded rather than dropped, and startup surfaces the window once.
 Requests recorded in that interval collapse into one activation, because one
-visible dashboard answers all of them and a second surface call is what can move
-the window between displays. Readiness is marked outside the window guard so a
+visible dashboard answers all of them and running the platform surface call once
+per request is redundant work. Readiness is marked outside the window guard so a
 missing window cannot defer every later request forever.
 
 Honour `--mausvoice-autostart-hidden` on a secondary launch. An auto-launch that
 arrives while mausVoice is already running asked to stay in the background, so it
 does not pull the dashboard forward. A launch the person started never carries
 the marker, so this cannot swallow a click.
+
+Surface the dashboard through one call, `platform::surface_dashboard_window`,
+which retries a plain `show` when the platform surface call fails. A click the
+person made must not end with a hidden window because the window manager refused
+one call, and the startup first show and the tray toggle already recover that
+way. When startup itself put the dashboard on screen, a request recorded during
+startup is not surfaced a second time, because the window the person asked for is
+already there.
 
 ## Consequences
 
@@ -77,7 +85,7 @@ cheaper side of that trade is the documented plugin order.
 
 The log now separates the three events a duplicate-window report has to tell
 apart. `Primary launch (autostart=..)`, `Secondary launch request ...`, and
-`Dashboard activated`. `startup-diagnostics.txt` gains a `Launch:` line for the
+`Dashboard activated`. `startup_diagnostics.log` gains a `Launch:` line for the
 same reason.
 
 Windows elevation is untouched. Its bootstrap helper already waits for the
