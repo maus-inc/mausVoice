@@ -18,8 +18,8 @@ export type EmptyStateProps = {
 /**
  * The settled, successful, zero-content state of a surface: it says why the
  * surface is empty and offers the one action that fills it. Loading and
- * failure keep their own components (`loadingState`, `ListLoadErrorState`),
- * because a skeleton and a retry answer different questions.
+ * failure stay on their own paths, the `loadingState` prop and
+ * `ListLoadErrorState`, because a skeleton and a retry answer other questions.
  */
 export const EmptyState = ({ title, description, action }: EmptyStateProps) => (
   <StateMessage
