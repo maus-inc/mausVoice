@@ -4,16 +4,16 @@ Date: 2026-12-06
 
 Branch: `arena/55f24d7d-mausvoice`
 
-## Current verified status — PR #474 head `a4feff8b4e663d357c468998292df9a76ace48fc`
+## Current verified status — PR #474 head `1fc94b44df2ebc13b0e108aa5796aa2de88e6480`
 
-This status supersedes stale head, local-build, CI, and PR-body statements in the historical records below. The branch includes the latest target base `e5a33eb8abe3831bb2b669aed123122e4580e001`; the new base's personal-use default fix preserves explicit Local/Off and OpenClaw choices. The inherited head `340d798ee1d77f9551557e6015e92f9cb58eac31` has a clean, matching remote tip before this update.
+Status refreshed 2026-12-06. The remote branch matches this head. The current target base `e5a33eb8abe3831bb2b669aed123122e4580e001` is contained in the branch; the upstream personal-use default fix preserves explicit Local/Off and OpenClaw choices. This section supersedes older head, local-build, CI, and PR-body statements in the historical records below.
 
 - **Merged-base verification:** after merging the new base, personal-use/default and Overview-card regressions passed 20/20 tests across three files; the behavior preserves explicit non-API modes while applying personal-key defaults only to unset/API selections. The full serial workspace test, lint, and type-check gates then passed on the merged tree (desktop 540 files / 7,039 passed / 54 skipped; preview 9 files / 42 tests).
 - **Rust verification on merged tree:** desktop Rust Clippy passed with `-D warnings`; desktop Rust unit tests passed 1,278 / 1,333 (55 ignored). The initial host linker exceeded sandbox memory; rerunning with LLD and debug info disabled completed successfully. This is not a native GUI/runtime test.
 - **Previously green local checks on inherited head `340d798`:** desktop production build, Fallow (7/7), focused custom-streaming tests (26), rustfmt, and `git diff --check` also passed. The issue-specific app code is unchanged by the latest base merge except for the upstream personal-use fix and its regression coverage.
 - **Previously green remote checks on inherited head `340d798`:** all listed non-skipped checks passed, including Linux x64/ARM64, Windows x64/ARM64 and macOS desktop builds; Rust, TypeScript and Voice-AI tests; Linux/Windows/macOS lint; Windows-gated Rust; security/dependency audits; docs, integration, formatting/i18n, changed-code audit, and body/evidence/standards checks. The macOS lint rerun passed in job `157945674705`, including native macOS Rust lint, native pill lint and pill tests. Cross-target macOS pill Clippy also passed locally; Linux-hosted cross-target test linking is not claimed.
-- **Description validation on inherited head:** body/evidence and full-diff standards checks passed in run `51159179762` after refreshing the macOS result. The description must be refreshed for this new base/head; exact-head CI for `a4feff8` has not yet run.
-- **PR status before this push:** open and mergeable, but `REVIEW_REQUIRED`; no review requests, no unresolved inline threads, and no human approval. Do not merge without explicit human authorization.
+- **Current-head remote checks on `1fc94b44`:** desktop Rust, TypeScript and Voice-AI unit tests; desktop integration; Linux and Windows lint; Linux x64/ARM64 and Windows x64/ARM64 builds; docs; formatting/i18n; Gitleaks, Rust/NPM security and dependency checks; changed-code audit; CodeAnt; SonarCloud; Kilo; and body/evidence/full-diff standards all pass. The latest PR description was rechecked in rerun `51175818360`; both jobs passed. Only macOS build and lint remain queued, with no runner assigned to the `macos-15` jobs. The provider-backed integration job is skipped without credentials.
+- **Current PR status:** open and mergeable, but `REVIEW_REQUIRED`; there are no review requests, no unresolved inline threads (57 total), and no human approval. Do not merge without explicit human authorization.
 - **Still external/unverified product checks:** native-speaker localization QA; real provider-account smoke tests; an actual packaged Tauri/microphone/dictation-to-insertion walkthrough; and a controlled streaming-versus-batch latency benchmark. Provider-backed CI is skipped without credentials, and no latency improvement is claimed. These are not reported as passing based on mocks or CI builds.
 - **Rust plugin:** offline Rust policy tests passed in `anti-slop/follow-up-004-2026-12-06.md` (8 tests); a native desktop-shell click-through remains distinct and unverified.
 
@@ -117,7 +117,7 @@ The source of truth for protocol details, restrictions, audio formats, recovery,
 5. Measure streaming finalization latency against batch on controlled recordings before making any performance claim. No speedup is currently claimed.
 6. Base integration is current: PR #518's base at `e21082351c0219a5df72806690ca9a72336f082d` is in this head; base migration 105 and the custom-streaming migration 106 remain ordered and covered by the migration-ID contract test.
 
-These are external/runtime/product-validation follow-ups. PR #474's code-level CI is green; the PR remains open solely pending human review/approval, with no merge authorization claimed.
+These are external/runtime/product-validation follow-ups. On exact head `1fc94b44`, all non-skipped code-level CI checks pass except the macOS build and lint jobs, which remain queued without an assigned runner. PR #474 is also `REVIEW_REQUIRED`, with no review request or human approval; keep it open and do not merge without explicit authorization.
 
 ## Historical pull request and CI continuation
 
