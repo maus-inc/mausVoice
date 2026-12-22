@@ -360,8 +360,8 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage: "Finalization timeout (ms)",
   },
   finalizationTimeoutRange: {
-    id: "1_000_to_120_000_ms",
-    defaultMessage: "1,000 to 120,000 ms",
+    id: "1_000_to_70_000_ms",
+    defaultMessage: "1,000 to 70,000 ms",
   },
 });
 

@@ -23,6 +23,9 @@ export const FINALIZATION_BOUNDS = {
   sonioxMs: 10_000,
   speechmaticsMs: 15_000,
   xaiMs: 10_000,
+  customWebSocketSendMs: 5_000,
+  customWebSocketCompletionMs: 70_000,
+  customWebSocketMs: 80_000,
 } as const;
 
 /** The longest provider bound, which the outer guard has to stay above. */
@@ -36,4 +39,5 @@ export const LONGEST_PROVIDER_FINALIZE_BOUND_MS = Math.max(
   FINALIZATION_BOUNDS.sonioxMs,
   FINALIZATION_BOUNDS.speechmaticsMs,
   FINALIZATION_BOUNDS.xaiMs,
+  FINALIZATION_BOUNDS.customWebSocketMs,
 );

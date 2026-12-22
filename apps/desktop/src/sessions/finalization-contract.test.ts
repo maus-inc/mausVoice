@@ -41,6 +41,16 @@ describe("finalization bounds", () => {
     expect(FINALIZATION_BOUNDS.sonioxMs).toBeGreaterThanOrEqual(10_000);
     expect(FINALIZATION_BOUNDS.xaiMs).toBeGreaterThanOrEqual(10_000);
   });
+
+  it("budgets custom WebSocket send waits and completion below the outer stop bound", () => {
+    expect(
+      FINALIZATION_BOUNDS.customWebSocketSendMs * 2 +
+        FINALIZATION_BOUNDS.customWebSocketCompletionMs,
+    ).toBe(FINALIZATION_BOUNDS.customWebSocketMs);
+    expect(
+      FINALIZATION_BOUNDS.outerMs - FINALIZATION_BOUNDS.customWebSocketMs,
+    ).toBeGreaterThanOrEqual(10_000);
+  });
 });
 
 describe("finalization settlement classification", () => {

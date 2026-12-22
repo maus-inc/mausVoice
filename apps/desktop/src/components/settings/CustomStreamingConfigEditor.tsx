@@ -989,7 +989,7 @@ const StructuredStreamingConfigEditor = ({
                   timeoutMs: Number(raw),
                 },
               })),
-            { type: "number", helperText: format("1,000 to 120,000 ms") },
+            { type: "number", helperText: format("1,000 to 70,000 ms") },
           )}
         </>,
       )}

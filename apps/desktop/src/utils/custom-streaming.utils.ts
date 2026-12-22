@@ -6,6 +6,7 @@ import type {
 import { buildWaveFile } from "./audio.utils";
 import { secureFetch } from "./secure-fetch.utils";
 import { isSecureFetchDestinationAllowed } from "./secure-fetch-allowed-hosts.utils";
+import { FINALIZATION_BOUNDS } from "../sessions/finalization-bounds";
 
 const MAX_ENDPOINT_LENGTH = 2_048;
 const MAX_JSON_BYTES = 64 * 1_024;
@@ -835,7 +836,9 @@ const validateTranscriptMapping = (
 };
 
 const hasValidFinalizationTimeout = (timeout: number): boolean =>
-  Number.isInteger(timeout) && timeout >= 1_000 && timeout <= 120_000;
+  Number.isInteger(timeout) &&
+  timeout >= 1_000 &&
+  timeout <= FINALIZATION_BOUNDS.customWebSocketCompletionMs;
 
 const hasFinalizationCompletionEvent = (
   finalization: CustomWebSocketTranscriptionConfig["finalization"],
@@ -867,7 +870,7 @@ const validateFinalization = (
 ): void => {
   if (!isValidFinalization(finalization, mapping)) {
     issues.push(
-      "Finalization needs a JSON message or completion event and a 1,000 to 120,000 ms timeout.",
+      "Finalization needs a JSON message or completion event and a 1,000 to 70,000 ms timeout.",
     );
   }
 };

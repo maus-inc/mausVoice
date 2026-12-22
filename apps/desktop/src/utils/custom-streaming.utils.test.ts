@@ -455,6 +455,24 @@ describe("custom streaming configuration", () => {
     ).toThrow("authentication query parameter must be unique");
   });
 
+  it("rejects finalization waits that exceed the app stop budget", () => {
+    const finalization = {
+      ...config().finalization,
+      timeoutMs: 70_001,
+    };
+    expect(
+      validateCustomWebSocketConfig({ ...config(), finalization }),
+    ).toContain(
+      "Finalization needs a JSON message or completion event and a 1,000 to 70,000 ms timeout.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        finalization: { ...finalization, timeoutMs: 70_000 },
+      }),
+    ).toEqual([]);
+  });
+
   it("requires a completion signal when finalization sends no payload", () => {
     const withoutFinalizationMessage = {
       ...config(),
@@ -469,7 +487,7 @@ describe("custom streaming configuration", () => {
       },
     };
     expect(validateCustomWebSocketConfig(withoutFinalizationMessage)).toContain(
-      "Finalization needs a JSON message or completion event and a 1,000 to 120,000 ms timeout.",
+      "Finalization needs a JSON message or completion event and a 1,000 to 70,000 ms timeout.",
     );
     expect(
       validateCustomWebSocketConfig({

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CustomWebSocketTranscriptionConfig } from "@maus-inc/types";
 import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../utils/custom-streaming.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 
 const { connect, socketSend, disconnect, addListener, secureFetch } =
   vi.hoisted(() => ({
@@ -83,6 +84,37 @@ describe("CustomWebSocketTranscriptionSession", () => {
       expect.objectContaining({ rawTranscript: "finished words" }),
       expect.objectContaining({ rawTranscript: "finished words" }),
     ]);
+  });
+
+  it("bounds finalization send waits independently of the longer connect timeout", async () => {
+    const session = new CustomWebSocketTranscriptionSession(
+      {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Slow send provider"),
+        endpointUrl: "wss://speech.example.test/stream",
+        auth: { type: "none" },
+        connectionTimeoutMs: 60_000,
+      },
+      "",
+    );
+    await session.onRecordingStart(16_000);
+    socketSend.mockImplementation(() => new Promise<void>(() => undefined));
+
+    vi.useFakeTimers();
+    try {
+      const finalization = session.finalize(STOP_AUDIO);
+      await vi.advanceTimersByTimeAsync(
+        FINALIZATION_BOUNDS.customWebSocketSendMs,
+      );
+      await expect(finalization).resolves.toMatchObject({
+        warnings: [
+          expect.stringContaining(
+            "Slow send provider did not report the end of the recording",
+          ),
+        ],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("uses the configured message path for provider error events", async () => {
@@ -265,13 +297,24 @@ describe("CustomWebSocketTranscriptionSession", () => {
     session.writeAudioChunk(new Float32Array(1_600), 0);
     await vi.waitFor(() => expect(socketSend).toHaveBeenCalledOnce());
 
-    const startedAt = Date.now();
-    const result = await session.finalize(STOP_AUDIO);
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      const finalization = session.finalize(STOP_AUDIO);
+      await vi.advanceTimersByTimeAsync(
+        FINALIZATION_BOUNDS.customWebSocketSendMs,
+      );
+      const result = await finalization;
 
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(900);
-    expect(result.warnings.join(" ")).toContain(
-      "Stalled audio provider did not report the end of the recording",
-    );
+      expect(Date.now() - startedAt).toBe(
+        FINALIZATION_BOUNDS.customWebSocketSendMs,
+      );
+      expect(result.warnings.join(" ")).toContain(
+        "Stalled audio provider did not report the end of the recording",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
     expect(disconnect).toHaveBeenCalledOnce();
   });
 

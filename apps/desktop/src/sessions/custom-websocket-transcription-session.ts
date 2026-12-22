@@ -21,6 +21,7 @@ import {
 } from "../utils/custom-streaming.utils";
 import type { StreamingTemplateContext } from "../utils/custom-streaming.utils";
 import type { FinalizationOutcome } from "./streaming-session.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import { getStartupAbortReason } from "./provider-startup.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 
@@ -553,7 +554,9 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       if (payload === null) return true;
       try {
         send(JSON.stringify(renderStreamingJson(payload, context)), true);
-        if (await waitForSendQueue(config.connectionTimeoutMs)) return true;
+        if (await waitForSendQueue(FINALIZATION_BOUNDS.customWebSocketSendMs)) {
+          return true;
+        }
         setError("Custom provider finalization message timed out.");
       } catch {
         sessionError = new Error(
@@ -590,7 +593,9 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         throwIfSessionFailed();
         finalized = true;
         flushAudioTail();
-        if (!(await waitForSendQueue(config.connectionTimeoutMs))) {
+        if (
+          !(await waitForSendQueue(FINALIZATION_BOUNDS.customWebSocketSendMs))
+        ) {
           setError("Custom provider audio send timed out during finalization.");
           return unconfirmedOutcome();
         }
