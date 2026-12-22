@@ -56,15 +56,17 @@ Surface the dashboard through one call, `platform::surface_dashboard_window`. It
 raises the window through the platform adapter, and when that reports the window
 never got there it finishes the surface directly through
 `window_surface::finish_surface`: unminimize, show, focus, then the same
-on-screen verdict the adapters use. A click the person made must not end with a
-hidden window because the window manager refused one call, and a show that
-returns success is not proof the window is on screen, because a minimized window
-still reports itself visible. Startup, the deferred activation, the tray toggle
-and the `surface_main_window` command all call it, so none of them can end in the
-shape where the platform error was logged and the person was left looking at
-nothing. When startup itself put the dashboard on screen, a request recorded
-during startup is not surfaced a second time, because the window the person
-asked for is already there.
+on-screen verdict the adapters use. On Windows it also refuses to report a
+surface when the window is still minimized, because that platform treats a
+minimized window as hidden while the window still reports itself visible. A
+click the person made must not end with a hidden window because the window
+manager refused one call, and a show that returns success is not proof the
+window is on screen. Startup, the deferred activation, the tray toggle and the
+`surface_main_window` command all call it, so none of them can end in the shape
+where the platform error was logged and the person was left looking at nothing.
+When startup itself put the dashboard on screen, a request recorded during
+startup is not surfaced a second time, because the window the person asked for
+is already there.
 
 ## Consequences
 

@@ -174,7 +174,19 @@ pub fn surface_dashboard_window(window: &tauri::WebviewWindow) -> Result<(), Str
         Err(err) => {
             log::warn!("Platform surface failed ({err}); finishing the surface directly");
             window_surface::finish_surface(window)
-                .map_err(|tail| format!("{err}; the direct surface also failed: {tail}"))
+                .map_err(|tail| format!("{err}; the direct surface also failed: {tail}"))?;
+            // Windows needs one more check, because its platform path treats a
+            // minimized window as a failed surface and `IsIconic` reads the live
+            // state that the restore above has already changed. Linux reports a
+            // flag a later window state event writes, so it cannot prove anything
+            // here, and the Linux and macOS tails judge visibility alone.
+            #[cfg(target_os = "windows")]
+            if window.is_minimized().unwrap_or(false) {
+                return Err(format!(
+                    "{err}; the direct surface left the window minimized"
+                ));
+            }
+            Ok(())
         }
     }
 }
