@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
-import { Dialog } from "@mui/material";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +17,8 @@ vi.mock("react-intl", async (importOriginal) => {
 
 import en from "../../i18n/locales/en.json";
 import { createPreviewScenario } from "../../preview/scenarios";
-import { produceAppState, setAppState, useAppStore } from "../../store";
+import { getAppState, setAppState } from "../../store";
+import { ProfileDialog } from "../settings/ProfileDialog";
 import { AppHeader } from "./Header";
 
 ensureUiHarness();
@@ -26,10 +26,59 @@ ensureUiHarness();
 describe("AppHeader", () => {
   let container: HTMLDivElement;
   let root: Root;
+
+  const render = (node: React.ReactNode) =>
+    act(async () =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement("div", null, node),
+        ),
+      ),
+    );
+
+  const renderHeader = () => render(createElement(AppHeader));
+
+  /** The header plus the dialog the app mounts beside it in `RootDialogs`. */
+  const renderHeaderAndProfile = () =>
+    render(
+      createElement(
+        "div",
+        null,
+        createElement(AppHeader),
+        createElement(ProfileDialog),
+      ),
+    );
+
+  const profileButton = () =>
+    requireElement(
+      [...container.querySelectorAll("button")].find(
+        (button) => button.getAttribute("aria-haspopup") === "dialog",
+      ),
+      "the profile button",
+    );
+
+  const dialog = () =>
+    document.querySelector<HTMLElement>('[role="dialog"]') ?? null;
+
+  const waitFor = async (predicate: () => boolean) => {
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      if (predicate()) {
+        return;
+      }
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    }
+    throw new Error("the condition never became true");
+  };
+
   beforeEach(() => {
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
+    setAppState(createPreviewScenario("populated").state, true);
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -37,112 +86,75 @@ describe("AppHeader", () => {
   });
 
   it("bounds an unusually long profile name without losing its accessible text", async () => {
-    const snapshot = createPreviewScenario("populated");
     const name = "Alexandria" + "a".repeat(100);
+    const snapshot = createPreviewScenario("populated");
     const user =
       snapshot.state.userById[Object.keys(snapshot.state.userById)[0]];
     user.name = name;
     setAppState(snapshot.state, true);
-    await act(async () =>
-      root.render(
-        createElement(
-          IntlProvider,
-          { locale: "en", messages: en },
-          createElement(AppHeader),
-        ),
-      ),
-    );
+    await renderHeader();
     const text = requireElement(
       [...container.querySelectorAll("button")]
         .find((button) => button.textContent?.includes(name))
         ?.querySelector(".MuiTypography-noWrap"),
       "the bounded name",
     );
-    const button = requireElement(
-      text.closest("button"),
-      "the profile menu button",
-    );
+    const button = requireElement(text.closest("button"), "the profile button");
     expect(text.textContent).toBe(name);
     expect(getComputedStyle(text).textOverflow).toBe("ellipsis");
     expect(getComputedStyle(button).maxWidth).toBe("320px");
   });
-  it("names the profile menu and hands focus to and back from its dialog", async () => {
-    const snapshot = createPreviewScenario("populated");
-    setAppState(snapshot.state, true);
-    let focusWhenOpened: Element | null = null;
-    const ProfileFixture = () => {
-      const open = useAppStore((state) => state.settings.profileDialogOpen);
-      if (open && !focusWhenOpened) focusWhenOpened = document.activeElement;
-      return createElement(
-        Dialog,
-        {
-          open,
-          onClose: () =>
-            produceAppState((draft) => {
-              draft.settings.profileDialogOpen = false;
-            }),
-        },
-        createElement(
-          "button",
-          {
-            onClick: () =>
-              produceAppState((draft) => {
-                draft.settings.profileDialogOpen = false;
-              }),
-          },
-          "Close profile",
-        ),
+
+  it("opens My Profile on one click, with no menu in between", async () => {
+    await renderHeaderAndProfile();
+    expect(dialog()).toBeNull();
+
+    act(() => profileButton().click());
+
+    expect(getAppState().settings.profileDialogOpen).toBe(true);
+    expect(dialog()?.textContent).toContain("Edit profile");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("keeps the header control a dialog trigger rather than a menu button", async () => {
+    await renderHeader();
+    const button = profileButton();
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.getAttribute("aria-expanded")).toBeNull();
+    // A native button is tabbable, and that is what keeps the dialog reachable
+    // from the keyboard now that no menu owns the focus move.
+    expect(button.tabIndex).toBe(0);
+  });
+
+  it("names the action without reading the avatar initials", async () => {
+    await renderHeader();
+    const button = profileButton();
+    const decorativeAvatar = requireElement(
+      button.querySelector('[aria-hidden="true"]'),
+      "the decorative avatar",
+    );
+    expect(decorativeAvatar.querySelector(".MuiAvatar-root")).not.toBeNull();
+    expect(button.textContent).toContain("Edit profile");
+  });
+
+  it("returns focus to the header control when the dialog closes", async () => {
+    await renderHeaderAndProfile();
+    const button = profileButton();
+    // jsdom's `click()` does not move focus the way a real pointer press does,
+    // and MUI restores focus to whatever held it when the dialog opened.
+    act(() => {
+      button.focus();
+      button.click();
+    });
+    const openDialog = requireElement(dialog(), "the profile dialog");
+
+    act(() => {
+      openDialog.dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
-    };
-    await act(async () =>
-      root.render(
-        createElement(
-          IntlProvider,
-          { locale: "en", messages: en },
-          createElement(AppHeader),
-          createElement(ProfileFixture),
-        ),
-      ),
-    );
-    const trigger = requireElement(
-      [...container.querySelectorAll("button")].find(
-        (button) => button.getAttribute("aria-haspopup") === "menu",
-      ),
-      "profile menu trigger",
-    );
-    await act(async () => {
-      trigger.focus();
-      trigger.click();
-      await new Promise((resolve) => setTimeout(resolve, 40));
     });
-    const menu = requireElement(
-      document.querySelector<HTMLElement>('[role="menu"]'),
-      "profile menu",
-    );
-    expect(menu.getAttribute("aria-labelledby")).toBe(trigger.id);
-    expect(trigger.id).not.toBe("");
-    expect(trigger.getAttribute("aria-label")).toBe("My profile");
-    expect(trigger.getAttribute("title")).toBe("My profile");
-    const action = requireElement(
-      menu.querySelector<HTMLElement>('[role="menuitem"]'),
-      "profile action",
-    );
-    await act(async () => {
-      action.focus();
-      action.click();
-    });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    });
-    expect(focusWhenOpened).toBe(trigger);
-    const dialog = requireElement(
-      document.querySelector<HTMLElement>('[role="dialog"]'),
-      "profile dialog",
-    );
-    await act(async () => {
-      dialog.querySelector("button")!.click();
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    });
-    expect(document.activeElement).toBe(trigger);
+
+    await waitFor(() => dialog() === null);
+    expect(document.activeElement).toBe(button);
   });
 });

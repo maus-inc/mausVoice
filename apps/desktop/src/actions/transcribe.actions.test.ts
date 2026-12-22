@@ -617,6 +617,9 @@ describe("storeTranscription audio retention", () => {
     });
     expect(stored.warnings).toEqual(["provider failed"]);
     expect(stored.transcript).toBe("[Transcription Failed]");
+    // The snapshot is on disk, so this row is a recording the person can
+    // retry. Retention reads this flag and keeps it ahead of the 20 row window.
+    expect(stored.recoveryPending).toBe(true);
     expect(result.transcription).not.toBeNull();
   });
 
@@ -686,6 +689,8 @@ describe("storeTranscription audio retention", () => {
     // only the failure warning and gains no audio-loss warning.
     expect(stored.warnings).toEqual(["provider failed"]);
     expect(stored.transcript).toBe("[Transcription Failed]");
+    // Nothing was kept to retry, so retention must not pin this row.
+    expect(stored.recoveryPending).toBeNull();
     expect(result.transcription).not.toBeNull();
   });
 });

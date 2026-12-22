@@ -132,6 +132,7 @@ export const toLocalTranscription = (
   warnings: orNull(transcription.warnings),
   remoteStatus: orNull(transcription.remoteStatus),
   remoteDeviceId: orNull(transcription.remoteDeviceId),
+  recoveryPending: transcription.recoveryPending ?? null,
 });
 
 const fromLocalTranscription = (
@@ -177,6 +178,7 @@ const fromLocalTranscription = (
   remoteStatus:
     (transcription.remoteStatus as "sent" | "received") ?? undefined,
   remoteDeviceId: orUndefined(transcription.remoteDeviceId),
+  recoveryPending: transcription.recoveryPending ?? undefined,
 });
 
 export abstract class BaseTranscriptionRepo extends BaseRepo {

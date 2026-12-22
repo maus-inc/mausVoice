@@ -77,14 +77,22 @@ const rejectionOf = async (run: Promise<unknown>): Promise<Error> => {
 const seed = ({
   incognito = false,
   ephemeral = false,
-}: { incognito?: boolean; ephemeral?: boolean } = {}) => {
+  recoveryPending = null,
+}: {
+  incognito?: boolean;
+  ephemeral?: boolean;
+  recoveryPending?: boolean | null;
+} = {}) => {
   const state = structuredClone(INITIAL_APP_STATE);
   const prefs = createDefaultPreferences();
   prefs.incognitoModeEnabled = incognito;
   prefs.autoLearnDictionaryEnabled = false;
   state.userPrefs = prefs;
   state.local.ephemeralSessionActive = ephemeral;
-  state.transcriptionById["tx"] = sampleTranscription("tx");
+  state.transcriptionById["tx"] = {
+    ...sampleTranscription("tx"),
+    recoveryPending,
+  };
   setAppState(state, true);
 };
 
@@ -138,6 +146,21 @@ describe("saveCorrectedTranscript persistence gate", () => {
     expect(updateTranscription).not.toHaveBeenCalled();
     expect(getAppState().transcriptionById["tx"]?.transcript).toBe(
       "my wife's name is Soniya",
+    );
+  });
+
+  it("clears the pending recovery once the person supplies the text", async () => {
+    seed({ recoveryPending: true });
+
+    await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: "my wife's name is Soniya",
+    });
+
+    expect(getAppState().transcriptionById["tx"]?.recoveryPending).toBeNull();
+    expect(updateTranscription).toHaveBeenCalledWith(
+      expect.objectContaining({ recoveryPending: null }),
+      expect.any(Object),
     );
   });
 
@@ -208,26 +231,6 @@ describe("saveCorrectedTranscript glossary gate", () => {
   // The positive control. Without it the pair above would also pass if
   // auto-learning never ran for this correction at all, which is the shape a
   // test-only fix takes.
-  it("writes the glossary terms when persistence is allowed", async () => {
-    seed();
-    getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
-    createGlossaryTerms.mockResolvedValue({
-      created: [{ sourceValue: "Soniya" }],
-      failed: 0,
-    });
-
-    const result = await saveCorrectedTranscript({
-      transcriptionId: "tx",
-      correctedText: learnable,
-    });
-
-    const lease = updateTranscription.mock.calls[0]?.[1];
-    expect(lease).toBeDefined();
-    expect(createGlossaryTerms).toHaveBeenCalledWith(["Soniya"], lease);
-    expect(result.learnedTerms).toEqual(["Soniya"]);
-    expect(result.dictionarySuppressed).toBe(false);
-  });
-
   it.each(["incognito", "ephemeral"] as const)(
     "suppresses auto-learn if %s mode starts while the transcript write is pending",
     async (mode) => {
@@ -273,6 +276,26 @@ describe("saveCorrectedTranscript glossary gate", () => {
       });
     },
   );
+
+  it("writes the glossary terms when persistence is allowed", async () => {
+    seed();
+    getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
+    createGlossaryTerms.mockResolvedValue({
+      created: [{ sourceValue: "Soniya" }],
+      failed: 0,
+    });
+
+    const result = await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: learnable,
+    });
+
+    const lease = updateTranscription.mock.calls[0]?.[1];
+    expect(lease).toBeDefined();
+    expect(createGlossaryTerms).toHaveBeenCalledWith(["Soniya"], lease);
+    expect(result.learnedTerms).toEqual(["Soniya"]);
+    expect(result.dictionarySuppressed).toBe(false);
+  });
 
   it("keeps a confirmed transcript when the subsequent dictionary operation rejects", async () => {
     seed();

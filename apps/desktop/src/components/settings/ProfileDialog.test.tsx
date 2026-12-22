@@ -58,6 +58,7 @@ const USER = {
  */
 describe("ProfileDialog", () => {
   let container: HTMLDivElement;
+  let dialogOpener: HTMLButtonElement | null = null;
   let root: Root;
 
   const render = () =>
@@ -157,6 +158,8 @@ describe("ProfileDialog", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    dialogOpener?.remove();
+    dialogOpener = null;
   });
 
   const open = () => {
@@ -493,6 +496,49 @@ describe("ProfileDialog", () => {
     act(() => keep.click());
     expect(getAppState().settings.profileDialogOpen).toBe(true);
     expect(nameInput()?.value).toBe("Draft name");
+  });
+
+  it("returns focus to the opener after the draft is discarded", async () => {
+    // Outside the React root, since React owns the container's children, and
+    // tracked so `afterEach` removes it even when an assertion throws.
+    const opener = document.createElement("button");
+    opener.textContent = "Open profile";
+    document.body.appendChild(opener);
+    dialogOpener = opener;
+    opener.focus();
+    open();
+    await type(requireElement(nameInput(), "the name field"), "Draft name");
+    act(() =>
+      requireElement(nameInput(), "the name field").dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    act(() =>
+      requireElement(
+        [...document.querySelectorAll("button")].find(
+          (button) => button.textContent?.trim() === "Discard",
+        ),
+        "the Discard confirmation",
+      ).click(),
+    );
+    // The exit choreography spans two nesting modals, so the flag flips and
+    // focus moves only once their transitions finish. Flush React work in
+    // bounded steps instead of sleeping for a fixed wall-clock guess.
+    for (
+      let attempt = 0;
+      attempt < 80 &&
+      (getAppState().settings.profileDialogOpen ||
+        document.activeElement !== opener);
+      attempt += 1
+    ) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+    }
+    expect(getAppState().settings.profileDialogOpen).toBe(false);
+    // The discard path hands focus back through two nesting modals, which is
+    // the step a keyboard user feels. It has to land on the opener.
+    expect(document.activeElement).toBe(opener);
   });
 
   it("closes without confirmation when unchanged", () => {
