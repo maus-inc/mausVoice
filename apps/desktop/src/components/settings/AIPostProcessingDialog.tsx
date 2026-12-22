@@ -125,10 +125,14 @@ export const AIPostProcessingDialog = () => {
   };
 
   return (
+    // One width for API, Local and Off. The Local panel stacks its preview
+    // below the controls at this measure. Widening the dialog for Local alone
+    // stretched the API key cards and the Off notice to fill a width their
+    // sections were never measured for.
     <Dialog
       open={open}
       onClose={handleClose}
-      maxWidth="md"
+      maxWidth="sm"
       fullWidth
       aria-labelledby={titleId}
     >
