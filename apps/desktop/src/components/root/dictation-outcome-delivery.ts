@@ -54,7 +54,6 @@ const showOnWindow = (route: TerminalOutcomeRoute): void => {
   route.showSnackbar(route.outcome);
 };
 
-/** True while the pill is the surface that draws the outcome. */
 const pillDrawsOutcome = (route: TerminalOutcomeRoute): boolean =>
   outcomeSurfaceFor(route.visibilitySentToNative()) === "pill";
 

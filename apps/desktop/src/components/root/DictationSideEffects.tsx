@@ -2772,7 +2772,6 @@ export const DictationSideEffects = () => {
     // failure over that recording's pill.
     const outcomeSession = outcomeSessionGateRef.current.current();
     consumeActivationCue("stop", voiceActivationCueRef);
-    tryPlayAudioChime("stop_recording_clip");
     getLogger().verbose("Invoking stop_recording and fetching a11y info");
     // Focus/app lookups (accessibility tree walk, icon extraction, app
     // target upsert) only feed post-processing and history, so they resolve
