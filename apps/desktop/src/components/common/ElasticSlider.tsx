@@ -450,6 +450,9 @@ const useSliderCommitQueue = ({
   return { interactionRef, getCommitQueue };
 };
 
+const normalizeSliderSx = (sx: SxProps<Theme> | undefined): SxProps<Theme>[] =>
+  sx == null ? [] : Array.isArray(sx) ? [...sx] : [sx];
+
 export const ElasticSlider = ({
   value,
   onCommit,
@@ -467,7 +470,7 @@ export const ElasticSlider = ({
 }: ElasticSliderProps) => {
   const theme = useTheme();
   const reduceMotion = useReducedMotion();
-  const callerSx = sx == null ? [] : Array.isArray(sx) ? sx : [sx];
+  const callerSx = normalizeSliderSx(sx);
   const [dragValue, setDragValue] = useState(value);
   const [settled, setSettled] = useState(0);
   const draggingRef = useRef(false);
@@ -534,7 +537,7 @@ export const ElasticSlider = ({
             whileTap: { scale: 1.015 },
             transition: { type: "spring", stiffness: 500, damping: 30 },
           })}
-      sx={[{ flex: 1 }, ...callerSx]}
+      sx={[{ flex: 1 }, ...callerSx] as SxProps<Theme>}
     >
       <MuiSlider
         value={dragValue}
