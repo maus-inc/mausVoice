@@ -15,8 +15,14 @@ import {
   encodeToastActionToken,
 } from "../types/toast.types";
 
-const { dismissToast, showCompletionToast, showPersistentToast, showToast } =
-  await import("./toast.actions");
+const {
+  dismissToast,
+  dismissToastIfGeneration,
+  enqueuePillBannerCommand,
+  showCompletionToast,
+  showPersistentToast,
+  showToast,
+} = await import("./toast.actions");
 const { getNativeToastGeneration } =
   await import("../utils/native-toast-generation");
 
@@ -88,6 +94,36 @@ describe("native toast IPC ordering", () => {
     await expect(dismissToast()).resolves.toBeUndefined();
     expect(getNativeToastGeneration()).toBe(generation + 1);
     expect(payloadTypes()).toEqual(["toast", "dismiss_toast"]);
+  });
+});
+
+describe("a pill banner that replaces a toast", () => {
+  beforeEach(() => {
+    invoke.mockReset();
+  });
+
+  it("retires the generation of the toast it replaced", async () => {
+    invoke.mockResolvedValue(undefined);
+    const generation = getNativeToastGeneration();
+    await showCompletionToast("Copied", 2000);
+    expect(getNativeToastGeneration()).toBe(generation + 1);
+
+    await enqueuePillBannerCommand({ type: "outcome", text: "Saved" });
+    expect(getNativeToastGeneration()).toBe(generation + 2);
+
+    // The clipboard toast's own dismissal was queued before the outcome landed.
+    // Its re-check now sees a different generation and leaves the outcome up.
+    await dismissToastIfGeneration(generation + 1);
+    expect(payloadTypes()).toEqual(["toast", "outcome"]);
+  });
+
+  it("drops a banner whose precondition turned false before delivery", async () => {
+    invoke.mockResolvedValue(undefined);
+    await enqueuePillBannerCommand(
+      { type: "outcome", text: "Saved" },
+      () => false,
+    );
+    expect(payloadTypes()).toEqual([]);
   });
 });
 
