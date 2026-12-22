@@ -4103,8 +4103,7 @@ export const DictationSideEffects = () => {
           if (mode === "agent") draft.assistantInputMode = "voice";
           else if (!requestedLanguage) draft.local.lastDictatedAt = Date.now();
         });
-        trackStartByMode(mode, requestedLanguage);
-        if (mode === "dictate") {
+        const announceStart = () => {
           // Capture has not opened yet: the style load, the app-target lookup
           // and the audio-intake subscription all run in front of
           // `start_recording`. An idle pill across that window is
@@ -4114,9 +4113,13 @@ export const DictationSideEffects = () => {
           // already carries it; the recording phase replaces both the moment
           // the microphone opens. Agent mode owns its own surface, so it keeps
           // its presentation.
+          if (mode !== "dictate") return;
           sendPillStageText(intl.formatMessage({ defaultMessage: "Starting" }));
           void sendPhaseToPill("loading");
-        }
+        };
+
+        trackStartByMode(mode, requestedLanguage);
+        announceStart();
 
         const strategy = resolveRecordingStrategy(mode, strategyRef.current);
         // Interim segments are inserted while they arrive, so this take must
