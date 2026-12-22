@@ -22,6 +22,7 @@ import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { AddTermDialog } from "./AddTermDialog";
+import { DictionaryEmptyState } from "./DictionaryEmptyState";
 import { DictionaryRow } from "./DictionaryRow";
 
 const DICTIONARY_SKELETON_WIDTHS = [
@@ -194,17 +195,21 @@ export default function DictionaryPage() {
       <ScrollListPage
         title={<FormattedMessage defaultMessage="Dictionary" />}
         subtitle={
-          <FormattedMessage defaultMessage="mausVoice may misunderstand you on occasion. Add glossary terms to bias recognition toward the names and words you use, or define a replacement rule to fix the spelling automatically." />
+          termIds.length > 0 ? (
+            <FormattedMessage defaultMessage="mausVoice may misunderstand you on occasion. Add glossary terms to bias recognition toward the names and words you use, or define a replacement rule to fix the spelling automatically." />
+          ) : undefined
         }
         action={
-          <Button
-            data-dictionary-add
-            variant="text"
-            startIcon={<Plus size={16} strokeWidth={2} />}
-            onClick={() => setIsAddDialogOpen(true)}
-          >
-            <FormattedMessage defaultMessage="Add" />
-          </Button>
+          termIds.length > 0 ? (
+            <Button
+              data-dictionary-add
+              variant="text"
+              startIcon={<Plus size={16} strokeWidth={2} />}
+              onClick={() => setIsAddDialogOpen(true)}
+            >
+              <FormattedMessage defaultMessage="Add" />
+            </Button>
+          ) : undefined
         }
         loading={isInitialLoading}
         loadingState={
@@ -220,7 +225,9 @@ export default function DictionaryPage() {
               }
               onRetry={() => void retryDictionaryLoad()}
             />
-          ) : undefined
+          ) : (
+            <DictionaryEmptyState onAdd={() => setIsAddDialogOpen(true)} />
+          )
         }
         items={termIds}
         computeItemKey={(id) => id}
