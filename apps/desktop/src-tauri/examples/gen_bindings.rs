@@ -153,6 +153,7 @@ fn main() {
         sync_compositor_hotkeys,
         sync_hotkey_combos,
         sync_native_pill_assistant,
+        deliver_pill_outcome,
         term_create,
         term_delete,
         term_list,

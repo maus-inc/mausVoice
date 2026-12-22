@@ -28,7 +28,7 @@ pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
 /// renderer-only state.
 pub const START_MINIMIZED_MIGRATION_SQL: &str = include_str!("migrations/102_start_minimized.sql");
 pub const PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL: &str =
-    include_str!("migrations/105_pill_boundary_deformation.sql");
+    include_str!("migrations/106_pill_boundary_deformation.sql");
 pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
     include_str!("migrations/104_voice_activation.sql");
 
@@ -234,6 +234,10 @@ pub const MICROPHONE_READINESS_MIGRATION_SQL: &str =
 /// by tone id. NULL keeps every built-in style on its built-in profile.
 pub const LOCAL_STYLE_PROFILES_MIGRATION_SQL: &str =
     include_str!("migrations/103_local_style_profiles.sql");
+/// Marks a History row whose transcription failed and whose audio is waiting for
+/// a retry, so audio retention keeps a bounded number of them.
+pub const RECOVERY_PENDING_MIGRATION_SQL: &str =
+    include_str!("migrations/105_recovery_pending.sql");
 /// Schema pieces folded into [`CONSOLIDATED_V0_1_6_MIGRATION_SQL`] /
 /// [`migrations`]: `preserve_audio_on_failure`, `transcription_path`,
 /// `pill_placement`, `hands_free_delay_ms`, `auto_learn_dictionary_enabled`,
@@ -754,8 +758,8 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
         tauri_plugin_sql::Migration {
-            // The base took 104 for voice activation while this branch was open, so the
-            // boundary deformation column takes the next free number.
+            // The base took 104 for voice activation while this branch was open. The
+            // boundary deformation column is 106, after the base's 105.
             version: 104,
             description: "voice_activation",
             sql: VOICE_ACTIVATION_MIGRATION_SQL,
@@ -763,6 +767,13 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
         },
         tauri_plugin_sql::Migration {
             version: 105,
+            description: "recovery_pending",
+            sql: RECOVERY_PENDING_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            // Numbered after the base's 105 (recovery_pending), which shipped first.
+            version: 106,
             description: "add_pill_boundary_deformation",
             sql: PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,

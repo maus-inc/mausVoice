@@ -254,6 +254,13 @@ pub fn safety_notice_top(
 /// answer, so it overrides the preference. An actionable flash owns only its
 /// button hit region; it does not expand the assistant panel's input canvas.
 ///
+/// `banner_visible` is any banner the pill is drawing, answerable or not. Under
+/// `WhileActive` it keeps the surface mapped, because the readout a dictation
+/// ends on arrives after the phase returns to idle: a terminal outcome stays up
+/// for up to five seconds, and without this the pill went away underneath it
+/// and the person saw nothing. Under `Hidden` it does not, because that
+/// preference withholds the pill from messages its owner chose not to see.
+///
 /// `indication_active` is the locate replay. It overrides every preference for
 /// the length of the animation, then the pill returns to the preference state
 /// without writing it. That is the only way a hidden pill can answer a
@@ -263,13 +270,14 @@ pub const fn should_show_pill(
     is_active: bool,
     owns_surface: bool,
     indication_active: bool,
+    banner_visible: bool,
 ) -> bool {
     if indication_active {
         return true;
     }
     match preference {
         PillVisibility::Hidden => owns_surface,
-        PillVisibility::WhileActive => is_active || owns_surface,
+        PillVisibility::WhileActive => is_active || owns_surface || banner_visible,
         PillVisibility::Persistent => true,
     }
 }
@@ -286,7 +294,7 @@ pub const fn locate_is_the_only_reason_shown(
     owns_surface: bool,
     indication_active: bool,
 ) -> bool {
-    indication_active && !should_show_pill(preference, is_active, owns_surface, false)
+    indication_active && !should_show_pill(preference, is_active, owns_surface, false, false)
 }
 
 /// Maximum character budget for the review card transcript preview.
@@ -1936,14 +1944,16 @@ pub fn toast_dismiss_matches(
 /// e.g. the retranscribing banner).
 ///
 /// The banner and the style tooltip share the strip above the pill, so one
-/// must yield. A banner without an action button is informational and yields
-/// to a revealed tooltip: hovering the pill swaps the banner for the style
-/// selector without cancelling the banner, which returns once the pointer
-/// leaves and it has not expired. A banner with an action button (for
-/// example the cancel-dictation confirm) keeps the strip; it is an
-/// interactive prompt, so the tooltip stays suppressed beneath it.
-pub fn flash_banner_target(flash_visible: bool, has_action: bool, tooltip_revealed: bool) -> f64 {
-    if flash_visible && (has_action || !tooltip_revealed) {
+/// must yield. A plain informational banner yields to a revealed tooltip:
+/// hovering the pill swaps the banner for the style selector without cancelling
+/// the banner, which returns once the pointer leaves and it has not expired.
+/// A banner that keeps the strip holds it instead. A toast with an action
+/// button (for example the cancel-dictation confirm) keeps it because it is an
+/// interactive prompt, and a terminal outcome keeps it because it is the only
+/// report of whether the take was kept and must not expire unseen behind a
+/// hover.
+pub fn flash_banner_target(flash_visible: bool, keeps_strip: bool, tooltip_revealed: bool) -> f64 {
+    if flash_visible && (keeps_strip || !tooltip_revealed) {
         1.0
     } else {
         0.0
@@ -4678,9 +4688,11 @@ mod tests {
     }
 
     #[test]
-    fn flash_banner_with_an_action_keeps_the_strip() {
-        // An interactive banner (cancel-dictation confirm) must not vanish
-        // the moment the pill is hovered; the tooltip waits beneath it.
+    fn a_banner_that_keeps_the_strip_ignores_the_tooltip() {
+        // An interactive banner (cancel-dictation confirm) and a terminal
+        // outcome must not vanish the moment the pill is hovered. The outcome
+        // is the only report of whether the take was kept, so it must not
+        // expire behind the selector; the tooltip waits beneath either banner.
         assert_eq!(flash_banner_target(true, true, true), 1.0);
         assert_eq!(flash_banner_target(true, true, false), 1.0);
     }
@@ -4777,7 +4789,7 @@ mod tests {
             let owns_attention = is_recording_stop_safety_notice(visible, false, action);
             assert_eq!(owns_attention, expected);
             assert_eq!(
-                should_show_pill(PillVisibility::Hidden, true, owns_attention, false),
+                should_show_pill(PillVisibility::Hidden, true, owns_attention, false, false),
                 expected
             );
         }
@@ -4824,11 +4836,17 @@ mod tests {
             ));
             // WhileActive and Hidden both reveal the banner after Loading -> Idle.
             assert_eq!(
-                should_show_pill(PillVisibility::WhileActive, false, owns_surface, false),
+                should_show_pill(
+                    PillVisibility::WhileActive,
+                    false,
+                    owns_surface,
+                    false,
+                    false
+                ),
                 expected
             );
             assert_eq!(
-                should_show_pill(PillVisibility::Hidden, false, owns_surface, false),
+                should_show_pill(PillVisibility::Hidden, false, owns_surface, false, false),
                 expected
             );
             // This predicate is only the flash/banner contribution. Callers OR
@@ -4843,10 +4861,12 @@ mod tests {
             PillVisibility::Hidden,
             true,
             false,
+            false,
             false
         ));
         assert!(!should_show_pill(
             PillVisibility::Hidden,
+            false,
             false,
             false,
             false
@@ -4855,8 +4875,20 @@ mod tests {
 
     #[test]
     fn hidden_pill_still_shows_when_it_owns_the_surface() {
-        assert!(should_show_pill(PillVisibility::Hidden, false, true, false));
-        assert!(should_show_pill(PillVisibility::Hidden, true, true, false));
+        assert!(should_show_pill(
+            PillVisibility::Hidden,
+            false,
+            true,
+            false,
+            false
+        ));
+        assert!(should_show_pill(
+            PillVisibility::Hidden,
+            true,
+            true,
+            false,
+            false
+        ));
     }
 
     #[test]
@@ -4865,11 +4897,13 @@ mod tests {
             PillVisibility::WhileActive,
             false,
             false,
+            false,
             false
         ));
         assert!(should_show_pill(
             PillVisibility::WhileActive,
             true,
+            false,
             false,
             false
         ));
@@ -4877,7 +4911,49 @@ mod tests {
             PillVisibility::WhileActive,
             false,
             true,
+            false,
             false
+        ));
+    }
+
+    /// The readout a dictation ends on arrives after the phase is idle, so under
+    /// `WhileActive` it used to be drawn into a window the caller had already
+    /// hidden. A visible banner keeps the surface mapped for as long as it is up.
+    #[test]
+    fn while_active_keeps_the_pill_mapped_for_a_banner() {
+        assert!(should_show_pill(
+            PillVisibility::WhileActive,
+            false,
+            false,
+            false,
+            true
+        ));
+    }
+
+    /// `Hidden` withholds the pill from messages its owner chose not to see, so a
+    /// banner does not override it. The answerable banner still does, through
+    /// `owns_surface`.
+    #[test]
+    fn a_hidden_pill_is_not_revealed_by_a_banner() {
+        assert!(!should_show_pill(
+            PillVisibility::Hidden,
+            false,
+            false,
+            false,
+            true
+        ));
+    }
+
+    /// A locate replay over a non-answerable banner stays click-through: the
+    /// banner has nothing to click, so the pill must not eat a click aimed at the
+    /// app underneath it.
+    #[test]
+    fn a_locate_over_a_banner_stays_click_through() {
+        assert!(locate_is_the_only_reason_shown(
+            PillVisibility::WhileActive,
+            false,
+            false,
+            true
         ));
     }
 
@@ -4887,11 +4963,13 @@ mod tests {
             PillVisibility::Persistent,
             false,
             false,
+            false,
             false
         ));
         assert!(should_show_pill(
             PillVisibility::Persistent,
             true,
+            false,
             false,
             false
         ));
@@ -4904,9 +4982,9 @@ mod tests {
             PillVisibility::WhileActive,
             PillVisibility::Persistent,
         ] {
-            assert!(should_show_pill(preference, false, false, true));
+            assert!(should_show_pill(preference, false, false, true, false));
             assert!(
-                !should_show_pill(preference, false, false, false)
+                !should_show_pill(preference, false, false, false, false)
                     || preference == PillVisibility::Persistent
             );
         }

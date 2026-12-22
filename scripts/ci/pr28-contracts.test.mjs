@@ -2948,7 +2948,7 @@ describe("the window-boundary feature is switchable", () => {
     );
     assert.match(
       read(
-        "apps/desktop/src-tauri/src/db/migrations/105_pill_boundary_deformation.sql",
+        "apps/desktop/src-tauri/src/db/migrations/106_pill_boundary_deformation.sql",
       ),
       /DEFAULT TRUE/,
       "the column would not default on",

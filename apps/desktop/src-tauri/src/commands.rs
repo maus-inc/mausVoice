@@ -5691,6 +5691,10 @@ async fn clear_audio_metadata_for_deleted_files(
 
 /// The one statement that retires a row's claim on a snapshot that is really gone.
 ///
+/// A row that was waiting for a retry stops waiting in the same update: with no
+/// snapshot there is nothing to send, so leaving `recovery_pending` set would
+/// pin a retention slot for a retry that cannot run.
+///
 /// Both the repair pass and the marker-release pass need this exact update, each
 /// inside its own transaction, and they were written out separately — same SQL,
 /// same bind, same error mapping. That is a redundant write per row per sweep, and
@@ -5704,7 +5708,8 @@ async fn clear_audio_metadata(
         sqlx::query(
             "UPDATE transcriptions
              SET audio_path = NULL,
-                 audio_duration_ms = NULL
+                 audio_duration_ms = NULL,
+                 recovery_pending = NULL
              WHERE id = ?1",
         )
         .bind(id)
@@ -5849,7 +5854,20 @@ pub fn set_pill_window_size(
 #[tauri::command]
 #[specta::specta]
 pub fn sync_native_pill_assistant(app: AppHandle, payload: String) {
-    crate::platform::overlay::notify_assistant_state(&app, &payload);
+    if let Err(err) = crate::platform::overlay::notify_assistant_state(&app, &payload) {
+        log::warn!("Native pill message not delivered: {err}");
+    }
+}
+
+/// Deliver a terminal outcome to the pill and report whether it arrived.
+/// Separate from `sync_native_pill_assistant` because the two have different
+/// contracts. A toast or an assistant-state update has no other surface, so it
+/// is sent and forgotten. An outcome has the app window behind it, so its
+/// caller needs the failure in order to route the message there.
+#[tauri::command]
+#[specta::specta]
+pub fn deliver_pill_outcome(app: AppHandle, payload: String) -> Result<(), String> {
+    crate::platform::overlay::notify_assistant_state(&app, &payload)
 }
 
 #[tauri::command]
@@ -11652,6 +11670,7 @@ mod tests {
             warnings: None,
             remote_status: None,
             remote_device_id: None,
+            recovery_pending: None,
         };
         let create_result = create_transcription_with_reservations(
             pool.clone(),
@@ -13058,7 +13077,8 @@ mod tests {
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
                 audio_duration_ms INTEGER,
-                timestamp INTEGER NOT NULL DEFAULT 0
+                timestamp INTEGER NOT NULL DEFAULT 0,
+                recovery_pending INTEGER
             )",
         )
         .execute(pool)
@@ -13126,14 +13146,16 @@ mod tests {
                 id TEXT PRIMARY KEY,
                 audio_path TEXT,
                 audio_duration_ms INTEGER,
-                recording_duration_ms INTEGER
+                recording_duration_ms INTEGER,
+                recovery_pending INTEGER
             )",
         )
         .execute(&pool)
         .await
         .expect("fixture table must be creatable");
         for (id, marker) in [("gone", "/audio/gone.m4a"), ("kept", "/audio/kept.m4a")] {
-            sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, 4200, 4200)")
+            sqlx::query("INSERT INTO transcriptions (id, audio_path, audio_duration_ms, recording_duration_ms)
+             VALUES (?1, ?2, 4200, 4200)")
                 .bind(id)
                 .bind(marker)
                 .execute(&pool)

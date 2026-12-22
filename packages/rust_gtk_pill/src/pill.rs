@@ -10,6 +10,7 @@ use gtk_layer_shell::LayerShell;
 pub(crate) use rust_pill_shared::clock::monotonic_now as drag_clock_now;
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
+use rust_pill_shared::flash_banner::{OutcomeTone, ToastContent, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::restore::ParkedWindow;
 
 use crate::constants::*;
@@ -80,6 +81,18 @@ fn drain_messages(
             InMessage::FlashBlue => on_flash_blue(state_tick),
             InMessage::BroadcastTranscript { text } => on_broadcast_transcript(text, state_tick),
             InMessage::StageText { text } => on_stage_text(text, state_tick),
+            InMessage::Outcome {
+                text,
+                tone,
+                duration_ms,
+                seq,
+            } => on_outcome(
+                &text,
+                OutcomeTone::from_wire(tone.as_deref()),
+                duration_ms.unwrap_or(OUTCOME_DEFAULT_DURATION_MS),
+                seq,
+                state_tick,
+            ),
             InMessage::Visibility { visibility } => on_visibility(visibility, state_tick),
             InMessage::WindowSize { ref size } => on_window_size(size, state_tick),
             InMessage::AssistantState { .. } => on_assistant_state(msg, state_tick, entry_tick),
@@ -136,18 +149,15 @@ fn on_toast(msg: InMessage, state_tick: &Rc<PillState>) {
     else {
         return;
     };
-    *state_tick.flash_message.borrow_mut() = message;
-    state_tick
-        .flash_is_error
-        .set(toast_type.as_deref() == Some("error"));
-    state_tick.flash_visible.set(true);
-    state_tick
-        .flash_timer
-        .set(duration.unwrap_or(FLASH_DURATION));
-    *state_tick.flash_action.borrow_mut() = action;
-    *state_tick.flash_action_label.borrow_mut() = action_label;
-    *state_tick.flash_reject_action.borrow_mut() = reject_action;
-    *state_tick.flash_reject_action_label.borrow_mut() = reject_action_label;
+    state_tick.show_flash(ToastContent {
+        message,
+        is_error: toast_type.as_deref() == Some("error"),
+        duration,
+        action,
+        action_label,
+        reject_action,
+        reject_action_label,
+    });
     // A new toast invalidates regions laid out for the previous one, even when both
     // carry the same action token.
     state_tick
@@ -202,6 +212,17 @@ fn on_broadcast_transcript(text: String, state_tick: &Rc<PillState>) {
 fn on_stage_text(text: Option<String>, state_tick: &Rc<PillState>) {
     let stage = rust_pill_shared::active_stage_text(text.as_deref());
     *state_tick.stage_text.borrow_mut() = stage.map(str::to_owned);
+}
+
+/// Applies `InMessage::Outcome`.
+fn on_outcome(
+    text: &str,
+    tone: OutcomeTone,
+    duration_ms: u32,
+    seq: u64,
+    state_tick: &Rc<PillState>,
+) {
+    state_tick.show_outcome(text, tone, duration_ms, seq);
 }
 
 /// Applies `InMessage::Visibility`.
@@ -720,6 +741,7 @@ fn frame_tick(
             state_tick.flash_reject_action.borrow().as_deref(),
         ),
         state_tick.ring.locate_active(),
+        state_tick.flash_visible.get(),
     );
     if should_show {
         win_tick.show();
@@ -3414,7 +3436,7 @@ fn tick_flash(state: &PillState, tooltip_revealed: bool, dt: f64) {
     rust_pill_shared::flash_banner::tick_banner_timer(state, dt);
     let flash_target = rust_pill_shared::flash_banner_target(
         state.flash_visible.get(),
-        state.flash_action.borrow().is_some() || state.flash_reject_action.borrow().is_some(),
+        state.indicator.keeps_strip.get(),
         tooltip_revealed,
     );
     rust_pill_shared::spring::spring_01(
