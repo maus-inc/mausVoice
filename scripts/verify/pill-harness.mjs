@@ -322,10 +322,9 @@ const joinedProblem = (prefix, count, outFile) => {
     if (problem) return problem;
     digest.update(readFileSync(part));
   }
-  const actual = createHash("sha256")
-    .update(readFileSync(outFile))
-    .digest("hex");
-  if (actual === digest.digest("hex")) return "";
+  // Hashed by `sha256sum` so a 416MB archive is read in chunks rather than
+  // held in a buffer beside the parts.
+  if (sha256(outFile) === digest.digest("hex")) return "";
   return `${basename(outFile)} is not the concatenation of its verified parts`;
 };
 
