@@ -122,7 +122,7 @@ export const DictionaryEmptyState = ({ onAdd }: { onAdd: () => void }) => (
       </Typography>
     </Stack>
     <Button data-dictionary-add variant="contained" onClick={onAdd}>
-      <FormattedMessage defaultMessage="Add your first term" />
+      <FormattedMessage defaultMessage="Add term" />
     </Button>
   </Stack>
 );

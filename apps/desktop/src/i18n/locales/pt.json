@@ -50,7 +50,6 @@
   "add_trusted_device": "Adicionar dispositivo de confiança",
   "add_words_mausvoice_should_expect_so_it_spells_names_and_jar": "Adicione palavras que o mausVoice deve esperar, para que escreva nomes e jargões como você. Pode adicionar vários termos de uma vez colocando cada um numa linha nova.",
   "add_your_deepgram_key_for_fast_streaming_transcription_and_y": "Adicione a sua chave Deepgram para transcrição rápida em streaming e a sua chave Groq para pós-processamento com IA. As chaves são encriptadas e armazenadas localmente, e pode alterá-las a qualquer momento nas Definições.",
-  "add_your_first_term": "Adicionar seu primeiro termo",
   "added": "Added:",
   "added_added_words_to_your_dictionary_failed_failed": "{added} palavras adicionadas ao seu dicionário ({failed} falhadas)",
   "added_count_words_to_your_dictionary": "{count} palavras adicionadas ao seu dicionário",

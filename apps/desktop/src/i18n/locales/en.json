@@ -50,7 +50,6 @@
   "add_trusted_device": "Add trusted device",
   "add_words_mausvoice_should_expect_so_it_spells_names_and_jar": "Add words mausVoice should expect, so it spells names and jargon the way you do. Add multiple terms at once by putting each on a new line.",
   "add_your_deepgram_key_for_fast_streaming_transcription_and_y": "Add your Deepgram key for fast streaming transcription and your Groq key for AI post-processing. Keys are encrypted and stored locally, and you can change them any time in Settings.",
-  "add_your_first_term": "Add your first term",
   "added": "Added:",
   "added_added_words_to_your_dictionary_failed_failed": "Added {added} words to your dictionary ({failed} failed)",
   "added_count_words_to_your_dictionary": "Added {count} words to your dictionary",

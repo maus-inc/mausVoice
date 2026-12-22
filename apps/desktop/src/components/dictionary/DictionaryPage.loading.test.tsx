@@ -111,7 +111,7 @@ describe("DictionaryPage loading, empty, and error states", () => {
     expect(
       container.querySelector<HTMLButtonElement>("button[data-dictionary-add]")
         ?.textContent,
-    ).toContain("Add your first term");
+    ).toContain("Add term");
     expect(getAppState().dictionary.status).toBe("success");
 
     await act(async () => {

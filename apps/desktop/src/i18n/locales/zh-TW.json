@@ -50,7 +50,6 @@
   "add_trusted_device": "新增受信任裝置",
   "add_words_mausvoice_should_expect_so_it_spells_names_and_jar": "新增 mausVoice 應該預期的詞語，讓它按你的寫法拼寫人名與專業術語。每行一個即可一次新增多個詞彙。",
   "add_your_deepgram_key_for_fast_streaming_transcription_and_y": "新增您的 Deepgram 金鑰以進行快速串流轉錄，以及 Groq 金鑰以進行 AI 後處理。金鑰會加密並儲存在本機，您可以隨時在設定中變更。",
-  "add_your_first_term": "新增第一個詞條",
   "added": "Added:",
   "added_added_words_to_your_dictionary_failed_failed": "已將 {added} 個詞加入辭典（{failed} 個失敗）",
   "added_count_words_to_your_dictionary": "已將 {count} 個詞加入辭典",

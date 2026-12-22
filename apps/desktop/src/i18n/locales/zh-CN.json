@@ -50,7 +50,6 @@
   "add_trusted_device": "添加受信任的设备",
   "add_words_mausvoice_should_expect_so_it_spells_names_and_jar": "添加 mausVoice 应当预期的词语，让它按你的写法拼写人名和专业术语。每行一个即可一次添加多个术语。",
   "add_your_deepgram_key_for_fast_streaming_transcription_and_y": "添加您的 Deepgram 密钥用于快速流式转录，以及 Groq 密钥用于 AI 后期处理。密钥经过加密并存储在本地，您可以随时在设置中更改。",
-  "add_your_first_term": "添加第一个词条",
   "added": "Added:",
   "added_added_words_to_your_dictionary_failed_failed": "已将 {added} 个词添加到词典（{failed} 个失败）",
   "added_count_words_to_your_dictionary": "已将 {count} 个词添加到词典",

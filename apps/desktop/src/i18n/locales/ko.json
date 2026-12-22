@@ -50,7 +50,6 @@
   "add_trusted_device": "신뢰할 수 있는 장치 추가",
   "add_words_mausvoice_should_expect_so_it_spells_names_and_jar": "mausVoice가 예상해야 할 단어를 추가하면 이름과 전문 용어를 사용자 방식대로 표기합니다. 한 줄에 하나씩 입력해 여러 용어를 한 번에 추가할 수 있습니다.",
   "add_your_deepgram_key_for_fast_streaming_transcription_and_y": "빠른 스트리밍 전사를 위해 Deepgram 키를, AI 후처리를 위해 Groq 키를 추가하세요. 키는 로컬에 암호화되어 저장되며 설정에서 언제든지 변경할 수 있습니다.",
-  "add_your_first_term": "첫 용어 추가",
   "added": "Added:",
   "added_added_words_to_your_dictionary_failed_failed": "사전에 {added}개 단어가 추가되었습니다({failed}개 실패)",
   "added_count_words_to_your_dictionary": "사전에 {count}개 단어가 추가되었습니다",

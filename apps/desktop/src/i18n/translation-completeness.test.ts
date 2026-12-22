@@ -69,7 +69,6 @@ const REQUIRED_TRANSLATION_MESSAGES = [
   "saving_may_finish_after_you_close_cancel_to_copy_your_text_a",
   "teach_mausvoice_your_vocabulary",
   "add_names_and_terms_it_may_mishear_or_replace_a_word_automat",
-  "add_your_first_term",
   "add_term",
   "original_term",
   "what_you_say",
