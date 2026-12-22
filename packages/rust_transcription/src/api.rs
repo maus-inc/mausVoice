@@ -1297,13 +1297,21 @@ fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
     if lower.starts_with("inference timed out") {
         // The engine's message carries the bound. What it cannot say is which
         // model ran out of it or what the person can do about it, and a bare
-        // "timed out" sends them to support instead of to the two settings that
-        // fix it. Keep the original prefix so the status stays 504.
+        // "timed out" sends them to support instead of to the settings that fix
+        // it. The prefix stays because the desktop matches on it and the error
+        // code stays `inference_timeout`; the 504 status comes from the
+        // constructor, not from the text.
+        let advice = match model.smaller_whisper_sibling() {
+            Some(smaller) => format!(
+                "run the smaller '{smaller}' model, or switch transcription to a cloud provider"
+            ),
+            None => "switch transcription to a cloud provider, or use a machine with a faster CPU"
+                .to_string(),
+        };
         return ApiError::gateway_timeout(
             "inference_timeout",
             format!(
-                "{error} on model '{}'. Local inference on this CPU did not finish within the limit: \
-choose a smaller local model, or switch transcription to a cloud provider.",
+                "{error} on model '{}'. Local inference on this CPU did not finish within the limit: {advice}.",
                 model.as_slug()
             ),
         );
@@ -1364,7 +1372,26 @@ mod tests {
         // The bound alone leaves the reader with nothing to change.
         assert!(body.contains("75000ms"), "{body}");
         assert!(body.contains("'tiny'"), "{body}");
-        assert!(body.contains("smaller local model"), "{body}");
+        // Tiny is the smallest local model, so a smaller one is impossible
+        // advice and the message must not offer it.
+        assert!(!body.contains("smaller"), "{body}");
+        assert!(body.contains("cloud provider"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_timeout_on_a_larger_model_names_the_one_below_it() {
+        use axum::response::IntoResponse;
+
+        let response = map_transcription_error(
+            WhisperModel::Base,
+            "inference timed out after 75000ms".to_string(),
+        )
+        .into_response();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("timeout body");
+        let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+        assert!(body.contains("'tiny'"), "{body}");
         assert!(body.contains("cloud provider"), "{body}");
     }
 

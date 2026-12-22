@@ -72,6 +72,23 @@ impl WhisperModel {
         }
     }
 
+    /// The next rung down the Whisper ladder, so advice to pick a smaller
+    /// model is only offered when one exists. The ONNX engines have no sibling
+    /// in this ladder.
+    pub fn smaller_whisper_sibling(self) -> Option<&'static str> {
+        match self {
+            Self::Turbo | Self::Large => Some("medium"),
+            Self::Medium => Some("small"),
+            Self::Small => Some("base"),
+            Self::Base => Some("tiny"),
+            Self::Tiny
+            | Self::ParakeetCtc06B
+            | Self::ParakeetTdt06B
+            | Self::Canary1B
+            | Self::SenseVoice => None,
+        }
+    }
+
     pub fn is_onnx(self) -> bool {
         matches!(
             self,
