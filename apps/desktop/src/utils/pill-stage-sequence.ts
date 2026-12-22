@@ -70,7 +70,7 @@ export const createPillStageSequencer = (
       return;
     }
     pending = text;
-    if (timer === null) timer = setTimer(flush, remaining);
+    timer ??= setTimer(flush, remaining);
   };
 
   return { send };
