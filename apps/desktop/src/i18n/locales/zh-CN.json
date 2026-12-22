@@ -276,6 +276,7 @@
   "copied_to_clipboard": "已复制到剪贴板",
   "copy": "复制",
   "copy_address": "复制地址",
+  "copy_failed_select_the_text_and_copy_it_manually": "复制失败。请选中文本并手动复制。",
   "copy_for_manual_paste": "复制以手动粘贴",
   "copy_id": "复制 ID",
   "copy_invite": "复制邀请",

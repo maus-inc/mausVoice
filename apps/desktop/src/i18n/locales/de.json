@@ -276,6 +276,7 @@
   "copied_to_clipboard": "In die Zwischenablage kopiert",
   "copy": "Kopieren",
   "copy_address": "Adresse kopieren",
+  "copy_failed_select_the_text_and_copy_it_manually": "Kopieren fehlgeschlagen. Wähle den Text aus und kopiere ihn manuell.",
   "copy_for_manual_paste": "Für manuelles Einfügen kopieren",
   "copy_id": "ID kopieren",
   "copy_invite": "Einladung kopieren",

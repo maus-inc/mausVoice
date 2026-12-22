@@ -276,6 +276,7 @@
   "copied_to_clipboard": "Copiado para a área de transferência",
   "copy": "Copiar",
   "copy_address": "Copiar endereço",
+  "copy_failed_select_the_text_and_copy_it_manually": "Não foi possível copiar. Selecione o texto e copie manualmente.",
   "copy_for_manual_paste": "Copiar para colagem manual",
   "copy_id": "Copiar ID",
   "copy_invite": "Copiar convite",

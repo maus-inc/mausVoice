@@ -276,6 +276,7 @@
   "copied_to_clipboard": "Copié dans le presse-papiers",
   "copy": "Copier",
   "copy_address": "Copier l'adresse",
+  "copy_failed_select_the_text_and_copy_it_manually": "Échec de la copie. Sélectionnez le texte et copiez-le manuellement.",
   "copy_for_manual_paste": "Copier pour collage manuel",
   "copy_id": "Copier l’ID",
   "copy_invite": "Copier l'invitation",

@@ -276,6 +276,7 @@
   "copied_to_clipboard": "Copied to clipboard",
   "copy": "Copy",
   "copy_address": "Copy address",
+  "copy_failed_select_the_text_and_copy_it_manually": "Copy failed. Select the text and copy it manually.",
   "copy_for_manual_paste": "Copy for manual paste",
   "copy_id": "Copy ID",
   "copy_invite": "Copy invite",

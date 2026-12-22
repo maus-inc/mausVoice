@@ -276,6 +276,7 @@
   "copied_to_clipboard": "클립보드에 복사했습니다",
   "copy": "복사",
   "copy_address": "주소 복사",
+  "copy_failed_select_the_text_and_copy_it_manually": "복사하지 못했습니다. 텍스트를 선택해 직접 복사하세요.",
   "copy_for_manual_paste": "수동 붙여넣기용으로 복사",
   "copy_id": "ID 복사",
   "copy_invite": "초대 복사",

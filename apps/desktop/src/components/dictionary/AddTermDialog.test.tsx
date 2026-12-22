@@ -428,6 +428,126 @@ it("keeps the draft and prevents duplicate submission when saving is uncertain",
   }
 });
 
+it("provides an explicit draft copy action after an uncertain save", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const clipboardWrite = vi.fn(async (_text: string) => {});
+  const previousClipboard = Object.getOwnPropertyDescriptor(
+    navigator,
+    "clipboard",
+  );
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: clipboardWrite },
+  });
+  let fail!: (error: Error) => void;
+  try {
+    await act(async () =>
+      root.render(
+        <AddTermDialog
+          open
+          onClose={() => {}}
+          onAddGlossaryTerms={() =>
+            new Promise<void>((_, reject) => {
+              fail = reject;
+            })
+          }
+          onAddReplacement={() => {}}
+        />,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const field = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    setFieldValue(field, "first\nsecond");
+    const add = [...dialog.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add"),
+    )!;
+    await act(async () => add.click());
+    await act(async () => fail(new Error("response lost")));
+
+    const copy = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Copy text",
+    )!;
+    await act(async () => copy.click());
+    expect(clipboardWrite).toHaveBeenCalledWith("first\nsecond");
+    expect(copy.textContent).toContain("Copied to clipboard");
+
+    clipboardWrite.mockRejectedValueOnce(new Error("permission denied"));
+    await act(async () => copy.click());
+    expect(dialog.textContent).toContain(
+      "Copy failed. Select the text and copy it manually.",
+    );
+    expect(field.readOnly).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    if (previousClipboard) {
+      Object.defineProperty(navigator, "clipboard", previousClipboard);
+    } else {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  }
+});
+
+it("copies replacement drafts in source-then-destination order", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const clipboardWrite = vi.fn(async (_text: string) => {});
+  const previousClipboard = Object.getOwnPropertyDescriptor(
+    navigator,
+    "clipboard",
+  );
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: clipboardWrite },
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <AddTermDialog
+          open
+          onClose={() => {}}
+          onAddGlossaryTerms={() => {}}
+          onAddReplacement={() => Promise.reject(new Error("response lost"))}
+        />,
+      ),
+    );
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    act(() =>
+      dialog.querySelector<HTMLInputElement>('[role="switch"]')!.click(),
+    );
+    const fields = dialog.querySelectorAll<HTMLInputElement>(
+      'input:not([role="switch"])',
+    );
+    setFieldValue(fields[0], "Maus");
+    setFieldValue(fields[1], "mausVoice");
+    const add = [...dialog.querySelectorAll("button")].find((button) =>
+      button.textContent?.trim().startsWith("Add"),
+    )!;
+    await act(async () => add.click());
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+      "may have been added",
+    );
+    const copy = [...dialog.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Copy text",
+    )!;
+    await act(async () => copy.click());
+    expect(clipboardWrite).toHaveBeenCalledWith("Maus\nmausVoice");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    if (previousClipboard) {
+      Object.defineProperty(navigator, "clipboard", previousClipboard);
+    } else {
+      Reflect.deleteProperty(navigator, "clipboard");
+    }
+  }
+});
+
 it("ignores completion from an older dialog session", async () => {
   const host = document.createElement("div");
   document.body.append(host);

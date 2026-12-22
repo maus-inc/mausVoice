@@ -276,6 +276,7 @@
   "copied_to_clipboard": "Copiato negli appunti",
   "copy": "Copia",
   "copy_address": "Copia indirizzo",
+  "copy_failed_select_the_text_and_copy_it_manually": "Copia non riuscita. Seleziona il testo e copialo manualmente.",
   "copy_for_manual_paste": "Copia per l’incollamento manuale",
   "copy_id": "Copia ID",
   "copy_invite": "Copia invito",

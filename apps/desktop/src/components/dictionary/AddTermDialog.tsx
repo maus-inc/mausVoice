@@ -1,4 +1,4 @@
-import { ArrowDown, Check } from "lucide-react";
+import { ArrowDown, Check, Copy } from "lucide-react";
 import {
   Alert,
   Box,
@@ -399,14 +399,32 @@ const hasSavableTerm = ({
 const TermSaveFeedback = ({
   status,
   active,
+  draftToCopy,
 }: {
   status: "idle" | "saving" | "uncertain";
   active: boolean;
+  draftToCopy: string;
 }) => {
   const errorRef = useRef<HTMLDivElement>(null);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
   useEffect(() => {
     if (active && status === "uncertain") errorRef.current?.focus();
   }, [status, active]);
+  useEffect(() => {
+    setCopyStatus("idle");
+  }, [draftToCopy]);
+  const copyDraft = async () => {
+    try {
+      if (!navigator.clipboard?.writeText)
+        throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(draftToCopy);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
+  };
   if (status === "saving") {
     return (
       <Typography role="status" variant="body2" sx={visuallyHidden}>
@@ -421,9 +439,30 @@ const TermSaveFeedback = ({
       tabIndex={-1}
       severity="warning"
       role="alert"
-      sx={{ mt: 2 }}
+      action={
+        <Button
+          size="small"
+          color="inherit"
+          startIcon={
+            copyStatus === "copied" ? <Check size={16} /> : <Copy size={16} />
+          }
+          onClick={() => void copyDraft()}
+        >
+          {copyStatus === "copied" ? (
+            <FormattedMessage defaultMessage="Copied to clipboard" />
+          ) : (
+            <FormattedMessage defaultMessage="Copy text" />
+          )}
+        </Button>
+      }
+      sx={{ mt: 2, alignItems: "flex-start" }}
     >
       <FormattedMessage defaultMessage="Some terms may have been added. Copy your text. Check your dictionary; adding them again could create duplicates." />
+      {copyStatus === "failed" && (
+        <Typography role="status" variant="body2" sx={{ mt: 0.5 }}>
+          <FormattedMessage defaultMessage="Copy failed. Select the text and copy it manually." />
+        </Typography>
+      )}
     </Alert>
   );
 };
@@ -603,6 +642,11 @@ export const AddTermDialog = ({
           <TermSaveFeedback
             status={form.saveStatus}
             active={!confirmationActive}
+            draftToCopy={
+              form.isReplacement
+                ? `${form.sourceValue}\n${form.destinationValue}`
+                : form.glossaryText
+            }
           />
         </DialogContent>
 
