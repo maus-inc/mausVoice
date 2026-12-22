@@ -733,3 +733,22 @@ describe("voice activation start cue", () => {
     );
   });
 });
+
+/**
+ * The stop cue is played once, by the same helper that decides whether to play
+ * it at all. `consumeActivationCue` already routes through `playActivationCue`,
+ * which maps the stop cue to `stop_recording_clip` and skips it when a voice
+ * stop has audible feedback off. A direct `tryPlayAudioChime` beside it plays
+ * the clip a second time on every manual stop and plays it on the voice stop
+ * the setting exists to silence.
+ */
+describe("stop cue", () => {
+  it("plays the stop chime only through the cue consumer", () => {
+    const body = captureBody();
+    expect(body).toContain(
+      'consumeActivationCue("stop", voiceActivationCueRef)',
+    );
+    expect(body).not.toContain("tryPlayAudioChime(");
+    expect(body).not.toContain("stop_recording_clip");
+  });
+});

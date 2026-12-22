@@ -85,9 +85,29 @@ export const createAudioChunkBuffer = (
     return true;
   };
 
+  const dropUnsendable = () => {
+    const dropped = pendingSampleCountRef.value;
+    if (dropped === 0) return;
+    getLogger().verbose(
+      `[${loggerPrefix}] Dropping ${dropped} buffered samples: the socket can no longer receive them`,
+    );
+    pendingChunks = [];
+    pendingSampleCountRef.value = 0;
+  };
+
   const flush = (force = false) => {
     const socket = ws();
     if (socket === null) {
+      // The socket is gone for good. The native recorder owns the take, so
+      // holding samples here would only grow a buffer no consumer will read.
+      dropUnsendable();
+      return;
+    }
+    if (
+      socket.readyState === WebSocket.CLOSING ||
+      socket.readyState === WebSocket.CLOSED
+    ) {
+      dropUnsendable();
       return;
     }
     if (socket.readyState !== WebSocket.OPEN) {
