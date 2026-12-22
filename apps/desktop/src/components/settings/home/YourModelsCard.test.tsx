@@ -145,3 +145,29 @@ describe("YourModelsCard post processing row", () => {
     expect(rowText("AI post processing")).not.toContain("Groq");
   });
 });
+
+describe("YourModelsCard transcription row", () => {
+  it("reports the on-device engine when transcription runs locally", () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.aiTranscription.mode = "local";
+    state.settings.aiTranscription.selectedApiKeyId = groqKey.id;
+    state.apiKeyById = { [groqKey.id]: groqKey };
+    setAppState(state, true);
+    render();
+
+    expect(rowText("AI transcription")).toContain("On this computer");
+    expect(rowText("AI transcription")).not.toContain("Groq");
+  });
+
+  it("reports the provider when transcription dispatches to an API key", () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.aiTranscription.mode = "api";
+    state.settings.aiTranscription.selectedApiKeyId = groqKey.id;
+    state.apiKeyById = { [groqKey.id]: groqKey };
+    setAppState(state, true);
+    render();
+
+    expect(rowText("AI transcription")).toContain("Groq");
+    expect(rowText("AI transcription")).toContain("Cloud");
+  });
+});
