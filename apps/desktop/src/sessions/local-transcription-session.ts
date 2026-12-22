@@ -128,7 +128,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     // audio listener: `resetForRecording` calls `cleanup`, which would drop the
     // subscription and the startup buffer holding the words captured so far.
     this.abortScope.abort();
-    this.abortScope = new SessionAbortScope();
+    const scope = new SessionAbortScope();
+    this.abortScope = scope;
     this.startupWarnings = [];
 
     try {
@@ -164,7 +165,16 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       // performs the same check, and the sidecar hands back the download job it
       // already has running rather than starting a second one.
       await this.warmModel(state.settings.aiTranscription);
-      if (this.abortScope.isAborted || this.finalizeStarted) {
+      if (scope !== this.abortScope) {
+        // A later take re-armed the scope while this warm ran. The stream, the
+        // buffer and the pretranscriber now belong to that take, so this tail
+        // must not release them nor build one from its own rate and prompt.
+        getLogger().info(
+          "[local-session] a later take replaced this one while the model warmed; skipping pretranscription",
+        );
+        return;
+      }
+      if (scope.isAborted || this.finalizeStarted) {
         // The take ended while the model warmed, either cancelled or already
         // finalizing. Attaching a pretranscriber now would issue spans for a
         // take nobody waits for.

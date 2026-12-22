@@ -17,12 +17,24 @@ const mocks = vi.hoisted(() => ({
   listen: vi.fn(),
   order: [] as string[],
   loggerWarning: vi.fn(),
+  pretranscriberRates: [] as number[],
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("../actions/transcribe.actions", () => ({
   transcribeAudio: mocks.transcribeAudio,
 }));
+vi.mock("./batch-transcription-session", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("./batch-transcription-session")>();
+  return {
+    ...original,
+    createActionPretranscriber: (rate: number, options: never) => {
+      mocks.pretranscriberRates.push(rate);
+      return original.createActionPretranscriber(rate, options);
+    },
+  };
+});
 vi.mock("../sidecars", () => ({
   getLocalTranscriptionSidecarManager: () => ({
     getModelStatus: mocks.getModelStatus,
@@ -133,6 +145,7 @@ const setFilter = (enabled: boolean) => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.order.length = 0;
+  mocks.pretranscriberRates.length = 0;
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   setFilter(true);
   modelStatus = { downloaded: true, valid: true, checked: true };
@@ -248,6 +261,31 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     await starting;
 
     expect(requestedAudio()).toEqual([recording.length]);
+  });
+
+  it("leaves a later take's pretranscriber alone when an earlier warm outlives it", async () => {
+    // The session is shared across takes. A warm that was still running when the
+    // next take armed its own scope must not attach a pretranscriber built from
+    // the earlier take's rate, prompt or language, and must not release the
+    // stream the later take now owns.
+    let releaseFirstWarm: () => void = () => {};
+    mocks.getModelStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseFirstWarm = () => resolve(modelStatus);
+        }),
+    );
+    const session = makeSession();
+    const firstTake = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.getModelStatus).toHaveBeenCalled());
+
+    await session.onBeforeRecordingStart();
+    await session.onRecordingStart(RATE * 2);
+
+    releaseFirstWarm();
+    await firstTake;
+
+    expect(mocks.pretranscriberRates).toEqual([RATE * 2]);
   });
 
   it("drops a chunk with no offset instead of treating it as sample zero", async () => {
