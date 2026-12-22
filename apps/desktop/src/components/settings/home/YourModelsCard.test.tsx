@@ -84,6 +84,21 @@ describe("YourModelsCard post processing row", () => {
     expect(container.textContent).toContain("On this computer");
   });
 
+  // The reported state: Local was chosen while a usable provider stayed
+  // selected. Opening Settings fresh must read the mode, not the selection.
+  it("ignores the provider left selected when the card mounts in Local mode", () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.aiPostProcessing.mode = "local";
+    state.settings.aiPostProcessing.selectedApiKeyId = groqKey.id;
+    state.apiKeyById = { [groqKey.id]: groqKey };
+    setAppState(state, true);
+    renderCard();
+
+    expect(rowText("AI post processing")).toContain("Local engine");
+    expect(rowText("AI post processing")).toContain("On this computer");
+    expect(rowText("AI post processing")).not.toContain("Groq");
+  });
+
   it("reports the off state when post processing is off", () => {
     renderWithMode("none");
     expect(container.textContent).not.toContain("Local engine");
