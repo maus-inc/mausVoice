@@ -34,7 +34,7 @@
           775
         ],
         "pressHoldMs": 0,
-        "moveMs": 150,
+        "moveMs": 90,
         "dwellMs": 30,
         "steps": 4,
         "maxHeldMs": 450,

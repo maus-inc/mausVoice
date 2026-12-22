@@ -62,7 +62,10 @@ export function readFrame(
  * border on a dark body, so a dark plate is what makes its silhouette readable -- the
  * same choice the published sheet made.
  */
-export function composite(frame, background = [20, 20, 24, 255]) {
+/** RGBA of the sheet background: the composite default and the gutters share it. */
+export const SHEET_BACKGROUND = [20, 20, 24, 255];
+
+export function composite(frame, background = SHEET_BACKGROUND) {
   const { bytes, width, height } = frame;
   const rows = [];
   for (let y = 0; y < height; y += 1) {
@@ -288,11 +291,12 @@ export function sheet(plates, options = {}) {
   const height = rowHeight * plates.length + pad;
   const rows = [];
   for (let y = 0; y < height; y += 1) {
-    // `Buffer.alloc` already zero-fills, so only the alpha byte needs setting: a
-    // transparent gutter renders the plate against whatever background the viewer
-    // has, which is not the plate the sheet specifies.
+    // The gutter takes the sheet background, not black: a transparent or black gutter
+    // would not be the plate the sheet specifies.
     const row = Buffer.alloc(width * 4);
-    for (let x = 0; x < width; x += 1) row[x * 4 + 3] = 255;
+    for (let x = 0; x < width; x += 1) {
+      for (let c = 0; c < 4; c += 1) row[x * 4 + c] = SHEET_BACKGROUND[c];
+    }
     rows.push(row);
   }
   plates.forEach((plate, index) => {

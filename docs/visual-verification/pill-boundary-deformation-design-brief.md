@@ -77,7 +77,7 @@ not inferred from the source.
    goes when reset. Three of those five are about position, and the new row
    splits them.
 5. **A paragraph is doing the work of a picture.** Five indicator options in the
-   row above are explained by a 55 word paragraph. The control this PR adds has
+   row above are explained by a 55-word paragraph. The control this PR adds has
    a visible effect that no sentence on the page demonstrates, and a person
    turning it off cannot see what they lost until they meet a window edge.
 
@@ -147,7 +147,7 @@ Each one is a small, separately committable change with its own screenshot.
 The rework does not stop at the new row, because the user's complaint is the
 card. Each of these is its own small commit with its own screenshot.
 
-- **Pill loading indicator**: five options explained by a 55 word paragraph.
+- **Pill loading indicator**: five options explained by a 55-word paragraph.
   Move the explanation into the control as a preview: the segmented choice
   should show the motion it selects, the way the pill will show it. If that is
   too large for a row, cut the paragraph to the one sentence that distinguishes

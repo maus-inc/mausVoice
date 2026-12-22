@@ -226,7 +226,10 @@ const logicalLines = (source) => {
   const out = [];
   let pending = "";
   for (const raw of source.replace(/\r\n?/g, "\n").split("\n")) {
-    if (/\\\s*$/.test(raw)) {
+    // A backslash inside a shell comment does not continue the line: bash ends the
+    // comment at the newline, so the next line is a new command.
+    const code = stripShellComment(raw);
+    if (/\\\s*$/.test(code)) {
       pending += raw.replace(/\\\s*$/, " ");
       continue;
     }

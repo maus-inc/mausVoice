@@ -302,8 +302,8 @@ differ, and a reviewer should know them before reading a frame:
 
   Each plate carries the **measured** lean for its own frame, computed by the script
   from the pixels it is about to draw, not copied from a log. That number is on the
-  sheet because the shape is subtle by design -- `CONTOUR_MAX_LEAN` is 9% of the short
-  side, under 3px at full engagement and about 1px at an ordinary drag -- so a caption
+  sheet because the shape is subtle by design. `CONTOUR_MAX_LEAN` is 9% of the short
+  side, under 3px at full engagement and about 1px at an ordinary drag, so a caption
   reading only "leaning" would invite the conclusion that nothing happens. The top and
   bottom quarters of the ink have horizontal centroids, and a shear moves them apart
   while a symmetric squeeze leaves them coincident; that difference is the number.

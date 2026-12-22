@@ -174,7 +174,14 @@ export const claimLock = ({ lock, describe, fail }) => {
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    const contents = readFileSync(lock, "utf8").trim();
+    let contents;
+    try {
+      contents = readFileSync(lock, "utf8").trim();
+    } catch (error) {
+      // Another run removed the lock between our EEXIST and this read: try again.
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
     if (contents.startsWith("QUARANTINED:")) {
       fail(
         `${describe} is quarantined: ${contents.slice(12).trim()}. Release the button or reset the display, then remove ${lock}.`,
