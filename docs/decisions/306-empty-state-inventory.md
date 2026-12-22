@@ -212,3 +212,21 @@ Two findings came from rendering the pages rather than reading the diff.
 `variant`, so the shared frame stays free of the art module and an inline note
 can omit it. The frame renders the node above the title, which
 `common/EmptyState.test.tsx` holds in place.
+
+Two review findings were declined after this record was first written, and the
+reasoning belongs here rather than in a thread nobody reads later.
+
+The Dictionary page keeps both add affordances. Its header control is a text
+button, so the page still needs one primary, and the empty state's contained
+`Add a term` is that primary. Hiding the header control while the list is empty
+would make the header jump when the first term lands, and dropping the body
+action would return the empty page to the dead end this issue is about. The
+opposite choice on History and Writing styles is not an inconsistency: those
+headers carry contained primaries, so their empty states explain and offer
+nothing. `settings/ApiKeyList.tsx` already ships the same pair inside a section.
+
+The conversation rail keeps no figure. It is 232px wide, which is why the frame
+has a compact density at all, and a 160x120 drawing would take two thirds of the
+column and outweigh the three items above it. The chat pane carries the `chat`
+figure because it is the surface being filled; when the rail is empty no thread
+is open, so the two never appear together.
