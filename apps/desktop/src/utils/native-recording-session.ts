@@ -106,6 +106,17 @@ const finishOpening = (owner: StartOwner): void => {
 export const currentNativeRecording = (): NativeRecordingHandle | null =>
   session?.isLive() ? session : null;
 
+/**
+ * Whether native capture is open right now.
+ *
+ * False before the start reaches its admission and again once a stop or
+ * discard begins. The stop path reads it to tell a take from a press that
+ * landed while the start was still preparing, where nothing has been captured
+ * and there is no audio to finalize.
+ */
+export const hasLiveNativeRecording = (): boolean =>
+  currentNativeRecording() !== null;
+
 /** Test seam: forget the tracked recording without touching native. */
 export const resetNativeRecordingSession = (): void => {
   session = null;

@@ -99,23 +99,20 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   // Capture emits chunks as soon as the microphone opens and Tauri does not
   // replay events, so subscribe before recording starts and buffer until the
   // pretranscriber exists. Otherwise the opening words never reach it.
+  //
+  // Only the subscription belongs here. The caller holds the microphone shut
+  // across this hook, so any model work awaited in it delays `start_recording`
+  // and the pill stays idle while the user speaks into nothing. A first-run
+  // download is the worst case, but the check alone is an IPC round trip in
+  // front of every recording. The warm runs in `onRecordingStart`, after the
+  // microphone is open and the chunks are already buffering.
   async onBeforeRecordingStart(): Promise<void> {
     this.cleanup();
     try {
-      // Subscribe first, then prepare the model. The order is the whole point:
-      // the caller is still holding the microphone shut at this point, so
-      // anything awaited before the subscription is registered is time in which
-      // the user can speak and nothing can be captured. Warming first meant a
-      // first-run model download -- up to MODEL_DOWNLOAD_TIMEOUT_MS, 45 minutes
-      // -- sat in front of `start_recording`, so the hotkey looked dead for the
-      // whole of it and every word spoken was lost. Subscribing first is what
-      // makes the comment true: the download now happens while chunks are
-      // already landing in the startup buffer.
       await this.startListening();
-      await this.warmModel(getAppState().settings.aiTranscription);
     } catch (error) {
       getLogger().warning(
-        `[local-stream-session] early audio subscription failed (${this.toErrorMessage(error)})`,
+        `[local-session] early audio subscription failed (${this.toErrorMessage(error)})`,
       );
     }
   }
@@ -153,12 +150,25 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       };
       const { hallucinationFilterEnabled } = this.context;
 
-      // The early hook did not run or could not subscribe. Either way the
-      // model has to be ready, and the warm is idempotent because it is
-      // awaited once per recording here and at most once in the early hook.
-      await this.warmModel(state.settings.aiTranscription);
+      // Subscribe before the model work. The microphone is already open here,
+      // so chunks emitted while the warm runs land in the startup buffer and
+      // are replayed into the pretranscriber below. The early hook normally
+      // owns this subscription; this covers a hook that failed.
       if (!this.unlisten) {
         await this.startListening();
+      }
+      // The model download runs here, after capture, never in front of it.
+      // The stop path's transcription request waits on the same readiness
+      // check, so a warm that has not finished by the stop is not lost work.
+      await this.warmModel(state.settings.aiTranscription);
+      if (this.abortScope.isAborted) {
+        // The recording ended while the model warmed. Building a pretranscriber
+        // now would attach one to a take that already cleaned up.
+        getLogger().info(
+          "[local-session] recording ended while the model warmed; skipping pretranscription",
+        );
+        this.releaseStream();
+        return;
       }
 
       const pretranscriber = createActionPretranscriber(sampleRate, {

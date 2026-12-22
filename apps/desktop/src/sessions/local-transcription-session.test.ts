@@ -168,7 +168,7 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.unlisten).toHaveBeenCalledTimes(1);
   });
 
-  it("prepares the model before it listens, so a download never waits for the stop", async () => {
+  it("prepares the model after it listens, so the first chunks are not lost", async () => {
     const session = makeSession();
     await session.onRecordingStart(RATE);
     const settings = INITIAL_APP_STATE.settings.aiTranscription;
@@ -179,7 +179,7 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
       validate: false,
     });
     expect(mocks.downloadModel).not.toHaveBeenCalled();
-    expect(mocks.order).toEqual(["getModelStatus", "listen"]);
+    expect(mocks.order).toEqual(["listen", "getModelStatus"]);
   });
 
   it("downloads a missing model while the user is still speaking", async () => {
@@ -188,29 +188,42 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     await session.onRecordingStart(RATE);
 
     expect(mocks.downloadModel).toHaveBeenCalledTimes(1);
-    expect(mocks.order).toEqual(["getModelStatus", "downloadModel", "listen"]);
-  });
-
-  it("subscribes before it prepares the model, so a download never holds the mic shut", async () => {
-    // The caller is still holding the microphone closed across this hook, so
-    // anything awaited before the subscription is registered is time the user
-    // can speak into nothing. A first-run download is up to 45 minutes, which
-    // made the hotkey look dead for the whole of it. Subscribing first is what
-    // makes "the download happens while the user is still speaking" true.
-    const session = makeSession();
-    await session.onBeforeRecordingStart();
-
-    expect(mocks.order[0]).toBe("listen");
-    expect(mocks.order).toEqual(["listen", "getModelStatus"]);
-  });
-
-  it("downloads a missing model after subscribing, not before", async () => {
-    modelStatus = { downloaded: false, valid: false, checked: false };
-    const session = makeSession();
-    await session.onBeforeRecordingStart();
-
-    expect(mocks.downloadModel).toHaveBeenCalledTimes(1);
     expect(mocks.order).toEqual(["listen", "getModelStatus", "downloadModel"]);
+  });
+
+  it("subscribes without touching the model before the microphone opens", async () => {
+    // The caller holds the microphone shut across this hook. Model work here
+    // would sit in front of `start_recording`, so the pill would stay idle
+    // while the user spoke into nothing, and a first-run download would make
+    // the hotkey look dead for the whole of it. Only the subscription runs.
+    const session = makeSession();
+    await session.onBeforeRecordingStart();
+
+    expect(mocks.order).toEqual(["listen"]);
+    expect(mocks.getModelStatus).not.toHaveBeenCalled();
+    expect(mocks.downloadModel).not.toHaveBeenCalled();
+  });
+
+  it("does not build a pretranscriber for a recording that ended during the warm", async () => {
+    // A stop can land while the model warms. Finalize has already cleaned the
+    // session up, so attaching a pretranscriber here would leave one alive for
+    // a take nobody will read.
+    let releaseWarm: () => void = () => {};
+    mocks.getModelStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseWarm = () => resolve(modelStatus);
+        }),
+    );
+    const session = makeSession();
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.getModelStatus).toHaveBeenCalled());
+    session.cleanup();
+    releaseWarm();
+    await starting;
+
+    expect(mocks.transcribeAudio).not.toHaveBeenCalled();
+    expect(mocks.unlisten).toHaveBeenCalled();
   });
 
   it("drops a chunk with no offset instead of treating it as sample zero", async () => {

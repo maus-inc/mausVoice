@@ -19,6 +19,8 @@
  * recording asks through `requestIdle`, so a new finalization path cannot
  * reintroduce the gap by calling the phase send directly.
  */
+import type { OverlayPhase } from "../../types/overlay.types";
+
 export type StopGateIdleDecision = "publish" | "defer";
 
 export type DictationStopGate = {
@@ -78,27 +80,51 @@ export const createDictationStopGate = (): DictationStopGate => {
 };
 
 /**
- * Whether the idle-reconciliation heartbeat may publish an idle phase.
+ * What the phase-reconciliation heartbeat needs to know.
  *
- * The heartbeat exists so a dropped phase IPC heals on a timer. It is the one
- * idle path that runs on its own schedule, which also makes it the one path that
- * can publish into a window nobody opened for it: a standalone abort clears the
- * recording mode before it stops the native stream and cleans the strategy up,
- * so "nothing is recording" is true while that teardown still owns the idle it
- * is about to publish. `teardownOwnsIdle` is that window, counted by the abort
- * itself, and the order the abort documents -- idle last -- is what the
- * heartbeat would otherwise jump.
+ * `intended` is the newest phase the app issued, not the phase the pill last
+ * acknowledged: an acknowledgement that arrives after a newer write is ignored,
+ * and a newer write that fails leaves the older answer standing. Asking about
+ * the newest write is what lets the heartbeat see a drop.
  */
-export const shouldHeartbeatPublishIdle = (input: {
+export type HeartbeatPhaseInput = {
   recordingActive: boolean;
-  idleSettled: boolean;
-  idleInFlight: boolean;
+  /** The newest phase the app issued, whether or not it reached the pill. */
+  intended: OverlayPhase | null;
+  /** The newest issued phase is the one the pill acknowledged. */
+  settled: boolean;
+  /** The newest issued phase has neither landed nor failed yet. */
+  inFlight: boolean;
+  /** An abort is tearing down and publishes its own idle. */
   teardownOwnsIdle: boolean;
-}): boolean =>
-  !input.recordingActive &&
-  !input.idleSettled &&
-  !input.idleInFlight &&
-  !input.teardownOwnsIdle;
+};
+
+/**
+ * The phase the reconciliation heartbeat should re-send, or null to wait.
+ *
+ * The heartbeat exists so a dropped phase IPC heals on a timer, and a drop is
+ * not specific to idle: a recording whose phase write failed twice leaves the
+ * pill idle for the whole take, which reads as a dead hotkey. It re-sends the
+ * newest *issued* phase, not a phase derived from state, so pause and resume
+ * have to record their writes in the same bookkeeper.
+ *
+ * Two limits keep it from repainting a pill nobody opened for it. Idle is only
+ * published while nothing is recording, because an abort clears the mode before
+ * its teardown ends and the heartbeat must not jump the idle that teardown
+ * owes. A non-idle phase is only re-asserted while a recording owns the pill,
+ * so a stale intent cannot outlive the take that issued it.
+ */
+export const resolveHeartbeatPhase = (
+  input: HeartbeatPhaseInput,
+): OverlayPhase | null => {
+  if (input.intended === null) return null;
+  if (input.settled || input.inFlight) return null;
+  if (input.teardownOwnsIdle) return null;
+  if (input.intended === "idle") {
+    return input.recordingActive ? null : "idle";
+  }
+  return input.recordingActive ? input.intended : null;
+};
 
 /**
  * Whether a teardown may publish the idle it owes.

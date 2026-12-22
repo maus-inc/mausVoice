@@ -106,8 +106,8 @@ import {
 import { createSystemVolumeDim } from "./dictation-volume-dim";
 import {
   createDictationStopGate,
+  resolveHeartbeatPhase,
   shouldAbortPublishIdle,
-  shouldHeartbeatPublishIdle,
 } from "./dictation-stop-gate";
 import {
   createDictationTakeRegistry,
@@ -244,6 +244,7 @@ import { surfaceMainWindow } from "../../utils/window.utils";
 import { resetHotkeyFilter } from "../../utils/hotkey-filter.utils";
 import {
   ActiveRecordingError,
+  hasLiveNativeRecording,
   invokeStopRecording,
   pauseNativeRecording,
   resumeNativeRecording,
@@ -997,10 +998,12 @@ export type PhaseBookkeeper = {
   /** Every attempt at this write failed, so the phase is not on the pill. */
   markFailed: (seq: number) => void;
   getLastSent: () => OverlayPhase | null;
-  /** The newest write landed as an idle: the pill is known to be idle. */
-  isIdleSettled: () => boolean;
-  /** An idle write is issued and has neither landed nor failed yet. */
-  isIdleInFlight: () => boolean;
+  /** The newest phase issued, whether or not it reached the pill. */
+  getLastIssued: () => OverlayPhase | null;
+  /** The newest issued phase is the one the pill acknowledged. */
+  isSettled: () => boolean;
+  /** The newest issued phase has neither landed nor failed yet. */
+  isInFlight: () => boolean;
 };
 
 /**
@@ -1042,7 +1045,7 @@ export const orderExternalPhaseWrite = async (
  * standing. A stop that dispatches its loading phase and then issues an idle
  * that fails twice therefore still reads as "idle acknowledged" and the
  * heartbeat never repairs the pill, which stays on loading. So the heartbeat
- * asks about the newest write instead: settled as idle, or still in flight.
+ * asks about the newest write instead: settled, or still in flight.
  */
 export const createPhaseBookkeeper = (): PhaseBookkeeper => {
   let issued = 0;
@@ -1072,8 +1075,9 @@ export const createPhaseBookkeeper = (): PhaseBookkeeper => {
       }
     },
     getLastSent: () => lastSent,
-    isIdleSettled: () => lastIssued === "idle" && lastSent === "idle",
-    isIdleInFlight: () => lastIssued === "idle" && inFlight.has(issued),
+    getLastIssued: () => lastIssued,
+    isSettled: () => lastIssued !== null && lastSent === lastIssued,
+    isInFlight: () => inFlight.has(issued),
   };
 };
 
@@ -2446,27 +2450,33 @@ export const DictationSideEffects = () => {
     if (idleWasHeld) void publishIdle();
   }, [publishIdle]);
 
-  // Idle-reconciliation heartbeat: if nothing is recording and the pill was
-  // not last told to idle, re-send idle so a dropped phase IPC self-heals.
-  // It goes through `publishIdle` for the same reason every other path does: a
-  // heartbeat that jumped the stop gate would recreate the lost-click window on
-  // a timer, which is the hardest version of it to reproduce.
+  // Phase-reconciliation heartbeat: a phase IPC that failed twice leaves the
+  // pill on whatever it drew last, and for a recording that is an idle pill for
+  // the whole take. Re-send the newest phase the app issued so a drop heals on a
+  // timer. An idle still goes through `publishIdle`, because a heartbeat that
+  // jumped the stop gate would recreate the lost-click window on a timer, which
+  // is the hardest version of it to reproduce.
   useEffect(() => {
     if (!isMainWindow) return;
     const interval = setInterval(() => {
       const state = getAppState();
       const bookkeeper = phaseBookkeeperRef.current;
-      const mayPublish = shouldHeartbeatPublishIdle({
+      const phase = resolveHeartbeatPhase({
         recordingActive: state.activeRecordingMode !== null,
-        idleSettled: bookkeeper.isIdleSettled(),
-        idleInFlight: bookkeeper.isIdleInFlight(),
+        intended: bookkeeper.getLastIssued(),
+        settled: bookkeeper.isSettled(),
+        inFlight: bookkeeper.isInFlight(),
         teardownOwnsIdle: idleTeardownRef.current > 0,
       });
-      if (!mayPublish) return;
-      void publishIdle();
+      if (phase === null) return;
+      if (phase === "idle") {
+        void publishIdle();
+        return;
+      }
+      void sendPhaseToPill(phase);
     }, PHASE_HEARTBEAT_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [publishIdle]);
+  }, [publishIdle, sendPhaseToPill]);
 
   // While a session is active, drain backlog text into an editable target the
   // user focuses between utterances.
@@ -3423,6 +3433,21 @@ export const DictationSideEffects = () => {
     if (!refs) return { status: "failed" };
     const { session, strategy } = refs;
 
+    // A press can land while the start is still preparing. The language
+    // resolve, the style load, the audio-intake subscription and the strategy's
+    // app-target lookup all run in front of `start_recording`, and the
+    // microphone is shut for the whole of it. Nothing was captured, so there is
+    // no take: finalizing one would run a transcription on empty audio and
+    // publish the pill's idle from that take's detached path, which is the
+    // loading-then-idle flash with no transcript behind it. Cancelling the
+    // start is what the press meant, and the abort path owns the idle.
+    if (!hasLiveNativeRecording()) {
+      getLogger().info(
+        "captureStopForTake: the microphone never opened; cancelling the start",
+      );
+      return { status: "failed" };
+    }
+
     const {
       audio,
       context,
@@ -4079,6 +4104,19 @@ export const DictationSideEffects = () => {
           else if (!requestedLanguage) draft.local.lastDictatedAt = Date.now();
         });
         trackStartByMode(mode, requestedLanguage);
+        if (mode === "dictate") {
+          // Capture has not opened yet: the style load, the app-target lookup
+          // and the audio-intake subscription all run in front of
+          // `start_recording`. An idle pill across that window is
+          // indistinguishable from a press that was ignored, and under the
+          // default while-active visibility it is not on screen at all. The
+          // label goes first, as it does at stop, so the first loading frame
+          // already carries it; the recording phase replaces both the moment
+          // the microphone opens. Agent mode owns its own surface, so it keeps
+          // its presentation.
+          sendPillStageText(intl.formatMessage({ defaultMessage: "Starting" }));
+          void sendPhaseToPill("loading");
+        }
 
         const strategy = resolveRecordingStrategy(mode, strategyRef.current);
         // Interim segments are inserted while they arrive, so this take must
@@ -4361,7 +4399,13 @@ export const DictationSideEffects = () => {
           getLogger().warning(
             "Session was aborted while starting; skipping timers",
           );
-          cleanupStartedSession();
+          // The session is not cleaned up here on purpose. Every path that
+          // invalidated this start already owns the teardown: an abort calls
+          // `session.cleanup()` itself, and a stop hands the session to its
+          // take, whose finalize cleans up in its own `finally`. A second
+          // cleanup here aborts the take's request scope, which discards the
+          // transcript the user is still waiting for. The window is longest on
+          // a first local run, where this wait is a model download.
           return;
         }
 
@@ -4380,6 +4424,7 @@ export const DictationSideEffects = () => {
       hardResetHotkeyState,
       intl,
       releaseVoiceTake,
+      sendPhaseToPill,
       stopRecording,
       startProviderRecordingTimers,
       startUserRecordingTimers,
@@ -4812,7 +4857,10 @@ export const DictationSideEffects = () => {
           // User timers measure active audio; provider hard limits are wall-clock.
           activeRecordingClock.pause();
           clearUserRecordingTimers();
-          await target.strategy.setPhase("paused");
+          // Through the phase sender, not the strategy: the reconciliation
+          // heartbeat re-sends the newest phase the bookkeeper knows about, and
+          // a write it never saw would let it repaint "recording" over a pause.
+          await sendPhaseToPill("paused");
           if (!target.isCurrent()) return;
           runToast(
             showToast({
@@ -4833,6 +4881,7 @@ export const DictationSideEffects = () => {
     clearUserRecordingTimers,
     getRecordingControlTarget,
     intl,
+    sendPhaseToPill,
   ]);
 
   const resumeDictation = useCallback(async () => {
@@ -4846,7 +4895,7 @@ export const DictationSideEffects = () => {
         async () => {
           isPausedRef.current = false;
           startUserRecordingTimers();
-          await target.strategy.setPhase("recording");
+          await sendPhaseToPill("recording");
         },
       );
     } catch (error) {
@@ -4861,7 +4910,12 @@ export const DictationSideEffects = () => {
         }),
       );
     }
-  }, [getRecordingControlTarget, intl, startUserRecordingTimers]);
+  }, [
+    getRecordingControlTarget,
+    intl,
+    sendPhaseToPill,
+    startUserRecordingTimers,
+  ]);
 
   useTauriListen<void>("cancel-dictation", () => {
     if (!isMainWindow) return;
