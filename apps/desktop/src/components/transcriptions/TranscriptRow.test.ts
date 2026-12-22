@@ -19,12 +19,14 @@ import { ThemeProvider } from "@mui/material/styles";
 import { theme } from "../../theme";
 import { sampleTranscription } from "../../test/helpers/transcription-fixture";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { produceAppState, setAppState } from "../../store";
+import { produceAppState, setAppState, useAppStore } from "../../store";
 import { createDefaultPreferences } from "../../actions/user-actions-core";
 import {
   transcriptionCardSx,
   transcriptionDividerSx,
 } from "./transcription-card.styles";
+import { Button, Dialog, DialogContent, DialogTitle } from "@mui/material";
+import { HistoryListSkeleton } from "./HistoryListSkeleton";
 
 const mocks = vi.hoisted(() => ({
   deleteTranscription: vi.fn(),
@@ -34,6 +36,8 @@ const mocks = vi.hoisted(() => ({
   openTranscriptionDetailsDialog: vi.fn(),
   invoke: vi.fn(() => Promise.resolve(true)),
   writeText: vi.fn(() => Promise.resolve()),
+  pillPlayClick: vi.fn(),
+  pillSliderKeyDown: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", async (importOriginal) => {
@@ -77,10 +81,56 @@ vi.mock("react-intl", async (importOriginal) => {
   return reactIntlWithIdsModule(importOriginal);
 });
 
-vi.mock("./AudioPlayerPill", () => ({
-  AudioPlayerPill: () =>
-    createElement("div", { "data-testid": "audio-player-pill" }),
-}));
+vi.mock("./AudioPlayerPill", async () => {
+  const { createElement: h, useState } = await import("react");
+  return {
+    AudioPlayerPill: () => {
+      const [playing, setPlaying] = useState(false);
+      const [position, setPosition] = useState(0);
+      return h(
+        "div",
+        {
+          "data-testid": "audio-player-pill",
+          "data-playing": playing ? "true" : "false",
+        },
+        h("button", {
+          type: "button",
+          "aria-label": "Play audio",
+          onClick: mocks.pillPlayClick,
+        }),
+        h("div", {
+          role: "slider",
+          tabIndex: 0,
+          "aria-label": "Playback position",
+          "aria-valuemin": 0,
+          "aria-valuemax": 100,
+          "aria-valuenow": position,
+          onKeyDown: (event: import("react").KeyboardEvent<HTMLDivElement>) => {
+            // Mirrors AudioPlayerPill's handleScrubKeyDown: handles playback/seek
+            // keys on the slider itself (preventDefault, not stopPropagation).
+            mocks.pillSliderKeyDown(event.key);
+            if (event.key === " ") {
+              event.preventDefault();
+              setPlaying((value) => !value);
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              setPosition((value) => Math.min(100, value + 5));
+            } else if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              setPosition((value) => Math.max(0, value - 5));
+            } else if (event.key === "Home") {
+              event.preventDefault();
+              setPosition(0);
+            } else if (event.key === "End") {
+              event.preventDefault();
+              setPosition(100);
+            }
+          },
+        }),
+      );
+    },
+  };
+});
 
 import { TranscriptionRow } from "./TranscriptRow";
 
@@ -184,6 +234,8 @@ beforeEach(() => {
   mocks.openRetranscribeDialog.mockClear();
   mocks.openTranscriptionDetailsDialog.mockClear();
   mocks.scheduleTranscriptionDelete.mockClear();
+  mocks.pillPlayClick.mockClear();
+  mocks.pillSliderKeyDown.mockClear();
   container = document.createElement("div");
   document.body.appendChild(container);
   stubMatchMedia(false);
@@ -733,5 +785,561 @@ describe("TranscriptionRow footer expansion control", () => {
         (el) => /show (more|less)/i.test(el.textContent ?? ""),
       ),
     ).toBe(false);
+  });
+});
+
+function requireElement<T extends Element>(
+  root: ParentNode,
+  selector: string,
+): T {
+  const found = root.querySelector<T>(selector);
+  if (!found) throw new Error(`Expected element matching ${selector}`);
+  return found;
+}
+
+const detailsRowCard = (rowId: string) =>
+  requireElement<HTMLElement>(
+    document,
+    `[data-transcription-row='${rowId}'] > .MuiBox-root`,
+  );
+
+const DetailsFocusHarness = ({ id }: { id: string }) => {
+  const detailsOpen = useAppStore(
+    (state) => state.transcriptions.detailsDialogOpen,
+  );
+  const closeDetails = () =>
+    produceAppState((draft) => {
+      draft.transcriptions.detailsDialogOpen = false;
+    });
+  return createElement(
+    "div",
+    null,
+    createElement(TranscriptionRow, { id }),
+    createElement(
+      Dialog,
+      { open: detailsOpen, onClose: closeDetails },
+      createElement(DialogTitle, null, "Transcription Details"),
+      createElement(
+        DialogContent,
+        null,
+        createElement(Button, { onClick: closeDetails }, "Close details"),
+      ),
+    ),
+  );
+};
+
+describe("TranscriptionRow card details surface", () => {
+  const mountNodes = async (nodes: ReturnType<typeof createElement>[]) => {
+    const mounted = createRoot(container);
+    await act(() => {
+      mounted.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(
+            ThemeProvider,
+            { theme },
+            createElement(
+              IntlProvider,
+              { locale: "en", messages: en },
+              ...nodes,
+            ),
+          ),
+        ),
+      );
+    });
+    return mounted;
+  };
+
+  const mountSingleRow = () =>
+    mountNodes([
+      createElement(TranscriptionRow, { key: "row-1", id: "row-1" }),
+    ]);
+
+  const mountDetailsHarness = async () => {
+    const mounted = createRoot(container);
+    await act(() => {
+      mounted.render(
+        createElement(
+          StrictMode,
+          null,
+          createElement(
+            ThemeProvider,
+            { theme },
+            createElement(
+              IntlProvider,
+              { locale: "en", messages: en },
+              createElement(DetailsFocusHarness, { id: "row-1" }),
+            ),
+          ),
+        ),
+      );
+    });
+    return mounted;
+  };
+
+  const stubOverflowForThisDescribe = () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "scrollHeight",
+    );
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      value: 320,
+    });
+    const realGetComputedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      (el: Element, pseudo?: string | null) => {
+        const computed = realGetComputedStyle(el, pseudo);
+        return new Proxy(computed, {
+          get: (target, prop) =>
+            prop === "lineHeight"
+              ? "20px"
+              : (target as unknown as Record<PropertyKey, unknown>)[
+                  prop as PropertyKey
+                ],
+        });
+      },
+    );
+    return () => {
+      vi.restoreAllMocks();
+      if (descriptor) {
+        Object.defineProperty(
+          HTMLElement.prototype,
+          "scrollHeight",
+          descriptor,
+        );
+      } else {
+        delete (HTMLElement.prototype as { scrollHeight?: number })
+          .scrollHeight;
+      }
+    };
+  };
+
+  it("renders one native details button stretched over the card without nesting controls", async () => {
+    root = await mountSingleRow();
+    const card = detailsRowCard("row-1");
+    const triggers = card.querySelectorAll<HTMLButtonElement>(
+      "button[data-details-trigger]",
+    );
+    expect(triggers).toHaveLength(1);
+
+    const trigger = triggers[0];
+    expect(trigger.tagName).toBe("BUTTON");
+    expect(trigger.type).toBe("button");
+    expect(trigger.getAttribute("role")).toBeNull();
+    expect(trigger.tabIndex).toBe(0);
+    expect(trigger.getAttribute("tabindex")).not.toBe("-1");
+    expect(trigger.getAttribute("aria-label")).toBe("Transcription Details");
+    expect(trigger.parentElement).toBe(card);
+    expect(trigger.childElementCount).toBe(0);
+    expect(trigger.textContent).toBe("");
+    expect(
+      trigger.querySelector("button, a, input, [role], [tabindex]"),
+    ).toBeNull();
+
+    // Card and outer row stay plain layout containers, never role=button wrappers.
+    expect(card.getAttribute("role")).toBeNull();
+    expect(card.hasAttribute("tabindex")).toBe(false);
+    const row = requireElement<HTMLElement>(
+      document,
+      "[data-transcription-row='row-1']",
+    );
+    expect(row.getAttribute("role")).toBeNull();
+
+    // Every other interactive element is a DOM sibling-branch node, never a child.
+    const otherControls = Array.from(
+      row.querySelectorAll<HTMLElement>(
+        "button, [role='slider'], a[href], input, [tabindex]",
+      ),
+    ).filter((el) => el !== trigger);
+    expect(otherControls.length).toBeGreaterThanOrEqual(5);
+    for (const control of otherControls) {
+      expect(trigger.contains(control)).toBe(false);
+      expect(control.closest("[data-details-trigger]")).toBeNull();
+    }
+
+    // Layering contract: non-interactive surface sits below trigger z2, and the
+    // player and options wrappers sit at z3 above trigger in the same context.
+    expect(getComputedStyle(trigger).position).toBe("absolute");
+    expect(getComputedStyle(trigger).zIndex).toBe("2");
+    expect(getComputedStyle(trigger).cursor).toBe("pointer");
+
+    const topRow = card.firstElementChild as HTMLElement;
+    expect(getComputedStyle(topRow).zIndex).toBe("auto");
+    const audioLayer = topRow.children[1] as HTMLElement;
+    expect(
+      audioLayer.querySelector('[data-testid="audio-player-pill"]'),
+    ).not.toBeNull();
+    expect(Number(getComputedStyle(audioLayer).zIndex)).toBe(3);
+
+    const rightLane = topRow.children[2] as HTMLElement;
+    expect(getComputedStyle(rightLane).zIndex).toBe("auto");
+    const optionsLayer = rightLane.firstElementChild as HTMLElement;
+    expect(
+      optionsLayer.querySelector('button[aria-label="Options"]'),
+    ).not.toBeNull();
+    expect(Number(getComputedStyle(optionsLayer).zIndex)).toBe(3);
+
+    const created = new Date(sampleTranscription("row-1").createdAt);
+    const dateText = new Intl.DateTimeFormat("en", {
+      dateStyle: "medium",
+    }).format(created);
+    const dateNode = Array.from(card.querySelectorAll("span")).find(
+      (node) => node.textContent === dateText,
+    );
+    expect(dateNode).toBeDefined();
+    expect(trigger.contains(dateNode ?? null)).toBe(false);
+    expect(getComputedStyle(dateNode as HTMLElement).zIndex).toBe("auto");
+
+    const cardStyles = (
+      typeof transcriptionCardSx === "function"
+        ? transcriptionCardSx(theme)
+        : transcriptionCardSx
+    ) as Record<string, unknown>;
+    expect(cardStyles["& > *"]).toBeUndefined();
+  });
+
+  it("opens only the clicked row's details through its details trigger and focuses it", async () => {
+    produceAppState((draft) => {
+      draft.transcriptionById["row-2"] = {
+        ...sampleTranscription("row-2"),
+        transcript: "second row transcript",
+      };
+      draft.transcriptions.transcriptionIds.push("row-2");
+    });
+    root = await mountNodes([
+      createElement(TranscriptionRow, { key: "row-1", id: "row-1" }),
+      createElement(TranscriptionRow, { key: "row-2", id: "row-2" }),
+    ]);
+
+    const trigger1 = requireElement<HTMLButtonElement>(
+      detailsRowCard("row-1"),
+      "[data-details-trigger]",
+    );
+    const trigger2 = requireElement<HTMLButtonElement>(
+      detailsRowCard("row-2"),
+      "[data-details-trigger]",
+    );
+    expect(trigger1).not.toBe(trigger2);
+
+    await act(() => {
+      trigger2.click();
+    });
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-2");
+    expect(document.activeElement).toBe(trigger2);
+
+    await act(() => {
+      trigger1.click();
+    });
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(2);
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenLastCalledWith(
+      "row-1",
+    );
+    expect(document.activeElement).toBe(trigger1);
+  });
+
+  it("keeps Copy, Retranscribe and disabled in-flight Retranscribe off details", async () => {
+    root = await mountSingleRow();
+    const trigger = requireElement<HTMLButtonElement>(
+      detailsRowCard("row-1"),
+      "[data-details-trigger]",
+    );
+
+    const copyButton = requireElement<HTMLButtonElement>(
+      document,
+      'button[aria-label="Copy text"]',
+    );
+    await act(() => {
+      copyButton.click();
+    });
+    expect(mocks.writeText).toHaveBeenCalledWith(
+      sampleTranscription("row-1").transcript,
+    );
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+    expect(trigger.contains(copyButton)).toBe(false);
+
+    const retranscribe = requireElement<HTMLButtonElement>(
+      document,
+      'button[aria-label="Retranscribe"]',
+    );
+    await act(() => {
+      retranscribe.click();
+    });
+    expect(mocks.openRetranscribeDialog).toHaveBeenCalledWith("row-1");
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+
+    await act(() => {
+      produceAppState((draft) => {
+        draft.transcriptions.retranscribingIds.push("row-1");
+      });
+    });
+    const inFlight = requireElement<HTMLButtonElement>(
+      document,
+      'button[aria-label="Retranscribing audio clip"]',
+    );
+    expect(inFlight.disabled).toBe(true);
+    await act(() => {
+      inFlight.click();
+    });
+    expect(mocks.openRetranscribeDialog).toHaveBeenCalledTimes(1);
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+    // Even if disabled styles set pointer-events: none on the button, its
+    // enclosing options pill layer is still above the details trigger.
+    const topRow = detailsRowCard("row-1").firstElementChild as HTMLElement;
+    const optionsLayer = topRow.children[2].firstElementChild as HTMLElement;
+    expect(optionsLayer.contains(inFlight)).toBe(true);
+    expect(Number(getComputedStyle(optionsLayer).zIndex)).toBe(3);
+  });
+
+  it("keeps playback button and waveform slider keyboard keys off details", async () => {
+    root = await mountSingleRow();
+    const trigger = requireElement<HTMLButtonElement>(
+      detailsRowCard("row-1"),
+      "[data-details-trigger]",
+    );
+
+    const play = requireElement<HTMLButtonElement>(
+      document,
+      'button[aria-label="Play audio"]',
+    );
+    await act(() => {
+      play.click();
+    });
+    expect(mocks.pillPlayClick).toHaveBeenCalledTimes(1);
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+    expect(trigger.contains(play)).toBe(false);
+
+    const slider = requireElement<HTMLElement>(
+      document,
+      '[role="slider"][aria-label="Playback position"]',
+    );
+    expect(trigger.contains(slider)).toBe(false);
+    const audioLayer = (
+      detailsRowCard("row-1").firstElementChild as HTMLElement
+    ).children[1] as HTMLElement;
+    expect(audioLayer.contains(play)).toBe(true);
+    expect(audioLayer.contains(slider)).toBe(true);
+    expect(Number(getComputedStyle(audioLayer).zIndex)).toBe(3);
+
+    await act(() => {
+      slider.focus();
+    });
+    expect(document.activeElement).toBe(slider);
+
+    const pressKey = (key: string) =>
+      act(() => {
+        slider.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+
+    await pressKey("ArrowRight");
+    expect(slider.getAttribute("aria-valuenow")).toBe("5");
+    await pressKey("ArrowLeft");
+    expect(slider.getAttribute("aria-valuenow")).toBe("0");
+    await pressKey("End");
+    expect(slider.getAttribute("aria-valuenow")).toBe("100");
+    await pressKey("Home");
+    expect(slider.getAttribute("aria-valuenow")).toBe("0");
+    await pressKey(" ");
+    const pill = requireElement(document, '[data-testid="audio-player-pill"]');
+    expect(pill.getAttribute("data-playing")).toBe("true");
+    expect(mocks.pillSliderKeyDown.mock.calls.map(([key]) => key)).toEqual([
+      "ArrowRight",
+      "ArrowLeft",
+      "End",
+      "Home",
+      " ",
+    ]);
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+  });
+
+  it("expands and collapses Show more without opening details", async () => {
+    const restore = stubOverflowForThisDescribe();
+    try {
+      root = await mountSingleRow();
+      const trigger = requireElement<HTMLButtonElement>(
+        detailsRowCard("row-1"),
+        "[data-details-trigger]",
+      );
+      const findToggle = (label: string) =>
+        Array.from(
+          detailsRowCard("row-1").querySelectorAll<HTMLButtonElement>("button"),
+        ).find((el) => el.textContent?.trim() === label);
+
+      const showMore = findToggle("Show more");
+      expect(showMore).toBeDefined();
+      expect(trigger.contains(showMore as HTMLElement)).toBe(false);
+      expect(
+        Number(getComputedStyle(showMore as HTMLElement).zIndex),
+      ).toBeGreaterThan(Number(getComputedStyle(trigger).zIndex));
+
+      await act(() => {
+        (showMore as HTMLButtonElement).click();
+      });
+      expect(findToggle("Show less")).toBeDefined();
+      expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+
+      await act(() => {
+        (findToggle("Show less") as HTMLButtonElement).click();
+      });
+      expect(findToggle("Show more")).toBeDefined();
+      expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it("opens the context menu on right-click on the card without opening details", async () => {
+    root = await renderRow(container);
+    const trigger = requireElement<HTMLButtonElement>(
+      detailsRowCard("row-1"),
+      "[data-details-trigger]",
+    );
+
+    // Right-click lands on the overlay button; contextmenu bubbles to row handler.
+    await act(() => {
+      trigger.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 60,
+          clientY: 40,
+        }),
+      );
+    });
+    let menu = document.querySelector('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(menuLabels(menu)).toEqual([
+      "Copy text",
+      "Copy ID",
+      "Transcription Details",
+      "Retranscribe",
+      "Delete",
+    ]);
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+
+    const findMenuItem = (name: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find(
+        (el) => el.textContent === name || el.textContent?.startsWith(name),
+      );
+
+    const copyText = findMenuItem("Copy text");
+    expect(copyText).toBeDefined();
+    await act(async () => {
+      (copyText as HTMLElement).click();
+      await Promise.resolve();
+    });
+    expect(mocks.writeText).toHaveBeenCalledWith(
+      sampleTranscription("row-1").transcript,
+    );
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+    await flushPopover();
+
+    // Copy ID item also runs its own action without details.
+    menu = await openContextMenu(container);
+    expect(menu).not.toBeNull();
+    const copyId = findMenuItem("Copy ID");
+    expect(copyId).toBeDefined();
+    await act(async () => {
+      (copyId as HTMLElement).click();
+      await Promise.resolve();
+    });
+    expect(mocks.writeText).toHaveBeenCalledWith("row-1");
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+    await flushPopover();
+  });
+
+  it("returns focus to the card details trigger when details closes", async () => {
+    const openDetailsInStore = (rowId: string) =>
+      produceAppState((draft) => {
+        draft.transcriptions.detailsDialogTranscriptionId = rowId;
+        draft.transcriptions.detailsDialogOpen = true;
+      });
+    mocks.openTranscriptionDetailsDialog
+      .mockImplementationOnce(openDetailsInStore)
+      .mockImplementationOnce(openDetailsInStore);
+
+    root = await mountDetailsHarness();
+    const trigger = requireElement<HTMLButtonElement>(
+      detailsRowCard("row-1"),
+      "[data-details-trigger]",
+    );
+
+    // Cycle 1: close via Escape on the focused element inside the dialog.
+    await act(() => {
+      trigger.click();
+    });
+    const dialog1 = requireElement(document.body, '[role="dialog"]');
+    expect(dialog1.textContent).toContain("Transcription Details");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(dialog1.contains(document.activeElement)).toBe(true);
+
+    const focusTarget1 = document.activeElement as HTMLElement;
+    await act(async () => {
+      focusTarget1.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Cycle 2: open again from the trigger and close via dialog Close button.
+    await act(() => {
+      trigger.click();
+    });
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    const closeButton = Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] button',
+      ),
+    ).find((el) => el.textContent?.includes("Close details"));
+    expect(closeButton).toBeDefined();
+    await act(async () => {
+      (closeButton as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps History loading skeleton cards free of focusables and pointer actions", async () => {
+    root = await mountNodes([
+      createElement(HistoryListSkeleton, { key: "skeleton", rows: 3 }),
+    ]);
+    const skeleton = requireElement<HTMLElement>(
+      document,
+      '[data-testid="history-list-skeleton"]',
+    );
+    expect(skeleton.getAttribute("role")).toBe("status");
+    expect(skeleton.getAttribute("aria-busy")).toBe("true");
+    expect(
+      skeleton.querySelectorAll(
+        "button, [data-details-trigger], [role='button'], [role='slider'], [tabindex], a[href]",
+      ),
+    ).toHaveLength(0);
+    expect(skeleton.querySelectorAll("a")).toHaveLength(0);
+
+    const skeletonRows = Array.from(skeleton.children) as HTMLElement[];
+    expect(skeletonRows).toHaveLength(3);
+    for (const rowWrapper of skeletonRows) {
+      const shell = rowWrapper.firstElementChild as HTMLElement;
+      expect(getComputedStyle(shell).position).toBe("relative");
+      expect(getComputedStyle(shell).pointerEvents).toBe("none");
+    }
   });
 });

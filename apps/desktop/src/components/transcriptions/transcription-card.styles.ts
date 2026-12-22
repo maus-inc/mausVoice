@@ -27,9 +27,8 @@ export const transcriptionCardSx = (
   px: 1.5,
   py: 1,
   borderRadius: `${theme.shape.borderRadius}px`,
-  "& > *": {
+  "& > :not([data-details-trigger])": {
     position: "relative",
-    zIndex: 1,
   },
   "&::before": {
     content: '""',
@@ -49,6 +48,38 @@ export const transcriptionCardSx = (
       background: hoverGradient(surfaces.dark.level1),
     },
   }),
+});
+
+/**
+ * Native details button stretched over a transcription card's plain surface.
+ *
+ * Sits inside the card as a sibling of the header, transcript and footer (never
+ * around them) so controls never nest inside a `<button>` (WCAG 4.1.2) and their
+ * clicks or keys never bubble through it. Non-interactive text and date wrappers
+ * keep `z-index: auto` below this button's `zIndex: 2`; only the compact player
+ * pill, options pill and Show more toggle rise to `zIndex: 3`. Because the button
+ * is inside the card, hovering or clicking it still keeps the card's `:hover`
+ * gradient active.
+ */
+export const transcriptionDetailsTriggerSx = (
+  theme: Theme,
+): SystemStyleObject<Theme> => ({
+  position: "absolute",
+  inset: 0,
+  zIndex: 2,
+  m: 0,
+  p: 0,
+  border: 0,
+  borderRadius: "inherit",
+  appearance: "none",
+  backgroundColor: "transparent",
+  cursor: "pointer",
+  WebkitTapHighlightColor: "transparent",
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: theme.vars?.palette.chrome,
+    outlineOffset: "2px",
+  },
 });
 
 /**

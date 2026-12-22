@@ -1,5 +1,6 @@
 import { Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
+import type { SystemStyleObject } from "@mui/system";
 import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
@@ -10,6 +11,7 @@ import {
   selectIsRetranscribing,
   selectTranscription,
 } from "./transcription-selectors";
+import { openTranscriptionDetailsDialog } from "../../actions/transcriptions.actions";
 import { formatShortTime } from "../../utils/date.utils";
 import { TypographyWithMore } from "../common/TypographyWithMore";
 import { AudioPlayerPill } from "./AudioPlayerPill";
@@ -19,6 +21,7 @@ import {
 } from "./TranscriptionOptionsMenu";
 import {
   transcriptionCardSx,
+  transcriptionDetailsTriggerSx,
   transcriptionDividerSx,
 } from "./transcription-card.styles";
 
@@ -91,7 +94,9 @@ const StatusChips = ({
   );
 };
 
-const footerExpandSx = (theme: Theme) => ({
+const footerExpandSx = (theme: Theme): SystemStyleObject<Theme> => ({
+  position: "relative",
+  zIndex: 3,
   textTransform: "none",
   minWidth: 0,
   minHeight: 20,
@@ -240,11 +245,23 @@ const TranscriptHeader = ({
       </Typography>
     </Box>
     {hasAudio ? (
-      <AudioPlayerPill
-        transcriptionId={id}
-        durationMs={durationMs}
-        disabled={isRetranscribing}
-      />
+      <Box
+        sx={{
+          position: "relative",
+          zIndex: 3,
+          display: "flex",
+          alignItems: "center",
+          flex: "0 1 236px",
+          maxWidth: 236,
+          minWidth: 0,
+        }}
+      >
+        <AudioPlayerPill
+          transcriptionId={id}
+          durationMs={durationMs}
+          disabled={isRetranscribing}
+        />
+      </Box>
     ) : null}
     <Box
       sx={{
@@ -255,14 +272,47 @@ const TranscriptHeader = ({
         justifyContent: "flex-end",
       }}
     >
-      <TranscriptionOptionsMenu
-        items={optionsItems}
-        quickActions={quickActions}
-        onOpenChange={onOpenChange}
-      />
+      <Box sx={{ position: "relative", zIndex: 3, display: "inline-flex" }}>
+        <TranscriptionOptionsMenu
+          items={optionsItems}
+          quickActions={quickActions}
+          onOpenChange={onOpenChange}
+        />
+      </Box>
     </Box>
   </Stack>
 );
+
+/**
+ * One focusable, native activation target for opening a row's details.
+ *
+ * Positioned over the card's non-action area as a sibling of every control
+ * inside the card. Focusing itself on click makes sure MUI Dialog's focus trap
+ * returns focus to this row's control when the dialog closes.
+ */
+const CardDetailsTrigger = ({ id }: { id: string }) => {
+  const intl = useIntl();
+  const handleOpenDetails = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.currentTarget.focus({ preventScroll: true });
+      openTranscriptionDetailsDialog(id);
+    },
+    [id],
+  );
+
+  return (
+    <Box
+      component="button"
+      type="button"
+      data-details-trigger="true"
+      aria-label={intl.formatMessage({
+        defaultMessage: "Transcription Details",
+      })}
+      onClick={handleOpenDetails}
+      sx={transcriptionDetailsTriggerSx}
+    />
+  );
+};
 
 export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   const intl = useIntl();
@@ -340,6 +390,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           onToggleExpanded={handleToggleExpanded}
           intl={intl}
         />
+        <CardDetailsTrigger id={id} />
       </Box>
       <Divider sx={transcriptionDividerSx} />
       {ctxMenu.renderMenu()}
