@@ -151,7 +151,7 @@ export default function DictionaryPage() {
           <Button
             data-dictionary-add
             variant="text"
-            startIcon={<Plus size={16} strokeWidth={2} />}
+            startIcon={<Plus size={16} strokeWidth={1.9} />}
             onClick={() => setIsAddDialogOpen(true)}
           >
             <FormattedMessage defaultMessage="Add" />
@@ -182,7 +182,7 @@ export default function DictionaryPage() {
               action={{
                 label: <FormattedMessage defaultMessage="Add a term" />,
                 onClick: () => setIsAddDialogOpen(true),
-                icon: <Plus size={16} strokeWidth={2} />,
+                icon: <Plus size={16} strokeWidth={1.9} />,
               }}
             />
           )
