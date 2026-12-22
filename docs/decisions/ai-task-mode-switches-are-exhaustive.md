@@ -1,4 +1,4 @@
-# Every AI task mode is switched exhaustively, not compared against one value
+# A task mode switch covers the whole union, not one value
 
 Date: 2026-12-21
 Status: accepted
@@ -16,12 +16,14 @@ two-branch shape in its own resolvers.
 ## Decision
 
 Every surface that answers which provider runs a task switches over the whole
-mode union and ends in a `never` arm. That is `resolveAiProviderSummary` for
-post-processing, and the transcription and post-processing rows of the Settings
-Overview card, which keep their own two-line presentation. A new mode is a
-compile error rather than a silently wrong row. Test fixtures take the real
-`PostProcessingMode` and `TranscriptionMode` types instead of a hand-narrowed
-union.
+mode union and ends in a `never` arm. A new mode is then a compile error rather
+than a silently wrong row. Test fixtures take the real `PostProcessingMode` and
+`TranscriptionMode` types instead of a hand-narrowed union.
+
+Three switches follow the rule today: `resolveAiProviderSummary` for post
+processing, and the transcription and post-processing rows of the Settings
+Overview card, which keep their own two-line presentation. The agent row does
+not yet, and the Consequences below say why.
 
 ## Consequences
 
