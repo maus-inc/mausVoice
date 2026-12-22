@@ -37,7 +37,11 @@ set(GGML_AVX512_BF16 OFF CACHE BOOL "" FORCE)
 # compiles the kernels Linux gets. src/cpu_requirements.rs still refuses a CPU
 # without F16C at startup, so no supported CPU executes an instruction it
 # lacks.
-if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+# This file is read twice, before and after CMake detects the target system, and
+# CMAKE_SYSTEM_NAME is empty on the first pass. The sentinel keeps the macro from
+# being appended twice. This file is only wired to the Windows x64 leg.
+if(NOT MAUS_MSVC_F16C_MACRO)
+  set(MAUS_MSVC_F16C_MACRO TRUE)
   set(CMAKE_C_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} /D__F16C__")
   set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} /D__F16C__")
 endif()
