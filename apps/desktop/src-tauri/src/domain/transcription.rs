@@ -91,4 +91,7 @@ pub struct Transcription {
     pub remote_status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_device_id: Option<String>,
+    /// True while a failed transcription's audio is still waiting for a retry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_pending: Option<bool>,
 }
