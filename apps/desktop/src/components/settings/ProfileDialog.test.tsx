@@ -58,6 +58,7 @@ const USER = {
  */
 describe("ProfileDialog", () => {
   let container: HTMLDivElement;
+  let dialogOpener: HTMLButtonElement | null = null;
   let root: Root;
 
   const render = () =>
@@ -157,6 +158,8 @@ describe("ProfileDialog", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    dialogOpener?.remove();
+    dialogOpener = null;
   });
 
   const open = () => {
@@ -496,9 +499,12 @@ describe("ProfileDialog", () => {
   });
 
   it("returns focus to the opener after the draft is discarded", async () => {
+    // Outside the React root, since React owns the container's children, and
+    // tracked so `afterEach` removes it even when an assertion throws.
     const opener = document.createElement("button");
     opener.textContent = "Open profile";
     document.body.appendChild(opener);
+    dialogOpener = opener;
     opener.focus();
     open();
     await type(requireElement(nameInput(), "the name field"), "Draft name");
@@ -522,7 +528,6 @@ describe("ProfileDialog", () => {
     // The discard path hands focus back through two nesting modals, which is
     // the step a keyboard user feels. It has to land on the opener.
     expect(document.activeElement).toBe(opener);
-    opener.remove();
   });
 
   it("closes without confirmation when unchanged", () => {
