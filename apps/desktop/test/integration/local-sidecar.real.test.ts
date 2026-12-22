@@ -1,0 +1,88 @@
+// Opt-in: drives the real desktop sidecar client against a real sidecar
+// binary. Set MAUS_LOCAL_SIDECAR_BIN to the built rust-transcription-cpu and
+// MAUS_LOCAL_SIDECAR_MODELS to a directory holding ggml-tiny.bin. Only the
+// Tauri shell and path adapters are replaced; every request, retry, timeout
+// and payload is the code the app runs.
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+
+const binary = process.env.MAUS_LOCAL_SIDECAR_BIN;
+const modelsParent = process.env.MAUS_LOCAL_SIDECAR_MODELS;
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: class {},
+  resolveResource: vi.fn().mockRejectedValue(new Error("not a bundle")),
+}));
+vi.mock("@tauri-apps/api/path", () => ({
+  appDataDir: vi
+    .fn()
+    .mockResolvedValue(modelsParent ?? "/tmp/rt-models-parent"),
+  join: async (...parts: string[]) => parts.join("/").replace(/\/+/gu, "/"),
+}));
+vi.mock("../../src/utils/secure-fetch.utils", () => ({
+  secureFetch: (url: string, init?: RequestInit) => fetch(url, init),
+}));
+vi.mock("../../src/utils/tauri-shell.utils", () => ({
+  spawnShellSidecar: async (input: {
+    options?: { env?: Record<string, string> };
+    onStdout?: (data: string) => void;
+    onStderr?: (data: string) => void;
+    onClose?: (payload: { code: number | null; signal: number | null }) => void;
+  }) => {
+    const child = spawn(binary!, {
+      env: { ...process.env, ...input.options?.env },
+    });
+    child.stdout.on("data", (chunk: Buffer) =>
+      input.onStdout?.(chunk.toString()),
+    );
+    child.stderr.on("data", (chunk: Buffer) =>
+      input.onStderr?.(chunk.toString()),
+    );
+    child.on("close", (code, signal) =>
+      input.onClose?.({ code, signal: signal ? 1 : null }),
+    );
+    return {
+      pid: child.pid ?? -1,
+      write: async () => {},
+      kill: async () => {
+        child.kill("SIGKILL");
+      },
+    };
+  },
+}));
+
+const { LocalTranscriptionSidecar } =
+  await import("../../src/sidecars/local-transcription.sidecar");
+
+const samples = (() => {
+  const wav = readFileSync("test/assets/transcript-0.wav");
+  const data = wav.subarray(44);
+  const out = new Float32Array(data.length / 2);
+  for (let i = 0; i < out.length; i += 1)
+    out[i] = data.readInt16LE(i * 2) / 32768;
+  return out;
+})();
+
+describe.runIf(Boolean(binary && modelsParent))(
+  "real sidecar transcription through the desktop client",
+  () => {
+    it("returns the transcript for a 44 second clip", async () => {
+      const sidecar = new LocalTranscriptionSidecar("cpu");
+      try {
+        const result = await sidecar.transcribe({
+          model: "tiny",
+          samples,
+          sampleRate: 44_100,
+          preferGpu: false,
+          signal: new AbortController().signal,
+        });
+        expect(result.segments.length).toBeGreaterThan(5);
+        expect(result.text).toContain("morning light");
+      } finally {
+        await sidecar.dispose();
+      }
+    }, 300_000);
+  },
+);

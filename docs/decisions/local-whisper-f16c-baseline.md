@@ -103,8 +103,15 @@ That is 7.4x on Tiny and 6.2x on Base on a 4 core sandbox, the same direction
 and close to the 6.9x and 7.9x recorded above on a different clip set.
 
 The runtime proof that the shipped baseline actually transcribes is separate
-from the timing. The F16C release build took all 44.1 s of the fixture in 12
-streamed chunks and returned this in 22.8 s on Tiny.
+from the timing, and the same fixture run through two different drivers shows
+why the flags have to be read back instead of inferred. A hand-written HTTP
+driver on the F16C build took 22.8 s for the full clip and the same driver on
+the F16C OFF build took the same 22.8 s, because the driver's chunk pacing
+dominated. `apps/desktop/test/integration/local-sidecar.real.test.ts` removes
+that noise by exercising the desktop's own client: 3.07 s on the F16C build
+against 18.82 s with F16C OFF, same clip, same machine, same asserted
+transcript. The F16C release build took all 44.1 s of the fixture in 12
+streamed chunks and returned this on Tiny.
 
     The morning light slipped through the blinds in thin bright stripes, turning
     dust into slow-moving constellations, and making the room feel briefly
