@@ -5,7 +5,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 /**
- * Every dialog has to resolve to an accessible name, by one of three routes.
+ * Every dialog must have an accessible-name route in its JSX structure.
  *
  * MUI's Dialog provides a generated title id to DialogTitle, so a bare
  * `<Dialog><DialogTitle>` is named even without an explicit
@@ -13,7 +13,9 @@ import { describe, expect, it } from "vitest";
  * label on one dialog cannot exempt a sibling or a nested dialog. The source is
  * parsed as TSX rather than scanned with a tag regex, so comments, string
  * literals and `>` characters inside JSX expressions are not mistaken for
- * dialog boundaries.
+ * dialog boundaries. It does not evaluate conditional rendering or dynamic
+ * values, nor does it inspect the rendered accessibility tree; runtime tests
+ * and the per-instance UI audit must establish those cases.
  */
 
 const REPO_ROOT = new URL("../../../../../", import.meta.url);
@@ -141,6 +143,34 @@ const hasRenderedReference = (
   return found;
 };
 
+const hasNonEmptyText = (expression: ts.Expression | undefined): boolean => {
+  if (!expression) return false;
+  if (
+    ts.isStringLiteral(expression) ||
+    ts.isNoSubstitutionTemplateLiteral(expression)
+  ) {
+    return expression.text.trim().length > 0;
+  }
+  if (
+    expression.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isIdentifier(expression) && expression.text === "undefined")
+  ) {
+    return false;
+  }
+  return true;
+};
+
+const hasAriaLabel = (opening: JsxOpening): boolean => {
+  const initializer = jsxAttribute(opening, "aria-label")?.initializer;
+  if (!initializer) return false;
+  if (ts.isStringLiteral(initializer))
+    return initializer.text.trim().length > 0;
+  if (ts.isJsxExpression(initializer)) {
+    return hasNonEmptyText(initializer.expression);
+  }
+  return false;
+};
+
 const hasPaperSlotLabel = (opening: JsxOpening): boolean => {
   const slotProps = jsxAttribute(opening, "slotProps")?.initializer;
   if (!slotProps || !ts.isJsxExpression(slotProps) || !slotProps.expression) {
@@ -159,7 +189,8 @@ const hasPaperSlotLabel = (opening: JsxOpening): boolean => {
   return paperValue.properties.some(
     (property) =>
       ts.isPropertyAssignment(property) &&
-      propertyName(property.name) === "aria-label",
+      propertyName(property.name) === "aria-label" &&
+      hasNonEmptyText(property.initializer),
   );
 };
 
@@ -185,11 +216,15 @@ const rendersTitle = (children: readonly ts.Node[]): boolean => {
 const labelReferences = (opening: JsxOpening): string[] => {
   const initializer = jsxAttribute(opening, "aria-labelledby")?.initializer;
   if (!initializer) return [];
-  if (ts.isStringLiteral(initializer)) return initializer.text.split(/\s+/);
+  if (ts.isStringLiteral(initializer)) {
+    const references = initializer.text.trim();
+    return references ? references.split(/\s+/) : [];
+  }
   if (
     ts.isJsxExpression(initializer) &&
     initializer.expression &&
-    ts.isIdentifier(initializer.expression)
+    ts.isIdentifier(initializer.expression) &&
+    initializer.expression.text !== "undefined"
   ) {
     return [initializer.expression.text];
   }
@@ -203,8 +238,8 @@ const findUnnamedDialogs = (
   dialogSites(source).flatMap((site, index) => {
     const opening = site.opening;
     const hasExplicitLabel =
-      jsxAttribute(opening, "aria-labelledby") !== undefined ||
-      jsxAttribute(opening, "aria-label") !== undefined ||
+      labelReferences(opening).length > 0 ||
+      hasAriaLabel(opening) ||
       hasPaperSlotLabel(opening);
     if (hasExplicitLabel || rendersTitle(site.children)) return [];
     return [`${sourceLabel} #${index + 1}`];
@@ -229,6 +264,27 @@ describe("dialog accessible names", () => {
       ),
     );
     expect(unnamed).toEqual([]);
+  });
+
+  it("does not treat empty or valueless label attributes as accessible names", () => {
+    const source = `
+      <Dialog aria-label />
+      <Dialog aria-label="" />
+      <Dialog aria-label={undefined} />
+      <Dialog aria-label={null} />
+      <Dialog aria-labelledby="  " />
+      <Dialog aria-labelledby={undefined} />
+      <Dialog slotProps={{ paper: { "aria-label": "" } }} />
+    `;
+    expect(findUnnamedDialogs(source)).toEqual([
+      "fixture.tsx #1",
+      "fixture.tsx #2",
+      "fixture.tsx #3",
+      "fixture.tsx #4",
+      "fixture.tsx #5",
+      "fixture.tsx #6",
+      "fixture.tsx #7",
+    ]);
   });
 
   it("does not let one dialog's title exempt an unnamed sibling", () => {
