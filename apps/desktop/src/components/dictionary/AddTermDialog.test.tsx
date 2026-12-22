@@ -536,7 +536,9 @@ it("copies replacement drafts in source-then-destination order", async () => {
       (button) => button.textContent?.trim() === "Copy text",
     )!;
     await act(async () => copy.click());
-    expect(clipboardWrite).toHaveBeenCalledWith("Maus\nmausVoice");
+    expect(clipboardWrite).toHaveBeenCalledWith(
+      "Original term: Maus\nReplacement term: mausVoice",
+    );
   } finally {
     act(() => root.unmount());
     host.remove();

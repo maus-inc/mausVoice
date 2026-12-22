@@ -400,13 +400,23 @@ const hasSavableTerm = ({
 const TermSaveFeedback = ({
   status,
   active,
-  draftToCopy,
+  isReplacement,
+  sourceValue,
+  destinationValue,
+  glossaryText,
 }: {
   status: "idle" | "saving" | "uncertain";
   active: boolean;
-  draftToCopy: string;
+  isReplacement: boolean;
+  sourceValue: string;
+  destinationValue: string;
+  glossaryText: string;
 }) => {
   const errorRef = useRef<HTMLDivElement>(null);
+  const intl = useIntl();
+  const draftToCopy = isReplacement
+    ? `${intl.formatMessage({ defaultMessage: "Original term" })}: ${sourceValue}\n${intl.formatMessage({ defaultMessage: "Replacement term" })}: ${destinationValue}`
+    : glossaryText;
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
@@ -603,18 +613,6 @@ const focusTermFieldAfterDialogEntry = (
   if (document.activeElement === paper) field?.focus();
 };
 
-const getTermDraftToCopy = ({
-  isReplacement,
-  source,
-  destination,
-  glossary,
-}: {
-  isReplacement: boolean;
-  source: string;
-  destination: string;
-  glossary: string;
-}) => (isReplacement ? `${source}\n${destination}` : glossary);
-
 export const AddTermDialog = ({
   open,
   onClose,
@@ -705,12 +703,10 @@ export const AddTermDialog = ({
           <TermSaveFeedback
             status={form.saveStatus}
             active={!confirmationActive}
-            draftToCopy={getTermDraftToCopy({
-              isReplacement: form.isReplacement,
-              source: form.sourceValue,
-              destination: form.destinationValue,
-              glossary: form.glossaryText,
-            })}
+            isReplacement={form.isReplacement}
+            sourceValue={form.sourceValue}
+            destinationValue={form.destinationValue}
+            glossaryText={form.glossaryText}
           />
         </DialogContent>
 
