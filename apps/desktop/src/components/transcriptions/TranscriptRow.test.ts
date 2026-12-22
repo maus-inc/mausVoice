@@ -586,11 +586,28 @@ describe("TranscriptionRow card activation", () => {
     const card = cardOf();
     expect(card).not.toBeNull();
     expect(card?.tabIndex).toBe(0);
+    // The activator names this transcription, not a generic label.
+    expect(card?.getAttribute("aria-label")).toContain("hello");
 
     const transcript = card?.querySelector("p");
     expect(transcript?.textContent).toContain("hello");
     await act(() => {
       transcript?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
+
+    // Non-button surface (the footer date) activates the card too.
+    mocks.openTranscriptionDetailsDialog.mockClear();
+    const dateLabel = new Intl.DateTimeFormat("en", {
+      dateStyle: "medium",
+    }).format(new Date(sampleTranscription("row-1").createdAt));
+    const dateEl = Array.from(container.querySelectorAll("span")).find(
+      (el) => el.textContent === dateLabel,
+    );
+    expect(dateEl).not.toBeNull();
+    await act(() => {
+      dateEl?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 
     expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");

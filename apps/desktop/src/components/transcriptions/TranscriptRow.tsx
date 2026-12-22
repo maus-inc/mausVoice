@@ -1,4 +1,12 @@
-import { Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Chip,
+  Divider,
+  Stack,
+  Typography,
+} from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
@@ -29,13 +37,13 @@ export type TranscriptionRowProps = {
 
 /**
  * Controls inside the card keep their own actions: a click that starts on
- * one of them (the player, quick actions, the options trigger, the expand
- * toggle) must never also activate the card beneath it. The card itself
- * carries `role="button"`, so a hit on the card is the one interactive
- * match that does count as card activation.
+ * one of them (the player and its scrub slider, quick actions, the options
+ * trigger, the expand toggle) must never also activate the card beneath
+ * it. The transcript activator carries `role="button"` and contains only
+ * text, so that one interactive match still counts as card activation.
  */
 const INTERACTIVE_DESCENDANT_SELECTOR =
-  'button, a, input, select, textarea, [contenteditable], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"]';
+  'button, a, input, select, textarea, [contenteditable], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"], [role="slider"], [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"]';
 
 const isCardActivationTarget = (
   target: EventTarget | null,
@@ -321,35 +329,58 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     setTranscriptExpanded((value) => !value);
   }, []);
 
+  // A click while the options menu is open dismisses the menu first;
+  // opening details too would bury the state the person picked from.
+  const openDetails = useCallback(() => {
+    if (menuOpen) {
+      return;
+    }
+    openTranscriptionDetailsDialog(id);
+  }, [id, menuOpen]);
+
   const handleCardClick = useCallback(
     (event: React.MouseEvent<HTMLElement>) => {
-      // A click while the options menu is open dismisses the menu first;
-      // opening details too would bury the state the person picked from.
-      if (menuOpen) {
-        return;
-      }
       if (!isCardActivationTarget(event.target, event.currentTarget)) {
         return;
       }
-      openTranscriptionDetailsDialog(id);
+      openDetails();
     },
-    [id, menuOpen],
+    [openDetails],
   );
 
-  const handleCardKeyDown = useCallback(
+  const handleDetailsClick = useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      event.stopPropagation();
+      openDetails();
+    },
+    [openDetails],
+  );
+
+  const handleDetailsKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLElement>) => {
-      // Only the card's own focus activates it; Enter/Space on an inner
-      // control belongs to that control's native activation.
+      // Only the activator's own focus activates it; Enter/Space on an
+      // inner control belongs to that control's native activation.
       if (event.target !== event.currentTarget) {
         return;
       }
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        openTranscriptionDetailsDialog(id);
+        openDetails();
       }
     },
-    [id],
+    [openDetails],
   );
+
+  const transcriptPreview = transcription?.transcript?.trim().slice(0, 80);
+  const detailsLabel = transcriptPreview
+    ? intl.formatMessage(
+        {
+          defaultMessage:
+            "Open transcription details from {date} at {time}: {preview}",
+        },
+        { date: dateLabel, time: timeLabel, preview: transcriptPreview },
+      )
+    : intl.formatMessage({ defaultMessage: "Open transcription details" });
 
   return (
     <Box
@@ -359,24 +390,8 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     >
       <Box
         data-menu-open={menuOpen ? "true" : undefined}
-        role="button"
-        tabIndex={0}
-        aria-label={intl.formatMessage({
-          defaultMessage: "Open transcription details",
-        })}
         onClick={handleCardClick}
-        onKeyDown={handleCardKeyDown}
-        sx={[
-          transcriptionCardSx,
-          (theme) => ({
-            cursor: "pointer",
-            "&:focus-visible": {
-              outline: "2px solid",
-              outlineColor: theme.vars?.palette.chrome,
-              outlineOffset: 2,
-            },
-          }),
-        ]}
+        sx={[transcriptionCardSx, { cursor: "pointer" }]}
       >
         <TranscriptHeader
           id={id}
@@ -388,18 +403,38 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           quickActions={quickActions}
           onOpenChange={setMenuOpen}
         />
-        <TypographyWithMore
-          variant="body2"
-          color="text.primary"
-          maxLines={3}
-          expanded={transcriptExpanded}
-          onExpandedChange={setTranscriptExpanded}
-          onOverflowChange={setTranscriptOverflowing}
-          hideToggle
-          sx={{ mt: 0.75, lineHeight: 1.36 }}
+        <ButtonBase
+          component="span"
+          role="button"
+          tabIndex={0}
+          aria-label={detailsLabel}
+          onClick={handleDetailsClick}
+          onKeyDown={handleDetailsKeyDown}
+          sx={(theme) => ({
+            display: "block",
+            width: "100%",
+            textAlign: "left",
+            borderRadius: 0.5,
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: theme.vars?.palette.chrome,
+              outlineOffset: 2,
+            },
+          })}
         >
-          {transcription?.transcript}
-        </TypographyWithMore>
+          <TypographyWithMore
+            variant="body2"
+            color="text.primary"
+            maxLines={3}
+            expanded={transcriptExpanded}
+            onExpandedChange={setTranscriptExpanded}
+            onOverflowChange={setTranscriptOverflowing}
+            hideToggle
+            sx={{ mt: 0.75, lineHeight: 1.36 }}
+          >
+            {transcription?.transcript}
+          </TypographyWithMore>
+        </ButtonBase>
         <TranscriptFooter
           dateLabel={dateLabel}
           isRemoteTranscript={isRemoteTranscript}
