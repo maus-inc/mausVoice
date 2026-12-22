@@ -202,7 +202,9 @@ const KeybindingsCard = ({
       ...getOnboardingStageCardSx(isDark),
       outlineOffset: 4,
       "&:focus-visible": {
-        outline: `2px solid ${theme.vars.palette.text.primary}`,
+        outline: isListening
+          ? "none"
+          : `2px solid ${theme.vars.palette.text.primary}`,
       },
     })}
   >
@@ -246,7 +248,14 @@ const KeybindingsCard = ({
         variant="outlined"
         onClick={onChangeShortcut}
         disabled={isListening}
-        sx={getOnboardingStageSecondaryButtonSx(isDark)}
+        aria-hidden={isListening || undefined}
+        tabIndex={isListening ? -1 : undefined}
+        sx={{
+          ...getOnboardingStageSecondaryButtonSx(isDark),
+          ...(isListening
+            ? { visibility: "hidden", pointerEvents: "none" }
+            : {}),
+        }}
       >
         <FormattedMessage defaultMessage="Change hotkey" />
       </Button>

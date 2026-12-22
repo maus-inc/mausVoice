@@ -1,3 +1,4 @@
+import { RADIUS_PILL } from "../../styles/radii";
 import { Lock, Monitor, User } from "lucide-react";
 import { Box, Stack, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
@@ -40,7 +41,7 @@ const ProfileAvatar = ({
       position: "relative",
       width: 96,
       height: 96,
-      borderRadius: 999,
+      borderRadius: RADIUS_PILL,
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
@@ -54,7 +55,7 @@ const ProfileAvatar = ({
       sx={{
         width: 72,
         height: 72,
-        borderRadius: 999,
+        borderRadius: RADIUS_PILL,
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -130,6 +131,7 @@ const ProfilePreviewStage = () => {
         sx={{
           pt: 2.5,
           width: "100%",
+          maxWidth: 296,
           borderTop: isDark ? hairline.dark(0.07) : hairline.light(0.07),
           alignItems: "center",
         }}

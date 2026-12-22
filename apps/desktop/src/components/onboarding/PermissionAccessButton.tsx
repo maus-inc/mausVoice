@@ -1,7 +1,8 @@
-import { RADIUS_INPUT } from "../../styles/radii";
 import { Check, ExternalLink } from "lucide-react";
-import { Button } from "@mui/material";
+import { alpha, Button } from "@mui/material";
 import { FormattedMessage } from "react-intl";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { getOnboardingStageSecondaryButtonSx } from "./onboarding-styles";
 
 type PermissionAccessButtonProps = {
   isAuthorized: boolean;
@@ -25,6 +26,7 @@ export const PermissionAccessButton = ({
   isRestricted = false,
   onAllow,
 }: PermissionAccessButtonProps) => {
+  const isDark = useIsDarkMode();
   if (isAuthorized) {
     return (
       <Button
@@ -32,7 +34,18 @@ export const PermissionAccessButton = ({
         color="success"
         startIcon={<Check size={16} strokeWidth={2.2} />}
         disabled
-        sx={{ alignSelf: "flex-start" }}
+        sx={(theme) => ({
+          alignSelf: "flex-start",
+          minHeight: 40,
+          px: 2,
+          borderRadius:
+            getOnboardingStageSecondaryButtonSx(isDark).borderRadius,
+          "&.Mui-disabled": {
+            color: (theme.vars ?? theme).palette.success.main,
+            borderColor: alpha(theme.palette.success.main, isDark ? 0.35 : 0.3),
+            bgcolor: alpha(theme.palette.success.main, isDark ? 0.1 : 0.06),
+          },
+        })}
       >
         <FormattedMessage defaultMessage="Access granted" />
       </Button>
@@ -48,10 +61,13 @@ export const PermissionAccessButton = ({
       variant="outlined"
       onClick={onAllow}
       disabled={requesting}
-      endIcon={<ExternalLink size={15} strokeWidth={1.9} />}
+      endIcon={<ExternalLink size={14} strokeWidth={1.9} />}
       sx={{
+        ...getOnboardingStageSecondaryButtonSx(isDark),
         alignSelf: "flex-start",
-        borderRadius: RADIUS_INPUT,
+        minHeight: 40,
+        px: 2,
+        fontSize: "0.875rem",
       }}
     >
       {isDenied ? (

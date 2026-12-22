@@ -6,6 +6,7 @@ import {
   goToOnboardingPage,
   setDidSignUpWithAccount,
 } from "../../actions/onboarding.actions";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import {
   applyOnboardingNameDraft,
   clearOnboardingLastName,
@@ -15,6 +16,7 @@ import {
   updateOnboardingLastName,
 } from "../../state/onboarding.state";
 import { produceAppState, useAppStore } from "../../store";
+import { highlight } from "../../styles/palette";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { isPersonalUseEnabled } from "../../utils/personal-use.utils";
 import {
@@ -85,10 +87,18 @@ const decideNamePrefill = (
 
 export const SignInNameStep = () => {
   const intl = useIntl();
+  const isDark = useIsDarkMode();
   const firstId = useId();
   const lastId = useId();
   const prefilledNameSource = useRef<string | null>(null);
   const firstNameRef = useRef<HTMLInputElement | null>(null);
+  const inputSx = {
+    "& .MuiOutlinedInput-root": {
+      minHeight: 44,
+      borderRadius: RADIUS_INPUT,
+      bgcolor: isDark ? highlight(0.03) : "background.paper",
+    },
+  };
 
   useEffect(() => {
     firstNameRef.current?.focus();
@@ -244,9 +254,7 @@ export const SignInNameStep = () => {
                 inputRef={firstNameRef}
                 autoComplete="given-name"
                 fullWidth
-                sx={{
-                  "& .MuiOutlinedInput-root": { borderRadius: RADIUS_INPUT },
-                }}
+                sx={inputSx}
                 slotProps={{
                   htmlInput: {
                     "data-mausvoice-ignore": "true",
@@ -284,9 +292,7 @@ export const SignInNameStep = () => {
                 onBlur={handleLastNameBlur}
                 autoComplete="family-name"
                 fullWidth
-                sx={{
-                  "& .MuiOutlinedInput-root": { borderRadius: RADIUS_INPUT },
-                }}
+                sx={inputSx}
                 slotProps={{
                   htmlInput: {
                     "data-mausvoice-ignore": "true",

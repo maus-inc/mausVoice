@@ -1,4 +1,4 @@
-import { RADIUS_CARD, RADIUS_CONTROL, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_CONTROL, RADIUS_PILL } from "../../styles/radii";
 import {
   Check,
   ChevronRight,
@@ -7,7 +7,7 @@ import {
   ShieldAlert,
   TriangleAlert,
 } from "lucide-react";
-import { Alert, Box, Button, Chip, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { FormattedMessage } from "react-intl";
 import {
@@ -19,11 +19,12 @@ import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import type { OnboardingPageKey } from "../../state/onboarding.state";
 import { produceAppState, useAppStore } from "../../store";
 import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
-import { ink } from "../../styles/palette";
+import { highlight, ink } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import type { PermissionStatus } from "../../types/permission.types";
 import { isPermissionAuthorized } from "../../utils/permission.utils";
+import { getOnboardingStageCardSx } from "./onboarding-styles";
 import {
   BackButton,
   DualPaneLayout,
@@ -58,6 +59,114 @@ type PermissionOnboardingStepProps = {
   }) => ReactNode;
 };
 
+const SettingsTogglePreview = ({
+  authorized,
+  isDark,
+}: {
+  authorized: boolean;
+  isDark: boolean;
+}) => {
+  const trackBg = isDark ? highlight(0.12) : ink(0.12);
+  const trackBorder = isDark ? hairline.dark(0.08) : hairline.light(0.06);
+  return (
+    <Box
+      aria-hidden="true"
+      sx={{
+        width: 42,
+        height: 24,
+        borderRadius: RADIUS_PILL,
+        bgcolor: authorized ? "success.main" : trackBg,
+        border: authorized ? "1px solid transparent" : trackBorder,
+        position: "relative",
+        flexShrink: 0,
+        transition: cssTransition(
+          "background-color, border-color",
+          duration.base,
+          easeOutQuint,
+        ),
+      }}
+    >
+      <Box
+        sx={{
+          position: "absolute",
+          top: "2px",
+          left: "2px",
+          width: "18px",
+          height: "18px",
+          borderRadius: RADIUS_PILL,
+          bgcolor: highlight(0.98),
+          boxShadow: `0 1px 3px ${ink(0.26)}`,
+          transform: authorized ? "translateX(18px)" : "translateX(0)",
+          transition: cssTransition("transform", duration.base, easeOutQuint),
+        }}
+      />
+    </Box>
+  );
+};
+
+const SettingsWindowTitlebar = ({
+  sectionLabel,
+  isDark,
+}: {
+  sectionLabel: ReactNode;
+  isDark: boolean;
+}) => (
+  <Stack
+    direction="row"
+    spacing={1.5}
+    sx={{
+      alignItems: "center",
+      px: 2,
+      py: 1.35,
+      borderBottom: isDark ? hairline.dark(0.06) : hairline.light(0.06),
+      bgcolor: isDark ? highlight(0.02) : ink(0.018),
+    }}
+  >
+    <Stack direction="row" spacing="6px" aria-hidden="true">
+      {[0, 1, 2].map((dot) => (
+        <Box
+          key={dot}
+          sx={{
+            width: "8px",
+            height: "8px",
+            borderRadius: RADIUS_PILL,
+            bgcolor: isDark ? highlight(0.18) : ink(0.16),
+          }}
+        />
+      ))}
+    </Stack>
+    <Stack
+      direction="row"
+      spacing={0.45}
+      sx={{
+        alignItems: "center",
+        color: "text.secondary",
+        minWidth: 0,
+        flexWrap: "wrap",
+      }}
+    >
+      <Typography variant="caption" sx={{ fontSize: "0.72rem" }}>
+        <FormattedMessage defaultMessage="System Settings" />
+      </Typography>
+      <ChevronRight size={11} strokeWidth={1.8} aria-hidden="true" />
+      <Typography variant="caption" sx={{ fontSize: "0.72rem" }}>
+        <FormattedMessage defaultMessage="Privacy & Security" />
+      </Typography>
+      <ChevronRight size={11} strokeWidth={1.8} aria-hidden="true" />
+      <Typography
+        variant="caption"
+        sx={{
+          fontSize: "0.72rem",
+          color: "text.primary",
+          fontWeight: 560,
+        }}
+      >
+        {sectionLabel}
+      </Typography>
+    </Stack>
+  </Stack>
+);
+
 const PermissionSettingsPreview = ({
   icon: Icon,
   sectionLabel,
@@ -73,32 +182,15 @@ const PermissionSettingsPreview = ({
 }) => {
   const isDark = useIsDarkMode();
   return (
-    <Stack spacing={2.5} sx={{ width: "100%", maxWidth: 360 }}>
-      <Stack
-        direction="row"
-        spacing={0.5}
-        sx={{
-          alignItems: "center",
-          justifyContent: "center",
-          color: "text.secondary",
-          flexWrap: "wrap",
-        }}
-      >
-        <Typography variant="caption">
-          <FormattedMessage defaultMessage="System Settings" />
-        </Typography>
-        <ChevronRight size={12} strokeWidth={1.85} aria-hidden="true" />
-        <Typography variant="caption">
-          <FormattedMessage defaultMessage="Privacy & Security" />
-        </Typography>
-        <ChevronRight size={12} strokeWidth={1.85} aria-hidden="true" />
-        <Typography
-          variant="caption"
-          sx={{ color: "text.primary", fontWeight: 560 }}
-        >
-          {sectionLabel}
-        </Typography>
-      </Stack>
+    <Box
+      sx={{
+        width: "100%",
+        maxWidth: 420,
+        overflow: "hidden",
+        ...getOnboardingStageCardSx(isDark),
+      }}
+    >
+      <SettingsWindowTitlebar sectionLabel={sectionLabel} isDark={isDark} />
 
       <Stack
         direction="row"
@@ -106,31 +198,26 @@ const PermissionSettingsPreview = ({
         sx={{
           alignItems: "center",
           justifyContent: "space-between",
-          px: 2.25,
-          py: 2,
-          borderRadius: RADIUS_CARD,
-          bgcolor: isDark ? "level1" : "background.paper",
-          border: isDark ? hairline.dark(0.09) : hairline.light(0.08),
-          boxShadow: isDark
-            ? `0 18px 40px -20px ${ink(0.72)}`
-            : `0 18px 42px -22px ${ink(0.16)}`,
+          px: 2.5,
+          py: 2.75,
         }}
       >
         <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
           <Box
             aria-hidden="true"
             sx={{
-              width: 36,
-              height: 36,
+              width: 38,
+              height: 38,
               borderRadius: RADIUS_CONTROL,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              bgcolor: "action.selected",
+              bgcolor: isDark ? highlight(0.04) : ink(0.024),
+              border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
               color: "text.primary",
             }}
           >
-            <Icon size={17} strokeWidth={1.8} />
+            <Icon size={17} strokeWidth={1.75} />
           </Box>
           <Box>
             <Typography variant="body2" sx={{ fontWeight: 560 }}>
@@ -142,43 +229,53 @@ const PermissionSettingsPreview = ({
           </Box>
         </Stack>
 
-        <Box
-          aria-hidden="true"
-          sx={{
-            width: 40,
-            height: 24,
-            borderRadius: RADIUS_PILL,
-            bgcolor: authorized ? "success.main" : "action.selected",
-            position: "relative",
-            flexShrink: 0,
-            transition: cssTransition(
-              "background-color",
-              duration.base,
-              easeOutQuint,
-            ),
-          }}
-        >
-          <Box
-            sx={{
-              position: "absolute",
-              top: 3,
-              left: 3,
-              width: 18,
-              height: 18,
-              borderRadius: RADIUS_PILL,
-              bgcolor: "background.paper",
-              transform: authorized ? "translateX(16px)" : "translateX(0)",
-              transition: cssTransition(
-                "transform",
-                duration.base,
-                easeOutQuint,
-              ),
-            }}
-          />
-        </Box>
+        <SettingsTogglePreview authorized={authorized} isDark={isDark} />
       </Stack>
-    </Stack>
+    </Box>
   );
+};
+
+const resolvePermissionStatus = (flags: {
+  isAuthorized: boolean;
+  isRestricted: boolean;
+  isDenied: boolean;
+  isUnavailable: boolean;
+  isDark: boolean;
+}) => {
+  if (flags.isAuthorized) {
+    return {
+      dot: "success.main",
+      color: "success.main",
+      icon: <Check size={12} strokeWidth={2.2} aria-hidden="true" />,
+      label: <FormattedMessage defaultMessage="Authorized" />,
+    };
+  }
+  if (flags.isRestricted) {
+    return {
+      dot: "error.main",
+      color: "error.main",
+      icon: <ShieldAlert size={12} strokeWidth={2} aria-hidden="true" />,
+      label: <FormattedMessage defaultMessage="Restricted" />,
+    };
+  }
+  if (flags.isDenied) {
+    return {
+      dot: "warning.main",
+      color: "warning.main",
+      icon: <TriangleAlert size={12} strokeWidth={2} aria-hidden="true" />,
+      label: <FormattedMessage defaultMessage="Denied" />,
+    };
+  }
+  return {
+    dot: flags.isDark ? highlight(0.28) : ink(0.28),
+    color: "text.secondary",
+    icon: null,
+    label: flags.isUnavailable ? (
+      <FormattedMessage defaultMessage="Status unavailable" />
+    ) : (
+      <FormattedMessage defaultMessage="Not granted yet" />
+    ),
+  };
 };
 
 const PermissionStatusChip = ({
@@ -192,51 +289,44 @@ const PermissionStatusChip = ({
   isDenied: boolean;
   isUnavailable: boolean;
 }) => {
-  if (isAuthorized) {
-    return (
-      <Chip
-        size="small"
-        color="success"
-        icon={<Check size={12} strokeWidth={2.2} />}
-        label={<FormattedMessage defaultMessage="Authorized" />}
-      />
-    );
-  }
-  if (isRestricted) {
-    return (
-      <Chip
-        size="small"
-        color="error"
-        icon={<ShieldAlert size={12} strokeWidth={2} />}
-        label={<FormattedMessage defaultMessage="Restricted" />}
-      />
-    );
-  }
-  if (isDenied) {
-    return (
-      <Chip
-        size="small"
-        color="warning"
-        icon={<TriangleAlert size={12} strokeWidth={2} />}
-        label={<FormattedMessage defaultMessage="Denied" />}
-      />
-    );
-  }
-  if (isUnavailable) {
-    return (
-      <Chip
-        size="small"
-        variant="outlined"
-        label={<FormattedMessage defaultMessage="Status unavailable" />}
-      />
-    );
-  }
+  const isDark = useIsDarkMode();
+  const status = resolvePermissionStatus({
+    isAuthorized,
+    isRestricted,
+    isDenied,
+    isUnavailable,
+    isDark,
+  });
+
   return (
-    <Chip
-      size="small"
-      variant="outlined"
-      label={<FormattedMessage defaultMessage="Not granted yet" />}
-    />
+    <Stack
+      direction="row"
+      spacing={0.85}
+      sx={{
+        alignItems: "center",
+        color: status.color,
+        fontSize: "0.78rem",
+        fontWeight: 540,
+      }}
+    >
+      {status.icon ?? (
+        <Box
+          aria-hidden="true"
+          sx={{
+            width: "6px",
+            height: "6px",
+            borderRadius: RADIUS_PILL,
+            bgcolor: status.dot,
+          }}
+        />
+      )}
+      <Typography
+        variant="caption"
+        sx={{ color: "inherit", fontSize: "inherit", fontWeight: "inherit" }}
+      >
+        {status.label}
+      </Typography>
+    </Stack>
   );
 };
 
@@ -469,17 +559,20 @@ export const PermissionOnboardingStep = (
     goToOnboardingPage(props.nextPage, "skip");
   };
 
+  const stepActions = (
+    <PermissionStepActionsBar
+      isAuthorized={isAuthorized}
+      skipLabel={props.skipLabel}
+      onSkip={handleSkip}
+      onContinue={handleContinue}
+    />
+  );
+
   const form = (
     <OnboardingFormLayout
       back={<BackButton />}
-      actions={
-        <PermissionStepActionsBar
-          isAuthorized={isAuthorized}
-          skipLabel={props.skipLabel}
-          onSkip={handleSkip}
-          onContinue={handleContinue}
-        />
-      }
+      actions={stepActions}
+      hideActionsBelowMd
     >
       <Stack spacing={2.5}>
         <OnboardingFormHeader title={props.title} subtitle={props.subtitle} />
@@ -519,6 +612,7 @@ export const PermissionOnboardingStep = (
 
   return (
     <DualPaneLayout
+      flex={[0.96, 1.04]}
       left={form}
       right={
         <PermissionSettingsPreview
@@ -529,6 +623,8 @@ export const PermissionOnboardingStep = (
           waitingLabel={props.previewWaitingLabel}
         />
       }
+      narrowActions={stepActions}
+      stackBelowMd
     />
   );
 };
