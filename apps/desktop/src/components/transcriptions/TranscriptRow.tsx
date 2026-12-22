@@ -2,6 +2,7 @@ import { Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
+import { openTranscriptionDetailsDialog } from "../../actions/transcriptions.actions";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
 import { ink, onDark } from "../../styles/palette";
 import { cssTransition, duration } from "../../styles/motion";
@@ -24,6 +25,27 @@ import {
 
 export type TranscriptionRowProps = {
   id: string;
+};
+
+/**
+ * Controls inside the card keep their own actions: a click that starts on
+ * one of them (the player, quick actions, the options trigger, the expand
+ * toggle) must never also activate the card beneath it. The card itself
+ * carries `role="button"`, so a hit on the card is the one interactive
+ * match that does count as card activation.
+ */
+const INTERACTIVE_DESCENDANT_SELECTOR =
+  'button, a, input, select, textarea, [contenteditable], [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="switch"], [role="checkbox"], [role="radio"]';
+
+const isCardActivationTarget = (
+  target: EventTarget | null,
+  currentTarget: HTMLElement,
+): boolean => {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  const hit = target.closest(INTERACTIVE_DESCENDANT_SELECTOR);
+  return hit === null || hit === currentTarget;
 };
 
 const resolveTimeAndDate = (
@@ -299,6 +321,36 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     setTranscriptExpanded((value) => !value);
   }, []);
 
+  const handleCardClick = useCallback(
+    (event: React.MouseEvent<HTMLElement>) => {
+      // A click while the options menu is open dismisses the menu first;
+      // opening details too would bury the state the person picked from.
+      if (menuOpen) {
+        return;
+      }
+      if (!isCardActivationTarget(event.target, event.currentTarget)) {
+        return;
+      }
+      openTranscriptionDetailsDialog(id);
+    },
+    [id, menuOpen],
+  );
+
+  const handleCardKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLElement>) => {
+      // Only the card's own focus activates it; Enter/Space on an inner
+      // control belongs to that control's native activation.
+      if (event.target !== event.currentTarget) {
+        return;
+      }
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openTranscriptionDetailsDialog(id);
+      }
+    },
+    [id],
+  );
+
   return (
     <Box
       component="div"
@@ -307,7 +359,24 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     >
       <Box
         data-menu-open={menuOpen ? "true" : undefined}
-        sx={transcriptionCardSx}
+        role="button"
+        tabIndex={0}
+        aria-label={intl.formatMessage({
+          defaultMessage: "Open transcription details",
+        })}
+        onClick={handleCardClick}
+        onKeyDown={handleCardKeyDown}
+        sx={[
+          transcriptionCardSx,
+          (theme) => ({
+            cursor: "pointer",
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: theme.vars?.palette.chrome,
+              outlineOffset: 2,
+            },
+          }),
+        ]}
       >
         <TranscriptHeader
           id={id}

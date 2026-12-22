@@ -575,6 +575,98 @@ describe("TranscriptionRow retranscribe icon states", () => {
   });
 });
 
+describe("TranscriptionRow card activation", () => {
+  const cardOf = () =>
+    container.querySelector<HTMLElement>(
+      "[data-transcription-row='row-1'] [role='button']",
+    );
+
+  it("opens details when the card surface is clicked", async () => {
+    root = await renderRow(container);
+    const card = cardOf();
+    expect(card).not.toBeNull();
+    expect(card?.tabIndex).toBe(0);
+
+    const transcript = card?.querySelector("p");
+    expect(transcript?.textContent).toContain("hello");
+    await act(() => {
+      transcript?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
+  });
+
+  it("does not open details when a quick action button is clicked", async () => {
+    root = await renderRow(container);
+    const copy = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy text"]',
+    );
+    expect(copy).not.toBeNull();
+
+    await act(() => {
+      copy?.click();
+    });
+
+    expect(mocks.writeText).toHaveBeenCalled();
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+  });
+
+  it("does not open details when the options trigger is clicked", async () => {
+    root = await renderRow(container);
+    await openOptionsMenu(container);
+
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+  });
+
+  it("opens details with Enter and Space from the focused card", async () => {
+    root = await renderRow(container);
+    const card = cardOf();
+    expect(card?.getAttribute("aria-label")).toBeTruthy();
+
+    await act(() => {
+      card?.focus();
+      card?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
+
+    mocks.openTranscriptionDetailsDialog.mockClear();
+    await act(() => {
+      card?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: " ", bubbles: true }),
+      );
+    });
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
+  });
+
+  it("ignores Enter originating on an inner button", async () => {
+    root = await renderRow(container);
+    const copy = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy text"]',
+    );
+
+    await act(() => {
+      copy?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+  });
+
+  it("dismisses an open options menu instead of opening details on card click", async () => {
+    root = await renderRow(container);
+    await openOptionsMenu(container);
+
+    await act(() => {
+      cardOf()?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+
+    expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+  });
+});
+
 describe("TranscriptionRow context menu", () => {
   const openMenu = async () => {
     root = await renderRow(container);
