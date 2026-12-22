@@ -153,6 +153,9 @@ const owningContext = (lines, index) => {
 // Every toolchain file the release, desktop-build and sidecar-test workflows
 // feed to CMake. The transcription sidecar ships as a compiled binary, so the
 // baseline these files select is the baseline every user's CPU must meet.
+const MSVC_F16C_FILE =
+  "packages/rust_transcription/cmake/msvc-f16c.cmake";
+
 const TOOLCHAINS = {
   linux: "packages/rust_transcription/cmake/linux-ci-toolchain.cmake",
   macos: "packages/rust_transcription/cmake/macos-ci-toolchain.cmake",
@@ -299,11 +302,19 @@ describe("transcription sidecar CPU baseline", () => {
       // MSVC has no F16C switch and ggml only declares GGML_F16C for compilers
       // that are not MSVC, so the option above is inert there. Without the
       // macro the Windows binary compiles no F16C kernel and the shipped
-      // artifact keeps the scalar conversion path the issue measured.
+      // artifact keeps the scalar conversion path the issue measured. The
+      // Visual Studio generator also ignores CMAKE_C_FLAGS, so the definition
+      // has to arrive through the project hook.
       if (platform === "windows") {
         assert.ok(
-          lines.some((line) => /\/D__F16C__/.test(line)),
-          "the MSVC build must define __F16C__ directly, or GGML_F16C compiles nothing",
+          lines.some((line) => line.includes("CMAKE_PROJECT_INCLUDE")),
+          "the MSVC build must inject the F16C definition through CMAKE_PROJECT_INCLUDE, because the Visual Studio generator ignores CMAKE_C_FLAGS",
+        );
+        assert.ok(
+          activeLines(read(MSVC_F16C_FILE)).some((line) =>
+            line.includes("add_compile_definitions(__F16C__)"),
+          ),
+          `${MSVC_F16C_FILE} must define __F16C__, or GGML_F16C compiles nothing on MSVC`,
         );
       }
     });
