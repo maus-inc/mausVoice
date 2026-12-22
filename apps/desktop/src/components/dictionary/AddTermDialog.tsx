@@ -1,4 +1,5 @@
 import { ArrowDown, Check, Copy } from "lucide-react";
+import type { Theme } from "@mui/material/styles";
 import {
   Alert,
   Box,
@@ -500,6 +501,120 @@ const TermDiscardConfirmation = ({
   />
 );
 
+const termDialogPaperSx = (theme: Theme) => ({
+  ...(typeof chromeDialogPaperSx === "function"
+    ? chromeDialogPaperSx(theme)
+    : {}),
+  containerType: "inline-size",
+  "@media (max-width: 480px) and (max-height: 500px)": {
+    m: 1.5,
+    width: "calc(100% - 24px)",
+    maxHeight: "calc(100% - 24px)",
+  },
+  "@container (max-width: 340px)": {
+    "& .MuiDialogTitle-root": {
+      flexShrink: 0,
+      px: 1.5,
+      py: 1.5,
+      overflowWrap: "anywhere",
+    },
+    "& .MuiDialogContent-root": {
+      flex: "1 1 auto",
+      minHeight: 0,
+      overflowY: "auto",
+      px: 1.5,
+    },
+    "& .MuiDialogActions-root": {
+      display: "flex",
+      flex: "0 0 auto",
+      flexWrap: "nowrap",
+      gap: 0.5,
+      justifyContent: "space-between",
+      px: 1,
+      py: 0.5,
+      "& > :not(style) ~ :not(style)": { ml: 0 },
+      "& > .MuiButton-root": {
+        minWidth: 0,
+        px: 1,
+        py: 0.5,
+        fontSize: "0.8125rem",
+        whiteSpace: "nowrap",
+      },
+    },
+  },
+});
+
+const TermDialogDescription = ({
+  isReplacement,
+}: {
+  isReplacement: boolean;
+}) => (
+  <Typography
+    variant="body2"
+    sx={{ color: "text.secondary", textWrap: "pretty" }}
+  >
+    {isReplacement ? (
+      <FormattedMessage defaultMessage="Replace one word or phrase with another whenever mausVoice hears it." />
+    ) : (
+      <FormattedMessage defaultMessage="Add words mausVoice should expect, so it spells names and jargon the way you do. Add multiple terms at once by putting each on a new line." />
+    )}
+  </Typography>
+);
+
+const TermDialogAddButton = ({
+  saveStatus,
+  canSave,
+  isReplacement,
+  termCount,
+  onSave,
+}: {
+  saveStatus: "idle" | "saving" | "uncertain";
+  canSave: boolean;
+  isReplacement: boolean;
+  termCount: number;
+  onSave: () => void;
+}) => (
+  <Button
+    variant="contained"
+    startIcon={
+      saveStatus === "saving" ? undefined : (
+        <Check size={18} strokeWidth={1.9} aria-hidden />
+      )
+    }
+    onClick={onSave}
+    aria-disabled={saveStatus !== "idle" || undefined}
+    disabled={!canSave}
+    sx={{ '&[aria-disabled="true"]': { opacity: 0.55 } }}
+  >
+    {saveStatus === "saving" ? (
+      <FormattedMessage defaultMessage="Saving..." />
+    ) : (
+      <AddButtonLabel isReplacement={isReplacement} termCount={termCount} />
+    )}
+  </Button>
+);
+
+const focusTermFieldAfterDialogEntry = (
+  paper: HTMLDivElement | null,
+  field: HTMLTextAreaElement | null,
+) => {
+  // The focus trap can win over autoFocus while the dialog opens. Never
+  // override a control the user has already focused.
+  if (document.activeElement === paper) field?.focus();
+};
+
+const getTermDraftToCopy = ({
+  isReplacement,
+  source,
+  destination,
+  glossary,
+}: {
+  isReplacement: boolean;
+  source: string;
+  destination: string;
+  glossary: string;
+}) => (isReplacement ? `${source}\n${destination}` : glossary);
+
 export const AddTermDialog = ({
   open,
   onClose,
@@ -549,57 +664,14 @@ export const AddTermDialog = ({
         slotProps={{
           paper: {
             ref: paperRef,
-            sx: (theme) => ({
-              ...(typeof chromeDialogPaperSx === "function"
-                ? chromeDialogPaperSx(theme)
-                : {}),
-              containerType: "inline-size",
-              "@media (max-width: 480px) and (max-height: 500px)": {
-                m: 1.5,
-                width: "calc(100% - 24px)",
-                maxHeight: "calc(100% - 24px)",
-              },
-              "@container (max-width: 340px)": {
-                "& .MuiDialogTitle-root": {
-                  flexShrink: 0,
-                  px: 1.5,
-                  py: 1.5,
-                  overflowWrap: "anywhere",
-                },
-                "& .MuiDialogContent-root": {
-                  flex: "1 1 auto",
-                  minHeight: 0,
-                  overflowY: "auto",
-                  px: 1.5,
-                },
-                "& .MuiDialogActions-root": {
-                  display: "flex",
-                  flex: "0 0 auto",
-                  flexWrap: "nowrap",
-                  gap: 0.5,
-                  justifyContent: "space-between",
-                  px: 1,
-                  py: 0.5,
-                  "& > :not(style) ~ :not(style)": { ml: 0 },
-                  "& > .MuiButton-root": {
-                    minWidth: 0,
-                    px: 1,
-                    py: 0.5,
-                    fontSize: "0.8125rem",
-                    whiteSpace: "nowrap",
-                  },
-                },
-              },
-            }),
+            sx: termDialogPaperSx,
           },
           transition: {
-            onEntered: () => {
-              // The focus trap can win over autoFocus while the dialog opens.
-              // Never override a control the user has already focused.
-              if (document.activeElement === paperRef.current) {
-                glossaryInputRef.current?.focus();
-              }
-            },
+            onEntered: () =>
+              focusTermFieldAfterDialogEntry(
+                paperRef.current,
+                glossaryInputRef.current,
+              ),
           },
         }}
       >
@@ -608,16 +680,7 @@ export const AddTermDialog = ({
         </DialogTitleWithClose>
 
         <DialogContent>
-          <Typography
-            variant="body2"
-            sx={{ color: "text.secondary", textWrap: "pretty" }}
-          >
-            {form.isReplacement ? (
-              <FormattedMessage defaultMessage="Replace one word or phrase with another whenever mausVoice hears it." />
-            ) : (
-              <FormattedMessage defaultMessage="Add words mausVoice should expect, so it spells names and jargon the way you do. Add multiple terms at once by putting each on a new line." />
-            )}
-          </Typography>
+          <TermDialogDescription isReplacement={form.isReplacement} />
 
           <ReplacementModeToggle
             checked={form.isReplacement}
@@ -642,11 +705,12 @@ export const AddTermDialog = ({
           <TermSaveFeedback
             status={form.saveStatus}
             active={!confirmationActive}
-            draftToCopy={
-              form.isReplacement
-                ? `${form.sourceValue}\n${form.destinationValue}`
-                : form.glossaryText
-            }
+            draftToCopy={getTermDraftToCopy({
+              isReplacement: form.isReplacement,
+              source: form.sourceValue,
+              destination: form.destinationValue,
+              glossary: form.glossaryText,
+            })}
           />
         </DialogContent>
 
@@ -654,27 +718,13 @@ export const AddTermDialog = ({
           <Button variant="text" onClick={requestClose}>
             <FormattedMessage defaultMessage="Cancel" />
           </Button>
-          <Button
-            variant="contained"
-            startIcon={
-              form.saveStatus === "saving" ? undefined : (
-                <Check size={18} strokeWidth={1.9} aria-hidden />
-              )
-            }
-            onClick={() => void form.save()}
-            aria-disabled={form.saveStatus !== "idle" || undefined}
-            disabled={!form.canSave}
-            sx={{ '&[aria-disabled="true"]': { opacity: 0.55 } }}
-          >
-            {form.saveStatus === "saving" ? (
-              <FormattedMessage defaultMessage="Saving..." />
-            ) : (
-              <AddButtonLabel
-                isReplacement={form.isReplacement}
-                termCount={form.glossaryTerms.length}
-              />
-            )}
-          </Button>
+          <TermDialogAddButton
+            saveStatus={form.saveStatus}
+            canSave={form.canSave}
+            isReplacement={form.isReplacement}
+            termCount={form.glossaryTerms.length}
+            onSave={() => void form.save()}
+          />
         </DialogActions>
       </Dialog>
       <TermDiscardConfirmation
