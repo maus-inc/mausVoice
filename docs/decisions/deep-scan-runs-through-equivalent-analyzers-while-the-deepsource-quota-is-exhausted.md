@@ -10,7 +10,7 @@ JavaScript analyzer. It has not completed an analysis since 2026-10-11T18:13,
 when its JavaScript, Rust, Python, Secrets, SQL, Shell and Ruby analyzers all
 reported success on the main head.
 
-From 2026-12-21T13:55 to 2026-12-22T07:25 every open pull request and every
+From 2026-12-21T13:55 to 2026-12-22T08:15 every open pull request and every
 commit of `arena/0.1.6-consolidation` received a skipped check with `Analysis
 quota is exhausted. Upgrade your subscription plan to increase your Analysis
 quota.` That window crosses UTC midnight without a reset. A check-run re-request
@@ -29,6 +29,11 @@ that can run on the head, each recorded with its result. On `924f0df` those were
 SonarCloud (0 new issues, 0 security hotspots, 0.0 percent duplication on 106
 new lines), CodeAnt SAST, SCA and SCR, Socket Security, `pnpm run lint`,
 `pnpm run check-types`, `pnpm run fallow:audit` and the secret scan.
+
+The commands behind that paragraph are `pnpm run lint`, `pnpm run
+check-types`, `pnpm run fallow:audit --base <base sha>` and `pnpm run
+test:secret-scan`, read beside the SonarCloud gate API for the pull request and
+the CodeAnt and Socket Security check runs on its head.
 
 Rejected, treating a skipped check as a pass, because that hides a vendor outage
 behind a green mark. Rejected, removing `.deepsource.toml`, because the
