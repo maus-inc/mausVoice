@@ -245,9 +245,9 @@ sheet and the report. `docs/visual-verification/harness.md` is the reference pag
 what the simulated desktop is, the bundled storyboards, the selectors that survive
 a copy change, and every failure mode with its fix.
 
-`docs/visual-verification/storyboards/` ships four flows: Home and its history,
-the Home odometer, and the settings sections split across two clips by the
-fifteen-second rule. Copy one rather than starting from an empty file.
+`docs/visual-verification/storyboards/` holds one storyboard per flow, and the
+directory listing is the current set rather than a count in prose. Copy a
+storyboard rather than starting from an empty file.
 
 ### The native pill records through its own harness
 
