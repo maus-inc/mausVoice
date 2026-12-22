@@ -14,10 +14,6 @@ import {
 
 ensureUiHarness();
 
-// The figure with the most parts bounds the stagger, so the timing check does
-// not have to guess at a count the component owns.
-const MAX_PARTS = 12;
-
 const VARIANTS: EmptyStateArtVariant[] = [
   "history",
   "dictionary",
