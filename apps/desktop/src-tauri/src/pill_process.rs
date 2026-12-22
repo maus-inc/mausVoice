@@ -3055,6 +3055,33 @@ mod pill_startup_state_tests {
             );
         }
     }
+    /// A mock app with a declared erase and a startup that has not settled, the
+    /// state a queued clear leaves behind. The caller keeps the latch turn.
+    fn declared_startup(
+        app: &tauri::App<tauri::test::MockRuntime>,
+    ) -> (tauri::AppHandle<tauri::test::MockRuntime>, PillStartup, u64) {
+        let handle = app.handle().clone();
+        let declaration = crate::pill_position::declare_erase_for_test();
+        (handle, PillStartup::new(), declaration)
+    }
+
+    /// Queue a forget for `declaration`, asserting it was held rather than
+    /// delivered.
+    fn queue_forget(
+        startup: &PillStartup,
+        handle: &tauri::AppHandle<tauri::test::MockRuntime>,
+        declaration: u64,
+    ) {
+        assert_eq!(
+            startup.deliver(
+                handle,
+                &format!(r#"{{"type":"forget_position","ack":{declaration}}}"#),
+                PillMessageKind::Control,
+            ),
+            Routed::Queued
+        );
+    }
+
     #[test]
     fn a_queued_forget_with_no_managed_pill_withdraws_its_declaration() {
         // The drain is the last place a queued clear can be lost: the caller was
@@ -3062,19 +3089,10 @@ mod pill_startup_state_tests {
         // declaration and the latch would stay closed for the launch.
         let _turn = crate::pill_position::take_latch();
         let app = tauri::test::mock_app();
-        let handle = app.handle().clone();
-        let startup = PillStartup::new();
-        let declaration = crate::pill_position::declare_erase_for_test();
+        let (handle, startup, declaration) = declared_startup(&app);
 
         assert!(crate::pill_position::outstanding_erases().contains(&declaration));
-        assert_eq!(
-            startup.deliver(
-                &handle,
-                &format!(r#"{{"type":"forget_position","ack":{declaration}}}"#),
-                PillMessageKind::Control,
-            ),
-            Routed::Queued
-        );
+        queue_forget(&startup, &handle, declaration);
 
         startup.settle_ready(&handle);
 
@@ -3126,9 +3144,7 @@ mod pill_startup_state_tests {
         // reader's exit.
         let _turn = crate::pill_position::take_latch();
         let app = tauri::test::mock_app();
-        let handle = app.handle().clone();
-        let startup = PillStartup::new();
-        let declaration = crate::pill_position::declare_erase_for_test();
+        let (handle, startup, declaration) = declared_startup(&app);
         let child = std::process::Command::new("cat")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
@@ -3142,14 +3158,7 @@ mod pill_startup_state_tests {
             reader_running: std::sync::atomic::AtomicBool::new(true),
         });
 
-        assert_eq!(
-            startup.deliver(
-                &handle,
-                &format!(r#"{{"type":"forget_position","ack":{declaration}}}"#),
-                PillMessageKind::Control,
-            ),
-            Routed::Queued
-        );
+        queue_forget(&startup, &handle, declaration);
         handle.manage(process.clone());
 
         startup.settle_ready(&handle);
