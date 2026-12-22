@@ -14,21 +14,34 @@ type WireframePalette = {
   accentFill: string;
 };
 
+const DARK_WIREFRAME_COLORS = {
+  primary: highlight(0.82),
+  secondary: highlight(0.46),
+  hairline: highlight(0.22),
+  subtle: highlight(0.11),
+  label: highlight(0.5),
+  accentFill: highlight(0.05),
+};
+
+const LIGHT_WIREFRAME_COLORS = {
+  primary: ink(0.78),
+  secondary: ink(0.42),
+  hairline: ink(0.2),
+  subtle: ink(0.1),
+  label: ink(0.48),
+  accentFill: ink(0.035),
+};
+
 const useWireframePalette = (): WireframePalette => {
   const theme = useTheme();
   const isDark = useIsDarkMode();
+  const palette = theme.vars?.palette ?? theme.palette;
+  const tones = isDark ? DARK_WIREFRAME_COLORS : LIGHT_WIREFRAME_COLORS;
   return {
-    bg:
-      theme.vars?.palette.background.default ??
-      theme.palette.background.default,
-    primary: isDark ? highlight(0.82) : ink(0.78),
-    secondary: isDark ? highlight(0.46) : ink(0.42),
-    hairline: isDark ? highlight(0.22) : ink(0.2),
-    subtle: isDark ? highlight(0.11) : ink(0.1),
-    label: isDark ? highlight(0.5) : ink(0.48),
-    success: theme.vars?.palette.success.main ?? theme.palette.success.main,
-    warning: theme.vars?.palette.warning.main ?? theme.palette.warning.main,
-    accentFill: isDark ? highlight(0.05) : ink(0.035),
+    bg: palette.background.default,
+    success: palette.success.main,
+    warning: palette.warning.main,
+    ...tones,
   };
 };
 
@@ -98,12 +111,18 @@ const wireframeSx = {
     animation: "wfTextLine 3.6s ease-in-out 0.7s infinite",
   },
   "& .wf-batch-1": {
+    transformBox: "fill-box",
+    transformOrigin: "left center",
     animation: "wfBatch 2.4s ease-in-out infinite",
   },
   "& .wf-batch-2": {
+    transformBox: "fill-box",
+    transformOrigin: "left center",
     animation: "wfBatch 2.4s ease-in-out 0.45s infinite",
   },
   "& .wf-batch-3": {
+    transformBox: "fill-box",
+    transformOrigin: "left center",
     animation: "wfBatch 2.4s ease-in-out 0.9s infinite",
   },
   "& .wf-scope": {
@@ -616,6 +635,29 @@ export const ProcessingWireframe = ({
   );
 };
 
+const getKeyVaultPalette = (
+  p: WireframePalette,
+  status: "empty" | "unsaved" | "connected" | "reentry",
+) => {
+  if (status === "connected") {
+    return {
+      ringColor: p.success,
+      keyColor: p.success,
+      keyInnerColor: p.success,
+      dash: undefined,
+      orbitClass: "wf-pulse",
+    };
+  }
+  const pending = status === "unsaved" || status === "reentry";
+  return {
+    ringColor: pending ? p.warning : p.hairline,
+    keyColor: p.primary,
+    keyInnerColor: p.secondary,
+    dash: pending ? "5 5" : undefined,
+    orbitClass: pending ? "wf-spin" : undefined,
+  };
+};
+
 const KeyVaultNode = ({
   p,
   status,
@@ -623,13 +665,8 @@ const KeyVaultNode = ({
   p: WireframePalette;
   status: "empty" | "unsaved" | "connected" | "reentry";
 }) => {
-  const ringColor =
-    status === "connected"
-      ? p.success
-      : status === "unsaved" || status === "reentry"
-        ? p.warning
-        : p.hairline;
-  const dashed = status !== "connected" && status !== "empty";
+  const { ringColor, keyColor, keyInnerColor, dash, orbitClass } =
+    getKeyVaultPalette(p, status);
 
   return (
     <g fill="none" strokeLinecap="round" strokeLinejoin="round">
@@ -640,10 +677,8 @@ const KeyVaultNode = ({
         r="52"
         stroke={ringColor}
         strokeWidth="1.15"
-        strokeDasharray={dashed ? "5 5" : undefined}
-        className={
-          dashed ? "wf-spin" : status === "connected" ? "wf-pulse" : undefined
-        }
+        strokeDasharray={dash}
+        className={orbitClass}
       />
       {/* Shield contour */}
       <path
@@ -655,26 +690,14 @@ const KeyVaultNode = ({
         className="wf-draw"
       />
       {/* Wireframe skeleton key */}
-      <circle
-        cx="84"
-        cy="168"
-        r="9"
-        stroke={status === "connected" ? p.success : p.primary}
-        strokeWidth="1.35"
-      />
-      <circle
-        cx="84"
-        cy="168"
-        r="2.5"
-        stroke={status === "connected" ? p.success : p.secondary}
-        strokeWidth="1"
-      />
+      <circle cx="84" cy="168" r="9" stroke={keyColor} strokeWidth="1.35" />
+      <circle cx="84" cy="168" r="2.5" stroke={keyInnerColor} strokeWidth="1" />
       <line
         x1="93"
         y1="168"
         x2="115"
         y2="168"
-        stroke={status === "connected" ? p.success : p.primary}
+        stroke={keyColor}
         strokeWidth="1.35"
       />
       <line
@@ -682,7 +705,7 @@ const KeyVaultNode = ({
         y1="168"
         x2="106"
         y2="175"
-        stroke={status === "connected" ? p.success : p.primary}
+        stroke={keyColor}
         strokeWidth="1.3"
       />
       <line
@@ -690,7 +713,7 @@ const KeyVaultNode = ({
         y1="168"
         x2="112"
         y2="177"
-        stroke={status === "connected" ? p.success : p.primary}
+        stroke={keyColor}
         strokeWidth="1.3"
       />
       <text

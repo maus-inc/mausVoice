@@ -325,6 +325,70 @@ const InstalledModelControls = ({
   </>
 );
 
+const ModelDownloadButton = ({
+  model,
+  cleanName,
+  hasErr,
+  isDark,
+  intl,
+  onDownload,
+}: {
+  model: LocalWhisperModel;
+  cleanName: string;
+  hasErr: boolean;
+  isDark: boolean;
+  intl: ReturnType<typeof useIntl>;
+  onDownload: (model: LocalWhisperModel) => void;
+}) => {
+  const label = hasErr
+    ? intl.formatMessage(
+        { defaultMessage: "Retry downloading {model}" },
+        { model: cleanName },
+      )
+    : intl.formatMessage(
+        { defaultMessage: "Download {model}" },
+        { model: cleanName },
+      );
+  return (
+    <Button
+      size="small"
+      variant="text"
+      aria-label={label}
+      onClick={() => onDownload(model)}
+      startIcon={
+        hasErr ? (
+          <RefreshCw size={13} strokeWidth={1.95} />
+        ) : (
+          <ArrowDownToLine size={13} strokeWidth={1.95} />
+        )
+      }
+      sx={{
+        borderRadius: RADIUS_CONTROL,
+        px: 1.35,
+        py: 0.5,
+        minWidth: 0,
+        fontSize: "0.75rem",
+        fontWeight: 560,
+        whiteSpace: "nowrap",
+        color: hasErr ? "warning.main" : "text.primary",
+        bgcolor: isDark ? highlight(0.1) : ink(0.065),
+        border: isDark ? hairline.dark(0.12) : hairline.light(0.1),
+        transition: cssTransition("background-color, transform", duration.fast),
+        "&:hover": {
+          bgcolor: isDark ? highlight(0.16) : ink(0.11),
+        },
+        "&:active": { transform: "scale(0.97)" },
+      }}
+    >
+      {hasErr ? (
+        <FormattedMessage defaultMessage="Retry" />
+      ) : (
+        <FormattedMessage defaultMessage="Download" />
+      )}
+    </Button>
+  );
+};
+
 const ModelRowActions = (props: {
   model: LocalWhisperModel;
   cleanName: string;
@@ -362,53 +426,15 @@ const ModelRowActions = (props: {
       />
     );
   }
-  const hasErr = Boolean(props.validationError);
-  const label = hasErr
-    ? props.intl.formatMessage(
-        { defaultMessage: "Retry downloading {model}" },
-        { model: props.cleanName },
-      )
-    : props.intl.formatMessage(
-        { defaultMessage: "Download {model}" },
-        { model: props.cleanName },
-      );
   return (
-    <Button
-      size="small"
-      variant="text"
-      aria-label={label}
-      onClick={() => props.onDownload(props.model)}
-      startIcon={
-        hasErr ? (
-          <RefreshCw size={13} strokeWidth={1.95} />
-        ) : (
-          <ArrowDownToLine size={13} strokeWidth={1.95} />
-        )
-      }
-      sx={{
-        borderRadius: RADIUS_CONTROL,
-        px: 1.35,
-        py: 0.5,
-        minWidth: 0,
-        fontSize: "0.75rem",
-        fontWeight: 560,
-        whiteSpace: "nowrap",
-        color: hasErr ? "warning.main" : "text.primary",
-        bgcolor: props.isDark ? highlight(0.1) : ink(0.065),
-        border: props.isDark ? hairline.dark(0.12) : hairline.light(0.1),
-        transition: cssTransition("background-color, transform", duration.fast),
-        "&:hover": {
-          bgcolor: props.isDark ? highlight(0.16) : ink(0.11),
-        },
-        "&:active": { transform: "scale(0.97)" },
-      }}
-    >
-      {hasErr ? (
-        <FormattedMessage defaultMessage="Retry" />
-      ) : (
-        <FormattedMessage defaultMessage="Download" />
-      )}
-    </Button>
+    <ModelDownloadButton
+      model={props.model}
+      cleanName={props.cleanName}
+      hasErr={Boolean(props.validationError)}
+      isDark={props.isDark}
+      intl={props.intl}
+      onDownload={props.onDownload}
+    />
   );
 };
 

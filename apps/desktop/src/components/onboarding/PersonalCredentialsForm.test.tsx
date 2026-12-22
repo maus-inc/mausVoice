@@ -235,4 +235,35 @@ describe("PersonalCredentialsForm", () => {
     expect(mocks.configurePersonalDefaults).toHaveBeenCalledTimes(1);
     expect(mocks.goToOnboardingPage).toHaveBeenCalledWith("keybindings");
   });
+
+  it("hides a revealed API key when switching providers via the bottom pill", async () => {
+    await renderForm();
+    const input = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    if (!input) throw new Error("Deepgram password input not found");
+    setInputValue(input, "dg_secret_value");
+
+    const showButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Show API key"]',
+    );
+    if (!showButton) throw new Error("Show API key button not found");
+    await click(showButton);
+    expect(input.type).toBe("text");
+
+    const groqPill = [
+      ...container.querySelectorAll<HTMLButtonElement>("button"),
+    ].find(
+      (btn) =>
+        btn.textContent?.includes("Groq") &&
+        !btn.textContent?.includes("Open Groq"),
+    );
+    if (!groqPill) throw new Error("Groq quick-switch pill not found");
+    await click(groqPill);
+
+    const switchedInput = container.querySelector<HTMLInputElement>("input");
+    if (!switchedInput) throw new Error("Groq input not found");
+    expect(switchedInput.type).toBe("password");
+    expect(switchedInput.placeholder).toBe("gsk_...");
+  });
 });

@@ -468,20 +468,10 @@ const ProviderSwitcher = ({
   );
 };
 
-const ProviderKeyField = ({
-  state,
-  activeStatus,
-  activeSuffix,
-  isDark,
-}: {
-  state: ReturnType<typeof usePersonalCredentialsState>;
-  activeStatus: ProviderStatusKind;
-  activeSuffix?: string | null;
-  isDark: boolean;
-}) => {
+const resolveKeyFieldCopy = (
+  state: ReturnType<typeof usePersonalCredentialsState>,
+) => {
   const { intl, selectedProvider } = state;
-  const [showKey, setShowKey] = useState(false);
-  const inputId = useId();
   const isDeepgram = selectedProvider === "deepgram";
   const isUsable = isDeepgram ? state.deepgramUsable : state.groqUsable;
   const activeValue = isDeepgram ? state.deepgramKey : state.groqKey;
@@ -489,11 +479,39 @@ const ProviderKeyField = ({
   const fieldLabel = isDeepgram
     ? intl.formatMessage({ defaultMessage: "Deepgram API key" })
     : intl.formatMessage({ defaultMessage: "Groq API key" });
+  const unconfiguredPlaceholder = isDeepgram
+    ? intl.formatMessage({ defaultMessage: "Paste Deepgram API key" })
+    : intl.formatMessage({ defaultMessage: "gsk_..." });
   const placeholder = isUsable
     ? intl.formatMessage({ defaultMessage: "Leave blank to keep existing key" })
-    : isDeepgram
-      ? intl.formatMessage({ defaultMessage: "Paste Deepgram API key" })
-      : intl.formatMessage({ defaultMessage: "gsk_..." });
+    : unconfiguredPlaceholder;
+  return { isDeepgram, activeValue, setActiveValue, fieldLabel, placeholder };
+};
+
+const ProviderKeyField = ({
+  state,
+  activeStatus,
+  activeSuffix,
+  isDark,
+  showKey,
+  onToggleShowKey,
+  onSelectProvider,
+}: {
+  state: ReturnType<typeof usePersonalCredentialsState>;
+  activeStatus: ProviderStatusKind;
+  activeSuffix?: string | null;
+  isDark: boolean;
+  showKey: boolean;
+  onToggleShowKey: () => void;
+  onSelectProvider: (provider: PersonalProvider) => void;
+}) => {
+  const { intl, selectedProvider } = state;
+  const inputId = useId();
+  const { isDeepgram, activeValue, setActiveValue, fieldLabel, placeholder } =
+    resolveKeyFieldCopy(state);
+  const toggleAriaLabel = showKey
+    ? intl.formatMessage({ defaultMessage: "Hide API key" })
+    : intl.formatMessage({ defaultMessage: "Show API key" });
 
   return (
     <Stack spacing={2}>
@@ -503,10 +521,7 @@ const ProviderKeyField = ({
         suffix={activeSuffix}
         disabled={state.saving}
         isDark={isDark}
-        onSelect={(provider) => {
-          state.setSelectedProvider(provider);
-          setShowKey(false);
-        }}
+        onSelect={onSelectProvider}
       />
 
       <Typography
@@ -547,12 +562,8 @@ const ProviderKeyField = ({
               <IconButton
                 size="small"
                 edge="end"
-                aria-label={
-                  showKey
-                    ? intl.formatMessage({ defaultMessage: "Hide API key" })
-                    : intl.formatMessage({ defaultMessage: "Show API key" })
-                }
-                onClick={() => setShowKey((prev) => !prev)}
+                aria-label={toggleAriaLabel}
+                onClick={onToggleShowKey}
                 disabled={state.saving}
                 sx={{ color: "text.secondary" }}
               >
@@ -588,9 +599,77 @@ const ProviderKeyField = ({
   );
 };
 
+const SecondaryProviderRow = ({
+  isDeepgram,
+  otherProvider,
+  otherStatus,
+  isDark,
+  onSelectProvider,
+}: {
+  isDeepgram: boolean;
+  otherProvider: PersonalProvider;
+  otherStatus: ProviderStatusKind;
+  isDark: boolean;
+  onSelectProvider: (provider: PersonalProvider) => void;
+}) => (
+  <Stack
+    direction="row"
+    spacing={1.5}
+    sx={{
+      alignItems: "center",
+      justifyContent: "space-between",
+      pt: 1.5,
+      borderTop: isDark ? hairline.dark(0.06) : hairline.light(0.06),
+    }}
+  >
+    <Typography variant="caption" sx={{ color: "text.secondary" }}>
+      {isDeepgram ? (
+        <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
+      ) : (
+        <FormattedMessage defaultMessage="Streams audio live as you speak. Requires Deepgram API credits." />
+      )}
+    </Typography>
+    <ButtonBase
+      onClick={() => onSelectProvider(otherProvider)}
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 0.75,
+        flexShrink: 0,
+        px: 1,
+        py: 0.4,
+        borderRadius: RADIUS_PILL,
+        bgcolor: isDark ? highlight(0.04) : ink(0.03),
+        border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
+        "&:hover": {
+          bgcolor: isDark ? highlight(0.08) : ink(0.06),
+        },
+      }}
+    >
+      <ProviderLogo provider={otherProvider} size={13} />
+      <Typography
+        variant="caption"
+        sx={{ color: "text.primary", fontWeight: 540 }}
+      >
+        {isDeepgram ? (
+          <FormattedMessage defaultMessage="Groq" />
+        ) : (
+          <FormattedMessage defaultMessage="Deepgram" />
+        )}
+      </Typography>
+      <ProviderStatusIndicator status={otherStatus} isDark={isDark} />
+    </ButtonBase>
+  </Stack>
+);
+
 export const PersonalCredentialsForm = () => {
   const isDark = useIsDarkMode();
   const state = usePersonalCredentialsState();
+  const [showKey, setShowKey] = useState(false);
+  const handleSelectProvider = (provider: PersonalProvider) => {
+    state.setSelectedProvider(provider);
+    setShowKey(false);
+  };
   const reusingExisting = !state.hasUnsavedInput && state.hasExistingUsable;
   const deepgramStatus = resolveProviderStatusKind(
     state.deepgramUsable,
@@ -671,56 +750,18 @@ export const PersonalCredentialsForm = () => {
           activeStatus={activeStatus}
           activeSuffix={activeSuffix}
           isDark={isDark}
+          showKey={showKey}
+          onToggleShowKey={() => setShowKey((prev) => !prev)}
+          onSelectProvider={handleSelectProvider}
         />
 
-        <Stack
-          direction="row"
-          spacing={1.5}
-          sx={{
-            alignItems: "center",
-            justifyContent: "space-between",
-            pt: 1.5,
-            borderTop: isDark ? hairline.dark(0.06) : hairline.light(0.06),
-          }}
-        >
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
-            {isDeepgram ? (
-              <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
-            ) : (
-              <FormattedMessage defaultMessage="Streams audio live as you speak. Requires Deepgram API credits." />
-            )}
-          </Typography>
-          <ButtonBase
-            onClick={() => state.setSelectedProvider(otherProvider)}
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 0.75,
-              flexShrink: 0,
-              px: 1,
-              py: 0.4,
-              borderRadius: RADIUS_PILL,
-              bgcolor: isDark ? highlight(0.04) : ink(0.03),
-              border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
-              "&:hover": {
-                bgcolor: isDark ? highlight(0.08) : ink(0.06),
-              },
-            }}
-          >
-            <ProviderLogo provider={otherProvider} size={13} />
-            <Typography
-              variant="caption"
-              sx={{ color: "text.primary", fontWeight: 540 }}
-            >
-              {isDeepgram ? (
-                <FormattedMessage defaultMessage="Groq" />
-              ) : (
-                <FormattedMessage defaultMessage="Deepgram" />
-              )}
-            </Typography>
-            <ProviderStatusIndicator status={otherStatus} isDark={isDark} />
-          </ButtonBase>
-        </Stack>
+        <SecondaryProviderRow
+          isDeepgram={isDeepgram}
+          otherProvider={otherProvider}
+          otherStatus={otherStatus}
+          isDark={isDark}
+          onSelectProvider={handleSelectProvider}
+        />
 
         {state.error && (
           <Alert
