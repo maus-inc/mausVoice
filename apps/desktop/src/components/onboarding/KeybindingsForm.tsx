@@ -39,7 +39,7 @@ const KeybindingPromptHeading = ({
     return (
       <Typography
         variant="body2"
-        sx={{ fontWeight: 540, color: "text.primary", fontSize: "0.875rem" }}
+        sx={{ fontWeight: 540, color: "text.primary" }}
       >
         <FormattedMessage defaultMessage="Press your hotkey combo, then release" />
       </Typography>
@@ -52,11 +52,8 @@ const KeybindingPromptHeading = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "warning.main" }}
       >
-        <TriangleAlert size={15} strokeWidth={2} aria-hidden="true" />
-        <Typography
-          variant="body2"
-          sx={{ fontWeight: 560, fontSize: "0.875rem" }}
-        >
+        <TriangleAlert size={15} strokeWidth={1.9} aria-hidden="true" />
+        <Typography variant="body2" sx={{ fontWeight: 560 }}>
           <FormattedMessage defaultMessage="Listener unavailable" />
         </Typography>
       </Stack>
@@ -69,11 +66,8 @@ const KeybindingPromptHeading = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "success.main" }}
       >
-        <Check size={15} strokeWidth={2.2} aria-hidden="true" />
-        <Typography
-          variant="body2"
-          sx={{ fontWeight: 560, fontSize: "0.875rem" }}
-        >
+        <Check size={15} strokeWidth={1.9} aria-hidden="true" />
+        <Typography variant="body2" sx={{ fontWeight: 560 }}>
           <FormattedMessage defaultMessage="Shortcut detected" />
         </Typography>
       </Stack>
@@ -82,7 +76,7 @@ const KeybindingPromptHeading = ({
   return (
     <Typography
       variant="body2"
-      sx={{ fontWeight: 520, color: "text.secondary", fontSize: "0.875rem" }}
+      sx={{ fontWeight: 520, color: "text.secondary" }}
     >
       <Box
         component="span"
@@ -195,18 +189,18 @@ const KeybindingsCard = ({
     tabIndex={0}
     onBlur={onBlur}
     spacing={2}
-    sx={(theme) => ({
+    sx={{
       maxWidth: 440,
       width: "100%",
       p: 2.5,
       ...getOnboardingStageCardSx(isDark),
-      outlineOffset: 4,
+      outlineOffset: 2,
       "&:focus-visible": {
-        outline: isListening
-          ? "none"
-          : `2px solid ${(theme.vars ?? theme).palette.text.primary}`,
+        outline: isDark
+          ? `2px solid ${highlight(0.75)}`
+          : `2px solid ${ink(0.75)}`,
       },
-    })}
+    }}
   >
     <Box sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}>
       <KeybindingPromptHeading
@@ -233,10 +227,7 @@ const KeybindingsCard = ({
         pt: 0.5,
       }}
     >
-      <Typography
-        variant="caption"
-        sx={{ color: "text.secondary", fontSize: "0.78rem" }}
-      >
+      <Typography variant="labelSmall" sx={{ color: "text.secondary" }}>
         {isListening ? (
           <FormattedMessage defaultMessage="Press Escape to cancel recording." />
         ) : (
@@ -292,7 +283,7 @@ export const KeybindingsForm = () => {
           trackButtonClick("onboarding_hotkey_works");
           goToOnboardingPage("micCheck");
         }}
-        endIcon={<ArrowRight size={16} strokeWidth={1.85} />}
+        endIcon={<ArrowRight size={16} strokeWidth={1.9} />}
         disabled={!canConfirm}
         sx={(theme) => getOnboardingPrimaryButtonSx(isDark, theme)}
       >
@@ -319,7 +310,7 @@ export const KeybindingsForm = () => {
                 recommendedKey: (
                   <HotkeyBadge
                     key="recommended-key"
-                    keys={capture.defaultCombos[0] ?? []}
+                    keys={capture.currentKeys}
                     appearance="classic"
                     sx={{ verticalAlign: "middle", mx: 0.4, mt: "-2px" }}
                   />

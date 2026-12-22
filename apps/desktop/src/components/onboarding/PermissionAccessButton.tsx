@@ -32,7 +32,7 @@ export const PermissionAccessButton = ({
       <Button
         variant="outlined"
         color="success"
-        startIcon={<Check size={16} strokeWidth={2.2} />}
+        startIcon={<Check size={16} strokeWidth={1.9} />}
         disabled
         sx={(theme) => ({
           alignSelf: "flex-start",
@@ -67,7 +67,8 @@ export const PermissionAccessButton = ({
         alignSelf: "flex-start",
         minHeight: 40,
         px: 2,
-        fontSize: "0.875rem",
+        typography: "body2",
+        fontWeight: 540,
       }}
     >
       {isDenied ? (

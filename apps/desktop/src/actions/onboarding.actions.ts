@@ -1,6 +1,7 @@
-import { User, UserPreferences } from "@maus-inc/types";
+import { Hotkey, User, UserPreferences } from "@maus-inc/types";
+import type { IntlShape } from "react-intl";
 import { detectLocale } from "../i18n/intl";
-import { getUserPreferencesRepo, getUserRepo } from "../repos";
+import { getHotkeyRepo, getUserPreferencesRepo, getUserRepo } from "../repos";
 import {
   applyOnboardingNameDraft,
   createOnboardingNameDraft,
@@ -13,8 +14,25 @@ import {
 } from "../state/onboarding.state";
 import { getAppState, produceAppState } from "../store";
 import { CURRENT_COHORT } from "../utils/analytics.utils";
+import { upsertHotkey } from "../utils/app.utils";
 import { DEFAULT_DICTATION_LIMIT_MINUTES } from "../utils/dictation-limit.utils";
 import { DEFAULT_HANDS_FREE_DELAY_MS } from "../utils/hands-free-delay.utils";
+import {
+  beginOnboardingHotkeyWrite,
+  enqueueHotkeyWrite,
+  finishOnboardingHotkeyWrite,
+  markOnboardingSyncNeeded,
+  markOptimisticHotkeyWrite,
+  onboardingHotkeyRevision,
+  onboardingSavedHotkey,
+  setOnboardingSavedHotkey,
+  takeOnboardingSyncNeeded,
+} from "../utils/hotkey-write-queue";
+import { createId } from "../utils/id.utils";
+import {
+  DICTATE_HOTKEY,
+  syncHotkeyCombosToNative,
+} from "../utils/keyboard.utils";
 import { PRIMARY_LANGUAGE_SENTINEL } from "../utils/language.utils";
 import { DEFAULT_MICROPHONE_PREROLL_SECONDS } from "../utils/microphone-readiness.utils";
 import {
@@ -52,16 +70,105 @@ import { VOICE_ACTIVATION_DEFAULT_PREFERENCES } from "../utils/voice-activation.
 
 export const CURRENT_ONBOARDING_FLOW_VERSION = 4;
 
-let dictationOutcomeSeq = 0;
-
 export const recordOnboardingDictationOutcome = (
   outcome: Omit<OnboardingDictationOutcome, "seq">,
 ): void => {
-  dictationOutcomeSeq += 1;
-  const seq = dictationOutcomeSeq;
   produceAppState((draft) => {
-    draft.onboarding.lastDictationOutcome = { seq, ...outcome };
+    draft.onboarding.dictationOutcomeSeq += 1;
+    draft.onboarding.lastDictationOutcome = {
+      seq: draft.onboarding.dictationOutcomeSeq,
+      ...outcome,
+    };
   });
+};
+
+const rollbackHotkey = (
+  value: Hotkey,
+  revision: number | undefined,
+  lease: LocalDataWriteLease,
+): boolean => {
+  if (revision !== onboardingHotkeyRevision(value.id)) return false;
+  let rolledBack = false;
+  produceAppState((draft) => {
+    const current = draft.hotkeyById[value.id];
+    if (
+      current?.actionName !== value.actionName ||
+      current.keys.length !== value.keys.length ||
+      !current.keys.every((key, index) => key === value.keys[index])
+    )
+      return;
+    rolledBack = true;
+    const saved = onboardingSavedHotkey(value.id);
+    if (saved) draft.hotkeyById[value.id] = saved;
+    else {
+      Reflect.deleteProperty(draft.hotkeyById, value.id);
+      draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(
+        (id) => id !== value.id,
+      );
+    }
+  }, lease);
+  return rolledBack;
+};
+
+export const saveCapturedHotkey = (
+  keys: string[],
+  primaryHotkey: Hotkey | undefined,
+  intl: IntlShape,
+): void => {
+  const releaseWrite = beginLocalDataWrite();
+  if (!releaseWrite) {
+    showErrorSnackbar(
+      intl.formatMessage({
+        defaultMessage: "Failed to save hotkey. Please try again.",
+      }),
+    );
+    return;
+  }
+  const newValue: Hotkey = {
+    id: primaryHotkey?.id ?? createId(),
+    actionName: DICTATE_HOTKEY,
+    keys,
+  };
+
+  beginOnboardingHotkeyWrite(newValue.id, primaryHotkey);
+  markOptimisticHotkeyWrite(newValue.actionName, newValue.id);
+  const revision = onboardingHotkeyRevision(newValue.id);
+  produceAppState((draft) => upsertHotkey(draft, newValue), releaseWrite.lease);
+  enqueueHotkeyWrite(async () => {
+    try {
+      try {
+        await getHotkeyRepo().saveHotkey(newValue, releaseWrite.lease);
+        setOnboardingSavedHotkey(newValue.id, newValue);
+        markOnboardingSyncNeeded();
+      } catch (error) {
+        console.error("Failed to save hotkey", error);
+        if (rollbackHotkey(newValue, revision, releaseWrite.lease))
+          markOnboardingSyncNeeded();
+        showErrorSnackbar(
+          intl.formatMessage({
+            defaultMessage: "Failed to save hotkey. Please try again.",
+          }),
+        );
+      } finally {
+        finishOnboardingHotkeyWrite(newValue.id);
+      }
+      if (takeOnboardingSyncNeeded()) {
+        try {
+          await syncHotkeyCombosToNative();
+        } catch (error) {
+          console.error("Failed to synchronize hotkey", error);
+          showErrorSnackbar(
+            intl.formatMessage({
+              defaultMessage:
+                "Could not activate the current hotkey. Please try again.",
+            }),
+          );
+        }
+      }
+    } finally {
+      releaseWrite();
+    }
+  }).catch((error) => console.error("Unexpected hotkey write failure", error));
 };
 
 export const clearOnboardingDictationOutcome = (): void => {
@@ -295,10 +402,13 @@ const navigateToOnboardingPage = (
   onboarding.currentPage = nextPage;
 };
 
-export const goBackOnboardingPage = () => {
+export const goBackOnboardingPage = ({
+  isKeyboard = false,
+}: { isKeyboard?: boolean } = {}) => {
   const leaving = getAppState().onboarding.currentPage;
   produceAppState((draft) => {
     draft.onboarding.isResuming = false;
+    draft.onboarding.lastNavigationWasKeyboard = isKeyboard;
     const previousPage = draft.onboarding.history.pop();
     if (previousPage) {
       draft.onboarding.currentPage = previousPage;
@@ -313,10 +423,12 @@ export const goBackOnboardingPage = () => {
 export const goToOnboardingPage = (
   nextPage: OnboardingPageKey,
   outcome: Extract<OnboardingOutcome, "complete" | "skip"> = "complete",
+  { isKeyboard = false }: { isKeyboard?: boolean } = {},
 ) => {
   const leaving = getAppState().onboarding.currentPage;
   produceAppState((draft) => {
     draft.onboarding.isResuming = false;
+    draft.onboarding.lastNavigationWasKeyboard = isKeyboard;
     navigateToOnboardingPage(draft.onboarding, nextPage);
     draft.local.onboardingResumePage = draft.onboarding.currentPage;
   });
@@ -325,7 +437,10 @@ export const goToOnboardingPage = (
   }
 };
 
-export const goBackToOnboardingStep = (targetPage: OnboardingPageKey) => {
+export const goBackToOnboardingStep = (
+  targetPage: OnboardingPageKey,
+  { isKeyboard = false }: { isKeyboard?: boolean } = {},
+) => {
   const state = getAppState();
   const leaving = state.onboarding.currentPage;
   if (leaving === targetPage) {
@@ -334,6 +449,7 @@ export const goBackToOnboardingStep = (targetPage: OnboardingPageKey) => {
   const idx = state.onboarding.history.lastIndexOf(targetPage);
   produceAppState((draft) => {
     draft.onboarding.isResuming = false;
+    draft.onboarding.lastNavigationWasKeyboard = isKeyboard;
     if (idx !== -1) {
       draft.onboarding.history = draft.onboarding.history.slice(0, idx);
     }

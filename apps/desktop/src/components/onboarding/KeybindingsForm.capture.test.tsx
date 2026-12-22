@@ -32,7 +32,10 @@ vi.mock("../../utils/keyboard.utils", async (importOriginal) => ({
   syncHotkeyCombosToNative: mocks.sync,
 }));
 vi.mock("../../utils/analytics.utils", () => ({ trackButtonClick: vi.fn() }));
-vi.mock("../../actions/onboarding.actions", () => ({
+vi.mock("../../actions/onboarding.actions", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../actions/onboarding.actions")
+  >()),
   goToOnboardingPage: vi.fn(),
 }));
 vi.mock("react-intl", async (importOriginal) => {

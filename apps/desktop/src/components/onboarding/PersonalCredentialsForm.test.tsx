@@ -266,4 +266,31 @@ describe("PersonalCredentialsForm", () => {
     expect(switchedInput.type).toBe("password");
     expect(switchedInput.placeholder).toBe("gsk_...");
   });
+
+  it("shows Ready to save when editing a provider that already has a usable key", async () => {
+    produceAppState((draft) => {
+      draft.apiKeyById = {
+        "personal-deepgram": {
+          id: "personal-deepgram",
+          name: "Personal Deepgram",
+          provider: "deepgram",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          keySuffix: "…9a1b",
+          keyFull: "dg_existing",
+          credentialStatus: "usable",
+        },
+      };
+    });
+
+    await renderForm();
+    expect(container.textContent).toContain("Connected");
+
+    const input = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    if (!input) throw new Error("Deepgram password input not found");
+    setInputValue(input, "dg_replacement");
+
+    expect(container.textContent).toContain("Ready to save");
+  });
 });

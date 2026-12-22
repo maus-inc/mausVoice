@@ -11,7 +11,7 @@ import {
   Alert,
   Box,
   Button,
-  CircularProgress,
+  Skeleton,
   Stack,
   TextField,
   Typography,
@@ -67,24 +67,6 @@ const resolveCapturePillContent = ({
   dictationVerified: boolean;
   readiness: TutorialReadiness;
 }): { leading: React.ReactNode; label: React.ReactNode } => {
-  if (dictationVerified) {
-    return {
-      leading: (
-        <Box
-          component="span"
-          aria-hidden="true"
-          sx={{
-            color: "success.main",
-            display: "inline-flex",
-            alignItems: "center",
-          }}
-        >
-          <Check size={13} strokeWidth={2.4} />
-        </Box>
-      ),
-      label: <FormattedMessage defaultMessage="Dictation confirmed" />,
-    };
-  }
   if (isListening) {
     return {
       leading: (
@@ -106,22 +88,44 @@ const resolveCapturePillContent = ({
   if (isTranscribing) {
     return {
       leading: (
-        <CircularProgress
-          size={11}
+        <Skeleton
+          variant="circular"
+          width={11}
+          height={11}
           aria-hidden="true"
-          sx={{ color: onDark(0.85) }}
+          sx={{ bgcolor: onDark(0.35) }}
         />
       ),
       label: <FormattedMessage defaultMessage="Transcribing" />,
     };
   }
+  if (dictationVerified) {
+    return {
+      leading: (
+        <Box
+          component="span"
+          aria-hidden="true"
+          sx={{
+            color: "success.main",
+            display: "inline-flex",
+            alignItems: "center",
+          }}
+        >
+          <Check size={13} strokeWidth={1.9} />
+        </Box>
+      ),
+      label: <FormattedMessage defaultMessage="Dictation confirmed" />,
+    };
+  }
   if (readiness === "checking") {
     return {
       leading: (
-        <CircularProgress
-          size={11}
+        <Skeleton
+          variant="circular"
+          width={11}
+          height={11}
           aria-hidden="true"
-          sx={{ color: onDark(0.75) }}
+          sx={{ bgcolor: onDark(0.3) }}
         />
       ),
       label: <FormattedMessage defaultMessage="Checking setup..." />,
@@ -135,7 +139,7 @@ const resolveCapturePillContent = ({
           aria-hidden="true"
           sx={{ color: "warning.main", display: "inline-flex" }}
         >
-          <TriangleAlert size={12} strokeWidth={2.1} />
+          <TriangleAlert size={12} strokeWidth={1.9} />
         </Box>
       ),
       label:
@@ -200,7 +204,6 @@ const FloatingCapturePill = ({
       <Typography
         variant="caption"
         sx={{
-          fontSize: "0.73rem",
           fontWeight: 540,
           color: onDark(0.92),
           whiteSpace: "nowrap",
@@ -285,23 +288,6 @@ const PracticeStatusBadge = ({
   isTranscribing: boolean;
   lastOutcome: OnboardingDictationOutcome | null;
 }) => {
-  if (dictationVerified) {
-    return (
-      <Stack
-        direction="row"
-        spacing={0.5}
-        sx={{ alignItems: "center", color: "success.main" }}
-      >
-        <Check size={13} strokeWidth={2.2} aria-hidden="true" />
-        <Typography variant="caption" sx={{ fontWeight: 560 }}>
-          <FormattedMessage
-            defaultMessage="Verified ({count, plural, one {# word} other {# words}})"
-            values={{ count: verifiedWordCount }}
-          />
-        </Typography>
-      </Stack>
-    );
-  }
   if (isListening || isTranscribing) {
     return (
       <Typography
@@ -317,6 +303,23 @@ const PracticeStatusBadge = ({
           <FormattedMessage defaultMessage="Transcribing" />
         )}
       </Typography>
+    );
+  }
+  if (dictationVerified) {
+    return (
+      <Stack
+        direction="row"
+        spacing={0.5}
+        sx={{ alignItems: "center", color: "success.main" }}
+      >
+        <Check size={13} strokeWidth={1.9} aria-hidden="true" />
+        <Typography variant="caption" sx={{ fontWeight: 560 }}>
+          <FormattedMessage
+            defaultMessage="Verified ({count, plural, one {# word} other {# words}})"
+            values={{ count: verifiedWordCount }}
+          />
+        </Typography>
+      </Stack>
     );
   }
   const spec = resolveStatusBadgeSpec(readiness, lastOutcome);
@@ -394,7 +397,7 @@ const TemplateTabButton = ({
         border: 0,
         borderRadius: RADIUS_PILL,
         font: "inherit",
-        fontSize: "0.76rem",
+        typography: "labelSmall",
         cursor: "pointer",
         transition: cssTransition(
           "background-color",
@@ -514,7 +517,7 @@ const PracticeOutcomeFeedback = ({
           spacing={0.65}
           sx={{ alignItems: "center", color: "success.main" }}
         >
-          <Check size={15} strokeWidth={2.2} aria-hidden="true" />
+          <Check size={15} strokeWidth={1.9} aria-hidden="true" />
           <Typography variant="caption" sx={{ fontWeight: 560 }}>
             <FormattedMessage defaultMessage="Real dictation confirmed" />
           </Typography>
@@ -664,7 +667,7 @@ const PracticeComposeEditor = ({
             fontFamily: "var(--font-ui)",
           },
           "& .MuiInputBase-input": {
-            fontSize: "0.9rem",
+            typography: "body2",
             lineHeight: 1.55,
           },
           "& .MuiInputBase-input::placeholder": {

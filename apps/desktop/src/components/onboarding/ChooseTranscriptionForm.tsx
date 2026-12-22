@@ -20,7 +20,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  CircularProgress,
   Collapse,
   FormControl,
   IconButton,
@@ -28,6 +27,7 @@ import {
   LinearProgress,
   MenuItem,
   Select,
+  Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
@@ -206,6 +206,7 @@ const SpecPips = ({
   isDark: boolean;
   minWidth?: number;
 }) => {
+  const intl = useIntl();
   const filledColor = isDark ? highlight(0.86) : ink(0.82);
   const emptyColor = isDark ? highlight(0.14) : ink(0.13);
   return (
@@ -213,12 +214,14 @@ const SpecPips = ({
       direction="row"
       spacing={0.85}
       sx={{ alignItems: "center", minWidth }}
-      title={`${label}: ${value} of 6`}
+      title={intl.formatMessage(
+        { defaultMessage: "{label}: {value} of {max}" },
+        { label, value, max: 6 },
+      )}
     >
       <Typography
         variant="caption"
         sx={{
-          fontSize: "0.68rem",
           fontFamily: "var(--font-data)",
           letterSpacing: "0.02em",
           color: "text.secondary",
@@ -314,7 +317,7 @@ const InstalledModelControls = ({
       size="small"
       variant={isActive ? "contained" : "outlined"}
       onClick={() => onSelect(model)}
-      startIcon={isActive ? <Check size={13} strokeWidth={2.2} /> : null}
+      startIcon={isActive ? <Check size={13} strokeWidth={1.9} /> : null}
       sx={{ borderRadius: RADIUS_CONTROL, minWidth: 70, py: 0.35 }}
     >
       {isActive ? (
@@ -333,9 +336,9 @@ const InstalledModelControls = ({
       onClick={() => onDelete(model)}
     >
       {deleting ? (
-        <CircularProgress size={14} />
+        <Skeleton variant="circular" width={14} height={14} />
       ) : (
-        <Trash2 size={14} strokeWidth={1.85} />
+        <Trash2 size={14} strokeWidth={1.9} />
       )}
     </IconButton>
   </>
@@ -373,9 +376,9 @@ const ModelDownloadButton = ({
       onClick={() => onDownload(model)}
       startIcon={
         hasErr ? (
-          <RefreshCw size={13} strokeWidth={1.95} />
+          <RefreshCw size={13} strokeWidth={1.9} />
         ) : (
-          <ArrowDownToLine size={13} strokeWidth={1.95} />
+          <ArrowDownToLine size={13} strokeWidth={1.9} />
         )
       }
       sx={{
@@ -383,7 +386,7 @@ const ModelDownloadButton = ({
         px: 1.35,
         py: 0.5,
         minWidth: 0,
-        fontSize: "0.75rem",
+        typography: "labelSmall",
         fontWeight: 560,
         whiteSpace: "nowrap",
         color: hasErr ? "warning.main" : "text.primary",
@@ -505,7 +508,6 @@ const ModelTagBadge = ({
         px: 0.9,
         py: 0.2,
         borderRadius: RADIUS_PILL,
-        fontSize: "0.68rem",
         fontWeight: 560,
         letterSpacing: "0.005em",
         bgcolor: isCaution ? "action.hover" : defaultBg,
@@ -587,7 +589,7 @@ const ModelRowInfo = ({
         spacing={0.5}
         sx={{ alignItems: "center", mt: 0.6, color: "error.main" }}
       >
-        <TriangleAlert size={13} strokeWidth={2} aria-hidden="true" />
+        <TriangleAlert size={13} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="caption" color="error">
           {validationError}
         </Typography>
@@ -684,7 +686,8 @@ const LocalModelRow = (props: {
                 color: "text.secondary",
                 fontFamily: "var(--font-data)",
                 fontVariantNumeric: "tabular-nums",
-                fontSize: "0.75rem",
+                typography: "labelSmall",
+                fontWeight: 400,
                 whiteSpace: "nowrap",
               }}
             >
@@ -799,7 +802,7 @@ const ModeToggleGroup = ({
             alignItems: "center",
             justifyContent: "center",
             gap: 0.75,
-            fontSize: "0.82rem",
+            typography: "labelMedium",
             fontWeight: 540,
             color: selected ? "text.primary" : "text.secondary",
             bgcolor: selected ? activeBg : "transparent",
@@ -815,7 +818,7 @@ const ModeToggleGroup = ({
             },
           }}
         >
-          <Icon size={14} strokeWidth={1.85} aria-hidden="true" />
+          <Icon size={14} strokeWidth={1.9} aria-hidden="true" />
           <span>{label}</span>
         </ButtonBase>
       );
@@ -845,13 +848,13 @@ const LocalCapabilityHeader = ({
       spacing={0.75}
       sx={{ alignItems: "center", color: "text.secondary" }}
     >
-      <ShieldCheck size={14} strokeWidth={1.85} aria-hidden="true" />
+      <ShieldCheck size={14} strokeWidth={1.9} aria-hidden="true" />
       <Typography variant="caption">
         <FormattedMessage defaultMessage="Audio stays on this device." />
       </Typography>
     </Stack>
     {loading ? (
-      <CircularProgress size={12} aria-hidden="true" />
+      <Skeleton variant="text" width={88} height={16} aria-hidden="true" />
     ) : (
       summary && (
         <Typography
@@ -920,7 +923,12 @@ const LocalStatusNotices = ({
         aria-busy="true"
         sx={{ alignItems: "center", py: 1, color: "text.secondary" }}
       >
-        <CircularProgress size={13} aria-hidden="true" />
+        <Skeleton
+          variant="circular"
+          width={13}
+          height={13}
+          aria-hidden="true"
+        />
         <Typography variant="caption">
           <FormattedMessage defaultMessage="Checking downloaded models..." />
         </Typography>
@@ -959,9 +967,9 @@ const ToggleModelsButton = ({
     onClick={onToggle}
     endIcon={
       showAllModels ? (
-        <ChevronUp size={15} strokeWidth={1.85} />
+        <ChevronUp size={15} strokeWidth={1.9} />
       ) : (
-        <ChevronDown size={15} strokeWidth={1.85} />
+        <ChevronDown size={15} strokeWidth={1.9} />
       )
     }
     sx={{
@@ -1108,7 +1116,7 @@ const ApiProvidersSection = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "success.main" }}
       >
-        <Check size={15} strokeWidth={2.2} aria-hidden="true" />
+        <Check size={15} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="caption" sx={{ fontWeight: 540 }}>
           <FormattedMessage
             defaultMessage="Detected {count, plural, one {# saved API key} other {# saved API keys}}. Select one below to reuse it."
@@ -1152,7 +1160,7 @@ const ApiProvidersSection = ({
       <Button
         size="small"
         variant="text"
-        startIcon={<KeyRound size={14} strokeWidth={1.85} />}
+        startIcon={<KeyRound size={14} strokeWidth={1.9} />}
         onClick={onOpenQuickSetup}
         sx={{ ml: -0.75, px: 0.75, color: "text.secondary", fontWeight: 520 }}
       >

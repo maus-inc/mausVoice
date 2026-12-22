@@ -1,6 +1,8 @@
 import { Box, useTheme } from "@mui/material";
 import { useId } from "react";
+import { useIntl } from "react-intl";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { duration } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
 
 type Pt2 = readonly [number, number];
@@ -132,48 +134,51 @@ const buildDelayRule = (
     ]),
   );
 
+const AMBIENT_CYCLE = duration.base * 12;
+const AMBIENT_STEP = duration.enter + duration.base;
+
 const CAD_ANIMATION_RULES: Record<string, { animation: string }> = {
   ...buildDelayRule(
     [
       ["cad-dot-a", 0],
-      ["cad-dot-b", 0.45],
-      ["cad-dot-c", 0.9],
-      ["cad-dot-d", 1.35],
+      ["cad-dot-b", AMBIENT_STEP],
+      ["cad-dot-c", AMBIENT_STEP * 2],
+      ["cad-dot-d", AMBIENT_STEP * 3],
     ],
     "cadTwinkle",
-    2.4,
+    AMBIENT_CYCLE,
     "ease-in-out",
   ),
   ...buildDelayRule(
     [
       ["cad-wave-1", 0],
-      ["cad-wave-2", 0.25],
-      ["cad-wave-3", 0.5],
-      ["cad-wave-4", 0.75],
-      ["cad-wave-5", 1],
-      ["cad-wave-6", 1.25],
+      ["cad-wave-2", duration.enter],
+      ["cad-wave-3", duration.enter * 2],
+      ["cad-wave-4", duration.enter * 3],
+      ["cad-wave-5", duration.enter * 4],
+      ["cad-wave-6", duration.enter * 5],
     ],
     "cadWave",
-    2.4,
+    AMBIENT_CYCLE,
     "ease-in-out",
   ),
   ...buildDelayRule(
     [
       ["cad-acoustic-a", 0],
-      ["cad-acoustic-b", 0.8],
+      ["cad-acoustic-b", duration.base * 4],
     ],
     "cadAcoustic",
-    2.4,
+    AMBIENT_CYCLE,
     "ease-out",
   ),
   ...buildDelayRule(
     [
       ["cad-line-1", 0],
-      ["cad-line-2", 0.45],
-      ["cad-line-3", 0.9],
+      ["cad-line-2", AMBIENT_STEP],
+      ["cad-line-3", AMBIENT_STEP * 2],
     ],
     "cadTextLine",
-    3.6,
+    AMBIENT_CYCLE * 1.5,
     "ease-in-out",
   ),
 };
@@ -190,13 +195,23 @@ const wireframeSx = {
     overflow: "visible",
     display: "block",
   },
-  "& .cad-bus": { animation: "cadBus 2.2s linear infinite" },
-  "& .cad-bus-fast": { animation: "cadBus 1.35s linear infinite" },
-  "& .cad-bus-slow": { animation: "cadBus 3.2s linear infinite" },
+  "& .cad-bus": { animation: `cadBus ${duration.base * 11}s linear infinite` },
+  "& .cad-bus-fast": {
+    animation: `cadBus ${duration.base * 6.75}s linear infinite`,
+  },
+  "& .cad-bus-slow": {
+    animation: `cadBus ${duration.base * 16}s linear infinite`,
+  },
   ...CAD_ANIMATION_RULES,
-  "& .cad-caret": { animation: "cadCaret 1.1s steps(2, start) infinite" },
-  "& .cad-scope": { animation: "cadScope 2.8s linear infinite" },
-  "& .cad-led-pulse": { animation: "cadLed 1.9s ease-in-out infinite" },
+  "& .cad-caret": {
+    animation: `cadCaret ${duration.base * 5.5}s steps(2, start) infinite`,
+  },
+  "& .cad-scope": {
+    animation: `cadScope ${duration.base * 14}s linear infinite`,
+  },
+  "& .cad-led-pulse": {
+    animation: `cadLed ${duration.base * 9.5}s ease-in-out infinite`,
+  },
   "@keyframes cadBus": {
     from: { strokeDashoffset: 18 },
     to: { strokeDashoffset: 0 },
@@ -322,7 +337,6 @@ const IsoBox = ({
         fill={topFill ?? p.topFill}
         stroke="none"
       />
-      {/* Internal bevel crease lines */}
       <path
         d={pathFrom3D([
           [x0, y1, z1],
@@ -342,7 +356,6 @@ const IsoBox = ({
         stroke={edge}
         strokeWidth={Math.max(0.75, strokeWidth - 0.2)}
       />
-      {/* Outer machined silhouette */}
       <polygon
         points={polyPoints(silhouette)}
         fill="none"
@@ -460,7 +473,6 @@ const IsoCylinder = ({
 
 const SystemPlinth = ({ p }: { p: WireframePalette }) => (
   <g aria-hidden="true">
-    {/* Soft diffused tabletop shadow under plinth */}
     <polygon
       points={polyPoints([
         [-152, -40, -14],
@@ -486,7 +498,6 @@ const SystemPlinth = ({ p }: { p: WireframePalette }) => (
       innerStroke={p.subtle}
       strokeWidth={1.05}
     />
-    {/* Subtle inset chamfer border etched into the plinth plane */}
     <polygon
       points={polyPoints([
         [-144, -36, 0.2],
@@ -528,7 +539,6 @@ const MicStation = ({ p, cx = -108 }: { p: WireframePalette; cx?: number }) => {
         stroke={p.secondary}
         strokeWidth={0.95}
       />
-      {/* Vertical stand column */}
       <path
         d={pathFrom3D([
           [cx, 0, 10],
@@ -540,7 +550,6 @@ const MicStation = ({ p, cx = -108 }: { p: WireframePalette; cx?: number }) => {
         strokeLinecap="round"
         vectorEffect="non-scaling-stroke"
       />
-      {/* Machined condenser capsule with acoustic grille rings on upper section */}
       <IsoCylinder
         cx={cx}
         cy={0}
@@ -554,7 +563,6 @@ const MicStation = ({ p, cx = -108 }: { p: WireframePalette; cx?: number }) => {
         rings={4}
         ringStartRatio={0.44}
       />
-      {/* Small acoustic wavefront arcs radiating right */}
       <path
         d={`M${ax + 5} ${ay - 10} Q${ax + 12} ${ay} ${ax + 5} ${ay + 10}`}
         fill="none"
@@ -631,7 +639,6 @@ const SiliconDieStation = ({ p }: { p: WireframePalette }) => {
   const sidePins = [-14, -5, 5, 14];
   return (
     <g>
-      {/* Etched privacy perimeter on plinth surface */}
       <polygon
         points={polyPoints([
           [-46, -33, 0.4],
@@ -646,7 +653,6 @@ const SiliconDieStation = ({ p }: { p: WireframePalette }) => {
         strokeDasharray="4 4"
         vectorEffect="non-scaling-stroke"
       />
-      {/* Metallic PCB lead pins extending from base */}
       {frontPins.map((px) => (
         <path
           key={`fp-${px}`}
@@ -671,7 +677,6 @@ const SiliconDieStation = ({ p }: { p: WireframePalette }) => {
           strokeLinecap="round"
         />
       ))}
-      {/* Main silicon enclave slab */}
       <IsoBox
         x0={-27}
         x1={27}
@@ -683,7 +688,6 @@ const SiliconDieStation = ({ p }: { p: WireframePalette }) => {
         stroke={p.primary}
         strokeWidth={1.1}
       />
-      {/* Recessed raised die cap */}
       <IsoBox
         x0={-17}
         x1={17}
@@ -696,7 +700,6 @@ const SiliconDieStation = ({ p }: { p: WireframePalette }) => {
         innerStroke={p.hairline}
         strokeWidth={1}
       />
-      {/* Linear-style twinkling dot-matrix compute core */}
       {dots.map((dot) => (
         <circle
           key={dot.key}
@@ -707,7 +710,6 @@ const SiliconDieStation = ({ p }: { p: WireframePalette }) => {
           className={dot.cls}
         />
       ))}
-      {/* Tiny 3D padlock mounted on the front boundary corner */}
       <MiniPadlock3D cx={-28} cy={33} z={0} color={p.success} p={p} />
     </g>
   );
@@ -759,7 +761,6 @@ const CloudStackStation = ({
           <polygon points={screen.points} />
         </clipPath>
       </defs>
-      {/* Low recessed uplink pad on plinth */}
       <IsoBox
         x0={-20}
         x1={20}
@@ -771,7 +772,6 @@ const CloudStackStation = ({
         stroke={p.secondary}
         strokeWidth={0.95}
       />
-      {/* Structural corner riser pins connecting lower and upper relay blades */}
       {(
         [
           [-26, 18],
@@ -789,7 +789,6 @@ const CloudStackStation = ({
           strokeWidth={1.05}
         />
       ))}
-      {/* Vertical encrypted riser connecting pad to lower relay blade */}
       <path
         d={pathFrom3D([
           [0, 0, 4],
@@ -801,7 +800,6 @@ const CloudStackStation = ({
         strokeDasharray="3 3"
       />
       <MiniPadlock3D cx={0} cy={0} z={13} color={p.primary} p={p} />
-      {/* Lower wafer blade */}
       <IsoBox
         x0={-31}
         x1={31}
@@ -813,7 +811,6 @@ const CloudStackStation = ({
         stroke={p.secondary}
         strokeWidth={1.05}
       />
-      {/* Recessed front vent slots on lower blade */}
       {[-18, -8, 2, 12].map((vx) => (
         <path
           key={vx}
@@ -826,7 +823,6 @@ const CloudStackStation = ({
           strokeLinecap="round"
         />
       ))}
-      {/* Upper active compute blade */}
       <IsoBox
         x0={-31}
         x1={31}
@@ -877,7 +873,6 @@ const DocumentSlabStation = ({
   const caretEnd = proj([cx + 7, 2, 21.4]);
   return (
     <g>
-      {/* Subtle ground shadow outline projected onto plinth */}
       <polygon
         points={polyPoints([
           [cx - 23, -24, 0.2],
@@ -890,7 +885,6 @@ const DocumentSlabStation = ({
         strokeWidth={0.85}
         strokeDasharray="3 4"
       />
-      {/* Elevated floating document slab */}
       <IsoBox
         x0={cx - 24}
         x1={cx + 24}
@@ -902,7 +896,6 @@ const DocumentSlabStation = ({
         stroke={p.primary}
         strokeWidth={1.1}
       />
-      {/* Projected prose lines */}
       <path
         d={pathFrom3D([
           [cx - 14, -15, 21.3],
@@ -933,7 +926,6 @@ const DocumentSlabStation = ({
         strokeLinecap="round"
         className="cad-line-3"
       />
-      {/* Blinking vertical text-insertion caret */}
       <line
         x1={caretStart[0]}
         y1={caretStart[1]}
@@ -1013,7 +1005,7 @@ const IndexRuler = ({
           y={283}
           textAnchor="middle"
           fill={p.label}
-          fontSize="10.2"
+          fontSize="0.6875rem"
           fontFamily="var(--font-data)"
           letterSpacing="0.09em"
         >
@@ -1041,6 +1033,7 @@ export const ProcessingWireframe = ({
 }) => {
   const p = useWireframePalette();
   const clipId = useId();
+  const intl = useIntl();
   const busClass = getFlowClass(modelTier);
   const micX = proj([-108, 0, 0])[0];
   const centerX = proj([0, 0, 0])[0];
@@ -1055,8 +1048,14 @@ export const ProcessingWireframe = ({
       role="img"
       aria-label={
         isLocal
-          ? "Speech flows from microphone to on-device model inside a private boundary, then to your cursor"
-          : "Speech flows from microphone through an encrypted uplink to your API provider, then to your cursor"
+          ? intl.formatMessage({
+              defaultMessage:
+                "Speech flows from microphone to on-device model inside a private boundary, then to your cursor",
+            })
+          : intl.formatMessage({
+              defaultMessage:
+                "Speech flows from microphone through an encrypted uplink to your API provider, then to your cursor",
+            })
       }
     >
       <svg
@@ -1090,9 +1089,20 @@ export const ProcessingWireframe = ({
         <IndexRuler
           p={p}
           items={[
-            { x: micX, label: "01 MIC" },
-            { x: centerX, label: isLocal ? "02 LOCAL DIE" : "02 CLOUD API" },
-            { x: docX, label: "03 CURSOR" },
+            {
+              x: micX,
+              label: intl.formatMessage({ defaultMessage: "01 MIC" }),
+            },
+            {
+              x: centerX,
+              label: isLocal
+                ? intl.formatMessage({ defaultMessage: "02 LOCAL DIE" })
+                : intl.formatMessage({ defaultMessage: "02 CLOUD API" }),
+            },
+            {
+              x: docX,
+              label: intl.formatMessage({ defaultMessage: "03 CURSOR" }),
+            },
           ]}
         />
       </svg>
@@ -1154,11 +1164,9 @@ const VaultEnclaveStation = ({
         stroke={p.primary}
         strokeWidth={1.15}
       />
-      {/* Corner machined fastener dots */}
       {screwPts.map(({ id, pt: [ux, uy] }) => (
         <circle key={id} cx={ux} cy={uy} r={1.1} fill={p.hairline} />
       ))}
-      {/* Top recessed key-slot channel */}
       <polygon
         points={polyPoints([
           [-104, -5, 38.2],
@@ -1170,7 +1178,6 @@ const VaultEnclaveStation = ({
         stroke={p.secondary}
         strokeWidth={0.95}
       />
-      {/* Front vertical LED status strip */}
       <path
         d={pathFrom3D([
           [-116, 22.1, 10],
@@ -1245,7 +1252,6 @@ const DeepgramScopeStation = ({
           <polygon points={screen.points} />
         </clipPath>
       </defs>
-      {/* Monitor body chassis */}
       <IsoBox
         x0={64}
         x1={128}
@@ -1257,7 +1263,6 @@ const DeepgramScopeStation = ({
         stroke={p.primary}
         strokeWidth={1.15}
       />
-      {/* Top vent slots */}
       {[76, 86, 96, 106].map((vx) => (
         <path
           key={vx}
@@ -1270,14 +1275,12 @@ const DeepgramScopeStation = ({
           strokeLinecap="round"
         />
       ))}
-      {/* Bezel outline */}
       <polygon
         points={screen.points}
         fill={p.bg}
         stroke={p.secondary}
         strokeWidth={0.95}
       />
-      {/* Clipped dual-trace live streaming oscilloscope wave */}
       <g clipPath={`url(#${clipId})`}>
         <g className="cad-scope">
           <path
@@ -1296,7 +1299,6 @@ const DeepgramScopeStation = ({
           />
         </g>
       </g>
-      {/* Status LED dot */}
       <circle cx={ledPt[0]} cy={ledPt[1]} r={2} fill={accent} />
     </g>
   );
@@ -1353,7 +1355,6 @@ const GroqWaferRackStation = ({
           ))}
         </g>
       ))}
-      {/* Diagonal batch dot-matrix wave sweep on top LPU wafer */}
       {matrix.map((dot) => (
         <circle
           key={dot.key}
@@ -1378,6 +1379,7 @@ export const CredentialsWireframe = ({
   const p = useWireframePalette();
   const clipId = useId();
   const accent = getCredentialsAccent(status, p);
+  const intl = useIntl();
   const vaultX = proj([-96, 0, 0])[0];
   const centerX = proj([0, 0, 0])[0];
   const providerX = proj([96, 0, 0])[0];
@@ -1390,8 +1392,14 @@ export const CredentialsWireframe = ({
       role="img"
       aria-label={
         provider === "deepgram"
-          ? "API key stored locally connects directly to Deepgram live streaming"
-          : "API key stored locally connects directly to Groq batch transcription"
+          ? intl.formatMessage({
+              defaultMessage:
+                "API key stored locally connects directly to Deepgram live streaming",
+            })
+          : intl.formatMessage({
+              defaultMessage:
+                "API key stored locally connects directly to Groq batch transcription",
+            })
       }
     >
       <svg
@@ -1401,7 +1409,6 @@ export const CredentialsWireframe = ({
         focusable="false"
       >
         <SystemPlinth p={p} />
-        {/* Dual-rail direct conduit along floor plane */}
         <path
           d={pathFrom3D([
             [-64, -4, 0.8],
@@ -1444,8 +1451,14 @@ export const CredentialsWireframe = ({
         <IndexRuler
           p={p}
           items={[
-            { x: vaultX, label: "LOCAL VAULT" },
-            { x: centerX, label: "DIRECT" },
+            {
+              x: vaultX,
+              label: intl.formatMessage({ defaultMessage: "LOCAL VAULT" }),
+            },
+            {
+              x: centerX,
+              label: intl.formatMessage({ defaultMessage: "DIRECT" }),
+            },
             {
               x: providerX,
               label: provider === "deepgram" ? "DEEPGRAM" : "GROQ",

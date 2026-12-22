@@ -4,7 +4,7 @@ import {
   Alert,
   Box,
   Button,
-  CircularProgress,
+  Skeleton,
   Stack,
   Typography,
   useTheme,
@@ -64,11 +64,13 @@ const MicCardHeading = ({
         spacing={1}
         sx={{ alignItems: "center", color: "text.secondary" }}
       >
-        <CircularProgress size={14} aria-hidden="true" />
-        <Typography
-          variant="body2"
-          sx={{ fontWeight: 520, fontSize: "0.875rem" }}
-        >
+        <Skeleton
+          variant="circular"
+          width={14}
+          height={14}
+          aria-hidden="true"
+        />
+        <Typography variant="body2" sx={{ fontWeight: 520 }}>
           <FormattedMessage defaultMessage="Opening microphone..." />
         </Typography>
       </Stack>
@@ -81,11 +83,8 @@ const MicCardHeading = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "success.main" }}
       >
-        <Check size={15} strokeWidth={2.2} aria-hidden="true" />
-        <Typography
-          variant="body2"
-          sx={{ fontWeight: 560, fontSize: "0.875rem" }}
-        >
+        <Check size={15} strokeWidth={1.9} aria-hidden="true" />
+        <Typography variant="body2" sx={{ fontWeight: 560 }}>
           <FormattedMessage defaultMessage="Signal detected" />
         </Typography>
       </Stack>
@@ -98,11 +97,8 @@ const MicCardHeading = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "error.main" }}
       >
-        <TriangleAlert size={15} strokeWidth={2} aria-hidden="true" />
-        <Typography
-          variant="body2"
-          sx={{ fontWeight: 560, fontSize: "0.875rem" }}
-        >
+        <TriangleAlert size={15} strokeWidth={1.9} aria-hidden="true" />
+        <Typography variant="body2" sx={{ fontWeight: 560 }}>
           <FormattedMessage defaultMessage="Unavailable" />
         </Typography>
       </Stack>
@@ -111,7 +107,7 @@ const MicCardHeading = ({
   return (
     <Typography
       variant="body2"
-      sx={{ fontWeight: 520, color: "text.secondary", fontSize: "0.875rem" }}
+      sx={{ fontWeight: 520, color: "text.secondary" }}
     >
       <FormattedMessage defaultMessage="Do the waves respond to your voice?" />
     </Typography>
@@ -144,7 +140,7 @@ const MicCheckActions = ({
       variant="contained"
       disabled={confirmDisabled}
       onClick={onConfirm}
-      endIcon={<ArrowRight size={16} strokeWidth={1.85} />}
+      endIcon={<ArrowRight size={16} strokeWidth={1.9} />}
       sx={(theme) => getOnboardingPrimaryButtonSx(isDark, theme)}
     >
       <FormattedMessage defaultMessage="Looks good" />
@@ -310,7 +306,7 @@ const MicSelectorCard = ({
       <Button
         variant="contained"
         onClick={onMicSelected}
-        endIcon={<Check size={16} strokeWidth={2.1} />}
+        endIcon={<Check size={16} strokeWidth={1.9} />}
         sx={(t) => ({
           borderRadius: RADIUS_INPUT,
           ...flatCtaShadowSx(t),
@@ -347,8 +343,8 @@ const MicCardFooter = ({
       spacing={0.75}
       sx={{ alignItems: "center", minWidth: 0, color: "text.secondary" }}
     >
-      <Mic size={13} strokeWidth={1.85} aria-hidden="true" />
-      <Typography variant="caption" noWrap sx={{ fontSize: "0.78rem" }}>
+      <Mic size={13} strokeWidth={1.9} aria-hidden="true" />
+      <Typography variant="labelSmall" noWrap sx={{ fontWeight: 400 }}>
         {activeDeviceLabel ?? (
           <FormattedMessage defaultMessage="Default system microphone" />
         )}

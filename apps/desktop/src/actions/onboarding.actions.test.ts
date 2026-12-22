@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
-import { getAppState, setAppState } from "../store";
+import { getAppState, produceAppState, setAppState } from "../store";
 
 const actionMocks = vi.hoisted(() => ({
   refreshMember: vi.fn(),
@@ -661,13 +661,23 @@ describe("onboarding flow migration", () => {
       wordsTotal: 0,
     };
     setAppState(next, true);
+    produceAppState((draft) => {
+      draft.local.onboardingResumePage = "tutorial";
+      draft.onboarding.dictationOverrideEnabled = true;
+    });
     actionMocks.setMyUser.mockImplementation(async (user) => user);
     actionMocks.setAutoLaunchEnabled.mockRejectedValueOnce(
       new Error("LaunchAgents permission denied"),
     );
 
-    await finishOnboarding({ tutorialOutcome: "skipped" });
+    const saved = await finishOnboarding({ tutorialOutcome: "skipped" });
 
+    expect(saved).toEqual(
+      expect.objectContaining({
+        onboarded: true,
+        hasFinishedTutorial: false,
+      }),
+    );
     expect(actionMocks.setMyUser).toHaveBeenCalledWith(
       expect.objectContaining({
         onboarded: true,

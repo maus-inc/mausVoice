@@ -12,8 +12,8 @@ import {
 } from "../../state/onboarding.state";
 import { useAppStore } from "../../store";
 import {
-  enterTransition,
-  exitTransition,
+  duration,
+  easeOutQuint,
   fadeVariants,
   reducedMotionQuery,
   riseVariants,
@@ -68,6 +68,19 @@ const isOnboardingReady = (
   resumeCheckedNonce === authSessionNonce &&
   (authUid === undefined || initialized);
 
+const resolvePageTransition = (
+  reducedMotion: boolean,
+  isKeyboard: boolean,
+  phase: "enter" | "exit",
+) => {
+  if (isKeyboard) return { duration: 0 };
+  if (reducedMotion) return { duration: duration.instant };
+  return {
+    duration: phase === "enter" ? duration.enter : duration.exit,
+    ease: easeOutQuint,
+  };
+};
+
 export default function OnboardingPage() {
   const currentPage = useAppStore((state) => state.onboarding.currentPage);
   const history = useAppStore((state) => state.onboarding.history);
@@ -76,6 +89,9 @@ export default function OnboardingPage() {
   const initialized = useAppStore((state) => state.initialized);
   const authSessionNonce = useAppStore((state) => state.authSessionNonce);
   const reducedMotion = useMediaQuery(reducedMotionQuery);
+  const lastNavigationWasKeyboard = useAppStore(
+    (state) => state.onboarding.lastNavigationWasKeyboard,
+  );
   const [resumeCheckedNonce, setResumeCheckedNonce] = useState<number | null>(
     null,
   );
@@ -118,6 +134,16 @@ export default function OnboardingPage() {
 
   const PageForm = PAGE_FORMS[currentPage];
   const variants = reducedMotion ? fadeVariants : riseVariants;
+  const pageEnterTransition = resolvePageTransition(
+    reducedMotion,
+    lastNavigationWasKeyboard,
+    "enter",
+  );
+  const pageExitTransition = resolvePageTransition(
+    reducedMotion,
+    lastNavigationWasKeyboard,
+    "exit",
+  );
 
   return (
     <Stack
@@ -147,13 +173,13 @@ export default function OnboardingPage() {
           <motion.div
             key={currentPage}
             variants={variants}
-            initial="hidden"
+            initial={lastNavigationWasKeyboard ? false : "hidden"}
             animate="shown"
             exit={{
               ...(variants.gone as Record<string, unknown>),
-              transition: reducedMotion ? { duration: 0.08 } : exitTransition,
+              transition: pageExitTransition,
             }}
-            transition={reducedMotion ? { duration: 0.1 } : enterTransition}
+            transition={pageEnterTransition}
             style={{
               height: "100%",
               width: "100%",

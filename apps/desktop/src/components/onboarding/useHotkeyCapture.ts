@@ -1,123 +1,15 @@
-import type { Hotkey } from "@maus-inc/types";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { IntlShape } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
-import { getHotkeyRepo } from "../../repos";
+import { saveCapturedHotkey } from "../../actions/onboarding.actions";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { trackButtonClick } from "../../utils/analytics.utils";
-import { upsertHotkey } from "../../utils/app.utils";
-import {
-  beginOnboardingHotkeyWrite,
-  enqueueHotkeyWrite,
-  finishOnboardingHotkeyWrite,
-  markOnboardingSyncNeeded,
-  markOptimisticHotkeyWrite,
-  onboardingHotkeyRevision,
-  onboardingSavedHotkey,
-  setOnboardingSavedHotkey,
-  takeOnboardingSyncNeeded,
-} from "../../utils/hotkey-write-queue";
-import { createId } from "../../utils/id.utils";
 import {
   DICTATE_HOTKEY,
   getDefaultHotkeyCombosForAction,
   isModifierOnlyCombo,
-  syncHotkeyCombosToNative,
 } from "../../utils/keyboard.utils";
-import {
-  beginLocalDataWrite,
-  type LocalDataWriteLease,
-} from "../../utils/local-data-write-gate";
-
-const rollbackHotkey = (
-  value: Hotkey,
-  revision: number | undefined,
-  lease: LocalDataWriteLease,
-): boolean => {
-  if (revision !== onboardingHotkeyRevision(value.id)) return false;
-  let rolledBack = false;
-  produceAppState((draft) => {
-    const current = draft.hotkeyById[value.id];
-    if (
-      current?.actionName !== value.actionName ||
-      current.keys.length !== value.keys.length ||
-      !current.keys.every((key, index) => key === value.keys[index])
-    )
-      return;
-    rolledBack = true;
-    const saved = onboardingSavedHotkey(value.id);
-    if (saved) draft.hotkeyById[value.id] = saved;
-    else {
-      Reflect.deleteProperty(draft.hotkeyById, value.id);
-      draft.settings.hotkeyIds = draft.settings.hotkeyIds.filter(
-        (id) => id !== value.id,
-      );
-    }
-  }, lease);
-  return rolledBack;
-};
-
-const saveCapturedHotkey = (
-  keys: string[],
-  primaryHotkey: Hotkey | undefined,
-  intl: IntlShape,
-) => {
-  const releaseWrite = beginLocalDataWrite();
-  if (!releaseWrite) {
-    showErrorSnackbar(
-      intl.formatMessage({
-        defaultMessage: "Failed to save hotkey. Please try again.",
-      }),
-    );
-    return;
-  }
-  const newValue: Hotkey = {
-    id: primaryHotkey?.id ?? createId(),
-    actionName: DICTATE_HOTKEY,
-    keys,
-  };
-
-  beginOnboardingHotkeyWrite(newValue.id, primaryHotkey);
-  markOptimisticHotkeyWrite(newValue.actionName, newValue.id);
-  const revision = onboardingHotkeyRevision(newValue.id);
-  produceAppState((draft) => upsertHotkey(draft, newValue), releaseWrite.lease);
-  enqueueHotkeyWrite(async () => {
-    try {
-      try {
-        await getHotkeyRepo().saveHotkey(newValue, releaseWrite.lease);
-        setOnboardingSavedHotkey(newValue.id, newValue);
-        markOnboardingSyncNeeded();
-      } catch (error) {
-        console.error("Failed to save hotkey", error);
-        if (rollbackHotkey(newValue, revision, releaseWrite.lease))
-          markOnboardingSyncNeeded();
-        showErrorSnackbar(
-          intl.formatMessage({
-            defaultMessage: "Failed to save hotkey. Please try again.",
-          }),
-        );
-      } finally {
-        finishOnboardingHotkeyWrite(newValue.id);
-      }
-      if (takeOnboardingSyncNeeded()) {
-        try {
-          await syncHotkeyCombosToNative();
-        } catch (error) {
-          console.error("Failed to synchronize hotkey", error);
-          showErrorSnackbar(
-            intl.formatMessage({
-              defaultMessage:
-                "Could not activate the current hotkey. Please try again.",
-            }),
-          );
-        }
-      }
-    } finally {
-      releaseWrite();
-    }
-  }).catch((error) => console.error("Unexpected hotkey write failure", error));
-};
 
 const dedupeKeys = (keys: string[]): string[] => {
   const seen = new Set<string>();

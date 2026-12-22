@@ -3141,6 +3141,10 @@ export const DictationSideEffects = () => {
         // The provider never opened a socket, so finalize could only hang or
         // return nothing. The waveform is complete, so the stop path keeps it.
         await preserveFailedRecording(undefined);
+        reportOnboardingOutcome({
+          status: "failed",
+          error: "Transcription provider was unavailable.",
+        });
         return { shouldContinue: false };
       }
       if (
@@ -3151,9 +3155,14 @@ export const DictationSideEffects = () => {
         // the waveform: finalize can hang, reject, or return a plausible but
         // incomplete transcript. The caller tears the session down afterward.
         await preserveFailedRecording(undefined);
+        reportOnboardingOutcome({
+          status: "failed",
+          error: "Audio stream was interrupted before transcription finished.",
+        });
         return { shouldContinue: false };
       }
       getLogger().info("Finalizing transcription session");
+      let finalizeFailureError: string | null = null;
       // Transcription needs only the audio, so it starts before the focus
       // context and style persistence below instead of queueing behind them.
       const finalize = take.session.finalize(audio, {
@@ -3179,16 +3188,23 @@ export const DictationSideEffects = () => {
           getLogger().error(
             "Finalize exceeded the outer bound; keeping the recording",
           );
-          return finalizeTimeoutResult(FINALIZE_TIMEOUT_MS);
+          const timedOut = finalizeTimeoutResult(FINALIZE_TIMEOUT_MS);
+          finalizeFailureError =
+            timedOut.warnings?.[0] ?? "Transcription timed out.";
+          return timedOut;
         })
         .catch((error: unknown): TranscriptionSessionResult | undefined => {
           // A provider or sidecar failure is not a reason to lose a recording the
           // user already made. The failed result flows into the empty-transcript
           // branch below, which keeps the audio with a warning that names it.
+          const message =
+            error instanceof Error ? error.message : String(error);
           getLogger().error(
-            `finalizeCapturedTake: transcription failed: ${error instanceof Error ? error.message : String(error)}`,
+            `finalizeCapturedTake: transcription failed: ${message}`,
           );
-          return finalizeFailedResult(error);
+          const failed = finalizeFailedResult(error);
+          finalizeFailureError = failed.warnings?.[0] ?? message;
+          return failed;
         });
 
       // Bounded: a focus lookup that never answers must not hold this take's
@@ -3282,7 +3298,11 @@ export const DictationSideEffects = () => {
       if (!rawTranscript || !trimmedResult) {
         await preserveFailedRecording(trimmedResult);
         getLogger().warning("finalizeCapturedTake: no complete transcript");
-        reportOnboardingOutcome({ status: "empty" });
+        reportOnboardingOutcome(
+          finalizeFailureError !== null
+            ? { status: "failed", error: finalizeFailureError }
+            : { status: "empty" },
+        );
         return { shouldContinue: false };
       }
 

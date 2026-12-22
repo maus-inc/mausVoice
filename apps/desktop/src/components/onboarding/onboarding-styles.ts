@@ -37,8 +37,8 @@ export const getOnboardingStageCardSx = (isDark: boolean) => ({
 
 export const getOnboardingStageSecondaryButtonSx = (isDark: boolean) => ({
   color: "text.primary",
+  typography: "labelSmall",
   fontWeight: 540,
-  fontSize: "0.78rem",
   px: 1.4,
   py: 0.45,
   minHeight: 30,

@@ -1,4 +1,4 @@
-import { RADIUS_CONTROL, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_PILL } from "../../styles/radii";
 import {
   Check,
   ChevronRight,
@@ -145,18 +145,17 @@ const SettingsWindowTitlebar = ({
         flexWrap: "wrap",
       }}
     >
-      <Typography variant="caption" sx={{ fontSize: "0.72rem" }}>
+      <Typography variant="caption">
         <FormattedMessage defaultMessage="System Settings" />
       </Typography>
-      <ChevronRight size={11} strokeWidth={1.8} aria-hidden="true" />
-      <Typography variant="caption" sx={{ fontSize: "0.72rem" }}>
+      <ChevronRight size={11} strokeWidth={1.9} aria-hidden="true" />
+      <Typography variant="caption">
         <FormattedMessage defaultMessage="Privacy & Security" />
       </Typography>
-      <ChevronRight size={11} strokeWidth={1.8} aria-hidden="true" />
+      <ChevronRight size={11} strokeWidth={1.9} aria-hidden="true" />
       <Typography
         variant="caption"
         sx={{
-          fontSize: "0.72rem",
           color: "text.primary",
           fontWeight: 560,
         }}
@@ -206,18 +205,15 @@ const PermissionSettingsPreview = ({
           <Box
             aria-hidden="true"
             sx={{
-              width: 38,
-              height: 38,
-              borderRadius: RADIUS_CONTROL,
+              width: 32,
+              height: 32,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              bgcolor: isDark ? highlight(0.04) : ink(0.024),
-              border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
               color: "text.primary",
             }}
           >
-            <Icon size={17} strokeWidth={1.75} />
+            <Icon size={18} strokeWidth={1.9} />
           </Box>
           <Box>
             <Typography variant="body2" sx={{ fontWeight: 560 }}>
@@ -246,7 +242,7 @@ const resolvePermissionStatus = (flags: {
     return {
       dot: "success.main",
       color: "success.main",
-      icon: <Check size={12} strokeWidth={2.2} aria-hidden="true" />,
+      icon: <Check size={12} strokeWidth={1.9} aria-hidden="true" />,
       label: <FormattedMessage defaultMessage="Authorized" />,
     };
   }
@@ -254,7 +250,7 @@ const resolvePermissionStatus = (flags: {
     return {
       dot: "error.main",
       color: "error.main",
-      icon: <ShieldAlert size={12} strokeWidth={2} aria-hidden="true" />,
+      icon: <ShieldAlert size={12} strokeWidth={1.9} aria-hidden="true" />,
       label: <FormattedMessage defaultMessage="Restricted" />,
     };
   }
@@ -262,7 +258,7 @@ const resolvePermissionStatus = (flags: {
     return {
       dot: "warning.main",
       color: "warning.main",
-      icon: <TriangleAlert size={12} strokeWidth={2} aria-hidden="true" />,
+      icon: <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />,
       label: <FormattedMessage defaultMessage="Denied" />,
     };
   }
@@ -307,7 +303,7 @@ const PermissionStatusChip = ({
       sx={{
         alignItems: "center",
         color: status.color,
-        fontSize: "0.78rem",
+        typography: "labelSmall",
         fontWeight: 540,
       }}
     >

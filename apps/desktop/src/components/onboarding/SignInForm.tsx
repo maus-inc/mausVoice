@@ -1,5 +1,5 @@
 import { RADIUS_PILL } from "../../styles/radii";
-import { Lock, Monitor, User } from "lucide-react";
+import { Lock, Monitor } from "lucide-react";
 import { Box, Stack, Typography } from "@mui/material";
 import { useEffect, useState } from "react";
 import { FormattedMessage } from "react-intl";
@@ -65,15 +65,31 @@ const ProfileAvatar = ({
           ? `0 14px 32px -12px ${ink(0.75)}, inset 0 1px 0 ${highlight(0.12)}`
           : `0 12px 28px -14px ${ink(0.18)}, inset 0 1px 0 ${highlight(0.9)}`,
         color: "text.primary",
+        typography: "titleMedium",
         fontWeight: 580,
-        fontSize: "1.2rem",
         letterSpacing: "0.03em",
       }}
     >
       {displayName ? (
         getInitials(displayName)
       ) : (
-        <User size={26} strokeWidth={1.6} />
+        <Stack
+          direction="row"
+          spacing="4px"
+          sx={{ alignItems: "center", height: 26 }}
+        >
+          {[12, 22, 16].map((barHeight) => (
+            <Box
+              key={barHeight}
+              sx={{
+                width: 3,
+                height: barHeight,
+                borderRadius: RADIUS_PILL,
+                bgcolor: isDark ? highlight(0.72) : ink(0.68),
+              }}
+            />
+          ))}
+        </Stack>
       )}
     </Box>
   </Box>
@@ -104,7 +120,7 @@ const ProfilePreviewStage = () => {
         <Typography
           sx={{
             fontFamily: "var(--font-display)",
-            fontSize: { xs: "1.65rem", md: "2rem" },
+            typography: { xs: "headlineSmall", md: "headlineLarge" },
             fontWeight: 500,
             lineHeight: 1.15,
             color: "text.primary",
@@ -137,13 +153,13 @@ const ProfilePreviewStage = () => {
         }}
       >
         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-          <Monitor size={14} strokeWidth={1.75} aria-hidden="true" />
+          <Monitor size={14} strokeWidth={1.9} aria-hidden="true" />
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
             <FormattedMessage defaultMessage="Settings and history stay on this device." />
           </Typography>
         </Stack>
         <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-          <Lock size={14} strokeWidth={1.75} aria-hidden="true" />
+          <Lock size={14} strokeWidth={1.9} aria-hidden="true" />
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
             <FormattedMessage defaultMessage="No mausVoice account or password required." />
           </Typography>

@@ -1,14 +1,14 @@
-# Onboarding Design Research & Taste Baseline
+# Onboarding design research and taste baseline
 
 A primary-source research record establishing the visual, interaction, and copy baseline for `mausVoice` first-run onboarding. Synthesized from Apple Human Interface Guidelines, competitor product captures, design-engineering essays, hardware audio instrumentation references, and our Round 2 self-critique.
 
-> **Guiding principle:** Existing design-system tokens are a foundation, not a straitjacket. When following a repo token produces box soup, lifeless hierarchy, or noisy chrome, the craft goal wins while preserving accessibility, theming, and mechanical guardrails (`ui-lint.mjs`, `shadows.test.ts`, reduced motion, light/dark parity).
+> **Guiding principle:** Improve visual craft while retaining repository design tokens (`styles/palette.ts`, `styles/radii.ts`, `styles/motion.ts`, `styles/shadows.ts`, and MUI theme typography). A hard-coded color, radius, duration, or font size is a defect; resolve noise and box soup by simplifying layout and grouping inside the shared token system while preserving accessibility, light/dark parity, reduced motion, and mechanical guardrails (`ui-lint.mjs`, `shadows.test.ts`).
 
 ---
 
-## 1. Sources & Research Record
+## 1. Sources and research record
 
-### A. Apple Platform Guidance (HIG & WWDC)
+### A. Apple platform guidance (HIG and WWDC)
 
 | Source | Key Principle Adopted |
 | --- | --- |
@@ -19,7 +19,7 @@ A primary-source research record establishing the visual, interaction, and copy 
 | [macOS App Design Guide (Saglitz)](https://saglitz.com/design/macos-app-design) | Desktop density differs from iOS: compact optical rhythm, native window chrome respect, avoid critical actions pinned to a clipped bottom strip, and never ship a hand-drawn browser wizard masquerading as a Mac app. |
 | [Apple Fluid Interfaces (`.agents/skills/apple-design`)](../../.agents/skills/apple-design/SKILL.md) | Critically damped springs (`damping 1.0`) by default, instant press feedback (`scale(0.97)` on pointer-down), interruptible transitions, size-specific negative tracking on headlines (`-0.02em` to `-0.03em`), and full `prefers-reduced-motion` / `prefers-reduced-transparency` / `prefers-contrast` support. |
 
-### B. Competitor Products Studied (Direct Image Inspection)
+### B. Competitor products studied (direct image inspection)
 
 We inspected real product screenshots across leading macOS dictation, local-AI, and productivity apps:
 
@@ -46,7 +46,7 @@ We inspected real product screenshots across leading macOS dictation, local-AI, 
 9. **LM Studio & Jan** ([Local LLM Mac guides](https://my-space.io/blog/local-llm-mac/), [LM Studio requirements](https://lmstudio.ai/docs/app/system-requirements), [Superwhisper Whisper model guide](https://www.getvoibe.com/resources/best-local-whisper-model-superwhisper/)):
    - Honest hardware-fit language based on RAM and acceleration without over-promising speed. Distinguish loading/unknown status from "not downloaded."
 
-### C. Design Engineering & Anti-Slop Craft Literature
+### C. Design engineering and anti-slop craft literature
 
 | Source | Key Principle Adopted |
 | --- | --- |
@@ -60,7 +60,7 @@ We inspected real product screenshots across leading macOS dictation, local-AI, 
 
 ---
 
-## 2. Brutal Self-Critique of Round 2 (`c54675d` / `b060c2f`)
+## 2. Brutal self-critique of round 2 (`c54675d` / `b060c2f`)
 
 Direct inspection of all 9 Round 2 screenshots exposed 6 systemic taste failures (independent of the functional bugs):
 
@@ -73,7 +73,7 @@ Direct inspection of all 9 Round 2 screenshots exposed 6 systemic taste failures
 
 ---
 
-## 3. Target Design Contract for the Rebuild
+## 3. Target design contract for the rebuild
 
 | Dimension | Contract |
 | --- | --- |
@@ -81,11 +81,11 @@ Direct inspection of all 9 Round 2 screenshots exposed 6 systemic taste failures
 | **Header / Wayfinding** | Single compact `56px` bar: `Back` left, minimal hairline segmented ticks centered (`20px` inactive / `36px` active, spring width transition), single concise step label right (never wraps at `640px`). All step titles share one optical top baseline. |
 | **Typography** | `TAN-PARADISO` strictly for logo wordmark and greeting (`fonts.css`). `Satoshi` display titles at `28-32px`, weight `500`, tracking `-0.03em`, line-height `1.12`. `Geist Mono` (`tabular-nums`) for dB readouts, model sizes, and step fractions. `Geist Pixel` for 3D keycap legends. |
 | **Color & Signal** | Calm neutral obsidian/chalk base + silver/ink chrome (`palette.ts`). **Signal colors appear only for truthful state:** green for live mic signal / detected shortcut / ready engine, amber for caution / unavailable listener / skipped check, red strictly for active recording indicator or hard error. |
-| **Corner Radii** | Cohesive macOS precision scale: compact controls `8px`, primary CTAs & inputs `10px`, grouped surface panels `14px`, studio stage `20px`, full capsule reserved exclusively for the live recording pill and switches. |
+| **Corner Radii** | Cohesive macOS precision scale: compact controls `8px`, primary CTAs, inputs, and grouped surface panels `14px`, studio stage `20px`, full capsule reserved exclusively for the live recording pill and switches. |
 | **Narrow Viewports (`< md`)** | Order: `Top bar` -> `Title + lead + alerts` -> `Interactive stage` -> `Footer actions`. Zero wrapping collision, zero clipped controls at `640x820` and `800x820`. |
 | **Motion** | Compositor-only (`transform`, `opacity`), custom `easeOutQuint` / `springSnappy`, `:active` press feedback (`scale(0.97)`), zero infinite decorative pulses, full `prefers-reduced-motion` collapse to opacity cross-fades. |
 
-### Per-Screen Craft Standard
+### Per-screen craft standard
 
 - **Welcome:** Calm matte studio canvas with ultra-subtle concentric acoustic rings (static under reduced motion). Sculptural logo + `mausVoice` wordmark + one human sentence + three unboxed hairline-separated facts (`Lock`, `Mic`, `HardDrive`, never `Sparkles`) + one crisp primary CTA (`Start setup`). Zero floating outer card box. *(Implementation note: per follow-up review, PR #508 restored `WelcomePage.tsx` and `VectorField.tsx` verbatim from base `c130021`; this entry records the Round 2 design exploration.)*
 - **Name:** Label above input, live calm macOS greeting preview directly on the studio stage (no fake dashboard chrome).

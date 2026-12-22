@@ -60,6 +60,10 @@ export type OnboardingState = {
   didSignUpWithAccount: boolean;
   referralSource: string;
   dictationOverrideEnabled: boolean;
+  /** Monotonic counter incremented in-store whenever a dictation outcome is recorded; preserved on clear. */
+  dictationOutcomeSeq: number;
+  /** Ephemeral origin flag so keyboard-activated step navigation skips entrance/exit motion. */
+  lastNavigationWasKeyboard: boolean;
   /** Transient outcome emitted by DictationSideEffects while tutorial dictation is enabled. */
   lastDictationOutcome: OnboardingDictationOutcome | null;
   /** Uid for which we have already auto-advanced past signIn. Lives in
@@ -206,6 +210,8 @@ export const INITIAL_ONBOARDING_STATE: OnboardingState = {
   didSignUpWithAccount: false,
   referralSource: "",
   dictationOverrideEnabled: false,
+  dictationOutcomeSeq: 0,
+  lastNavigationWasKeyboard: false,
   lastDictationOutcome: null,
   autoAdvancedForSessionUserId: null,
 };

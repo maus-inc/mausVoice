@@ -1,13 +1,6 @@
 import { RADIUS_INPUT } from "../../styles/radii";
 import { TriangleAlert } from "lucide-react";
-import {
-  Alert,
-  Box,
-  Button,
-  CircularProgress,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { countWords } from "@maus-inc/utilities";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
@@ -130,7 +123,12 @@ const ReadinessNotice = ({
         aria-busy="true"
         sx={{ alignItems: "center", color: "text.secondary" }}
       >
-        <CircularProgress size={13} aria-hidden="true" />
+        <Skeleton
+          variant="circular"
+          width={13}
+          height={13}
+          aria-hidden="true"
+        />
         <Typography variant="caption">
           {effectiveMode === "local" ? (
             <FormattedMessage defaultMessage="Checking local transcription model..." />
@@ -185,6 +183,7 @@ const TutorialInstructionsPane = ({
   modelStatusesError,
   submitError,
   retryingSubmit,
+  finishing,
   finishError,
   dictationVerified,
   onRetryReadiness,
@@ -197,6 +196,7 @@ const TutorialInstructionsPane = ({
   modelStatusesError: string | null;
   submitError: string | null;
   retryingSubmit: boolean;
+  finishing: boolean;
   finishError: string | null;
   dictationVerified: boolean;
   onRetryReadiness: () => void;
@@ -251,7 +251,7 @@ const TutorialInstructionsPane = ({
             <Button
               color="inherit"
               size="small"
-              disabled={retryingSubmit}
+              disabled={retryingSubmit || finishing}
               onClick={onRetrySubmit}
             >
               <FormattedMessage defaultMessage="Retry" />
@@ -389,18 +389,19 @@ export const TutorialForm = () => {
     tabRefs.current[nextIndex]?.focus();
   };
 
+  const actionsBusy = lifecycle.finishing || lifecycle.retryingSubmit;
   const actions = (
     <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
       <Button
         onClick={() => void lifecycle.completeOnboarding("skipped")}
-        disabled={lifecycle.finishing}
+        disabled={actionsBusy}
         sx={{ color: "text.secondary" }}
       >
         <FormattedMessage defaultMessage="Skip tutorial" />
       </Button>
       <OnboardingContinueButton
         onClick={() => void lifecycle.completeOnboarding("completed")}
-        disabled={lifecycle.finishing || !dictationVerified}
+        disabled={actionsBusy || !dictationVerified}
         loading={lifecycle.finishing}
         label={<FormattedMessage defaultMessage="Finish setup" />}
       />
@@ -421,6 +422,7 @@ export const TutorialForm = () => {
           }
           submitError={lifecycle.submitError}
           retryingSubmit={lifecycle.retryingSubmit}
+          finishing={lifecycle.finishing}
           finishError={lifecycle.finishError}
           dictationVerified={dictationVerified}
           onRetryReadiness={handleRetryReadiness}

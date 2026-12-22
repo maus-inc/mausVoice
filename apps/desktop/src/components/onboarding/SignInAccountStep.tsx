@@ -85,7 +85,7 @@ export const SignInAccountStep = ({
           <Button
             fullWidth
             variant="outlined"
-            startIcon={<Mail size={16} strokeWidth={1.85} />}
+            startIcon={<Mail size={16} strokeWidth={1.9} />}
             onClick={handleOpenEmailDialog}
             disabled={loginStatus === "loading"}
             sx={{

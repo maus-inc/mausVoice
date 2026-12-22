@@ -9,8 +9,12 @@ import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../store";
 
 const mocks = vi.hoisted(() => ({
-  submitOnboarding: vi.fn(async () => ({ id: "local-user-id" })),
-  finishOnboarding: vi.fn(async () => ({ id: "local-user-id" })),
+  submitOnboarding: vi.fn<() => Promise<{ id: string } | null>>(async () => ({
+    id: "local-user-id",
+  })),
+  finishOnboarding: vi.fn<() => Promise<{ id: string } | null>>(async () => ({
+    id: "local-user-id",
+  })),
   goToOnboardingPage: vi.fn(),
   clearOnboardingDictationOutcome: vi.fn(),
   refreshLocalTranscriptionModelStatuses: vi.fn(async () => undefined),
@@ -270,5 +274,81 @@ describe("TutorialForm real dictation verification", () => {
     expect(container.textContent).toContain("Disk full");
     expect(findButton("Skip tutorial").disabled).toBe(false);
     expect(getAppState().onboarding.dictationOverrideEnabled).toBe(true);
+  });
+
+  it("shows Listening and Transcribing status while re-recording after verification", async () => {
+    await renderForm();
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.onboarding.lastDictationOutcome = {
+          seq: 1,
+          status: "completed",
+          text: "hello world",
+        };
+      });
+    });
+    expect(container.textContent).toContain("Verified");
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.overlayPhase = "recording";
+      });
+    });
+    expect(container.textContent).toContain("Listening");
+    expect(container.textContent).not.toContain("Dictation confirmed");
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.overlayPhase = "loading";
+      });
+    });
+    expect(container.textContent).toContain("Transcribing");
+    expect(container.textContent).not.toContain("Dictation confirmed");
+  });
+
+  it("disables Skip and Finish while retrying initial submit, and Retry while finishing", async () => {
+    let resolveRetry!: (value: { id: string } | null) => void;
+    let resolveFinish!: (value: { id: string } | null) => void;
+    mocks.submitOnboarding.mockResolvedValueOnce(null);
+    await renderForm();
+
+    expect(container.textContent).toContain("Retry");
+    mocks.submitOnboarding.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRetry = resolve;
+        }),
+    );
+
+    await act(async () => {
+      findButton("Retry").click();
+      await Promise.resolve();
+    });
+    expect(findButton("Skip tutorial").disabled).toBe(true);
+    expect(findButton("Finish setup").disabled).toBe(true);
+
+    await act(async () => {
+      resolveRetry(null);
+      await Promise.resolve();
+    });
+    expect(findButton("Skip tutorial").disabled).toBe(false);
+
+    mocks.finishOnboarding.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFinish = resolve;
+        }),
+    );
+    await act(async () => {
+      findButton("Skip tutorial").click();
+      await Promise.resolve();
+    });
+    expect(findButton("Retry").disabled).toBe(true);
+
+    await act(async () => {
+      resolveFinish(null);
+      await Promise.resolve();
+    });
   });
 });

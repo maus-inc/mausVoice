@@ -37,8 +37,12 @@ export const useTutorialLifecycle = ({
   const [finishError, setFinishError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [retryingSubmit, setRetryingSubmit] = useState(false);
+  const finishingRef = useRef(false);
+  const retryingSubmitRef = useRef(false);
 
   const runInitialSubmit = useCallback(async () => {
+    if (finishingRef.current || retryingSubmitRef.current) return;
+    retryingSubmitRef.current = true;
     setRetryingSubmit(true);
     setSubmitError(null);
     try {
@@ -63,6 +67,7 @@ export const useTutorialLifecycle = ({
         );
       }
     } finally {
+      retryingSubmitRef.current = false;
       if (mountedRef.current) {
         setRetryingSubmit(false);
       }
@@ -96,10 +101,23 @@ export const useTutorialLifecycle = ({
     }
   }, [effectiveMode, apiKeysStatus]);
 
+  const reportFinishFailure = (error: unknown) => {
+    if (!mountedRef.current) return;
+    setFinishError(
+      extractErrorMessage(
+        error,
+        intl.formatMessage({
+          defaultMessage: "Could not finish setup right now. Please try again.",
+        }),
+      ),
+    );
+  };
+
   const completeOnboarding = async (
     tutorialOutcome: "completed" | "skipped",
   ) => {
-    if (finishing) return;
+    if (finishingRef.current || retryingSubmitRef.current) return;
+    finishingRef.current = true;
     setFinishing(true);
     setFinishError(null);
     trackButtonClick(
@@ -110,14 +128,7 @@ export const useTutorialLifecycle = ({
     try {
       const saved = await finishOnboarding({ tutorialOutcome });
       if (!saved) {
-        if (mountedRef.current) {
-          setFinishError(
-            intl.formatMessage({
-              defaultMessage:
-                "Could not finish setup right now. Please try again.",
-            }),
-          );
-        }
+        reportFinishFailure(null);
         return;
       }
       trackOnboardingOutcome(
@@ -126,18 +137,9 @@ export const useTutorialLifecycle = ({
       );
       navigate("/dashboard", { replace: true });
     } catch (error) {
-      if (mountedRef.current) {
-        setFinishError(
-          extractErrorMessage(
-            error,
-            intl.formatMessage({
-              defaultMessage:
-                "Could not finish setup right now. Please try again.",
-            }),
-          ),
-        );
-      }
+      reportFinishFailure(error);
     } finally {
+      finishingRef.current = false;
       if (mountedRef.current) {
         setFinishing(false);
       }

@@ -37,7 +37,7 @@ export const BackButton = ({
 }) => {
   const navigate = useNavigate();
 
-  const handleClick = () => {
+  const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     trackButtonClick("onboarding_back");
     if (onClick) {
       onClick();
@@ -48,7 +48,7 @@ export const BackButton = ({
     if (stack.length === 0) {
       navigate(-1);
     } else {
-      goBackOnboardingPage();
+      goBackOnboardingPage({ isKeyboard: event.detail === 0 });
     }
   };
 
@@ -56,7 +56,7 @@ export const BackButton = ({
     <Button
       onClick={handleClick}
       size="small"
-      startIcon={<ArrowLeft size={15} strokeWidth={1.85} />}
+      startIcon={<ArrowLeft size={15} strokeWidth={1.9} />}
       sx={{
         color: "text.secondary",
         fontWeight: 500,
@@ -95,7 +95,7 @@ export const OnboardingContinueButton = ({
   return (
     <Button
       variant="contained"
-      endIcon={<ArrowRight size={16} strokeWidth={1.85} />}
+      endIcon={<ArrowRight size={16} strokeWidth={1.9} />}
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
@@ -135,7 +135,7 @@ export const OnboardingFormHeader = ({
       <Typography
         component="h1"
         sx={{
-          fontSize: { xs: "1.625rem", sm: "1.95rem" },
+          typography: { xs: "headlineSmall", sm: "headlineMedium" },
           fontWeight: 580,
           letterSpacing: "-0.032em",
           lineHeight: 1.1,
@@ -152,7 +152,6 @@ export const OnboardingFormHeader = ({
           component="div"
           sx={{
             color: "text.secondary",
-            fontSize: "0.9rem",
             lineHeight: 1.55,
             maxWidth: 440,
           }}
@@ -278,7 +277,9 @@ const StagePane = ({
       justifyContent: "center",
       bgcolor: "transparent",
       minWidth: 0,
-      minHeight: stackBelowMd ? { xs: 240, md: 460 } : { md: 460 },
+      minHeight: stackBelowMd
+        ? { xs: 240, md: "min(460px, 100%)" }
+        : { md: "min(460px, 100%)" },
       maxHeight: { md: 580 },
       height: { md: "100%" },
       width: "100%",
@@ -333,7 +334,7 @@ export const DualPaneLayout = ({
             flex: leftFlex,
             display: "flex",
             flexDirection: "column",
-            minHeight: { md: 460 },
+            minHeight: { md: "min(460px, 100%)" },
             maxHeight: { md: 580 },
             height: { md: "100%" },
             minWidth: 0,
@@ -450,9 +451,9 @@ const StepSegment = ({
   if (canNavigate) {
     return (
       <ButtonBase
-        onClick={() => {
+        onClick={(event) => {
           trackButtonClick(`onboarding_step_${step}`);
-          goBackToOnboardingStep(step);
+          goBackToOnboardingStep(step, { isKeyboard: event.detail === 0 });
         }}
         aria-label={label}
         title={label}
@@ -545,7 +546,6 @@ export const OnboardingProgress = ({
             fontFamily: "var(--font-data)",
             fontVariantNumeric: "tabular-nums",
             whiteSpace: "nowrap",
-            fontSize: "0.73rem",
           }}
         >
           <FormattedMessage
@@ -590,11 +590,10 @@ export const OnboardingProgress = ({
         </Box>
 
         <Typography
-          variant="caption"
+          variant="labelSmall"
           sx={{
             color: "text.primary",
             fontWeight: 540,
-            fontSize: "0.78rem",
             textAlign: "right",
             whiteSpace: "nowrap",
             overflow: "hidden",

@@ -235,7 +235,7 @@ export const SignInNameStep = () => {
               <InputLabel
                 htmlFor={firstId}
                 sx={{
-                  fontSize: "0.78rem",
+                  typography: "labelSmall",
                   fontWeight: 560,
                   color: "text.primary",
                 }}
@@ -268,7 +268,7 @@ export const SignInNameStep = () => {
               <InputLabel
                 htmlFor={lastId}
                 sx={{
-                  fontSize: "0.78rem",
+                  typography: "labelSmall",
                   fontWeight: 560,
                   color: "text.primary",
                 }}

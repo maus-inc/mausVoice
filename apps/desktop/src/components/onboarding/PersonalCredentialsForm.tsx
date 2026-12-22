@@ -61,8 +61,8 @@ const resolveProviderStatusKind = (
   hasUnsaved: boolean,
   needsReentry: boolean,
 ): ProviderStatusKind => {
-  if (usable) return "connected";
   if (hasUnsaved) return "unsaved";
+  if (usable) return "connected";
   if (needsReentry) return "reentry";
   return "empty";
 };
@@ -88,7 +88,7 @@ const ConsoleLink = ({
   >
     <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
       <span>{children}</span>
-      <ExternalLink size={11} strokeWidth={1.85} aria-hidden="true" />
+      <ExternalLink size={11} strokeWidth={1.9} aria-hidden="true" />
     </Stack>
   </Link>
 );
@@ -109,7 +109,7 @@ const ProviderStatusIndicator = ({
         spacing={0.5}
         sx={{ alignItems: "center", color: "success.main", flexShrink: 0 }}
       >
-        <Check size={12} strokeWidth={2.3} aria-hidden="true" />
+        <Check size={12} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="caption" sx={{ fontWeight: 560 }}>
           {suffix ? (
             <FormattedMessage
@@ -130,7 +130,7 @@ const ProviderStatusIndicator = ({
         spacing={0.5}
         sx={{ alignItems: "center", color: "warning.main", flexShrink: 0 }}
       >
-        <TriangleAlert size={12} strokeWidth={2} aria-hidden="true" />
+        <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="caption" sx={{ fontWeight: 560 }}>
           <FormattedMessage defaultMessage="Re-enter key" />
         </Typography>
@@ -402,7 +402,7 @@ const ProviderSwitcher = ({
         </Typography>
         <ChevronDown
           size={14}
-          strokeWidth={2}
+          strokeWidth={1.9}
           aria-hidden="true"
           style={{ opacity: 0.65 }}
         />
@@ -546,7 +546,7 @@ const ProviderKeyField = ({
 
       <Typography
         variant="body2"
-        sx={{ color: "text.secondary", fontSize: "0.86rem", lineHeight: 1.5 }}
+        sx={{ color: "text.secondary", lineHeight: 1.5 }}
       >
         {meta.description}
       </Typography>
@@ -555,7 +555,7 @@ const ProviderKeyField = ({
         <InputLabel
           htmlFor={inputId}
           sx={{
-            fontSize: "0.78rem",
+            typography: "labelSmall",
             fontWeight: 540,
             color: "text.secondary",
           }}
@@ -584,9 +584,9 @@ const ProviderKeyField = ({
                 sx={{ color: "text.secondary" }}
               >
                 {showKey ? (
-                  <EyeOff size={15} strokeWidth={1.85} />
+                  <EyeOff size={15} strokeWidth={1.9} />
                 ) : (
-                  <Eye size={15} strokeWidth={1.85} />
+                  <Eye size={15} strokeWidth={1.9} />
                 )}
               </IconButton>
             </InputAdornment>
@@ -598,7 +598,7 @@ const ProviderKeyField = ({
               activeValue.length > 0 || showKey
                 ? "var(--font-data)"
                 : undefined,
-            fontSize: "0.875rem",
+            typography: "body2",
             bgcolor: isDark ? highlight(0.03) : "background.paper",
           }}
         />
