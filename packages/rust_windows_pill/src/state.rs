@@ -279,6 +279,10 @@ pub(crate) struct PillState {
     pub(crate) ring: rust_pill_shared::RingState,
     /// The click's own press clock, kept beside the ring because the Win32 frame tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
+    /// One frame is owed after the press clock crosses below the readable
+    /// threshold, so the surface paints the uncompressed state before the
+    /// frame loop culls.
+    pub(crate) press_paint_pending: Cell<bool>,
     /// Scratch buffer for the Direct2D ring painter's stroked path. The painter
     /// borrows it, so a fresh Vec is not allocated on every paint while the
     /// pill is held or loading.
@@ -441,8 +445,14 @@ impl PillState {
         // velocity to report here, so without this check the restore after
         // release would freeze at the last painted frame. The threshold is
         // below anything the eye can read: 1e-5 of scale, reached well before
-        // the curve's tail would otherwise keep an idle pill repainting.
+        // the curve's tail would otherwise keep an idle pill repainting. The
+        // frame that crosses the threshold draws once more so the last
+        // painted state is the uncompressed one.
         if self.press_feedback.dip(0.0) > 1e-5 {
+            self.press_paint_pending.set(true);
+            return true;
+        }
+        if self.press_paint_pending.replace(false) {
             return true;
         }
 

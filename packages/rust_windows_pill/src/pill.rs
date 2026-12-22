@@ -2354,6 +2354,7 @@ fn initial_state(
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
         press_feedback: rust_pill_shared::PressFeedback::new(),
+        press_paint_pending: Cell::new(false),
         path_scratch: std::cell::RefCell::new(Vec::new()),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
@@ -3861,7 +3862,8 @@ mod tests {
     /// The click's press clock decays with no spring velocity for
     /// `needs_redraw` to notice, so the restore after release needs its own
     /// liveness check: frames keep coming while the eased-back size is still
-    /// moving, and the idle pill stops asking for them once it rests.
+    /// moving, the frame that crosses the readable threshold paints the
+    /// uncompressed state, and only then does the idle pill stop asking.
     #[test]
     fn the_press_clock_keeps_repainting_until_the_restore_rests() {
         let state = initial_state(None, None, None, None);
@@ -3874,12 +3876,27 @@ mod tests {
         assert!(state.press_feedback.dip(0.0) > 1e-5);
         assert!(state.needs_redraw());
 
-        // After the release the clock decays on its own; once it passes the
-        // readable threshold the idle pill culls frames again.
-        for _ in 0..100 {
+        // After the release the clock decays on its own. Simulate the frame
+        // loop: keep drawing while the size is still moving, then exactly
+        // one more frame — the one that crosses below the readable
+        // threshold — so the last painted state is the uncompressed one.
+        let mut painted_at_rest = false;
+        let mut frames = 0;
+        loop {
             state.press_feedback.tick(false, 1.0 / 60.0);
+            if !state.needs_redraw() {
+                break;
+            }
+            frames += 1;
+            assert!(frames < 200, "the restore must stop asking for frames");
+            if state.press_feedback.dip(0.0) <= 1e-5 {
+                painted_at_rest = true;
+            }
         }
-        assert!(state.press_feedback.dip(0.0) < 1e-5);
+        assert!(
+            painted_at_rest,
+            "the final painted frame must be at or below the readable threshold"
+        );
         assert!(!state.needs_redraw());
     }
 
