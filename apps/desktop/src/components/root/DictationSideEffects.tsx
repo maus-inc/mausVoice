@@ -1488,7 +1488,10 @@ const createPostProcessStopResponse = async (
     `Post-processing complete: transcript=${transcript ? `${transcript.length} chars` : "empty"}, warnings=${postProcessWarnings.length}`,
   );
   recordDictationLifecycle(input.lifecycle, "finalization-completed");
-  if (getAppState().onboarding.dictationOverrideEnabled) {
+  // Only report completion when the normal stop path settled delivery; the
+  // deferred timeout path calls this with `shouldSendIdle: false` solely to
+  // persist late text to History after `cancel_typing` kept it out of the field.
+  if (shouldSendIdle && getAppState().onboarding.dictationOverrideEnabled) {
     const deliveredText = (sanitizedTranscript ?? transcript ?? "").trim();
     recordOnboardingDictationOutcome(
       deliveredText.length > 0
@@ -3226,6 +3229,9 @@ export const DictationSideEffects = () => {
 
   const cancelDictationNow = useCallback(
     async (options?: { utterance?: number }): Promise<void> => {
+      // Cancel finalizing takes first so a live recording's abort cannot hide
+      // one; when scoped to an utterance, leave older takes and newer live
+      // recordings untouched.
       const utterance = options?.utterance;
       const cancelledTake =
         utterance === undefined
@@ -3241,6 +3247,10 @@ export const DictationSideEffects = () => {
   /**
    * Run the detached part of a stop: wait for the utterance in front of this
    * one, finalize, deliver, and give back everything the take owns.
+   *
+   * The slot is released in `finally` so a failing take still lets the next
+   * one deliver, and the session and strategy are cleaned up only after the
+   * delivery they belong to has finished.
    */
   const runDictationTake = useCallback(
     async (take: DictationTake): Promise<RawStopResp> => {
@@ -3249,6 +3259,8 @@ export const DictationSideEffects = () => {
       takeRegistryRef.current.add(take);
       try {
         await take.slot.barrier;
+        // From here this take may type, so a cancel must not hand its place in
+        // the insertion order to the next take before `settleBeforeRelease`.
         take.delivering = true;
         if (take.cancelled) return res;
         recordDictationLifecycle(
@@ -3256,6 +3268,8 @@ export const DictationSideEffects = () => {
           "delivery-barrier-open",
           `waited=${Math.round(performance.now() - waitedFrom)}ms`,
         );
+        // Only a take that owns the pill labels it; a detached take released
+        // the loading presentation at stop.
         if (!take.detached) {
           sendPillStageText(
             intl.formatMessage({ defaultMessage: "Transcribing" }),
@@ -3267,12 +3281,20 @@ export const DictationSideEffects = () => {
         getLogger().error(
           `Error during dictation finalization: ${error}${errorName}`,
         );
-        recordOnboardingFailure(error);
+        if (!take.cancelled) {
+          recordOnboardingFailure(error);
+        }
         res = { shouldContinue: false, abortMessage: String(error) };
       } finally {
+        // Keep the take registered until typing settles so a cancel during
+        // delivery can still target `cancel_typing`.
         try {
           await cleanupTakeSurface(take);
+          // A timed-out take can still be typing; wait (bounded) before giving
+          // the next take its place in the insertion order.
           await settleBeforeRelease(res.settles);
+          // Closing delivery keeps a late handler out of the field while its
+          // transcript still reaches History.
           take.deliveryClosed = true;
           take.slot.release();
         } finally {

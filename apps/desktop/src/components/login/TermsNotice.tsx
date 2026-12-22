@@ -22,7 +22,11 @@ export const TermsNotice = ({ align = "center" }: TermsNoticeProps) => {
         href="https://github.com/maus-inc/mausVoice/blob/main/LICENCE"
         target="_blank"
         rel="noopener noreferrer"
-        style={{ color: "inherit", textDecoration: "underline" }}
+        style={{
+          color: "inherit",
+          textDecoration: "underline",
+          whiteSpace: "nowrap",
+        }}
       >
         <FormattedMessage defaultMessage="Terms & conditions" />
       </a>

@@ -1,4 +1,5 @@
 import { Box, useTheme } from "@mui/material";
+import { useId } from "react";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { highlight, ink } from "../../styles/palette";
 
@@ -490,77 +491,80 @@ const ApiCloudNode = ({
 }: {
   p: WireframePalette;
   isStreaming: boolean;
-}) => (
-  <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-    {/* Cloud wireframe */}
-    <path
-      d="M174 196h64a16 16 0 0 0 2-31.9 22 22 0 0 0-42.6-6.2A18 18 0 0 0 174 196Z"
-      stroke={p.primary}
-      strokeWidth="1.35"
-      fill={p.accentFill}
-      pathLength="1"
-      className="wf-draw wf-draw-d1"
-    />
-    {/* Streaming sine wave vs batch chunks inside cloud */}
-    {isStreaming ? (
-      <g clipPath="url(#wf-cloud-clip)">
-        <defs>
-          <clipPath id="wf-cloud-clip">
-            <rect x="174" y="164" width="64" height="24" />
-          </clipPath>
-        </defs>
-        <path
-          d="M170 176c6-10 12 10 18 0s12-10 18 0 12-10 18 0 12-10 18 0 12-10 18 0 12-10 18 0"
+}) => {
+  const clipId = useId();
+  return (
+    <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+      {/* Cloud wireframe */}
+      <path
+        d="M174 196h64a16 16 0 0 0 2-31.9 22 22 0 0 0-42.6-6.2A18 18 0 0 0 174 196Z"
+        stroke={p.primary}
+        strokeWidth="1.35"
+        fill={p.accentFill}
+        pathLength="1"
+        className="wf-draw wf-draw-d1"
+      />
+      {/* Streaming sine wave vs batch chunks inside cloud */}
+      {isStreaming ? (
+        <g clipPath={`url(#${clipId})`}>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x="174" y="164" width="64" height="24" />
+            </clipPath>
+          </defs>
+          <path
+            d="M170 176c6-10 12 10 18 0s12-10 18 0 12-10 18 0 12-10 18 0 12-10 18 0 12-10 18 0"
+            stroke={p.primary}
+            strokeWidth="1.25"
+            className="wf-scope"
+          />
+        </g>
+      ) : (
+        <g stroke={p.primary} strokeWidth="2.5">
+          <line x1="186" y1="170" x2="210" y2="170" className="wf-batch-1" />
+          <line x1="186" y1="177" x2="226" y2="177" className="wf-batch-2" />
+          <line x1="186" y1="184" x2="218" y2="184" className="wf-batch-3" />
+        </g>
+      )}
+      {/* Encrypted uplink lock */}
+      <g transform="translate(120 154)">
+        <circle
+          cx="10"
+          cy="16"
+          r="11"
+          stroke={p.hairline}
+          strokeWidth="1"
+          fill={p.bg}
+        />
+        <rect
+          x="5.5"
+          y="14.5"
+          width="9"
+          height="7"
+          rx="1.5"
           stroke={p.primary}
-          strokeWidth="1.25"
-          className="wf-scope"
+          strokeWidth="1.1"
+        />
+        <path
+          d="M7.5 14.5v-2a2.5 2.5 0 0 1 5 0v2"
+          stroke={p.primary}
+          strokeWidth="1.1"
         />
       </g>
-    ) : (
-      <g stroke={p.primary} strokeWidth="2.5">
-        <line x1="186" y1="170" x2="210" y2="170" className="wf-batch-1" />
-        <line x1="186" y1="177" x2="226" y2="177" className="wf-batch-2" />
-        <line x1="186" y1="184" x2="218" y2="184" className="wf-batch-3" />
-      </g>
-    )}
-    {/* Encrypted uplink lock */}
-    <g transform="translate(120 154)">
-      <circle
-        cx="10"
-        cy="16"
-        r="11"
-        stroke={p.hairline}
-        strokeWidth="1"
-        fill={p.bg}
-      />
-      <rect
-        x="5.5"
-        y="14.5"
-        width="9"
-        height="7"
-        rx="1.5"
-        stroke={p.primary}
-        strokeWidth="1.1"
-      />
-      <path
-        d="M7.5 14.5v-2a2.5 2.5 0 0 1 5 0v2"
-        stroke={p.primary}
-        strokeWidth="1.1"
-      />
+      <text
+        x="206"
+        y="236"
+        textAnchor="middle"
+        fill={p.label}
+        fontSize="8.5"
+        fontFamily="var(--font-data)"
+        letterSpacing="0.16em"
+      >
+        02 CLOUD API
+      </text>
     </g>
-    <text
-      x="206"
-      y="236"
-      textAnchor="middle"
-      fill={p.label}
-      fontSize="8.5"
-      fontFamily="var(--font-data)"
-      letterSpacing="0.16em"
-    >
-      02 CLOUD API
-    </text>
-  </g>
-);
+  );
+};
 
 export const ProcessingWireframe = ({
   mode,
@@ -737,129 +741,132 @@ const ProviderChamberNode = ({
 }: {
   p: WireframePalette;
   provider: "deepgram" | "groq";
-}) => (
-  <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-    <rect
-      x="266"
-      y="124"
-      width="110"
-      height="92"
-      rx="14"
-      stroke={p.primary}
-      strokeWidth="1.35"
-      fill={p.accentFill}
-      pathLength="1"
-      className="wf-draw wf-draw-d1"
-    />
-    {/* Header divider & status pips */}
-    <line
-      x1="266"
-      y1="146"
-      x2="376"
-      y2="146"
-      stroke={p.hairline}
-      strokeWidth="1"
-    />
-    <circle cx="280" cy="135" r="2.2" stroke={p.secondary} strokeWidth="1" />
-    <circle cx="290" cy="135" r="2.2" stroke={p.secondary} strokeWidth="1" />
-    <text
-      x="362"
-      y="138"
-      textAnchor="end"
-      fill={p.label}
-      fontSize="7.5"
-      fontFamily="var(--font-data)"
-      letterSpacing="0.12em"
-    >
-      {provider === "deepgram" ? "LIVE" : "BATCH"}
-    </text>
+}) => {
+  const clipId = useId();
+  return (
+    <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <rect
+        x="266"
+        y="124"
+        width="110"
+        height="92"
+        rx="14"
+        stroke={p.primary}
+        strokeWidth="1.35"
+        fill={p.accentFill}
+        pathLength="1"
+        className="wf-draw wf-draw-d1"
+      />
+      {/* Header divider & status pips */}
+      <line
+        x1="266"
+        y1="146"
+        x2="376"
+        y2="146"
+        stroke={p.hairline}
+        strokeWidth="1"
+      />
+      <circle cx="280" cy="135" r="2.2" stroke={p.secondary} strokeWidth="1" />
+      <circle cx="290" cy="135" r="2.2" stroke={p.secondary} strokeWidth="1" />
+      <text
+        x="362"
+        y="138"
+        textAnchor="end"
+        fill={p.label}
+        fontSize="7.5"
+        fontFamily="var(--font-data)"
+        letterSpacing="0.12em"
+      >
+        {provider === "deepgram" ? "LIVE" : "BATCH"}
+      </text>
 
-    {provider === "deepgram" ? (
-      <g clipPath="url(#wf-dg-clip)">
-        <defs>
-          <clipPath id="wf-dg-clip">
-            <rect x="278" y="156" width="86" height="48" />
-          </clipPath>
-        </defs>
-        <path
-          d="M270 180c8-18 16 18 24 0s16-18 24 0 16-18 24 0 16-18 24 0 16-18 24 0 16-18 24 0"
-          stroke={p.primary}
-          strokeWidth="1.4"
-          className="wf-scope"
-        />
-        <path
-          d="M270 180c8 10 16-10 24 0s16 10 24 0 16 10 24 0 16 10 24 0 16 10 24 0 16 10 24 0"
-          stroke={p.secondary}
-          strokeWidth="1"
-          className="wf-scope"
-        />
-      </g>
-    ) : (
-      <g stroke={p.primary} strokeWidth="1.2">
-        <rect
-          x="284"
-          y="160"
-          width="74"
-          height="10"
-          rx="3"
-          stroke={p.hairline}
-        />
-        <rect
-          x="284"
-          y="176"
-          width="74"
-          height="10"
-          rx="3"
-          stroke={p.hairline}
-        />
-        <rect
-          x="284"
-          y="192"
-          width="74"
-          height="10"
-          rx="3"
-          stroke={p.hairline}
-        />
-        <line
-          x1="290"
-          y1="165"
-          x2="346"
-          y2="165"
-          strokeWidth="2.4"
-          className="wf-batch-1"
-        />
-        <line
-          x1="290"
-          y1="181"
-          x2="338"
-          y2="181"
-          strokeWidth="2.4"
-          className="wf-batch-2"
-        />
-        <line
-          x1="290"
-          y1="197"
-          x2="352"
-          y2="197"
-          strokeWidth="2.4"
-          className="wf-batch-3"
-        />
-      </g>
-    )}
+      {provider === "deepgram" ? (
+        <g clipPath={`url(#${clipId})`}>
+          <defs>
+            <clipPath id={clipId}>
+              <rect x="278" y="156" width="86" height="48" />
+            </clipPath>
+          </defs>
+          <path
+            d="M270 180c8-18 16 18 24 0s16-18 24 0 16-18 24 0 16-18 24 0 16-18 24 0 16-18 24 0"
+            stroke={p.primary}
+            strokeWidth="1.4"
+            className="wf-scope"
+          />
+          <path
+            d="M270 180c8 10 16-10 24 0s16 10 24 0 16 10 24 0 16 10 24 0 16 10 24 0 16 10 24 0"
+            stroke={p.secondary}
+            strokeWidth="1"
+            className="wf-scope"
+          />
+        </g>
+      ) : (
+        <g stroke={p.primary} strokeWidth="1.2">
+          <rect
+            x="284"
+            y="160"
+            width="74"
+            height="10"
+            rx="3"
+            stroke={p.hairline}
+          />
+          <rect
+            x="284"
+            y="176"
+            width="74"
+            height="10"
+            rx="3"
+            stroke={p.hairline}
+          />
+          <rect
+            x="284"
+            y="192"
+            width="74"
+            height="10"
+            rx="3"
+            stroke={p.hairline}
+          />
+          <line
+            x1="290"
+            y1="165"
+            x2="346"
+            y2="165"
+            strokeWidth="2.4"
+            className="wf-batch-1"
+          />
+          <line
+            x1="290"
+            y1="181"
+            x2="338"
+            y2="181"
+            strokeWidth="2.4"
+            className="wf-batch-2"
+          />
+          <line
+            x1="290"
+            y1="197"
+            x2="352"
+            y2="197"
+            strokeWidth="2.4"
+            className="wf-batch-3"
+          />
+        </g>
+      )}
 
-    <text
-      x="321"
-      y="246"
-      textAnchor="middle"
-      fill={p.label}
-      fontSize="8.5"
-      fontFamily="var(--font-data)"
-      letterSpacing="0.16em"
-    >
-      {provider === "deepgram" ? "DEEPGRAM" : "GROQ"}
-    </text>
-  </g>
-);
+      <text
+        x="321"
+        y="246"
+        textAnchor="middle"
+        fill={p.label}
+        fontSize="8.5"
+        fontFamily="var(--font-data)"
+        letterSpacing="0.16em"
+      >
+        {provider === "deepgram" ? "DEEPGRAM" : "GROQ"}
+      </text>
+    </g>
+  );
+};
 
 export const CredentialsWireframe = ({
   provider,

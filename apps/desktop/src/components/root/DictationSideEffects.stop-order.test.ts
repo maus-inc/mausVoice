@@ -737,4 +737,21 @@ describe("voice activation start cue", () => {
       'consumeActivationCue("start", voiceActivationCueRef)',
     );
   });
+
+  it("reports onboarding completion only on the normal stop path and skips cancelled failures", () => {
+    const postProcess = bodyBetween(
+      "const createPostProcessStopResponse = async (",
+      "type TranscriptHandlingState =",
+    );
+    expect(postProcess).toContain(
+      "if (shouldSendIdle && getAppState().onboarding.dictationOverrideEnabled)",
+    );
+
+    const runTake = bodyBetween(
+      "const runDictationTake = useCallback(",
+      "Report what a finished take produced, without owning the surface.",
+    );
+    expect(runTake).toContain("if (!take.cancelled)");
+    expect(runTake).toContain("recordOnboardingFailure(error);");
+  });
 });
