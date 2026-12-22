@@ -295,6 +295,17 @@ describe("transcription sidecar CPU baseline", () => {
           `GGML_F16C must only ever be set ON, got: ${line}`,
         );
       }
+
+      // MSVC has no F16C switch and ggml only declares GGML_F16C for compilers
+      // that are not MSVC, so the option above is inert there. Without the
+      // macro the Windows binary compiles no F16C kernel and the shipped
+      // artifact keeps the scalar conversion path the issue measured.
+      if (platform === "windows") {
+        assert.ok(
+          lines.some((line) => /\/D__F16C__/.test(line)),
+          "the MSVC build must define __F16C__ directly, or GGML_F16C compiles nothing",
+        );
+      }
     });
   }
 

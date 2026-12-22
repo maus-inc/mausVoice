@@ -29,6 +29,19 @@ set(GGML_AVX512 OFF CACHE BOOL "" FORCE)
 set(GGML_AVX512_VBMI OFF CACHE BOOL "" FORCE)
 set(GGML_AVX512_VNNI OFF CACHE BOOL "" FORCE)
 set(GGML_AVX512_BF16 OFF CACHE BOOL "" FORCE)
+# MSVC has no F16C switch and ggml only declares GGML_F16C for compilers that
+# are not MSVC (ggml/CMakeLists.txt), treating the feature as implied by AVX2.
+# With AVX2 pinned off, __AVX2__ stays undefined, so ggml never defines
+# __F16C__ either (ggml-cpu-impl.h) and every f16 weight conversion stays
+# scalar. The set above is inert here; defining the macro directly is what
+# compiles the kernels Linux gets. src/cpu_requirements.rs still refuses a CPU
+# without F16C at startup, so no supported CPU executes an instruction it
+# lacks.
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(CMAKE_C_FLAGS_INIT "${CMAKE_C_FLAGS_INIT} /D__F16C__")
+  set(CMAKE_CXX_FLAGS_INIT "${CMAKE_CXX_FLAGS_INIT} /D__F16C__")
+endif()
+
 set(GGML_AMX_TILE OFF CACHE BOOL "" FORCE)
 set(GGML_AMX_INT8 OFF CACHE BOOL "" FORCE)
 set(GGML_AMX_BF16 OFF CACHE BOOL "" FORCE)
