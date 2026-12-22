@@ -203,7 +203,7 @@ Equally: `static.rust-lang.org`, `deb.debian.org`, `cdn.playwright.dev`,
 | `pnpm` | the entire JS half. Recoverable **without** your branch: `corepack` is present and `registry.npmjs.org` is allowed, so `corepack enable && corepack prepare pnpm@10.34.5 --activate`, or `npm i -g pnpm@10.34.5`. Document this in `FETCH.md`; do **not** vendor Node/pnpm unless §12 D-3 says otherwise |
 | `zstd`, `7z` | nothing in this repo needs them — but it means **you must pack with `xz`, never `zstd`** |
 | `xvfb-run`, `Xvfb` | `release.yml` runs `xvfb-run -a cargo test --manifest-path packages/rust_gtk_pill/Cargo.toml` → **G3** (see §12 D-4) |
-| `bun` | `build-desktop.yml` runs `oven-sh/setup-bun@…` with `bun-version: 1.3.6`, but **nothing in the repo actually invokes `bun`** (the only hits are `scripts/ci/check-workflow-pins.test.mjs` asserting the action pin, and regex literals in `release-shell-contracts.test.mjs`). Do **not** vendor bun |
+| `bun` | Not required. The unused `oven-sh/setup-bun` steps were removed from desktop build/release workflows because the repository uses pnpm and has no Bun command invocations. Do **not** vendor bun |
 | GTK/WebKit/ALSA/PulseAudio/layer-shell dev headers+libs | → **G3** |
 
 Node v22.22.3 satisfies root `package.json` `engines: "^22.22.2 || ^24.15.0 || >=26.0.0"`.
@@ -1981,8 +1981,7 @@ so do not "helpfully" unpin anything): `actions/checkout@fbc6f3992d24b796d5a048f
 `pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5`,
 `actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5`,
 `dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable`,
-`Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2`,
-`oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2`.
+`Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2`.
 Runner images: `ubuntu-22.04` (build/lint desktop), `ubuntu-latest` (unit, integration,
 transcription, release verify), `macos-14`, `windows-latest`/`windows-2022`.
 **None of these is Debian 12** — the consumer sandbox is. That is fine for compile/test
