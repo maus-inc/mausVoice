@@ -1,4 +1,3 @@
-import { CircleUser } from "lucide-react";
 import { getIdentifier } from "@tauri-apps/api/app";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import { useState } from "react";
@@ -6,12 +5,9 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { useAsyncData } from "../../hooks/async.hooks";
 import { useIsOnboarded, useMyProfileImage } from "../../hooks/user.hooks";
 import { produceAppState, useAppStore } from "../../store";
+import { visuallyHidden } from "../../styles/a11y";
 import { getEffectivePlan, planToDisplayName } from "../../utils/member.utils";
 import { getMyUser, getMyUserFirstName } from "../../utils/user.utils";
-import {
-  MenuPopoverBuilder,
-  type MenuPopoverItem,
-} from "../common/MenuPopover";
 import { UserAvatar } from "../common/UserAvatar";
 import { GpuMigrationDialog } from "./GpuMigrationDialog";
 import { SenderReceiverChip } from "./SenderReceiverChip";
@@ -80,20 +76,11 @@ export const AppHeader = () => {
     identifierData.data.split(".").includes("gpu");
   const [gpuMigrationDialogOpen, setGpuMigrationDialogOpen] = useState(false);
 
-  const sharedRightMenuItems: MenuPopoverItem[] = [
-    {
-      id: "profile",
-      kind: "listItem",
-      title: <FormattedMessage defaultMessage="My profile" />,
-      onClick: ({ close }) => {
-        produceAppState((draft) => {
-          draft.settings.profileDialogOpen = true;
-        });
-        close();
-      },
-      leading: <CircleUser size={20} strokeWidth={1.9} />,
-    },
-  ];
+  const openProfile = () => {
+    produceAppState((draft) => {
+      draft.settings.profileDialogOpen = true;
+    });
+  };
 
   let rightContent: React.ReactNode;
   if (isOnboarded) {
@@ -119,59 +106,56 @@ export const AppHeader = () => {
             <FormattedMessage defaultMessage="GPU App Deprecation | Upgrade Now" />
           </Button>
         )}
-        <MenuPopoverBuilder
-          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-          transformOrigin={{ vertical: "top", horizontal: "right" }}
-          items={sharedRightMenuItems}
+        <Button
+          aria-haspopup="dialog"
+          onClick={openProfile}
+          sx={{
+            display: { xs: "none", sm: "flex" },
+            flexShrink: 1,
+            minWidth: 0,
+            maxWidth: "min(320px, 40vw)",
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 1.5,
+          }}
         >
-          {({ ref, open, isOpen }) => (
-            <Button
-              ref={ref}
-              aria-haspopup="menu"
-              aria-expanded={isOpen}
-              onClick={open}
+          {/* The initials repeat the name beside them, so they stay out of the
+              control's accessible name. */}
+          <Box component="span" aria-hidden sx={{ display: "inline-flex" }}>
+            <UserAvatar name={initialsSource} src={profileImage} size={24} />
+          </Box>
+          <Stack
+            spacing={0.5}
+            sx={{
+              textAlign: "left",
+              minWidth: 0,
+            }}
+          >
+            <Typography
+              noWrap
+              variant="subtitle1"
               sx={{
-                display: { xs: "none", sm: "flex" },
-                flexShrink: 1,
-                minWidth: 0,
-                maxWidth: "min(320px, 40vw)",
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 1.5,
+                fontWeight: 500,
+                fontFamily: "var(--font-display)",
+                fontSize: "0.85rem",
+                letterSpacing: "0.01em",
+                lineHeight: 1,
               }}
             >
-              <UserAvatar name={initialsSource} src={profileImage} size={24} />
-              <Stack
-                spacing={0.5}
-                sx={{
-                  textAlign: "left",
-                  minWidth: 0,
-                }}
-              >
-                <Typography
-                  noWrap
-                  variant="subtitle1"
-                  sx={{
-                    fontWeight: 500,
-                    fontFamily: "var(--font-display)",
-                    fontSize: "0.85rem",
-                    letterSpacing: "0.01em",
-                    lineHeight: 1,
-                  }}
-                >
-                  {displayName}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  color="textSecondary"
-                  sx={{ fontSize: "0.68rem", lineHeight: 1 }}
-                >
-                  {planName}
-                </Typography>
-              </Stack>
-            </Button>
-          )}
-        </MenuPopoverBuilder>
+              {displayName}
+            </Typography>
+            <Typography
+              variant="caption"
+              color="textSecondary"
+              sx={{ fontSize: "0.68rem", lineHeight: 1 }}
+            >
+              {planName}
+            </Typography>
+          </Stack>
+          <Typography component="span" sx={visuallyHidden}>
+            <FormattedMessage defaultMessage="Edit profile" />
+          </Typography>
+        </Button>
       </Stack>
     );
   }
