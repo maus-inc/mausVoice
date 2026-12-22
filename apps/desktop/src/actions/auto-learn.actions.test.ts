@@ -228,6 +228,52 @@ describe("saveCorrectedTranscript glossary gate", () => {
     expect(result.dictionarySuppressed).toBe(false);
   });
 
+  it.each(["incognito", "ephemeral"] as const)(
+    "suppresses auto-learn if %s mode starts while the transcript write is pending",
+    async (mode) => {
+      seed();
+      getMyUserPreferences.mockReturnValue({
+        autoLearnDictionaryEnabled: true,
+      });
+      let resolveTranscriptWrite!: (transcription: Transcription) => void;
+      updateTranscription.mockImplementationOnce(
+        () =>
+          new Promise<Transcription>((resolve) => {
+            resolveTranscriptWrite = resolve;
+          }),
+      );
+
+      const save = saveCorrectedTranscript({
+        transcriptionId: "tx",
+        correctedText: learnable,
+      });
+      expect(updateTranscription).toHaveBeenCalledOnce();
+
+      // Model the privacy transition while the correction is still waiting on
+      // its first native write. The already-dispatched transcript cannot be
+      // recalled, but the later dictionary write has not started yet.
+      const state = structuredClone(getAppState());
+      if (mode === "incognito") {
+        state.userPrefs = {
+          ...state.userPrefs!,
+          incognitoModeEnabled: true,
+        };
+      } else {
+        state.local.ephemeralSessionActive = true;
+      }
+      setAppState(state, true);
+      resolveTranscriptWrite(updateTranscription.mock.calls[0]![0]);
+
+      const result = await save;
+      expect(createGlossaryTerms).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        learnedTerms: [],
+        failedTerms: 0,
+        dictionarySuppressed: true,
+      });
+    },
+  );
+
   it("keeps a confirmed transcript when the subsequent dictionary operation rejects", async () => {
     seed();
     getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });

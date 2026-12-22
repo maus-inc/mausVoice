@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { ThemeProvider } from "@mui/material";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
+import { theme } from "../../theme";
 
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
@@ -61,6 +63,85 @@ it("names the slider, describes it, and keeps the bubble off the helper text", (
     // the floating duplicate that used to cover the helper text stays off.
     expect(document.querySelector(".MuiSlider-valueLabel")).toBeNull();
     expect(host.textContent).toContain("35%");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("keeps the visible readout on a newer queued value while an older save settles", async () => {
+  let finishFirst!: () => void;
+  let finishSecond!: () => void;
+  const firstGate = new Promise<void>((resolve) => {
+    finishFirst = resolve;
+  });
+  const secondGate = new Promise<void>((resolve) => {
+    finishSecond = resolve;
+  });
+  const committed: number[] = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const Harness = () => {
+    const [saved, setSaved] = useState(0.35);
+    const onCommit = async (value: number) => {
+      committed.push(value);
+      if (committed.length === 1) await firstGate;
+      if (committed.length === 2) await secondGate;
+      setSaved(value);
+    };
+    return (
+      <IntlProvider locale="en" messages={en}>
+        <ThemeProvider theme={theme}>
+          <SettingSlider
+            title="Volume"
+            description="A description"
+            value={saved}
+            onCommit={onCommit}
+          />
+        </ThemeProvider>
+      </IntlProvider>
+    );
+  };
+  const slider = () =>
+    host.querySelector<HTMLInputElement>('input[type="range"]')!;
+  const pressRight = () =>
+    act(() => {
+      slider().focus();
+      slider().dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      );
+    });
+
+  try {
+    act(() => root.render(<Harness />));
+    pressRight();
+    pressRight();
+    expect(committed).toHaveLength(1);
+    expect(committed[0]).toBeCloseTo(0.4);
+    expect(host.textContent).toContain("45%");
+
+    await act(async () => {
+      finishFirst();
+      await firstGate;
+      await vi.waitFor(() => expect(committed).toHaveLength(2));
+      expect(committed[0]).toBeCloseTo(0.4);
+      expect(committed[1]).toBeCloseTo(0.45);
+    });
+
+    // The parent has now published the first commit (40%), while the later
+    // queued commit (45%) remains pending. A readout-copy effect would regress
+    // to 40% here even though the thumb still shows 45%.
+    expect(Number(slider().value)).toBeCloseTo(0.45);
+    expect(host.textContent).toContain("45%");
+    expect(host.textContent).not.toContain("40%");
+
+    await act(async () => {
+      finishSecond();
+      await secondGate;
+    });
+    expect(Number(slider().value)).toBeCloseTo(0.45);
+    expect(host.textContent).toContain("45%");
   } finally {
     act(() => root.unmount());
     host.remove();

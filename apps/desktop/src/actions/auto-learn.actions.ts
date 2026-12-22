@@ -133,9 +133,16 @@ export const saveCorrectedTranscript = async ({
     try {
       const autoLearnEnabled =
         getMyUserPreferences(getAppState())?.autoLearnDictionaryEnabled ?? true;
+      // The transcript may have taken time to confirm. Recheck privacy at the
+      // second write's effect so turning incognito on while that save is in
+      // flight cannot make its correction eligible for later glossary storage.
+      // Keep the original decision too: work begun in a private/ephemeral
+      // session must not become persistable merely because the mode changed off.
+      const glossaryPersistenceAllowed =
+        persistenceAllowed && isPersistenceAllowed();
       // Learned proper nouns contain text from the correction itself, so the
       // glossary follows the same persistence decision as the history row.
-      if (autoLearnEnabled && persistenceAllowed) {
+      if (autoLearnEnabled && glossaryPersistenceAllowed) {
         const result = await learnTermsFromCorrection(
           previous.transcript,
           normalized,
