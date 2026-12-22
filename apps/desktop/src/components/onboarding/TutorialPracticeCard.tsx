@@ -1,4 +1,4 @@
-import { RADIUS_CARD, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import {
   Check,
   Mail,
@@ -29,6 +29,7 @@ import {
   surfaces,
 } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
+import { getOnboardingStageCardSx } from "./onboarding-styles";
 import type { TutorialReadiness } from "./tutorial-readiness";
 
 export type PracticeTemplate = "message" | "email";
@@ -614,13 +615,7 @@ const EmailComposeMeta = ({ isDark }: { isDark: boolean }) => (
   </Stack>
 );
 
-const getSheetChrome = (isDark: boolean) => ({
-  bgcolor: isDark ? "level1" : "background.paper",
-  border: isDark ? hairline.dark(0.09) : hairline.light(0.08),
-  boxShadow: isDark
-    ? `0 22px 48px -22px ${ink(0.75)}`
-    : `0 20px 44px -24px ${ink(0.16)}`,
-});
+const getSheetChrome = (isDark: boolean) => getOnboardingStageCardSx(isDark);
 
 const PracticeComposeEditor = ({
   isMessage,
@@ -672,7 +667,8 @@ const PracticeComposeEditor = ({
           },
           "& .MuiInputBase-input::placeholder": {
             fontFamily: "var(--font-ui)",
-            opacity: 0.65,
+            fontStyle: "italic",
+            opacity: 0.48,
           },
         }}
         slotProps={{
@@ -715,7 +711,6 @@ export const TutorialPracticeCard = (props: {
         role="tabpanel"
         aria-labelledby={`tutorial-tab-${props.template}`}
         sx={{
-          borderRadius: RADIUS_CARD,
           overflow: "hidden",
           ...getSheetChrome(isDark),
         }}

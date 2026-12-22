@@ -37,28 +37,44 @@ const ProfileAvatar = ({
   <Box
     aria-hidden="true"
     sx={{
-      width: 68,
-      height: 68,
+      position: "relative",
+      width: 96,
+      height: 96,
       borderRadius: 999,
       display: "flex",
       alignItems: "center",
       justifyContent: "center",
-      bgcolor: isDark ? highlight(0.08) : highlight(0.92),
-      border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
-      boxShadow: isDark
-        ? `0 12px 28px -12px ${ink(0.65)}`
-        : `0 10px 24px -12px ${ink(0.16)}`,
-      color: "text.primary",
-      fontWeight: 560,
-      fontSize: "1.15rem",
-      letterSpacing: "0.02em",
+      border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
+      background: isDark
+        ? `radial-gradient(circle, ${highlight(0.06)} 0%, transparent 72%)`
+        : `radial-gradient(circle, ${ink(0.04)} 0%, transparent 72%)`,
     }}
   >
-    {displayName ? (
-      getInitials(displayName)
-    ) : (
-      <User size={24} strokeWidth={1.65} />
-    )}
+    <Box
+      sx={{
+        width: 72,
+        height: 72,
+        borderRadius: 999,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        bgcolor: isDark ? highlight(0.09) : "background.paper",
+        border: isDark ? hairline.dark(0.14) : hairline.light(0.1),
+        boxShadow: isDark
+          ? `0 14px 32px -12px ${ink(0.75)}, inset 0 1px 0 ${highlight(0.12)}`
+          : `0 12px 28px -14px ${ink(0.18)}, inset 0 1px 0 ${highlight(0.9)}`,
+        color: "text.primary",
+        fontWeight: 580,
+        fontSize: "1.2rem",
+        letterSpacing: "0.03em",
+      }}
+    >
+      {displayName ? (
+        getInitials(displayName)
+      ) : (
+        <User size={26} strokeWidth={1.6} />
+      )}
+    </Box>
   </Box>
 );
 

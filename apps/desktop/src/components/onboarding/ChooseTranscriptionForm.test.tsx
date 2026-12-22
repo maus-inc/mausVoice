@@ -164,7 +164,7 @@ describe("ChooseTranscriptionForm", () => {
     selectLocalProvider();
     await renderForm();
     expect(container.textContent).toContain("Recommended");
-    expect(container.textContent).toContain("16 GB RAM, 8 cores");
+    expect(container.textContent).toContain("16 GB RAM · 8 cores · CPU");
     expect(container.textContent).toContain(
       "Nothing will download in the background",
     );

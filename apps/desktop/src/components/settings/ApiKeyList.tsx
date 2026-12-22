@@ -1442,7 +1442,7 @@ export const ApiKeyList = ({
         <FormattedMessage defaultMessage="Connect a transcription provider like Groq with your API key." />
       </Typography>
       <Button
-        variant="contained"
+        variant={compactCards ? "outlined" : "contained"}
         startIcon={<Plus size={16} strokeWidth={1.9} />}
         onClick={() => setShowAddCard(true)}
       >

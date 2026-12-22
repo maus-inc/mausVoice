@@ -12,7 +12,7 @@ export const TermsNotice = ({ align = "center" }: TermsNoticeProps) => {
       color="textSecondary"
       sx={{
         textAlign: align,
-        maxWidth: 300,
+        maxWidth: align === "left" ? 420 : 300,
         alignSelf: align === "center" ? "center" : "flex-start",
         fontSize: "0.75rem",
       }}

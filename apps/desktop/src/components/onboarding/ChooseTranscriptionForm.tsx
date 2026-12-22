@@ -1,7 +1,6 @@
 import { RADIUS_CONTROL, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import {
   ArrowDownToLine,
-  ArrowRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -187,24 +186,26 @@ const SpecPips = ({
   label,
   value,
   isDark,
+  minWidth,
 }: {
   label: string;
   value: number;
   isDark: boolean;
+  minWidth?: number;
 }) => {
-  const filledColor = isDark ? highlight(0.72) : ink(0.68);
-  const emptyColor = isDark ? highlight(0.14) : ink(0.12);
+  const filledColor = isDark ? highlight(0.86) : ink(0.82);
+  const emptyColor = isDark ? highlight(0.14) : ink(0.13);
   return (
     <Stack
       direction="row"
-      spacing={0.75}
-      sx={{ alignItems: "center" }}
+      spacing={0.85}
+      sx={{ alignItems: "center", minWidth }}
       title={`${label}: ${value} of 6`}
     >
       <Typography
         variant="caption"
         sx={{
-          fontSize: "0.66rem",
+          fontSize: "0.68rem",
           fontFamily: "var(--font-data)",
           letterSpacing: "0.02em",
           color: "text.secondary",
@@ -213,13 +214,13 @@ const SpecPips = ({
       >
         {label}
       </Typography>
-      <Stack direction="row" spacing={0.3} aria-hidden="true">
+      <Stack direction="row" spacing={0.35} aria-hidden="true">
         {[1, 2, 3, 4, 5, 6].map((pip) => (
           <Box
             key={pip}
             sx={{
-              width: 3,
-              height: 9,
+              width: 3.5,
+              height: 10,
               borderRadius: RADIUS_PILL,
               bgcolor: pip <= value ? filledColor : emptyColor,
             }}
@@ -483,17 +484,19 @@ const ModelTagBadge = ({
   isDark: boolean;
 }) => {
   const isCaution = tag.tone === "caution";
-  const defaultBg = isDark ? highlight(0.1) : ink(0.06);
+  const defaultBg = isDark ? highlight(0.08) : ink(0.055);
   return (
     <Typography
       variant="caption"
       sx={{
         px: 0.9,
-        py: 0.15,
+        py: 0.2,
         borderRadius: RADIUS_PILL,
         fontSize: "0.68rem",
         fontWeight: 560,
+        letterSpacing: "0.005em",
         bgcolor: isCaution ? "action.hover" : defaultBg,
+        border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
         color: isCaution ? "warning.main" : "text.primary",
       }}
     >
@@ -549,14 +552,15 @@ const ModelRowInfo = ({
     </Typography>
     <Stack
       direction="row"
-      spacing={2}
+      spacing={2.5}
       useFlexGap
-      sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.85 }}
+      sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.95 }}
     >
       <SpecPips
         label={intl.formatMessage({ defaultMessage: "Speed" })}
         value={spec.speed}
         isDark={isDark}
+        minWidth={84}
       />
       <SpecPips
         label={intl.formatMessage({ defaultMessage: "Accuracy" })}
@@ -749,10 +753,10 @@ const ModeToggleGroup = ({
   >
     {MODE_TABS.map(({ mode, icon: Icon, label }, index) => {
       const selected = effectiveMode === mode;
-      const activeBg = isDark ? highlight(0.14) : highlight(0.98);
+      const activeBg = isDark ? highlight(0.13) : "background.paper";
       const activeShadow = isDark
-        ? `0 1px 3px ${ink(0.5)}, inset 0 1px 0 ${highlight(0.12)}`
-        : `0 1px 4px ${ink(0.1)}, 0 0 0 0.5px ${ink(0.06)}`;
+        ? `inset 0 1px 0 ${highlight(0.12)}, 0 1px 2px ${ink(0.45)}`
+        : `0 1px 2px ${ink(0.08)}, 0 0 0 0.5px ${ink(0.07)}`;
       const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
         const isNext = event.key === "ArrowRight" || event.key === "ArrowDown";
         const isPrev = event.key === "ArrowLeft" || event.key === "ArrowUp";
@@ -783,16 +787,19 @@ const ModeToggleGroup = ({
             justifyContent: "center",
             gap: 0.75,
             fontSize: "0.82rem",
-            fontWeight: selected ? 580 : 480,
+            fontWeight: 540,
             color: selected ? "text.primary" : "text.secondary",
             bgcolor: selected ? activeBg : "transparent",
             boxShadow: selected ? activeShadow : "none",
             whiteSpace: "nowrap",
             transition: cssTransition(
-              "background-color",
+              "background-color, color",
               duration.fast,
               easeOutQuint,
             ),
+            "&:hover": {
+              color: "text.primary",
+            },
           }}
         >
           <Icon size={14} strokeWidth={1.85} aria-hidden="true" />
@@ -1133,9 +1140,8 @@ const ApiProvidersSection = ({
         size="small"
         variant="text"
         startIcon={<KeyRound size={14} strokeWidth={1.85} />}
-        endIcon={<ArrowRight size={14} strokeWidth={1.85} />}
         onClick={onOpenQuickSetup}
-        sx={{ ml: -0.75, px: 0.75, color: "text.secondary" }}
+        sx={{ ml: -0.75, px: 0.75, color: "text.secondary", fontWeight: 520 }}
       >
         <FormattedMessage defaultMessage="Quick Deepgram / Groq setup" />
       </Button>
@@ -1413,7 +1419,9 @@ export const ChooseTranscriptionForm = () => {
             otherModels={vm.otherModels}
             capabilities={vm.capabilities}
             capabilitiesLoading={vm.capabilitiesLoading}
-            capabilitySummary={formatCapabilitySummary(vm.capabilities)}
+            capabilitySummary={formatCapabilitySummary(vm.capabilities)
+              .replace(/\bno GPU\b/i, "CPU")
+              .replaceAll(", ", " · ")}
             hasAnyDownloadedModel={vm.hasAnyDownloadedModel}
             showAllModels={showAllModels}
             onToggleShowAll={() => setShowAllModels((open) => !open)}

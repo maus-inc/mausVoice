@@ -1,4 +1,4 @@
-import { RADIUS_CARD, RADIUS_INPUT } from "../../styles/radii";
+import { RADIUS_INPUT } from "../../styles/radii";
 import { ArrowRight, Check, RefreshCw, TriangleAlert } from "lucide-react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import type { RefObject } from "react";
@@ -7,10 +7,15 @@ import { goToOnboardingPage } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { cssTransition, duration } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
-import { flatCtaShadowSx, hairline } from "../../styles/shadows";
+import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { KeyPressSimulator } from "../common/KeyPressSimulator";
+import {
+  getOnboardingPrimaryButtonSx,
+  getOnboardingStageCardSx,
+  getOnboardingStageSecondaryButtonSx,
+} from "./onboarding-styles";
 import {
   BackButton,
   DualPaneLayout,
@@ -32,7 +37,10 @@ const KeybindingPromptHeading = ({
 }) => {
   if (isListening) {
     return (
-      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+      <Typography
+        variant="body2"
+        sx={{ fontWeight: 540, color: "text.primary", fontSize: "0.875rem" }}
+      >
         <FormattedMessage defaultMessage="Press your hotkey combo, then release" />
       </Typography>
     );
@@ -44,8 +52,11 @@ const KeybindingPromptHeading = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "warning.main" }}
       >
-        <TriangleAlert size={16} strokeWidth={2} aria-hidden="true" />
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        <TriangleAlert size={15} strokeWidth={2} aria-hidden="true" />
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: 560, fontSize: "0.875rem" }}
+        >
           <FormattedMessage defaultMessage="Listener unavailable" />
         </Typography>
       </Stack>
@@ -58,15 +69,21 @@ const KeybindingPromptHeading = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "success.main" }}
       >
-        <Check size={16} strokeWidth={2.2} aria-hidden="true" />
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        <Check size={15} strokeWidth={2.2} aria-hidden="true" />
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: 560, fontSize: "0.875rem" }}
+        >
           <FormattedMessage defaultMessage="Shortcut detected" />
         </Typography>
       </Stack>
     );
   }
   return (
-    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+    <Typography
+      variant="body2"
+      sx={{ fontWeight: 520, color: "text.secondary", fontSize: "0.875rem" }}
+    >
       <Box
         component="span"
         sx={{ "@media (forced-colors: active)": { display: "none" } }}
@@ -86,6 +103,50 @@ const KeybindingPromptHeading = ({
   );
 };
 
+const getKeycapWellSx = (isListening: boolean, isDark: boolean) => {
+  const listeningBorder = isDark
+    ? `1.5px solid ${highlight(0.55)}`
+    : `1.5px solid ${ink(0.5)}`;
+  const idleBorder = isDark ? hairline.dark(0.06) : hairline.light(0.05);
+  const listeningBg = isDark ? highlight(0.04) : ink(0.03);
+  const idleBg = isDark ? highlight(0.02) : ink(0.022);
+  const idleGlow = isDark
+    ? `radial-gradient(circle at 50% 44%, ${highlight(0.045)} 0%, transparent 66%)`
+    : `radial-gradient(circle at 50% 44%, ${highlight(0.85)} 0%, transparent 68%)`;
+  return {
+    position: "relative",
+    borderRadius: RADIUS_INPUT,
+    px: 3,
+    py: 3,
+    display: "flex",
+    justifyContent: "center",
+    alignItems: "center",
+    minHeight: 208,
+    border: isListening ? listeningBorder : idleBorder,
+    bgcolor: isListening ? listeningBg : idleBg,
+    backgroundImage: isListening ? "none" : idleGlow,
+    transition: cssTransition("border-color, background-color", duration.base),
+  };
+};
+
+const KeycapContent = ({
+  isListening,
+  keysHeld,
+  currentKeys,
+}: {
+  isListening: boolean;
+  keysHeld: string[];
+  currentKeys: string[];
+}) => {
+  if (!isListening) return <KeyPressSimulator keys={currentKeys} />;
+  if (keysHeld.length > 0) return <KeyPressSimulator keys={keysHeld} />;
+  return (
+    <Typography variant="body2" sx={{ color: "text.secondary" }}>
+      <FormattedMessage defaultMessage="Press your new key combo..." />
+    </Typography>
+  );
+};
+
 const KeycapWell = ({
   isListening,
   keysHeld,
@@ -97,60 +158,12 @@ const KeycapWell = ({
   currentKeys: string[];
   isDark: boolean;
 }) => (
-  <Box
-    sx={{
-      position: "relative",
-      borderRadius: RADIUS_CARD,
-      px: 3,
-      py: 3,
-      display: "flex",
-      justifyContent: "center",
-      alignItems: "center",
-      minHeight: 204,
-      border: isListening
-        ? isDark
-          ? `1.5px solid ${highlight(0.55)}`
-          : `1.5px solid ${ink(0.5)}`
-        : "1.5px solid transparent",
-      bgcolor: isListening
-        ? isDark
-          ? highlight(0.03)
-          : ink(0.025)
-        : "transparent",
-      transition: cssTransition(
-        "border-color, background-color",
-        duration.base,
-      ),
-    }}
-  >
-    {/* Subtle studio contact shadow directly under the floating keycap */}
-    {!isListening && (
-      <Box
-        aria-hidden="true"
-        sx={{
-          position: "absolute",
-          bottom: 22,
-          width: 148,
-          height: 22,
-          borderRadius: RADIUS_CARD,
-          pointerEvents: "none",
-          background: isDark
-            ? `radial-gradient(ellipse at center, ${highlight(0.06)} 0%, transparent 72%)`
-            : `radial-gradient(ellipse at center, ${ink(0.08)} 0%, transparent 72%)`,
-        }}
-      />
-    )}
-    {isListening ? (
-      keysHeld.length > 0 ? (
-        <KeyPressSimulator keys={keysHeld} />
-      ) : (
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          <FormattedMessage defaultMessage="Press your new key combo..." />
-        </Typography>
-      )
-    ) : (
-      <KeyPressSimulator keys={currentKeys} />
-    )}
+  <Box sx={getKeycapWellSx(isListening, isDark)}>
+    <KeycapContent
+      isListening={isListening}
+      keysHeld={keysHeld}
+      currentKeys={currentKeys}
+    />
   </Box>
 );
 
@@ -183,18 +196,17 @@ const KeybindingsCard = ({
     onBlur={onBlur}
     spacing={2}
     sx={(theme) => ({
-      maxWidth: 420,
+      maxWidth: 440,
       width: "100%",
-      px: 2,
-      py: 2.5,
-      borderRadius: RADIUS_CARD,
+      p: 2.5,
+      ...getOnboardingStageCardSx(isDark),
       outlineOffset: 4,
       "&:focus-visible": {
         outline: `2px solid ${theme.vars.palette.text.primary}`,
       },
     })}
   >
-    <Box sx={{ display: "flex", justifyContent: "center" }}>
+    <Box sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}>
       <KeybindingPromptHeading
         isListening={isListening}
         listenerUnavailable={listenerUnavailable}
@@ -216,11 +228,13 @@ const KeybindingsCard = ({
       sx={{
         alignItems: "center",
         justifyContent: "space-between",
-        pt: 1.5,
-        borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+        pt: 0.5,
       }}
     >
-      <Typography variant="caption" sx={{ color: "text.secondary" }}>
+      <Typography
+        variant="caption"
+        sx={{ color: "text.secondary", fontSize: "0.78rem" }}
+      >
         {isListening ? (
           <FormattedMessage defaultMessage="Press Escape to cancel recording." />
         ) : (
@@ -229,10 +243,10 @@ const KeybindingsCard = ({
       </Typography>
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         onClick={onChangeShortcut}
         disabled={isListening}
-        sx={{ color: "text.primary", fontWeight: 540 }}
+        sx={getOnboardingStageSecondaryButtonSx(isDark)}
       >
         <FormattedMessage defaultMessage="Change hotkey" />
       </Button>
@@ -271,17 +285,7 @@ export const KeybindingsForm = () => {
         }}
         endIcon={<ArrowRight size={16} strokeWidth={1.85} />}
         disabled={!canConfirm}
-        sx={(theme) => ({
-          borderRadius: RADIUS_INPUT,
-          px: 2.5,
-          py: 1,
-          fontWeight: 560,
-          letterSpacing: "-0.01em",
-          whiteSpace: "nowrap",
-          transition: cssTransition("transform", duration.instant),
-          ...flatCtaShadowSx(theme),
-          "&:active": { boxShadow: "none", transform: "scale(0.975)" },
-        })}
+        sx={(theme) => getOnboardingPrimaryButtonSx(isDark, theme)}
       >
         <FormattedMessage defaultMessage="It works" />
       </Button>

@@ -488,6 +488,25 @@ const resolveKeyFieldCopy = (
   return { isDeepgram, activeValue, setActiveValue, fieldLabel, placeholder };
 };
 
+const PROVIDER_META = {
+  deepgram: {
+    name: <FormattedMessage defaultMessage="Deepgram" />,
+    description: (
+      <FormattedMessage defaultMessage="Streams audio live as you speak. Requires Deepgram API credits." />
+    ),
+    consoleUrl: "https://console.deepgram.com/",
+    consoleLabel: <FormattedMessage defaultMessage="Open Deepgram console" />,
+  },
+  groq: {
+    name: <FormattedMessage defaultMessage="Groq" />,
+    description: (
+      <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
+    ),
+    consoleUrl: "https://console.groq.com/keys",
+    consoleLabel: <FormattedMessage defaultMessage="Open Groq console" />,
+  },
+} as const;
+
 const ProviderKeyField = ({
   state,
   activeStatus,
@@ -507,8 +526,9 @@ const ProviderKeyField = ({
 }) => {
   const { intl, selectedProvider } = state;
   const inputId = useId();
-  const { isDeepgram, activeValue, setActiveValue, fieldLabel, placeholder } =
+  const { activeValue, setActiveValue, fieldLabel, placeholder } =
     resolveKeyFieldCopy(state);
+  const meta = PROVIDER_META[selectedProvider];
   const toggleAriaLabel = showKey
     ? intl.formatMessage({ defaultMessage: "Hide API key" })
     : intl.formatMessage({ defaultMessage: "Show API key" });
@@ -528,11 +548,7 @@ const ProviderKeyField = ({
         variant="body2"
         sx={{ color: "text.secondary", fontSize: "0.86rem", lineHeight: 1.5 }}
       >
-        {isDeepgram ? (
-          <FormattedMessage defaultMessage="Streams audio live as you speak. Requires Deepgram API credits." />
-        ) : (
-          <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
-        )}
+        {meta.description}
       </Typography>
 
       <Stack spacing={0.85}>
@@ -576,31 +592,24 @@ const ProviderKeyField = ({
             </InputAdornment>
           }
           sx={{
+            minHeight: 44,
             borderRadius: RADIUS_INPUT,
+            fontFamily:
+              activeValue.length > 0 || showKey
+                ? "var(--font-data)"
+                : undefined,
+            fontSize: "0.875rem",
             bgcolor: isDark ? highlight(0.03) : "background.paper",
           }}
         />
       </Stack>
 
-      <Stack
-        direction="row"
-        spacing={2.5}
-        useFlexGap
-        sx={{ alignItems: "center", flexWrap: "wrap", pt: 0.25 }}
-      >
-        <ConsoleLink url="https://console.deepgram.com/">
-          <FormattedMessage defaultMessage="Open Deepgram console" />
-        </ConsoleLink>
-        <ConsoleLink url="https://console.groq.com/keys">
-          <FormattedMessage defaultMessage="Open Groq console" />
-        </ConsoleLink>
-      </Stack>
+      <ConsoleLink url={meta.consoleUrl}>{meta.consoleLabel}</ConsoleLink>
     </Stack>
   );
 };
 
 const SecondaryProviderRow = ({
-  isDeepgram,
   otherProvider,
   otherStatus,
   isDark,
@@ -611,56 +620,62 @@ const SecondaryProviderRow = ({
   otherStatus: ProviderStatusKind;
   isDark: boolean;
   onSelectProvider: (provider: PersonalProvider) => void;
-}) => (
-  <Stack
-    direction="row"
-    spacing={1.5}
-    sx={{
-      alignItems: "center",
-      justifyContent: "space-between",
-      pt: 1.5,
-      borderTop: isDark ? hairline.dark(0.06) : hairline.light(0.06),
-    }}
-  >
-    <Typography variant="caption" sx={{ color: "text.secondary" }}>
-      {isDeepgram ? (
-        <FormattedMessage defaultMessage="Fast batch transcription, AI post-processing, and Assistant Mode." />
-      ) : (
-        <FormattedMessage defaultMessage="Streams audio live as you speak. Requires Deepgram API credits." />
-      )}
-    </Typography>
-    <ButtonBase
-      onClick={() => onSelectProvider(otherProvider)}
+}) => {
+  const meta = PROVIDER_META[otherProvider];
+  return (
+    <Stack
+      spacing={1.1}
       sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 0.75,
-        flexShrink: 0,
-        px: 1,
-        py: 0.4,
-        borderRadius: RADIUS_PILL,
-        bgcolor: isDark ? highlight(0.04) : ink(0.03),
+        p: 1.5,
+        borderRadius: RADIUS_INPUT,
+        bgcolor: isDark ? highlight(0.025) : ink(0.02),
         border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
-        "&:hover": {
-          bgcolor: isDark ? highlight(0.08) : ink(0.06),
-        },
       }}
     >
-      <ProviderLogo provider={otherProvider} size={13} />
-      <Typography
-        variant="caption"
-        sx={{ color: "text.primary", fontWeight: 540 }}
+      <Stack
+        direction="row"
+        spacing={1.5}
+        sx={{ alignItems: "center", justifyContent: "space-between" }}
       >
-        {isDeepgram ? (
-          <FormattedMessage defaultMessage="Groq" />
-        ) : (
-          <FormattedMessage defaultMessage="Deepgram" />
-        )}
-      </Typography>
-      <ProviderStatusIndicator status={otherStatus} isDark={isDark} />
-    </ButtonBase>
-  </Stack>
-);
+        <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1 }}>
+          <Typography
+            variant="caption"
+            sx={{ color: "text.secondary", lineHeight: 1.4 }}
+          >
+            {meta.description}
+          </Typography>
+          <ConsoleLink url={meta.consoleUrl}>{meta.consoleLabel}</ConsoleLink>
+        </Stack>
+        <ButtonBase
+          onClick={() => onSelectProvider(otherProvider)}
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 0.75,
+            flexShrink: 0,
+            px: 1.15,
+            py: 0.55,
+            borderRadius: RADIUS_PILL,
+            bgcolor: isDark ? highlight(0.055) : "background.paper",
+            border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
+            "&:hover": {
+              bgcolor: isDark ? highlight(0.1) : ink(0.03),
+            },
+          }}
+        >
+          <ProviderLogo provider={otherProvider} size={13} />
+          <Typography
+            variant="caption"
+            sx={{ color: "text.primary", fontWeight: 540 }}
+          >
+            {meta.name}
+          </Typography>
+          <ProviderStatusIndicator status={otherStatus} isDark={isDark} />
+        </ButtonBase>
+      </Stack>
+    </Stack>
+  );
+};
 
 export const PersonalCredentialsForm = () => {
   const isDark = useIsDarkMode();

@@ -23,29 +23,29 @@ type WireframePalette = {
 };
 
 const DARK_WIREFRAME_COLORS = {
-  primary: highlight(0.86),
-  secondary: highlight(0.5),
-  hairline: highlight(0.24),
-  subtle: highlight(0.11),
-  label: highlight(0.54),
-  topFill: highlight(0.065),
-  frontFill: highlight(0.03),
-  rightFill: highlight(0.012),
-  plinthTop: highlight(0.032),
-  plinthSide: highlight(0.014),
+  primary: highlight(0.92),
+  secondary: highlight(0.6),
+  hairline: highlight(0.32),
+  subtle: highlight(0.14),
+  label: highlight(0.62),
+  topFill: highlight(0.115),
+  frontFill: highlight(0.058),
+  rightFill: highlight(0.025),
+  plinthTop: highlight(0.052),
+  plinthSide: highlight(0.022),
 };
 
 const LIGHT_WIREFRAME_COLORS = {
-  primary: ink(0.82),
-  secondary: ink(0.46),
-  hairline: ink(0.22),
-  subtle: ink(0.095),
-  label: ink(0.52),
-  topFill: ink(0.015),
-  frontFill: ink(0.042),
-  rightFill: ink(0.075),
-  plinthTop: ink(0.022),
-  plinthSide: ink(0.055),
+  primary: ink(0.88),
+  secondary: ink(0.54),
+  hairline: ink(0.28),
+  subtle: ink(0.12),
+  label: ink(0.58),
+  topFill: highlight(0.95),
+  frontFill: ink(0.055),
+  rightFill: ink(0.095),
+  plinthTop: ink(0.03),
+  plinthSide: ink(0.072),
 };
 
 const useWireframePalette = (): WireframePalette => {
@@ -108,7 +108,7 @@ const ellipseRingPoints = (
 
 const wireframeSx = {
   width: "100%",
-  maxWidth: 460,
+  maxWidth: 540,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -427,6 +427,17 @@ const IsoCylinder = ({
 
 const SystemPlinth = ({ p }: { p: WireframePalette }) => (
   <g aria-hidden="true">
+    {/* Soft diffused tabletop shadow under plinth */}
+    <polygon
+      points={polyPoints([
+        [-152, -40, -14],
+        [156, -40, -14],
+        [156, 48, -14],
+        [-152, 48, -14],
+      ])}
+      fill={p.subtle}
+      opacity={0.48}
+    />
     <IsoBox
       x0={-154}
       x1={154}
@@ -440,7 +451,7 @@ const SystemPlinth = ({ p }: { p: WireframePalette }) => (
       rightFill={p.plinthSide}
       stroke={p.hairline}
       innerStroke={p.subtle}
-      strokeWidth={0.95}
+      strokeWidth={1.05}
     />
     {/* Subtle inset chamfer border etched into the plinth plane */}
     <polygon
@@ -727,7 +738,25 @@ const CloudStackStation = ({
         stroke={p.secondary}
         strokeWidth={0.95}
       />
-      {/* Vertical encrypted riser connecting pad to floating relay stack */}
+      {/* Structural corner riser pins connecting lower and upper relay blades */}
+      {(
+        [
+          [-26, 18],
+          [26, 18],
+          [26, -18],
+        ] as const
+      ).map(([rx, ry]) => (
+        <path
+          key={`${rx}-${ry}`}
+          d={pathFrom3D([
+            [rx, ry, 48],
+            [rx, ry, 55],
+          ])}
+          stroke={p.hairline}
+          strokeWidth={1.05}
+        />
+      ))}
+      {/* Vertical encrypted riser connecting pad to lower relay blade */}
       <path
         d={pathFrom3D([
           [0, 0, 4],
@@ -735,7 +764,7 @@ const CloudStackStation = ({
         ])}
         fill="none"
         stroke={p.hairline}
-        strokeWidth={1.1}
+        strokeWidth={1.2}
         strokeDasharray="3 3"
       />
       <MiniPadlock3D cx={0} cy={0} z={13} color={p.primary} p={p} />
@@ -997,7 +1026,7 @@ export const ProcessingWireframe = ({
           : "Speech flows from microphone through an encrypted uplink to your API provider, then to your cursor"
       }
     >
-      <svg viewBox="0 0 460 320" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="46 98 368 198" xmlns="http://www.w3.org/2000/svg">
         <SystemPlinth p={p} />
         <FloorConduit
           from={[-91, 0, 0.8]}
@@ -1314,7 +1343,7 @@ export const CredentialsWireframe = ({
           : "API key stored locally connects directly to Groq batch transcription"
       }
     >
-      <svg viewBox="0 0 460 320" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="46 98 368 198" xmlns="http://www.w3.org/2000/svg">
         <SystemPlinth p={p} />
         {/* Dual-rail direct conduit along floor plane */}
         <path

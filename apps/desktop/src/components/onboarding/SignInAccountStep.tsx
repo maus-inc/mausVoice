@@ -1,24 +1,27 @@
-import { ArrowRight, Mail } from "lucide-react";
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Mail } from "lucide-react";
+import { Button, Dialog, DialogContent, Stack } from "@mui/material";
 import { useState } from "react";
 import { FormattedMessage } from "react-intl";
 import {
   goToOnboardingPage,
   setDidSignUpWithAccount,
 } from "../../actions/onboarding.actions";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
+import { highlight, ink } from "../../styles/palette";
+import { RADIUS_INPUT } from "../../styles/radii";
+import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { getShouldShowEmailForm } from "../../utils/login.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { LoginForm } from "../login/LoginForm";
 import { TermsNotice } from "../login/TermsNotice";
-import { BackButton, OnboardingFormLayout } from "./OnboardingCommon";
+import {
+  BackButton,
+  OnboardingContinueButton,
+  OnboardingFormHeader,
+  OnboardingFormLayout,
+} from "./OnboardingCommon";
 
 type SignInAccountStepProps = {
   emailDialogOpen: boolean;
@@ -29,6 +32,7 @@ export const SignInAccountStep = ({
   emailDialogOpen,
   onEmailDialogOpenChange,
 }: SignInAccountStepProps) => {
+  const isDark = useIsDarkMode();
   const [confirmLocalSetupOpen, setConfirmLocalSetupOpen] = useState(false);
   const loginStatus = useAppStore((state) => state.login.status);
   const showEmailButton = useAppStore((state) => getShouldShowEmailForm(state));
@@ -63,36 +67,42 @@ export const SignInAccountStep = ({
     <OnboardingFormLayout
       back={<BackButton />}
       actions={
-        <Button
+        <OnboardingContinueButton
           onClick={handleClickLocalSetup}
-          variant="text"
-          endIcon={<ArrowRight size={16} strokeWidth={1.9} />}
-          sx={{ color: "text.secondary", fontWeight: 500 }}
-        >
-          <FormattedMessage defaultMessage="Continue locally" />
-        </Button>
+          label={<FormattedMessage defaultMessage="Continue locally" />}
+        />
       }
     >
-      <Stack spacing={2}>
-        <Typography
-          component="h1"
-          variant="h4"
-          sx={{
-            fontWeight: 600,
-            letterSpacing: "-0.02em",
-            pb: 0.5,
-          }}
-        >
-          <FormattedMessage defaultMessage="Set up your profile" />
-        </Typography>
+      <Stack spacing={2.5} sx={{ maxWidth: 420 }}>
+        <OnboardingFormHeader
+          title={<FormattedMessage defaultMessage="Set up your profile" />}
+          subtitle={
+            <FormattedMessage defaultMessage="Start right away on this device, or create an email profile." />
+          }
+        />
 
         {showEmailButton && (
           <Button
             fullWidth
             variant="outlined"
-            startIcon={<Mail size={17} strokeWidth={1.9} />}
+            startIcon={<Mail size={16} strokeWidth={1.85} />}
             onClick={handleOpenEmailDialog}
             disabled={loginStatus === "loading"}
+            sx={{
+              minHeight: 44,
+              borderRadius: RADIUS_INPUT,
+              fontWeight: 540,
+              color: "text.primary",
+              bgcolor: isDark ? highlight(0.035) : "background.paper",
+              border: isDark ? hairline.dark(0.14) : hairline.light(0.12),
+              boxShadow: isDark
+                ? `inset 0 1px 0 ${highlight(0.06)}`
+                : `0 1px 2px ${ink(0.04)}`,
+              "&:hover": {
+                bgcolor: isDark ? highlight(0.07) : ink(0.025),
+                border: isDark ? hairline.dark(0.24) : hairline.light(0.22),
+              },
+            }}
           >
             <FormattedMessage defaultMessage="Sign up with email" />
           </Button>

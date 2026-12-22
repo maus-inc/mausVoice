@@ -1,4 +1,4 @@
-import { RADIUS_CONTROL, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_CONTROL, RADIUS_PILL } from "../../styles/radii";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import {
   Box,
@@ -25,8 +25,8 @@ import {
   reducedMotionQuery,
 } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
-import { flatCtaShadowSx } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
+import { getOnboardingPrimaryButtonSx } from "./onboarding-styles";
 
 export const BackButton = ({
   onClick,
@@ -91,6 +91,7 @@ export const OnboardingContinueButton = ({
   label?: React.ReactNode;
   loading?: boolean;
 }) => {
+  const isDark = useIsDarkMode();
   return (
     <Button
       variant="contained"
@@ -98,17 +99,7 @@ export const OnboardingContinueButton = ({
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      sx={(theme) => ({
-        borderRadius: RADIUS_INPUT,
-        px: 2.5,
-        py: 1,
-        fontWeight: 560,
-        letterSpacing: "-0.01em",
-        whiteSpace: "nowrap",
-        transition: cssTransition("transform", duration.instant),
-        ...flatCtaShadowSx(theme),
-        "&:active": { boxShadow: "none", transform: "scale(0.975)" },
-      })}
+      sx={(theme) => getOnboardingPrimaryButtonSx(isDark, theme)}
     >
       {label ?? <FormattedMessage defaultMessage="Continue" />}
     </Button>
@@ -125,7 +116,7 @@ export const OnboardingFormHeader = ({
   subtitle?: React.ReactNode;
 }) => {
   return (
-    <Box sx={{ mb: 0.75 }}>
+    <Box sx={{ mb: 0.5 }}>
       {eyebrow && (
         <Typography
           variant="caption"
@@ -144,10 +135,10 @@ export const OnboardingFormHeader = ({
       <Typography
         component="h1"
         sx={{
-          fontSize: { xs: "1.625rem", sm: "1.9rem" },
-          fontWeight: 560,
-          letterSpacing: "-0.03em",
-          lineHeight: 1.12,
+          fontSize: { xs: "1.625rem", sm: "1.95rem" },
+          fontWeight: 580,
+          letterSpacing: "-0.032em",
+          lineHeight: 1.1,
           color: "text.primary",
           pb: subtitle ? 1 : 0,
           textWrap: "balance",
@@ -161,9 +152,9 @@ export const OnboardingFormHeader = ({
           component="div"
           sx={{
             color: "text.secondary",
-            fontSize: "0.92rem",
+            fontSize: "0.9rem",
             lineHeight: 1.55,
-            maxWidth: 460,
+            maxWidth: 440,
           }}
         >
           {subtitle}
@@ -241,9 +232,8 @@ export const OnboardingFormLayout = ({
             flexWrap: "wrap",
             gap: 1.25,
             pt: 1.75,
+            pb: 0.25,
             pr: 1.75,
-            borderTop: (theme) =>
-              `1px solid ${theme.palette.mode === "dark" ? highlight(0.08) : ink(0.07)}`,
             position: "relative",
             zIndex: 1,
           }}
@@ -289,14 +279,14 @@ const StagePane = ({
       justifyContent: "center",
       bgcolor: "transparent",
       minWidth: 0,
-      minHeight: stackBelowMd ? { xs: 240, md: 480 } : { md: 480 },
-      maxHeight: { md: 610 },
+      minHeight: stackBelowMd ? { xs: 240, md: 460 } : { md: 460 },
+      maxHeight: { md: 580 },
       height: { md: "100%" },
       width: "100%",
       maxWidth: stackBelowMd ? { xs: 560, md: "none" } : undefined,
       mx: stackBelowMd ? { xs: "auto", md: 0 } : undefined,
       overflow: stackBelowMd ? { xs: "visible", md: "hidden" } : "hidden",
-      p: { xs: 1.5, sm: 2, md: 2.5 },
+      p: { xs: 1.25, sm: 1.5, md: 1 },
       "& img": {
         maxWidth: "100%",
         maxHeight: "100%",
@@ -326,13 +316,13 @@ export const DualPaneLayout = ({
         flexDirection: stackBelowMd ? { xs: "column", md: "row" } : "row",
         alignItems: { xs: "stretch", md: "center" },
         justifyContent: { md: "center" },
-        gap: stackBelowMd ? { xs: 2.5, md: 5, lg: 7 } : { xs: 0, md: 5, lg: 7 },
+        gap: stackBelowMd ? { xs: 2.5, md: 6, lg: 8 } : { xs: 0, md: 6, lg: 8 },
         width: "100%",
-        maxWidth: 1080,
+        maxWidth: 1120,
         height: "100%",
         mx: "auto",
         px: { xs: 2.5, sm: 4, md: 5 },
-        pt: { xs: 1, sm: 1.5 },
+        pt: { xs: 0.75, sm: 1 },
         pb: { xs: 2.5, sm: 3.5 },
         minHeight: 0,
         overflowY: stackBelowMd ? { xs: "auto", md: "hidden" } : "hidden",
@@ -344,8 +334,8 @@ export const DualPaneLayout = ({
             flex: leftFlex,
             display: "flex",
             flexDirection: "column",
-            minHeight: { md: 480 },
-            maxHeight: { md: 610 },
+            minHeight: { md: 460 },
+            maxHeight: { md: 580 },
             height: { md: "100%" },
             minWidth: 0,
             width: "100%",
@@ -450,8 +440,8 @@ const StepSegment = ({
       aria-hidden="true"
       sx={{
         display: "inline-block",
-        width: isCurrent ? 28 : 14,
-        height: 3,
+        width: isCurrent ? 24 : 12,
+        height: 2.5,
         borderRadius: RADIUS_PILL,
         bgcolor: barColor,
         transition: reducedMotion
@@ -535,11 +525,11 @@ export const OnboardingProgress = ({
       })}
       sx={{
         width: "100%",
-        maxWidth: 1080,
+        maxWidth: 1120,
         mx: "auto",
         px: { xs: 2.5, sm: 4, md: 5 },
-        pt: { xs: 1.75, sm: 2.25 },
-        pb: 0.75,
+        pt: { xs: 1.5, sm: 2 },
+        pb: 0.25,
         flexShrink: 0,
       }}
     >

@@ -1,4 +1,4 @@
-import { RADIUS_CARD, RADIUS_INPUT } from "../../styles/radii";
+import { RADIUS_INPUT } from "../../styles/radii";
 import { ArrowRight, Check, Mic, RefreshCw, TriangleAlert } from "lucide-react";
 import {
   Alert,
@@ -17,8 +17,7 @@ import {
 } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
-import { cssTransition, duration } from "../../styles/motion";
-import { ink } from "../../styles/palette";
+import { highlight, ink } from "../../styles/palette";
 import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { AudioWaveform } from "../common/AudioWaveform";
@@ -26,6 +25,11 @@ import {
   MicrophoneSelector,
   type MicrophoneOption,
 } from "../microphone/MicrophoneSelector";
+import {
+  getOnboardingPrimaryButtonSx,
+  getOnboardingStageCardSx,
+  getOnboardingStageSecondaryButtonSx,
+} from "./onboarding-styles";
 import {
   BackButton,
   DualPaneLayout,
@@ -54,7 +58,10 @@ const MicCardHeading = ({
         sx={{ alignItems: "center", color: "text.secondary" }}
       >
         <CircularProgress size={14} aria-hidden="true" />
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: 520, fontSize: "0.875rem" }}
+        >
           <FormattedMessage defaultMessage="Opening microphone..." />
         </Typography>
       </Stack>
@@ -67,8 +74,11 @@ const MicCardHeading = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "success.main" }}
       >
-        <Check size={16} strokeWidth={2.2} aria-hidden="true" />
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        <Check size={15} strokeWidth={2.2} aria-hidden="true" />
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: 560, fontSize: "0.875rem" }}
+        >
           <FormattedMessage defaultMessage="Signal detected" />
         </Typography>
       </Stack>
@@ -81,15 +91,21 @@ const MicCardHeading = ({
         spacing={0.75}
         sx={{ alignItems: "center", color: "error.main" }}
       >
-        <TriangleAlert size={16} strokeWidth={2} aria-hidden="true" />
-        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+        <TriangleAlert size={15} strokeWidth={2} aria-hidden="true" />
+        <Typography
+          variant="body2"
+          sx={{ fontWeight: 560, fontSize: "0.875rem" }}
+        >
           <FormattedMessage defaultMessage="Unavailable" />
         </Typography>
       </Stack>
     );
   }
   return (
-    <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+    <Typography
+      variant="body2"
+      sx={{ fontWeight: 520, color: "text.secondary", fontSize: "0.875rem" }}
+    >
       <FormattedMessage defaultMessage="Do the waves respond to your voice?" />
     </Typography>
   );
@@ -98,11 +114,13 @@ const MicCardHeading = ({
 const MicCheckActions = ({
   isStopping,
   confirmDisabled,
+  isDark,
   onSkip,
   onConfirm,
 }: {
   isStopping: boolean;
   confirmDisabled: boolean;
+  isDark: boolean;
   onSkip: () => void;
   onConfirm: () => void;
 }) => (
@@ -120,17 +138,7 @@ const MicCheckActions = ({
       disabled={confirmDisabled}
       onClick={onConfirm}
       endIcon={<ArrowRight size={16} strokeWidth={1.85} />}
-      sx={(theme) => ({
-        borderRadius: RADIUS_INPUT,
-        px: 2.5,
-        py: 1,
-        fontWeight: 560,
-        letterSpacing: "-0.01em",
-        whiteSpace: "nowrap",
-        transition: cssTransition("transform", duration.instant),
-        ...flatCtaShadowSx(theme),
-        "&:active": { boxShadow: "none", transform: "scale(0.975)" },
-      })}
+      sx={(theme) => getOnboardingPrimaryButtonSx(isDark, theme)}
     >
       <FormattedMessage defaultMessage="Looks good" />
     </Button>
@@ -185,52 +193,90 @@ const MicWaveformWell = ({
   isDark: boolean;
 }) => {
   const theme = useTheme();
-  const canvasColor = theme.vars?.palette.background.default;
-  const rail = isDark ? hairline.dark(0.1) : hairline.light(0.1);
+  const wellBg = isDark ? highlight(0.025) : ink(0.02);
   return (
     <Box
       sx={{
-        py: 2.5,
+        px: 2,
+        py: 3,
         position: "relative",
         overflow: "hidden",
-        borderTop: rail,
-        borderBottom: rail,
+        borderRadius: RADIUS_INPUT,
+        bgcolor: wellBg,
+        border: isDark ? hairline.dark(0.06) : hairline.light(0.05),
       }}
     >
+      {/* Delicate acoustic centerline reticle */}
+      <Box
+        aria-hidden="true"
+        sx={{
+          position: "absolute",
+          left: 20,
+          right: 20,
+          top: "50%",
+          height: "1px",
+          borderTop: `1px dashed ${isDark ? highlight(0.085) : ink(0.085)}`,
+          pointerEvents: "none",
+        }}
+      />
+      {/* Precision baseline calibration ticks */}
+      <Box
+        aria-hidden="true"
+        sx={{
+          position: "absolute",
+          bottom: 10,
+          left: 20,
+          right: 20,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-end",
+          pointerEvents: "none",
+        }}
+      >
+        {Array.from({ length: 17 }, (_, i) => (
+          <Box
+            key={i}
+            sx={{
+              width: "1px",
+              height: i % 4 === 0 ? "8px" : "4px",
+              bgcolor:
+                i % 4 === 0
+                  ? isDark
+                    ? highlight(0.2)
+                    : ink(0.2)
+                  : isDark
+                    ? highlight(0.1)
+                    : ink(0.1),
+            }}
+          />
+        ))}
+      </Box>
       <Box
         sx={{
           position: "relative",
           width: "100%",
-          height: 120,
+          height: 156,
           display: "flex",
           alignItems: "center",
+          maskImage:
+            "linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%)",
+          WebkitMaskImage:
+            "linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%)",
         }}
       >
         <AudioWaveform
           levels={audioLevels}
           active={isRecording}
           processing={isStarting || (!isRecording && !startError)}
-          width={280}
-          height={84}
-          strokeWidth={1.75}
+          width={320}
+          height={96}
+          strokeWidth={1.85}
           strokeColor={
             signalDetected
               ? theme.vars?.palette.success.main
               : theme.vars?.palette.primary.main
           }
           style={{ width: "100%", height: "100%" }}
-        />
-        <Box
-          aria-hidden="true"
-          sx={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: -1,
-            right: -1,
-            pointerEvents: "none",
-            background: `linear-gradient(90deg, ${canvasColor} 0%, transparent 18%, transparent 82%, ${canvasColor} 100%)`,
-          }}
         />
       </Box>
     </Box>
@@ -277,19 +323,21 @@ const MicCardFooter = ({
   activeDeviceLabel,
   startError,
   isStopping,
+  isDark,
   onRetry,
   onChangeMic,
 }: {
   activeDeviceLabel?: string;
   startError: string | null;
   isStopping: boolean;
+  isDark: boolean;
   onRetry: () => void;
   onChangeMic: () => void;
 }) => (
   <Stack
     direction="row"
     spacing={1.5}
-    sx={{ alignItems: "center", justifyContent: "space-between" }}
+    sx={{ alignItems: "center", justifyContent: "space-between", pt: 0.5 }}
   >
     <Stack
       direction="row"
@@ -297,14 +345,14 @@ const MicCardFooter = ({
       sx={{ alignItems: "center", minWidth: 0, color: "text.secondary" }}
     >
       <Mic size={13} strokeWidth={1.85} aria-hidden="true" />
-      <Typography variant="caption" noWrap>
+      <Typography variant="caption" noWrap sx={{ fontSize: "0.78rem" }}>
         {activeDeviceLabel ?? (
           <FormattedMessage defaultMessage="Default system microphone" />
         )}
       </Typography>
     </Stack>
 
-    <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
+    <Stack direction="row" spacing={0.75} sx={{ flexShrink: 0 }}>
       {startError && (
         <Button
           size="small"
@@ -317,10 +365,10 @@ const MicCardFooter = ({
       )}
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         disabled={isStopping}
         onClick={onChangeMic}
-        sx={{ color: "text.primary", fontWeight: 540 }}
+        sx={getOnboardingStageSecondaryButtonSx(isDark)}
       >
         <FormattedMessage defaultMessage="Try another mic" />
       </Button>
@@ -362,21 +410,16 @@ const MicCheckCard = ({
   onRetry: () => void;
 }) => {
   const cardSx = {
-    bgcolor: "level1",
-    borderRadius: RADIUS_CARD,
-    border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
-    boxShadow: isDark
-      ? `0 18px 40px -24px ${ink(0.75)}`
-      : `0 16px 36px -24px ${ink(0.16)}`,
-    p: 3.5,
-    maxWidth: 420,
+    ...getOnboardingStageCardSx(isDark),
+    p: 2.5,
+    maxWidth: 440,
     width: "100%",
   };
 
   if (showMicSelector) {
     return (
       <MicSelectorCard
-        cardSx={cardSx}
+        cardSx={{ ...cardSx, p: 3.5 }}
         preferredMicrophone={preferredMicrophone}
         onDevicesKnown={onDevicesKnown}
         onMicSelected={onMicSelected}
@@ -385,31 +428,30 @@ const MicCheckCard = ({
   }
 
   return (
-    <Stack spacing={2} sx={{ width: "100%", maxWidth: 440, px: 1.5, py: 2 }}>
-      <Stack spacing={2.25}>
-        <Box sx={{ display: "flex", justifyContent: "center" }}>
-          <MicCardHeading
-            isStarting={isStarting}
-            signalDetected={signalDetected}
-            startError={startError}
-          />
-        </Box>
-        <MicWaveformWell
-          audioLevels={audioLevels}
-          isRecording={isRecording}
+    <Stack spacing={2} sx={cardSx}>
+      <Box sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}>
+        <MicCardHeading
           isStarting={isStarting}
-          startError={startError}
           signalDetected={signalDetected}
-          isDark={isDark}
-        />
-        <MicCardFooter
-          activeDeviceLabel={activeDeviceLabel}
           startError={startError}
-          isStopping={isStopping}
-          onRetry={onRetry}
-          onChangeMic={onChangeMic}
         />
-      </Stack>
+      </Box>
+      <MicWaveformWell
+        audioLevels={audioLevels}
+        isRecording={isRecording}
+        isStarting={isStarting}
+        startError={startError}
+        signalDetected={signalDetected}
+        isDark={isDark}
+      />
+      <MicCardFooter
+        activeDeviceLabel={activeDeviceLabel}
+        startError={startError}
+        isStopping={isStopping}
+        isDark={isDark}
+        onRetry={onRetry}
+        onChangeMic={onChangeMic}
+      />
 
       <MicCheckAlerts
         startError={startError}
@@ -519,6 +561,7 @@ export const MicCheckForm = () => {
     <MicCheckActions
       isStopping={isStopping}
       confirmDisabled={confirmDisabled}
+      isDark={isDark}
       onSkip={() => void handleSkip()}
       onConfirm={() => void handleConfirm()}
     />

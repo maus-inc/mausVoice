@@ -1,6 +1,8 @@
 import { RADIUS_INPUT } from "../../styles/radii";
+import { TriangleAlert } from "lucide-react";
 import {
   Alert,
+  Box,
   Button,
   CircularProgress,
   Stack,
@@ -15,6 +17,9 @@ import {
   goToOnboardingPage,
 } from "../../actions/onboarding.actions";
 import { refreshLocalTranscriptionModelStatuses } from "../../actions/settings-local-transcription.actions";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { highlight, ink } from "../../styles/palette";
+import { hairline } from "../../styles/shadows";
 import { produceAppState, useAppStore } from "../../store";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import {
@@ -23,6 +28,7 @@ import {
 } from "../../utils/keyboard.utils";
 import { getEffectiveTranscriptionMode } from "../../utils/user.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
+import { getOnboardingStageSecondaryButtonSx } from "./onboarding-styles";
 import {
   BackButton,
   DualPaneLayout,
@@ -40,6 +46,67 @@ import { useTutorialLifecycle } from "./useTutorialLifecycle";
 const EMPTY_COMBO: string[] = [];
 const PRACTICE_TEMPLATES: readonly PracticeTemplate[] = ["message", "email"];
 
+const NotConfiguredNotice = ({
+  effectiveMode,
+  isDark,
+  onFixEngine,
+}: {
+  effectiveMode: "local" | "api";
+  isDark: boolean;
+  onFixEngine: () => void;
+}) => (
+  <Stack
+    direction="row"
+    spacing={1.5}
+    sx={{
+      alignItems: "center",
+      justifyContent: "space-between",
+      px: 1.5,
+      py: 1.15,
+      borderRadius: RADIUS_INPUT,
+      border: isDark ? hairline.dark(0.09) : hairline.light(0.08),
+      bgcolor: isDark ? highlight(0.03) : ink(0.025),
+    }}
+  >
+    <Box
+      aria-hidden="true"
+      sx={{ color: "warning.main", display: "flex", flexShrink: 0 }}
+    >
+      <TriangleAlert size={15} strokeWidth={1.9} />
+    </Box>
+    <Typography
+      variant="caption"
+      sx={{
+        color: "text.secondary",
+        lineHeight: 1.45,
+        flex: 1,
+        minWidth: 0,
+      }}
+    >
+      {effectiveMode === "local" ? (
+        <FormattedMessage defaultMessage="No local model is downloaded yet. Download a model before testing dictation, or skip the tutorial for now." />
+      ) : (
+        <FormattedMessage defaultMessage="No transcription API key is connected yet. Connect a key before testing dictation, or skip the tutorial for now." />
+      )}
+    </Typography>
+    <Button
+      size="small"
+      variant="outlined"
+      onClick={onFixEngine}
+      sx={{
+        ...getOnboardingStageSecondaryButtonSx(isDark),
+        flexShrink: 0,
+      }}
+    >
+      {effectiveMode === "local" ? (
+        <FormattedMessage defaultMessage="Choose model" />
+      ) : (
+        <FormattedMessage defaultMessage="Add key" />
+      )}
+    </Button>
+  </Stack>
+);
+
 const ReadinessNotice = ({
   readiness,
   effectiveMode,
@@ -53,6 +120,7 @@ const ReadinessNotice = ({
   onFixEngine: () => void;
   onRetryReadiness: () => void;
 }) => {
+  const isDark = useIsDarkMode();
   if (readiness === "checking") {
     return (
       <Stack
@@ -98,47 +166,11 @@ const ReadinessNotice = ({
 
   if (readiness === "not-configured") {
     return (
-      <Stack
-        direction="row"
-        spacing={1.5}
-        sx={{
-          alignItems: "center",
-          justifyContent: "space-between",
-          px: 1.75,
-          py: 1.35,
-          borderRadius: RADIUS_INPUT,
-          border: "1px solid",
-          borderColor: "divider",
-          bgcolor: "action.hover",
-        }}
-      >
-        <Typography
-          variant="caption"
-          sx={{ color: "text.primary", lineHeight: 1.45, flex: 1, minWidth: 0 }}
-        >
-          {effectiveMode === "local" ? (
-            <FormattedMessage defaultMessage="No local model is downloaded yet. Download a model before testing dictation, or skip the tutorial for now." />
-          ) : (
-            <FormattedMessage defaultMessage="No transcription API key is connected yet. Connect a key before testing dictation, or skip the tutorial for now." />
-          )}
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={onFixEngine}
-          sx={{
-            flexShrink: 0,
-            whiteSpace: "nowrap",
-            borderRadius: RADIUS_INPUT,
-          }}
-        >
-          {effectiveMode === "local" ? (
-            <FormattedMessage defaultMessage="Choose model" />
-          ) : (
-            <FormattedMessage defaultMessage="Add key" />
-          )}
-        </Button>
-      </Stack>
+      <NotConfiguredNotice
+        effectiveMode={effectiveMode}
+        isDark={isDark}
+        onFixEngine={onFixEngine}
+      />
     );
   }
 
