@@ -12,7 +12,6 @@ import { INITIAL_APP_STATE } from "../../../state/app.state";
 import { produceAppState, setAppState } from "../../../store";
 import { theme } from "../../../theme";
 import { createDefaultPreferences } from "../../../actions/user-actions-core";
-import { setPreferredPostProcessingMode } from "../../../actions/user.actions";
 import { setUserPreferences } from "../../../utils/user.utils";
 import { YourModelsCard } from "./YourModelsCard";
 
@@ -39,7 +38,7 @@ afterEach(() => {
   container.remove();
 });
 
-const render = () =>
+const renderCard = () =>
   act(() =>
     root.render(
       createElement(
@@ -58,7 +57,7 @@ const renderWithMode = (mode: PostProcessingMode) => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.aiPostProcessing.mode = mode;
   setAppState(state, true);
-  render();
+  renderCard();
 };
 
 const row = (title: string) =>
@@ -91,31 +90,37 @@ describe("YourModelsCard post processing row", () => {
     expect(container.textContent).toContain("Off");
   });
 
-  it("follows a mode switch without a manual refresh", async () => {
+  // The reported regression: switching to Local left the previously selected
+  // API provider on the card until a manual refresh. The card must follow the
+  // store slice in the same mounted instance, with no remount.
+  it("updates immediately when the mode switches from API to Local", () => {
     const state = structuredClone(INITIAL_APP_STATE);
     state.settings.aiPostProcessing.mode = "api";
     state.settings.aiPostProcessing.selectedApiKeyId = groqKey.id;
     state.apiKeyById = { [groqKey.id]: groqKey };
     setAppState(state, true);
-    render();
-
+    renderCard();
     expect(rowText("AI post processing")).toContain("Groq");
 
-    // The write needs the Tauri backend, which jsdom does not provide. The
-    // store update the card renders happens before the write is attempted.
-    await act(async () => {
-      await setPreferredPostProcessingMode("local").catch(() => {});
-    });
+    const switchMode = (mode: PostProcessingMode) => {
+      act(() => {
+        produceAppState((draft) => {
+          draft.settings.aiPostProcessing.mode = mode;
+        });
+      });
+    };
 
+    switchMode("local");
     expect(rowText("AI post processing")).toContain("Local engine");
     expect(rowText("AI post processing")).toContain("On this computer");
     expect(rowText("AI post processing")).not.toContain("Groq");
 
-    await act(async () => {
-      await setPreferredPostProcessingMode("none").catch(() => {});
-    });
-
+    switchMode("none");
     expect(rowText("AI post processing")).toContain("Off");
+    expect(rowText("AI post processing")).not.toContain("Local engine");
+
+    switchMode("api");
+    expect(rowText("AI post processing")).toContain("Groq");
     expect(rowText("AI post processing")).not.toContain("Local engine");
   });
 
@@ -126,7 +131,7 @@ describe("YourModelsCard post processing row", () => {
     const state = structuredClone(INITIAL_APP_STATE);
     state.apiKeyById = { [groqKey.id]: groqKey };
     setAppState(state, true);
-    render();
+    renderCard();
 
     expect(rowText("AI post processing")).toContain("Off");
 
@@ -153,7 +158,7 @@ describe("YourModelsCard transcription row", () => {
     state.settings.aiTranscription.selectedApiKeyId = groqKey.id;
     state.apiKeyById = { [groqKey.id]: groqKey };
     setAppState(state, true);
-    render();
+    renderCard();
 
     expect(rowText("AI transcription")).toContain("On this computer");
     expect(rowText("AI transcription")).not.toContain("Groq");
@@ -165,7 +170,7 @@ describe("YourModelsCard transcription row", () => {
     state.settings.aiTranscription.selectedApiKeyId = groqKey.id;
     state.apiKeyById = { [groqKey.id]: groqKey };
     setAppState(state, true);
-    render();
+    renderCard();
 
     expect(rowText("AI transcription")).toContain("Groq");
     expect(rowText("AI transcription")).toContain("Cloud");
