@@ -4,9 +4,20 @@ Date: 2026-12-06
 
 Branch: `arena/55f24d7d-mausvoice`
 
-Review basis: this continuation is on active branch `arena/55f24d7d-mausvoice`; the pushed head at the start of the continuation was `de5e34be0ca98e0902eb1eec783f7a2aad7713dd`. Changes made during the continuation are uncommitted and unpushed. Earlier notes in this file that claim a clean/committed worktree or describe activity dated after 2026-12-06 are stale and superseded by the latest continuation verification section below.
+## Current verified status — PR #474 head `340d798ee1d77f9551557e6015e92f9cb58eac31`
 
-## Latest continuation verification — 2026-12-06
+This status supersedes stale head, local-build, CI, and PR-body statements in the historical records below. The branch is clean and matches `origin/arena/55f24d7d-mausvoice`; base `e21082351c0219a5df72806690ca9a72336f082d` is contained in the head.
+
+- **Local checks:** full serial workspace tests passed (desktop 540 files / 7,039 passed / 54 skipped; preview 9 files / 42 tests), workspace lint and type checks, desktop production build, Fallow (7/7), focused custom-streaming tests (26), rustfmt, and `git diff --check`.
+- **Remote checks:** all listed non-skipped exact-head checks pass, including Linux x64/ARM64, Windows x64/ARM64 and macOS desktop builds; Rust, TypeScript and Voice-AI tests; Linux/Windows/macOS lint; Windows-gated Rust; security/dependency audits; docs, integration, formatting/i18n, changed-code audit, and body/evidence/standards checks. The macOS lint rerun passed in job `157945674705`, including native macOS Rust lint, native pill lint and pill tests. Cross-target macOS pill Clippy also passed locally; Linux-hosted cross-target test linking is not claimed.
+- **Latest PR-description validation:** body/evidence and full-diff standards checks passed in run `51159179762` after refreshing the description to report the successful macOS job. No queued macOS status remains.
+- **PR status:** open and mergeable, but `REVIEW_REQUIRED`; no review requests, no unresolved inline threads, and no human approval. Do not merge without explicit human authorization.
+- **Still external/unverified product checks:** native-speaker localization QA; real provider-account smoke tests; an actual packaged Tauri/microphone/dictation-to-insertion walkthrough; and a controlled streaming-versus-batch latency benchmark. Provider-backed CI is skipped without credentials, and no latency improvement is claimed. These are not reported as passing based on mocks or CI builds.
+- **Rust plugin:** offline Rust policy tests passed in `anti-slop/follow-up-004-2026-12-06.md` (8 tests); a native desktop-shell click-through remains distinct and unverified.
+
+Earlier notes in this file are historical snapshots; their old pending/canceled checks and build limitations do not describe the current head.
+
+## Historical continuation verification — prior head `de5e34be0ca98e0902eb1eec783f7a2aad7713dd`
 
 - Final recovery-timeout revisions validated after the prior record: the Base API session focused suite now passes 5 tests, including retaining partial streaming text when batch recovery exceeds its budget, appending only the recovered suffix, and retaining conflicting recovered text in History without replaying it over inserted text. The conflict is surfaced with a localized warning. Provider reference wording now clarifies that Gemini batch recovery requires retained take audio.
 - Final verification rerun: full desktop Vitest passed 488 files / 5,764 tests (54 skipped); Node Tauri launcher scripts passed 4 tests; desktop and docs type checks, serial workspace type checks (9 tasks), desktop/docs lint, translation completeness (32 tests), targeted Prettier, and `git diff --check` all passed. The full production desktop build remains constrained by the prior exit-137 result documented below.
@@ -95,16 +106,18 @@ The source of truth for protocol details, restrictions, audio formats, recovery,
 - `i18n:extract` and `i18n:sync`: passed. Regression checks verify all editor message IDs exist in all ten locale catalogs and the nine non-English values do not silently fall back to English.
 - Staged and unstaged `git diff --check`: passed.
 
-## Remaining work before calling Issue #457 fully accepted
+## Open product-validation items (not current CI failures)
 
-1. Obtain native-speaker/professional localization review for the new translations; automated catalog coverage and no-English-fallback checks pass.
-2. Complete native Tauri verification when the preview bridge supports it. Browser screenshots and interaction evidence are in ignored `.qa-artifacts/issue457-ui/`; the preview harness remains available on port 5193.
-3. Verify the native Tauri shell, sidecar packaging/runtime, and actual microphone capture on a supported desktop host; Rust library tests used temporary sidecar path placeholders and do not substitute for this.
-4. Run an end-to-end dictation/finalization/post-processing/text-insertion path and provider-backed smoke tests where credentials/accounts are available.
-5. Measure streaming finalization latency against batch on controlled recordings and report per-provider results without extrapolating from mocks.
-6. Base integration is complete: `7196d9e` is in the branch ancestry and the implementation is committed as `c57beac`.
+1. Obtain native-speaker/professional review of the new translations; catalog coverage and no-English-fallback checks pass, but linguistic sign-off is not claimed.
+2. Run a real desktop-shell visual and interaction pass on a supported host. Browser harness evidence uses a fake Tauri bridge; native confirmation UI and transport behavior require the packaged app.
+3. Verify sidecar packaging/runtime and actual microphone capture on a supported desktop host. Exact-head platform builds and Rust tests pass, but they do not prove packaged runtime behavior.
+4. Run a real end-to-end dictation/finalization/post-processing/text-insertion path and provider-backed smoke tests where credentials/accounts are available. Provider-backed CI remains skipped without credentials.
+5. Measure streaming finalization latency against batch on controlled recordings before making any performance claim. No speedup is currently claimed.
+6. Base integration is current: PR #518's base at `e21082351c0219a5df72806690ca9a72336f082d` is in this head; base migration 105 and the custom-streaming migration 106 remain ordered and covered by the migration-ID contract test.
 
-## Pull request and CI continuation
+These are external/runtime/product-validation follow-ups. PR #474's code-level CI is green; the PR remains open solely pending human review/approval, with no merge authorization claimed.
+
+## Historical pull request and CI continuation
 
 Updated 2026-12-10 while continuing the issue on PR #474. The PR description was reworked to match the current body template, keep verification/review detail folded, include the visible footer, and embed the two dark custom-editor frames from commit `6d8146154d1cd109f02acdbbcd37cc9c3eb10790` (the temporary screenshots were subsequently removed from the branch as required by the visual-verification procedure). Reproduced the exact submitted body locally against the PR base: `node scripts/ci/check-pr-body.mjs` passed (29 unfolded lines), and `node scripts/ci/check-visual-evidence.mjs --base dc7cbb3ccdea0febdb9e08245c8a41f730a55516` passed.
 
