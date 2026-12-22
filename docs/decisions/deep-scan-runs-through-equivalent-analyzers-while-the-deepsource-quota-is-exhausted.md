@@ -38,8 +38,8 @@ does.
 ## Consequences
 
 A pull request can land while DeepSource has no result, provided the analyzers
-above report on its head and this record is linked from the pull request. The
-gap stays visible instead of turning into a silent pass.
+above report no unresolved findings on its head and this record is linked from
+the pull request. The gap stays visible instead of turning into a silent pass.
 
 The condition is reviewed when DeepSource completes an analysis again, when the
 account quota is restored, or at the next release cut, whichever comes first.
