@@ -73,12 +73,16 @@ is already there.
 The trigger for a duplicate is now closed at the mechanism the plugin documents,
 rather than by hiding a second window after it exists.
 
-The plugin itself has one gap this change does not close, on Windows. Its second
-launch path exits only when it can find the message window, so a second process
-that arrives between the mutex being created and that window being created runs
-in full. Closing that would need a second process-level guard, which the issue
-rules out and which would compete with the plugin's own lock. The window is the
-few instructions between two calls in the plugin's setup hook.
+The plugin keeps one gap this change does not close, on every platform. A second
+process that arrives after the first one has claimed the singleton but before it
+can be told to exit runs in full. On Linux the claim is the D-Bus name and the
+notification is a method call on it, on macOS the claim is the listening socket
+and the notification is a connection to it, and on Windows the claim is the mutex
+while the notification needs the message window the same setup hook creates next,
+so the Windows gap is the widest of the three. Closing it would need a second
+process-level guard outside the plugin, which duplicates the lock the plugin
+already holds without touching the ordering this issue reports, so this change
+leaves it and records it here.
 
 A launch that arrives before the dashboard exists now activates it, where it used
 to do nothing. That is a deliberate behaviour change and it is what the issue asks
