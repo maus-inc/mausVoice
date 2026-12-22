@@ -467,6 +467,7 @@ export const ElasticSlider = ({
 }: ElasticSliderProps) => {
   const theme = useTheme();
   const reduceMotion = useReducedMotion();
+  const callerSx = sx == null ? [] : Array.isArray(sx) ? sx : [sx];
   const [dragValue, setDragValue] = useState(value);
   const [settled, setSettled] = useState(0);
   const draggingRef = useRef(false);
@@ -533,7 +534,7 @@ export const ElasticSlider = ({
             whileTap: { scale: 1.015 },
             transition: { type: "spring", stiffness: 500, damping: 30 },
           })}
-      sx={{ flex: 1, ...sx }}
+      sx={[{ flex: 1 }, ...callerSx]}
     >
       <MuiSlider
         value={dragValue}
@@ -573,7 +574,7 @@ export const ElasticSlider = ({
             // Caller overrides go last so they win, and on the slider rather
             // than only on the wrapper, which is where the track and thumb
             // classes hang.
-            ...(Array.isArray(sx) ? sx : [sx]),
+            ...callerSx,
           ] as SxProps<Theme>
         }
       />

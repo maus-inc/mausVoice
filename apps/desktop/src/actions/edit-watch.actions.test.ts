@@ -700,6 +700,19 @@ describe("edit-watch proposal lifecycle", () => {
     expect(state.autoLearn.proposal).toBeNull();
   });
 
+  it("does not retry baseline reads after private mode begins during the retry delay", async () => {
+    beginEditWatch("call Ralph");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fieldReads()).toBe(1);
+
+    persistenceAllowed.value = false;
+    await vi.advanceTimersByTimeAsync(150);
+
+    expect(fieldReads()).toBe(1);
+    expect(state.autoLearn.proposal).toBeNull();
+  });
+
   it("abandons a pending baseline read if a private mode starts before it resolves", async () => {
     let resolveField!: (value: { textContent: string }) => void;
     invokeMock.mockImplementationOnce(
@@ -746,6 +759,30 @@ describe("edit-watch proposal lifecycle", () => {
 
     expect(state.autoLearn.proposal).toBeNull();
     expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("stops the watch when an in-flight empty field read resolves in private mode", async () => {
+    beginEditWatch("call Ralph");
+    await settleBaseline("call Ralph");
+
+    let resolveField!: (value: { textContent: string | null }) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<{ textContent: string | null }>((resolve) => {
+          resolveField = resolve;
+        }),
+    );
+    const pendingPoll = pollEditWatch();
+    persistenceAllowed.value = false;
+    resolveField({ textContent: null });
+    await pendingPoll;
+
+    persistenceAllowed.value = true;
+    invokeMock.mockClear();
+    await pollEditWatch();
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(state.autoLearn.proposal).toBeNull();
   });
 
   it("does not save a proposal accepted after a private mode starts", async () => {

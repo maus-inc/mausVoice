@@ -88,11 +88,14 @@ const PreviewToolbar = () => {
 
   return (
     <Stack
+      data-preview-toolbar
       sx={{
         position: "fixed",
         right: (theme) => theme.spacing(2),
         bottom: (theme) => theme.spacing(2),
-        zIndex: "tooltip",
+        // Keep preview-only controls behind modal surfaces so they cannot cover
+        // dialog actions in captures or steal interaction from the real UI.
+        zIndex: (theme) => theme.zIndex.modal - 2,
         maxWidth: (theme) => `calc(100vw - ${theme.spacing(4)})`,
         alignItems: "flex-end",
         gap: 1,

@@ -264,7 +264,7 @@ const captureBaseline = async (
   snapshot: WatchSnapshot,
   attemptsLeft = BASELINE_CAPTURE_ATTEMPTS,
 ): Promise<void> => {
-  if (activeWatch !== snapshot) {
+  if (activeWatch !== snapshot || stopWatchForPrivateMode()) {
     return;
   }
 
@@ -283,6 +283,7 @@ const captureBaseline = async (
       }
     }
   } catch (error) {
+    stopWatchForPrivateMode();
     getLogger().warning(`Edit watch baseline capture failed: ${error}`);
   }
 
@@ -516,14 +517,16 @@ export const pollEditWatch = async (): Promise<void> => {
 
   try {
     const fieldText = await readFieldText();
-    if (!fieldText) {
-      return;
-    }
 
     // A dictation can land while this poll is in flight, which replaces the
     // watch and clears any proposal. Drop the stale sample rather than
-    // proposing against a dictation the user has already moved past.
+    // proposing against a dictation the user has already moved past. Check
+    // privacy before interpreting even an empty read; a private-mode transition
+    // must stop the watch regardless of what the accessibility call returned.
     if (activeWatch !== snapshot || stopWatchForPrivateMode()) {
+      return;
+    }
+    if (!fieldText) {
       return;
     }
 
@@ -595,6 +598,7 @@ export const pollEditWatch = async (): Promise<void> => {
     });
     await proposeAutoLearnTerm(term);
   } catch (error) {
+    stopWatchForPrivateMode();
     getLogger().warning(`Edit watch poll failed: ${error}`);
   }
 };

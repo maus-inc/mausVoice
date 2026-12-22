@@ -83,9 +83,13 @@ and [`dark-zoom200-discard-confirmation.png`](../assets/437-add-term-compact/dar
 is an additional sequence of after states, not a before/after comparison or
 evidence of native persistence. The captures are synthetic browser evidence.
 
+## Additional normal-scale browser check
+
+A later Chromium preview pass at 447 × 442 CSS pixels (1×, `/dashboard/dictionary?scenario=populated&previewPopup=hidden`) opened the form and inspected its rendered accessible name, mode switch and fields. The replacement switch announced its visible label and hint; keyboard activation changed to Replacement mode and focused the Original term field. Filling Original term and Replacement term enabled Add; either field alone left Add disabled. Escape opened the unsaved-changes confirmation. Escape from that confirmation returned to the form with the entered values and focus on the Replacement term field; Cancel followed by Discard closed it without submitting. This was a preview-only interaction; no glossary or replacement write was attempted. The status does not cover all keyboard paths, every theme/locale, or genuine persistence and restart recovery.
+
 **Status: partial; keep the AddTermDialog inventory row open.** Continue with
-normal-scale visual review, glossary multi-line entry, replacement mode's mode
-switch/hint at compact size, keyboard traversal and focus restoration, error and
+glossary multi-line entry, replacement mode's mode switch/hint at compact size,
+keyboard traversal and focus restoration across every exit, error and
 uncertain-save states, all relevant themes/locales, and genuine native storage
 and reload tests. The unresolved stable-identity/ambiguous-write concerns in the
 merge-blocker brief are not addressed here.

@@ -1,44 +1,27 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 /**
  * Every dialog has to resolve to an accessible name, by one of three routes.
  *
- * This suite exists because a first pass over the tree got the mechanism wrong
- * and nearly "fixed" twenty dialogs that were never broken. That pass searched
- * for `aria-labelledby` in the source and reported every dialog without it as
- * unnamed. It is not: MUI's `Dialog` puts a generated id in context and
- * `DialogTitle` reads it back (`Dialog.js` builds `{ titleId }`,
- * `DialogTitle.js` defaults `id` to it). A bare `<Dialog><DialogTitle>` already
- * names itself, which is what a rendered check against this version confirms:
- * the role element comes back with `aria-labelledby` and the id resolves to the
- * title's text.
- *
- * So the defect is not "no `aria-labelledby` in the source". It is a dialog
- * where none of the three routes applies:
- *
- * 1. a `DialogTitle` or `DialogTitleWithClose` child, which MUI wires itself;
- * 2. `aria-labelledby` on the `Dialog`, for a dialog whose title lives outside
- *    a `DialogTitle` (and who is then responsible for that id existing);
- * 3. `aria-label`, for a dialog with no visible heading.
- *
- * A dialog that renders a form and no title has none of them and announces as
- * unnamed; `SignInAccountStep`'s email dialog was exactly that.
+ * MUI's Dialog provides a generated title id to DialogTitle, so a bare
+ * `<Dialog><DialogTitle>` is named even without an explicit
+ * `aria-labelledby`. This audit checks the structure per Dialog: a title or
+ * label on one dialog cannot exempt a sibling or a nested dialog. The source is
+ * parsed as TSX rather than scanned with a tag regex, so comments, string
+ * literals and `>` characters inside JSX expressions are not mistaken for
+ * dialog boundaries.
  */
 
 const REPO_ROOT = new URL("../../../../../", import.meta.url);
-
 const COMPONENTS_DIR = "apps/desktop/src/components";
+type JsxOpening = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
+type DialogSite = { opening: JsxOpening; children: readonly ts.Node[] };
 
-/**
- * Every component source under `components/`, found rather than listed.
- *
- * A hand-written list is the failure mode this suite exists to prevent: a new
- * dialog joins the tree, nobody adds its path, and the audit reports a clean
- * result while the newest surface is broken.
- */
+/** Every component source under `components/`, found rather than listed. */
 const overlaySources = (): string[] => {
   const found: string[] = [];
   const walk = (dir: string) => {
@@ -59,118 +42,242 @@ const overlaySources = (): string[] => {
   return found;
 };
 
-/**
- * The opening tag of every `<Dialog>`, gathered by brace/bracket depth.
- *
- * A naive `/<Dialog\b[^>]*>/` stops at the first `>` it sees, which lands inside
- * `sx={(theme) => ({ ... })}` and reports a correctly-labelled dialog as
- * unlabelled. The depth counter is what makes this check trustworthy.
- */
-const dialogOpeningTags = (source: string): string[] => {
-  const tags: string[] = [];
-  const opener = /<Dialog(?=[\s>])/g;
-  let match: RegExpExecArray | null;
-  while ((match = opener.exec(source)) !== null) {
-    let depth = 0;
-    let quote: string | null = null;
-    for (let i = match.index; i < source.length; i += 1) {
-      const char = source[i];
-      if (quote) {
-        if (char === "\\") {
-          i += 1;
-        } else if (char === quote) {
-          quote = null;
-        }
-        continue;
-      }
-      if (char === '"' || char === "'" || char === "`") {
-        quote = char;
-      } else if (char === "{" || char === "(" || char === "[") {
-        depth += 1;
-      } else if (char === "}" || char === ")" || char === "]") {
-        depth -= 1;
-      } else if (char === ">" && depth === 0) {
-        tags.push(source.slice(match.index, i + 1));
-        break;
-      }
-    }
-  }
-  return tags;
+const propertyName = (name: ts.PropertyName | ts.MemberName): string | null => {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
+  return null;
 };
 
-/**
- * The source after each `<Dialog>` opening tag, up to the next one.
- *
- * A `DialogTitle` names the dialog it is a child of, nothing else, so "does
- * this file contain a title" is the wrong question: a file with one titled
- * dialog and a second, untitled one passed the earlier file-wide check. The
- * segment lets each dialog be asked about its own children instead.
- */
-const dialogBodies = (source: string): string[] => {
-  const starts: number[] = [];
-  const opener = /<Dialog(?=[\s>])/g;
-  let match: RegExpExecArray | null;
-  while ((match = opener.exec(source)) !== null) starts.push(match.index);
-  return starts.map((start, index) =>
-    source.slice(start, starts[index + 1] ?? source.length),
+const jsxTagName = (opening: JsxOpening): string | null =>
+  ts.isIdentifier(opening.tagName) ? opening.tagName.text : null;
+
+const jsxAttribute = (
+  opening: JsxOpening,
+  name: string,
+): ts.JsxAttribute | undefined =>
+  opening.attributes.properties.find(
+    (property): property is ts.JsxAttribute =>
+      ts.isJsxAttribute(property) &&
+      ts.isIdentifier(property.name) &&
+      property.name.text === name,
+  );
+
+const dialogSites = (source: string): DialogSite[] => {
+  const sourceFile = ts.createSourceFile(
+    "overlay-audit.tsx",
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const sites: DialogSite[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxElement(node) && jsxTagName(node.openingElement) === "Dialog") {
+      sites.push({
+        opening: node.openingElement,
+        children: [...node.children],
+      });
+    } else if (
+      ts.isJsxSelfClosingElement(node) &&
+      jsxTagName(node) === "Dialog"
+    ) {
+      sites.push({ opening: node, children: [] });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return sites;
+};
+
+/** Visit one dialog's content but do not attribute nested-dialog content to it. */
+const visitDialogContent = (
+  children: readonly ts.Node[],
+  visit: (node: ts.Node) => void,
+): void => {
+  const walk = (node: ts.Node): void => {
+    if (
+      (ts.isJsxElement(node) && jsxTagName(node.openingElement) === "Dialog") ||
+      (ts.isJsxSelfClosingElement(node) && jsxTagName(node) === "Dialog")
+    ) {
+      return;
+    }
+    visit(node);
+    ts.forEachChild(node, walk);
+  };
+  children.forEach(walk);
+};
+
+const hasRenderedReference = (
+  children: readonly ts.Node[],
+  reference: string,
+): boolean => {
+  let found = false;
+  visitDialogContent(children, (node) => {
+    const opening = ts.isJsxElement(node)
+      ? node.openingElement
+      : ts.isJsxSelfClosingElement(node)
+        ? node
+        : null;
+    if (!opening) return;
+    for (const attributeName of ["id", "titleId"]) {
+      const attribute = jsxAttribute(opening, attributeName);
+      const initializer = attribute?.initializer;
+      if (
+        initializer &&
+        ts.isJsxExpression(initializer) &&
+        initializer.expression &&
+        ts.isIdentifier(initializer.expression) &&
+        initializer.expression.text === reference
+      ) {
+        found = true;
+      } else if (
+        initializer &&
+        ts.isStringLiteral(initializer) &&
+        initializer.text.split(/\s+/).includes(reference)
+      ) {
+        found = true;
+      }
+    }
+  });
+  return found;
+};
+
+const hasPaperSlotLabel = (opening: JsxOpening): boolean => {
+  const slotProps = jsxAttribute(opening, "slotProps")?.initializer;
+  if (!slotProps || !ts.isJsxExpression(slotProps) || !slotProps.expression) {
+    return false;
+  }
+  const slots = slotProps.expression;
+  if (!ts.isObjectLiteralExpression(slots)) return false;
+  const paper = slots.properties.find(
+    (property) =>
+      ts.isPropertyAssignment(property) &&
+      propertyName(property.name) === "paper",
+  );
+  if (!paper || !ts.isPropertyAssignment(paper)) return false;
+  const paperValue = paper.initializer;
+  if (!ts.isObjectLiteralExpression(paperValue)) return false;
+  return paperValue.properties.some(
+    (property) =>
+      ts.isPropertyAssignment(property) &&
+      propertyName(property.name) === "aria-label",
   );
 };
 
-/**
- * The element that carries `role="dialog"`, which is the one that needs the
- * name. MUI forwards `slotProps.paper` onto it; measured against a rendered
- * dialog rather than assumed, the role element came back with the label set.
- * A label on `slotProps.root` would not count.
- */
-const namesItselfThroughPaperSlot = (tag: string): boolean =>
-  /slotProps=\{\{[\s\S]*?paper:\s*\{[\s\S]*?aria-label/.test(tag);
+const rendersTitle = (children: readonly ts.Node[]): boolean => {
+  let found = false;
+  visitDialogContent(children, (node) => {
+    if (
+      (ts.isJsxElement(node) &&
+        ["DialogTitle", "DialogTitleWithClose"].includes(
+          jsxTagName(node.openingElement) ?? "",
+        )) ||
+      (ts.isJsxSelfClosingElement(node) &&
+        ["DialogTitle", "DialogTitleWithClose"].includes(
+          jsxTagName(node) ?? "",
+        ))
+    ) {
+      found = true;
+    }
+  });
+  return found;
+};
+
+const labelReferences = (opening: JsxOpening): string[] => {
+  const initializer = jsxAttribute(opening, "aria-labelledby")?.initializer;
+  if (!initializer) return [];
+  if (ts.isStringLiteral(initializer)) return initializer.text.split(/\s+/);
+  if (
+    ts.isJsxExpression(initializer) &&
+    initializer.expression &&
+    ts.isIdentifier(initializer.expression)
+  ) {
+    return [initializer.expression.text];
+  }
+  return [];
+};
+
+const findUnnamedDialogs = (
+  source: string,
+  sourceLabel = "fixture.tsx",
+): string[] =>
+  dialogSites(source).flatMap((site, index) => {
+    const opening = site.opening;
+    const hasExplicitLabel =
+      jsxAttribute(opening, "aria-labelledby") !== undefined ||
+      jsxAttribute(opening, "aria-label") !== undefined ||
+      hasPaperSlotLabel(opening);
+    if (hasExplicitLabel || rendersTitle(site.children)) return [];
+    return [`${sourceLabel} #${index + 1}`];
+  });
+
+const findDanglingDialogLabels = (
+  source: string,
+  sourceLabel = "fixture.tsx",
+): string[] =>
+  dialogSites(source).flatMap((site, index) =>
+    labelReferences(site.opening)
+      .filter((reference) => !hasRenderedReference(site.children, reference))
+      .map((reference) => `${sourceLabel} #${index + 1} → ${reference}`),
+  );
 
 describe("dialog accessible names", () => {
   it("gives every Dialog a name by one of the three routes", () => {
-    const unnamed: string[] = [];
-    for (const file of overlaySources()) {
-      const source = readFileSync(file, "utf8");
-      // Route 1 is a child, so it is scoped to the dialog that contains it. A
-      // file-wide match would exempt every dialog in the file, so adding an
-      // untitled second dialog to a file that already had a titled one passed
-      // this test; the body slice keeps the check on the right dialog.
-      const tags = dialogOpeningTags(source);
-      const bodies = dialogBodies(source);
-      tags.forEach((tag, index) => {
-        const rendersTitle = /<DialogTitle(?:WithClose)?[\s>]/.test(
-          bodies[index] ?? "",
-        );
-        if (/aria-labelledby=/.test(tag)) return; // route 2
-        if (/aria-label=/.test(tag)) return; // route 3
-        if (namesItselfThroughPaperSlot(tag)) return; // route 3, forwarded
-        if (rendersTitle) return; // route 1, MUI wires it
-        unnamed.push(
-          `${relative(fileURLToPath(REPO_ROOT), file)} #${index + 1}`,
-        );
-      });
-    }
+    const unnamed = overlaySources().flatMap((file) =>
+      findUnnamedDialogs(
+        readFileSync(file, "utf8"),
+        relative(fileURLToPath(REPO_ROOT), file),
+      ),
+    );
     expect(unnamed).toEqual([]);
   });
 
-  it("points every aria-labelledby at an id rendered inside the file", () => {
-    // A dangling `aria-labelledby` is worse than none: the name resolves to an
-    // empty string and the dialog announces as unnamed anyway, while the source
-    // reads as if it were handled.
-    const dangling: string[] = [];
-    for (const file of overlaySources()) {
-      const source = readFileSync(file, "utf8");
-      for (const tag of dialogOpeningTags(source)) {
-        const ref = /aria-labelledby=\{(\w+)\}/.exec(tag)?.[1];
-        if (!ref) continue;
-        // The id is assigned either to a literal element (`id={ref}`) or
-        // threaded into a child component (`titleId={ref}`).
-        const rendered = new RegExp(`(?:id|titleId)=\\{${ref}\\}`).test(source);
-        if (!rendered) {
-          dangling.push(`${relative(fileURLToPath(REPO_ROOT), file)} → ${ref}`);
-        }
-      }
-    }
+  it("does not let one dialog's title exempt an unnamed sibling", () => {
+    const source = `
+      <Dialog><DialogTitle>Named first</DialogTitle></Dialog>
+      <Dialog><TextField label="No dialog title" /></Dialog>
+    `;
+    expect(findUnnamedDialogs(source)).toEqual(["fixture.tsx #2"]);
+  });
+
+  it("does not count a nested dialog title as its parent title", () => {
+    const source = `
+      <Dialog>
+        <Dialog><DialogTitle>Inner title</DialogTitle></Dialog>
+      </Dialog>
+    `;
+    expect(findUnnamedDialogs(source)).toEqual(["fixture.tsx #1"]);
+  });
+
+  it("does not let a sibling id satisfy a dangling dialog label", () => {
+    const source = `
+      <Dialog aria-labelledby={sharedTitleId}>
+        <DialogTitle id={sharedTitleId}>First title</DialogTitle>
+      </Dialog>
+      <Dialog aria-labelledby={sharedTitleId}><TextField /></Dialog>
+    `;
+    expect(findDanglingDialogLabels(source)).toEqual([
+      "fixture.tsx #2 → sharedTitleId",
+    ]);
+  });
+
+  it("points every aria-labelledby at an id rendered inside its dialog", () => {
+    const dangling = overlaySources().flatMap((file) =>
+      findDanglingDialogLabels(
+        readFileSync(file, "utf8"),
+        relative(fileURLToPath(REPO_ROOT), file),
+      ),
+    );
     expect(dangling).toEqual([]);
+  });
+
+  it("accepts a title reference rendered inside its own dialog", () => {
+    const source = `
+      <Dialog aria-labelledby={dialogTitleId} sx={(theme) => ({ width: theme.spacing(40) })}>
+        <DialogTitle id={dialogTitleId}>Dialog title</DialogTitle>
+      </Dialog>
+    `;
+    expect(findUnnamedDialogs(source)).toEqual([]);
+    expect(findDanglingDialogLabels(source)).toEqual([]);
   });
 
   it("finds the dialogs it is meant to police", () => {

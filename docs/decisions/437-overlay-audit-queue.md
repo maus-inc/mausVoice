@@ -1,11 +1,13 @@
 # Overlay audit queue: source discovery snapshot
 
-This is a **queue**, not a completed interaction audit. It records textual candidates
-from `apps/desktop/src/**/*.tsx` at local head `91b71bd`; it may include imports,
-type mentions and shared implementations rather than separate runtime surfaces.
-It omits overlays built without these names, other extensions, and conditional
-routes hidden behind abstractions. Rediscover and reconcile it with the issue,
-shared selects, custom overlays, and actual routes before claiming completeness.
+This is a **queue**, not a completed interaction audit. Its initial textual-candidate
+table was captured at local head `91b71bd`; it may include imports, type mentions
+and shared implementations rather than separate runtime surfaces. It omits
+other extensions and conditional routes hidden behind abstractions. The separate
+[expanded TypeScript candidate snapshot](437-overlay-expanded-discovery.md) was
+refreshed from the current local tree and now reports 174 syntactic candidates in
+85 files across 736 non-test TS/TSX files. Reconcile both sources with the issue,
+shared selects, custom overlays and actual routes before claiming completeness.
 A row can contain several instances; create per-instance evidence before closing it.
 
 Discovery expressions: MUI opening tags `Dialog`, `Popover`, `Popper`, `Menu`,
@@ -223,10 +225,10 @@ The reproducible TypeScript parser at `apps/desktop/scripts/overlay-discovery.mj
 now scans `.ts` and `.tsx`, recognizes named import aliases and MUI namespaces,
 recognizes React `createElement` and literal dialog roles, and includes selected
 custom wrapper names. The [expanded snapshot](437-overlay-expanded-discovery.md)
-contains 160 syntactic candidates in 83 files. It includes false positives and
-multiple layers of some surfaces, and still misses dynamic or differently named
-overlays. It is a triage aid, not the complete inventory required by the issue or
-proof of individual inspection. The desktop scripts suite passed 92 tests in
+now contains 174 syntactic candidates in 85 files across 736 source files. It
+includes false positives and multiple layers of some surfaces, and still misses
+dynamic or differently named overlays. It is a triage aid, not the complete
+inventory required by the issue or proof of individual inspection. The desktop scripts suite passed 92 tests in
 11 files, including the scanner's fixtures; targeted oxlint and the Fallow
 new-only gate passed. A subsequent full Turbo run included the scanner; the
 exact tested tree and skips are recorded in `437-merge-blockers-and-next-cycle.md`.
