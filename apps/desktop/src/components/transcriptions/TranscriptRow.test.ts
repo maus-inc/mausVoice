@@ -1274,19 +1274,31 @@ describe("TranscriptionRow card details surface", () => {
       "[data-details-trigger]",
     );
 
+    const waitUntil = async (ready: () => boolean) => {
+      for (let attempt = 0; attempt < 200 && !ready(); attempt += 1) {
+        await act(async () => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 10);
+          });
+        });
+      }
+    };
+
     // Cycle 1: close via Escape on the focused element inside the dialog.
     await act(() => {
       trigger.click();
     });
+    await waitUntil(() =>
+      requireElement(document.body, '[role="dialog"]').contains(
+        document.activeElement,
+      ),
+    );
     const dialog1 = requireElement(document.body, '[role="dialog"]');
     expect(dialog1.textContent).toContain("Transcription Details");
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
     expect(dialog1.contains(document.activeElement)).toBe(true);
 
     const focusTarget1 = document.activeElement as HTMLElement;
-    await act(async () => {
+    await act(() => {
       focusTarget1.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "Escape",
@@ -1294,8 +1306,12 @@ describe("TranscriptionRow card details surface", () => {
           cancelable: true,
         }),
       );
-      await new Promise((resolve) => setTimeout(resolve, 350));
     });
+    await waitUntil(
+      () =>
+        document.body.querySelector('[role="dialog"]') === null &&
+        document.activeElement === trigger,
+    );
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
 
@@ -1310,10 +1326,10 @@ describe("TranscriptionRow card details surface", () => {
       ),
     ).find((el) => el.textContent?.includes("Close details"));
     expect(closeButton).toBeDefined();
-    await act(async () => {
+    await act(() => {
       (closeButton as HTMLButtonElement).click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
     });
+    await waitUntil(() => document.activeElement === trigger);
     expect(document.activeElement).toBe(trigger);
   });
 
