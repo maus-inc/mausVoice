@@ -55,5 +55,7 @@ line instead of dropping between the two lines.
 The lane rules are unchanged: the width has a 24px floor, `flexShrink` stays
 off, and the one wider identity mark, the 48px avatar, widens its own lane.
 Provider logos render at the 22px glyph size, so they sit inside the floor
-rather than widening it. The mark stays `aria-hidden`, so the accessible name
+rather than widening it. The floor and the label gap are exported from the row
+chassis, so the voice-activation note indents its caption by the same offset the
+row uses rather than by a hand-matched literal. The mark stays `aria-hidden`, so the accessible name
 is still the title.

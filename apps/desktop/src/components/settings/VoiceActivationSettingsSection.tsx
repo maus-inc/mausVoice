@@ -88,6 +88,7 @@ import {
   SettingRowText,
   SettingRowValue,
   settingsCardSx,
+  settingsRowLabelGap,
   settingsRowLeadingSlotFloor,
   settingGlyphProps,
 } from "./setting-row-chassis";
@@ -1546,7 +1547,7 @@ const PhraseErrorCaption = ({
 };
 
 const RowNote = ({ children }: { children: ReactNode }) => (
-  <Box sx={{ display: "flex", gap: 2, px: 2, py: 1.5 }}>
+  <Box sx={{ display: "flex", gap: settingsRowLabelGap, px: 2, py: 1.5 }}>
     <Box
       aria-hidden
       sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}

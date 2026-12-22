@@ -58,12 +58,6 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
   flexShrink: 0,
-  // A floor, not a fixed width, shared with the summary rows so both kinds of
-  // row start their words on one column. The one mark wider than the floor,
-  // the identity row's avatar, takes a slot of its own instead of being centred
-  // through both of its neighbours. Centred in a fixed slot a 48px picture
-  // reached 13px into the 16px gutter, leaving 3px of air against its own title
-  // and 3px from the card edge, which reads as a crammed row.
   minWidth: settingsRowLeadingSlotFloor,
   color: "text.secondary",
   // A flex item shrinks by default, so without this the wider avatar would be

@@ -27,7 +27,7 @@ const settingsCardBorderWidth = 1;
 const settingsRowInset = 2;
 
 /** The gap between a row's leading mark and the words beside it, in spacing units. */
-const settingsRowLabelGap = 2;
+export const settingsRowLabelGap = 2;
 
 /** The distance from the card's outside edge to the row's content edge. */
 export const settingsCardContentInset = (theme: Theme): string =>
@@ -225,24 +225,15 @@ export const settingDisabledGlyphProps = {
  * shape rather than decoration on it. The lane's width has a floor at the shared
  * glyph size, so every glyph is 22px and the titles share one edge.
  *
- * The floor is a `minWidth`, not a `width`. A fixed lane centres whatever is
- * wider than it, and the identity row leads with a 48px avatar: centred in 22px
- * it reached 13px into the 16px gutter, leaving 3px of air against its own
- * title and 3px from the card edge, which reads as a crammed row. A minimum lets
- * that one mark take a lane of its own, keeping both gutters at 16px and paying
- * only the honest cost of a 48px avatar, which is that its title starts 26px
- * right of the rows below it.
+ * The floor is a `minWidth`, not a `width`, so the one mark wider than it, the
+ * identity row's avatar, takes a lane of its own instead of being centred
+ * through both of its neighbours. The measurement that chose the floor is on
+ * `settingsRowLeadingSlotFloor`.
  */
 const leadingGlyphSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
   flexShrink: 0,
-  // A floor, not a width. Every glyph is 22px, so the lane measures the
-  // reserved slot and the titles share one edge; the one mark wider than that,
-  // the identity row's avatar, widens its own lane instead of being centred
-  // through both of its neighbours. Centred in a fixed 22px box a 48px picture
-  // reached 13px into the 16px gap, left 3px of air against its title, and
-  // pushed its own left edge 13px outside the lane every other mark starts on.
   minWidth: settingsRowLeadingSlotFloor,
   height: settingGlyphProps.size,
   color: "text.secondary",
