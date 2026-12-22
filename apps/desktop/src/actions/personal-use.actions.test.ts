@@ -5,6 +5,8 @@ import { getAppState, setAppState } from "../store";
 import {
   PERSONAL_DEEPGRAM_API_KEY_ID,
   PERSONAL_DEEPGRAM_TRANSCRIPTION_MODEL,
+  PERSONAL_GROQ_API_KEY_ID,
+  PERSONAL_GROQ_API_KEY_NAME,
 } from "../utils/personal-use.utils";
 
 const { apiKeyActionsMock, userActionsMock, loggerMock } = vi.hoisted(() => ({
@@ -46,6 +48,43 @@ const setApiKeys = (apiKeys: ApiKey[]) => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.apiKeys = apiKeys;
   setAppState(state, true);
+};
+
+const groqKey = (overrides: Partial<ApiKey> = {}): ApiKey =>
+  ({
+    id: PERSONAL_GROQ_API_KEY_ID,
+    name: PERSONAL_GROQ_API_KEY_NAME,
+    provider: "groq",
+    key: "gsk-existin...",
+    keyFull: "gsk-existing",
+    postProcessingModel: "openai/gpt-oss-20b",
+    ...overrides,
+  }) as ApiKey;
+
+// The preferences mutator runs against this object, so a test can read back
+// exactly what configurePersonalDefaults would persist.
+const seedGenerationPrefs = (
+  overrides: Record<string, unknown>,
+): Record<string, unknown> => {
+  const prefs: Record<string, unknown> = {
+    transcriptionMode: "api",
+    transcriptionApiKeyId: PERSONAL_GROQ_API_KEY_ID,
+    postProcessingMode: null,
+    postProcessingApiKeyId: null,
+    agentMode: null,
+    agentModeApiKeyId: null,
+    ...overrides,
+  };
+  const state = structuredClone(getAppState());
+  state.userPrefs = prefs as never;
+  setAppState(state, true);
+  userActionsMock.updateUserPreferences.mockImplementation(
+    (callback: (preferences: Record<string, unknown>) => void) => {
+      callback(prefs);
+      return Promise.resolve();
+    },
+  );
+  return prefs;
 };
 
 beforeEach(() => {
@@ -188,6 +227,56 @@ describe("configurePersonalDefaults", () => {
       id: "adopted-7f3a",
       transcriptionModel: PERSONAL_DEEPGRAM_TRANSCRIPTION_MODEL,
     });
+  });
+
+  // An explicit Local choice is a mode the person picked, not an unset
+  // default: the selected key still points at the personal Groq key from
+  // when API mode was active, and pointing at an owned key must not read
+  // that choice back as "unset" and flip the mode at the next startup.
+  it("keeps an explicit Local post-processing mode", async () => {
+    setApiKeys([groqKey()]);
+    const prefs = seedGenerationPrefs({
+      postProcessingMode: "local",
+      postProcessingApiKeyId: PERSONAL_GROQ_API_KEY_ID,
+    });
+
+    await configurePersonalDefaults();
+
+    expect(prefs.postProcessingMode).toBe("local");
+  });
+
+  it("keeps Local post-processing when no API key is selected", async () => {
+    setApiKeys([groqKey()]);
+    const prefs = seedGenerationPrefs({
+      postProcessingMode: "local",
+      postProcessingApiKeyId: null,
+    });
+
+    await configurePersonalDefaults();
+
+    expect(prefs.postProcessingMode).toBe("local");
+  });
+
+  it("keeps an explicit Off agent mode", async () => {
+    setApiKeys([groqKey()]);
+    const prefs = seedGenerationPrefs({
+      agentMode: "none",
+      agentModeApiKeyId: PERSONAL_GROQ_API_KEY_ID,
+    });
+
+    await configurePersonalDefaults();
+
+    expect(prefs.agentMode).toBe("none");
+  });
+
+  it("still defaults an unset post-processing mode to the personal Groq key", async () => {
+    setApiKeys([groqKey()]);
+    const prefs = seedGenerationPrefs({});
+
+    await configurePersonalDefaults();
+
+    expect(prefs.postProcessingMode).toBe("api");
+    expect(prefs.postProcessingApiKeyId).toBe(PERSONAL_GROQ_API_KEY_ID);
   });
 
   // configurePersonalDefaults runs from RootSideEffects on every app start, so
