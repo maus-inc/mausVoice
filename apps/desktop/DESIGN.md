@@ -266,12 +266,15 @@ choice below names what it rules out.
 - The magnifier inside the settings search field is the one non-row glyph:
   `settingSearchGlyphProps`, 16px at the same stroke. It is declared beside the
   row props so the two sizes are read together.
-- The glyph sits in a lane with a `minWidth` of the glyph size
-  (`leadingGlyphSx`), so every glyph row measures 22px and the titles share one
-  edge. Every row centres its glyph against the full row height, described or
-  not: the mark names the row, so it sits on the row's axis rather than on the
-  title's first line, and a described row and a single-line row put their
-  glyphs on the same axis. The floor is deliberately not a fixed `width`: a
+- The glyph sits in a lane with a 24px `minWidth` (`leadingGlyphSx`), one
+  slot width above the 22px glyph, so every glyph row reserves the same lane
+  and the titles share one edge. Every row centres its glyph on its label
+  block, described or not: the mark names the row, so it sits on the label's
+  axis rather than on the title's first line, and a described row and a
+  single-line row put their glyphs on the same axis. A wide control that wraps
+  beneath the label stays on its own flex line, so the glyph keeps its place
+  beside the text instead of dropping between the two lines. The floor is
+  deliberately not a fixed `width`: a
   fixed lane centres the one mark that is wider than it, the identity avatar,
   through both of its neighbours, which left the 48px picture reaching 13px
   into the 16px gutter, 3px of air against its own title and 3px from the card

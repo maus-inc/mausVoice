@@ -162,7 +162,7 @@ describe("SettingRow", () => {
     expect(getComputedStyle(card).borderTopStyle).toBe("solid");
   });
 
-  it("centres every row's glyph against the full row height", () => {
+  it("centres the leading slot on the label block for every row kind", () => {
     render(
       <ThemeProvider theme={theme}>
         <SettingGroup title="Rows">
@@ -176,6 +176,13 @@ describe("SettingRow", () => {
             settingKey="plain"
             title="Plain"
             icon={<span data-testid="plain-glyph" />}
+          />
+          <SettingRow
+            settingKey="controlled"
+            title="Controlled"
+            description="A wide control can wrap beneath this label"
+            icon={<span data-testid="controlled-glyph" />}
+            control={<button type="button">Open</button>}
           />
           <SettingToggleRow
             settingKey="toggle"
@@ -192,10 +199,10 @@ describe("SettingRow", () => {
       requireElement(container.querySelector(`#setting-${key}`), `${key} row`);
     const slotOf = (key: string) =>
       requireElement(rowOf(key).firstElementChild, `${key} leading slot`);
-    for (const key of ["described", "plain", "toggle"]) {
+    for (const key of ["described", "plain", "controlled", "toggle"]) {
       // The row centres its flex items and the slot carries no per-row
-      // override, so every glyph sits on the row's vertical axis. A described
-      // row and a single-line row therefore put their glyphs on one axis.
+      // override, so every glyph sits on its label block's vertical axis,
+      // whether the row can wrap a control beneath it or not.
       expect(getComputedStyle(rowOf(key)).alignItems).toBe("center");
       expect(getComputedStyle(slotOf(key)).alignSelf).toBe("auto");
     }
