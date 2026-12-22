@@ -204,7 +204,7 @@ const KeybindingsCard = ({
       "&:focus-visible": {
         outline: isListening
           ? "none"
-          : `2px solid ${theme.vars.palette.text.primary}`,
+          : `2px solid ${(theme.vars ?? theme).palette.text.primary}`,
       },
     })}
   >

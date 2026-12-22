@@ -170,6 +170,10 @@ export const OnboardingFormLayout = ({
   actions,
   hideActionsBelowMd = false,
 }: OnboardingFormLayoutProps) => {
+  const isDark = useIsDarkMode();
+  const thumb = isDark ? highlight(0.14) : ink(0.14);
+  const thumbHover = isDark ? highlight(0.28) : ink(0.26);
+
   return (
     <Stack
       sx={{
@@ -192,32 +196,27 @@ export const OnboardingFormLayout = ({
         </Box>
       )}
       <Box
-        sx={(theme) => {
-          const isDark = theme.palette.mode === "dark";
-          const thumb = isDark ? highlight(0.14) : ink(0.14);
-          const thumbHover = isDark ? highlight(0.28) : ink(0.26);
-          return {
-            flex: 1,
-            minHeight: 0,
-            overflowY: "auto",
-            scrollbarGutter: "stable",
-            scrollbarWidth: "thin",
-            scrollbarColor: `${thumb} transparent`,
-            "&::-webkit-scrollbar": { width: 4 },
-            "&::-webkit-scrollbar-track": { background: "transparent" },
-            "&::-webkit-scrollbar-thumb": {
-              backgroundColor: thumb,
-              borderRadius: RADIUS_PILL,
-            },
-            "&::-webkit-scrollbar-thumb:hover": {
-              backgroundColor: thumbHover,
-            },
-            display: "flex",
-            flexDirection: "column",
-            py: { xs: 1.5, md: 2 },
-            pl: 0.25,
-            pr: 1.75,
-          };
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: "auto",
+          scrollbarGutter: "stable",
+          scrollbarWidth: "thin",
+          scrollbarColor: `${thumb} transparent`,
+          "&::-webkit-scrollbar": { width: 4 },
+          "&::-webkit-scrollbar-track": { background: "transparent" },
+          "&::-webkit-scrollbar-thumb": {
+            backgroundColor: thumb,
+            borderRadius: RADIUS_PILL,
+          },
+          "&::-webkit-scrollbar-thumb:hover": {
+            backgroundColor: thumbHover,
+          },
+          display: "flex",
+          flexDirection: "column",
+          py: { xs: 1.5, md: 2 },
+          pl: 0.25,
+          pr: 1.75,
         }}
       >
         <Box sx={{ width: "100%", my: { xs: 0, md: "auto" } }}>{children}</Box>

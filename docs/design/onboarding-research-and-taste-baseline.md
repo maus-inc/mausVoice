@@ -87,7 +87,7 @@ Direct inspection of all 9 Round 2 screenshots exposed 6 systemic taste failures
 
 ### Per-Screen Craft Standard
 
-- **Welcome:** Calm matte studio canvas with ultra-subtle concentric acoustic rings (static under reduced motion). Sculptural logo + `mausVoice` wordmark + one human sentence + three unboxed hairline-separated facts (`Lock`, `Mic`, `HardDrive`, never `Sparkles`) + one crisp primary CTA (`Start setup`). Zero floating outer card box.
+- **Welcome:** Calm matte studio canvas with ultra-subtle concentric acoustic rings (static under reduced motion). Sculptural logo + `mausVoice` wordmark + one human sentence + three unboxed hairline-separated facts (`Lock`, `Mic`, `HardDrive`, never `Sparkles`) + one crisp primary CTA (`Start setup`). Zero floating outer card box. *(Implementation note: per follow-up review, PR #508 restored `WelcomePage.tsx` and `VectorField.tsx` verbatim from base `c130021`; this entry records the Round 2 design exploration.)*
 - **Name:** Label above input, live calm macOS greeting preview directly on the studio stage (no fake dashboard chrome).
 - **Processing (Local / API):** Clean segmented switch + Superwhisper-style borderless model rows (`Name`, 6-segment speed/accuracy meter, `tabular-nums` size, at most **one** status label, crisp circular/outlined Download action). Honest `checking` / `error` (with Retry) / `empty` states. Clean unboxed vertical signal flow on the right stage (`Mic` -> `This device` or `Cloud API` -> `Cursor`). API mode calls `loadApiKeys()` when idle.
 - **API Keys (BYOK):** Label above input, `Geist Mono` placeholder, generous link spacing (`Get key ↗`), explicit helper below disabled CTA, reuse branch calls `configurePersonalDefaults()` and shows inline error on failure.
