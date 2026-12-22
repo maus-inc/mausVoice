@@ -147,6 +147,9 @@ describe("TranscriptionsPage loading, empty, error, and revisit states", () => {
 
     const emptyState = container.querySelector("[data-empty-state]");
     expect(emptyState?.querySelector("button")).toBeNull();
+    expect(
+      emptyState?.querySelector('[data-empty-art="history"]'),
+    ).not.toBeNull();
     expect(container.textContent).toContain("No transcriptions yet.");
 
     const headerImport = Array.from(container.querySelectorAll("button")).find(

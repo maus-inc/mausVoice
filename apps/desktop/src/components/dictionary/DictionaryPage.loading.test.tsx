@@ -96,6 +96,9 @@ describe("DictionaryPage loading, empty, and error states", () => {
       container.querySelector('[data-testid="dictionary-list-skeleton"]'),
     ).toBeNull();
     expect(container.textContent).toContain("No dictionary terms yet");
+    expect(
+      container.querySelector('[data-empty-art="dictionary"]'),
+    ).not.toBeNull();
     expect(getAppState().dictionary.status).toBe("success");
   });
 
