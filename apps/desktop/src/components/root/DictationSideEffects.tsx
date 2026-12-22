@@ -4319,22 +4319,15 @@ export const DictationSideEffects = () => {
         // The pill can only name a recording that exists, so the recording
         // phase replaces "Starting" here, where `start_recording` has returned
         // and capture is open. Issuing it beside the start instead left the
-        // device-open window claiming a recording it did not have. The write
-        // still goes through the bookkeeper, so a failed idle retry issued
-        // before it cannot land after it and store idle over a live recording.
+        // device-open window claiming a recording it did not have. The write is
+        // issued in the same turn as the guard above, so a later abort or stop
+        // publishes after it and wins; going through the bookkeeper keeps a
+        // failed idle retry issued before it from landing afterwards.
         await orderExternalPhaseWrite(
           phaseBookkeeperRef.current,
           "recording",
           () => strategy.setPhase("recording"),
         );
-        if (!isCurrentStart()) {
-          // Capture opened, but something took over this start while the phase
-          // was being written. Whoever invalidated it owns the teardown.
-          getLogger().warning(
-            "Recording start superseded as the recording phase was written",
-          );
-          return;
-        }
         const startedSession = session;
         const sessionKind = resolveTranscriptionSessionKind({
           mode: transcriptPrefs.mode,
