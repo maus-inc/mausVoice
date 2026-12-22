@@ -5,6 +5,7 @@ import {
   runToast,
   showToast,
 } from "../actions/toast.actions";
+import { createPillStageSequencer } from "./pill-stage-sequence";
 
 export const sendPillFlashMessage = (message: string): void => {
   // Share the toast queue so a flash cannot race an actionable toast and appear
@@ -24,10 +25,14 @@ export const sendPillFlame = (message: string): void => {
   }).catch(console.error);
 };
 
-export const sendPillStageText = (text: string | null): void => {
+const pillStageSequence = createPillStageSequencer((text) => {
   invoke("sync_native_pill_assistant", {
     payload: JSON.stringify({ type: "stage_text", text }),
   }).catch(console.error);
+});
+
+export const sendPillStageText = (text: string | null): void => {
+  pillStageSequence.send(text);
 };
 
 /** How a terminal outcome reads on the pill. */
