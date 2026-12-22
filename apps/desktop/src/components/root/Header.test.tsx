@@ -121,6 +121,9 @@ describe("AppHeader", () => {
     const button = profileButton();
     expect(button.tagName).toBe("BUTTON");
     expect(button.getAttribute("aria-expanded")).toBeNull();
+    // A native button is tabbable, and that is what keeps the dialog reachable
+    // from the keyboard now that no menu owns the focus move.
+    expect(button.tabIndex).toBe(0);
   });
 
   it("names the action without reading the avatar initials", async () => {
