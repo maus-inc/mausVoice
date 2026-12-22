@@ -19,6 +19,7 @@
  * need a `cargo build` of Tauri and WebKit.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
@@ -286,20 +287,62 @@ const verifyDigest = (file, manifestPath) => {
   if (problem) fail(problem);
 };
 
+const partsDir = (outFile) => join(VENDOR, "parts", basename(outFile));
+
+/** How many parts the manifest lists for a split archive, zero when it lists none. */
+const manifestPartCount = (prefix) => {
+  let count = 0;
+  for (const path of manifest().keys()) {
+    if (!path.startsWith(`${prefix}.part-`)) continue;
+    const suffix = path.slice(prefix.length + ".part-".length);
+    if (/^\d{2}$/.test(suffix)) count = Math.max(count, Number(suffix) + 1);
+  }
+  return count;
+};
+
+/**
+ * What is wrong with a reassembled archive, or an empty string when it is sound.
+ *
+ * FETCH.md records each part under its own name and carries no row for the
+ * joined archive, so the parts are the trust anchor: every part is checked
+ * against the manifest, and the archive must be their concatenation. A row for
+ * the joined name, when the payload carries one, is honoured first.
+ */
+const joinedProblem = (prefix, count, outFile) => {
+  if (manifest().has(prefix)) return digestProblem(outFile, prefix);
+  if (!existsSync(outFile)) return `${basename(outFile)} is missing`;
+  const dir = partsDir(outFile);
+  const digest = createHash("sha256");
+  const total = manifestPartCount(prefix) || count;
+  for (let i = 0; i < total; i += 1) {
+    const suffix = String(i).padStart(2, "0");
+    const part = join(dir, `part-${suffix}`);
+    if (!existsSync(part)) return `${prefix}.part-${suffix} is missing`;
+    const problem = digestProblem(part, `${prefix}.part-${suffix}`);
+    if (problem) return problem;
+    digest.update(readFileSync(part));
+  }
+  const actual = createHash("sha256")
+    .update(readFileSync(outFile))
+    .digest("hex");
+  if (actual === digest.digest("hex")) return "";
+  return `${basename(outFile)} is not the concatenation of its verified parts`;
+};
+
 /** Fetch a split file and reassemble it, retrying a truncated transfer. */
 const fetchParts = (prefix, count, outFile, minimumBytes) => {
-  const dir = join(VENDOR, "parts", basename(outFile));
+  const dir = partsDir(outFile);
   mkdirSync(dir, { recursive: true });
   const parts = [];
-  for (let i = 0; i < count; i += 1)
+  const total = manifestPartCount(prefix) || count;
+  for (let i = 0; i < total; i += 1)
     parts.push(fetchPart(prefix, i, dir, minimumBytes));
   writeFileSync(
     outFile,
     Buffer.concat(parts.map((part) => readFileSync(part))),
   );
-  // The manifest records the reassembled archive as well as each part, so the
-  // concatenation is checked rather than trusted.
-  verifyDigest(outFile, prefix);
+  const problem = joinedProblem(prefix, total, outFile);
+  if (problem) fail(problem);
   return outFile;
 };
 
@@ -357,7 +400,8 @@ const installUnless = (marker, description, install) => {
  * missing is not. A cached archive that matches its digest is used as is.
  */
 const ensureArchive = (prefix, count, outFile, minimumBytes) => {
-  if (existsSync(outFile) && !digestProblem(outFile, prefix)) return outFile;
+  if (existsSync(outFile) && !joinedProblem(prefix, count, outFile))
+    return outFile;
   rmSync(outFile, { force: true });
   return fetchParts(prefix, count, outFile, minimumBytes);
 };
