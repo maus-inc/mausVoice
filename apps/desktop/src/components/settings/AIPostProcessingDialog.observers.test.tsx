@@ -89,4 +89,38 @@ describe("the post-processing dialog scroll cue", () => {
     expect(observers.every((entry) => entry.disconnected)).toBe(true);
     container.remove();
   });
+
+  // One width for API, Local and Off. The Local panel is a container query
+  // surface, so at the sm measure it stacks its preview below the controls
+  // instead of needing the dialog widened for that one mode. Widening the
+  // dialog only for Local stretched the API key cards and the Off notice
+  // to fill a width their sections were never measured for. Each mode is
+  // seeded in the store the dialog reads, so a future mode branch on
+  // `maxWidth` fails the matching case instead of slipping through.
+  it.each(["api", "local", "none"] as const)(
+    "stays at the sm width in %s mode, so no section stretches to an md dialog",
+    (mode) => {
+      produceAppState((draft) => {
+        draft.settings.aiPostProcessing.mode = mode;
+      });
+
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+
+      act(() => {
+        root.render(createElement(AIPostProcessingDialog));
+      });
+
+      const paper = document.querySelector<HTMLElement>(".MuiDialog-paper");
+      expect(paper?.classList.contains("MuiDialog-paperWidthSm")).toBe(true);
+      expect(paper?.classList.contains("MuiDialog-paperWidthMd")).toBe(false);
+      expect(paper?.classList.contains("MuiDialog-paperFullWidth")).toBe(true);
+
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    },
+  );
 });
