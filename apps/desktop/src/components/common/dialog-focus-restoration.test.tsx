@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, Fragment, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { INITIAL_APP_STATE } from "../../state/app.state";
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { produceAppState, setAppState, useAppStore } from "../../store";
+
+ensureUiHarness();
 
 /**
  * A dialog must give focus back to the control that opened it.
