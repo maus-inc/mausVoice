@@ -584,6 +584,11 @@ describe("transcription sidecar CPU baseline", () => {
     // The message and the detection have to name the same extensions as the
     // toolchain files, or the guard passes a CPU the binary faults on.
     assert.match(guard, /is_x86_feature_detected!\("f16c"\)/);
+    // The startup message has to name the instruction the CPU lacks, not the
+    // whole build baseline, or a Sandy Bridge owner is told to replace a CPU
+    // that only misses F16C.
+    assert.match(guard, /\(true, false\) => Some\("F16C"\)/);
+    assert.match(guard, /\(false, true\) => Some\("AVX"\)/);
     assert.match(
       read("packages/rust_transcription/src/lib.rs"),
       /cpu_requirements::check\(\)\?;/,
