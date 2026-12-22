@@ -45,6 +45,7 @@ import { ShortcutsDialog } from "./ShortcutsDialog";
 import { DictationLanguageDialog } from "./DictationLanguageDialog";
 import { DiagnosticsDialog } from "./DiagnosticsDialog";
 import { StyleHotkeysDialog } from "./StyleHotkeysDialog";
+import { ProfileDialog } from "./ProfileDialog";
 import { AIAgentModeDialog } from "./AIAgentModeDialog";
 import { AIPostProcessingDialog } from "./AIPostProcessingDialog";
 import TranscriptionsPage from "../transcriptions/TranscriptionsPage";
@@ -110,6 +111,7 @@ describe("settings dialogs announce their title", () => {
       "Assign a shortcut to select a style directly. Leave a row empty to disable its shortcut.",
     ],
     ["diagnosticsDialogOpen", DiagnosticsDialog, "Diagnostics", null],
+    ["profileDialogOpen", ProfileDialog, "Edit profile", null],
   ] as const)(
     "names %s independently of other title content",
     async (key, Component, name, description) => {
