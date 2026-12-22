@@ -49,6 +49,13 @@ FMA and F16C, MSVC compiles ggml with `/arch:AVX2`, and this static build has no
 between instruction-set variants. A binary built that way dies with an illegal instruction on every
 CPU older than Intel Haswell or AMD Excavator.
 
+The Windows file also includes `cmake/msvc-f16c.cmake` through `CMAKE_PROJECT_INCLUDE`. ggml declares
+`GGML_F16C` only for non-MSVC compilers, and with AVX2 pinned off `__AVX2__` is undefined, so `__F16C__`
+never appears and MSVC builds the scalar conversion path. The hook defines it for the whole project,
+which is why a Visual Studio build of the shipped toolchain emits `vcvtph2ps` instead of a bit-twiddle
+loop. The flag has to reach the compiler as a definition rather than a cache variable, because the
+Visual Studio generator ignores `CMAKE_C_FLAGS` and `CMAKE_C_FLAGS_INIT` set from a toolchain file.
+
 F16C is worth requiring on its own. Whisper's weights are f16, so every dot product converts them,
 and without F16C ggml converts one element at a time with a scalar bit-twiddle. Measured on a 2 core,
 4 thread host against an otherwise identical release build, turning F16C on took Tiny on a 2.8 s clip
@@ -57,7 +64,8 @@ from 7.50 s to 1.08 s, Tiny on a 40.7 s clip from 18.96 s to 2.91 s, and Base on
 otherwise capable CPUs.
 
 `src/cpu_requirements.rs` checks for AVX and F16C before the sidecar binds its socket, so a CPU below
-the baseline produces one explicit startup error instead of a process that disappears mid-request. A
+the baseline produces one explicit startup error that names the missing instruction instead of a
+process that disappears mid-request. A
 host without both can still run a sidecar that was compiled for it, which is what a local build on
 that host produces, because local builds leave ggml on the native defaults. That pairing needs
 `RUST_TRANSCRIPTION_ALLOW_UNSUPPORTED_CPU=1`, since the startup check cannot tell the two builds
