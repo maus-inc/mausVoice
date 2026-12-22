@@ -95,6 +95,12 @@ describe("HomeRecentTranscriptions loading, empty, and error states", () => {
       "Dictate something, and it will appear here.",
     );
 
+    const emptyState = container.querySelector("[data-empty-state]");
+    expect(emptyState?.getAttribute("data-density")).toBe("compact");
+    expect(
+      emptyState?.querySelector('[data-empty-art="history"]'),
+    ).not.toBeNull();
+
     const openHistory = Array.from(container.querySelectorAll("*")).find(
       (node) => node.textContent?.trim() === "Open history",
     );
@@ -110,6 +116,12 @@ describe("HomeRecentTranscriptions loading, empty, and error states", () => {
 
     expect(container.textContent).toContain("Couldn't load your history.");
     expect(container.textContent).not.toContain("No transcriptions yet.");
+
+    const errorState = container.querySelector(
+      '[data-testid="list-load-error-state"]',
+    );
+    expect(errorState?.getAttribute("data-density")).toBe("compact");
+    expect(errorState?.querySelector("[data-empty-art]")).toBeNull();
 
     const retryButton = Array.from(container.querySelectorAll("button")).find(
       (btn) => btn.textContent?.trim() === "Try again",

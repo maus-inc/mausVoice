@@ -52,7 +52,7 @@ can be empty and the action it offers.
 | Chat route, no selection | `chats/ChatsPage.tsx` | No conversation open | Starter chips and the composer | Deliberate display variant: the `h1` hero is the only heading on the route |
 | Dictionary | `dictionary/DictionaryPage.tsx` | No terms added | "Add a term" | Covered: `EmptyState` |
 | History | `transcriptions/TranscriptionsPage.tsx` | No dictations yet | None, the header's "Import audio" pill already acts | Covered: `EmptyState` |
-| Home, recent transcriptions | `home/HomeRecentTranscriptions.tsx` | No dictations yet | "Open history" chip | Compact card variant: a panel inside the home grid, so it keeps a `body2` title instead of a page heading |
+| Home, recent transcriptions | `home/HomeRecentTranscriptions.tsx` | No dictations yet | "Open history" | Covered: `EmptyState`, compact density with the `history` figure |
 | Home, activity heatmap | `home/ActivityHeatmap.tsx` | A year with no dictations | None | No empty state: the grid is the content and an empty year is data |
 | Apps | `apps/AppsPage.tsx` | Integrations not configured | None, nothing can be created yet | Covered: `EmptyState` |
 | Writing styles, manual | `styling/ManualStylingLayout.tsx` | No styles | None, the header's contained "Add Style" already acts | Covered: `EmptyState` |
@@ -121,6 +121,9 @@ which is why the pair of captures lives in the pull request.
   the heading uses the active locale, and the three starters survive.
 - `settings/ApiKeyList.test.tsx`: the empty frame renders and its single action
   opens the add-card form.
+- `home/HomeRecentTranscriptions.test.tsx`: the empty home section renders
+  `EmptyState` at compact density with the `history` figure, and the failed
+  read renders `ListLoadErrorState` with no figure.
 - `chats/ConversationListLayout.loading.test.tsx`: the settled rail uses the
   compact density, with a paragraph title rather than an `h2`.
 - `styling/StylingLayouts.loading.test.tsx`: loading, error and empty stay
@@ -230,3 +233,34 @@ has a compact density at all, and a 160x120 drawing would take two thirds of the
 column and outweigh the three items above it. The chat pane carries the `chat`
 figure because it is the surface being filled; when the rail is empty no thread
 is open, so the two never appear together.
+
+## Correction, 2026-12-22: the home section moved onto the shared frame
+
+The first pass left `home/HomeRecentTranscriptions.tsx` as the only surface that
+still drew its own copy of the empty frame, which is the inconsistency this
+record exists to remove. It carried a hand-rolled `Stack` with a bold `body2`
+title, its own muted line, and a borderless `Chip` labelled "Open history", plus
+a second bespoke block for the failed read.
+
+The row above argued for that shape because the panel is a card inside the home
+grid. Rendering it showed the premise was wrong. `home/HomePage.tsx` places the
+panel full width in the dashboard column under `home-section-divider` and a
+`px: 3.5` inset, so it is a section of the page rather than a narrow rail. The
+rail's 232px width did not apply, and the `history` figure fits.
+
+`EmptyState` gained an optional `density`, so a section inside a page can take
+the shared frame at compact density without an `h2` that would outrank the
+section heading, and the action became the frame's own outlined button. That is
+louder than the borderless "View all" chip the same panel shows once it has
+rows, which is correct: while the panel is empty that button is its only action,
+so it carries the weight, and once rows exist the panel's action steps back to
+a quiet footer. The failed read now renders `ListLoadErrorState` at compact
+density, so it stops carrying a private copy of the retry button.
+
+The rendered frame measured 226px tall in the `empty` preview scenario, with the
+section at 266px, against roughly 110px for the block it replaced. The `history`
+figure accounts for 120px of that. It was kept because the section is the
+first-run landing surface, and a drawn surface waiting to be filled reads
+differently from a line of grey text. The figure's own box carries about 34px of
+air above and below its ink, so the gap to the title reads as deliberate rather
+than as a missing element.

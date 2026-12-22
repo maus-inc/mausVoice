@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { Box, Button, Chip, Stack, Typography } from "@mui/material";
+import { Box, Chip, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import type { TranscriptionsState } from "../../state/transcriptions.state";
 import { useAppStore } from "../../store";
 import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
+import { EmptyState } from "../common/EmptyState";
+import { EmptyStateArt } from "../common/empty-state-art";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { HistoryListSkeleton } from "../transcriptions/HistoryListSkeleton";
 import { TranscriptionRow } from "../transcriptions/TranscriptRow";
 
@@ -27,37 +30,29 @@ const renderZeroRecentState = (
   }
   if (status === "error") {
     return (
-      <Stack spacing={1} sx={{ alignItems: "flex-start", mt: 1 }}>
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
+      <ListLoadErrorState
+        density="compact"
+        title={
           <FormattedMessage defaultMessage="Couldn't load your history." />
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={onRetry}
-          sx={{ textTransform: "none", borderRadius: 999 }}
-        >
-          <FormattedMessage defaultMessage="Try again" />
-        </Button>
-      </Stack>
+        }
+        onRetry={onRetry}
+      />
     );
   }
   return (
-    <Stack spacing={1} sx={{ alignItems: "flex-start", mt: 1 }}>
-      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-        <FormattedMessage defaultMessage="No transcriptions yet." />
-      </Typography>
-      <Typography variant="body2" sx={{ color: "text.secondary" }}>
+    <EmptyState
+      density="compact"
+      art={<EmptyStateArt variant="history" />}
+      title={<FormattedMessage defaultMessage="No transcriptions yet." />}
+      description={
         <FormattedMessage defaultMessage="Dictate something, and it will appear here." />
-      </Typography>
-      <Chip
-        label={<FormattedMessage defaultMessage="Open history" />}
-        variant="outlined"
-        clickable
-        onClick={onViewHistory}
-        sx={{ border: "none" }}
-      />
-    </Stack>
+      }
+      action={{
+        label: <FormattedMessage defaultMessage="Open history" />,
+        onClick: onViewHistory,
+        variant: "outlined",
+      }}
+    />
   );
 };
 

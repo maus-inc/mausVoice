@@ -1,6 +1,6 @@
 import { Button } from "@mui/material";
 import type { ReactNode } from "react";
-import { StateMessage } from "./StateMessage";
+import { StateMessage, type StateMessageDensity } from "./StateMessage";
 
 export type EmptyStateAction = {
   label: ReactNode;
@@ -17,6 +17,11 @@ export type EmptyStateProps = {
   title: ReactNode;
   description?: ReactNode;
   action?: EmptyStateAction;
+  /**
+   * `page` when the state replaces a routed body. `compact` for a section
+   * inside a page, where the section's own heading already ranks above it.
+   */
+  density?: StateMessageDensity;
 };
 
 /**
@@ -31,12 +36,14 @@ export const EmptyState = ({
   title,
   description,
   action,
+  density,
 }: EmptyStateProps) => (
   <StateMessage
     data-empty-state=""
     art={art}
     title={title}
     description={description}
+    density={density}
     action={
       action ? (
         <Button

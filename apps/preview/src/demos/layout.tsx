@@ -158,6 +158,19 @@ export const LayoutDemo = () => {
               description="Dictate something, or import an audio file to get started."
             />
           </State>
+          <State label="compact section" wide>
+            <EmptyState
+              density="compact"
+              art={<EmptyStateArt variant="history" />}
+              title="No transcriptions yet."
+              description="Dictate something, and it will appear here."
+              action={{
+                label: "Open history",
+                onClick: () => undefined,
+                variant: "outlined",
+              }}
+            />
+          </State>
         </Matrix>
       </DemoSection>
       <DemoSection
