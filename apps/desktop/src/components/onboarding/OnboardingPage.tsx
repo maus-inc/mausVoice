@@ -1,6 +1,12 @@
 import { Box, Stack, useMediaQuery } from "@mui/material";
 import { AnimatePresence, motion, type Transition } from "framer-motion";
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import {
   ensureOnboardingFlow,
   markOnboardingStepEntered,
@@ -81,6 +87,62 @@ const resolvePageTransition = (
   };
 };
 
+const OnboardingStepTransition = ({
+  pageKey,
+  reducedMotion,
+  isKeyboard,
+  children,
+}: {
+  pageKey: OnboardingPageKey;
+  reducedMotion: boolean;
+  isKeyboard: boolean;
+  children: ReactNode;
+}) => {
+  const variants = reducedMotion ? fadeVariants : riseVariants;
+  const pageVariants = useMemo(
+    () => ({
+      ...variants,
+      gone: (exitTransition: Transition) => ({
+        ...(variants.gone as Record<string, unknown>),
+        transition: exitTransition,
+      }),
+    }),
+    [variants],
+  );
+  const pageEnterTransition = resolvePageTransition(
+    reducedMotion,
+    isKeyboard,
+    "enter",
+  );
+  const pageExitTransition = resolvePageTransition(
+    reducedMotion,
+    isKeyboard,
+    "exit",
+  );
+
+  return (
+    <AnimatePresence mode="wait" initial={false} custom={pageExitTransition}>
+      <motion.div
+        key={pageKey}
+        variants={pageVariants}
+        initial={isKeyboard ? false : "hidden"}
+        animate="shown"
+        exit="gone"
+        transition={pageEnterTransition}
+        style={{
+          height: "100%",
+          width: "100%",
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        {children}
+      </motion.div>
+    </AnimatePresence>
+  );
+};
+
 export default function OnboardingPage() {
   const currentPage = useAppStore((state) => state.onboarding.currentPage);
   const history = useAppStore((state) => state.onboarding.history);
@@ -122,18 +184,6 @@ export default function OnboardingPage() {
     [includePersonalCredentials],
   );
 
-  const variants = reducedMotion ? fadeVariants : riseVariants;
-  const pageVariants = useMemo(
-    () => ({
-      ...variants,
-      gone: (exitTransition: Transition) => ({
-        ...(variants.gone as Record<string, unknown>),
-        transition: exitTransition,
-      }),
-    }),
-    [variants],
-  );
-
   if (
     !isOnboardingReady(
       resumeCheckedNonce,
@@ -145,16 +195,6 @@ export default function OnboardingPage() {
     return null;
 
   const PageForm = PAGE_FORMS[currentPage];
-  const pageEnterTransition = resolvePageTransition(
-    reducedMotion,
-    lastNavigationWasKeyboard,
-    "enter",
-  );
-  const pageExitTransition = resolvePageTransition(
-    reducedMotion,
-    lastNavigationWasKeyboard,
-    "exit",
-  );
 
   return (
     <Stack
@@ -180,29 +220,13 @@ export default function OnboardingPage() {
           overflow: "hidden",
         }}
       >
-        <AnimatePresence
-          mode="wait"
-          initial={false}
-          custom={pageExitTransition}
+        <OnboardingStepTransition
+          pageKey={currentPage}
+          reducedMotion={reducedMotion}
+          isKeyboard={lastNavigationWasKeyboard}
         >
-          <motion.div
-            key={currentPage}
-            variants={pageVariants}
-            initial={lastNavigationWasKeyboard ? false : "hidden"}
-            animate="shown"
-            exit="gone"
-            transition={pageEnterTransition}
-            style={{
-              height: "100%",
-              width: "100%",
-              minHeight: 0,
-              display: "flex",
-              flexDirection: "column",
-            }}
-          >
-            <PageForm />
-          </motion.div>
-        </AnimatePresence>
+          <PageForm />
+        </OnboardingStepTransition>
       </Box>
     </Stack>
   );
