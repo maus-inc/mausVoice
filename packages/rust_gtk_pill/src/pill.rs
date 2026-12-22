@@ -1783,6 +1783,11 @@ fn frame_dt() -> f64 {
 
 /// True when the desktop asks GTK clients not to animate.
 pub(crate) fn reduced_motion() -> bool {
+    // Unit tests step the ring host before gtk::init, and Settings asserts on
+    // that path; pre-init answers the same as Settings being absent.
+    if !gtk::is_initialized() {
+        return false;
+    }
     !gtk::Settings::default()
         .map(|s| s.property::<bool>("gtk-enable-animations"))
         .unwrap_or(true)
@@ -2674,11 +2679,6 @@ mod gesture_tests {
     #[test]
     fn quick_press_leaves_no_drag_and_keeps_its_press_feedback() {
         use rust_pill_shared::RingHost;
-        // The shared host reads gtk::Settings for reduced motion, and Settings
-        // asserts the initialized main thread. This is the only test that
-        // needs a live Settings, so it claims the marker for its thread; the
-        // documented gate runs the suite under xvfb where init succeeds.
-        gtk::init().expect("the gesture test needs a display for gtk::Settings");
         let state = initial_state(Backend::X11, None);
         let step = 1.0 / 60.0;
 
