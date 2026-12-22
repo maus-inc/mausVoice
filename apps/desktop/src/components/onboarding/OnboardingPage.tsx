@@ -1,5 +1,5 @@
 import { Box, Stack, useMediaQuery } from "@mui/material";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, type Transition } from "framer-motion";
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import {
   ensureOnboardingFlow,
@@ -122,6 +122,18 @@ export default function OnboardingPage() {
     [includePersonalCredentials],
   );
 
+  const variants = reducedMotion ? fadeVariants : riseVariants;
+  const pageVariants = useMemo(
+    () => ({
+      ...variants,
+      gone: (exitTransition: Transition) => ({
+        ...(variants.gone as Record<string, unknown>),
+        transition: exitTransition,
+      }),
+    }),
+    [variants],
+  );
+
   if (
     !isOnboardingReady(
       resumeCheckedNonce,
@@ -133,7 +145,6 @@ export default function OnboardingPage() {
     return null;
 
   const PageForm = PAGE_FORMS[currentPage];
-  const variants = reducedMotion ? fadeVariants : riseVariants;
   const pageEnterTransition = resolvePageTransition(
     reducedMotion,
     lastNavigationWasKeyboard,
@@ -169,16 +180,17 @@ export default function OnboardingPage() {
           overflow: "hidden",
         }}
       >
-        <AnimatePresence mode="wait" initial={false}>
+        <AnimatePresence
+          mode="wait"
+          initial={false}
+          custom={pageExitTransition}
+        >
           <motion.div
             key={currentPage}
-            variants={variants}
+            variants={pageVariants}
             initial={lastNavigationWasKeyboard ? false : "hidden"}
             animate="shown"
-            exit={{
-              ...(variants.gone as Record<string, unknown>),
-              transition: pageExitTransition,
-            }}
+            exit="gone"
             transition={pageEnterTransition}
             style={{
               height: "100%",

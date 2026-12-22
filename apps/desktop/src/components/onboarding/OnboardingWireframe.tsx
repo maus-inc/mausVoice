@@ -1369,6 +1369,55 @@ const GroqWaferRackStation = ({
   );
 };
 
+const resolveCredentialsAriaLabel = (
+  intl: ReturnType<typeof useIntl>,
+  provider: "deepgram" | "groq",
+  status: CredentialsStatus,
+): string => {
+  if (status === "connected") {
+    return provider === "deepgram"
+      ? intl.formatMessage({
+          defaultMessage:
+            "API key stored locally connects directly to Deepgram live streaming",
+        })
+      : intl.formatMessage({
+          defaultMessage:
+            "API key stored locally connects directly to Groq batch transcription",
+        });
+  }
+  if (status === "unsaved") {
+    return provider === "deepgram"
+      ? intl.formatMessage({
+          defaultMessage:
+            "Unsaved API key ready to connect directly to Deepgram live streaming",
+        })
+      : intl.formatMessage({
+          defaultMessage:
+            "Unsaved API key ready to connect directly to Groq batch transcription",
+        });
+  }
+  if (status === "reentry") {
+    return provider === "deepgram"
+      ? intl.formatMessage({
+          defaultMessage:
+            "Stored Deepgram API key needs to be re-entered before connecting",
+        })
+      : intl.formatMessage({
+          defaultMessage:
+            "Stored Groq API key needs to be re-entered before connecting",
+        });
+  }
+  return provider === "deepgram"
+    ? intl.formatMessage({
+        defaultMessage:
+          "Add a Deepgram API key to connect directly for live streaming",
+      })
+    : intl.formatMessage({
+        defaultMessage:
+          "Add a Groq API key to connect directly for batch transcription",
+      });
+};
+
 export const CredentialsWireframe = ({
   provider,
   status,
@@ -1390,17 +1439,7 @@ export const CredentialsWireframe = ({
     <Box
       sx={wireframeSx}
       role="img"
-      aria-label={
-        provider === "deepgram"
-          ? intl.formatMessage({
-              defaultMessage:
-                "API key stored locally connects directly to Deepgram live streaming",
-            })
-          : intl.formatMessage({
-              defaultMessage:
-                "API key stored locally connects directly to Groq batch transcription",
-            })
-      }
+      aria-label={resolveCredentialsAriaLabel(intl, provider, status)}
     >
       <svg
         viewBox="46 98 368 198"
