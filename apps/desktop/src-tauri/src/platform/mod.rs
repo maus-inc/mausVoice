@@ -63,6 +63,8 @@ pub struct PillSurfaceStatus {
 pub mod common;
 pub mod event_dispatch;
 pub mod latest_dispatch;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod process_pill;
 pub mod recording_ownership;
 
 // Deliberately not `cfg`-gated. The decision the Windows resume watcher makes
@@ -165,12 +167,10 @@ pub use macos::supports_paste_keybinds;
 #[cfg(target_os = "windows")]
 pub use windows::supports_paste_keybinds;
 
-#[cfg(target_os = "linux")]
-pub use linux::overlay;
 #[cfg(target_os = "macos")]
 pub use macos::overlay;
-#[cfg(target_os = "windows")]
-pub use windows::overlay;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub use process_pill as overlay;
 
 #[cfg(target_os = "linux")]
 pub use linux::volume;
