@@ -715,6 +715,14 @@ const logFinalizedTranscript = (
   );
 };
 
+const reportOnboardingOutcome = (
+  outcome: Parameters<typeof recordOnboardingDictationOutcome>[0],
+): void => {
+  if (getAppState().onboarding.dictationOverrideEnabled) {
+    recordOnboardingDictationOutcome(outcome);
+  }
+};
+
 type DictationToastOptions = {
   message: string;
   toastType: "info" | "error";
@@ -3252,9 +3260,7 @@ export const DictationSideEffects = () => {
       const transcribeResult = await transcription;
       if (take.cancelled) {
         getLogger().info("dictation take cancelled before delivery");
-        if (getAppState().onboarding.dictationOverrideEnabled) {
-          recordOnboardingDictationOutcome({ status: "cancelled" });
-        }
+        reportOnboardingOutcome({ status: "cancelled" });
         return { shouldContinue: false };
       }
       markPipeline(take.pipelineTrace, "audioFinalized");
@@ -3276,9 +3282,7 @@ export const DictationSideEffects = () => {
       if (!rawTranscript || !trimmedResult) {
         await preserveFailedRecording(trimmedResult);
         getLogger().warning("finalizeCapturedTake: no complete transcript");
-        if (getAppState().onboarding.dictationOverrideEnabled) {
-          recordOnboardingDictationOutcome({ status: "empty" });
-        }
+        reportOnboardingOutcome({ status: "empty" });
         return { shouldContinue: false };
       }
 
@@ -3370,8 +3374,7 @@ export const DictationSideEffects = () => {
   }, []);
 
   const recordOnboardingFailure = useCallback((error: unknown) => {
-    if (!getAppState().onboarding.dictationOverrideEnabled) return;
-    recordOnboardingDictationOutcome({
+    reportOnboardingOutcome({
       status: "failed",
       error: error instanceof Error ? error.message : String(error),
     });
@@ -3382,11 +3385,8 @@ export const DictationSideEffects = () => {
       const activeLive =
         abortsLive && getAppState().activeRecordingMode !== null;
       if (abortsLive && (activeLive || !cancelledTake)) await abortRecording();
-      if (
-        (cancelledTake || activeLive) &&
-        getAppState().onboarding.dictationOverrideEnabled
-      ) {
-        recordOnboardingDictationOutcome({ status: "cancelled" });
+      if (cancelledTake || activeLive) {
+        reportOnboardingOutcome({ status: "cancelled" });
       }
     },
     [abortRecording],
@@ -4115,12 +4115,10 @@ export const DictationSideEffects = () => {
       // failure so the user knows what to do.
       const errorMessage =
         error instanceof Error ? error.message : String(error);
-      if (getAppState().onboarding.dictationOverrideEnabled) {
-        recordOnboardingDictationOutcome({
-          status: "failed",
-          error: errorMessage,
-        });
-      }
+      reportOnboardingOutcome({
+        status: "failed",
+        error: errorMessage,
+      });
       const needsRestart = errorMessage.includes("restart MausVoice");
       publishTerminalOutcome(outcomeSessionGateRef.current.current(), {
         text: needsRestart
