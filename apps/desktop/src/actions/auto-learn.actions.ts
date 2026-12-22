@@ -91,7 +91,14 @@ export const saveCorrectedTranscript = async ({
     }
 
     const previous = transcription;
-    const updated = { ...transcription, transcript: normalized };
+    // The person supplied the text this recording was waiting for, so it is no
+    // longer a pending recovery. Leaving the flag set would keep offering a
+    // retry over a transcript that already exists.
+    const updated = {
+      ...transcription,
+      transcript: normalized,
+      recoveryPending: null,
+    };
 
     produceAppState((draft) => {
       draft.transcriptionById[transcriptionId] = updated;

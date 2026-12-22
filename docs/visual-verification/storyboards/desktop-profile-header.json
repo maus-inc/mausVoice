@@ -1,0 +1,29 @@
+{
+  "name": "desktop-profile-header",
+  "description": "Clicks the profile control in the header. The profile dialog opens on that one click, with no menu in between, and Escape closes it back to the header.",
+  "url": "http://127.0.0.1:1420/dashboard?previewPopup=hidden",
+  "viewport": { "width": 1152, "height": 720 },
+  "colorScheme": "dark",
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "steps": [
+    { "action": "badge", "text": "profile-header" },
+    { "action": "subtitle", "text": "The header shows the avatar, name and plan" },
+    { "action": "wait", "ms": 700 },
+    { "action": "dismiss" },
+    { "action": "screenshot", "label": "header" },
+
+    { "action": "subtitle", "text": "One click on the avatar opens My Profile" },
+    { "action": "move", "selector": "button[aria-haspopup='dialog']", "ms": 500 },
+    { "action": "click", "selector": "button[aria-haspopup='dialog']", "ms": 0 },
+    { "action": "wait", "ms": 900 },
+    { "action": "screenshot", "label": "profile-dialog" },
+
+    { "action": "subtitle", "text": "Escape closes it and focus returns to the avatar" },
+    { "action": "press", "key": "Escape" },
+    { "action": "wait", "ms": 800 },
+    { "action": "screenshot", "label": "header-focus-returned" }
+  ]
+}
