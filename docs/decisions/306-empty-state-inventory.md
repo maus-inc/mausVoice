@@ -188,12 +188,13 @@ draft.
   masked field, so the figure reads as this app rather than as decoration.
 
 Timing. Each stroke draws on once with `stroke-dasharray` from a normalised
-`pathLength` of 1, staggered 30ms per part, then stops. It never loops: WCAG
+`pathLength` of 1, staggered 22ms per part, then stops. It never loops: WCAG
 2.2.2 applies to moving content that runs past five seconds and would then need
 a pause control beside the message, and an empty state is the wrong place for a
 control the person has to dismiss. The whole sequence settles inside one second,
 which `common/empty-state-art.test.tsx` asserts against the timing constant
-rather than a literal. Under `prefers-reduced-motion` the figure renders already
+rather than a literal, so the record quotes `EMPTY_STATE_ART_TIMING` and not a
+number a later edit could drift from. Under `prefers-reduced-motion` the figure renders already
 drawn.
 
 Two findings came from rendering the pages rather than reading the diff.

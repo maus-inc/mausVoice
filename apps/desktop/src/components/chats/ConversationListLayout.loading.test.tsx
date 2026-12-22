@@ -103,7 +103,7 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(
       container.querySelector('[data-testid="conversation-list-skeleton"]'),
     ).not.toBeNull();
-    expect(container.textContent).not.toContain("No conversations");
+    expect(container.textContent).not.toContain("No conversations yet");
 
     await act(async () => {
       firstLoad.resolve([]);
@@ -140,7 +140,7 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(
       container.querySelector('[data-testid="conversation-list-skeleton"]'),
     ).toBeNull();
-    expect(container.textContent).toContain("No conversations");
+    expect(container.textContent).toContain("No conversations yet");
 
     await act(async () => {
       revisitLoad.resolve([]);
@@ -159,7 +159,7 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(container.textContent).toContain(
       "Couldn't load your conversations.",
     );
-    expect(container.textContent).not.toContain("No conversations");
+    expect(container.textContent).not.toContain("No conversations yet");
 
     const retryLoad = deferred<Conversation[]>();
     mocks.listConversations.mockReturnValueOnce(retryLoad.promise);
@@ -182,7 +182,7 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
       await retryLoad.promise;
     });
 
-    expect(container.textContent).toContain("No conversations");
+    expect(container.textContent).toContain("No conversations yet");
   });
 
   it("clears the search from the no-results state", async () => {
