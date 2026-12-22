@@ -291,6 +291,29 @@ describe("audio intake ownership", () => {
     expect(intake.sealLiveAudio(new Float32Array([0.25]), 16_000)).toBe(true);
   });
 
+  it("stops forwarding to a session that never opened, without calling it discontinuous", async () => {
+    // A live provider that could not start leaves a dead socket. Feeding it
+    // would grow a buffer behind a consumer that will never read, and the
+    // audio is not lost: the native recorder keeps the waveform for the stop
+    // path, so the take is not marked discontinuous either.
+    const write = vi.fn();
+    const intake = await attachSessionAudioIntake(
+      sessionWith(write),
+      () => true,
+      () => true,
+      noOverflow,
+      () => testAdmission,
+    );
+    emitChunk([0.25], 0);
+    expect(write).toHaveBeenCalledOnce();
+
+    intake.stopForwarding();
+    emitChunk([0.5], 1);
+
+    expect(write).toHaveBeenCalledOnce();
+    expect(intake.hasDiscontinuity()).toBe(false);
+  });
+
   it("cannot seal a live recording before an admission exists", async () => {
     const write = vi.fn();
     const intake = await attachSessionAudioIntake(

@@ -103,7 +103,7 @@ A cancelled dictation that has not delivered yet inserts nothing, leaves no fail
   caption="Captured from Settings, Privacy and data. Incognito stops the save entirely, Preserve audio on failure keeps the audio of a failed transcription, and Auto-learn dictionary keeps the names and words you correct."
 />
 
-Unless Incognito is on, the app stores the transcription record and attempts to keep its audio snapshot. History keeps the newest 20 transcriptions, so saving a new one deletes the oldest row past that window together with its audio snapshot. Incognito skips the saved row entirely, and **Include incognito in stats** decides whether the word count still reaches the Home heatmap.
+Unless Incognito is on, the app stores the transcription record and attempts to keep its audio snapshot. History targets 20 transcriptions. Saving a new one deletes the oldest row past that target together with its audio snapshot. Rows kept on purpose count toward the 20. The cleanup deletes as many other rows as the total exceeds 20 by. History returns to 20 whenever it holds that many rows it may delete. A take waiting for a retry is protected ahead of the oldest successful rows. The newest successful row can therefore be the one that goes while a retry waits. The newest 10 takes waiting for a retry are protected. An eleventh waits for eviction like any other row. Incognito skips the saved row entirely. **Include incognito in stats** decides whether the word count still reaches the Home heatmap.
 
 ## When review is enabled
 

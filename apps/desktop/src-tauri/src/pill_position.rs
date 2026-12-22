@@ -250,8 +250,17 @@ static ERASE: Mutex<EraseState> = Mutex::new(EraseState {
 
 /// What is under [`ERASE`].
 struct EraseState {
-    /// The id of the last declaration; only ever moves forward, so an id is
-    /// never reused.
+    /// The id of the last declaration.
+    ///
+    /// The counter is process-local and starts at zero, so the first clear a
+    /// desktop sends carries id 1 and a restarted desktop hands out ids a
+    /// previous one already used. Retiring by `ack` is sound under that only
+    /// because a pill is a child of the desktop that started it: its reports
+    /// arrive on that child's stdout, so an id minted before a restart cannot
+    /// come back after one. A pill that could outlive its desktop would let an
+    /// old pill's high `ack` retire declarations it never applied, which is why
+    /// `docs/decisions/pill-clear-ids-are-scoped-to-one-desktop-process.md`
+    /// records the invariant and the test that pins it.
     next_id: u64,
     /// Declarations that no report has answered yet.
     outstanding: Vec<u64>,
@@ -272,6 +281,9 @@ fn erase_state() -> std::sync::MutexGuard<'static, EraseState> {
 /// Declare that the record is about to be erased, returning the id of this
 /// declaration so a failed clear can withdraw exactly this one.
 fn mark_position_erased() -> u64 {
+    // The mirror is written while the list is held: a store after the guard was
+    // released could land on top of a report that had already retired this
+    // declaration, and leave the latch closed with nothing outstanding.
     let mut state = erase_state();
     state.next_id += 1;
     let id = state.next_id;
@@ -317,6 +329,9 @@ pub(crate) async fn lock_clear_delivery() -> tokio::sync::MutexGuard<'static, ()
 /// pill will never answer: the declaration would close the latch for the rest of
 /// the process and drop every later save.
 pub(crate) fn withdraw_erase(generation: u64) {
+    // Same ordering as the declaration: the mirror is only ever written under
+    // the lock, or a declaration that lands between the check and the store is
+    // wiped by the store.
     let mut state = erase_state();
     state.outstanding.retain(|id| *id != generation);
     if state.outstanding.is_empty() {
@@ -798,6 +813,26 @@ mod tests {
         assert!(!erase_is_undeclared());
         assert!(!note_report(false, None));
         assert!(note_report(true, None));
+    }
+
+    /// The ids are process-local, and a restarted desktop starts numbering at
+    /// one again, so nothing in the `ack` comparison can tell an id minted by an
+    /// earlier desktop from one minted by this one. The uniqueness it relies on
+    /// comes from the pill's lifetime: a pill is a child of the desktop that
+    /// started it, so its reports stop when that desktop does. This test pins
+    /// the hazard itself, because the day a pill can outlive its desktop, a
+    /// stale acknowledgement silently opens the latch.
+    #[test]
+    fn an_ack_from_before_a_restart_would_spend_a_new_declaration() {
+        let _turn = latch();
+        let declaration = mark_position_erased();
+        assert!(erase_is_undeclared());
+        assert!(!note_report(false, Some(declaration + 4)));
+        assert!(
+            !erase_is_undeclared(),
+            "a pill left over from an earlier desktop would open the latch with an \
+             id this desktop never minted"
+        );
     }
 
     /// The invariant the list buys: a clear's withdrawal takes back its own

@@ -7,6 +7,23 @@ sidebar:
 
 The pill is the small always-on-top recording indicator implemented separately for macOS, Windows, and GTK/Linux. It reports recording state and gives quick spatial feedback. With **Review before insert** enabled it also hosts the editable review panel, so a transcript can be corrected in the same surface you were watching while you spoke. [The review guide](../guides/transcript-review/) shows every decision and the expiry.
 
+## Read the outcome message
+
+When a dictation finishes in a way you should know about, the app shows a short message instead of dropping straight to idle. The message names what happened to the recording:
+
+- **Saved for retry** when the audio was stored and the transcript can be produced later from History.
+- **Audio not saved** when the recording could not be stored, so it cannot be retried.
+- **Recording not kept** when Incognito mode, an ephemeral session, or Agent mode keeps the recording out of History by design.
+- **Partial result. Audio not saved** when only part of the audio reached the provider and nothing was stored for a retry.
+- **No audio captured** when the microphone delivered nothing usable.
+- **Recording failed** when capture stopped with an error.
+- **Please restart MausVoice to continue** when the microphone could not be released and a restart is the only fix.
+- **Connection unavailable. Recording continues locally.** when the streaming provider could not connect while the microphone kept recording.
+
+The message stays for between one and five seconds and never blocks the next recording. Starting a new dictation takes over the pill immediately, and a message from an earlier recording cannot replace it.
+
+A pill you set to hidden does not appear for a message without a button, so the same text is shown in the app window instead. It is shown in one place only: the window carries the message when the pill cannot draw it, and the pill carries it otherwise.
+
 ## Reposition it
 
 1. Press and hold the idle pill until its outline indicates that dragging is armed.

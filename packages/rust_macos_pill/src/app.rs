@@ -24,6 +24,7 @@ use rust_pill_shared::clock::monotonic_now as drag_now;
 use rust_pill_shared::drag::{DragBounds, DragController, DragFrame};
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
+use rust_pill_shared::flash_banner::{OutcomeTone, ToastContent, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::hover::{HoverFrame, HoverIntent};
 use rust_pill_shared::restore::ParkedWindow;
 
@@ -887,18 +888,15 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
             reject_action,
             reject_action_label,
         } => {
-            *ctx.state.flash_message.borrow_mut() = message;
-            ctx.state
-                .flash_is_error
-                .set(toast_type.as_deref() == Some("error"));
-            ctx.state.flash_visible.set(true);
-            ctx.state
-                .flash_timer
-                .set(duration.unwrap_or(FLASH_DURATION));
-            *ctx.state.flash_action.borrow_mut() = action;
-            *ctx.state.flash_action_label.borrow_mut() = action_label;
-            *ctx.state.flash_reject_action.borrow_mut() = reject_action;
-            *ctx.state.flash_reject_action_label.borrow_mut() = reject_action_label;
+            ctx.state.show_flash(ToastContent {
+                message,
+                is_error: toast_type.as_deref() == Some("error"),
+                duration,
+                action,
+                action_label,
+                reject_action,
+                reject_action_label,
+            });
         }
         InMessage::DismissToast => {
             clear_flash(&ctx.state);
@@ -937,6 +935,19 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
         InMessage::StageText { text } => {
             let stage = rust_pill_shared::active_stage_text(text.as_deref());
             *ctx.state.stage_text.borrow_mut() = stage.map(str::to_owned);
+        }
+        InMessage::Outcome {
+            text,
+            tone,
+            duration_ms,
+            seq,
+        } => {
+            ctx.state.show_outcome(
+                &text,
+                OutcomeTone::from_wire(tone.as_deref()),
+                duration_ms.unwrap_or(OUTCOME_DEFAULT_DURATION_MS),
+                seq,
+            );
         }
         InMessage::Visibility { visibility } => {
             ctx.state.visibility.set(visibility);
@@ -1196,6 +1207,7 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
             ctx.state.flash_reject_action.borrow().as_deref(),
         ),
         ctx.state.ring.locate_active(),
+        ctx.state.flash_visible.get(),
     );
     unsafe {
         if should_show {
@@ -1789,7 +1801,7 @@ fn tick(state: &PillState, window: id, dt: f64) {
     rust_pill_shared::flash_banner::tick_banner_timer(state, dt);
     let flash_target = rust_pill_shared::flash_banner_target(
         state.flash_visible.get(),
-        state.flash_action.borrow().is_some() || state.flash_reject_action.borrow().is_some(),
+        state.indicator.keeps_strip.get(),
         tooltip_target > 0.5,
     );
     rust_pill_shared::spring::spring_01(

@@ -1251,6 +1251,21 @@ async syncHotkeyCombos(combos: string[][], generation: number) : Promise<Result<
 async syncNativePillAssistant(payload: string) : Promise<void> {
     await TAURI_INVOKE("sync_native_pill_assistant", { payload });
 },
+/**
+ * Deliver a terminal outcome to the pill and report whether it arrived.
+ * Separate from `sync_native_pill_assistant` because the two have different
+ * contracts. A toast or an assistant-state update has no other surface, so it
+ * is sent and forgotten. An outcome has the app window behind it, so its
+ * caller needs the failure in order to route the message there.
+ */
+async deliverPillOutcome(payload: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("deliver_pill_outcome", { payload }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async termCreate(term: Term) : Promise<Result<Term, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("term_create", { term }) };
@@ -1805,7 +1820,11 @@ postProcessError?: string | null;
  * stored transcript instead. Persisted so the row still reads as
  * degraded after a save/load cycle.
  */
-postProcessFallback?: boolean | null; transcriptionDurationMs?: number | null; postprocessDurationMs?: number | null; warnings?: string[] | null; remoteStatus?: string | null; remoteDeviceId?: string | null }
+postProcessFallback?: boolean | null; transcriptionDurationMs?: number | null; postprocessDurationMs?: number | null; warnings?: string[] | null; remoteStatus?: string | null; remoteDeviceId?: string | null; 
+/**
+ * True while a failed transcription's audio is still waiting for a retry.
+ */
+recoveryPending?: boolean | null }
 export type TranscriptionAudioData = { 
 /**
  * Little-endian signed 16-bit mono PCM. The IPC serializer still carries
