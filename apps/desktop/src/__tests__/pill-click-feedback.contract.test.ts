@@ -74,7 +74,7 @@ const productionSource = (file: string): string => {
 
 describe("pill click press lifecycle", () => {
   it.each(PLATFORM_FRAME_FILES)(
-    "$platform: pointer-down still starts hold tracking",
+    "$platform: pointer-down tracks the hold and fn tick steps the shared springs once",
     ({ file }) => {
       const source = productionSource(file);
       // Issue scope C: only the visuals changed; the hold keeps tracking from
@@ -86,12 +86,6 @@ describe("pill click press lifecycle", () => {
       ).toMatch(
         /pointer_down\.set\(true\);\s*[\w.]+\.long_press_active\.set\(true\);\s*[\w.]+\.long_press_elapsed\.set\(0\.0\);/,
       );
-    },
-  );
-
-  it.each(PLATFORM_FRAME_FILES)(
-    "$platform: fn tick runs the shared sequence with no spring of its own",
-    ({ file }) => {
       const tick = extractRustBlock(readRepoSource(file), "fn tick(");
       expect(tick).toContain("tick_hold_and_ring(");
       // A second copy of these springs in the frame tick advances them at
