@@ -65,6 +65,20 @@ pub struct DictationIndicator<P: RecordingPhase> {
     /// banner is shared: three declarations of the same field, initialised with
     /// the same literal, was three chances for the count to mean two things.
     pub banner_lines: Cell<usize>,
+    /// Whether the banner on screen keeps the strip above the pill.
+    ///
+    /// The strip is shared with the style tooltip, and a revealed tooltip wins
+    /// it over an informational banner. A terminal outcome is the only report
+    /// of whether the take was kept, so it must not lose the strip to a hover
+    /// and expire unseen; a toast with a button keeps it for the same reason.
+    pub keeps_strip: Cell<bool>,
+    /// The last terminal-outcome sequence the pill applied.
+    ///
+    /// The desktop numbers outcomes in the order it publishes them, so a late
+    /// message from an older recording cannot replace the outcome of a newer
+    /// one. A zero means the sender does not number its outcomes, and every
+    /// zero is accepted for compatibility with older desktops.
+    pub outcome_sequence: Cell<u64>,
 }
 
 impl<P: RecordingPhase> Default for DictationIndicator<P> {
@@ -91,6 +105,8 @@ impl<P: RecordingPhase> Default for DictationIndicator<P> {
             style_tooltip_gate: StyleTooltipGate::default(),
             banner_center: Cell::new(None),
             banner_lines: Cell::new(crate::flash_banner::BANNER_LINES_AT_REST),
+            keeps_strip: Cell::default(),
+            outcome_sequence: Cell::default(),
         }
     }
 }
