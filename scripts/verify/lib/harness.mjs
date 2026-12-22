@@ -155,44 +155,61 @@ export const resolveArtifactDir = ({
  * `open(…, "wx")` is the claim: it creates the file only if it does not exist, so
  * two runs cannot both win between a check and a write.
  */
+const processAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Creates the lock if it does not exist yet. Returns false when another run holds it. */
+const tryCreateLock = (lock) => {
+  try {
+    const fd = openSync(lock, "wx");
+    writeFileSync(fd, String(process.pid));
+    closeSync(fd);
+    return true;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    return false;
+  }
+};
+
+/** The lock's contents, or null when another run removed it since our EEXIST. */
+const readLock = (lock) => {
+  try {
+    return readFileSync(lock, "utf8").trim();
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+};
+
+/** Fails when the lock is quarantined or names a live process other than this one. */
+const assertNotHeld = ({ lock, contents, describe, fail }) => {
+  if (contents.startsWith("QUARANTINED:")) {
+    fail(
+      `${describe} is quarantined: ${contents.slice(12).trim()}. Release the button or reset the display, then remove ${lock}.`,
+    );
+  }
+  const holder = Number(contents || "0");
+  if (holder && holder !== process.pid && processAlive(holder)) {
+    fail(
+      `${describe} is held by pid ${holder}. Wait for it, or pass --out / PILL_DISPLAY to record elsewhere.`,
+    );
+  }
+};
+
 export const claimLock = ({ lock, describe, fail }) => {
   mkdirSync(dirname(lock), { recursive: true });
-  const alive = (pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const fd = openSync(lock, "wx");
-      writeFileSync(fd, String(process.pid));
-      closeSync(fd);
-      return lock;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-    }
-    let contents;
-    try {
-      contents = readFileSync(lock, "utf8").trim();
-    } catch (error) {
-      // Another run removed the lock between our EEXIST and this read: try again.
-      if (error.code === "ENOENT") continue;
-      throw error;
-    }
-    if (contents.startsWith("QUARANTINED:")) {
-      fail(
-        `${describe} is quarantined: ${contents.slice(12).trim()}. Release the button or reset the display, then remove ${lock}.`,
-      );
-    }
-    const holder = Number(contents || "0");
-    if (holder && holder !== process.pid && alive(holder)) {
-      fail(
-        `${describe} is held by pid ${holder}. Wait for it, or pass --out / PILL_DISPLAY to record elsewhere.`,
-      );
-    }
+    if (tryCreateLock(lock)) return lock;
+    // A null read means the lock vanished under us: loop and try the claim again.
+    const contents = readLock(lock);
+    if (contents === null) continue;
+    assertNotHeld({ lock, contents, describe, fail });
     rmSync(lock, { force: true });
   }
   fail(`could not claim ${describe}: another run keeps taking the lock`);
