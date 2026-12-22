@@ -495,6 +495,36 @@ describe("ProfileDialog", () => {
     expect(nameInput()?.value).toBe("Draft name");
   });
 
+  it("returns focus to the opener after the draft is discarded", async () => {
+    const opener = document.createElement("button");
+    opener.textContent = "Open profile";
+    document.body.appendChild(opener);
+    opener.focus();
+    open();
+    await type(requireElement(nameInput(), "the name field"), "Draft name");
+    act(() =>
+      requireElement(nameInput(), "the name field").dispatchEvent(
+        new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    act(() =>
+      requireElement(
+        [...document.querySelectorAll("button")].find(
+          (button) => button.textContent?.trim() === "Discard",
+        ),
+        "the Discard confirmation",
+      ).click(),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(getAppState().settings.profileDialogOpen).toBe(false);
+    // The discard path hands focus back through two nesting modals, which is
+    // the step a keyboard user feels. It has to land on the opener.
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
   it("closes without confirmation when unchanged", () => {
     open();
     act(() => requireElement(button("Cancel"), "Cancel").click());
