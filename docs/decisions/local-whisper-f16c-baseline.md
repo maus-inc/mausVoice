@@ -55,8 +55,9 @@ F16C before the socket binds, so a Sandy Bridge or Bulldozer CPU is refused with
 a message that names the requirement instead of faulting mid-request.
 
 The floor moves from Sandy Bridge and Bulldozer, January and October 2011, to Ivy
-Bridge and Piledriver, April and October 2012. Every Mac that runs a supported
-macOS release already has F16C.
+Bridge and Piledriver, April and October 2012. Every Intel Mac that runs a
+supported macOS release already has F16C. Apple silicon builds use the ARM64
+toolchain and are unaffected by this decision.
 
 ## What was rejected
 
@@ -82,10 +83,13 @@ CMake cache rather than trusted from the directory name. `GGML_AVX:BOOL=ON` and
 `GGML_F16C:BOOL=OFF` for the comparison copy of
 `cmake/linux-ci-toolchain.cmake`.
 
-    CARGO_TARGET_DIR=/tmp/rt-f16c CMAKE_TOOLCHAIN_FILE=.../linux-ci-toolchain.cmake \
-      cargo build --locked --release --bin rust-transcription-cpu
-    CARGO_TARGET_DIR=/tmp/rt-nof16c CMAKE_TOOLCHAIN_FILE=/tmp/nof16c-toolchain.cmake \
-      cargo build --locked --release --bin rust-transcription-cpu
+    CMAKE_TOOLCHAIN_FILE=$PWD/packages/rust_transcription/cmake/linux-ci-toolchain.cmake \
+      CARGO_TARGET_DIR=target/f16c cargo build --locked --release --bin rust-transcription-cpu
+    sed 's/set(GGML_F16C ON/set(GGML_F16C OFF/' \
+      packages/rust_transcription/cmake/linux-ci-toolchain.cmake \
+      > target/linux-nof16c-toolchain.cmake
+    CMAKE_TOOLCHAIN_FILE=$PWD/target/linux-nof16c-toolchain.cmake \
+      CARGO_TARGET_DIR=target/nof16c cargo build --locked --release --bin rust-transcription-cpu
 
 Each server ran with `RUST_TRANSCRIPTION_MODELS_DIR` pointing at `ggml-tiny.bin`
 and `ggml-base.bin`. The request is the sidecar's own HTTP session API, the same

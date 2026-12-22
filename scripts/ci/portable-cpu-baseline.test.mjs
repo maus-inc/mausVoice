@@ -153,8 +153,7 @@ const owningContext = (lines, index) => {
 // Every toolchain file the release, desktop-build and sidecar-test workflows
 // feed to CMake. The transcription sidecar ships as a compiled binary, so the
 // baseline these files select is the baseline every user's CPU must meet.
-const MSVC_F16C_FILE =
-  "packages/rust_transcription/cmake/msvc-f16c.cmake";
+const MSVC_F16C_FILE = "packages/rust_transcription/cmake/msvc-f16c.cmake";
 
 const TOOLCHAINS = {
   linux: "packages/rust_transcription/cmake/linux-ci-toolchain.cmake",
@@ -195,8 +194,10 @@ const WIDER_THAN_BASELINE = [
 ];
 
 // The expression every cargo cache key must carry.
+// Every .cmake file under that directory is a build input: the four toolchain
+// files and the MSVC definition hook the Windows toolchain includes.
 const TOOLCHAIN_HASH =
-  /hashFiles\('packages\/rust_transcription\/cmake\/\*-ci-toolchain\.cmake'\)/;
+  /hashFiles\('packages\/rust_transcription\/cmake\/\*\.cmake'\)/;
 
 const WORKFLOWS = [
   ".github/workflows/build-desktop.yml",
@@ -307,8 +308,12 @@ describe("transcription sidecar CPU baseline", () => {
       // has to arrive through the project hook.
       if (platform === "windows") {
         assert.ok(
-          lines.some((line) => line.includes("CMAKE_PROJECT_INCLUDE")),
-          "the MSVC build must inject the F16C definition through CMAKE_PROJECT_INCLUDE, because the Visual Studio generator ignores CMAKE_C_FLAGS",
+          lines.some((line) =>
+            line.includes(
+              'CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/msvc-f16c.cmake"',
+            ),
+          ),
+          "the MSVC build must inject the F16C definition from msvc-f16c.cmake through CMAKE_PROJECT_INCLUDE, because the Visual Studio generator ignores CMAKE_C_FLAGS",
         );
         assert.ok(
           activeLines(read(MSVC_F16C_FILE)).some((line) =>

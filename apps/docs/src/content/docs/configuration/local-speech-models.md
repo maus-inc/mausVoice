@@ -19,9 +19,9 @@ Open **Settings → AI and processing → AI transcription → Local** to see th
 
 ## CPU requirements
 
-Whisper runs on the CPU, and the shipped engine is compiled for an AVX plus F16C baseline. That is every Intel CPU from Ivy Bridge (2012) and every AMD CPU from Piledriver (2012) onward. A CPU from one generation earlier, Sandy Bridge or Bulldozer, is refused with a startup message that names the missing instruction instead of producing a transcript.
+Whisper runs on the CPU, and the shipped x86-64 engine is compiled for an AVX plus F16C baseline. Intel and AMD shipped the pair from Ivy Bridge and Piledriver (2012) onward, though the low-end parts of those generations such as the Pentium and Celeron models omitted AVX. Apple silicon builds use the ARM toolchain and have no such requirement. A CPU that lacks either instruction is refused with a startup message that names the missing one instead of producing a transcript.
 
-F16C is the instruction that converts Whisper's half-precision weights, and leaving it out of the build made local dictation roughly seven times slower than it needed to be. On a four-thread laptop CPU, Tiny transcribes several seconds of speech per second of audio, and Base roughly one. If a transcription does not finish inside the finalization limit, the error names the model and suggests a smaller one or a cloud provider.
+F16C is the instruction that converts Whisper's half-precision weights, and leaving it out of the build made local dictation roughly seven times slower than it needed to be. On a four-thread laptop CPU, Tiny processes several seconds of audio per second of processing, and Base roughly one. If a transcription does not finish inside the finalization limit, the error names the model and suggests a smaller one or a cloud provider.
 
 ## Downloads
 

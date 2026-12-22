@@ -1,6 +1,7 @@
 // Opt-in: drives the real desktop sidecar client against a real sidecar
 // binary. Set MAUS_LOCAL_SIDECAR_BIN to the built rust-transcription-cpu and
-// MAUS_LOCAL_SIDECAR_MODELS to a directory holding ggml-tiny.bin. Only the
+// MAUS_LOCAL_SIDECAR_MODELS to the app data directory whose transcription-models
+// subdirectory holds ggml-tiny.bin, which is the layout the client resolves. Only the
 // Tauri shell and path adapters are replaced; every request, retry, timeout
 // and payload is the code the app runs.
 import { spawn } from "node:child_process";
