@@ -86,6 +86,11 @@ describe("pill click press lifecycle", () => {
       ).toMatch(
         /pointer_down\.set\(true\);\s*[\w.]+\.long_press_active\.set\(true\);\s*[\w.]+\.long_press_elapsed\.set\(0\.0\);/,
       );
+      // A release and a second press inside one frame never read as an edge
+      // at a tick, so the handler latches the press for the next one.
+      expect(source, `pointer-down must latch the press in ${file}`).toContain(
+        "press_feedback.record_press()",
+      );
       const tick = extractRustBlock(readRepoSource(file), "fn tick(");
       expect(tick).toContain("tick_hold_and_ring(");
       // A second copy of these springs in the frame tick advances them at

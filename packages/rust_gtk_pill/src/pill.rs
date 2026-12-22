@@ -897,6 +897,7 @@ fn wire_events(wiring: Wiring) {
             state_press.pointer_down.set(true);
             state_press.long_press_active.set(true);
             state_press.long_press_elapsed.set(0.0);
+            state_press.press_feedback.record_press();
             state_press.long_press_start_x.set(x);
             state_press.long_press_start_y.set(y);
             state_press.drag_cursor_x.set(x);

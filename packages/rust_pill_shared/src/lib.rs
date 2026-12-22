@@ -1681,6 +1681,9 @@ pub struct PressFeedback {
     /// The pointer state of the previous frame, which is what makes the
     /// restart an edge and not a level.
     pointer_was_down: Cell<bool>,
+    /// A press the pointer handlers saw between frames, so the next tick
+    /// restarts even when the pointer never reads as up at a boundary.
+    pressed_between_frames: Cell<bool>,
 }
 
 impl PressFeedback {
@@ -1690,19 +1693,33 @@ impl PressFeedback {
         Self {
             elapsed: Cell::new(f64::INFINITY),
             pointer_was_down: Cell::new(false),
+            pressed_between_frames: Cell::new(false),
         }
+    }
+
+    /// Latch a press the handlers observed between frame ticks.
+    ///
+    /// The tick only samples the pointer's level at frame boundaries, so a
+    /// release and a second press inside one frame would otherwise leave
+    /// `pointer_down` true across the boundary and skip the restart the
+    /// second press earned.
+    pub fn record_press(&self) {
+        self.pressed_between_frames.set(true);
     }
 
     /// Advance the press clock by one frame.
     ///
     /// The restart is edge-triggered on the pointer so a press that begins
-    /// between frames still opens at the top of the curve, and the decay runs
-    /// on every frame after that -- pressed or released -- because a restore
-    /// that stops at the release frame is the snap this state exists to avoid.
+    /// between frames still opens at the top of the curve, the handlers'
+    /// [`PressFeedback::record_press`] latch covers a release and re-press
+    /// that both land inside one frame, and the decay runs on every frame
+    /// after that -- pressed or released -- because a restore that stops at
+    /// the release frame is the snap this state exists to avoid.
     pub fn tick(&self, pointer_down: bool, delta_seconds: f64) {
-        if pointer_down && !self.pointer_was_down.get() {
+        if (pointer_down && !self.pointer_was_down.get()) || self.pressed_between_frames.get() {
             self.elapsed.set(0.0);
         }
+        self.pressed_between_frames.set(false);
         self.pointer_was_down.set(pointer_down);
         if delta_seconds > 0.0 {
             self.elapsed.set(self.elapsed.get() + delta_seconds);
@@ -3587,6 +3604,33 @@ mod tests {
         press.tick(false, frame);
         press.tick(true, frame);
         assert!(press.dip(0.0) > after_cancel);
+    }
+
+    #[test]
+    fn a_press_the_handlers_latched_still_opens_at_the_top_of_the_curve() {
+        let frame = 1.0 / 60.0;
+        let press = PressFeedback::new();
+        press.tick(true, frame);
+        for _ in 0..20 {
+            press.tick(true, frame);
+        }
+        let decayed = press.dip(0.0);
+
+        // Release and re-press both land between frame ticks, so the pointer
+        // never reads as up at a boundary. The handlers latch the press and
+        // the next frame opens the curve again instead of inheriting the
+        // first click's decay.
+        press.record_press();
+        press.tick(true, frame);
+
+        let fresh = PressFeedback::new();
+        fresh.tick(true, frame);
+        assert_eq!(
+            press.dip(0.0),
+            fresh.dip(0.0),
+            "a latched press must restart on the very frame it is seen"
+        );
+        assert!(fresh.dip(0.0) > decayed);
     }
 
     #[test]

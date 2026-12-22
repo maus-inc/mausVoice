@@ -519,6 +519,7 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 state.pointer_down.set(true);
                 state.long_press_active.set(true);
                 state.long_press_elapsed.set(0.0);
+                state.press_feedback.record_press();
                 state.long_press_start_x.set(x);
                 state.long_press_start_y.set(y);
             }
