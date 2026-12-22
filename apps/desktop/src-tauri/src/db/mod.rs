@@ -799,9 +799,7 @@ mod migration_contract_tests {
             .expect("the base recovery marker migration must be registered");
         let custom_config = registered
             .iter()
-            .find(|migration| {
-                migration.description == "add_api_key_custom_streaming_config"
-            })
+            .find(|migration| migration.description == "add_api_key_custom_streaming_config")
             .expect("the custom streaming config migration must be registered");
         assert_eq!(recovery_pending.version, 105);
         assert_eq!(custom_config.version, 106);
