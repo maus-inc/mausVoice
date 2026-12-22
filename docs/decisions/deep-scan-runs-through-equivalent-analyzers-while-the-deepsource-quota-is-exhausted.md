@@ -28,12 +28,17 @@ While the quota is exhausted, the deep-scan condition is met by the analyzers
 that can run on the head, each recorded with its result. On `924f0df` those were
 SonarCloud (0 new issues, 0 security hotspots, 0.0 percent duplication on 106
 new lines), CodeAnt SAST, SCA and SCR, Socket Security, `pnpm run lint`,
-`pnpm run check-types`, `pnpm run fallow:audit` and the secret scan.
+`pnpm run check-types`, `pnpm run fallow:audit` and the gitleaks history scan
+that `.github/workflows/secret-scan.yml` runs over the pull request.
 
 The commands behind that paragraph are `pnpm run lint`, `pnpm run
-check-types`, `pnpm run fallow:audit --base <base sha>` and `pnpm run
-test:secret-scan`, read beside the SonarCloud gate API for the pull request and
-the CodeAnt and Socket Security check runs on its head.
+check-types` and `pnpm run fallow:audit --base <base sha>`, read beside the
+SonarCloud gate API for the pull request, the CodeAnt and Socket Security check
+runs on its head, and the `gitleaks detect --log-opts` step of
+`.github/workflows/secret-scan.yml`. `pnpm run test:secret-scan` is not that
+evidence. It checks the updater-key regex against fixture strings and runs its
+live phase only where a gitleaks binary exists, so it says nothing about the
+commits in this pull request.
 
 Rejected, treating a skipped check as a pass, because that hides a vendor outage
 behind a green mark. Rejected, removing `.deepsource.toml`, because the
