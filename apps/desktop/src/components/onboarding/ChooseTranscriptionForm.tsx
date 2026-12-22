@@ -204,20 +204,22 @@ const SpecPips = ({
       <Typography
         variant="caption"
         sx={{
-          fontSize: "0.68rem",
+          fontSize: "0.66rem",
+          fontFamily: "var(--font-data)",
+          letterSpacing: "0.02em",
           color: "text.secondary",
           lineHeight: 1,
         }}
       >
         {label}
       </Typography>
-      <Stack direction="row" spacing={0.25} aria-hidden="true">
+      <Stack direction="row" spacing={0.3} aria-hidden="true">
         {[1, 2, 3, 4, 5, 6].map((pip) => (
           <Box
             key={pip}
             sx={{
               width: 3,
-              height: 8,
+              height: 9,
               borderRadius: RADIUS_PILL,
               bgcolor: pip <= value ? filledColor : emptyColor,
             }}
@@ -642,7 +644,7 @@ const LocalModelRow = (props: {
         <Stack
           direction="row"
           spacing={2}
-          sx={{ alignItems: "flex-start", justifyContent: "space-between" }}
+          sx={{ alignItems: "center", justifyContent: "space-between" }}
         >
           <ModelRowInfo
             option={props.option}
@@ -656,8 +658,8 @@ const LocalModelRow = (props: {
           />
           <Stack
             direction="row"
-            spacing={1}
-            sx={{ alignItems: "center", flexShrink: 0, pt: 0.25 }}
+            spacing={1.25}
+            sx={{ alignItems: "center", flexShrink: 0 }}
           >
             <Typography
               variant="caption"

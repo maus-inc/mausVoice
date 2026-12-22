@@ -542,12 +542,12 @@ const PracticeSheetHeader = ({
 }) => {
   const intl = useIntl();
   return (
-    <Stack
-      direction="row"
-      spacing={1}
+    <Box
       sx={{
+        display: "grid",
+        gridTemplateColumns: "1fr auto 1fr",
         alignItems: "center",
-        justifyContent: "space-between",
+        gap: 1,
         px: 2,
         py: 1,
         bgcolor: isDark ? highlight(0.025) : ink(0.025),
@@ -591,8 +591,8 @@ const PracticeSheetHeader = ({
           />
         ))}
       </Box>
-      <Box sx={{ width: 32 }} aria-hidden="true" />
-    </Stack>
+      <Box aria-hidden="true" />
+    </Box>
   );
 };
 
@@ -709,7 +709,7 @@ export const TutorialPracticeCard = (props: {
   const isMessage = props.template === "message";
 
   return (
-    <Stack spacing={1.75} sx={{ width: "100%", maxWidth: 440 }}>
+    <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 440 }}>
       <Box
         id="tutorial-practice-panel"
         role="tabpanel"

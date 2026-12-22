@@ -201,16 +201,32 @@ export const OnboardingFormLayout = ({
         </Box>
       )}
       <Box
-        sx={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: "auto",
-          scrollbarGutter: "stable",
-          display: "flex",
-          flexDirection: "column",
-          py: { xs: 1.5, md: 2 },
-          pl: 0.25,
-          pr: 1.5,
+        sx={(theme) => {
+          const isDark = theme.palette.mode === "dark";
+          const thumb = isDark ? highlight(0.14) : ink(0.14);
+          const thumbHover = isDark ? highlight(0.28) : ink(0.26);
+          return {
+            flex: 1,
+            minHeight: 0,
+            overflowY: "auto",
+            scrollbarGutter: "stable",
+            scrollbarWidth: "thin",
+            scrollbarColor: `${thumb} transparent`,
+            "&::-webkit-scrollbar": { width: 4 },
+            "&::-webkit-scrollbar-track": { background: "transparent" },
+            "&::-webkit-scrollbar-thumb": {
+              backgroundColor: thumb,
+              borderRadius: RADIUS_PILL,
+            },
+            "&::-webkit-scrollbar-thumb:hover": {
+              backgroundColor: thumbHover,
+            },
+            display: "flex",
+            flexDirection: "column",
+            py: { xs: 1.5, md: 2 },
+            pl: 0.25,
+            pr: 1.75,
+          };
         }}
       >
         <Box sx={{ width: "100%", my: { xs: 0, md: "auto" } }}>{children}</Box>
@@ -224,7 +240,8 @@ export const OnboardingFormLayout = ({
             justifyContent: "flex-end",
             flexWrap: "wrap",
             gap: 1.25,
-            pt: 2,
+            pt: 1.75,
+            pr: 1.75,
             borderTop: (theme) =>
               `1px solid ${theme.palette.mode === "dark" ? highlight(0.08) : ink(0.07)}`,
             position: "relative",

@@ -6,7 +6,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { goToOnboardingPage } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { cssTransition, duration } from "../../styles/motion";
-import { ink } from "../../styles/palette";
+import { highlight, ink } from "../../styles/palette";
 import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
@@ -90,25 +90,56 @@ const KeycapWell = ({
   isListening,
   keysHeld,
   currentKeys,
+  isDark,
 }: {
   isListening: boolean;
   keysHeld: string[];
   currentKeys: string[];
+  isDark: boolean;
 }) => (
   <Box
     sx={{
-      bgcolor: "level2",
-      borderRadius: RADIUS_INPUT,
+      position: "relative",
+      borderRadius: RADIUS_CARD,
       px: 3,
-      py: 3.5,
+      py: 3,
       display: "flex",
       justifyContent: "center",
       alignItems: "center",
-      minHeight: 196,
-      border: "2px solid",
-      borderColor: isListening ? "primary.main" : "transparent",
+      minHeight: 204,
+      border: isListening
+        ? isDark
+          ? `1.5px solid ${highlight(0.55)}`
+          : `1.5px solid ${ink(0.5)}`
+        : "1.5px solid transparent",
+      bgcolor: isListening
+        ? isDark
+          ? highlight(0.03)
+          : ink(0.025)
+        : "transparent",
+      transition: cssTransition(
+        "border-color, background-color",
+        duration.base,
+      ),
     }}
   >
+    {/* Subtle studio contact shadow directly under the floating keycap */}
+    {!isListening && (
+      <Box
+        aria-hidden="true"
+        sx={{
+          position: "absolute",
+          bottom: 22,
+          width: 148,
+          height: 22,
+          borderRadius: RADIUS_CARD,
+          pointerEvents: "none",
+          background: isDark
+            ? `radial-gradient(ellipse at center, ${highlight(0.06)} 0%, transparent 72%)`
+            : `radial-gradient(ellipse at center, ${ink(0.08)} 0%, transparent 72%)`,
+        }}
+      />
+    )}
     {isListening ? (
       keysHeld.length > 0 ? (
         <KeyPressSimulator keys={keysHeld} />
@@ -150,40 +181,44 @@ const KeybindingsCard = ({
     ref={boxRef}
     tabIndex={0}
     onBlur={onBlur}
-    spacing={2.5}
+    spacing={2}
     sx={(theme) => ({
-      bgcolor: "level1",
-      borderRadius: RADIUS_CARD,
-      border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
-      boxShadow: isDark
-        ? `0 18px 40px -24px ${ink(0.75)}`
-        : `0 16px 36px -24px ${ink(0.16)}`,
-      p: 3.5,
-      maxWidth: 400,
+      maxWidth: 420,
       width: "100%",
+      px: 2,
+      py: 2.5,
+      borderRadius: RADIUS_CARD,
       outlineOffset: 4,
       "&:focus-visible": {
         outline: `2px solid ${theme.vars.palette.text.primary}`,
       },
     })}
   >
-    <KeybindingPromptHeading
-      isListening={isListening}
-      listenerUnavailable={listenerUnavailable}
-      comboCurrentlyHeld={comboCurrentlyHeld}
-      shortcutDetected={shortcutDetected}
-    />
+    <Box sx={{ display: "flex", justifyContent: "center" }}>
+      <KeybindingPromptHeading
+        isListening={isListening}
+        listenerUnavailable={listenerUnavailable}
+        comboCurrentlyHeld={comboCurrentlyHeld}
+        shortcutDetected={shortcutDetected}
+      />
+    </Box>
 
     <KeycapWell
       isListening={isListening}
       keysHeld={keysHeld}
       currentKeys={currentKeys}
+      isDark={isDark}
     />
 
     <Stack
       direction="row"
       spacing={1}
-      sx={{ alignItems: "center", justifyContent: "space-between" }}
+      sx={{
+        alignItems: "center",
+        justifyContent: "space-between",
+        pt: 1.5,
+        borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+      }}
     >
       <Typography variant="caption" sx={{ color: "text.secondary" }}>
         {isListening ? (

@@ -3,6 +3,9 @@ import { useId } from "react";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { highlight, ink } from "../../styles/palette";
 
+type Pt2 = readonly [number, number];
+type Pt3 = readonly [number, number, number];
+
 type WireframePalette = {
   bg: string;
   primary: string;
@@ -12,25 +15,37 @@ type WireframePalette = {
   label: string;
   success: string;
   warning: string;
-  accentFill: string;
+  topFill: string;
+  frontFill: string;
+  rightFill: string;
+  plinthTop: string;
+  plinthSide: string;
 };
 
 const DARK_WIREFRAME_COLORS = {
-  primary: highlight(0.82),
-  secondary: highlight(0.46),
-  hairline: highlight(0.22),
+  primary: highlight(0.86),
+  secondary: highlight(0.5),
+  hairline: highlight(0.24),
   subtle: highlight(0.11),
-  label: highlight(0.5),
-  accentFill: highlight(0.05),
+  label: highlight(0.54),
+  topFill: highlight(0.065),
+  frontFill: highlight(0.03),
+  rightFill: highlight(0.012),
+  plinthTop: highlight(0.032),
+  plinthSide: highlight(0.014),
 };
 
 const LIGHT_WIREFRAME_COLORS = {
-  primary: ink(0.78),
-  secondary: ink(0.42),
-  hairline: ink(0.2),
-  subtle: ink(0.1),
-  label: ink(0.48),
-  accentFill: ink(0.035),
+  primary: ink(0.82),
+  secondary: ink(0.46),
+  hairline: ink(0.22),
+  subtle: ink(0.095),
+  label: ink(0.52),
+  topFill: ink(0.015),
+  frontFill: ink(0.042),
+  rightFill: ink(0.075),
+  plinthTop: ink(0.022),
+  plinthSide: ink(0.055),
 };
 
 const useWireframePalette = (): WireframePalette => {
@@ -46,9 +61,54 @@ const useWireframePalette = (): WireframePalette => {
   };
 };
 
+// Trimetric gallery projection: horizontal flow along +X, shallow depth +Y, vertical lift +Z.
+const ORIGIN_X = 230;
+const ORIGIN_Y = 202;
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;
+
+const proj = ([x, y, z]: Pt3): Pt2 => [
+  round1(ORIGIN_X + x * 0.98 - y * 0.44),
+  round1(ORIGIN_Y + x * 0.11 + y * 0.38 - z),
+];
+
+const polyPoints = (pts: readonly Pt3[]): string =>
+  pts
+    .map((pt) => {
+      const [u, v] = proj(pt);
+      return `${u},${v}`;
+    })
+    .join(" ");
+
+const pathFrom3D = (pts: readonly Pt3[], closed = false): string => {
+  const segments = pts.map((pt, index) => {
+    const [u, v] = proj(pt);
+    return `${index === 0 ? "M" : "L"}${u} ${v}`;
+  });
+  return closed ? `${segments.join(" ")} Z` : segments.join(" ");
+};
+
+const ellipseRingPoints = (
+  cx: number,
+  cy: number,
+  z: number,
+  rx: number,
+  ry: number,
+  steps = 20,
+  startAngle = 0,
+  endAngle = Math.PI * 2,
+): Pt3[] => {
+  const pts: Pt3[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const angle = startAngle + ((endAngle - startAngle) * i) / steps;
+    pts.push([cx + Math.cos(angle) * rx, cy + Math.sin(angle) * ry, z]);
+  }
+  return pts;
+};
+
 const wireframeSx = {
   width: "100%",
-  maxWidth: 440,
+  maxWidth: 460,
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
@@ -56,115 +116,95 @@ const wireframeSx = {
     width: "100%",
     height: "auto",
     overflow: "visible",
+    display: "block",
   },
-  "& .wf-draw": {
-    strokeDasharray: "1 2",
-    strokeDashoffset: 0,
-    animation: "wfDraw 0.9s cubic-bezier(0.22, 1, 0.36, 1) both",
+  "& .cad-bus": {
+    animation: "cadBus 2.2s linear infinite",
   },
-  "& .wf-draw-d1": { animationDelay: "0.08s" },
-  "& .wf-draw-d2": { animationDelay: "0.2s" },
-  "& .wf-draw-d3": { animationDelay: "0.34s" },
-  "& .wf-flow": {
-    animation: "wfFlow 1.9s linear infinite",
+  "& .cad-bus-fast": {
+    animation: "cadBus 1.35s linear infinite",
   },
-  "& .wf-flow-slow": {
-    animation: "wfFlow 3.2s linear infinite",
+  "& .cad-bus-slow": {
+    animation: "cadBus 3.2s linear infinite",
   },
-  "& .wf-pulse": {
-    transformBox: "fill-box",
-    transformOrigin: "center",
-    animation: "wfPulse 2.6s ease-in-out infinite",
+  "& .cad-dot-a": { animation: "cadTwinkle 2.4s ease-in-out infinite" },
+  "& .cad-dot-b": { animation: "cadTwinkle 2.4s ease-in-out 0.45s infinite" },
+  "& .cad-dot-c": { animation: "cadTwinkle 2.4s ease-in-out 0.9s infinite" },
+  "& .cad-dot-d": { animation: "cadTwinkle 2.4s ease-in-out 1.35s infinite" },
+  "& .cad-wave-1": {
+    animation: "cadWave 2.4s ease-in-out infinite",
   },
-  "& .wf-wave-a": {
-    transformBox: "fill-box",
-    transformOrigin: "center",
-    animation: "wfWaveArc 2.4s ease-out infinite",
+  "& .cad-wave-2": {
+    animation: "cadWave 2.4s ease-in-out 0.25s infinite",
   },
-  "& .wf-wave-b": {
-    transformBox: "fill-box",
-    transformOrigin: "center",
-    animation: "wfWaveArc 2.4s ease-out 0.8s infinite",
+  "& .cad-wave-3": {
+    animation: "cadWave 2.4s ease-in-out 0.5s infinite",
   },
-  "& .wf-wave-c": {
-    transformBox: "fill-box",
-    transformOrigin: "center",
-    animation: "wfWaveArc 2.4s ease-out 1.6s infinite",
+  "& .cad-wave-4": {
+    animation: "cadWave 2.4s ease-in-out 0.75s infinite",
   },
-  "& .wf-caret": {
-    animation: "wfCaret 1.15s steps(2, start) infinite",
+  "& .cad-wave-5": {
+    animation: "cadWave 2.4s ease-in-out 1s infinite",
   },
-  "& .wf-spin": {
-    transformBox: "fill-box",
-    transformOrigin: "center",
-    animation: "wfSpin 14s linear infinite",
+  "& .cad-wave-6": {
+    animation: "cadWave 2.4s ease-in-out 1.25s infinite",
   },
-  "& .wf-line-1": {
-    strokeDasharray: "1 2",
-    animation: "wfTextLine 3.6s ease-in-out infinite",
+  "& .cad-acoustic-a": {
+    animation: "cadAcoustic 2.4s ease-out infinite",
   },
-  "& .wf-line-2": {
-    strokeDasharray: "1 2",
-    animation: "wfTextLine 3.6s ease-in-out 0.35s infinite",
+  "& .cad-acoustic-b": {
+    animation: "cadAcoustic 2.4s ease-out 0.8s infinite",
   },
-  "& .wf-line-3": {
-    strokeDasharray: "1 2",
-    animation: "wfTextLine 3.6s ease-in-out 0.7s infinite",
+  "& .cad-caret": {
+    animation: "cadCaret 1.1s steps(2, start) infinite",
   },
-  "& .wf-batch-1": {
-    transformBox: "fill-box",
-    transformOrigin: "left center",
-    animation: "wfBatch 2.4s ease-in-out infinite",
+  "& .cad-line-1": {
+    animation: "cadTextLine 3.6s ease-in-out infinite",
   },
-  "& .wf-batch-2": {
-    transformBox: "fill-box",
-    transformOrigin: "left center",
-    animation: "wfBatch 2.4s ease-in-out 0.45s infinite",
+  "& .cad-line-2": {
+    animation: "cadTextLine 3.6s ease-in-out 0.45s infinite",
   },
-  "& .wf-batch-3": {
-    transformBox: "fill-box",
-    transformOrigin: "left center",
-    animation: "wfBatch 2.4s ease-in-out 0.9s infinite",
+  "& .cad-line-3": {
+    animation: "cadTextLine 3.6s ease-in-out 0.9s infinite",
   },
-  "& .wf-scope": {
-    animation: "wfScope 2.8s linear infinite",
+  "& .cad-scope": {
+    animation: "cadScope 2.8s linear infinite",
   },
-  "@keyframes wfDraw": {
-    from: { strokeDashoffset: 1 },
+  "& .cad-led-pulse": {
+    animation: "cadLed 1.9s ease-in-out infinite",
+  },
+  "@keyframes cadBus": {
+    from: { strokeDashoffset: 18 },
     to: { strokeDashoffset: 0 },
   },
-  "@keyframes wfFlow": {
-    from: { strokeDashoffset: 32 },
-    to: { strokeDashoffset: 0 },
+  "@keyframes cadTwinkle": {
+    "0%, 100%": { opacity: 0.22 },
+    "50%": { opacity: 0.96 },
   },
-  "@keyframes wfPulse": {
-    "0%, 100%": { opacity: 0.45, transform: "scale(0.95)" },
-    "50%": { opacity: 1, transform: "scale(1.06)" },
+  "@keyframes cadWave": {
+    "0%, 100%": { opacity: 0.2 },
+    "35%": { opacity: 0.96 },
+    "70%": { opacity: 0.28 },
   },
-  "@keyframes wfWaveArc": {
-    "0%": { opacity: 0.65, transform: "translateX(0) scale(0.92)" },
-    "100%": { opacity: 0, transform: "translateX(8px) scale(1.25)" },
+  "@keyframes cadAcoustic": {
+    "0%": { opacity: 0.72 },
+    "100%": { opacity: 0.08 },
   },
-  "@keyframes wfCaret": {
+  "@keyframes cadCaret": {
     "0%, 49%": { opacity: 1 },
-    "50%, 100%": { opacity: 0.15 },
+    "50%, 100%": { opacity: 0 },
   },
-  "@keyframes wfSpin": {
-    from: { transform: "rotate(0deg)" },
-    to: { transform: "rotate(360deg)" },
+  "@keyframes cadTextLine": {
+    "0%, 100%": { opacity: 0.32 },
+    "30%, 65%": { opacity: 0.88 },
   },
-  "@keyframes wfTextLine": {
-    "0%": { strokeDashoffset: 1, opacity: 0.25 },
-    "35%, 80%": { strokeDashoffset: 0, opacity: 0.9 },
-    "100%": { strokeDashoffset: 0, opacity: 0.25 },
-  },
-  "@keyframes wfBatch": {
-    "0%, 100%": { opacity: 0.25, transform: "scaleX(0.75)" },
-    "45%": { opacity: 0.95, transform: "scaleX(1)" },
-  },
-  "@keyframes wfScope": {
-    from: { transform: "translateX(0)" },
+  "@keyframes cadScope": {
+    from: { transform: "translateX(0px)" },
     to: { transform: "translateX(-48px)" },
+  },
+  "@keyframes cadLed": {
+    "0%, 100%": { opacity: 0.45 },
+    "50%": { opacity: 1 },
   },
   "@media (prefers-reduced-motion: reduce)": {
     "& svg *": {
@@ -174,396 +214,758 @@ const wireframeSx = {
   },
 };
 
-const BlueprintFrame = ({ p }: { p: WireframePalette }) => (
-  <g fill="none" stroke={p.hairline} strokeWidth="1" aria-hidden="true">
-    {/* Corner registration crosshairs */}
-    <path d="M18 30h14M25 23v14" />
-    <path d="M388 30h14M395 23v14" />
-    <path d="M18 310h14M25 303v14" />
-    <path d="M388 310h14M395 303v14" />
-    {/* Outer datum rails */}
-    <line
-      x1="44"
-      y1="30"
-      x2="376"
-      y2="30"
-      stroke={p.subtle}
-      strokeDasharray="2 6"
-    />
-    <line
-      x1="44"
-      y1="310"
-      x2="376"
-      y2="310"
-      stroke={p.subtle}
-      strokeDasharray="2 6"
-    />
-    {/* Subtle center reference line */}
-    <line
-      x1="36"
-      y1="170"
-      x2="384"
-      y2="170"
-      stroke={p.subtle}
-      strokeDasharray="2 8"
-    />
-  </g>
-);
-
-const MicGlyph = ({ p }: { p: WireframePalette }) => (
-  <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-    {/* Acoustic wave arcs */}
-    <path
-      d="M84 148c8 10 8 30 0 40"
-      stroke={p.secondary}
-      strokeWidth="1.2"
-      className="wf-wave-a"
-    />
-    <path
-      d="M91 141c12 15 12 42 0 54"
-      stroke={p.hairline}
-      strokeWidth="1.1"
-      className="wf-wave-b"
-    />
-    <path
-      d="M98 134c16 20 16 54 0 68"
-      stroke={p.subtle}
-      strokeWidth="1"
-      className="wf-wave-c"
-    />
-    {/* Capsule */}
-    <rect
-      x="54"
-      y="142"
-      width="22"
-      height="38"
-      rx="11"
-      stroke={p.primary}
-      strokeWidth="1.35"
-      pathLength="1"
-      className="wf-draw"
-    />
-    {/* Grille lines */}
-    <line
-      x1="59"
-      y1="152"
-      x2="71"
-      y2="152"
-      stroke={p.hairline}
-      strokeWidth="1"
-    />
-    <line
-      x1="59"
-      y1="159"
-      x2="71"
-      y2="159"
-      stroke={p.hairline}
-      strokeWidth="1"
-    />
-    <line
-      x1="59"
-      y1="166"
-      x2="71"
-      y2="166"
-      stroke={p.hairline}
-      strokeWidth="1"
-    />
-    {/* U-yoke mount */}
-    <path
-      d="M48 164c0 15 8 24 17 24s17-9 17-24"
-      stroke={p.primary}
-      strokeWidth="1.2"
-      pathLength="1"
-      className="wf-draw wf-draw-d1"
-    />
-    <line
-      x1="65"
-      y1="188"
-      x2="65"
-      y2="202"
-      stroke={p.primary}
-      strokeWidth="1.2"
-    />
-    <line
-      x1="53"
-      y1="202"
-      x2="77"
-      y2="202"
-      stroke={p.primary}
-      strokeWidth="1.3"
-    />
-    <text
-      x="65"
-      y="236"
-      textAnchor="middle"
-      fill={p.label}
-      fontSize="8.5"
-      fontFamily="var(--font-data)"
-      letterSpacing="0.16em"
-    >
-      01 MIC
-    </text>
-  </g>
-);
-
-const DocumentGlyph = ({ p }: { p: WireframePalette }) => (
-  <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-    <path
-      d="M324 134h40l14 14v56a6 6 0 0 1-6 6h-48a6 6 0 0 1-6-6v-64a6 6 0 0 1 6-6Z"
-      stroke={p.primary}
-      strokeWidth="1.3"
-      fill={p.accentFill}
-      pathLength="1"
-      className="wf-draw wf-draw-d2"
-    />
-    <path d="M364 134v14h14" stroke={p.secondary} strokeWidth="1.1" />
-    <line
-      x1="330"
-      y1="162"
-      x2="365"
-      y2="162"
-      stroke={p.primary}
-      strokeWidth="1.5"
-      pathLength="1"
-      className="wf-line-1"
-    />
-    <line
-      x1="330"
-      y1="176"
-      x2="360"
-      y2="176"
-      stroke={p.secondary}
-      strokeWidth="1.4"
-      pathLength="1"
-      className="wf-line-2"
-    />
-    <line
-      x1="330"
-      y1="190"
-      x2="348"
-      y2="190"
-      stroke={p.secondary}
-      strokeWidth="1.4"
-      pathLength="1"
-      className="wf-line-3"
-    />
-    <line
-      x1="353"
-      y1="185"
-      x2="353"
-      y2="196"
-      stroke={p.primary}
-      strokeWidth="1.5"
-      className="wf-caret"
-    />
-    <text
-      x="348"
-      y="236"
-      textAnchor="middle"
-      fill={p.label}
-      fontSize="8.5"
-      fontFamily="var(--font-data)"
-      letterSpacing="0.16em"
-    >
-      03 CURSOR
-    </text>
-  </g>
-);
-
-const LocalChipNode = ({
-  p,
-  ringCount,
-}: {
+type IsoBoxProps = {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  z0: number;
+  z1: number;
   p: WireframePalette;
-  ringCount: 1 | 2 | 3;
-}) => {
-  const pins = [-22, -7, 7, 22];
+  topFill?: string;
+  frontFill?: string;
+  rightFill?: string;
+  stroke?: string;
+  innerStroke?: string;
+  strokeWidth?: number;
+  className?: string;
+};
+
+/**
+ * Watertight 3-face extruded prism painted back-to-front with opaque background
+ * masking so lower geometry never bleeds through.
+ */
+const IsoBox = ({
+  x0,
+  x1,
+  y0,
+  y1,
+  z0,
+  z1,
+  p,
+  topFill,
+  frontFill,
+  rightFill,
+  stroke,
+  innerStroke,
+  strokeWidth = 1.05,
+  className,
+}: IsoBoxProps) => {
+  const outer = stroke ?? p.primary;
+  const edge = innerStroke ?? p.hairline;
+  const top: Pt3[] = [
+    [x0, y0, z1],
+    [x1, y0, z1],
+    [x1, y1, z1],
+    [x0, y1, z1],
+  ];
+  const front: Pt3[] = [
+    [x0, y1, z0],
+    [x1, y1, z0],
+    [x1, y1, z1],
+    [x0, y1, z1],
+  ];
+  const right: Pt3[] = [
+    [x1, y0, z0],
+    [x1, y1, z0],
+    [x1, y1, z1],
+    [x1, y0, z1],
+  ];
+  const silhouette: Pt3[] = [
+    [x0, y0, z1],
+    [x1, y0, z1],
+    [x1, y0, z0],
+    [x1, y1, z0],
+    [x0, y1, z0],
+    [x0, y1, z1],
+  ];
   return (
-    <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-      {/* Privacy boundary enclosing mic + on-device processor */}
-      <rect
-        x="36"
-        y="94"
-        width="234"
-        height="156"
-        rx="18"
-        stroke={p.hairline}
-        strokeWidth="1"
-        strokeDasharray="4 5"
+    <g strokeLinejoin="round" strokeLinecap="round" className={className}>
+      {/* Opaque occlusion base prevents lower geometry showing through */}
+      <polygon points={polyPoints(silhouette)} fill={p.bg} stroke="none" />
+      <polygon
+        points={polyPoints(right)}
+        fill={rightFill ?? p.rightFill}
+        stroke="none"
       />
-      {/* Padlock mark on top perimeter */}
-      <g transform="translate(141 82)">
-        <rect
-          x="0"
-          y="7"
-          width="24"
-          height="16"
-          rx="3"
-          fill={p.bg}
-          stroke={p.success}
-          strokeWidth="1.15"
-        />
-        <path
-          d="M6 7V4a6 6 0 0 1 12 0v3"
-          stroke={p.success}
-          strokeWidth="1.15"
-        />
-        <circle cx="12" cy="15" r="1.7" fill={p.success} className="wf-pulse" />
-      </g>
-      {/* CPU pins */}
-      {pins.map((offset) => (
-        <g key={offset} stroke={p.secondary} strokeWidth="1.15">
-          <line x1={206 + offset} y1="126" x2={206 + offset} y2="136" />
-          <line x1={206 + offset} y1="204" x2={206 + offset} y2="214" />
-          <line x1="162" y1={170 + offset} x2="172" y2={170 + offset} />
-          <line x1="240" y1={170 + offset} x2="250" y2={170 + offset} />
-        </g>
-      ))}
-      {/* Package & inner die */}
-      <rect
-        x="172"
-        y="136"
-        width="68"
-        height="68"
-        rx="10"
-        stroke={p.primary}
-        strokeWidth="1.4"
-        fill={p.accentFill}
-        pathLength="1"
-        className="wf-draw wf-draw-d1"
+      <polygon
+        points={polyPoints(front)}
+        fill={frontFill ?? p.frontFill}
+        stroke="none"
       />
-      <rect
-        x="184"
-        y="148"
-        width="44"
-        height="44"
-        rx="6"
-        stroke={p.secondary}
-        strokeWidth="1"
+      <polygon
+        points={polyPoints(top)}
+        fill={topFill ?? p.topFill}
+        stroke="none"
       />
-      {/* Model tier concentric rings */}
-      <circle
-        cx="206"
-        cy="170"
-        r="7"
-        stroke={p.success}
-        strokeWidth="1.25"
-        className="wf-pulse"
+      {/* Internal bevel crease lines */}
+      <path
+        d={pathFrom3D([
+          [x0, y1, z1],
+          [x1, y1, z1],
+          [x1, y0, z1],
+        ])}
+        fill="none"
+        stroke={edge}
+        strokeWidth={Math.max(0.75, strokeWidth - 0.2)}
       />
-      {ringCount >= 2 && (
-        <circle
-          cx="206"
-          cy="170"
-          r="13"
-          stroke={p.secondary}
-          strokeWidth="1"
-          strokeDasharray="3 3"
-          className="wf-spin"
-        />
-      )}
-      {ringCount === 3 && (
-        <circle
-          cx="206"
-          cy="170"
-          r="18"
-          stroke={p.hairline}
-          strokeWidth="0.9"
-        />
-      )}
-      <text
-        x="206"
-        y="236"
-        textAnchor="middle"
-        fill={p.label}
-        fontSize="8.5"
-        fontFamily="var(--font-data)"
-        letterSpacing="0.16em"
-      >
-        02 ON-DEVICE
-      </text>
+      <path
+        d={pathFrom3D([
+          [x1, y1, z0],
+          [x1, y1, z1],
+        ])}
+        fill="none"
+        stroke={edge}
+        strokeWidth={Math.max(0.75, strokeWidth - 0.2)}
+      />
+      {/* Outer machined silhouette */}
+      <polygon
+        points={polyPoints(silhouette)}
+        fill="none"
+        stroke={outer}
+        strokeWidth={strokeWidth}
+        vectorEffect="non-scaling-stroke"
+      />
     </g>
   );
 };
 
-const ApiCloudNode = ({
+const IsoCylinder = ({
+  cx,
+  cy,
+  z0,
+  z1,
+  rx,
+  ry,
+  p,
+  stroke,
+  strokeWidth = 1.05,
+  rings = 0,
+  ringStartRatio = 0,
+}: {
+  cx: number;
+  cy: number;
+  z0: number;
+  z1: number;
+  rx: number;
+  ry: number;
+  p: WireframePalette;
+  stroke?: string;
+  strokeWidth?: number;
+  rings?: number;
+  ringStartRatio?: number;
+}) => {
+  const outer = stroke ?? p.primary;
+  // Exact projected horizontal extremes so vertical side walls meet the caps tangentially.
+  const tRight = Math.atan2(-(ry * 0.44), rx * 0.98);
+  const tLeft = tRight + Math.PI;
+  const topBackArc = ellipseRingPoints(
+    cx,
+    cy,
+    z1,
+    rx,
+    ry,
+    18,
+    tLeft,
+    tRight + Math.PI * 2,
+  );
+  const bottomFrontArc = ellipseRingPoints(
+    cx,
+    cy,
+    z0,
+    rx,
+    ry,
+    18,
+    tRight,
+    tLeft,
+  );
+  const topFull = ellipseRingPoints(cx, cy, z1, rx, ry, 28);
+  const silhouettePts: Pt3[] = [...topBackArc, ...bottomFrontArc];
+  const zMin = z0 + (z1 - z0) * ringStartRatio;
+  const ringZs = Array.from(
+    { length: rings },
+    (_, i) => zMin + ((z1 - zMin) * (i + 1)) / (rings + 1),
+  );
+  return (
+    <g strokeLinejoin="round" strokeLinecap="round">
+      <path d={pathFrom3D(silhouettePts, true)} fill={p.bg} stroke="none" />
+      <path
+        d={pathFrom3D(silhouettePts, true)}
+        fill={p.frontFill}
+        stroke="none"
+      />
+      <path d={pathFrom3D(topFull, true)} fill={p.topFill} stroke="none" />
+      {ringZs.map((rz) => (
+        <path
+          key={rz}
+          d={pathFrom3D(
+            ellipseRingPoints(cx, cy, rz, rx, ry, 16, tRight, tLeft),
+          )}
+          fill="none"
+          stroke={p.hairline}
+          strokeWidth={0.85}
+          vectorEffect="non-scaling-stroke"
+        />
+      ))}
+      <path
+        d={pathFrom3D(topFull, true)}
+        fill="none"
+        stroke={p.hairline}
+        strokeWidth={0.85}
+        vectorEffect="non-scaling-stroke"
+      />
+      <path
+        d={pathFrom3D(silhouettePts, true)}
+        fill="none"
+        stroke={outer}
+        strokeWidth={strokeWidth}
+        vectorEffect="non-scaling-stroke"
+      />
+    </g>
+  );
+};
+
+const SystemPlinth = ({ p }: { p: WireframePalette }) => (
+  <g aria-hidden="true">
+    <IsoBox
+      x0={-154}
+      x1={154}
+      y0={-44}
+      y1={44}
+      z0={-9}
+      z1={0}
+      p={p}
+      topFill={p.plinthTop}
+      frontFill={p.plinthSide}
+      rightFill={p.plinthSide}
+      stroke={p.hairline}
+      innerStroke={p.subtle}
+      strokeWidth={0.95}
+    />
+    {/* Subtle inset chamfer border etched into the plinth plane */}
+    <polygon
+      points={polyPoints([
+        [-144, -36, 0.2],
+        [144, -36, 0.2],
+        [144, 36, 0.2],
+        [-144, 36, 0.2],
+      ])}
+      fill="none"
+      stroke={p.subtle}
+      strokeWidth={0.8}
+      vectorEffect="non-scaling-stroke"
+    />
+  </g>
+);
+
+const MicStation = ({ p, cx = -108 }: { p: WireframePalette; cx?: number }) => {
+  const [ax, ay] = proj([cx + 15, 0, 56]);
+  return (
+    <g>
+      <IsoCylinder
+        cx={cx}
+        cy={0}
+        z0={0}
+        z1={5}
+        rx={16}
+        ry={15}
+        p={p}
+        stroke={p.secondary}
+        strokeWidth={1}
+      />
+      <IsoCylinder
+        cx={cx}
+        cy={0}
+        z0={5}
+        z1={10}
+        rx={7}
+        ry={7}
+        p={p}
+        stroke={p.secondary}
+        strokeWidth={0.95}
+      />
+      {/* Vertical stand column */}
+      <path
+        d={pathFrom3D([
+          [cx, 0, 10],
+          [cx, 0, 29],
+        ])}
+        fill="none"
+        stroke={p.primary}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+      {/* Machined condenser capsule with acoustic grille rings on upper section */}
+      <IsoCylinder
+        cx={cx}
+        cy={0}
+        z0={29}
+        z1={78}
+        rx={11.5}
+        ry={10.5}
+        p={p}
+        stroke={p.primary}
+        strokeWidth={1.15}
+        rings={4}
+        ringStartRatio={0.44}
+      />
+      {/* Small acoustic wavefront arcs radiating right */}
+      <path
+        d={`M${ax + 5} ${ay - 10} Q${ax + 12} ${ay} ${ax + 5} ${ay + 10}`}
+        fill="none"
+        stroke={p.secondary}
+        strokeWidth={1.05}
+        strokeLinecap="round"
+        className="cad-acoustic-a"
+      />
+      <path
+        d={`M${ax + 11} ${ay - 16} Q${ax + 20} ${ay} ${ax + 11} ${ay + 16}`}
+        fill="none"
+        stroke={p.hairline}
+        strokeWidth={0.95}
+        strokeLinecap="round"
+        className="cad-acoustic-b"
+      />
+    </g>
+  );
+};
+
+const MiniPadlock3D = ({
+  cx,
+  cy,
+  z,
+  color,
+  p,
+}: {
+  cx: number;
+  cy: number;
+  z: number;
+  color: string;
+  p: WireframePalette;
+}) => {
+  const [sx, sy] = proj([cx, cy, z + 10]);
+  return (
+    <g>
+      <path
+        d={`M${sx - 3.6} ${sy} V${sy - 4.4} A3.6 3.6 0 0 1 ${sx + 3.6} ${sy - 4.4} V${sy}`}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.3}
+        strokeLinecap="round"
+      />
+      <IsoBox
+        x0={cx - 6}
+        x1={cx + 6}
+        y0={cy - 4.5}
+        y1={cy + 4.5}
+        z0={z}
+        z1={z + 10}
+        p={p}
+        stroke={color}
+        innerStroke={color}
+        strokeWidth={1.05}
+      />
+    </g>
+  );
+};
+
+const SiliconDieStation = ({ p }: { p: WireframePalette }) => {
+  const dots: Array<{ key: string; pt: Pt2; cls: string }> = [];
+  const classes = ["cad-dot-a", "cad-dot-b", "cad-dot-c", "cad-dot-d"];
+  for (let row = 0; row < 3; row += 1) {
+    for (let col = 0; col < 4; col += 1) {
+      const pt = proj([-10 + col * 6.6, -7 + row * 7, 22.2]);
+      dots.push({
+        key: `${row}-${col}`,
+        pt,
+        cls: classes[(row + col) % classes.length],
+      });
+    }
+  }
+  const frontPins = [-18, -9, 0, 9, 18];
+  const sidePins = [-14, -5, 5, 14];
+  return (
+    <g>
+      {/* Etched privacy perimeter on plinth surface */}
+      <polygon
+        points={polyPoints([
+          [-46, -33, 0.4],
+          [46, -33, 0.4],
+          [46, 33, 0.4],
+          [-46, 33, 0.4],
+        ])}
+        fill="none"
+        stroke={p.success}
+        strokeOpacity={0.62}
+        strokeWidth={1}
+        strokeDasharray="4 4"
+        vectorEffect="non-scaling-stroke"
+      />
+      {/* Metallic PCB lead pins extending from base */}
+      {frontPins.map((px) => (
+        <path
+          key={`fp-${px}`}
+          d={pathFrom3D([
+            [px, 24, 0.6],
+            [px, 29, 0.6],
+          ])}
+          stroke={p.secondary}
+          strokeWidth={1.3}
+          strokeLinecap="round"
+        />
+      ))}
+      {sidePins.map((py) => (
+        <path
+          key={`sp-${py}`}
+          d={pathFrom3D([
+            [27, py, 0.6],
+            [33, py, 0.6],
+          ])}
+          stroke={p.secondary}
+          strokeWidth={1.3}
+          strokeLinecap="round"
+        />
+      ))}
+      {/* Main silicon enclave slab */}
+      <IsoBox
+        x0={-27}
+        x1={27}
+        y0={-24}
+        y1={24}
+        z0={0}
+        z1={15}
+        p={p}
+        stroke={p.primary}
+        strokeWidth={1.1}
+      />
+      {/* Recessed raised die cap */}
+      <IsoBox
+        x0={-17}
+        x1={17}
+        y0={-15}
+        y1={15}
+        z0={15}
+        z1={22}
+        p={p}
+        stroke={p.primary}
+        innerStroke={p.hairline}
+        strokeWidth={1}
+      />
+      {/* Linear-style twinkling dot-matrix compute core */}
+      {dots.map((dot) => (
+        <circle
+          key={dot.key}
+          cx={dot.pt[0]}
+          cy={dot.pt[1]}
+          r={1.35}
+          fill={p.success}
+          className={dot.cls}
+        />
+      ))}
+      {/* Tiny 3D padlock mounted on the front boundary corner */}
+      <MiniPadlock3D cx={-28} cy={33} z={0} color={p.success} p={p} />
+    </g>
+  );
+};
+
+const buildFrontScreenQuad = (
+  x0: number,
+  x1: number,
+  y: number,
+  z0: number,
+  z1: number,
+) => {
+  const bl = proj([x0, y, z0]);
+  const br = proj([x1, y, z0]);
+  const tr = proj([x1, y, z1]);
+  const tl = proj([x0, y, z1]);
+  return {
+    points: `${bl[0]},${bl[1]} ${br[0]},${br[1]} ${tr[0]},${tr[1]} ${tl[0]},${tl[1]}`,
+    midY: round1((bl[1] + tl[1]) / 2),
+    leftX: round1(Math.min(bl[0], tl[0])),
+  };
+};
+
+const CloudStackStation = ({
   p,
   isStreaming,
+  clipId,
 }: {
   p: WireframePalette;
   isStreaming: boolean;
+  clipId: string;
 }) => {
-  const clipId = useId();
+  const waveDots: Array<{ key: string; pt: Pt2; cls: string }> = [];
+  for (let col = 0; col < 6; col += 1) {
+    for (let row = 0; row < 2; row += 1) {
+      waveDots.push({
+        key: `${col}-${row}`,
+        pt: proj([-20 + col * 8, -7 + row * 12, 72.2]),
+        cls: `cad-wave-${(col % 6) + 1}`,
+      });
+    }
+  }
+  const screen = buildFrontScreenQuad(-24, 24, 22.2, 57, 69);
+
   return (
-    <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-      {/* Cloud wireframe */}
-      <path
-        d="M174 196h64a16 16 0 0 0 2-31.9 22 22 0 0 0-42.6-6.2A18 18 0 0 0 174 196Z"
-        stroke={p.primary}
-        strokeWidth="1.35"
-        fill={p.accentFill}
-        pathLength="1"
-        className="wf-draw wf-draw-d1"
+    <g>
+      <defs>
+        <clipPath id={clipId}>
+          <polygon points={screen.points} />
+        </clipPath>
+      </defs>
+      {/* Low recessed uplink pad on plinth */}
+      <IsoBox
+        x0={-20}
+        x1={20}
+        y0={-16}
+        y1={16}
+        z0={0}
+        z1={4}
+        p={p}
+        stroke={p.secondary}
+        strokeWidth={0.95}
       />
-      {/* Streaming sine wave vs batch chunks inside cloud */}
+      {/* Vertical encrypted riser connecting pad to floating relay stack */}
+      <path
+        d={pathFrom3D([
+          [0, 0, 4],
+          [0, 0, 36],
+        ])}
+        fill="none"
+        stroke={p.hairline}
+        strokeWidth={1.1}
+        strokeDasharray="3 3"
+      />
+      <MiniPadlock3D cx={0} cy={0} z={13} color={p.primary} p={p} />
+      {/* Lower wafer blade */}
+      <IsoBox
+        x0={-31}
+        x1={31}
+        y0={-22}
+        y1={22}
+        z0={36}
+        z1={48}
+        p={p}
+        stroke={p.secondary}
+        strokeWidth={1.05}
+      />
+      {/* Recessed front vent slots on lower blade */}
+      {[-18, -8, 2, 12].map((vx) => (
+        <path
+          key={vx}
+          d={pathFrom3D([
+            [vx, 22.1, 42],
+            [vx + 6, 22.1, 42],
+          ])}
+          stroke={p.hairline}
+          strokeWidth={1.3}
+          strokeLinecap="round"
+        />
+      ))}
+      {/* Upper active compute blade */}
+      <IsoBox
+        x0={-31}
+        x1={31}
+        y0={-22}
+        y1={22}
+        z0={55}
+        z1={72}
+        p={p}
+        stroke={p.primary}
+        strokeWidth={1.15}
+      />
       {isStreaming ? (
         <g clipPath={`url(#${clipId})`}>
-          <defs>
-            <clipPath id={clipId}>
-              <rect x="174" y="164" width="64" height="24" />
-            </clipPath>
-          </defs>
-          <path
-            d="M170 176c6-10 12 10 18 0s12-10 18 0 12-10 18 0 12-10 18 0 12-10 18 0 12-10 18 0"
-            stroke={p.primary}
-            strokeWidth="1.25"
-            className="wf-scope"
-          />
+          <g className="cad-scope">
+            <path
+              d={`M${screen.leftX - 4} ${screen.midY} Q${screen.leftX + 8} ${screen.midY - 5} ${screen.leftX + 20} ${screen.midY} T${screen.leftX + 44} ${screen.midY} T${screen.leftX + 68} ${screen.midY} T${screen.leftX + 92} ${screen.midY}`}
+              fill="none"
+              stroke={p.primary}
+              strokeWidth={1.15}
+              strokeLinecap="round"
+            />
+          </g>
         </g>
       ) : (
-        <g stroke={p.primary} strokeWidth="2.5">
-          <line x1="186" y1="170" x2="210" y2="170" className="wf-batch-1" />
-          <line x1="186" y1="177" x2="226" y2="177" className="wf-batch-2" />
-          <line x1="186" y1="184" x2="218" y2="184" className="wf-batch-3" />
-        </g>
+        waveDots.map((dot) => (
+          <circle
+            key={dot.key}
+            cx={dot.pt[0]}
+            cy={dot.pt[1]}
+            r={1.3}
+            fill={p.primary}
+            className={dot.cls}
+          />
+        ))
       )}
-      {/* Encrypted uplink lock */}
-      <g transform="translate(120 154)">
-        <circle
-          cx="10"
-          cy="16"
-          r="11"
-          stroke={p.hairline}
-          strokeWidth="1"
-          fill={p.bg}
-        />
-        <rect
-          x="5.5"
-          y="14.5"
-          width="9"
-          height="7"
-          rx="1.5"
-          stroke={p.primary}
-          strokeWidth="1.1"
-        />
-        <path
-          d="M7.5 14.5v-2a2.5 2.5 0 0 1 5 0v2"
-          stroke={p.primary}
-          strokeWidth="1.1"
-        />
-      </g>
-      <text
-        x="206"
-        y="236"
-        textAnchor="middle"
-        fill={p.label}
-        fontSize="8.5"
-        fontFamily="var(--font-data)"
-        letterSpacing="0.16em"
-      >
-        02 CLOUD API
-      </text>
     </g>
   );
+};
+
+const DocumentSlabStation = ({
+  p,
+  cx = 108,
+}: {
+  p: WireframePalette;
+  cx?: number;
+}) => {
+  const caretStart = proj([cx + 7, 11, 21.4]);
+  const caretEnd = proj([cx + 7, 2, 21.4]);
+  return (
+    <g>
+      {/* Subtle ground shadow outline projected onto plinth */}
+      <polygon
+        points={polyPoints([
+          [cx - 23, -24, 0.2],
+          [cx + 23, -24, 0.2],
+          [cx + 23, 24, 0.2],
+          [cx - 23, 24, 0.2],
+        ])}
+        fill="none"
+        stroke={p.subtle}
+        strokeWidth={0.85}
+        strokeDasharray="3 4"
+      />
+      {/* Elevated floating document slab */}
+      <IsoBox
+        x0={cx - 24}
+        x1={cx + 24}
+        y0={-26}
+        y1={26}
+        z0={15}
+        z1={21}
+        p={p}
+        stroke={p.primary}
+        strokeWidth={1.1}
+      />
+      {/* Projected prose lines */}
+      <path
+        d={pathFrom3D([
+          [cx - 14, -15, 21.3],
+          [cx + 12, -15, 21.3],
+        ])}
+        stroke={p.secondary}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        className="cad-line-1"
+      />
+      <path
+        d={pathFrom3D([
+          [cx - 14, -6, 21.3],
+          [cx + 15, -6, 21.3],
+        ])}
+        stroke={p.secondary}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        className="cad-line-2"
+      />
+      <path
+        d={pathFrom3D([
+          [cx - 14, 3, 21.3],
+          [cx + 4, 3, 21.3],
+        ])}
+        stroke={p.secondary}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        className="cad-line-3"
+      />
+      {/* Blinking vertical text-insertion caret */}
+      <line
+        x1={caretStart[0]}
+        y1={caretStart[1]}
+        x2={caretEnd[0]}
+        y2={caretEnd[1]}
+        stroke={p.primary}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        className="cad-caret"
+      />
+    </g>
+  );
+};
+
+const FloorConduit = ({
+  from,
+  to,
+  color,
+  busClass,
+  p,
+}: {
+  from: Pt3;
+  to: Pt3;
+  color: string;
+  busClass: string;
+  p: WireframePalette;
+}) => (
+  <g>
+    <path
+      d={pathFrom3D([from, to])}
+      fill="none"
+      stroke={p.hairline}
+      strokeWidth={1.1}
+      vectorEffect="non-scaling-stroke"
+    />
+    <path
+      d={pathFrom3D([from, to])}
+      fill="none"
+      stroke={color}
+      strokeWidth={1.6}
+      strokeLinecap="round"
+      strokeDasharray="4 14"
+      className={busClass}
+      vectorEffect="non-scaling-stroke"
+    />
+  </g>
+);
+
+const IndexRuler = ({
+  items,
+  p,
+}: {
+  items: ReadonlyArray<{ x: number; label: string }>;
+  p: WireframePalette;
+}) => (
+  <g aria-hidden="true">
+    <line
+      x1={64}
+      y1={266}
+      x2={396}
+      y2={266}
+      stroke={p.subtle}
+      strokeWidth={0.85}
+    />
+    {items.map((item) => (
+      <g key={item.label}>
+        <line
+          x1={item.x}
+          y1={260}
+          x2={item.x}
+          y2={266}
+          stroke={p.hairline}
+          strokeWidth={0.85}
+        />
+        <text
+          x={item.x}
+          y={283}
+          textAnchor="middle"
+          fill={p.label}
+          fontSize="10.2"
+          fontFamily="var(--font-data)"
+          letterSpacing="0.09em"
+        >
+          {item.label}
+        </text>
+      </g>
+    ))}
+  </g>
+);
+
+const getFlowClass = (modelTier: "fast" | "balanced" | "accurate"): string => {
+  if (modelTier === "fast") return "cad-bus-fast";
+  if (modelTier === "accurate") return "cad-bus-slow";
+  return "cad-bus";
 };
 
 export const ProcessingWireframe = ({
@@ -576,294 +978,312 @@ export const ProcessingWireframe = ({
   isStreaming: boolean;
 }) => {
   const p = useWireframePalette();
+  const clipId = useId();
+  const busClass = getFlowClass(modelTier);
+  const micX = proj([-108, 0, 0])[0];
+  const centerX = proj([0, 0, 0])[0];
+  const docX = proj([108, 0, 0])[0];
+
   const isLocal = mode === "local";
-  const ringCount: 1 | 2 | 3 =
-    modelTier === "fast" ? 1 : modelTier === "accurate" ? 3 : 2;
-  const traceColor = isLocal ? p.success : p.primary;
+  const busColor = isLocal ? p.success : p.primary;
 
   return (
-    <Box sx={wireframeSx} aria-hidden="true">
-      <svg
-        viewBox="0 0 420 340"
-        fill="none"
-        role="presentation"
-        focusable="false"
-      >
-        <BlueprintFrame p={p} />
-        {/* Signal traces */}
-        <line
-          x1="100"
-          y1="170"
-          x2="162"
-          y2="170"
-          stroke={p.hairline}
-          strokeWidth="1.1"
+    <Box
+      sx={wireframeSx}
+      role="img"
+      aria-label={
+        isLocal
+          ? "Speech flows from microphone to on-device model inside a private boundary, then to your cursor"
+          : "Speech flows from microphone through an encrypted uplink to your API provider, then to your cursor"
+      }
+    >
+      <svg viewBox="0 0 460 320" xmlns="http://www.w3.org/2000/svg">
+        <SystemPlinth p={p} />
+        <FloorConduit
+          from={[-91, 0, 0.8]}
+          to={isLocal ? [-28, 0, 0.8] : [-21, 0, 0.8]}
+          color={busColor}
+          busClass={busClass}
+          p={p}
         />
-        <line
-          x1="100"
-          y1="170"
-          x2="162"
-          y2="170"
-          stroke={traceColor}
-          strokeWidth="1.4"
-          strokeDasharray="6 10"
-          className="wf-flow"
+        <FloorConduit
+          from={isLocal ? [28, 0, 0.8] : [21, 0, 0.8]}
+          to={[83, 0, 0.8]}
+          color={busColor}
+          busClass={busClass}
+          p={p}
         />
-        <line
-          x1="250"
-          y1="170"
-          x2="314"
-          y2="170"
-          stroke={p.hairline}
-          strokeWidth="1.1"
-        />
-        <line
-          x1="250"
-          y1="170"
-          x2="314"
-          y2="170"
-          stroke={traceColor}
-          strokeWidth="1.4"
-          strokeDasharray="6 10"
-          className="wf-flow-slow"
-        />
-        <MicGlyph p={p} />
+        <MicStation p={p} />
         {isLocal ? (
-          <LocalChipNode p={p} ringCount={ringCount} />
+          <SiliconDieStation p={p} />
         ) : (
-          <ApiCloudNode p={p} isStreaming={isStreaming} />
+          <CloudStackStation p={p} isStreaming={isStreaming} clipId={clipId} />
         )}
-        <DocumentGlyph p={p} />
+        <DocumentSlabStation p={p} />
+        <IndexRuler
+          p={p}
+          items={[
+            { x: micX, label: "01 MIC" },
+            { x: centerX, label: isLocal ? "02 LOCAL DIE" : "02 CLOUD API" },
+            { x: docX, label: "03 CURSOR" },
+          ]}
+        />
       </svg>
     </Box>
   );
 };
 
-const getKeyVaultPalette = (
-  p: WireframePalette,
+const getCredentialsAccent = (
   status: "empty" | "unsaved" | "connected" | "reentry",
-) => {
-  if (status === "connected") {
-    return {
-      ringColor: p.success,
-      keyColor: p.success,
-      keyInnerColor: p.success,
-      dash: undefined,
-      orbitClass: "wf-pulse",
-    };
-  }
-  const pending = status === "unsaved" || status === "reentry";
-  return {
-    ringColor: pending ? p.warning : p.hairline,
-    keyColor: p.primary,
-    keyInnerColor: p.secondary,
-    dash: pending ? "5 5" : undefined,
-    orbitClass: pending ? "wf-spin" : undefined,
-  };
+  p: WireframePalette,
+): string => {
+  if (status === "connected") return p.success;
+  if (status === "unsaved" || status === "reentry") return p.warning;
+  return p.primary;
 };
 
-const KeyVaultNode = ({
-  p,
+const VaultEnclaveStation = ({
   status,
+  accent,
+  p,
 }: {
-  p: WireframePalette;
   status: "empty" | "unsaved" | "connected" | "reentry";
+  accent: string;
+  p: WireframePalette;
 }) => {
-  const { ringColor, keyColor, keyInnerColor, dash, orbitClass } =
-    getKeyVaultPalette(p, status);
+  const isSeated = status === "connected";
+  const isHovering = status === "unsaved" || status === "reentry";
+  const keyLift = isSeated ? 26 : isHovering ? 46 : 0;
+  const screwPts = [
+    [-122, -16],
+    [-70, -16],
+    [-122, 16],
+    [-70, 16],
+  ].map(([sx, sy]) => proj([sx, sy, 38.2]));
 
   return (
-    <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-      {/* Calibration orbit ring */}
-      <circle
-        cx="94"
-        cy="170"
-        r="52"
-        stroke={ringColor}
-        strokeWidth="1.15"
-        strokeDasharray={dash}
-        className={orbitClass}
-      />
-      {/* Shield contour */}
-      <path
-        d="M94 126l32 13v24c0 22-14 37-32 45-18-8-32-23-32-45v-24l32-13Z"
+    <g>
+      <IsoBox
+        x0={-128}
+        x1={-64}
+        y0={-22}
+        y1={22}
+        z0={0}
+        z1={38}
+        p={p}
         stroke={p.primary}
-        strokeWidth="1.3"
-        fill={p.accentFill}
-        pathLength="1"
-        className="wf-draw"
+        strokeWidth={1.15}
       />
-      {/* Wireframe skeleton key */}
-      <circle cx="84" cy="168" r="9" stroke={keyColor} strokeWidth="1.35" />
-      <circle cx="84" cy="168" r="2.5" stroke={keyInnerColor} strokeWidth="1" />
-      <line
-        x1="93"
-        y1="168"
-        x2="115"
-        y2="168"
-        stroke={keyColor}
-        strokeWidth="1.35"
+      {/* Corner machined fastener dots */}
+      {screwPts.map(([ux, uy], i) => (
+        <circle key={i} cx={ux} cy={uy} r={1.1} fill={p.hairline} />
+      ))}
+      {/* Top recessed key-slot channel */}
+      <polygon
+        points={polyPoints([
+          [-104, -5, 38.2],
+          [-88, -5, 38.2],
+          [-88, 5, 38.2],
+          [-104, 5, 38.2],
+        ])}
+        fill={p.bg}
+        stroke={p.secondary}
+        strokeWidth={0.95}
       />
-      <line
-        x1="106"
-        y1="168"
-        x2="106"
-        y2="175"
-        stroke={keyColor}
-        strokeWidth="1.3"
+      {/* Front vertical LED status strip */}
+      <path
+        d={pathFrom3D([
+          [-116, 22.1, 10],
+          [-116, 22.1, 28],
+        ])}
+        stroke={accent}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        className={isHovering ? "cad-led-pulse" : undefined}
       />
-      <line
-        x1="112"
-        y1="168"
-        x2="112"
-        y2="177"
-        stroke={keyColor}
-        strokeWidth="1.3"
-      />
-      <text
-        x="94"
-        y="246"
-        textAnchor="middle"
-        fill={p.label}
-        fontSize="8.5"
-        fontFamily="var(--font-data)"
-        letterSpacing="0.16em"
-      >
-        LOCAL VAULT
-      </text>
+      {/* Key monolith: seated inside slot when connected, hovering when ready, resting flat beside vault when empty */}
+      {status === "empty" ? (
+        <IsoBox
+          x0={-110}
+          x1={-82}
+          y0={30}
+          y1={36}
+          z0={0}
+          z1={5}
+          p={p}
+          stroke={p.secondary}
+          strokeWidth={1}
+        />
+      ) : (
+        <g>
+          <IsoBox
+            x0={-101}
+            x1={-91}
+            y0={-3}
+            y1={3}
+            z0={keyLift}
+            z1={keyLift + 26}
+            p={p}
+            stroke={accent}
+            innerStroke={accent}
+            strokeWidth={1.1}
+          />
+          <IsoBox
+            x0={-104}
+            x1={-88}
+            y0={-4}
+            y1={4}
+            z0={keyLift + 26}
+            z1={keyLift + 33}
+            p={p}
+            stroke={accent}
+            innerStroke={accent}
+            strokeWidth={1.05}
+          />
+        </g>
+      )}
     </g>
   );
 };
 
-const ProviderChamberNode = ({
+const DeepgramScopeStation = ({
+  accent,
+  clipId,
   p,
-  provider,
 }: {
+  accent: string;
+  clipId: string;
   p: WireframePalette;
-  provider: "deepgram" | "groq";
 }) => {
-  const clipId = useId();
+  const screen = buildFrontScreenQuad(72, 120, 22.2, 12, 36);
+  const ledPt = proj([118, 22.2, 41]);
+
   return (
-    <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-      <rect
-        x="266"
-        y="124"
-        width="110"
-        height="92"
-        rx="14"
+    <g>
+      <defs>
+        <clipPath id={clipId}>
+          <polygon points={screen.points} />
+        </clipPath>
+      </defs>
+      {/* Monitor body chassis */}
+      <IsoBox
+        x0={64}
+        x1={128}
+        y0={-22}
+        y1={22}
+        z0={0}
+        z1={46}
+        p={p}
         stroke={p.primary}
-        strokeWidth="1.35"
-        fill={p.accentFill}
-        pathLength="1"
-        className="wf-draw wf-draw-d1"
+        strokeWidth={1.15}
       />
-      {/* Header divider & status pips */}
-      <line
-        x1="266"
-        y1="146"
-        x2="376"
-        y2="146"
-        stroke={p.hairline}
-        strokeWidth="1"
+      {/* Top vent slots */}
+      {[76, 86, 96, 106].map((vx) => (
+        <path
+          key={vx}
+          d={pathFrom3D([
+            [vx, -12, 46.2],
+            [vx, 8, 46.2],
+          ])}
+          stroke={p.hairline}
+          strokeWidth={1.1}
+          strokeLinecap="round"
+        />
+      ))}
+      {/* Bezel outline */}
+      <polygon
+        points={screen.points}
+        fill={p.bg}
+        stroke={p.secondary}
+        strokeWidth={0.95}
       />
-      <circle cx="280" cy="135" r="2.2" stroke={p.secondary} strokeWidth="1" />
-      <circle cx="290" cy="135" r="2.2" stroke={p.secondary} strokeWidth="1" />
-      <text
-        x="362"
-        y="138"
-        textAnchor="end"
-        fill={p.label}
-        fontSize="7.5"
-        fontFamily="var(--font-data)"
-        letterSpacing="0.12em"
-      >
-        {provider === "deepgram" ? "LIVE" : "BATCH"}
-      </text>
-
-      {provider === "deepgram" ? (
-        <g clipPath={`url(#${clipId})`}>
-          <defs>
-            <clipPath id={clipId}>
-              <rect x="278" y="156" width="86" height="48" />
-            </clipPath>
-          </defs>
+      {/* Clipped dual-trace live streaming oscilloscope wave */}
+      <g clipPath={`url(#${clipId})`}>
+        <g className="cad-scope">
           <path
-            d="M270 180c8-18 16 18 24 0s16-18 24 0 16-18 24 0 16-18 24 0 16-18 24 0 16-18 24 0"
+            d={`M${screen.leftX - 8} ${screen.midY} Q${screen.leftX + 4} ${screen.midY - 8.5} ${screen.leftX + 16} ${screen.midY} T${screen.leftX + 40} ${screen.midY} T${screen.leftX + 64} ${screen.midY} T${screen.leftX + 88} ${screen.midY} T${screen.leftX + 112} ${screen.midY}`}
+            fill="none"
             stroke={p.primary}
-            strokeWidth="1.4"
-            className="wf-scope"
+            strokeWidth={1.25}
+            strokeLinecap="round"
           />
           <path
-            d="M270 180c8 10 16-10 24 0s16 10 24 0 16 10 24 0 16 10 24 0 16 10 24 0 16 10 24 0"
-            stroke={p.secondary}
-            strokeWidth="1"
-            className="wf-scope"
+            d={`M${screen.leftX - 8} ${screen.midY} Q${screen.leftX + 4} ${screen.midY + 5} ${screen.leftX + 16} ${screen.midY} T${screen.leftX + 40} ${screen.midY} T${screen.leftX + 64} ${screen.midY} T${screen.leftX + 88} ${screen.midY} T${screen.leftX + 112} ${screen.midY}`}
+            fill="none"
+            stroke={p.hairline}
+            strokeWidth={0.95}
+            strokeLinecap="round"
           />
         </g>
-      ) : (
-        <g stroke={p.primary} strokeWidth="1.2">
-          <rect
-            x="284"
-            y="160"
-            width="74"
-            height="10"
-            rx="3"
-            stroke={p.hairline}
-          />
-          <rect
-            x="284"
-            y="176"
-            width="74"
-            height="10"
-            rx="3"
-            stroke={p.hairline}
-          />
-          <rect
-            x="284"
-            y="192"
-            width="74"
-            height="10"
-            rx="3"
-            stroke={p.hairline}
-          />
-          <line
-            x1="290"
-            y1="165"
-            x2="346"
-            y2="165"
-            strokeWidth="2.4"
-            className="wf-batch-1"
-          />
-          <line
-            x1="290"
-            y1="181"
-            x2="338"
-            y2="181"
-            strokeWidth="2.4"
-            className="wf-batch-2"
-          />
-          <line
-            x1="290"
-            y1="197"
-            x2="352"
-            y2="197"
-            strokeWidth="2.4"
-            className="wf-batch-3"
-          />
-        </g>
-      )}
+      </g>
+      {/* Status LED dot */}
+      <circle cx={ledPt[0]} cy={ledPt[1]} r={2} fill={accent} />
+    </g>
+  );
+};
 
-      <text
-        x="321"
-        y="246"
-        textAnchor="middle"
-        fill={p.label}
-        fontSize="8.5"
-        fontFamily="var(--font-data)"
-        letterSpacing="0.16em"
-      >
-        {provider === "deepgram" ? "DEEPGRAM" : "GROQ"}
-      </text>
+const GroqWaferRackStation = ({
+  accent,
+  p,
+}: {
+  accent: string;
+  p: WireframePalette;
+}) => {
+  const tiers = [
+    { z0: 0, z1: 12 },
+    { z0: 18, z1: 30 },
+    { z0: 36, z1: 48 },
+  ];
+  const matrix: Array<{ key: string; pt: Pt2; cls: string }> = [];
+  for (let col = 0; col < 6; col += 1) {
+    for (let row = 0; row < 3; row += 1) {
+      matrix.push({
+        key: `${col}-${row}`,
+        pt: proj([74 + col * 8.4, -10 + row * 10, 48.2]),
+        cls: `cad-wave-${((col + row) % 6) + 1}`,
+      });
+    }
+  }
+  return (
+    <g>
+      {tiers.map((tier, index) => (
+        <g key={tier.z0}>
+          <IsoBox
+            x0={64}
+            x1={128}
+            y0={-22}
+            y1={22}
+            z0={tier.z0}
+            z1={tier.z1}
+            p={p}
+            stroke={index === tiers.length - 1 ? p.primary : p.secondary}
+            strokeWidth={index === tiers.length - 1 ? 1.15 : 1}
+          />
+          {[74, 88, 102].map((vx) => (
+            <path
+              key={vx}
+              d={pathFrom3D([
+                [vx, 22.1, tier.z0 + 6],
+                [vx + 9, 22.1, tier.z0 + 6],
+              ])}
+              stroke={index === tiers.length - 1 ? accent : p.hairline}
+              strokeWidth={1.3}
+              strokeLinecap="round"
+            />
+          ))}
+        </g>
+      ))}
+      {/* Diagonal batch dot-matrix wave sweep on top LPU wafer */}
+      {matrix.map((dot) => (
+        <circle
+          key={dot.key}
+          cx={dot.pt[0]}
+          cy={dot.pt[1]}
+          r={1.3}
+          fill={accent}
+          className={dot.cls}
+        />
+      ))}
     </g>
   );
 };
@@ -876,128 +1296,77 @@ export const CredentialsWireframe = ({
   status: "empty" | "unsaved" | "connected" | "reentry";
 }) => {
   const p = useWireframePalette();
-  const conduitColor = status === "connected" ? p.success : p.primary;
+  const clipId = useId();
+  const accent = getCredentialsAccent(status, p);
+  const vaultX = proj([-96, 0, 0])[0];
+  const centerX = proj([0, 0, 0])[0];
+  const providerX = proj([96, 0, 0])[0];
+  const busActive = status === "connected" || status === "unsaved";
+  const busClass = status === "connected" ? "cad-bus" : "cad-bus-slow";
 
   return (
-    <Box sx={wireframeSx} aria-hidden="true">
-      <svg
-        viewBox="0 0 420 340"
-        fill="none"
-        role="presentation"
-        focusable="false"
-      >
-        <BlueprintFrame p={p} />
-        {/* Dual-rail direct conduit */}
-        <line
-          x1="150"
-          y1="164"
-          x2="192"
-          y2="164"
+    <Box
+      sx={wireframeSx}
+      role="img"
+      aria-label={
+        provider === "deepgram"
+          ? "API key stored locally connects directly to Deepgram live streaming"
+          : "API key stored locally connects directly to Groq batch transcription"
+      }
+    >
+      <svg viewBox="0 0 460 320" xmlns="http://www.w3.org/2000/svg">
+        <SystemPlinth p={p} />
+        {/* Dual-rail direct conduit along floor plane */}
+        <path
+          d={pathFrom3D([
+            [-64, -4, 0.8],
+            [64, -4, 0.8],
+          ])}
+          fill="none"
           stroke={p.hairline}
-          strokeWidth="1"
-        />
-        <line
-          x1="150"
-          y1="176"
-          x2="192"
-          y2="176"
-          stroke={p.hairline}
-          strokeWidth="1"
-        />
-        <line
-          x1="220"
-          y1="164"
-          x2="262"
-          y2="164"
-          stroke={p.hairline}
-          strokeWidth="1"
-        />
-        <line
-          x1="220"
-          y1="176"
-          x2="262"
-          y2="176"
-          stroke={p.hairline}
-          strokeWidth="1"
-        />
-        <line
-          x1="150"
-          y1="164"
-          x2="192"
-          y2="164"
-          stroke={conduitColor}
-          strokeWidth="1.35"
-          strokeDasharray="6 10"
-          className="wf-flow"
-        />
-        <line
-          x1="150"
-          y1="176"
-          x2="192"
-          y2="176"
-          stroke={conduitColor}
-          strokeWidth="1.2"
-          strokeDasharray="4 12"
-          className="wf-flow-slow"
-        />
-        <line
-          x1="220"
-          y1="164"
-          x2="262"
-          y2="164"
-          stroke={conduitColor}
-          strokeWidth="1.35"
-          strokeDasharray="6 10"
-          className="wf-flow"
-        />
-        <line
-          x1="220"
-          y1="176"
-          x2="262"
-          y2="176"
-          stroke={conduitColor}
-          strokeWidth="1.2"
-          strokeDasharray="4 12"
-          className="wf-flow-slow"
-        />
-        {/* Direct encrypted node */}
-        <rect
-          x="192"
-          y="156"
-          width="28"
-          height="28"
-          rx="7"
-          fill={p.bg}
-          stroke={conduitColor}
-          strokeWidth="1.15"
-        />
-        <rect
-          x="201"
-          y="169"
-          width="10"
-          height="8"
-          rx="1.5"
-          stroke={conduitColor}
-          strokeWidth="1.1"
+          strokeWidth={1}
         />
         <path
-          d="M203 169v-2.2a3 3 0 0 1 6 0V169"
-          stroke={conduitColor}
-          strokeWidth="1.1"
+          d={pathFrom3D([
+            [-64, 4, 0.8],
+            [64, 4, 0.8],
+          ])}
+          fill="none"
+          stroke={p.hairline}
+          strokeWidth={1}
         />
-        <text
-          x="206"
-          y="201"
-          textAnchor="middle"
-          fill={p.label}
-          fontSize="7.5"
-          fontFamily="var(--font-data)"
-          letterSpacing="0.14em"
-        >
-          DIRECT
-        </text>
-        <KeyVaultNode p={p} status={status} />
-        <ProviderChamberNode p={p} provider={provider} />
+        {busActive && (
+          <path
+            d={pathFrom3D([
+              [-64, 0, 0.9],
+              [64, 0, 0.9],
+            ])}
+            fill="none"
+            stroke={accent}
+            strokeWidth={1.65}
+            strokeLinecap="round"
+            strokeDasharray="5 13"
+            className={busClass}
+          />
+        )}
+        <VaultEnclaveStation status={status} accent={accent} p={p} />
+        <MiniPadlock3D cx={0} cy={0} z={0} color={accent} p={p} />
+        {provider === "deepgram" ? (
+          <DeepgramScopeStation accent={accent} clipId={clipId} p={p} />
+        ) : (
+          <GroqWaferRackStation accent={accent} p={p} />
+        )}
+        <IndexRuler
+          p={p}
+          items={[
+            { x: vaultX, label: "LOCAL VAULT" },
+            { x: centerX, label: "DIRECT" },
+            {
+              x: providerX,
+              label: provider === "deepgram" ? "DEEPGRAM" : "GROQ",
+            },
+          ]}
+        />
       </svg>
     </Box>
   );

@@ -175,29 +175,33 @@ const MicWaveformWell = ({
   isStarting,
   startError,
   signalDetected,
+  isDark,
 }: {
   audioLevels: number[];
   isRecording: boolean;
   isStarting: boolean;
   startError: string | null;
   signalDetected: boolean;
+  isDark: boolean;
 }) => {
   const theme = useTheme();
+  const canvasColor = theme.vars?.palette.background.default;
+  const rail = isDark ? hairline.dark(0.1) : hairline.light(0.1);
   return (
     <Box
       sx={{
-        bgcolor: "level2",
-        borderRadius: RADIUS_INPUT,
-        p: 2,
+        py: 2.5,
         position: "relative",
         overflow: "hidden",
+        borderTop: rail,
+        borderBottom: rail,
       }}
     >
       <Box
         sx={{
           position: "relative",
           width: "100%",
-          height: 112,
+          height: 120,
           display: "flex",
           alignItems: "center",
         }}
@@ -206,9 +210,9 @@ const MicWaveformWell = ({
           levels={audioLevels}
           active={isRecording}
           processing={isStarting || (!isRecording && !startError)}
-          width={240}
-          height={72}
-          strokeWidth={1.85}
+          width={280}
+          height={84}
+          strokeWidth={1.75}
           strokeColor={
             signalDetected
               ? theme.vars?.palette.success.main
@@ -225,7 +229,7 @@ const MicWaveformWell = ({
             left: -1,
             right: -1,
             pointerEvents: "none",
-            background: `linear-gradient(90deg, ${theme.vars?.palette.level2} 0%, transparent 16%, transparent 84%, ${theme.vars?.palette.level2} 100%)`,
+            background: `linear-gradient(90deg, ${canvasColor} 0%, transparent 18%, transparent 82%, ${canvasColor} 100%)`,
           }}
         />
       </Box>
@@ -381,19 +385,22 @@ const MicCheckCard = ({
   }
 
   return (
-    <Stack spacing={2} sx={{ width: "100%", maxWidth: 420 }}>
-      <Stack spacing={2.5} sx={cardSx}>
-        <MicCardHeading
-          isStarting={isStarting}
-          signalDetected={signalDetected}
-          startError={startError}
-        />
+    <Stack spacing={2} sx={{ width: "100%", maxWidth: 440, px: 1.5, py: 2 }}>
+      <Stack spacing={2.25}>
+        <Box sx={{ display: "flex", justifyContent: "center" }}>
+          <MicCardHeading
+            isStarting={isStarting}
+            signalDetected={signalDetected}
+            startError={startError}
+          />
+        </Box>
         <MicWaveformWell
           audioLevels={audioLevels}
           isRecording={isRecording}
           isStarting={isStarting}
           startError={startError}
           signalDetected={signalDetected}
+          isDark={isDark}
         />
         <MicCardFooter
           activeDeviceLabel={activeDeviceLabel}
