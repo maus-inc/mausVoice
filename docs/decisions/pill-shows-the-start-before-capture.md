@@ -36,8 +36,20 @@ take, while the log said the recording was running.
 
 **The start writes a phase before any pre-capture work.** Dictation mode sends
 `loading` with the stage label "Starting" as soon as the start is admitted, and
-the existing `recording` write replaces it when `start_recording` is dispatched.
-Agent mode keeps its own presentation because it owns its surface.
+the `recording` phase replaces it when `start_recording` returns and capture is
+open. Agent mode keeps its own presentation because it owns its surface.
+
+**The recording phase waits for capture to open.** It is written after
+`commitNativeStart`, not beside the start. The device-open window is the press
+being prepared, and a pill that says "Recording" while the device is still
+opening describes a recording that does not exist yet. The write still goes
+through the phase bookkeeper, so an idle retry issued before it cannot land
+after it.
+
+**The take's own limits start when capture opens.** The duration timers and the
+volume dim start before the session hook, not after it. The hook can wait on a
+first-run model download, and holding the limit and the dim behind that wait
+left the microphone open with neither.
 
 **The local model warm runs after capture, never in front of it.**
 `onBeforeRecordingStart` subscribes and nothing else. `onRecordingStart` listens,
@@ -47,9 +59,13 @@ the download is covered by the stop path's own readiness check, which joins the
 same download.
 
 **A stop with no live native recording cancels the start.** `captureStopForTake`
-reads `hasLiveNativeRecording()` before it invokes the native stop. Nothing was
-captured in that window, so there is no take to finalize; the abort path owns the
-idle, and no empty transcription runs.
+reads `hasLiveNativeRecording()` before it invokes the native stop. Until the
+start reserves its generation there is no stop command to address, so there is
+no take to finalize; the abort path owns the idle, and no empty transcription
+runs. A stop that lands after the reservation but before `start_recording`
+returns stays a take on purpose: the device may already be open, and
+`stop_or_recover_scoped` seals what it captured. Cancelling there would throw
+away real audio to avoid a short transcript.
 
 **A superseded start does not clean its session up.** The start tail that runs
 after `onRecordingStart` used to call `session.cleanup()` whenever the recording
@@ -72,13 +88,17 @@ The pill is non-idle from the moment a start is admitted, so a press always has
 a visible answer, and "Starting" is distinct from "Recording" and from
 "Finalizing audio".
 
-The `recording` phase is still written in parallel with `start_recording`, not
-after it, so a cold device that takes seconds to open shows recording before the
-first sample can flow. That is deliberate: waiting for the open before painting
-would delay the acknowledgement the press needs, and
-[warm-microphone-policy](warm-microphone-policy.md) already treats the open as
-the dominant cost. The alternative is on the table if the first-sample delay is
-ever made visible some other way.
+"Starting" now covers the whole device open, which on a cold WASAPI device can
+be over a second, and "Recording" appears only once `start_recording` has
+returned. The acknowledgement the press needs is the loading phase, which is
+already on screen from before the style load, so nothing is delayed by waiting
+for the open before painting the recording.
+
+The duration limit and the volume dim start when capture opens rather than when
+the session hook returns, so a first-run download no longer leaves the
+microphone open without either. A start superseded during that hook keeps those
+timers running only until the abort that superseded it clears them, which it
+always does.
 
 A detached take still lets the pill go idle while its transcript is produced.
 That is the split [dictation-finalize-after-release](dictation-finalize-after-release.md)

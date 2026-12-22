@@ -4277,34 +4277,26 @@ export const DictationSideEffects = () => {
           session.cleanup();
           return;
         }
-        const [, startRecordingResult] = await Promise.all([
-          // The recording phase goes through the bookkeeper like every other
-          // write to the pill: a failed idle retry issued before it must not
-          // land after it and store idle over a live recording.
-          orderExternalPhaseWrite(phaseBookkeeperRef.current, "recording", () =>
-            strategy.setPhase("recording"),
-          ),
-          settleRecordingStart(
-            invokeGuardedRecordingStart(preferredMicrophone, {
-              onAdmission: (handle) => {
-                chunkAdmission = handle;
-              },
-              keepFromSample,
-            }).then((result) => {
-              // Track the admission before anything can abort this start, so a
-              // stop that lands now addresses the stream this start opened.
-              trackNativeStartHandle(
-                nativeStartOwnerRef,
-                operationId,
-                result.handle,
-              );
-              return result;
-            }),
-            isCurrentStart,
-            startProviderRecordingTimers,
-            () => stopOwnedNativeStart(nativeStartOwnerRef, operationId),
-          ),
-        ]);
+        const startRecordingResult = await settleRecordingStart(
+          invokeGuardedRecordingStart(preferredMicrophone, {
+            onAdmission: (handle) => {
+              chunkAdmission = handle;
+            },
+            keepFromSample,
+          }).then((result) => {
+            // Track the admission before anything can abort this start, so a
+            // stop that lands now addresses the stream this start opened.
+            trackNativeStartHandle(
+              nativeStartOwnerRef,
+              operationId,
+              result.handle,
+            );
+            return result;
+          }),
+          isCurrentStart,
+          startProviderRecordingTimers,
+          () => stopOwnedNativeStart(nativeStartOwnerRef, operationId),
+        );
 
         const sampleRate = startRecordingResult.sampleRate;
         startupAudioBuffer.setSampleRate(sampleRate);
@@ -4324,6 +4316,25 @@ export const DictationSideEffects = () => {
           return;
         }
         commitNativeStart(nativeStartOwnerRef, operationId);
+        // The pill can only name a recording that exists, so the recording
+        // phase replaces "Starting" here, where `start_recording` has returned
+        // and capture is open. Issuing it beside the start instead left the
+        // device-open window claiming a recording it did not have. The write
+        // still goes through the bookkeeper, so a failed idle retry issued
+        // before it cannot land after it and store idle over a live recording.
+        await orderExternalPhaseWrite(
+          phaseBookkeeperRef.current,
+          "recording",
+          () => strategy.setPhase("recording"),
+        );
+        if (!isCurrentStart()) {
+          // Capture opened, but something took over this start while the phase
+          // was being written. Whoever invalidated it owns the teardown.
+          getLogger().warning(
+            "Recording start superseded as the recording phase was written",
+          );
+          return;
+        }
         const startedSession = session;
         const sessionKind = resolveTranscriptionSessionKind({
           mode: transcriptPrefs.mode,
@@ -4388,6 +4399,12 @@ export const DictationSideEffects = () => {
           return;
         }
 
+        // Capture is open, so the take's own limits start counting now. The
+        // session hook below can wait on a first-run model download, and
+        // holding the duration limit and the volume dim behind that wait left
+        // the microphone open with neither.
+        startActiveRecordingEffects();
+
         // The language is part of the recording: a take that outlives the pill
         // must not be transcribed in whatever language is selected when its
         // audio finally reaches the provider.
@@ -4396,21 +4413,19 @@ export const DictationSideEffects = () => {
         });
 
         if (!isCurrentStart()) {
-          getLogger().warning(
-            "Session was aborted while starting; skipping timers",
-          );
+          getLogger().warning("Session was aborted while starting");
           // The session is not cleaned up here on purpose. Every path that
           // invalidated this start already owns the teardown: an abort calls
-          // `session.cleanup()` itself, and a stop hands the session to its
-          // take, whose finalize cleans up in its own `finally`. A second
-          // cleanup here aborts the take's request scope, which discards the
-          // transcript the user is still waiting for. The window is longest on
-          // a first local run, where this wait is a model download.
+          // `session.cleanup()` itself and clears the timers, and a stop hands
+          // the session to its take, whose finalize cleans up in its own
+          // `finally`. A second cleanup here aborts the take's request scope,
+          // which discards the transcript the user is still waiting for. The
+          // window is longest on a first local run, where this wait is a model
+          // download.
           return;
         }
 
         replayStartupAudio();
-        startActiveRecordingEffects();
       } catch (error) {
         handleStartFailure(error, activeSession, operationId);
       }

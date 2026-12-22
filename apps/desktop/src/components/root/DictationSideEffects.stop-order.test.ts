@@ -280,19 +280,24 @@ describe("start path pill ordering", () => {
     const label = body.indexOf('defaultMessage: "Starting"');
     const announce = body.indexOf('sendPhaseToPill("loading")');
     const preCapture = body.indexOf("await runPreCaptureSetup(session)");
-    const recording = body.indexOf('"recording", () =>');
+    const opened = body.indexOf("commitNativeStart(nativeStartOwnerRef");
+    const recording = body.indexOf('"recording"');
     expect(label).toBeGreaterThanOrEqual(0);
     expect(announce).toBeGreaterThanOrEqual(0);
     // Both waits have to exist before they can be compared: an `indexOf` of -1
     // would satisfy every ordering assertion below while the step it names was
     // gone.
     expect(preCapture).toBeGreaterThanOrEqual(0);
+    expect(opened).toBeGreaterThanOrEqual(0);
     expect(recording).toBeGreaterThanOrEqual(0);
     // The label is stored before the phase draws it, as it is at stop.
     expect(label).toBeLessThan(announce);
     expect(announce).toBeLessThan(preCapture);
-    // The recording phase replaces the start phase, never the other way round.
+    // The recording phase replaces the start phase, never the other way round,
+    // and it waits for capture to open: the device-open window is the press
+    // being prepared, not a recording.
     expect(recording).toBeGreaterThan(preCapture);
+    expect(recording).toBeGreaterThan(opened);
   });
 
   it("leaves a captured take's session to its own finalize", () => {
@@ -310,9 +315,11 @@ describe("start path pill ordering", () => {
     expect(staleBranch).not.toContain("cleanupStartedSession()");
   });
 
-  it("cancels a stop that lands before the microphone opened", () => {
-    // A press during preparation has no audio behind it. Taking it as a take
-    // would finalize empty audio and publish idle from the detached path.
+  it("cancels a stop that lands before the start reserves its capture", () => {
+    // A press during preparation has no audio behind it and no stop command to
+    // address. Taking it as a take would finalize empty audio and publish idle
+    // from the detached path. A stop after the reservation is a real take on
+    // purpose: the device may already be open, and its audio is kept.
     const body = captureStopForTakeBody();
     const liveness = body.indexOf("hasLiveNativeRecording()");
     const stop = body.indexOf("await captureStopRecordingInfo()");
