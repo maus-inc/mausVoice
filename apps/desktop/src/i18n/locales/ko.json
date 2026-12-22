@@ -963,6 +963,8 @@
   "open_the_current_assistant_conversation_in_the_main_window": "현재 어시스턴트 대화를 메인 창에서 열기",
   "open_the_dictionary_page_and_add_a_glossary_term_or_replacem": "사전 페이지를 열고 용어집 용어 또는 교체 규칙을 추가하세요.",
   "open_the_file": "파일 열기",
+  "open_transcription_details": "음성 인식 세부 정보 열기",
+  "open_transcription_details_from_date_at_time_preview": "{date} {time} 음성 인식 세부 정보 열기: {preview}",
   "openai_whisper_multilingual_ggml": "OpenAI Whisper (다국어 GGML)",
   "opening_chats_changes_the_focused_app_copy_this_text_then_fo": "채팅을 열면 포커스된 앱이 바뀝니다. 이 텍스트를 복사한 다음 대상 앱에 포커스를 맞추고 거기에 붙여넣으세요.",
   "opening_installer": "설치 프로그램을 여는 중...",

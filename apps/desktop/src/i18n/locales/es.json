@@ -963,6 +963,8 @@
   "open_the_current_assistant_conversation_in_the_main_window": "Abrir la conversación actual del asistente en la ventana principal.",
   "open_the_dictionary_page_and_add_a_glossary_term_or_replacem": "Abre la página del Diccionario y agrega un término de glosario o una regla de sustitución.",
   "open_the_file": "Abrir el archivo",
+  "open_transcription_details": "Abrir detalles de transcripción",
+  "open_transcription_details_from_date_at_time_preview": "Abrir detalles de transcripción del {date} a las {time}: {preview}",
   "openai_whisper_multilingual_ggml": "OpenAI Whisper (Multilingüe GGML)",
   "opening_chats_changes_the_focused_app_copy_this_text_then_fo": "Abrir Chats cambia la aplicación enfocada. Copia este texto, luego enfoca el destino y pégalo allí.",
   "opening_installer": "Abriendo el instalador...",

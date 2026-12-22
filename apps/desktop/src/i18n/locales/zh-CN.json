@@ -963,6 +963,8 @@
   "open_the_current_assistant_conversation_in_the_main_window": "在主窗口中打开当前助手对话。",
   "open_the_dictionary_page_and_add_a_glossary_term_or_replacem": "打开词典页面并添加词汇表术语或替换规则。",
   "open_the_file": "打开文件",
+  "open_transcription_details": "打开转录详情",
+  "open_transcription_details_from_date_at_time_preview": "打开{date} {time}的转录详情：{preview}",
   "openai_whisper_multilingual_ggml": "OpenAI Whisper（多语言 GGML）",
   "opening_chats_changes_the_focused_app_copy_this_text_then_fo": "打开聊天会改变当前聚焦的应用。请复制此文本，然后聚焦目标应用并在其中粘贴。",
   "opening_installer": "正在打开安装程序...",
