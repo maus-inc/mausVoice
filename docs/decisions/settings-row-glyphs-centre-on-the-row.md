@@ -18,6 +18,16 @@ and a two-line description, and on the Fast styling toggle row. Two rows in one
 group also disagree about where their glyphs sit, because one label wraps and
 the next does not.
 
+Issue #510 asks for the opposite rule: centre every settings row's glyph
+against the full row height, described rows and single-line rows alike, and
+remove the first-line assertion from the design docs. It names the AI models
+page and the Fast styling toggle row, and it asks for long descriptions and
+narrow windows to keep the same alignment. The visual-verification record for
+issue #369 had recommended pinning every mark to its title's first line to
+bring a 364px panel row's mark near its title. #510 supersedes that
+recommendation: the tall `voquill_migration` panel row now carries its mark at
+the panel's middle, which is what centring against the full row height means.
+
 ## Decision
 
 Centre every glyph against the full row height. `leadingSlotSx` no longer takes
