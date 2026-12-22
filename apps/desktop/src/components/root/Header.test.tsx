@@ -123,6 +123,17 @@ describe("AppHeader", () => {
     expect(button.getAttribute("aria-expanded")).toBeNull();
   });
 
+  it("names the action without reading the avatar initials", async () => {
+    await renderHeader();
+    const button = profileButton();
+    const decorativeAvatar = requireElement(
+      button.querySelector('[aria-hidden="true"]'),
+      "the decorative avatar",
+    );
+    expect(decorativeAvatar.querySelector(".MuiAvatar-root")).not.toBeNull();
+    expect(button.textContent).toContain("Edit profile");
+  });
+
   it("returns focus to the header control when the dialog closes", async () => {
     await renderHeaderAndProfile();
     const button = profileButton();

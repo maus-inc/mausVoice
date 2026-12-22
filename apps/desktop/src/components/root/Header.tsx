@@ -5,6 +5,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { useAsyncData } from "../../hooks/async.hooks";
 import { useIsOnboarded, useMyProfileImage } from "../../hooks/user.hooks";
 import { produceAppState, useAppStore } from "../../store";
+import { visuallyHidden } from "../../styles/a11y";
 import { getEffectivePlan, planToDisplayName } from "../../utils/member.utils";
 import { getMyUser, getMyUserFirstName } from "../../utils/user.utils";
 import { UserAvatar } from "../common/UserAvatar";
@@ -118,7 +119,11 @@ export const AppHeader = () => {
             gap: 1.5,
           }}
         >
-          <UserAvatar name={initialsSource} src={profileImage} size={24} />
+          {/* The initials repeat the name beside them, so they stay out of the
+              control's accessible name. */}
+          <Box component="span" aria-hidden sx={{ display: "inline-flex" }}>
+            <UserAvatar name={initialsSource} src={profileImage} size={24} />
+          </Box>
           <Stack
             spacing={0.5}
             sx={{
@@ -147,6 +152,9 @@ export const AppHeader = () => {
               {planName}
             </Typography>
           </Stack>
+          <Typography component="span" sx={visuallyHidden}>
+            <FormattedMessage defaultMessage="Edit profile" />
+          </Typography>
         </Button>
       </Stack>
     );
