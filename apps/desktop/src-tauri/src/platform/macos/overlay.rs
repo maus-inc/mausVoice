@@ -199,16 +199,17 @@ pub fn notify_pill_window_size(app: &tauri::AppHandle, size: &PillWindowSize) {
     }
 }
 
-pub fn notify_assistant_state(app: &tauri::AppHandle, payload: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<MacosPill>>() {
-        match serde_json::from_str::<InMessage>(payload) {
-            Ok(msg) => pill.send_or_log(msg),
-            // The payload is built by the desktop side, so a parse failure is a
-            // bug in that builder. Saying so beats a pill that quietly stops
-            // following the assistant.
-            Err(err) => log::warn!("Ignoring malformed assistant state: {err}"),
-        }
-    }
+pub fn notify_assistant_state(app: &tauri::AppHandle, payload: &str) -> Result<(), String> {
+    let pill = app
+        .try_state::<std::sync::Arc<MacosPill>>()
+        .ok_or_else(|| "no managed macOS pill to notify".to_string())?;
+    // The payload is built by the desktop side, so a parse failure is a bug in
+    // that builder rather than a pill that stopped following the assistant.
+    let msg = serde_json::from_str::<InMessage>(payload)
+        .map_err(|err| format!("malformed assistant state: {err}"))?;
+    // The caller may have another surface to fall back to, so the delivery
+    // result is returned rather than logged and dropped here.
+    pill.send(msg)
 }
 
 pub fn notify_request_position(app: &tauri::AppHandle) -> Result<(), String> {
