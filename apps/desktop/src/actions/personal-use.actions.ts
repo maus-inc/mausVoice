@@ -98,19 +98,23 @@ const upsertPersonalDeepgramApiKey = async (
   return updateApiKey(updatePayload);
 };
 
-// Post-processing + agent default to the personal Groq key. Only changed when
-// currently unset or already pointing at an owned Groq key; an unrelated
-// user-selected key is preserved.
+// Post-processing + agent default to the personal Groq key. Only an unset
+// mode, or API mode already pointing at an owned Groq key (or no key), is
+// changed; an unrelated user-selected key is preserved. An explicit non-API
+// mode is a choice the person made — Local or Off post-processing, Off or
+// OpenClaw agent — so it is never read as "unset" merely because the key it
+// still names from API days is the personal one, or because no key is named.
 const applyPersonalGenerationDefaults = async (
   groqApiKey: ApiKey,
 ): Promise<void> => {
   const prefs = getAppState().userPrefs;
   const ownedGroqIds = new Set([PERSONAL_GROQ_API_KEY_ID, groqApiKey.id]);
 
-  const isOwnedOrUnset = (
+  const shouldPointAtPersonalKey = (
     mode: string | null | undefined,
     apiKeyId: string | null | undefined,
-  ): boolean => !mode || !apiKeyId || ownedGroqIds.has(apiKeyId);
+  ): boolean =>
+    !mode || (mode === "api" && (!apiKeyId || ownedGroqIds.has(apiKeyId)));
 
   const alreadyGroq = (
     mode: string | null | undefined,
@@ -118,10 +122,12 @@ const applyPersonalGenerationDefaults = async (
   ): boolean => mode === "api" && apiKeyId === groqApiKey.id;
 
   const shouldSetPostProcessing =
-    isOwnedOrUnset(prefs?.postProcessingMode, prefs?.postProcessingApiKeyId) &&
-    !alreadyGroq(prefs?.postProcessingMode, prefs?.postProcessingApiKeyId);
+    shouldPointAtPersonalKey(
+      prefs?.postProcessingMode,
+      prefs?.postProcessingApiKeyId,
+    ) && !alreadyGroq(prefs?.postProcessingMode, prefs?.postProcessingApiKeyId);
   const shouldSetAgent =
-    isOwnedOrUnset(prefs?.agentMode, prefs?.agentModeApiKeyId) &&
+    shouldPointAtPersonalKey(prefs?.agentMode, prefs?.agentModeApiKeyId) &&
     !alreadyGroq(prefs?.agentMode, prefs?.agentModeApiKeyId);
 
   if (!shouldSetPostProcessing && !shouldSetAgent) {
