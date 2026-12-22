@@ -395,6 +395,24 @@ impl PillState {
     }
 
     pub(crate) fn needs_redraw(&self) -> bool {
+        // The click's press clock decays on its own schedule with no spring
+        // velocity to report here, so without this check the restore after
+        // release would freeze at the last painted frame. The threshold is
+        // below anything the eye can read: 1e-5 of scale, reached well before
+        // the curve's tail would otherwise keep an idle pill repainting. The
+        // frame that crosses the threshold draws once more so the last
+        // painted state is the uncompressed one. This check runs first so
+        // every frame painted while the dip is still readable arms that final
+        // paint, even when an earlier condition below ends on the crossing
+        // tick and would otherwise return before the clock was seen.
+        if self.press_feedback.dip(0.0) > 1e-5 {
+            self.press_paint_pending.set(true);
+            return true;
+        }
+        if self.press_paint_pending.replace(false) {
+            return true;
+        }
+
         if self.dirty.get() {
             return true;
         }
@@ -441,21 +459,6 @@ impl PillState {
         if self.inflate_velocity.get() != 0.0 {
             return true;
         }
-        // The click's press clock decays on its own schedule with no spring
-        // velocity to report here, so without this check the restore after
-        // release would freeze at the last painted frame. The threshold is
-        // below anything the eye can read: 1e-5 of scale, reached well before
-        // the curve's tail would otherwise keep an idle pill repainting. The
-        // frame that crosses the threshold draws once more so the last
-        // painted state is the uncompressed one.
-        if self.press_feedback.dip(0.0) > 1e-5 {
-            self.press_paint_pending.set(true);
-            return true;
-        }
-        if self.press_paint_pending.replace(false) {
-            return true;
-        }
-
         // Active visual effects
         if self.fireworks_active.get() {
             return true;

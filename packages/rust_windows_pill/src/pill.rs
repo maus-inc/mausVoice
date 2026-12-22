@@ -3914,6 +3914,47 @@ mod tests {
         assert!(!state.needs_redraw());
     }
 
+    /// Another redraw condition can end on the very tick the press clock
+    /// crosses the readable threshold; the final uncompressed frame is still
+    /// owed and must paint before the pill rests.
+    #[test]
+    fn the_final_uncompressed_frame_survives_a_condition_ending_on_the_crossing() {
+        let state = initial_state(None, None, None, None);
+        state.dirty.set(false);
+        let frame = 1.0 / 60.0;
+
+        for _ in 0..6 {
+            state.press_feedback.tick(true, frame);
+        }
+        state.press_feedback.tick(false, frame);
+        assert!(state.press_feedback.dip(0.0) > 1e-5);
+
+        // A second condition keeps frames coming while the clock decays.
+        state.pause_velocity.set(2.0);
+        let mut painted_at_rest = false;
+        let mut frames = 0;
+        loop {
+            state.press_feedback.tick(false, frame);
+            if state.press_feedback.dip(0.0) <= 1e-5 {
+                // The other condition ends on the crossing tick.
+                state.pause_velocity.set(0.0);
+            }
+            if !state.needs_redraw() {
+                break;
+            }
+            frames += 1;
+            assert!(frames < 200, "the restore must stop asking for frames");
+            if state.press_feedback.dip(0.0) <= 1e-5 {
+                painted_at_rest = true;
+            }
+        }
+        assert!(
+            painted_at_rest,
+            "the final painted frame must be at or below the readable threshold"
+        );
+        assert!(!state.needs_redraw());
+    }
+
     #[test]
     fn failed_animation_query_preserves_the_last_successful_preference() {
         let cache = Cell::new(false);
