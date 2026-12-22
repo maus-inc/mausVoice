@@ -1368,10 +1368,7 @@ fn tick(state: &PillState, dt: f64) {
         dt,
     );
 
-    // The pause/cancel/scroll springs, the inflate spring and the ring step
-    // exactly once per frame: `tick_hold_and_ring` owns their policy in
-    // rust_pill_shared, and a second copy of the same springs here would
-    // advance them at twice dt.
+    // The Win32 frame steps the shared pause/cancel/scroll, inflate and ring springs exactly once through `tick_hold_and_ring`; a second copy here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
 }
 
@@ -3878,7 +3875,7 @@ mod tests {
 
         // After the release the clock decays on its own; once it passes the
         // readable threshold the idle pill culls frames again.
-        for _ in 0..120 {
+        for _ in 0..100 {
             state.press_feedback.tick(false, 1.0 / 60.0);
         }
         assert!(state.press_feedback.dip(0.0) < 1e-5);

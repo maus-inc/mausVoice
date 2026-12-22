@@ -104,9 +104,8 @@ pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f
     // it diagonally, the way a physical pill would.
     // A brief anticipation dip on press: the pill "gives" a little before it
     // inflates, so the press registers physically. It decays in ~70ms and is
-    // suppressed as soon as the inflate spring takes over. The clock is the
-    // physical pointer's under GTK, so the release restores along the same
-    // curve instead of snapping back to full size before GTK lays it out.
+    // suppressed as soon as the inflate spring takes over. GTK's clock is
+    // the pointer's, so GTK eases the release back instead of snapping.
     let dip = state.press_feedback.dip(inflate);
     let scale = (1.0 + inflate * DRAG_INFLATE_SCALE) * (1.0 - dip);
     let pill_w = base_w * scale;

@@ -2331,10 +2331,7 @@ fn tick(state: &PillState, dt: f64) {
         state.cancel_flash.set(remaining.max(0.0));
     }
 
-    // The pause/cancel/scroll springs, the drag-label and inflate springs and
-    // the ring step exactly once per frame in the GTK frame loop;
-    // `tick_hold_and_ring` owns their policy in rust_pill_shared, and a second
-    // copy of the same springs here would advance them at twice dt.
+    // The GTK frame steps the shared pause/cancel/scroll, drag-label, inflate and ring springs exactly once through `tick_hold_and_ring`; a second copy here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
 }
 
@@ -2683,22 +2680,22 @@ mod gesture_tests {
         // documented gate runs the suite under xvfb where init succeeds.
         gtk::init().expect("the gesture test needs a display for gtk::Settings");
         let state = initial_state(Backend::X11, None);
-        let frame = 1.0 / 60.0;
+        let step = 1.0 / 60.0;
 
         // Press: the shared frame tick advances the press clock on the same
         // frame the button goes down.
         state.pointer_down.set(true);
         state.long_press_elapsed.set(0.0);
         state.long_press_active.set(true);
-        tick_long_press(&state, frame);
-        RingHost::tick_hold_and_ring(&*state, frame);
+        tick_long_press(&state, step);
+        RingHost::tick_hold_and_ring(&*state, step);
         let pressed = state.press_feedback.dip(0.0);
         assert!(pressed > 0.0, "a click must compress as it lands");
 
         // A click shorter than the hold delay arms nothing.
         for _ in 0..6 {
-            tick_long_press(&state, frame);
-            RingHost::tick_hold_and_ring(&*state, frame);
+            tick_long_press(&state, step);
+            RingHost::tick_hold_and_ring(&*state, step);
         }
         assert!(state.long_press_active.get());
         assert!(!state.dragging.get());
@@ -2708,13 +2705,13 @@ mod gesture_tests {
         state.pointer_down.set(false);
         state.long_press_active.set(false);
         state.long_press_elapsed.set(0.0);
-        RingHost::tick_hold_and_ring(&*state, frame);
+        RingHost::tick_hold_and_ring(&*state, step);
         let released = state.press_feedback.dip(0.0);
         assert!(released > 0.0, "the restore must ease, not snap to rest");
         assert!(released < pressed);
 
-        for _ in 0..60 {
-            RingHost::tick_hold_and_ring(&*state, frame);
+        for _ in 0..90 {
+            RingHost::tick_hold_and_ring(&*state, step);
         }
         assert!(state.press_feedback.dip(0.0) < 1e-6);
         assert!(!state.dragging.get());

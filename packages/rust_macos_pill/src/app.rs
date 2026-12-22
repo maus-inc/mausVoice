@@ -1800,10 +1800,7 @@ fn tick(state: &PillState, window: id, dt: f64) {
         dt,
     );
 
-    // The pause/cancel/scroll springs, the drag-label and inflate springs and
-    // the ring step exactly once per frame in the AppKit frame loop;
-    // `tick_hold_and_ring` owns their policy in rust_pill_shared, and a second
-    // copy of the same springs here would advance them at twice dt.
+    // The AppKit frame steps the shared pause/cancel/scroll, drag-label, inflate and ring springs exactly once through `tick_hold_and_ring`; a second copy here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
 }
 
