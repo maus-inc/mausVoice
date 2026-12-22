@@ -74,6 +74,12 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
 /** A destructive row's glyph, in the palette's destructive colour. */
 const dangerSlotSx: SystemStyleObject<Theme> = { color: "error.main" };
 
+/** The leading slot for one row, tinted for a destructive action. */
+const leadingSlotSxFor = (
+  iconTone: SettingIconTone | undefined,
+): SystemStyleObject<Theme>[] =>
+  iconTone === "danger" ? [leadingSlotSx, dangerSlotSx] : [leadingSlotSx];
+
 const highlightSx: SxProps<Theme> = {
   outline: "2px solid",
   outlineColor: "primary.main",
@@ -343,11 +349,7 @@ export const SettingRow = ({
   // label is invalid markup.
   const body = (
     <>
-      <Box
-        component="span"
-        aria-hidden
-        sx={[leadingSlotSx, ...(iconTone === "danger" ? [dangerSlotSx] : [])]}
-      >
+      <Box component="span" aria-hidden sx={leadingSlotSxFor(iconTone)}>
         {icon}
       </Box>
       <SettingRowText
@@ -517,11 +519,7 @@ export const SettingToggleRow = ({
         ...(highlight ? [highlightSx] : []),
       ]}
     >
-      <Box
-        component="span"
-        aria-hidden
-        sx={[leadingSlotSx, ...(iconTone === "danger" ? [dangerSlotSx] : [])]}
-      >
+      <Box component="span" aria-hidden sx={leadingSlotSxFor(iconTone)}>
         {icon}
       </Box>
       <SettingRowText
