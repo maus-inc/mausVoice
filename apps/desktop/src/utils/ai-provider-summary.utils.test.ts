@@ -1,4 +1,9 @@
-import type { ApiKey, ApiKeyProvider } from "@maus-inc/types";
+import type {
+  ApiKey,
+  ApiKeyProvider,
+  PostProcessingMode,
+  TranscriptionMode,
+} from "@maus-inc/types";
 import { describe, expect, it } from "vitest";
 import {
   resolveAiProviderSummary,
@@ -61,7 +66,7 @@ const supportsTask =
 
 type TranscriptionOverrides = {
   task: "transcription";
-  mode?: "local" | "api";
+  mode?: TranscriptionMode;
   willRun?: (provider: ApiKeyProvider) => boolean;
 } & Partial<{
   apiKeysStatus: "success" | "idle" | "loading" | "error";
@@ -73,7 +78,7 @@ type TranscriptionOverrides = {
 
 type PostProcessingOverrides = {
   task: "post-processing";
-  mode?: "api" | "local" | "none";
+  mode?: PostProcessingMode;
   willRun?: (provider: ApiKeyProvider) => boolean;
 } & Partial<{
   apiKeysStatus: "success" | "idle" | "loading" | "error";
