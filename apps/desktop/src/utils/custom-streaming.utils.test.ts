@@ -344,6 +344,82 @@ describe("custom streaming configuration", () => {
     }
   });
 
+  it.each([
+    {
+      description: "an oversized content-length response",
+      status: 200,
+      headers: new Headers({ "content-length": String(65 * 1_024) }),
+      expectedError: "Token endpoint response exceeded 64 KiB.",
+    },
+    {
+      description: "an unsuccessful response",
+      status: 401,
+      headers: new Headers(),
+      expectedError: "Token endpoint returned HTTP 401.",
+    },
+  ])(
+    "does not wait for stalled body cancellation when handling $description",
+    async ({ status, headers, expectedError }) => {
+      let cancelCalled = false;
+      let resolveCancellation!: () => void;
+      const cancellation = new Promise<void>((resolve) => {
+        resolveCancellation = resolve;
+      });
+      const stalledBody = new ReadableStream<Uint8Array>({
+        cancel: () => {
+          cancelCalled = true;
+          return cancellation;
+        },
+      });
+      const fetcher = vi
+        .fn()
+        .mockResolvedValue(
+          new Response(stalledBody, { status, headers }),
+        ) as unknown as typeof fetch;
+      const tokenConfig = {
+        ...config(),
+        auth: {
+          type: "temporary-token" as const,
+          tokenUrl: "https://api.deepgram.com/session-token",
+          tokenPath: "token",
+          tokenPayload: {},
+          tokenTarget: "bearer" as const,
+          timeoutMs: 5_000,
+        },
+      };
+
+      const pending = resolveCustomWebSocketConnectArgs(
+        tokenConfig,
+        "long-lived-api-key",
+        context,
+        fetcher,
+      );
+      const settled = pending.then(
+        () => ({ kind: "resolved" as const }),
+        (error: unknown) => ({ kind: "rejected" as const, error }),
+      );
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      const outcome = await Promise.race([
+        settled,
+        new Promise<{ kind: "stalled" }>((resolve) => {
+          timeoutId = setTimeout(() => resolve({ kind: "stalled" }), 100);
+        }),
+      ]);
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+      if (outcome.kind === "stalled") {
+        // Release the deliberately wedged mock so a regression fails cleanly.
+        resolveCancellation();
+        await pending.catch(() => undefined);
+      }
+
+      expect(outcome.kind).toBe("rejected");
+      if (outcome.kind === "rejected") {
+        expect(outcome.error).toMatchObject({ message: expectedError });
+      }
+      expect(cancelCalled).toBe(true);
+    },
+  );
+
   it("rejects a temporary-token issuer outside the approved HTTPS scope before making a request", async () => {
     const fetcher = vi.fn();
     const unsupportedConfig = {

@@ -325,9 +325,12 @@ export const getJsonPath = (value: unknown, path: string): unknown => {
   return current;
 };
 
-const cancelResponseBody = async (response: Response): Promise<void> => {
+const cancelResponseBody = (response: Response): void => {
   try {
-    await response.body?.cancel();
+    // Native fetch implementations may not settle cancellation while a body
+    // read is stalled. Cleanup is best-effort and must not outlive the request
+    // deadline or delay reporting an already-known response error.
+    void response.body?.cancel().catch(() => undefined);
   } catch {
     // A consumed or already-aborted response has nothing left to release.
   }
@@ -403,7 +406,7 @@ const readBoundedJsonResponse = async (
 ): Promise<unknown> => {
   const contentLength = response.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_JSON_BYTES) {
-    await cancelResponseBody(response);
+    cancelResponseBody(response);
     throw new Error("Token endpoint response exceeded 64 KiB.");
   }
   const reader = response.body?.getReader();
@@ -1243,7 +1246,7 @@ const fetchTemporaryToken = async (
     redirect: "error",
   });
   if (!response.ok) {
-    await cancelResponseBody(response);
+    cancelResponseBody(response);
     throw new Error(`Token endpoint returned HTTP ${response.status}.`);
   }
   const responseBody = await readBoundedJsonResponse(response, signal);
