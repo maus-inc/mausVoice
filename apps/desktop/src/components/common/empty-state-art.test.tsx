@@ -14,6 +14,10 @@ import {
 
 ensureUiHarness();
 
+// The figure with the most parts bounds the stagger, so the timing check does
+// not have to guess at a count the component owns.
+const MAX_PARTS = 12;
+
 const VARIANTS: EmptyStateArtVariant[] = [
   "history",
   "dictionary",
@@ -80,12 +84,20 @@ describe("EmptyStateArt", () => {
   });
 
   it("plays once and finishes well inside the five second budget", () => {
-    expect(EMPTY_STATE_ART_TIMING.iterations).toBe(1);
-    const lastPathStarts =
-      EMPTY_STATE_ART_TIMING.staggerMs * 20 +
-      EMPTY_STATE_ART_TIMING.drawMs +
-      EMPTY_STATE_ART_TIMING.settleMs;
-    expect(lastPathStarts).toBeLessThan(5000);
+    const { staggerMs, drawMs, settleMs, iterations } = EMPTY_STATE_ART_TIMING;
+    expect(iterations).toBe(1);
+    const longest = Math.max(
+      ...VARIANTS.map((variant) => {
+        const { host, unmount } = mount(<EmptyStateArt variant={variant} />);
+        const parts = host.querySelectorAll("path").length;
+        unmount();
+        return parts;
+      }),
+    );
+    // The frame fade starts with the first stroke rather than after the last,
+    // so the sequence ends at whichever finishes later.
+    const drawnOut = staggerMs * (longest - 1) + drawMs;
+    expect(Math.max(drawnOut, settleMs)).toBeLessThan(5000);
   });
 
   it("renders already drawn when the person prefers reduced motion", () => {
