@@ -122,8 +122,21 @@ const MODEL_SPECS: Record<LocalWhisperModel, ModelSpec> = {
   large: { size: "3.1 GB", speed: 2, accuracy: 6 },
 };
 
-const stripTrailingSize = (label: string): string =>
-  label.replace(/\s*\([^)]*(?:MB|GB)\)\s*$/i, "");
+const stripTrailingSize = (label: string): string => {
+  const trimmedEnd = label.trimEnd();
+  if (!trimmedEnd.endsWith(")")) {
+    return label;
+  }
+  const openIndex = trimmedEnd.lastIndexOf("(");
+  if (openIndex === -1) {
+    return label;
+  }
+  const parenContent = trimmedEnd.slice(openIndex + 1, -1).toUpperCase();
+  if (!parenContent.includes("MB") && !parenContent.includes("GB")) {
+    return label;
+  }
+  return trimmedEnd.slice(0, openIndex).trimEnd();
+};
 
 const getDownloadPercent = (
   progress: number | null | undefined,

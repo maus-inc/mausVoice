@@ -9,7 +9,7 @@ import {
   Typography,
   useMediaQuery,
 } from "@mui/material";
-import { FormattedMessage, useIntl } from "react-intl";
+import { defineMessages, FormattedMessage, useIntl } from "react-intl";
 import { useNavigate } from "react-router-dom";
 import {
   goBackOnboardingPage,
@@ -379,30 +379,27 @@ export const DualPaneLayout = ({
   );
 };
 
+const STEP_LABEL_MESSAGES = defineMessages({
+  signIn: { defaultMessage: "Name" },
+  chooseTranscription: { defaultMessage: "Processing" },
+  personalCredentials: { defaultMessage: "API keys" },
+  micPerms: { defaultMessage: "Microphone access" },
+  a11yPerms: { defaultMessage: "Accessibility" },
+  keybindings: { defaultMessage: "Shortcut" },
+  micCheck: { defaultMessage: "Mic test" },
+  tutorial: { defaultMessage: "Practice" },
+  fallback: { defaultMessage: "Setup" },
+});
+
 const getStepLabel = (
   page: OnboardingPageKey,
   intl: ReturnType<typeof useIntl>,
 ): string => {
-  switch (page) {
-    case "signIn":
-      return intl.formatMessage({ defaultMessage: "Name" });
-    case "chooseTranscription":
-      return intl.formatMessage({ defaultMessage: "Processing" });
-    case "personalCredentials":
-      return intl.formatMessage({ defaultMessage: "API keys" });
-    case "micPerms":
-      return intl.formatMessage({ defaultMessage: "Microphone access" });
-    case "a11yPerms":
-      return intl.formatMessage({ defaultMessage: "Accessibility" });
-    case "keybindings":
-      return intl.formatMessage({ defaultMessage: "Shortcut" });
-    case "micCheck":
-      return intl.formatMessage({ defaultMessage: "Mic test" });
-    case "tutorial":
-      return intl.formatMessage({ defaultMessage: "Practice" });
-    default:
-      return intl.formatMessage({ defaultMessage: "Setup" });
-  }
+  const descriptor =
+    page in STEP_LABEL_MESSAGES
+      ? STEP_LABEL_MESSAGES[page as keyof typeof STEP_LABEL_MESSAGES]
+      : STEP_LABEL_MESSAGES.fallback;
+  return intl.formatMessage(descriptor);
 };
 
 const getStepBarColor = (

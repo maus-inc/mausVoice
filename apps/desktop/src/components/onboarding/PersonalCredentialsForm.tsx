@@ -615,7 +615,6 @@ const SecondaryProviderRow = ({
   isDark,
   onSelectProvider,
 }: {
-  isDeepgram: boolean;
   otherProvider: PersonalProvider;
   otherStatus: ProviderStatusKind;
   isDark: boolean;
@@ -771,7 +770,6 @@ export const PersonalCredentialsForm = () => {
         />
 
         <SecondaryProviderRow
-          isDeepgram={isDeepgram}
           otherProvider={otherProvider}
           otherStatus={otherStatus}
           isDark={isDark}

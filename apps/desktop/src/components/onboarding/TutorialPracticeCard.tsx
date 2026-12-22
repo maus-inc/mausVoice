@@ -331,20 +331,22 @@ const PracticeStatusBadge = ({
   );
 };
 
-const getTemplateTabStyle = (active: boolean, isDark: boolean) => ({
-  fontWeight: active ? 580 : 480,
-  bgcolor: active
-    ? isDark
-      ? highlight(0.14)
-      : highlight(0.98)
-    : "transparent",
-  color: active ? "text.primary" : "text.secondary",
-  boxShadow: active
-    ? isDark
-      ? `0 1px 2px ${ink(0.45)}`
-      : `0 1px 3px ${ink(0.1)}`
-    : "none",
-});
+const getTemplateTabStyle = (active: boolean, isDark: boolean) => {
+  if (!active) {
+    return {
+      fontWeight: 480,
+      bgcolor: "transparent",
+      color: "text.secondary",
+      boxShadow: "none",
+    };
+  }
+  return {
+    fontWeight: 580,
+    bgcolor: isDark ? highlight(0.14) : highlight(0.98),
+    color: "text.primary",
+    boxShadow: isDark ? `0 1px 2px ${ink(0.45)}` : `0 1px 3px ${ink(0.1)}`,
+  };
+};
 
 const TemplateTabButton = ({
   templateKey,

@@ -7,6 +7,13 @@ import {
 } from "../../utils/permission.utils";
 import { PermissionOnboardingStep } from "./PermissionOnboardingStep";
 
+const renderMicErrorLabel = (error: string) => (
+  <FormattedMessage
+    defaultMessage="Could not update microphone permission: {error}"
+    values={{ error }}
+  />
+);
+
 export const MicPermsForm = () => {
   const nextPage = isMacOS() ? "a11yPerms" : "keybindings";
 
@@ -32,12 +39,7 @@ export const MicPermsForm = () => {
       restrictedMessage={
         <FormattedMessage defaultMessage="Microphone access is restricted by system policy on this device. Ask your device administrator to allow access for mausVoice, or continue setup and test later." />
       }
-      errorLabel={(error) => (
-        <FormattedMessage
-          defaultMessage="Could not update microphone permission: {error}"
-          values={{ error }}
-        />
-      )}
+      errorLabel={renderMicErrorLabel}
       analyticsPrefix="onboarding_mic"
       requestPermission={requestMicrophonePermission}
       checkPermission={checkMicrophonePermission}

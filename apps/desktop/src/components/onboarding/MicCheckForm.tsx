@@ -41,6 +41,13 @@ import { useMicCheckRecording } from "./useMicCheckRecording";
 const SIGNAL_THRESHOLD = 0.08;
 const QUIET_HINT_DELAY_MS = 4_000;
 
+const getTickColor = (isMajor: boolean, isDark: boolean): string => {
+  if (isMajor) {
+    return isDark ? highlight(0.2) : ink(0.2);
+  }
+  return isDark ? highlight(0.1) : ink(0.1);
+};
+
 const MicCardHeading = ({
   isStarting,
   signalDetected,
@@ -233,23 +240,19 @@ const MicWaveformWell = ({
           pointerEvents: "none",
         }}
       >
-        {Array.from({ length: 17 }, (_, i) => (
-          <Box
-            key={i}
-            sx={{
-              width: "1px",
-              height: i % 4 === 0 ? "8px" : "4px",
-              bgcolor:
-                i % 4 === 0
-                  ? isDark
-                    ? highlight(0.2)
-                    : ink(0.2)
-                  : isDark
-                    ? highlight(0.1)
-                    : ink(0.1),
-            }}
-          />
-        ))}
+        {Array.from({ length: 17 }, (_, i) => {
+          const isMajor = i % 4 === 0;
+          return (
+            <Box
+              key={i}
+              sx={{
+                width: "1px",
+                height: isMajor ? "8px" : "4px",
+                bgcolor: getTickColor(isMajor, isDark),
+              }}
+            />
+          );
+        })}
       </Box>
       <Box
         sx={{

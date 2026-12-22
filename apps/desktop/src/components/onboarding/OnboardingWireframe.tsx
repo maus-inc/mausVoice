@@ -88,22 +88,94 @@ const pathFrom3D = (pts: readonly Pt3[], closed = false): string => {
   return closed ? `${segments.join(" ")} Z` : segments.join(" ");
 };
 
-const ellipseRingPoints = (
-  cx: number,
-  cy: number,
-  z: number,
-  rx: number,
-  ry: number,
+type EllipseRingOptions = {
+  cx: number;
+  cy: number;
+  z: number;
+  rx: number;
+  ry: number;
+  steps?: number;
+  startAngle?: number;
+  endAngle?: number;
+};
+
+const ellipseRingPoints = ({
+  cx,
+  cy,
+  z,
+  rx,
+  ry,
   steps = 20,
   startAngle = 0,
   endAngle = Math.PI * 2,
-): Pt3[] => {
+}: EllipseRingOptions): Pt3[] => {
   const pts: Pt3[] = [];
   for (let i = 0; i <= steps; i += 1) {
     const angle = startAngle + ((endAngle - startAngle) * i) / steps;
     pts.push([cx + Math.cos(angle) * rx, cy + Math.sin(angle) * ry, z]);
   }
   return pts;
+};
+
+const buildDelayRule = (
+  selectors: readonly [string, number][],
+  animationName: string,
+  durationSec: number,
+  easing: string,
+): Record<string, { animation: string }> =>
+  Object.fromEntries(
+    selectors.map(([cls, delay]) => [
+      `& .${cls}`,
+      {
+        animation: `${animationName} ${durationSec}s ${easing} ${delay}s infinite`,
+      },
+    ]),
+  );
+
+const CAD_ANIMATION_RULES: Record<string, { animation: string }> = {
+  ...buildDelayRule(
+    [
+      ["cad-dot-a", 0],
+      ["cad-dot-b", 0.45],
+      ["cad-dot-c", 0.9],
+      ["cad-dot-d", 1.35],
+    ],
+    "cadTwinkle",
+    2.4,
+    "ease-in-out",
+  ),
+  ...buildDelayRule(
+    [
+      ["cad-wave-1", 0],
+      ["cad-wave-2", 0.25],
+      ["cad-wave-3", 0.5],
+      ["cad-wave-4", 0.75],
+      ["cad-wave-5", 1],
+      ["cad-wave-6", 1.25],
+    ],
+    "cadWave",
+    2.4,
+    "ease-in-out",
+  ),
+  ...buildDelayRule(
+    [
+      ["cad-acoustic-a", 0],
+      ["cad-acoustic-b", 0.8],
+    ],
+    "cadAcoustic",
+    2.4,
+    "ease-out",
+  ),
+  ...buildDelayRule(
+    [
+      ["cad-line-1", 0],
+      ["cad-line-2", 0.45],
+      ["cad-line-3", 0.9],
+    ],
+    "cadTextLine",
+    3.6,
+    "ease-in-out",
+  ),
 };
 
 const wireframeSx = {
@@ -118,61 +190,13 @@ const wireframeSx = {
     overflow: "visible",
     display: "block",
   },
-  "& .cad-bus": {
-    animation: "cadBus 2.2s linear infinite",
-  },
-  "& .cad-bus-fast": {
-    animation: "cadBus 1.35s linear infinite",
-  },
-  "& .cad-bus-slow": {
-    animation: "cadBus 3.2s linear infinite",
-  },
-  "& .cad-dot-a": { animation: "cadTwinkle 2.4s ease-in-out infinite" },
-  "& .cad-dot-b": { animation: "cadTwinkle 2.4s ease-in-out 0.45s infinite" },
-  "& .cad-dot-c": { animation: "cadTwinkle 2.4s ease-in-out 0.9s infinite" },
-  "& .cad-dot-d": { animation: "cadTwinkle 2.4s ease-in-out 1.35s infinite" },
-  "& .cad-wave-1": {
-    animation: "cadWave 2.4s ease-in-out infinite",
-  },
-  "& .cad-wave-2": {
-    animation: "cadWave 2.4s ease-in-out 0.25s infinite",
-  },
-  "& .cad-wave-3": {
-    animation: "cadWave 2.4s ease-in-out 0.5s infinite",
-  },
-  "& .cad-wave-4": {
-    animation: "cadWave 2.4s ease-in-out 0.75s infinite",
-  },
-  "& .cad-wave-5": {
-    animation: "cadWave 2.4s ease-in-out 1s infinite",
-  },
-  "& .cad-wave-6": {
-    animation: "cadWave 2.4s ease-in-out 1.25s infinite",
-  },
-  "& .cad-acoustic-a": {
-    animation: "cadAcoustic 2.4s ease-out infinite",
-  },
-  "& .cad-acoustic-b": {
-    animation: "cadAcoustic 2.4s ease-out 0.8s infinite",
-  },
-  "& .cad-caret": {
-    animation: "cadCaret 1.1s steps(2, start) infinite",
-  },
-  "& .cad-line-1": {
-    animation: "cadTextLine 3.6s ease-in-out infinite",
-  },
-  "& .cad-line-2": {
-    animation: "cadTextLine 3.6s ease-in-out 0.45s infinite",
-  },
-  "& .cad-line-3": {
-    animation: "cadTextLine 3.6s ease-in-out 0.9s infinite",
-  },
-  "& .cad-scope": {
-    animation: "cadScope 2.8s linear infinite",
-  },
-  "& .cad-led-pulse": {
-    animation: "cadLed 1.9s ease-in-out infinite",
-  },
+  "& .cad-bus": { animation: "cadBus 2.2s linear infinite" },
+  "& .cad-bus-fast": { animation: "cadBus 1.35s linear infinite" },
+  "& .cad-bus-slow": { animation: "cadBus 3.2s linear infinite" },
+  ...CAD_ANIMATION_RULES,
+  "& .cad-caret": { animation: "cadCaret 1.1s steps(2, start) infinite" },
+  "& .cad-scope": { animation: "cadScope 2.8s linear infinite" },
+  "& .cad-led-pulse": { animation: "cadLed 1.9s ease-in-out infinite" },
   "@keyframes cadBus": {
     from: { strokeDashoffset: 18 },
     to: { strokeDashoffset: 0 },
@@ -359,27 +383,27 @@ const IsoCylinder = ({
   // Exact projected horizontal extremes so vertical side walls meet the caps tangentially.
   const tRight = Math.atan2(-(ry * 0.44), rx * 0.98);
   const tLeft = tRight + Math.PI;
-  const topBackArc = ellipseRingPoints(
+  const topBackArc = ellipseRingPoints({
     cx,
     cy,
-    z1,
+    z: z1,
     rx,
     ry,
-    18,
-    tLeft,
-    tRight + Math.PI * 2,
-  );
-  const bottomFrontArc = ellipseRingPoints(
+    steps: 18,
+    startAngle: tLeft,
+    endAngle: tRight + Math.PI * 2,
+  });
+  const bottomFrontArc = ellipseRingPoints({
     cx,
     cy,
-    z0,
+    z: z0,
     rx,
     ry,
-    18,
-    tRight,
-    tLeft,
-  );
-  const topFull = ellipseRingPoints(cx, cy, z1, rx, ry, 28);
+    steps: 18,
+    startAngle: tRight,
+    endAngle: tLeft,
+  });
+  const topFull = ellipseRingPoints({ cx, cy, z: z1, rx, ry, steps: 28 });
   const silhouettePts: Pt3[] = [...topBackArc, ...bottomFrontArc];
   const zMin = z0 + (z1 - z0) * ringStartRatio;
   const ringZs = Array.from(
@@ -399,7 +423,16 @@ const IsoCylinder = ({
         <path
           key={rz}
           d={pathFrom3D(
-            ellipseRingPoints(cx, cy, rz, rx, ry, 16, tRight, tLeft),
+            ellipseRingPoints({
+              cx,
+              cy,
+              z: rz,
+              rx,
+              ry,
+              steps: 16,
+              startAngle: tRight,
+              endAngle: tLeft,
+            }),
           )}
           fill="none"
           stroke={p.hairline}
@@ -1026,7 +1059,12 @@ export const ProcessingWireframe = ({
           : "Speech flows from microphone through an encrypted uplink to your API provider, then to your cursor"
       }
     >
-      <svg viewBox="46 98 368 198" xmlns="http://www.w3.org/2000/svg">
+      <svg
+        viewBox="46 98 368 198"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+        focusable="false"
+      >
         <SystemPlinth p={p} />
         <FloorConduit
           from={[-91, 0, 0.8]}
@@ -1062,8 +1100,10 @@ export const ProcessingWireframe = ({
   );
 };
 
+type CredentialsStatus = "empty" | "unsaved" | "connected" | "reentry";
+
 const getCredentialsAccent = (
-  status: "empty" | "unsaved" | "connected" | "reentry",
+  status: CredentialsStatus,
   p: WireframePalette,
 ): string => {
   if (status === "connected") return p.success;
@@ -1071,24 +1111,35 @@ const getCredentialsAccent = (
   return p.primary;
 };
 
+const getKeyLift = (isSeated: boolean, isHovering: boolean): number => {
+  if (isSeated) return 26;
+  if (isHovering) return 46;
+  return 0;
+};
+
+const VAULT_SCREW_COORDS: readonly (readonly [number, number])[] = [
+  [-122, -16],
+  [-70, -16],
+  [-122, 16],
+  [-70, 16],
+];
+
 const VaultEnclaveStation = ({
   status,
   accent,
   p,
 }: {
-  status: "empty" | "unsaved" | "connected" | "reentry";
+  status: CredentialsStatus;
   accent: string;
   p: WireframePalette;
 }) => {
   const isSeated = status === "connected";
   const isHovering = status === "unsaved" || status === "reentry";
-  const keyLift = isSeated ? 26 : isHovering ? 46 : 0;
-  const screwPts = [
-    [-122, -16],
-    [-70, -16],
-    [-122, 16],
-    [-70, 16],
-  ].map(([sx, sy]) => proj([sx, sy, 38.2]));
+  const keyLift = getKeyLift(isSeated, isHovering);
+  const screwPts = VAULT_SCREW_COORDS.map(([sx, sy]) => ({
+    id: `${sx}:${sy}`,
+    pt: proj([sx, sy, 38.2]),
+  }));
 
   return (
     <g>
@@ -1104,8 +1155,8 @@ const VaultEnclaveStation = ({
         strokeWidth={1.15}
       />
       {/* Corner machined fastener dots */}
-      {screwPts.map(([ux, uy], i) => (
-        <circle key={i} cx={ux} cy={uy} r={1.1} fill={p.hairline} />
+      {screwPts.map(({ id, pt: [ux, uy] }) => (
+        <circle key={id} cx={ux} cy={uy} r={1.1} fill={p.hairline} />
       ))}
       {/* Top recessed key-slot channel */}
       <polygon
@@ -1322,7 +1373,7 @@ export const CredentialsWireframe = ({
   status,
 }: {
   provider: "deepgram" | "groq";
-  status: "empty" | "unsaved" | "connected" | "reentry";
+  status: CredentialsStatus;
 }) => {
   const p = useWireframePalette();
   const clipId = useId();
@@ -1343,7 +1394,12 @@ export const CredentialsWireframe = ({
           : "API key stored locally connects directly to Groq batch transcription"
       }
     >
-      <svg viewBox="46 98 368 198" xmlns="http://www.w3.org/2000/svg">
+      <svg
+        viewBox="46 98 368 198"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+        focusable="false"
+      >
         <SystemPlinth p={p} />
         {/* Dual-rail direct conduit along floor plane */}
         <path

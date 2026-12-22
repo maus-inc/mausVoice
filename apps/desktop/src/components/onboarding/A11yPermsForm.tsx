@@ -11,6 +11,52 @@ import {
 } from "../../utils/permission.utils";
 import { PermissionOnboardingStep } from "./PermissionOnboardingStep";
 
+const renderA11yErrorLabel = (error: string) => (
+  <FormattedMessage
+    defaultMessage="Could not check accessibility permission: {error}"
+    values={{ error }}
+  />
+);
+
+type A11yListenerRetryAlertProps = {
+  isAuthorized: boolean;
+  reportError: (message: string) => void;
+  listenerHealth: string;
+  retryingListener: boolean;
+  onRetryListener: (reportError: (message: string) => void) => void;
+};
+
+const A11yListenerRetryAlert = ({
+  isAuthorized,
+  reportError,
+  listenerHealth,
+  retryingListener,
+  onRetryListener,
+}: A11yListenerRetryAlertProps) => {
+  const showListenerRetry =
+    isAuthorized &&
+    (listenerHealth === "failed" || listenerHealth === "grab_failed");
+  if (!showListenerRetry) return null;
+  return (
+    <Alert
+      severity="warning"
+      sx={{ boxShadow: "none" }}
+      action={
+        <Button
+          color="inherit"
+          size="small"
+          disabled={retryingListener}
+          onClick={() => onRetryListener(reportError)}
+        >
+          <FormattedMessage defaultMessage="Retry" />
+        </Button>
+      }
+    >
+      <FormattedMessage defaultMessage="Accessibility is granted, but the keyboard listener is not running yet. Retry to reconnect global shortcuts." />
+    </Alert>
+  );
+};
+
 export const A11yPermsForm = () => {
   const [retryingListener, setRetryingListener] = useState(false);
   const listenerHealth = useAppStore((state) => state.keyboardListenerHealth);
@@ -30,6 +76,25 @@ export const A11yPermsForm = () => {
       }
     },
     [retryingListener],
+  );
+
+  const renderExtraAlert = useCallback(
+    ({
+      isAuthorized,
+      reportError,
+    }: {
+      isAuthorized: boolean;
+      reportError: (message: string) => void;
+    }) => (
+      <A11yListenerRetryAlert
+        isAuthorized={isAuthorized}
+        reportError={reportError}
+        listenerHealth={listenerHealth}
+        retryingListener={retryingListener}
+        onRetryListener={(report) => void handleRetryListener(report)}
+      />
+    ),
+    [handleRetryListener, listenerHealth, retryingListener],
   );
 
   return (
@@ -56,39 +121,11 @@ export const A11yPermsForm = () => {
       restrictedMessage={
         <FormattedMessage defaultMessage="Accessibility access is restricted by system policy on this device. You can still skip this step for now and finish setup later." />
       }
-      errorLabel={(error) => (
-        <FormattedMessage
-          defaultMessage="Could not check accessibility permission: {error}"
-          values={{ error }}
-        />
-      )}
+      errorLabel={renderA11yErrorLabel}
       analyticsPrefix="onboarding_a11y"
       requestPermission={requestAccessibilityPermission}
       checkPermission={checkAccessibilityPermission}
-      extraAlert={({ isAuthorized, reportError }) => {
-        const showListenerRetry =
-          isAuthorized &&
-          (listenerHealth === "failed" || listenerHealth === "grab_failed");
-        if (!showListenerRetry) return null;
-        return (
-          <Alert
-            severity="warning"
-            sx={{ boxShadow: "none" }}
-            action={
-              <Button
-                color="inherit"
-                size="small"
-                disabled={retryingListener}
-                onClick={() => void handleRetryListener(reportError)}
-              >
-                <FormattedMessage defaultMessage="Retry" />
-              </Button>
-            }
-          >
-            <FormattedMessage defaultMessage="Accessibility is granted, but the keyboard listener is not running yet. Retry to reconnect global shortcuts." />
-          </Alert>
-        );
-      }}
+      extraAlert={renderExtraAlert}
     />
   );
 };
