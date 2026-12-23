@@ -51,6 +51,14 @@
       "icons/icon.ico"
     ],
     "resources": ["resources/*", "binaries/onnxruntime/"],
+    "linux": {
+      "deb": {
+        "depends": ["libgtk-layer-shell0"]
+      },
+      "rpm": {
+        "depends": ["libgtk-layer-shell.so.0"]
+      }
+    },
     "macOS": {
       "hardenedRuntime": true,
       "minimumSystemVersion": "13.4",
