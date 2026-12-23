@@ -85,7 +85,7 @@ describe("DictionaryPage loading, empty, and error states", () => {
     expect(
       container.querySelector('[data-testid="dictionary-list-skeleton"]'),
     ).not.toBeNull();
-    expect(container.textContent).not.toContain("It's quiet in here");
+    expect(container.textContent).not.toContain("No dictionary terms yet");
 
     await act(async () => {
       firstLoad.resolve([]);
@@ -95,8 +95,31 @@ describe("DictionaryPage loading, empty, and error states", () => {
     expect(
       container.querySelector('[data-testid="dictionary-list-skeleton"]'),
     ).toBeNull();
-    expect(container.textContent).toContain("It's quiet in here");
+    expect(container.textContent).toContain("No dictionary terms yet");
+    expect(
+      container.querySelector('[data-empty-art="dictionary"]'),
+    ).not.toBeNull();
     expect(getAppState().dictionary.status).toBe("success");
+  });
+
+  it("opens the add-term dialog from the empty state", async () => {
+    mocks.listTerms.mockResolvedValueOnce([]);
+
+    await mountPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const addTerm = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Add a term",
+    );
+    expect(addTerm).toBeDefined();
+
+    await act(async () => {
+      addTerm?.click();
+    });
+
+    expect(document.body.textContent).toContain("Add term");
   });
 
   it("renders error copy with a retry button when listTerms rejects", async () => {
@@ -108,7 +131,7 @@ describe("DictionaryPage loading, empty, and error states", () => {
       container.querySelector('[data-testid="dictionary-list-skeleton"]'),
     ).toBeNull();
     expect(container.textContent).toContain("Couldn't load your dictionary.");
-    expect(container.textContent).not.toContain("It's quiet in here");
+    expect(container.textContent).not.toContain("No dictionary terms yet");
 
     const retryLoad = deferred<Term[]>();
     mocks.listTerms.mockReturnValueOnce(retryLoad.promise);
@@ -131,6 +154,6 @@ describe("DictionaryPage loading, empty, and error states", () => {
       await retryLoad.promise;
     });
 
-    expect(container.textContent).toContain("It's quiet in here");
+    expect(container.textContent).toContain("No dictionary terms yet");
   });
 });
