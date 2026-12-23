@@ -1,5 +1,5 @@
 import { ArrowDownwardRounded } from "@mui/icons-material";
-import { Box, Button, Chip, Stack, Typography } from "@mui/material";
+import { Box, Button, Chip, Stack } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
@@ -8,6 +8,8 @@ import { useAppStore } from "../../store";
 import { getLogger } from "../../utils/log.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
+import { StateMessage } from "../common/StateMessage";
+import { EmptyStateArt } from "../common/empty-state-art";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { AgentLiveAnnouncer } from "./AgentLiveAnnouncer";
 import { ChatMessageBubble } from "./ChatMessageBubble";
@@ -197,55 +199,57 @@ const ConversationZeroMessagesView = ({
         justifyContent: "center",
       }}
     >
-      <Stack sx={{ alignItems: "center", gap: 1.5, maxWidth: 420 }}>
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          <FormattedMessage defaultMessage="No messages yet" />
-        </Typography>
-        <Stack
-          direction="row"
-          spacing={1}
-          sx={{ flexWrap: "wrap", justifyContent: "center" }}
-        >
-          <Chip
-            label={
-              <FormattedMessage defaultMessage="Polish my last dictation" />
-            }
-            variant="outlined"
-            clickable
-            onClick={() =>
-              void onPrompt(
-                intl.formatMessage({
-                  defaultMessage: "Polish my last dictation",
-                }),
-              )
-            }
-          />
-          <Chip
-            label={<FormattedMessage defaultMessage="Fix the grammar" />}
-            variant="outlined"
-            clickable
-            onClick={() =>
-              void onPrompt(
-                intl.formatMessage({
-                  defaultMessage: "Fix the grammar in my last dictation.",
-                }),
-              )
-            }
-          />
-          <Chip
-            label={<FormattedMessage defaultMessage="Summarize it briefly" />}
-            variant="outlined"
-            clickable
-            onClick={() =>
-              void onPrompt(
-                intl.formatMessage({
-                  defaultMessage: "Summarize my last dictation briefly.",
-                }),
-              )
-            }
-          />
-        </Stack>
-      </Stack>
+      <StateMessage
+        art={<EmptyStateArt variant="chat" />}
+        title={<FormattedMessage defaultMessage="No messages yet" />}
+        sx={{ maxWidth: 420 }}
+        action={
+          <Stack
+            direction="row"
+            spacing={1}
+            sx={{ flexWrap: "wrap", justifyContent: "center" }}
+          >
+            <Chip
+              label={
+                <FormattedMessage defaultMessage="Polish my last dictation" />
+              }
+              variant="outlined"
+              clickable
+              onClick={() =>
+                void onPrompt(
+                  intl.formatMessage({
+                    defaultMessage: "Polish my last dictation",
+                  }),
+                )
+              }
+            />
+            <Chip
+              label={<FormattedMessage defaultMessage="Fix the grammar" />}
+              variant="outlined"
+              clickable
+              onClick={() =>
+                void onPrompt(
+                  intl.formatMessage({
+                    defaultMessage: "Fix the grammar in my last dictation.",
+                  }),
+                )
+              }
+            />
+            <Chip
+              label={<FormattedMessage defaultMessage="Summarize it briefly" />}
+              variant="outlined"
+              clickable
+              onClick={() =>
+                void onPrompt(
+                  intl.formatMessage({
+                    defaultMessage: "Summarize my last dictation briefly.",
+                  }),
+                )
+              }
+            />
+          </Stack>
+        }
+      />
     </Box>
   );
 };

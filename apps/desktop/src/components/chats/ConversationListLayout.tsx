@@ -8,7 +8,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { loadConversations } from "../../actions/chat.actions";
 import type { ChatState } from "../../state/chat.state";
@@ -19,6 +19,9 @@ import {
   type ThreadDayGroup,
 } from "../../utils/date.utils";
 import { FadingScrollArea } from "../common/FadingScrollArea";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
+import { StateMessage } from "../common/StateMessage";
+import { useClearSearchFocus } from "../common/use-clear-search-focus";
 import { MetalChrome } from "../common/MetalChrome";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { ConversationListItem } from "./ConversationListItem";
@@ -32,23 +35,16 @@ type ConversationListLayoutProps = {
 };
 
 const GROUP_ORDER: ThreadDayGroup[] = ["today", "yesterday", "earlier"];
-const SKELETON_TITLE_WIDTHS = ["74%", "62%", "80%"] as const;
 
-const EmptyListMessage = ({ message }: { message: ReactNode }) => (
-  <Box
-    sx={{
-      flexGrow: 1,
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      px: 1,
-    }}
-  >
-    <Typography variant="body2" sx={{ color: "text.secondary" }}>
-      {message}
-    </Typography>
-  </Box>
-);
+// The rail is a narrow column, so its states centre in the space they fill
+// rather than taking the page frame's own padding.
+const railStateSx = {
+  flexGrow: 1,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+};
+const SKELETON_TITLE_WIDTHS = ["74%", "62%", "80%"] as const;
 
 const ConversationListSkeleton = ({ label }: { label: string }) => {
   const barSx = useSkeletonBarSx();
@@ -84,37 +80,27 @@ const renderEmptyConversationList = (
   }
   if (status === "error") {
     return (
-      <Stack
-        role="status"
-        spacing={1}
-        sx={{
-          flexGrow: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          px: 1.5,
-        }}
-      >
-        <Typography
-          variant="body2"
-          sx={{ color: "text.secondary", textAlign: "center" }}
-        >
-          <FormattedMessage defaultMessage="Couldn't load your conversations." />
-        </Typography>
-        <Button
-          size="small"
-          variant="outlined"
-          onClick={() => void loadConversations()}
-          sx={{ textTransform: "none", borderRadius: 999 }}
-        >
-          <FormattedMessage defaultMessage="Try again" />
-        </Button>
-      </Stack>
+      <Box sx={railStateSx}>
+        <ListLoadErrorState
+          density="compact"
+          title={
+            <FormattedMessage defaultMessage="Couldn't load your conversations." />
+          }
+          onRetry={() => void loadConversations()}
+        />
+      </Box>
     );
   }
   return (
-    <EmptyListMessage
-      message={<FormattedMessage defaultMessage="No conversations" />}
-    />
+    <Box sx={railStateSx}>
+      <StateMessage
+        density="compact"
+        title={<FormattedMessage defaultMessage="No conversations yet" />}
+        description={
+          <FormattedMessage defaultMessage="Start one with New Thread above." />
+        }
+      />
+    </Box>
   );
 };
 
@@ -168,6 +154,7 @@ const ConversationListBody = ({
   intl,
   onSelect,
   onDelete,
+  onClearSearch,
 }: {
   status: ChatState["status"];
   hasConversations: boolean;
@@ -177,6 +164,7 @@ const ConversationListBody = ({
   intl: IntlShape;
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
+  onClearSearch: () => void;
 }) => {
   if (!hasConversations) {
     return renderEmptyConversationList(
@@ -186,9 +174,20 @@ const ConversationListBody = ({
   }
   if (!hasFilteredConversations) {
     return (
-      <EmptyListMessage
-        message={<FormattedMessage defaultMessage="No threads found" />}
-      />
+      <Box sx={railStateSx}>
+        <StateMessage
+          density="compact"
+          title={<FormattedMessage defaultMessage="No threads found" />}
+          description={
+            <FormattedMessage defaultMessage="Nothing matches that search." />
+          }
+          action={
+            <Button size="small" variant="text" onClick={onClearSearch}>
+              <FormattedMessage defaultMessage="Clear search" />
+            </Button>
+          }
+        />
+      </Box>
     );
   }
   return (
@@ -241,6 +240,8 @@ export const ConversationListLayout = ({
   const status = useAppStore((s) => s.chat.status);
   const conversationById = useAppStore((s) => s.conversationById);
   const [query, setQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement | null>(null);
+  const clearSearch = useClearSearchFocus(setQuery, searchInput);
 
   const { conversations, filtered, grouped } = useConversationListGroups(
     conversationIds,
@@ -291,6 +292,7 @@ export const ConversationListLayout = ({
 
       {conversations.length > 0 ? (
         <InputBase
+          inputRef={searchInput}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder={intl.formatMessage({ defaultMessage: "Search chats" })}
@@ -324,6 +326,7 @@ export const ConversationListLayout = ({
         intl={intl}
         onSelect={onSelect}
         onDelete={onDelete}
+        onClearSearch={clearSearch}
       />
     </Box>
   );

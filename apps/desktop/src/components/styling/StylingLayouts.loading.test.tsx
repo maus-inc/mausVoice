@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   loadTones: vi.fn(async () => {}),
   loadAppTargets: vi.fn(async () => {}),
   setActiveTone: vi.fn(async () => {}),
+  openToneEditorDialog: vi.fn(),
   showErrorSnackbar: vi.fn(),
 }));
 
@@ -22,6 +23,7 @@ vi.mock("@tauri-apps/plugin-os", () => ({ platform: () => "windows" }));
 vi.mock("../../actions/tone.actions", () => ({
   loadTones: mocks.loadTones,
   setActiveTone: mocks.setActiveTone,
+  openToneEditorDialog: mocks.openToneEditorDialog,
 }));
 
 vi.mock("../../actions/app-target.actions", () => ({
@@ -134,6 +136,11 @@ describe("Styling layouts loading, error, and empty states", () => {
       });
     });
     expect(container.textContent).toContain("No styles yet");
+    // The header carries the contained "Add Style", so the empty page explains
+    // the state and leaves the action where it already is.
+    expect(
+      container.querySelector("[data-empty-state]")?.querySelector("button"),
+    ).toBeNull();
   });
 
   it("distinguishes loading, error, and empty states in AppStylingLayout", async () => {
@@ -179,5 +186,14 @@ describe("Styling layouts loading, error, and empty states", () => {
       });
     });
     expect(container.textContent).toContain("How it works");
+
+    const frame = container.querySelector("[data-state-message]");
+    expect(frame).not.toBeNull();
+    expect(frame?.querySelector("h2")?.textContent).toBe("How it works");
+    // The registration steps are the only guidance this page offers, so the
+    // shared frame has to keep all three rather than collapse them.
+    for (const step of ["1.", "2.", "3."]) {
+      expect(frame?.textContent).toContain(step);
+    }
   });
 });
