@@ -209,8 +209,19 @@ const stripShellComment = (line) => {
   let quote = null;
   for (let i = 0; i < line.length; i += 1) {
     const c = line[i];
-    if (quote) {
-      if (c === quote) quote = null;
+    // Single quotes are literal: nothing inside them is an escape or a comment.
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      continue;
+    }
+    // Outside single quotes a backslash escapes the next character, so an escaped quote
+    // opens nothing and an escaped hash is not a comment.
+    if (c === "\\") {
+      i += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (c === '"') quote = null;
     } else if (c === "'" || c === '"') {
       quote = c;
     } else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
@@ -303,6 +314,17 @@ describe("path filters include the guards they run", () => {
       "scripts/ci/continued.test.mjs",
       "scripts/ci/quoted.test.mjs",
     ]);
+  });
+
+  it("reads an escaped quote as literal, so a test after it still counts", () => {
+    // `\"` is a literal quote, not the start of a string. Read as a string opener it
+    // hid the test below, which bash does run, behind a quote that never closes.
+    const source =
+      '        run: echo \\" && node --test scripts/ci/escaped-quote.test.mjs # ignored';
+    assert.deepEqual(
+      [...directCiTests(source)],
+      ["scripts/ci/escaped-quote.test.mjs"],
+    );
   });
 
   it("lists every scripts/ci test a workflow executes", () => {

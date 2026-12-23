@@ -90,7 +90,10 @@ that does not fit belongs in a second scenario.
 
 ## Record one
 
+Build the binary first. `record` runs the existing `target/release` binary and does not rebuild it:
+
 ```bash
+node scripts/verify/pill-harness.mjs build
 node scripts/verify/pill-harness.mjs record \
   docs/visual-verification/pill-scenarios/dictation-phases.json
 ```

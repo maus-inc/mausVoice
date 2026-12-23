@@ -5,6 +5,7 @@ import {
   existsSync,
   realpathSync,
   mkdirSync,
+  renameSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -288,13 +289,20 @@ export const finishDisplayLock = ({
 }) => {
   if (!lock) return { lock: null, quarantinedHere: false };
   if (keep) {
+    // Stage beside the lock and publish with a rename. Writing the lock in place left
+    // it empty for a moment, and a claimant that read that moment took the display.
+    // A rename on the same directory replaces it in one step, so a reader sees either
+    // the live PID or the complete quarantine.
+    const staged = `${lock}.${process.pid}.tmp`;
     try {
       writeFileSync(
-        lock,
+        staged,
         `QUARANTINED: mouse button release failed on ${display}`,
       );
+      renameSync(staged, lock);
       return { lock, quarantinedHere: true };
     } catch (error) {
+      rmSync(staged, { force: true });
       log(`could not quarantine display ${display}: ${error.message}`);
       return { lock, quarantinedHere };
     }

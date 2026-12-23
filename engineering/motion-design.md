@@ -168,7 +168,14 @@ The position-dependent edge map still constrains exposed edges, but open seams d
 not resist. On release, the bounded critically damped settle at
 `SETTLE_STIFFNESS` 220 moves toward `rest_point`. Reduced motion snaps the release.
 
-`node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json`
+Build the binary first, so the capture uses the current source. `record` runs the existing
+`target/release` binary and does not rebuild it:
+
+```bash
+node scripts/verify/pill-harness.mjs build
+node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json
+```
+
 drives a drag with real pointer events on a headless display, which covers the
 single-display case. It cannot change the display under the pill, so the multi-monitor
 cases still need a real screen.

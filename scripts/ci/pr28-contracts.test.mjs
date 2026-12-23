@@ -6752,13 +6752,26 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
+  it("movement and hold-arm call assertions ignore calls inside string literals", () => {
+    // `codeOf` keeps string contents, so a log line that names the call would satisfy
+    // an executable-call assertion. The movement guards read code-only text.
+    const logged = rustCode(
+      'unsafe fn on_wm_mousemove() {\n    log::debug!("arm_drag_if_moved(hwnd, state, screen)");\n}\n',
+    );
+    assert.doesNotMatch(logged, /arm_drag_if_moved\(hwnd, state, screen\)/);
+    const called = rustCode(
+      "unsafe fn on_wm_mousemove() {\n    arm_drag_if_moved(hwnd, state, screen);\n}\n",
+    );
+    assert.match(called, /arm_drag_if_moved\(hwnd, state, screen\)/);
+  });
+
   it("arms a drag from the move handler, not only from the frame tick", () => {
     // A press and release that both land inside one frame tick never reach
     // `tick_long_press`, and the release only runs the click predicate: a hand that
     // moved 10 px and let go in that window neither moved the pill nor was read as a
     // drag, so the gesture did nothing. GTK has armed from its move handler since its
     // drag existed; Windows armed only from the tick.
-    const move = codeOf("windowsPill", "unsafe fn on_wm_mousemove(");
+    const move = rustBody("windowsPill", "unsafe fn on_wm_mousemove(");
     assert.ok(
       move.length > 0,
       "windowsPill: the move handler must still exist",
@@ -6794,7 +6807,7 @@ describe("native gesture adapter contracts", () => {
       /if GetCursorPos\(&mut cursor\)\.is_err\(\) \{ return; \}/,
       "windowsPill: a failed pointer query must not count as travel",
     );
-    const arm = codeOf("windowsPill", "unsafe fn arm_drag_if_moved(");
+    const arm = rustBody("windowsPill", "unsafe fn arm_drag_if_moved(");
     assert.ok(arm.length > 0, "windowsPill: arm_drag_if_moved must exist");
     // The same two questions the tick asks, in the same order.
     assert.match(
@@ -6858,14 +6871,14 @@ describe("native gesture adapter contracts", () => {
       /sel!\(mouseDragged:\),\s*mouse_moved as extern "C" fn/,
       "macPill: AppKit held movement must reach the drag-arm handler",
     );
-    const macMove = codeOf("macPill", 'extern "C" fn mouse_moved(');
+    const macMove = rustBody("macPill", 'extern "C" fn mouse_moved(');
     assert.ok(macMove.length > 0, "macPill: the move handler must still exist");
     assert.match(
       macMove,
       /arm_drag_if_moved\(/,
       "macPill: the move handler sets the cursor but never arms the drag, so a fast flick never drags",
     );
-    const macArm = codeOf("macPill", "fn arm_drag_if_moved(");
+    const macArm = rustBody("macPill", "fn arm_drag_if_moved(");
     assert.ok(macArm.length > 0, "macPill: arm_drag_if_moved must exist");
     assert.match(
       macArm,

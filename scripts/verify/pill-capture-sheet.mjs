@@ -20,7 +20,6 @@ import {
   constants,
   fstatSync,
   openSync,
-  readFileSync,
   readSync,
   realpathSync,
   writeFileSync,
@@ -477,6 +476,36 @@ export function buildSheet(captureDir, manifest) {
   return sheet(plates, manifest?.options);
 }
 
+// A manifest is operator input, but it is read the way frames are: a descriptor that
+// must be a regular file, no symlink, no blocking FIFO, and a byte limit enforced
+// while reading rather than after the whole file is in memory.
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+
+function readBoundedText(path, limit) {
+  if (constants.O_NOFOLLOW === undefined)
+    throw new Error("manifest reads require O_NOFOLLOW");
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error("manifest must be a regular file");
+    if (stat.size > limit) throw new Error(`manifest exceeds ${limit} bytes`);
+    const buffer = Buffer.alloc(limit + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (length > limit) throw new Error(`manifest exceeds ${limit} bytes`);
+    return buffer.subarray(0, length).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function main(argv) {
   const [captureDir, manifestPath, outPath] = argv;
   if (!captureDir || !manifestPath || !outPath) {
@@ -490,7 +519,9 @@ function main(argv) {
     process.exitCode = 2;
     return;
   }
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const manifest = JSON.parse(
+    readBoundedText(manifestPath, MAX_MANIFEST_BYTES),
+  );
   const { rows, width, height } = buildSheet(captureDir, manifest);
   mkdirSync(dirname(resolve(outPath)), { recursive: true });
   writeFileSync(outPath, encodePng(rows, width, height));

@@ -634,12 +634,21 @@ const build = () => {
 
 const xdotool = () => tool("xdotool");
 
-const displayUp = () =>
-  Boolean(xdotool()) &&
-  spawnSync(xdotool(), ["getdisplaygeometry"], {
+// Three answers, because cleanup must not read a probe that could not finish as proof
+// the display is gone. A timeout or a failed spawn is "unknown", and the caller keeps
+// the quarantine for it.
+const displayState = () => {
+  if (!xdotool()) return "unknown";
+  const probe = spawnSync(xdotool(), ["getdisplaygeometry"], {
     env: xEnv({ DISPLAY }),
     encoding: "utf8",
-  }).status === 0;
+    timeout: 2000,
+  });
+  if (probe.error || probe.signal) return "unknown";
+  return probe.status === 0 ? "up" : "down";
+};
+
+const displayUp = () => displayState() === "up";
 
 const mediaToolOk = (name) => {
   const binary = tool(name);
@@ -831,11 +840,15 @@ const reap = () => {
   // held, so a failed release there needs no quarantine. The probe decides, not the
   // child's exit state: see displayStoppedForRelease. A display that still answers, a
   // display another owner started, or a state that cannot be probed keeps the quarantine.
-  const displayGone = displayStoppedForRelease({
-    owned: server !== null && !displayReused,
-    probeAvailable: Boolean(xdotool()),
-    stillAnswers: displayUp(),
-  });
+  // The probe runs only when a release failed on a display this run owns. A release
+  // that succeeded keeps no quarantine whatever the display does, so it is not probed.
+  const displayGone =
+    !released &&
+    displayStoppedForRelease({
+      owned: server !== null && !displayReused,
+      probeAvailable: Boolean(xdotool()),
+      stillAnswers: displayState() !== "down",
+    });
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
