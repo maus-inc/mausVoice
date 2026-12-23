@@ -25,6 +25,7 @@ import {
   transcriptionCardSx,
   transcriptionDetailsTriggerSx,
   transcriptionDividerSx,
+  transcriptClickLayerSx,
 } from "./transcription-card.styles";
 import { Button, Dialog, DialogContent, DialogTitle } from "@mui/material";
 import { HistoryListSkeleton } from "./HistoryListSkeleton";
@@ -356,6 +357,21 @@ describe("TranscriptionRow card composition", () => {
     // Press feedback must not move the full-card surface.
     const active = resolved["&:active"] as Record<string, unknown>;
     expect(active.transform).toBeUndefined();
+  });
+
+  it("gives the transcript click layer its own active press state", () => {
+    const resolved = transcriptClickLayerSx as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(resolved.position).toBe("relative");
+    expect(resolved.zIndex).toBe(3);
+    expect(resolved.cursor).toBe("pointer");
+    // The layer sits above the trigger, so it must wash itself on press:
+    // pointer-down over the transcript never reaches the trigger below.
+    expect(resolved["&:active"]).toEqual({
+      backgroundColor: "action.selected",
+    });
   });
 
   it("narrows and edge-fades the card divider across light and dark modes", () => {

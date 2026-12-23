@@ -89,6 +89,23 @@ export const transcriptionDetailsTriggerSx = (
 });
 
 /**
+ * The transcript text click layer that sits above the press-receiving trigger.
+ *
+ * It owns pointer-down over the paragraph so selection drags stay native,
+ * which means the trigger below never sees those presses — so this layer
+ * carries the same `:active` selected wash itself and press feedback stays
+ * uniform across the whole card surface.
+ */
+export const transcriptClickLayerSx: SystemStyleObject<Theme> = {
+  position: "relative",
+  zIndex: 3,
+  cursor: "pointer",
+  "&:active": {
+    backgroundColor: "action.selected",
+  },
+};
+
+/**
  * Narrow, edge-faded hairline separator between transcription cards.
  *
  * Clears MUI's default bottom border and paints a 1px horizontal gradient so

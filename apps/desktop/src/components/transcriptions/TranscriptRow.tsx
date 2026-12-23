@@ -23,6 +23,7 @@ import {
   transcriptionCardSx,
   transcriptionDetailsTriggerSx,
   transcriptionDividerSx,
+  transcriptClickLayerSx,
 } from "./transcription-card.styles";
 
 export type TranscriptionRowProps = {
@@ -392,10 +393,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           quickActions={quickActions}
           onOpenChange={setMenuOpen}
         />
-        <Box
-          sx={{ position: "relative", zIndex: 3, cursor: "pointer" }}
-          onClick={handleTranscriptClick}
-        >
+        <Box sx={transcriptClickLayerSx} onClick={handleTranscriptClick}>
           <TypographyWithMore
             variant="body2"
             color="text.primary"
