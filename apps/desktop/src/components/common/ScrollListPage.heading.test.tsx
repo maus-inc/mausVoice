@@ -27,6 +27,7 @@ it.each([{ items: [] as string[] }, { items: ["entry"] }])(
             subtitle="A description"
             items={items}
             renderItem={(item) => <div>{item}</div>}
+            emptyState={<div>Empty</div>}
           />,
         ),
       );

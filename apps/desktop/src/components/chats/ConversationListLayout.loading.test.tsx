@@ -103,7 +103,7 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(
       container.querySelector('[data-testid="conversation-list-skeleton"]'),
     ).not.toBeNull();
-    expect(container.textContent).not.toContain("No conversations");
+    expect(container.textContent).not.toContain("No conversations yet");
 
     await act(async () => {
       firstLoad.resolve([]);
@@ -113,8 +113,16 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(
       container.querySelector('[data-testid="conversation-list-skeleton"]'),
     ).toBeNull();
-    expect(container.textContent).toContain("No conversations");
+    expect(container.textContent).toContain("No conversations yet");
+    expect(container.textContent).toContain("Start one with New Thread above.");
     expect(getAppState().chat.status).toBe("success");
+
+    // The rail is 232px wide, so its settled state uses the compact density of
+    // the shared frame rather than the page heading.
+    const frame = container.querySelector('[data-state-message=""]');
+    expect(frame?.getAttribute("data-density")).toBe("compact");
+    expect(frame?.querySelector("h2")).toBeNull();
+    expect(frame?.querySelector("p")?.textContent).toBe("No conversations yet");
 
     // Unmount and remount: settled empty state must remain visible without
     // flashing the initial skeleton again.
@@ -132,7 +140,7 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(
       container.querySelector('[data-testid="conversation-list-skeleton"]'),
     ).toBeNull();
-    expect(container.textContent).toContain("No conversations");
+    expect(container.textContent).toContain("No conversations yet");
 
     await act(async () => {
       revisitLoad.resolve([]);
@@ -151,7 +159,7 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
     expect(container.textContent).toContain(
       "Couldn't load your conversations.",
     );
-    expect(container.textContent).not.toContain("No conversations");
+    expect(container.textContent).not.toContain("No conversations yet");
 
     const retryLoad = deferred<Conversation[]>();
     mocks.listConversations.mockReturnValueOnce(retryLoad.promise);
@@ -174,6 +182,52 @@ describe("ConversationListLayout and ChatsSideEffects loading, empty, error, and
       await retryLoad.promise;
     });
 
-    expect(container.textContent).toContain("No conversations");
+    expect(container.textContent).toContain("No conversations yet");
+  });
+
+  it("clears the search from the no-results state", async () => {
+    mocks.listConversations.mockResolvedValueOnce([
+      {
+        id: "one",
+        title: "Quarterly plan",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    ]);
+
+    await mountSidebar();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const search = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Search chats"]',
+    );
+    expect(search).not.toBeNull();
+
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setValue?.call(search, "zzz");
+      search?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(container.textContent).toContain("No threads found");
+
+    const clearSearch = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Clear search",
+    );
+    expect(clearSearch).toBeDefined();
+
+    await act(async () => {
+      clearSearch?.click();
+    });
+
+    expect(container.textContent).not.toContain("No threads found");
+    expect(search?.value).toBe("");
+    expect(document.activeElement).toBe(search);
+    expect(container.textContent).toContain("Quarterly plan");
   });
 });
