@@ -1,4 +1,9 @@
-import type { ApiKey, ApiKeyProvider } from "@maus-inc/types";
+import type {
+  ApiKey,
+  ApiKeyProvider,
+  PostProcessingMode,
+  TranscriptionMode,
+} from "@maus-inc/types";
 import { describe, expect, it } from "vitest";
 import {
   resolveAiProviderSummary,
@@ -61,7 +66,7 @@ const supportsTask =
 
 type TranscriptionOverrides = {
   task: "transcription";
-  mode?: "local" | "api";
+  mode?: TranscriptionMode;
   willRun?: (provider: ApiKeyProvider) => boolean;
 } & Partial<{
   apiKeysStatus: "success" | "idle" | "loading" | "error";
@@ -73,7 +78,7 @@ type TranscriptionOverrides = {
 
 type PostProcessingOverrides = {
   task: "post-processing";
-  mode?: "api" | "none";
+  mode?: PostProcessingMode;
   willRun?: (provider: ApiKeyProvider) => boolean;
 } & Partial<{
   apiKeysStatus: "success" | "idle" | "loading" | "error";
@@ -157,6 +162,46 @@ describe("resolveAiProviderSummary", () => {
     });
   });
 
+  it("reports Local post processing as local instead of the remembered provider", () => {
+    // Post processing gained a third mode after this resolver was written for
+    // api and none, and the missing case reported the still-selected provider
+    // as if it were styling the transcript. A Local task is answered by the
+    // mode alone, whatever key the switch left selected.
+    expect(
+      resolve({
+        task: "post-processing",
+        mode: "local",
+        selectedApiKeyId: "key-1",
+        willRun: () => true,
+      }),
+    ).toEqual({
+      kind: "local",
+    });
+  });
+
+  it("moves between all three post-processing modes without a reload", () => {
+    // The resolver is a pure function of the mode, selection and key list, so
+    // each switch re-answers from the state it is given. This is the truth
+    // table the Settings Overview and the AI and models page both read.
+    const common = {
+      task: "post-processing" as const,
+      selectedApiKeyId: "key-1",
+      supportsTask: supportsTask("post-processing"),
+      willRun: () => true,
+    };
+
+    expect(resolve({ ...common, mode: "api" })).toMatchObject({
+      kind: "configured",
+      providerName: "OpenAI",
+    });
+    expect(resolve({ ...common, mode: "local" })).toEqual({ kind: "local" });
+    expect(resolve({ ...common, mode: "none" })).toEqual({ kind: "off" });
+    expect(resolve({ ...common, mode: "api" })).toMatchObject({
+      kind: "configured",
+      providerName: "OpenAI",
+    });
+  });
+
   it("reports a switched-off task", () => {
     expect(
       resolve({
@@ -190,6 +235,16 @@ describe("resolveAiProviderSummary", () => {
         resolve({
           task: "post-processing",
           apiKeysStatus,
+          mode: "local",
+          willRun: () => false,
+        }),
+      ).toEqual({
+        kind: "local",
+      });
+      expect(
+        resolve({
+          task: "post-processing",
+          apiKeysStatus,
           mode: "none",
           willRun: () => false,
         }),
@@ -204,6 +259,15 @@ describe("resolveAiProviderSummary", () => {
       resolve({
         apiKeysStatus: "error",
         task: "transcription",
+        mode: "local",
+        selectedApiKeyId: "key-1",
+        willRun: () => false,
+      }),
+    ).toEqual({ kind: "local" });
+    expect(
+      resolve({
+        apiKeysStatus: "error",
+        task: "post-processing",
         mode: "local",
         selectedApiKeyId: "key-1",
         willRun: () => false,
