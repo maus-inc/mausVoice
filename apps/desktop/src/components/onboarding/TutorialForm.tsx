@@ -50,20 +50,29 @@ const NotConfiguredNotice = ({
 }) => (
   <Stack
     direction="row"
-    spacing={1.5}
+    spacing={1.75}
     sx={{
       alignItems: "center",
       justifyContent: "space-between",
-      px: 1.5,
-      py: 1.15,
+      px: 2,
+      py: 1.4,
       borderRadius: RADIUS_INPUT,
-      border: isDark ? hairline.dark(0.09) : hairline.light(0.08),
-      bgcolor: isDark ? highlight(0.03) : ink(0.025),
+      border: isDark ? hairline.dark(0.095) : hairline.light(0.085),
+      bgcolor: isDark ? highlight(0.03) : "background.paper",
+      boxShadow: isDark
+        ? `inset 0 1px 0 ${highlight(0.05)}`
+        : `inset 0 1px 0 ${highlight(0.9)}, 0 1px 2px ${ink(0.035)}`,
     }}
   >
     <Box
       aria-hidden="true"
-      sx={{ color: "warning.main", display: "flex", flexShrink: 0 }}
+      sx={{
+        color: "warning.main",
+        display: "flex",
+        flexShrink: 0,
+        alignSelf: "flex-start",
+        mt: "2px",
+      }}
     >
       <TriangleAlert size={15} strokeWidth={1.9} />
     </Box>

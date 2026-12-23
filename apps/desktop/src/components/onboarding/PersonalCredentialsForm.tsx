@@ -626,42 +626,43 @@ const SecondaryProviderRow = ({
   const meta = PROVIDER_META[otherProvider];
   return (
     <Stack
-      spacing={1.1}
+      spacing={0.85}
       sx={{
-        p: 1.5,
-        borderRadius: RADIUS_INPUT,
-        bgcolor: isDark ? highlight(0.025) : ink(0.02),
-        border: isDark ? hairline.dark(0.08) : hairline.light(0.07),
+        pt: 1.75,
+        borderTop: isDark ? hairline.dark(0.065) : hairline.light(0.065),
       }}
     >
       <Stack
         direction="row"
         spacing={1.5}
-        sx={{ alignItems: "center", justifyContent: "space-between" }}
+        sx={{
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          rowGap: 0.75,
+        }}
       >
-        <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1 }}>
-          <Typography
-            variant="caption"
-            sx={{ color: "text.secondary", lineHeight: 1.4 }}
-          >
-            {meta.description}
-          </Typography>
-          <ConsoleLink url={meta.consoleUrl}>{meta.consoleLabel}</ConsoleLink>
-        </Stack>
         <ButtonBase
           onClick={() => onSelectProvider(otherProvider)}
           sx={{
             display: "inline-flex",
             alignItems: "center",
-            gap: 0.75,
-            flexShrink: 0,
+            gap: 0.9,
             px: 1.15,
-            py: 0.55,
+            py: 0.6,
+            ml: -0.5,
             borderRadius: RADIUS_PILL,
-            bgcolor: isDark ? highlight(0.055) : "background.paper",
-            border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
+            bgcolor: isDark ? highlight(0.04) : "background.paper",
+            border: isDark ? hairline.dark(0.09) : hairline.light(0.08),
             "&:hover": {
-              bgcolor: isDark ? highlight(0.1) : ink(0.03),
+              bgcolor: isDark ? highlight(0.08) : ink(0.03),
+              border: isDark ? hairline.dark(0.16) : hairline.light(0.14),
+            },
+            "&:focus-visible": {
+              outline: isDark
+                ? `2px solid ${highlight(0.75)}`
+                : `2px solid ${ink(0.75)}`,
+              outlineOffset: 2,
             },
           }}
         >
@@ -674,7 +675,14 @@ const SecondaryProviderRow = ({
           </Typography>
           <ProviderStatusIndicator status={otherStatus} isDark={isDark} />
         </ButtonBase>
+        <ConsoleLink url={meta.consoleUrl}>{meta.consoleLabel}</ConsoleLink>
       </Stack>
+      <Typography
+        variant="caption"
+        sx={{ color: "text.secondary", lineHeight: 1.45 }}
+      >
+        {meta.description}
+      </Typography>
     </Stack>
   );
 };

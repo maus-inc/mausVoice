@@ -1,4 +1,4 @@
-import { RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_CONTROL, RADIUS_PILL } from "../../styles/radii";
 import {
   Check,
   ChevronRight,
@@ -83,10 +83,13 @@ const SettingsTogglePreview = ({
         borderRadius: RADIUS_PILL,
         bgcolor: authorized ? "success.main" : trackBg,
         border: authorized ? "1px solid transparent" : trackBorder,
+        boxShadow: authorized
+          ? `0 0 0 4px ${isDark ? highlight(0.05) : ink(0.04)}, 0 2px 8px -2px ${ink(0.24)}`
+          : "none",
         position: "relative",
         flexShrink: 0,
         transition: cssTransition(
-          "background-color, border-color",
+          "background-color, border-color, box-shadow",
           duration.base,
           easeOutQuint,
         ),
@@ -172,6 +175,80 @@ const SettingsWindowTitlebar = ({
   </Stack>
 );
 
+const SettingsPreviewFillerRow = ({
+  isDark,
+  labelWidth,
+  subWidth,
+}: {
+  isDark: boolean;
+  labelWidth: number;
+  subWidth: number;
+}) => (
+  <Stack
+    direction="row"
+    spacing={1.75}
+    aria-hidden="true"
+    sx={{
+      alignItems: "center",
+      justifyContent: "space-between",
+      px: 2.5,
+      py: 1.5,
+      opacity: isDark ? 0.55 : 0.65,
+    }}
+  >
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+      <Box
+        sx={{
+          width: 28,
+          height: 28,
+          borderRadius: RADIUS_CONTROL,
+          bgcolor: isDark ? highlight(0.06) : ink(0.055),
+        }}
+      />
+      <Stack spacing={0.65}>
+        <Box
+          sx={{
+            width: labelWidth,
+            height: 7,
+            borderRadius: RADIUS_PILL,
+            bgcolor: isDark ? highlight(0.11) : ink(0.1),
+          }}
+        />
+        <Box
+          sx={{
+            width: subWidth,
+            height: 5,
+            borderRadius: RADIUS_PILL,
+            bgcolor: isDark ? highlight(0.06) : ink(0.06),
+          }}
+        />
+      </Stack>
+    </Stack>
+    <Box
+      sx={{
+        width: 34,
+        height: 19,
+        borderRadius: RADIUS_PILL,
+        bgcolor: isDark ? highlight(0.07) : ink(0.07),
+        position: "relative",
+        flexShrink: 0,
+      }}
+    >
+      <Box
+        sx={{
+          position: "absolute",
+          top: "2px",
+          left: "2px",
+          width: 15,
+          height: 15,
+          borderRadius: RADIUS_PILL,
+          bgcolor: isDark ? highlight(0.28) : highlight(0.95),
+        }}
+      />
+    </Box>
+  </Stack>
+);
+
 const PermissionSettingsPreview = ({
   icon: Icon,
   sectionLabel,
@@ -186,16 +263,24 @@ const PermissionSettingsPreview = ({
   waitingLabel: ReactNode;
 }) => {
   const isDark = useIsDarkMode();
+  const rowDivider = isDark ? hairline.dark(0.055) : hairline.light(0.055);
+  const activeBg = isDark ? highlight(0.032) : ink(0.018);
   return (
     <Box
       sx={{
         width: "100%",
-        maxWidth: 420,
+        maxWidth: 432,
         overflow: "hidden",
         ...getOnboardingStageCardSx(isDark),
       }}
     >
       <SettingsWindowTitlebar sectionLabel={sectionLabel} isDark={isDark} />
+
+      <SettingsPreviewFillerRow
+        isDark={isDark}
+        labelWidth={76}
+        subWidth={112}
+      />
 
       <Stack
         direction="row"
@@ -204,28 +289,40 @@ const PermissionSettingsPreview = ({
           alignItems: "center",
           justifyContent: "space-between",
           px: 2.5,
-          py: 2.75,
+          py: 2.1,
+          bgcolor: activeBg,
+          borderTop: rowDivider,
+          borderBottom: rowDivider,
         }}
       >
         <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
           <Box
             aria-hidden="true"
             sx={{
-              width: 32,
-              height: 32,
+              width: 30,
+              height: 30,
+              borderRadius: RADIUS_CONTROL,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
+              bgcolor: isDark ? highlight(0.065) : ink(0.055),
+              border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
               color: "text.primary",
             }}
           >
-            <Icon size={18} strokeWidth={1.9} />
+            <Icon size={16} strokeWidth={1.9} />
           </Box>
           <Box>
-            <Typography variant="body2" sx={{ fontWeight: 560 }}>
+            <Typography
+              variant="body2"
+              sx={{ fontWeight: 560, lineHeight: 1.3 }}
+            >
               mausVoice
             </Typography>
-            <Typography variant="caption" sx={{ color: "text.secondary" }}>
+            <Typography
+              variant="caption"
+              sx={{ color: "text.secondary", lineHeight: 1.35 }}
+            >
               {authorized ? enabledLabel : waitingLabel}
             </Typography>
           </Box>
@@ -233,6 +330,8 @@ const PermissionSettingsPreview = ({
 
         <SettingsTogglePreview authorized={authorized} isDark={isDark} />
       </Stack>
+
+      <SettingsPreviewFillerRow isDark={isDark} labelWidth={62} subWidth={94} />
     </Box>
   );
 };

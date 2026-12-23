@@ -9,19 +9,22 @@ export const getOnboardingPrimaryButtonSx = (
   theme: Theme,
 ) => ({
   borderRadius: RADIUS_INPUT,
-  px: 2.5,
+  px: 2.75,
   py: 1,
   minHeight: 40,
   fontWeight: 560,
-  letterSpacing: "-0.01em",
+  letterSpacing: "-0.012em",
   whiteSpace: "nowrap",
-  transition: cssTransition("transform", duration.instant),
+  transition: cssTransition(
+    "transform, background-color, color",
+    duration.fast,
+  ),
   ...flatCtaShadowSx(theme),
   "&:active": { boxShadow: "none", transform: "scale(0.975)" },
   "&.Mui-disabled": {
-    bgcolor: isDark ? highlight(0.1) : ink(0.065),
-    color: isDark ? highlight(0.38) : ink(0.38),
-    border: `1px solid ${isDark ? highlight(0.08) : ink(0.06)}`,
+    bgcolor: isDark ? highlight(0.07) : ink(0.055),
+    color: isDark ? highlight(0.36) : ink(0.36),
+    border: "1px solid transparent",
     boxShadow: "none",
   },
 });
@@ -29,25 +32,26 @@ export const getOnboardingPrimaryButtonSx = (
 export const getOnboardingStageCardSx = (isDark: boolean) => ({
   bgcolor: isDark ? "level1" : "background.paper",
   borderRadius: RADIUS_CARD,
-  border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
+  border: isDark ? hairline.dark(0.11) : hairline.light(0.085),
   boxShadow: isDark
-    ? `inset 0 1px 0 ${highlight(0.075)}, 0 22px 48px -24px ${ink(0.8)}`
-    : `inset 0 1px 0 ${highlight(0.9)}, 0 20px 44px -24px ${ink(0.14)}`,
+    ? `inset 0 1px 0 ${highlight(0.085)}, inset 0 2px 0 ${highlight(0.025)}, 0 1px 2px ${ink(0.45)}, 0 24px 52px -22px ${ink(0.86)}`
+    : `inset 0 1px 0 ${highlight(0.92)}, 0 1px 2px ${ink(0.05)}, 0 18px 40px -20px ${ink(0.14)}`,
 });
 
 export const getOnboardingStageSecondaryButtonSx = (isDark: boolean) => ({
   color: "text.primary",
   typography: "labelSmall",
   fontWeight: 540,
-  px: 1.4,
+  px: 1.5,
   py: 0.45,
   minHeight: 30,
   whiteSpace: "nowrap",
   borderRadius: RADIUS_INPUT,
-  border: isDark ? hairline.dark(0.13) : hairline.light(0.11),
+  border: isDark ? hairline.dark(0.14) : hairline.light(0.11),
   bgcolor: isDark ? highlight(0.035) : "background.paper",
+  transition: cssTransition("background-color, border-color", duration.fast),
   "&:hover": {
-    border: isDark ? hairline.dark(0.24) : hairline.light(0.22),
-    bgcolor: isDark ? highlight(0.07) : ink(0.03),
+    border: isDark ? hairline.dark(0.26) : hairline.light(0.24),
+    bgcolor: isDark ? highlight(0.075) : ink(0.035),
   },
 });

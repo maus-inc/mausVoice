@@ -8,7 +8,10 @@ import {
   type SxProps,
   Typography,
   useMediaQuery,
+  useTheme,
 } from "@mui/material";
+import { createContext, useContext, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { defineMessages, FormattedMessage, useIntl } from "react-intl";
 import { useNavigate } from "react-router-dom";
 import {
@@ -25,8 +28,18 @@ import {
   reducedMotionQuery,
 } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
+import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { getOnboardingPrimaryButtonSx } from "./onboarding-styles";
+
+type OnboardingFooterSlots = {
+  backSlot: HTMLDivElement | null;
+  actionsSlot: HTMLDivElement | null;
+};
+
+const OnboardingFooterContext = createContext<OnboardingFooterSlots | null>(
+  null,
+);
 
 export const BackButton = ({
   onClick,
@@ -137,10 +150,10 @@ export const OnboardingFormHeader = ({
         sx={{
           typography: { xs: "headlineSmall", sm: "headlineMedium" },
           fontWeight: 580,
-          letterSpacing: "-0.032em",
-          lineHeight: 1.1,
+          letterSpacing: "-0.035em",
+          lineHeight: 1.08,
           color: "text.primary",
-          pb: subtitle ? 1 : 0,
+          pb: subtitle ? 1.15 : 0,
           textWrap: "balance",
         }}
       >
@@ -171,8 +184,11 @@ export const OnboardingFormLayout = ({
   hideActionsBelowMd = false,
 }: OnboardingFormLayoutProps) => {
   const isDark = useIsDarkMode();
+  const footer = useContext(OnboardingFooterContext);
   const thumb = isDark ? highlight(0.14) : ink(0.14);
   const thumbHover = isDark ? highlight(0.28) : ink(0.26);
+  const useFooterBack = Boolean(footer?.backSlot && back);
+  const useFooterActions = Boolean(footer?.actionsSlot && actions);
 
   return (
     <Stack
@@ -183,7 +199,8 @@ export const OnboardingFormLayout = ({
         justifyContent: "space-between",
       }}
     >
-      {back && (
+      {useFooterBack && footer?.backSlot && createPortal(back, footer.backSlot)}
+      {!useFooterBack && back && (
         <Box
           sx={{
             flexShrink: 0,
@@ -221,7 +238,7 @@ export const OnboardingFormLayout = ({
           },
           display: "flex",
           flexDirection: "column",
-          py: { xs: 1.5, md: 2 },
+          py: { xs: 1.5, md: 2.5 },
           "@media (max-height: 680px)": { py: 0.75 },
           pl: 0.25,
           pr: 1.75,
@@ -229,7 +246,10 @@ export const OnboardingFormLayout = ({
       >
         <Box sx={{ width: "100%", my: { xs: 0, md: "auto" } }}>{children}</Box>
       </Box>
-      {actions && (
+      {useFooterActions &&
+        footer?.actionsSlot &&
+        createPortal(actions, footer.actionsSlot)}
+      {!useFooterActions && actions && (
         <Box
           sx={{
             flexShrink: 0,
@@ -263,9 +283,8 @@ export type DualPaneLayoutProps = {
 };
 
 /**
- * Open two-column layout proportioned vertically inside the viewport. The right
- * pane stays transparent so each step's own card or object sits directly on
- * the app canvas rather than inside an extra rounded slab.
+ * Open two-column layout proportioned vertically inside the viewport. A subtle
+ * neutral studio spotlight grounds each step's artifact without boxing it in.
  */
 const StagePane = ({
   children,
@@ -277,35 +296,84 @@ const StagePane = ({
   flexValue: number;
   stackBelowMd: boolean;
   rightSx?: SxProps;
+}) => {
+  const isDark = useIsDarkMode();
+  const studioGlow = isDark
+    ? `radial-gradient(ellipse 68% 60% at 50% 50%, ${highlight(0.036)} 0%, transparent 72%)`
+    : `radial-gradient(ellipse 68% 60% at 50% 50%, ${highlight(0.72)} 0%, transparent 72%)`;
+
+  return (
+    <Box
+      sx={{
+        flex: stackBelowMd ? { xs: "0 0 auto", md: flexValue } : flexValue,
+        display: stackBelowMd ? "flex" : { xs: "none", md: "flex" },
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        bgcolor: "transparent",
+        backgroundImage: studioGlow,
+        minWidth: 0,
+        minHeight: stackBelowMd
+          ? { xs: 240, md: "min(440px, 100%)" }
+          : { md: "min(440px, 100%)" },
+        maxHeight: { md: 600 },
+        height: { md: "100%" },
+        width: "100%",
+        maxWidth: stackBelowMd ? { xs: 560, md: "none" } : undefined,
+        mx: stackBelowMd ? { xs: "auto", md: 0 } : undefined,
+        overflow: stackBelowMd ? { xs: "visible", md: "hidden" } : "hidden",
+        p: { xs: 1.25, sm: 1.5, md: 1.5 },
+        "& img": {
+          maxWidth: "100%",
+          maxHeight: "100%",
+          objectFit: "contain",
+        },
+        ...rightSx,
+      }}
+    >
+      {children}
+    </Box>
+  );
+};
+
+const OnboardingFooterRail = ({
+  isDark,
+  setBackSlot,
+  setActionsSlot,
+}: {
+  isDark: boolean;
+  setBackSlot: (node: HTMLDivElement | null) => void;
+  setActionsSlot: (node: HTMLDivElement | null) => void;
 }) => (
   <Box
     sx={{
-      flex: stackBelowMd ? { xs: "0 0 auto", md: flexValue } : flexValue,
-      display: stackBelowMd ? "flex" : { xs: "none", md: "flex" },
-      flexDirection: "column",
+      display: { xs: "none", md: "flex" },
       alignItems: "center",
-      justifyContent: "center",
-      bgcolor: "transparent",
-      minWidth: 0,
-      minHeight: stackBelowMd
-        ? { xs: 240, md: "min(460px, 100%)" }
-        : { md: "min(460px, 100%)" },
-      maxHeight: { md: 580 },
-      height: { md: "100%" },
+      justifyContent: "space-between",
+      gap: 2,
+      flexShrink: 0,
       width: "100%",
-      maxWidth: stackBelowMd ? { xs: 560, md: "none" } : undefined,
-      mx: stackBelowMd ? { xs: "auto", md: 0 } : undefined,
-      overflow: stackBelowMd ? { xs: "visible", md: "hidden" } : "hidden",
-      p: { xs: 1.25, sm: 1.5, md: 1 },
-      "& img": {
-        maxWidth: "100%",
-        maxHeight: "100%",
-        objectFit: "contain",
-      },
-      ...rightSx,
+      minHeight: 72,
+      py: 2,
+      "@media (max-height: 680px)": { minHeight: 58, py: 1.25 },
+      borderTop: isDark ? hairline.dark(0.065) : hairline.light(0.065),
     }}
   >
-    {children}
+    <Box
+      ref={setBackSlot}
+      sx={{ display: "flex", alignItems: "center", gap: 1.25, minHeight: 36 }}
+    />
+    <Box
+      ref={setActionsSlot}
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "flex-end",
+        flexWrap: "wrap",
+        gap: 1.25,
+        minHeight: 40,
+      }}
+    />
   </Box>
 );
 
@@ -317,76 +385,106 @@ export const DualPaneLayout = ({
   flex = [1.02, 0.98],
   stackBelowMd = false,
 }: DualPaneLayoutProps) => {
+  const isDark = useIsDarkMode();
+  const theme = useTheme();
+  const isMdUp = useMediaQuery(theme.breakpoints.up("md"));
+  const [backSlot, setBackSlot] = useState<HTMLDivElement | null>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLDivElement | null>(null);
+  const footerValue = useMemo(
+    () => (isMdUp ? { backSlot, actionsSlot } : null),
+    [isMdUp, backSlot, actionsSlot],
+  );
   const leftFlex = stackBelowMd ? { xs: "0 0 auto", md: flex[0] } : flex[0];
 
   return (
-    <Box
-      sx={{
-        display: "flex",
-        flexDirection: stackBelowMd ? { xs: "column", md: "row" } : "row",
-        alignItems: { xs: "stretch", md: "center" },
-        justifyContent: { md: "center" },
-        gap: stackBelowMd ? { xs: 2.5, md: 6, lg: 8 } : { xs: 0, md: 6, lg: 8 },
-        width: "100%",
-        maxWidth: 1120,
-        height: "100%",
-        mx: "auto",
-        px: { xs: 2.5, sm: 4, md: 5 },
-        pt: { xs: 0.75, sm: 1 },
-        pb: { xs: 2.5, sm: 3.5 },
-        minHeight: 0,
-        overflowY: stackBelowMd ? { xs: "auto", md: "hidden" } : "hidden",
-      }}
-    >
-      {left && (
+    <OnboardingFooterContext.Provider value={footerValue}>
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          width: "100%",
+          maxWidth: 1120,
+          height: "100%",
+          mx: "auto",
+          px: { xs: 2.5, sm: 4, md: 5 },
+          minHeight: 0,
+          overflow: "hidden",
+        }}
+      >
         <Box
           sx={{
-            flex: leftFlex,
+            flex: 1,
             display: "flex",
-            flexDirection: "column",
-            minHeight: { md: "min(460px, 100%)" },
-            maxHeight: { md: 580 },
-            height: { md: "100%" },
-            minWidth: 0,
+            flexDirection: stackBelowMd ? { xs: "column", md: "row" } : "row",
+            alignItems: { xs: "stretch", md: "center" },
+            justifyContent: { md: "center" },
+            gap: stackBelowMd
+              ? { xs: 2.5, md: 7, lg: 9 }
+              : { xs: 0, md: 7, lg: 9 },
             width: "100%",
-            maxWidth: { xs: 560, md: "none" },
-            mx: { xs: "auto", md: 0 },
+            pt: { xs: 1, sm: 1.5 },
+            pb: { xs: 2.5, sm: 3, md: 1.5 },
+            minHeight: 0,
+            overflowY: stackBelowMd ? { xs: "auto", md: "hidden" } : "hidden",
           }}
         >
-          {left}
-        </Box>
-      )}
+          {left && (
+            <Box
+              sx={{
+                flex: leftFlex,
+                display: "flex",
+                flexDirection: "column",
+                minHeight: { md: "min(440px, 100%)" },
+                maxHeight: { md: 600 },
+                height: { md: "100%" },
+                minWidth: 0,
+                width: "100%",
+                maxWidth: { xs: 560, md: "none" },
+                mx: { xs: "auto", md: 0 },
+              }}
+            >
+              {left}
+            </Box>
+          )}
 
-      {right && (
-        <StagePane
-          flexValue={flex[1]}
-          stackBelowMd={stackBelowMd}
-          rightSx={rightSx}
-        >
-          {right}
-        </StagePane>
-      )}
+          {right && (
+            <StagePane
+              flexValue={flex[1]}
+              stackBelowMd={stackBelowMd}
+              rightSx={rightSx}
+            >
+              {right}
+            </StagePane>
+          )}
 
-      {stackBelowMd && narrowActions && (
-        <Box
-          sx={{
-            display: { xs: "flex", md: "none" },
-            alignItems: "center",
-            justifyContent: "flex-end",
-            flexWrap: "wrap",
-            gap: 1.25,
-            width: "100%",
-            maxWidth: 560,
-            mx: "auto",
-            pt: 0.5,
-            pb: 1.5,
-            flexShrink: 0,
-          }}
-        >
-          {narrowActions}
+          {stackBelowMd && narrowActions && (
+            <Box
+              sx={{
+                display: { xs: "flex", md: "none" },
+                alignItems: "center",
+                justifyContent: "flex-end",
+                flexWrap: "wrap",
+                gap: 1.25,
+                width: "100%",
+                maxWidth: 560,
+                mx: "auto",
+                pt: 0.5,
+                pb: 1.5,
+                flexShrink: 0,
+              }}
+            >
+              {narrowActions}
+            </Box>
+          )}
         </Box>
-      )}
-    </Box>
+
+        <OnboardingFooterRail
+          isDark={isDark}
+          setBackSlot={setBackSlot}
+          setActionsSlot={setActionsSlot}
+        />
+      </Box>
+    </OnboardingFooterContext.Provider>
   );
 };
 
@@ -418,9 +516,9 @@ const getStepBarColor = (
   isCompleted: boolean,
   isDark: boolean,
 ): string => {
-  if (isCurrent) return isDark ? highlight(0.9) : ink(0.88);
-  if (isCompleted) return isDark ? highlight(0.38) : ink(0.36);
-  return isDark ? highlight(0.14) : ink(0.13);
+  if (isCurrent) return isDark ? highlight(0.94) : ink(0.92);
+  if (isCompleted) return isDark ? highlight(0.44) : ink(0.42);
+  return isDark ? highlight(0.18) : ink(0.16);
 };
 
 const StepSegment = ({
@@ -447,13 +545,17 @@ const StepSegment = ({
       aria-hidden="true"
       sx={{
         display: "inline-block",
-        width: isCurrent ? 24 : 12,
-        height: 2.5,
+        width: isCurrent ? 28 : 10,
+        height: 3,
         borderRadius: RADIUS_PILL,
         bgcolor: barColor,
         transition: reducedMotion
           ? "none"
-          : cssTransition("background-color", duration.base, easeOutQuint),
+          : cssTransition(
+              "background-color, width",
+              duration.base,
+              easeOutQuint,
+            ),
       }}
     />
   );
@@ -537,8 +639,8 @@ export const OnboardingProgress = ({
         maxWidth: 1120,
         mx: "auto",
         px: { xs: 2.5, sm: 4, md: 5 },
-        pt: { xs: 1.5, sm: 2 },
-        pb: 0.25,
+        pt: { xs: 1.5, sm: 2.25 },
+        "@media (max-height: 680px)": { pt: 1.25 },
         flexShrink: 0,
       }}
     >
@@ -548,7 +650,10 @@ export const OnboardingProgress = ({
           gridTemplateColumns: "1fr auto 1fr",
           alignItems: "center",
           gap: 2,
-          minHeight: 28,
+          minHeight: 32,
+          pb: 1.5,
+          "@media (max-height: 680px)": { minHeight: 26, pb: 1 },
+          borderBottom: isDark ? hairline.dark(0.065) : hairline.light(0.065),
         }}
       >
         <Typography

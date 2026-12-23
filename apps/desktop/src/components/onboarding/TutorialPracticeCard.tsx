@@ -175,6 +175,7 @@ const FloatingCapturePill = ({
   dictationVerified: boolean;
   readiness: TutorialReadiness;
 }) => {
+  const isDark = useIsDarkMode();
   const pillBg = surfaceAlpha(surfaces.dark.level1, 0.94);
   const { leading, label } = resolveCapturePillContent({
     isListening,
@@ -199,8 +200,10 @@ const FloatingCapturePill = ({
         borderRadius: RADIUS_PILL,
         bgcolor: pillBg,
         color: onDark(0.92),
-        border: `1px solid ${highlight(0.11)}`,
-        boxShadow: `0 12px 28px -12px ${ink(0.55)}`,
+        border: `1px solid ${highlight(0.14)}`,
+        boxShadow: isDark
+          ? `inset 0 1px 0 ${highlight(0.1)}, 0 14px 32px -12px ${ink(0.75)}`
+          : `inset 0 1px 0 ${highlight(0.16)}, 0 2px 6px ${ink(0.12)}, 0 14px 30px -12px ${ink(0.28)}`,
       }}
     >
       {leading}
@@ -675,7 +678,8 @@ const PracticeComposeEditor = ({
           },
           "& .MuiInputBase-input": {
             typography: "body2",
-            lineHeight: 1.55,
+            lineHeight: 1.6,
+            mt: 0.5,
             overflowY: "auto",
             "@supports not selector(::-webkit-scrollbar)": {
               scrollbarWidth: "thin",
@@ -689,8 +693,8 @@ const PracticeComposeEditor = ({
           },
           "& .MuiInputBase-input::placeholder": {
             fontFamily: "var(--font-ui)",
-            fontStyle: "italic",
-            opacity: 0.48,
+            fontStyle: "normal",
+            opacity: isDark ? 0.42 : 0.46,
           },
         }}
         slotProps={{
@@ -727,7 +731,7 @@ export const TutorialPracticeCard = (props: {
   const isMessage = props.template === "message";
 
   return (
-    <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 440 }}>
+    <Stack spacing={2} sx={{ width: "100%", maxWidth: 440 }}>
       <Box
         id="tutorial-practice-panel"
         role="tabpanel"

@@ -4,15 +4,21 @@ import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
 import { resetOnboarding } from "../../actions/onboarding.actions";
 import { clearGotStartedAt } from "../../actions/user.actions";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
+import { cssTransition, duration } from "../../styles/motion";
+import { RADIUS_CIRCLE, RADIUS_INPUT } from "../../styles/radii";
 import { getShouldGoToOnboarding } from "../../utils/user.utils";
 import { Logo } from "../common/Logo";
+import { getOnboardingPrimaryButtonSx } from "../onboarding/onboarding-styles";
 import { VectorField } from "./VectorField";
 
 export default function WelcomePage() {
   const theme = useTheme();
+  const isDark = useIsDarkMode();
   const nav = useNavigate();
   const shouldGotoOnboarding = useAppStore(getShouldGoToOnboarding);
+  const bg = theme.vars?.palette.background.default;
 
   const handleGetStarted = () => {
     resetOnboarding();
@@ -55,36 +61,31 @@ export default function WelcomePage() {
         }}
       >
         <Stack
-          spacing={6}
+          spacing={5}
           sx={{
             alignItems: "center",
             textAlign: "center",
             maxWidth: 420,
+            width: "100%",
             position: "relative",
-            backgroundColor: theme.vars?.palette.background.default,
-            boxShadow: `0 0 120px 120px ${theme.vars?.palette.background.default}`,
-            borderRadius: 8,
-            p: 4,
+            backgroundColor: bg,
+            boxShadow: `0 0 140px 140px ${bg}`,
+            borderRadius: RADIUS_CIRCLE,
+            p: 5,
           }}
         >
-          <Stack
-            spacing={2}
-            sx={{
-              alignItems: "center",
-            }}
-          >
-            <Stack
-              direction="row"
-              spacing={1}
-              sx={{
-                alignItems: "center",
-              }}
-            >
-              <Logo width="4rem" height="4rem" />
+          <Stack spacing={2.25} sx={{ alignItems: "center" }}>
+            <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+              <Logo width="3.5rem" height="3.5rem" />
               <Typography
-                variant="h3"
+                component="h1"
                 sx={{
-                  fontWeight: 700,
+                  fontFamily: "var(--font-display)",
+                  fontWeight: 400,
+                  fontSize: { xs: "2.25rem", sm: "2.75rem" },
+                  letterSpacing: "0.005em",
+                  lineHeight: 1.05,
+                  color: "text.primary",
                 }}
               >
                 mausVoice
@@ -92,29 +93,35 @@ export default function WelcomePage() {
             </Stack>
             <Typography
               variant="body1"
-              sx={{
-                color: "text.secondary",
-              }}
+              sx={{ color: "text.secondary", letterSpacing: "-0.005em" }}
             >
               <FormattedMessage defaultMessage="Voice is your new keyboard." />
             </Typography>
           </Stack>
 
-          <Stack
-            spacing={1.5}
-            sx={{
-              width: "100%",
-            }}
-          >
+          <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 296 }}>
             <Button
               variant="contained"
               size="large"
               fullWidth
               onClick={handleGetStarted}
+              sx={getOnboardingPrimaryButtonSx(isDark, theme)}
             >
               <FormattedMessage defaultMessage="Get started" />
             </Button>
-            <Button variant="text" size="large" fullWidth onClick={handleLogin}>
+            <Button
+              variant="text"
+              size="medium"
+              fullWidth
+              onClick={handleLogin}
+              sx={{
+                borderRadius: RADIUS_INPUT,
+                color: "text.secondary",
+                fontWeight: 500,
+                transition: cssTransition("color", duration.fast),
+                "&:hover": { color: "text.primary", bgcolor: "transparent" },
+              }}
+            >
               <FormattedMessage defaultMessage="I already have an account" />
             </Button>
           </Stack>

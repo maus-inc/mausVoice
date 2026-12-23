@@ -1,4 +1,9 @@
-import { RADIUS_CONTROL, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import {
+  RADIUS_CARD,
+  RADIUS_CONTROL,
+  RADIUS_INPUT,
+  RADIUS_PILL,
+} from "../../styles/radii";
 import {
   ArrowDownToLine,
   Check,
@@ -6,6 +11,7 @@ import {
   ChevronUp,
   Cloud,
   Cpu,
+  Info,
   KeyRound,
   Pause,
   Play,
@@ -525,18 +531,12 @@ const ModelRowInfo = ({
   option,
   cleanName,
   rowTag,
-  spec,
-  validationError,
-  showValidationError,
   isDark,
   intl,
 }: {
   option: LocalModelOption;
   cleanName: string;
   rowTag: { label: string; tone: "neutral" | "caution" } | null;
-  spec: { size: string; speed: number; accuracy: number };
-  validationError: string | null | undefined;
-  showValidationError: boolean;
   isDark: boolean;
   intl: ReturnType<typeof useIntl>;
 }) => (
@@ -566,41 +566,6 @@ const ModelRowInfo = ({
     >
       {intl.formatMessage(option.helper)}
     </Typography>
-    <Stack
-      direction="row"
-      useFlexGap
-      sx={{
-        alignItems: "center",
-        flexWrap: "wrap",
-        columnGap: 1.75,
-        rowGap: 0.4,
-        mt: 0.95,
-        "@media (max-height: 680px)": { mt: 0.5 },
-      }}
-    >
-      <SpecPips
-        label={intl.formatMessage({ defaultMessage: "Speed" })}
-        value={spec.speed}
-        isDark={isDark}
-      />
-      <SpecPips
-        label={intl.formatMessage({ defaultMessage: "Accuracy" })}
-        value={spec.accuracy}
-        isDark={isDark}
-      />
-    </Stack>
-    {showValidationError && (
-      <Stack
-        direction="row"
-        spacing={0.5}
-        sx={{ alignItems: "center", mt: 0.6, color: "error.main" }}
-      >
-        <TriangleAlert size={13} strokeWidth={1.9} aria-hidden="true" />
-        <Typography variant="caption" color="error">
-          {validationError}
-        </Typography>
-      </Stack>
-    )}
   </Box>
 );
 
@@ -681,9 +646,6 @@ const LocalModelRow = (props: {
             option={props.option}
             cleanName={row.cleanName}
             rowTag={row.rowTag}
-            spec={row.spec}
-            validationError={row.validationError}
-            showValidationError={row.showValidationError}
             isDark={props.isDark}
             intl={props.intl}
           />
@@ -722,6 +684,40 @@ const LocalModelRow = (props: {
             />
           </Stack>
         </Stack>
+        <Stack
+          direction="row"
+          useFlexGap
+          sx={{
+            alignItems: "center",
+            flexWrap: "wrap",
+            columnGap: 2,
+            rowGap: 0.4,
+            pt: 0.25,
+          }}
+        >
+          <SpecPips
+            label={props.intl.formatMessage({ defaultMessage: "Speed" })}
+            value={row.spec.speed}
+            isDark={props.isDark}
+          />
+          <SpecPips
+            label={props.intl.formatMessage({ defaultMessage: "Accuracy" })}
+            value={row.spec.accuracy}
+            isDark={props.isDark}
+          />
+        </Stack>
+        {row.showValidationError && (
+          <Stack
+            direction="row"
+            spacing={0.5}
+            sx={{ alignItems: "center", color: "error.main" }}
+          >
+            <TriangleAlert size={13} strokeWidth={1.9} aria-hidden="true" />
+            <Typography variant="caption" color="error">
+              {row.validationError}
+            </Typography>
+          </Stack>
+        )}
         {row.inFlight && (
           <DownloadProgressRow
             paused={row.paused}
@@ -1042,10 +1038,13 @@ const LocalModelsSection = (props: {
       />
       <Box
         sx={{
-          borderTop: props.isDark ? hairline.dark(0.08) : hairline.light(0.08),
-          borderBottom: props.isDark
-            ? hairline.dark(0.08)
-            : hairline.light(0.08),
+          borderRadius: RADIUS_CARD,
+          px: 2.25,
+          bgcolor: props.isDark ? "level1" : "background.paper",
+          border: props.isDark ? hairline.dark(0.1) : hairline.light(0.085),
+          boxShadow: props.isDark
+            ? `inset 0 1px 0 ${highlight(0.065)}`
+            : `inset 0 1px 0 ${highlight(0.9)}, 0 1px 2px ${ink(0.04)}, 0 8px 20px -14px ${ink(0.08)}`,
         }}
       >
         <LocalModelRow
@@ -1081,17 +1080,30 @@ const LocalModelsSection = (props: {
         </Collapse>
       </Box>
       {showNoneHint && (
-        <Typography
-          variant="caption"
+        <Stack
+          direction="row"
+          spacing={0.85}
           sx={{
+            alignItems: "flex-start",
             color: "text.secondary",
-            lineHeight: 1.5,
             pt: 0.25,
-            "@media (max-height: 680px)": { lineHeight: 1.35, pt: 0 },
+            "@media (max-height: 680px)": { pt: 0 },
           }}
         >
-          <FormattedMessage defaultMessage="No local model is downloaded yet. Nothing will download in the background; start a download above or set one up later in Settings." />
-        </Typography>
+          <Box sx={{ mt: "2px", display: "flex", flexShrink: 0 }}>
+            <Info size={13} strokeWidth={1.9} aria-hidden="true" />
+          </Box>
+          <Typography
+            variant="caption"
+            sx={{
+              color: "inherit",
+              lineHeight: 1.5,
+              "@media (max-height: 680px)": { lineHeight: 1.35 },
+            }}
+          >
+            <FormattedMessage defaultMessage="No local model is downloaded yet. Nothing will download in the background; start a download above or set one up later in Settings." />
+          </Typography>
+        </Stack>
       )}
       <Box sx={{ pt: 0.25 }}>
         <ToggleModelsButton
