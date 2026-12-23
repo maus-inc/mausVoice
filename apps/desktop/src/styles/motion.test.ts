@@ -97,7 +97,7 @@ describe("motion profiles", () => {
     expect(odometer.stepSeconds).toBeGreaterThanOrEqual(0.05);
     expect(odometer.stepSeconds).toBeLessThanOrEqual(0.075);
     expect(odometer.maxRollSeconds).toBeGreaterThanOrEqual(
-      odometerWheelSeconds(9),
+      odometer.rollSeconds + 8 * odometer.stepSeconds,
     );
     expect(odometer.maxRollSeconds).toBeLessThanOrEqual(1);
     expect(odometerRoll.duration).toBe(odometer.rollSeconds);

@@ -78,8 +78,10 @@ the commit still swapped the whole number from segmented wheels to a plain
 text span, which compressed the run (86.53px rolling against 84.13px
 settled on the simulated desktop) and shifted its baseline. Settled digits
 now render in the same window boxes as rolling ones, so the commit changes
-no geometry at all: the measured rects are identical before, during and
-after the roll. Entering and leaving groups no longer animate toward a
-guessed 1ch width before their layout measurement lands. The Bencho digit
+no geometry at all: for a roll that keeps the same digit count, the measured
+rects are identical before, during and after the roll. Entering and leaving
+groups necessarily change the total width while they grow or shrink, but
+they animate from their measured widths and land on their exact resting
+widths, with no guessed 1ch target. The Bencho digit
 geometry is adapted under its MIT licence, with the notice kept in
 `RollingNumber.tsx`.
