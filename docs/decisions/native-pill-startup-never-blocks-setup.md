@@ -89,3 +89,13 @@ The withdrawal is keyed on the frame's `ack` field, so a level frame that is
 dropped cannot withdraw a declaration it does not own, and the tests that drive
 the latch take one process-wide turn so a concurrent test cannot clear the state
 they read.
+
+Two message contracts reach the pill while it starts, and they answer
+differently on purpose. An assistant-state snapshot is state, so a copy queued
+during startup is still correct when the pill reports ready, and
+`notify_assistant_state` reports `Ok` for a queued frame. A terminal outcome is
+an event with exactly one banner, so `deliver_outcome` refuses while the pill is
+starting and the caller shows it on the app window instead, because a queued
+copy would be drawn a second time when the pill appears. Both go through the
+same router, and a snapshot queued during startup no longer fails for a handle
+that setup has not created yet.

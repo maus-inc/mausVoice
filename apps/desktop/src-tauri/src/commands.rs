@@ -5885,7 +5885,7 @@ pub fn sync_native_pill_assistant(app: AppHandle, payload: String) {
 #[tauri::command]
 #[specta::specta]
 pub fn deliver_pill_outcome(app: AppHandle, payload: String) -> Result<(), String> {
-    crate::platform::overlay::notify_assistant_state(&app, &payload)
+    crate::platform::overlay::deliver_outcome(&app, &payload)
 }
 
 #[tauri::command]

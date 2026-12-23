@@ -231,6 +231,12 @@ pub fn notify_assistant_state(app: &tauri::AppHandle, payload: &str) -> Result<(
     pill.send(msg)
 }
 
+/// The linked pill has no startup window, so an outcome either reaches the
+/// channel now or the caller shows it elsewhere.
+pub fn deliver_outcome(app: &tauri::AppHandle, payload: &str) -> Result<(), String> {
+    notify_assistant_state(app, payload)
+}
+
 pub fn notify_request_position(app: &tauri::AppHandle) -> Result<(), String> {
     match app.try_state::<std::sync::Arc<MacosPill>>() {
         Some(pill) => pill.send(InMessage::RequestPosition),

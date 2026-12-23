@@ -734,8 +734,8 @@ pub fn wait_for_pill_phase<R: tauri::Runtime>(
         .map(|startup| startup.wait(timeout))
 }
 
-fn deliver_message(
-    app: &tauri::AppHandle,
+fn deliver_message<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
     message: &str,
     kind: PillMessageKind,
 ) -> Result<Routed, String> {
@@ -865,14 +865,45 @@ pub fn pill_is_running<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
         .is_some_and(|pill| pill.reader_running.load(Ordering::Acquire))
 }
 
-pub fn notify_assistant_state(app: &tauri::AppHandle, payload: &str) -> Result<(), String> {
-    let pill = app
-        .try_state::<std::sync::Arc<PillProcess>>()
-        .ok_or_else(|| "no managed pill process to notify".to_string())?;
-    // The caller may have another surface to fall back to, so the delivery
-    // result is returned rather than logged and dropped here.
-    pill.send(payload)
-        .map_err(|err| format!("failed to notify pill of assistant state: {err}"))
+/// Send a snapshot of the assistant state to the pill.
+///
+/// Queued rather than written straight to the handle, because the pill can
+/// still be starting and there is no handle to write to yet. A queued control
+/// frame is never evicted from the startup queue, so `Ok` means the snapshot
+/// reaches the pill when it reports ready, or that it was written now.
+pub fn notify_assistant_state<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &str,
+) -> Result<(), String> {
+    match deliver_message(app, payload, PillMessageKind::Control)? {
+        Routed::Delivered | Routed::Queued => Ok(()),
+        Routed::NoPill => Err("no managed pill process to notify".to_string()),
+        Routed::Failed(err) => Err(format!("failed to notify pill of assistant state: {err}")),
+    }
+}
+
+/// Deliver a terminal outcome to the pill and report whether it is displayed.
+///
+/// The caller shows the outcome on another surface when this fails, so a queue
+/// is not an answer: a copy queued now would be drawn by the pill later as a
+/// second banner for the same event. A pill that is still starting is reported
+/// as a failure before anything is queued.
+pub fn deliver_outcome<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    payload: &str,
+) -> Result<(), String> {
+    if app
+        .try_state::<Arc<PillStartup>>()
+        .is_some_and(|startup| startup.phase() == PillPhase::Starting)
+    {
+        return Err("the pill is still starting".to_string());
+    }
+    match deliver_message(app, payload, PillMessageKind::Control)? {
+        Routed::Delivered => Ok(()),
+        Routed::Queued => Err("the pill is still starting".to_string()),
+        Routed::NoPill => Err("no managed pill process to notify".to_string()),
+        Routed::Failed(err) => Err(format!("failed to notify pill of outcome: {err}")),
+    }
 }
 
 /// Ask the pill to re-publish its geometry so the desktop can anchor windows
@@ -3005,6 +3036,58 @@ mod pill_startup_state_tests {
         assert!(
             inner.queued.iter().all(|(message, _)| message != "frame 0"),
             "the oldest level must be the frame that makes room"
+        );
+    }
+
+    #[test]
+    fn an_assistant_snapshot_sent_during_startup_is_queued() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        // Setup returns before the pill reports ready, so a snapshot that
+        // arrived in that window must survive rather than be rejected for a
+        // handle that does not exist yet.
+        let snapshot = r#"{"type":"assistant_state","state":"thinking"}"#;
+        assert_eq!(super::notify_assistant_state(&handle, snapshot), Ok(()));
+        let inner = startup.lock();
+        assert_eq!(
+            inner
+                .queued
+                .last()
+                .map(|(message, kind)| (message.as_str(), *kind)),
+            Some((snapshot, super::PillMessageKind::Control))
+        );
+    }
+
+    #[test]
+    fn an_outcome_is_refused_while_the_pill_starts() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        // The caller has the app window behind it and shows the outcome there
+        // when this fails, so returning `Ok` would strand the outcome behind a
+        // pill that may never report ready.
+        assert_eq!(
+            super::deliver_outcome(&handle, r#"{"type":"toast","message":"done"}"#),
+            Err("the pill is still starting".to_string())
+        );
+        assert!(startup.lock().queued.is_empty());
+    }
+
+    #[test]
+    fn an_assistant_snapshot_with_no_pill_is_refused() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+
+        // No startup state and no pill: the caller's other surface is the only
+        // place the snapshot can appear, so the failure has to reach it.
+        assert_eq!(
+            super::notify_assistant_state(&handle, r#"{"type":"assistant_state"}"#),
+            Err("no managed pill process to notify".to_string())
         );
     }
 
