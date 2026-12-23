@@ -22,14 +22,20 @@ replace them, so only the new entry belongs in `tauri.conf.json`.
 
 The rpm path appends the `()(64bit)` marker only when
 `target_triple.starts_with("x86_64")`, which is false for the aarch64 package.
-Values the config supplies are written unchanged. A bare soname such as
-`libgtk-layer-shell.so.0` resolves on both architectures, because rpm's ELF
-provides include the plain soname beside the arch-marked one.
+Values the config supplies are written unchanged, so a config entry has to be
+the string rpm itself generates.
+
+rpm's `tools/elfdeps.c` (`addDep` and `mkmarker`, 4.19.1) emits one provide per
+soname and adds `(64bit)` for any `ELFCLASS64` object except alpha. A 64-bit
+`libgtk-layer-shell.so.0` therefore provides
+`libgtk-layer-shell.so.0()(64bit)` and not the bare soname, on aarch64 as well
+as x86_64. `lib/rpmds.c` (`rpmdsCompareIndex`) compares those names as strings,
+so the bare form does not match the provide rpm generates. The marker is the
+form to write.
 
 Runtime package names differ per distribution: `libgtk-layer-shell0` on Debian
-bookworm (0.8.0-1) and Ubuntu jammy (0.7.0-1), `gtk-layer-shell` on Fedora,
-which provides `libgtk-layer-shell.so.0()(64bit)` and
-`libgtk-layer-shell.so.0`. The AppImage has no dependency metadata at all.
+bookworm (0.8.0-1) and Ubuntu jammy (0.7.0-1), `gtk-layer-shell` on Fedora. The
+AppImage has no dependency metadata at all.
 
 ## Decision
 
@@ -44,10 +50,11 @@ run instead of leaving the bundle short a file. `MAUSVOICE_ALLOW_PILL_BUILD_FAIL
 still allows a debug run to continue with a previously built binary, which is
 the existing Windows behaviour.
 
-The deb declares `libgtk-layer-shell0`. The rpm requires the soname
-`libgtk-layer-shell.so.0` rather than a package name, matching how Tauri
-declares every other rpm dependency and staying valid on distributions that
-name the package differently.
+The deb declares `libgtk-layer-shell0`. The rpm requires
+`libgtk-layer-shell.so.0()(64bit)` rather than a package name, matching how
+Tauri declares every other rpm dependency and staying valid on distributions
+that name the package differently. Both shipped Linux targets are 64-bit, so
+one entry covers both.
 
 The AppImage is documented, not bundled. It ships the binary and relies on the
 host for the library, so `apps/docs` names the package per distribution. Copying

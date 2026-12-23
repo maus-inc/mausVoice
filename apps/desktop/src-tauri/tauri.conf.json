@@ -56,7 +56,7 @@
         "depends": ["libgtk-layer-shell0"]
       },
       "rpm": {
-        "depends": ["libgtk-layer-shell.so.0"]
+        "depends": ["libgtk-layer-shell.so.0()(64bit)"]
       }
     },
     "macOS": {

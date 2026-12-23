@@ -1,10 +1,17 @@
-import { readFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { pillBuildTargetsFor } from "../pill-targets.mjs";
+import { installPillArtifact, pillBuildTargetsFor } from "../pill-targets.mjs";
 
 const repoRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -59,7 +66,53 @@ describe("Linux packages ship a spawnable pill", () => {
     expect(bundle.linux.deb.depends).toContain("libgtk-layer-shell0");
   });
 
-  it("makes the rpm require the layer-shell soname", () => {
-    expect(bundle.linux.rpm.depends).toContain("libgtk-layer-shell.so.0");
+  it("makes the rpm require the 64-bit layer-shell soname", () => {
+    expect(bundle.linux.rpm.depends).toContain(
+      "libgtk-layer-shell.so.0()(64bit)",
+    );
+  });
+});
+
+describe("installPillArtifact", () => {
+  function workdir() {
+    return mkdtempSync(join(tmpdir(), "pill-artifact-"));
+  }
+
+  it("copies the built binary and makes it executable", () => {
+    const dir = workdir();
+    const sourcePath = join(dir, "mausvoice-gtk-pill");
+    const destPath = join(dir, "resources", "mausvoice-gtk-pill");
+    mkdirSync(join(dir, "resources"));
+    writeFileSync(sourcePath, "pill", { mode: 0o644 });
+
+    installPillArtifact({ sourcePath, destPath, needsExecutable: true });
+
+    expect(readFileSync(destPath, "utf8")).toBe("pill");
+    expect(statSync(destPath).mode & 0o777).toBe(0o755);
+  });
+
+  it("fails when the build produced no binary", () => {
+    const dir = workdir();
+
+    expect(() =>
+      installPillArtifact({
+        sourcePath: join(dir, "absent"),
+        destPath: join(dir, "dest"),
+        needsExecutable: true,
+      }),
+    ).toThrow(/produced no binary/);
+  });
+
+  it("copies a Windows binary without an execute bit", () => {
+    const dir = workdir();
+    const sourcePath = join(dir, "mausvoice-windows-pill.exe");
+    const destPath = join(dir, "resources", "mausvoice-windows-pill.exe");
+    mkdirSync(join(dir, "resources"));
+    writeFileSync(sourcePath, "MZ", { mode: 0o644 });
+
+    installPillArtifact({ sourcePath, destPath, needsExecutable: false });
+
+    expect(readFileSync(destPath, "utf8")).toBe("MZ");
+    expect(statSync(destPath).mode & 0o111).toBe(0);
   });
 });

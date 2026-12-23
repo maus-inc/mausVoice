@@ -8,11 +8,10 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  statSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pillBuildTargetsFor } from "./pill-targets.mjs";
+import { installPillArtifact, pillBuildTargetsFor } from "./pill-targets.mjs";
 import { validateSherpaRuntimeDlls } from "./sidecar-runtime-dlls.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -559,24 +558,14 @@ function buildNativePill(packageDir, binaryName) {
   mkdirSync(resourcesDir, { recursive: true });
   const pillDestPath = join(resourcesDir, `${binaryName}${executableSuffix}`);
 
-  if (!existsSync(pillSourcePath)) {
-    fail(
-      `[sidecar] ${binaryName} build reported success but produced no binary at ` +
-        `${pillSourcePath}. Packaging a pill-less app would fall back to the ` +
-        `Tauri overlay without a build failure.`,
-    );
-  }
-
-  copyFileSync(pillSourcePath, pillDestPath);
-  if (!isWindowsTarget(targetTriple)) {
-    chmodSync(pillDestPath, 0o755);
-    const { mode } = statSync(pillDestPath);
-    if ((mode & 0o111) === 0) {
-      fail(
-        `[sidecar] ${pillDestPath} is not executable (mode ` +
-          `${(mode & 0o777).toString(8)}); the app cannot spawn it.`,
-      );
-    }
+  try {
+    installPillArtifact({
+      sourcePath: pillSourcePath,
+      destPath: pillDestPath,
+      needsExecutable: !isWindowsTarget(targetTriple),
+    });
+  } catch (error) {
+    fail(`[sidecar] ${binaryName}: ${error.message}`);
   }
   console.log(`[sidecar] Prepared ${binaryName}: ${pillDestPath}`);
 }
