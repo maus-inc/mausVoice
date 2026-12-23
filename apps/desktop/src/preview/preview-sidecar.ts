@@ -14,11 +14,8 @@ import type {
 import { PreviewOperationError } from "./PreviewOperationError";
 
 // Vite aliases src/sidecars/index.ts -> preview-sidecar.ts in browser preview mode.
-// fallow-ignore-next-line unused-type
 export type { LocalSidecarDevice } from "../sidecars/local-transcription.sidecar";
-// fallow-ignore-next-line unused-type
 export type { LocalSidecarDownloadSnapshot } from "../sidecars/local-transcription.sidecar";
-// fallow-ignore-next-line unused-type
 export type { LocalSidecarModelStatus } from "../sidecars/local-transcription.sidecar";
 
 const PREVIEW_DEVICES: LocalSidecarDevice[] = [
@@ -129,5 +126,4 @@ class PreviewLocalTranscriptionSidecarFacade {
 const previewSidecarFacade = new PreviewLocalTranscriptionSidecarFacade();
 
 // Vite aliases src/sidecars/index.ts -> preview-sidecar.ts in browser preview mode.
-// fallow-ignore-next-line unused-export
 export const getLocalTranscriptionSidecarManager = () => previewSidecarFacade;

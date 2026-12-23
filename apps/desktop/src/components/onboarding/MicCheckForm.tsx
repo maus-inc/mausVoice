@@ -430,7 +430,12 @@ const MicCheckCard = ({
 
   return (
     <Stack spacing={2} sx={cardSx}>
-      <Box sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}>
+      <Box
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}
+      >
         <MicCardHeading
           isStarting={isStarting}
           signalDetected={signalDetected}

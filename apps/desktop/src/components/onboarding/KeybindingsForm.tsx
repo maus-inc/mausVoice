@@ -207,7 +207,12 @@ const KeybindingsCard = ({
       },
     }}
   >
-    <Box sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}>
+    <Box
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}
+    >
       <KeybindingPromptHeading
         isListening={isListening}
         listenerUnavailable={listenerUnavailable}

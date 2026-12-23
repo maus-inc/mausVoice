@@ -117,6 +117,46 @@ describe("Mic Check capture ownership", () => {
     expect(state.audioLevels).toEqual([0.5]);
   });
 
+  it("queues a StrictMode remount start behind the cleanup stop instead of dropping it", async () => {
+    let firstGen = 0;
+    const owners: string[] = [];
+    invoke.mockImplementation((cmd, args) => {
+      if (cmd === "recording_generation") {
+        const owner = String(args?.ownerId);
+        owners.push(owner);
+        firstGen += 1;
+        return Promise.resolve(firstGen);
+      }
+      if (cmd === "start_recording") {
+        return Promise.resolve({ sampleRate: 16_000 });
+      }
+      if (cmd === "stop_recording" || cmd === "discard_recording") {
+        return Promise.resolve({ samples: [], sampleRate: 16_000 });
+      }
+      return Promise.resolve();
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await render();
+      await act(async () => {
+        for (let i = 0; i < 8; i += 1) {
+          await Promise.resolve();
+        }
+      });
+      expect(owners.length).toBeGreaterThanOrEqual(2);
+      const lastOwner = owners.at(-1);
+      expect(
+        invoke.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "start_recording" && args?.ownerId === lastOwner,
+        ),
+      ).toBe(true);
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it("invalidates pending admission as soon as local-data clear is requested", async () => {
     let admit!: (generation: number) => void;
     invoke.mockImplementation((cmd) =>

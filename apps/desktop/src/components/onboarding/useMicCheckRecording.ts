@@ -12,6 +12,39 @@ import {
 
 type MicCheckRecordingState = "idle" | "starting" | "recording" | "stopping";
 
+type MicSession = {
+  mounted: boolean;
+  recordingState: MicCheckRecordingState;
+  startPromise: Promise<void> | null;
+  stopPromise: Promise<void> | null;
+  startToken: number;
+  pendingStartToken: number | null;
+};
+
+const executeMicStop = async (
+  handle: NativeRecordingHandle | null,
+  inFlightStart: Promise<void> | null,
+  onDone: () => void,
+): Promise<void> => {
+  try {
+    await stopAdmittedRecording(handle);
+    // Wait for any pre-admission start promise to unwind so its
+    // `openingOwner` lock is cleared before a queued restart begins.
+    if (inFlightStart) {
+      await inFlightStart.catch(() => undefined);
+    }
+  } catch (error) {
+    console.error("Failed to stop recording", error);
+  } finally {
+    onDone();
+    if (!isLocalDataClearRequested()) {
+      produceAppState((draft) => {
+        draft.audioLevels = [];
+      });
+    }
+  }
+};
+
 export const useMicCheckRecording = (preferredMicrophone: string | null) => {
   const [recordingState, setRecordingState] =
     useState<MicCheckRecordingState>("idle");
@@ -21,35 +54,39 @@ export const useMicCheckRecording = (preferredMicrophone: string | null) => {
     overlayPhase === "recording" || overlayPhase === "loading";
   const isRecording = recordingState === "recording";
   const isStarting = recordingState === "starting";
-  const mountedRef = useRef(true);
-  const opIdRef = useRef(0);
-  const recordingStateRef = useRef(recordingState);
-  const handleRef = useRef<NativeRecordingHandle | null>(null);
-  recordingStateRef.current = recordingState;
+  const sessionRef = useRef<MicSession>({
+    mounted: true,
+    recordingState: "idle",
+    startPromise: null,
+    stopPromise: null,
+    startToken: 0,
+    pendingStartToken: null,
+  });
+  // `runGuardedRecordingStart` expects `{ current }` ref boxes for opId/handle.
+  const opIdBoxRef = useRef(0);
+  const handleBoxRef = useRef<NativeRecordingHandle | null>(null);
+  sessionRef.current.recordingState = recordingState;
 
   const setSyncedRecordingState = useCallback(
     (next: MicCheckRecordingState) => {
-      recordingStateRef.current = next;
-      if (mountedRef.current) {
+      sessionRef.current.recordingState = next;
+      if (sessionRef.current.mounted) {
         setRecordingState(next);
       }
     },
     [],
   );
 
-  const startRecording = useCallback(() => {
-    if (mountedRef.current) {
-      setStartError(null);
-    }
-    return runGuardedRecordingStart({
+  const runStart = useCallback(() => {
+    const startPromise = runGuardedRecordingStart({
       isBlocked: () =>
-        isGlobalRecording || recordingStateRef.current !== "idle",
+        isGlobalRecording || sessionRef.current.recordingState !== "idle",
       ownership: {
-        isMounted: () => mountedRef.current,
-        currentOpId: () => opIdRef.current,
+        isMounted: () => sessionRef.current.mounted,
+        currentOpId: () => opIdBoxRef.current,
       },
-      opIdRef,
-      handleRef,
+      opIdRef: opIdBoxRef,
+      handleRef: handleBoxRef,
       preferredMicrophone,
       setState: setSyncedRecordingState,
       onError: (error, stillOwns) => {
@@ -59,32 +96,66 @@ export const useMicCheckRecording = (preferredMicrophone: string | null) => {
         console.error("Failed to start recording", error);
         setStartError(error instanceof Error ? error.message : String(error));
       },
+    }).finally(() => {
+      if (sessionRef.current.startPromise === startPromise) {
+        sessionRef.current.startPromise = null;
+      }
     });
+    sessionRef.current.startPromise = startPromise;
+    return startPromise;
   }, [isGlobalRecording, preferredMicrophone, setSyncedRecordingState]);
 
+  const startRecording = useCallback(async () => {
+    const session = sessionRef.current;
+    if (session.mounted) {
+      setStartError(null);
+    }
+    const token = ++session.startToken;
+    // In React StrictMode remounts or rapid microphone switches, cleanup leaves
+    // recordingState in "stopping" until native confirms release. Queue this
+    // start behind the in-flight stop instead of silently dropping it.
+    const inFlightStop = session.stopPromise;
+    if (session.recordingState === "stopping" && inFlightStop) {
+      session.pendingStartToken = token;
+      await inFlightStop;
+      if (
+        !session.mounted ||
+        session.pendingStartToken !== token ||
+        isGlobalRecording
+      ) {
+        return;
+      }
+      session.pendingStartToken = null;
+    }
+    return runStart();
+  }, [isGlobalRecording, runStart]);
+
   const stopRecording = useCallback(async () => {
-    const currentState = recordingStateRef.current;
+    const session = sessionRef.current;
+    // Any explicit stop (including unmount cleanup) cancels a queued restart.
+    session.pendingStartToken = null;
+    session.startToken += 1;
+
+    const currentState = session.recordingState;
     if (currentState !== "recording" && currentState !== "starting") {
-      return;
+      return session.stopPromise ?? undefined;
     }
 
-    opIdRef.current += 1;
+    opIdBoxRef.current += 1;
     setSyncedRecordingState("stopping");
 
-    const handle = handleRef.current;
-    handleRef.current = null;
-    try {
-      await stopAdmittedRecording(handle);
-    } catch (error) {
-      console.error("Failed to stop recording", error);
-    } finally {
+    const handle = handleBoxRef.current;
+    const inFlightStart = session.startPromise;
+    handleBoxRef.current = null;
+    let stopPromise!: Promise<void>;
+    stopPromise = executeMicStop(handle, inFlightStart, () => {
       setSyncedRecordingState("idle");
-      if (!isLocalDataClearRequested()) {
-        produceAppState((draft) => {
-          draft.audioLevels = [];
-        });
+      if (session.stopPromise === stopPromise) {
+        session.stopPromise = null;
       }
-    }
+    });
+    session.stopPromise = stopPromise;
+    return stopPromise;
   }, [setSyncedRecordingState]);
 
   const stopRecordingRef = useRef(stopRecording);
@@ -93,15 +164,16 @@ export const useMicCheckRecording = (preferredMicrophone: string | null) => {
   }, [stopRecording]);
 
   useEffect(() => {
-    mountedRef.current = true;
+    const session = sessionRef.current;
+    session.mounted = true;
     const unsubscribeClear = subscribeRecordingAbortForClear(
       () =>
-        recordingStateRef.current === "starting" ||
-        recordingStateRef.current === "recording",
+        session.recordingState === "starting" ||
+        session.recordingState === "recording",
       () => stopRecordingRef.current(),
     );
     return () => {
-      mountedRef.current = false;
+      session.mounted = false;
       unsubscribeClear();
     };
   }, []);

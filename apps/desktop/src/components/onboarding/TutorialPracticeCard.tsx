@@ -188,6 +188,9 @@ const FloatingCapturePill = ({
     <Stack
       direction="row"
       spacing={1.1}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
       sx={{
         alignItems: "center",
         alignSelf: "center",

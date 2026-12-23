@@ -1,5 +1,6 @@
 {
   "entry": [
+    "apps/desktop/src/preview/preview-sidecar.ts",
     "apps/desktop/src/preview/tauri/app.ts",
     "apps/desktop/src/preview/tauri/autostart.ts",
     "apps/desktop/src/preview/tauri/core.ts",
