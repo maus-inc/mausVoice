@@ -100,6 +100,11 @@ const LiveCapsuleBars = ({
             borderRadius: RADIUS_PILL,
             bgcolor: emphasized ? LOCAL_ACCENT_COLOR : onDark(0.88),
             opacity: capturing ? 0.65 + peak * 0.35 : 0.5 + peak * 0.38,
+            "@media (forced-colors: active)": {
+              border: emphasized
+                ? "1px solid Highlight"
+                : "1px solid CanvasText",
+            },
             transformOrigin: "center",
             transform: `scaleY(${peak})`,
             animation: reducedMotion
@@ -340,6 +345,9 @@ const DictationCapsuleButton = ({
           height: 7,
           borderRadius: RADIUS_PILL,
           bgcolor: isLocal ? LOCAL_ACCENT_COLOR : onDark(0.86),
+          "@media (forced-colors: active)": {
+            border: isLocal ? "3px solid Highlight" : "3px solid CanvasText",
+          },
           flexShrink: 0,
         }}
       />
@@ -681,6 +689,11 @@ const TierGauge = ({
                 : isDark
                   ? highlight(0.14)
                   : ink(0.14),
+            "@media (forced-colors: active)": {
+              bgcolor: pip <= bars ? "CanvasText" : "transparent",
+              border:
+                pip <= bars ? "1px solid CanvasText" : "1px solid GrayText",
+            },
           }}
         />
       ))}

@@ -23,6 +23,7 @@ import {
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import type { OnboardingPageKey } from "../../state/onboarding.state";
 import { getAppState } from "../../store";
+import { visuallyHidden } from "../../styles/a11y";
 import {
   cssTransition,
   duration,
@@ -153,6 +154,8 @@ export const OnboardingFormHeader = ({
       )}
       <Typography
         component="h1"
+        tabIndex={-1}
+        data-onboarding-step-heading="true"
         sx={{
           fontSize: { xs: "1.625rem", sm: "2rem" },
           fontWeight: 560,
@@ -161,6 +164,7 @@ export const OnboardingFormHeader = ({
           color: "text.primary",
           pb: subtitle ? 1.25 : 0,
           textWrap: "balance",
+          "&:focus": { outline: "none" },
         }}
       >
         {title}
@@ -292,6 +296,24 @@ export type DualPaneLayoutProps = {
  * Open two-column layout proportioned vertically inside the viewport. A subtle
  * neutral studio spotlight grounds each step's artifact without boxing it in.
  */
+const getStagePaneSurfaceSx = (isDark: boolean) => ({
+  bgcolor: isDark ? highlight(0.018) : ink(0.024),
+  backgroundImage: isDark
+    ? `radial-gradient(ellipse 84% 72% at 50% 22%, ${highlight(0.058)} 0%, ${highlight(0.02)} 58%, ${highlight(0.01)} 100%)`
+    : `radial-gradient(ellipse 82% 74% at 50% 20%, ${highlight(0.88)} 0%, ${ink(0.022)} 70%, ${ink(0.036)} 100%)`,
+  borderRadius: RADIUS_STAGE,
+  border: isDark ? `1px solid ${highlight(0.048)}` : `1px solid ${ink(0.045)}`,
+  "@media (prefers-contrast: more)": {
+    borderColor: isDark ? highlight(0.28) : ink(0.28),
+  },
+  "@media (forced-colors: active)": {
+    border: "1px solid CanvasText",
+  },
+  boxShadow: isDark
+    ? `inset 0 1px 0 ${highlight(0.06)}, inset 0 -1px 0 ${ink(0.4)}`
+    : `inset 0 1px 0 ${highlight(0.75)}, inset 0 -1px 0 ${ink(0.03)}`,
+});
+
 const StagePane = ({
   children,
   flexValue,
@@ -304,9 +326,6 @@ const StagePane = ({
   rightSx?: SxProps;
 }) => {
   const isDark = useIsDarkMode();
-  const studioSurface = isDark
-    ? `radial-gradient(ellipse 84% 72% at 50% 22%, ${highlight(0.058)} 0%, ${highlight(0.02)} 58%, ${highlight(0.01)} 100%)`
-    : `radial-gradient(ellipse 82% 74% at 50% 20%, ${highlight(0.88)} 0%, ${ink(0.022)} 70%, ${ink(0.036)} 100%)`;
 
   return (
     <Box
@@ -316,15 +335,7 @@ const StagePane = ({
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        bgcolor: isDark ? highlight(0.018) : ink(0.024),
-        backgroundImage: studioSurface,
-        borderRadius: RADIUS_STAGE,
-        border: isDark
-          ? `1px solid ${highlight(0.048)}`
-          : `1px solid ${ink(0.045)}`,
-        boxShadow: isDark
-          ? `inset 0 1px 0 ${highlight(0.06)}, inset 0 -1px 0 ${ink(0.4)}`
-          : `inset 0 1px 0 ${highlight(0.75)}, inset 0 -1px 0 ${ink(0.03)}`,
+        ...getStagePaneSurfaceSx(isDark),
         minWidth: 0,
         minHeight: stackBelowMd
           ? { xs: 256, md: "min(460px, 100%)" }
@@ -541,17 +552,28 @@ const StepBarFill = ({
   currentColor: string;
 }) =>
   isCurrent ? (
-    <motion.span
+    <Box
+      component={motion.span}
       layoutId={indicatorId}
       transition={reducedMotion ? { duration: 0 } : springSnappy}
-      style={{
+      sx={{
         position: "absolute",
         inset: 0,
         borderRadius: RADIUS_PILL,
-        backgroundColor: currentColor,
+        bgcolor: currentColor,
+        "@media (forced-colors: active)": {
+          border: "1.5px solid Highlight",
+        },
       }}
     />
   ) : null;
+
+const getStepBarForcedColorsSx = (isCurrent: boolean, isCompleted: boolean) => {
+  if (isCurrent) return undefined;
+  return {
+    border: isCompleted ? "1px solid CanvasText" : "1px solid GrayText",
+  };
+};
 
 const StepSegment = ({
   step,
@@ -587,6 +609,10 @@ const StepSegment = ({
         height: 3,
         borderRadius: RADIUS_PILL,
         bgcolor: isCurrent ? "transparent" : trackColor,
+        "@media (forced-colors: active)": getStepBarForcedColorsSx(
+          isCurrent,
+          isCompleted,
+        ),
         transition: reducedMotion
           ? "none"
           : cssTransition(
@@ -642,8 +668,6 @@ const StepSegment = ({
 
   return (
     <Box
-      aria-current={isCurrent ? "step" : undefined}
-      aria-label={label}
       title={label}
       sx={{
         py: 1,
@@ -652,6 +676,9 @@ const StepSegment = ({
         alignItems: "center",
       }}
     >
+      <Box component="span" sx={visuallyHidden}>
+        {label}
+      </Box>
       {bar}
     </Box>
   );
@@ -735,6 +762,7 @@ export const OnboardingProgress = ({
               <Box
                 component="li"
                 key={step}
+                aria-current={isCurrent ? "step" : undefined}
                 sx={{ display: "inline-flex", alignItems: "center" }}
               >
                 <StepSegment

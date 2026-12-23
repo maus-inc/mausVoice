@@ -518,6 +518,7 @@ const ProviderKeyField = ({
   showKey,
   onToggleShowKey,
   onSelectProvider,
+  errorId,
 }: {
   state: ReturnType<typeof usePersonalCredentialsState>;
   activeStatus: ProviderStatusKind;
@@ -526,6 +527,7 @@ const ProviderKeyField = ({
   showKey: boolean;
   onToggleShowKey: () => void;
   onSelectProvider: (provider: PersonalProvider) => void;
+  errorId?: string;
 }) => {
   const { intl, selectedProvider } = state;
   const inputId = useId();
@@ -575,7 +577,11 @@ const ProviderKeyField = ({
           onChange={(event) => setActiveValue(event.target.value)}
           autoComplete="off"
           disabled={state.saving}
-          inputProps={{ "data-mausvoice-ignore": "true" }}
+          error={Boolean(state.error)}
+          inputProps={{
+            "data-mausvoice-ignore": "true",
+            "aria-describedby": state.error && errorId ? errorId : undefined,
+          }}
           endAdornment={
             <InputAdornment position="end">
               <IconButton
@@ -688,6 +694,7 @@ const SecondaryProviderRow = ({
 export const PersonalCredentialsForm = () => {
   const isDark = useIsDarkMode();
   const state = usePersonalCredentialsState();
+  const errorId = useId();
   const [showKey, setShowKey] = useState(false);
   const handleSelectProvider = (provider: PersonalProvider) => {
     state.setSelectedProvider(provider);
@@ -779,6 +786,7 @@ export const PersonalCredentialsForm = () => {
           showKey={showKey}
           onToggleShowKey={() => setShowKey((prev) => !prev)}
           onSelectProvider={handleSelectProvider}
+          errorId={errorId}
         />
 
         <SecondaryProviderRow
@@ -790,6 +798,7 @@ export const PersonalCredentialsForm = () => {
 
         {state.error && (
           <Alert
+            id={errorId}
             severity="error"
             sx={{ boxShadow: "none", borderRadius: RADIUS_INPUT }}
           >

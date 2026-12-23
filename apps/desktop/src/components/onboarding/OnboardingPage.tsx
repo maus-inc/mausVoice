@@ -3,6 +3,7 @@ import { AnimatePresence, motion, type Transition } from "framer-motion";
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type ReactNode,
@@ -87,15 +88,53 @@ const resolvePageTransition = (
   };
 };
 
+const StepFocusAnchor = ({
+  shouldFocus,
+  children,
+}: {
+  shouldFocus: boolean;
+  children: ReactNode;
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!shouldFocus) return;
+    const container = containerRef.current;
+    if (!container || typeof document === "undefined") return;
+    if (container.contains(document.activeElement)) return;
+    const heading = container.querySelector<HTMLElement>(
+      '[data-onboarding-step-heading="true"], h1',
+    );
+    heading?.focus({ preventScroll: true });
+  }, [shouldFocus]);
+
+  return (
+    <Box
+      ref={containerRef}
+      sx={{
+        height: "100%",
+        width: "100%",
+        minHeight: 0,
+        display: "flex",
+        flexDirection: "column",
+      }}
+    >
+      {children}
+    </Box>
+  );
+};
+
 const OnboardingStepTransition = ({
   pageKey,
   reducedMotion,
   isKeyboard,
+  shouldFocusOnMount,
   children,
 }: {
   pageKey: OnboardingPageKey;
   reducedMotion: boolean;
   isKeyboard: boolean;
+  shouldFocusOnMount: boolean;
   children: ReactNode;
 }) => {
   const variants = reducedMotion ? fadeVariants : riseVariants;
@@ -137,10 +176,32 @@ const OnboardingStepTransition = ({
           flexDirection: "column",
         }}
       >
-        {children}
+        <StepFocusAnchor shouldFocus={shouldFocusOnMount}>
+          {children}
+        </StepFocusAnchor>
       </motion.div>
     </AnimatePresence>
   );
+};
+
+const useHasTransitionedStep = (
+  ready: boolean,
+  currentPage: OnboardingPageKey,
+): boolean => {
+  const initialPageRef = useRef<OnboardingPageKey | null>(null);
+  const hasTransitionedRef = useRef(false);
+
+  if (ready && initialPageRef.current === null) {
+    initialPageRef.current = currentPage;
+  }
+  if (
+    initialPageRef.current !== null &&
+    currentPage !== initialPageRef.current
+  ) {
+    hasTransitionedRef.current = true;
+  }
+
+  return hasTransitionedRef.current;
 };
 
 export default function OnboardingPage() {
@@ -156,6 +217,10 @@ export default function OnboardingPage() {
   );
   const [resumeCheckedNonce, setResumeCheckedNonce] = useState<number | null>(
     null,
+  );
+  const hasTransitioned = useHasTransitionedStep(
+    resumeCheckedNonce === authSessionNonce,
+    currentPage,
   );
 
   useEffect(() => {
@@ -224,6 +289,7 @@ export default function OnboardingPage() {
           pageKey={currentPage}
           reducedMotion={reducedMotion}
           isKeyboard={lastNavigationWasKeyboard}
+          shouldFocusOnMount={hasTransitioned}
         >
           <PageForm />
         </OnboardingStepTransition>

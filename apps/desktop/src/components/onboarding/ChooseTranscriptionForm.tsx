@@ -263,6 +263,11 @@ const SpecPips = ({
               height: 10,
               borderRadius: RADIUS_PILL,
               bgcolor: pip <= value ? filledColor : emptyColor,
+              "@media (forced-colors: active)": {
+                bgcolor: pip <= value ? "CanvasText" : "transparent",
+                border:
+                  pip <= value ? "1px solid CanvasText" : "1px solid GrayText",
+              },
             }}
           />
         ))}
@@ -795,6 +800,12 @@ const ModeToggleGroup = ({
         borderRadius: RADIUS_INPUT,
         bgcolor: isDark ? highlight(0.055) : ink(0.048),
         border: isDark ? hairline.dark(0.075) : hairline.light(0.06),
+        "@media (prefers-contrast: more)": {
+          borderColor: isDark ? highlight(0.32) : ink(0.32),
+        },
+        "@media (forced-colors: active)": {
+          border: "1px solid CanvasText",
+        },
         width: "100%",
         maxWidth: 380,
       }}
@@ -844,6 +855,12 @@ const ModeToggleGroup = ({
               "&:hover": {
                 color: "text.primary",
               },
+              "@media (forced-colors: active)": selected
+                ? {
+                    outline: "2px solid Highlight",
+                    outlineOffset: "-2px",
+                  }
+                : undefined,
             }}
           >
             {selected && (

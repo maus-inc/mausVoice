@@ -187,4 +187,39 @@ describe("OnboardingPage auth handoff", () => {
         ?.duration,
     ).toBeGreaterThan(0);
   });
+
+  it("exposes aria-current=step on the progress list item and focuses new step heading after transition", async () => {
+    const start = structuredClone(getAppState());
+    start.onboarding.currentPage = "chooseTranscription";
+    start.onboarding.history = ["signIn"];
+    setAppState(start, true);
+
+    await act(async () => {
+      root.render(
+        createElement(MemoryRouter, null, createElement(OnboardingPage)),
+      );
+    });
+
+    expect(document.activeElement).toBe(document.body);
+    expect(container.querySelectorAll('li[aria-current="step"]')).toHaveLength(
+      1,
+    );
+    expect(container.querySelectorAll('div[aria-current="step"]')).toHaveLength(
+      0,
+    );
+
+    const nextStep = structuredClone(getAppState());
+    nextStep.onboarding.currentPage = "personalCredentials";
+    nextStep.onboarding.history = ["signIn", "chooseTranscription"];
+    act(() => setAppState(nextStep, true));
+
+    const heading = container.querySelector<HTMLElement>(
+      '[data-onboarding-step-heading="true"]',
+    );
+    expect(heading).not.toBeNull();
+    expect(document.activeElement).toBe(heading);
+    expect(container.querySelectorAll('li[aria-current="step"]')).toHaveLength(
+      1,
+    );
+  });
 });

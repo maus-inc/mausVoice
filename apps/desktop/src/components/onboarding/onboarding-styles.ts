@@ -26,6 +26,9 @@ export const getOnboardingPrimaryButtonSx = (
     transform: "translateX(2px)",
   },
   ...flatCtaShadowSx(theme),
+  "@media (forced-colors: active)": {
+    border: "1px solid ButtonText",
+  },
   "&:active": { boxShadow: "none", transform: "scale(0.975)" },
   "&.Mui-disabled": {
     bgcolor: isDark ? highlight(0.055) : ink(0.05),
@@ -39,6 +42,12 @@ export const getOnboardingStageCardSx = (isDark: boolean) => ({
   bgcolor: isDark ? "level1" : "background.paper",
   borderRadius: RADIUS_CARD,
   border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
+  "@media (prefers-contrast: more)": {
+    borderColor: isDark ? highlight(0.32) : ink(0.32),
+  },
+  "@media (forced-colors: active)": {
+    border: "1px solid CanvasText",
+  },
   boxShadow: isDark
     ? `inset 0 1px 0 ${highlight(0.085)}, inset 0 2px 0 ${highlight(0.02)}, 0 1px 3px ${ink(0.45)}, 0 28px 60px -24px ${ink(0.88)}`
     : `inset 0 1px 0 ${highlight(0.95)}, 0 1px 2px ${ink(0.05)}, 0 20px 44px -22px ${ink(0.15)}`,
