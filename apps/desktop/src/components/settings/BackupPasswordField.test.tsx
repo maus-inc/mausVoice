@@ -2,8 +2,12 @@
 import { act, useState } from "react";
 import { IntlProvider } from "react-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  generatedStyles,
+  requireElement,
+  scopedRule,
+} from "../../../test/helpers/dom";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
-import { generatedStyles, scopedRule } from "../../../test/helpers/dom";
 import { mountWithTheme } from "../../../test/helpers/render";
 import en from "../../i18n/locales/en.json";
 import { BackupPasswordField } from "./BackupPasswordField";
@@ -40,8 +44,14 @@ const renderField = ({ disabled }: { disabled?: boolean } = {}) => {
     </IntlProvider>,
   );
   mounted.push(unmount);
-  const input = container.querySelector<HTMLInputElement>("input")!;
-  const toggle = container.querySelector<HTMLButtonElement>("button")!;
+  const input = requireElement(
+    container.querySelector<HTMLInputElement>("input"),
+    "the password input",
+  );
+  const toggle = requireElement(
+    container.querySelector<HTMLButtonElement>("button"),
+    "the visibility toggle",
+  );
   return { container, input, toggle };
 };
 
