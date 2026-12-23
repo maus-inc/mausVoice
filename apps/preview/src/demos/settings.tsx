@@ -168,6 +168,11 @@ export const AI_POST_PROCESSING_STATES: AiStateRow[] = [
     summary: { kind: "off" },
   },
   {
+    id: "local",
+    label: "local · styled on this computer",
+    summary: { kind: "local" },
+  },
+  {
     id: "needs_setup",
     label: "needs-setup · provider + saved key but no model for the task",
     summary: {
