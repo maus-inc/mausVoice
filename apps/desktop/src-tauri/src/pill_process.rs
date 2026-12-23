@@ -575,16 +575,18 @@ impl PillStartup {
                     for (message, kind) in &batch {
                         if let Err(err) = send_to_pill(&pill, message, *kind) {
                             log::error!("Failed to deliver a queued pill message: {err}");
-                            // A live reader may still answer with a report that
-                            // predates the clear this frame carried, so the
-                            // declaration stays until that answer or the
-                            // reader stops. A reader that has already stopped
-                            // withdrew every declaration when it stopped, which
-                            // was before this one was made, so nothing is left
-                            // to withdraw it.
-                            if !pill.reader_running.load(Ordering::Acquire) {
-                                withdraw_queued_erase(message);
-                            }
+                        }
+                        // A live reader may still answer with a report that
+                        // predates the clear this frame carried, so the
+                        // declaration stays until that answer or the reader
+                        // stops. A reader that has already stopped withdrew
+                        // every declaration when it stopped, which was before
+                        // this one was made, so nothing is left to withdraw
+                        // it. Checked after every write rather than only after
+                        // a failed one, because a reader can stop while the
+                        // frame this batch just wrote still reaches the pipe.
+                        if !pill.reader_running.load(Ordering::Acquire) {
+                            withdraw_queued_erase(message);
                         }
                     }
                 }
@@ -885,16 +887,38 @@ pub fn pill_is_running<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 ///
 /// Queued rather than written straight to the handle, because the pill can
 /// still be starting and there is no handle to write to yet. Only the latest
-/// snapshot waits in that queue, so `Ok` means this one reaches the pill when
-/// it reports ready, or that it was written now.
+/// assistant state waits in that queue, so `Ok` means this one reaches the pill
+/// when it reports ready, or that it was written now.
 pub fn notify_assistant_state<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     payload: &str,
 ) -> Result<(), String> {
-    match deliver_message(app, payload, PillMessageKind::Snapshot)? {
+    match deliver_message(app, payload, kind_for_payload(payload))? {
         Routed::Delivered | Routed::Queued => Ok(()),
         Routed::NoPill => Err("no managed pill process to notify".to_string()),
         Routed::Failed(err) => Err(format!("failed to notify pill of assistant state: {err}")),
+    }
+}
+
+/// Which queue slot a payload owns.
+///
+/// `assistant_state` carries the whole panel, so a newer one makes the queued
+/// copy redundant. The other payloads that share this entry point, such as a
+/// toast or a stage label, are separate records and must not erase each other.
+fn kind_for_payload(payload: &str) -> PillMessageKind {
+    let is_snapshot = serde_json::from_str::<serde_json::Value>(payload)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(|kind| kind.as_str())
+                .map(str::to_owned)
+        })
+        .is_some_and(|kind| kind == "assistant_state");
+    if is_snapshot {
+        PillMessageKind::Snapshot
+    } else {
+        PillMessageKind::Control
     }
 }
 
@@ -3120,7 +3144,10 @@ mod pill_startup_state_tests {
         );
         for index in 0..(super::MAX_QUEUED_PILL_MESSAGES + 64) {
             assert_eq!(
-                super::notify_assistant_state(&handle, &format!(r#"{{"text":"{index}"}}"#)),
+                super::notify_assistant_state(
+                    &handle,
+                    &format!(r#"{{"type":"assistant_state","text":"{index}"}}"#)
+                ),
                 Ok(())
             );
         }
@@ -3158,6 +3185,37 @@ mod pill_startup_state_tests {
             Err("the pill is still starting".to_string())
         );
         assert!(startup.lock().queued.is_empty());
+    }
+
+    #[test]
+    fn a_stage_text_does_not_erase_a_queued_snapshot() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        // The same entry point carries assistant state and the transient
+        // records beside it, so only the state may be treated as replaceable.
+        assert_eq!(
+            super::notify_assistant_state(&handle, r#"{"type":"assistant_state","active":true}"#),
+            Ok(())
+        );
+        assert_eq!(
+            super::notify_assistant_state(&handle, r#"{"type":"stage_text","text":"Saved"}"#),
+            Ok(())
+        );
+        let inner = startup.lock();
+        assert_eq!(
+            inner
+                .queued
+                .iter()
+                .map(|(message, _)| message.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                r#"{"type":"assistant_state","active":true}"#,
+                r#"{"type":"stage_text","text":"Saved"}"#,
+            ]
+        );
     }
 
     #[test]

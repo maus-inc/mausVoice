@@ -107,3 +107,10 @@ replace the queued one on arrival, and are never counted as crowding out a
 phase change, a permission snapshot or a position control. A snapshot that
 arrives with the queue full of controls still evicts the oldest audio level,
 the same way a control frame does.
+
+`sync_native_pill_assistant` is one entry point for several payloads, so the
+snapshot slot is claimed by the payload type rather than by the function. Only
+`assistant_state` replaces the queued copy, because it carries the whole panel.
+A toast, a dismissal, a stage label, a flame or a locate request are separate
+records and take a control slot each, so a stage label arriving after a
+snapshot cannot erase the conversation the pill has not drawn yet.
