@@ -177,7 +177,7 @@ node scripts/verify/pill-harness.mjs build
 node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json
 ```
 
-drives a drag with real pointer events on a headless display, which covers the
+The record command drives a drag with real pointer events on a headless display, which covers the
 single-display case. It cannot change the display under the pill, so the multi-monitor
 cases still need a real screen.
 

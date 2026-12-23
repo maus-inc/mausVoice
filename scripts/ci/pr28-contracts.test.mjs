@@ -2432,10 +2432,30 @@ describe("PR28 ring-alpha render-loop policy", () => {
       drop.indexOf("SelectObject(self.hdc, self.original_bitmap)") >= 0,
       "restore the original bitmap",
     );
+    // indexOf returns -1 for a missing call, and -1 sorts before everything, so both
+    // positions must be found before their order means anything.
+    const destroysDcFirst = (text) => {
+      const dc = text.indexOf("DeleteDC(self.hdc)");
+      const bitmap = text.indexOf("DeleteObject(HGDIOBJ(self.bitmap.0))");
+      return dc >= 0 && bitmap >= 0 && dc < bitmap;
+    };
     assert.ok(
-      drop.indexOf("DeleteDC(self.hdc)") <
-        drop.indexOf("DeleteObject(HGDIOBJ(self.bitmap.0))"),
+      destroysDcFirst(drop),
       "destroy the DC before deleting the bitmap",
+    );
+    assert.equal(
+      destroysDcFirst(
+        "fn drop(&mut self) { SelectObject(self.hdc, self.original_bitmap); DeleteObject(HGDIOBJ(self.bitmap.0)); }",
+      ),
+      false,
+      "a destructor that never deletes the DC must be rejected",
+    );
+    assert.equal(
+      destroysDcFirst(
+        "fn drop(&mut self) { DeleteObject(HGDIOBJ(self.bitmap.0)); DeleteDC(self.hdc); }",
+      ),
+      false,
+      "a destructor that deletes the bitmap first must be rejected",
     );
     const resize = codeOf("windowsGfx", "pub(crate) fn resize(");
     assert.match(

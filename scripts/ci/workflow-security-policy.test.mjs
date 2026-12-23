@@ -256,7 +256,9 @@ const directCiTests = (source) => {
   const tests = new Set();
   for (const logical of logicalLines(source)) {
     const code = stripShellComment(logical);
-    for (const command of code.matchAll(/(?:^|\s)node --test\s+([^;&|\n]+)/g)) {
+    for (const command of code.matchAll(
+      /(?:^|[\s;&|(])node --test\s+([^;&|\n]+)/g,
+    )) {
       for (const raw of command[1].trim().split(/\s+/)) {
         const arg = raw.replace(/^["']|["']$/g, "");
         if (/^scripts\/ci\/[\w.-]+\.test\.mjs$/.test(arg)) tests.add(arg);
@@ -276,6 +278,23 @@ describe("path filters include the guards they run", () => {
       "        # node --test scripts/ci/comment.test.mjs",
       "        run: node --test scripts/verify/other.test.mjs scripts/ci/first.test.mjs scripts/ci/second.test.mjs # scripts/ci/comment.test.mjs",
       "          node --test scripts/ci/third.test.mjs && echo scripts/ci/not-a-test.test.mjs && node --test scripts/ci/fourth.test.mjs",
+    ].join("\n");
+    assert.deepEqual(
+      [...directCiTests(source)],
+      [
+        "scripts/ci/first.test.mjs",
+        "scripts/ci/second.test.mjs",
+        "scripts/ci/third.test.mjs",
+        "scripts/ci/fourth.test.mjs",
+      ],
+    );
+  });
+
+  it("recognizes a test command that follows a shell separator with no space", () => {
+    const source = [
+      "        run: node --test scripts/ci/first.test.mjs;node --test scripts/ci/second.test.mjs",
+      "        run: true&&node --test scripts/ci/third.test.mjs",
+      "        run: echo ok||node --test scripts/ci/fourth.test.mjs",
     ].join("\n");
     assert.deepEqual(
       [...directCiTests(source)],

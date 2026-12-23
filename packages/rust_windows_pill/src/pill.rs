@@ -1564,6 +1564,7 @@ fn on_assistant_state(state: &PillState, msg: InMessage) {
     };
     let previous_owner = state.panel_identity();
     let was_active = state.assistant_active.get();
+    let was_typing = state.is_typing();
     let previous_review_id = state
         .assistant_review
         .borrow()
@@ -1590,6 +1591,12 @@ fn on_assistant_state(state: &PillState, msg: InMessage) {
     *state.assistant_messages.borrow_mut() = messages;
     *state.assistant_streaming.borrow_mut() = streaming;
     *state.assistant_permissions.borrow_mut() = permissions;
+    // The session has closed, so its unsent draft closes with it. This is the confirmed
+    // state from the desktop, not an editor invalidation: rejected frames and temporary
+    // positioning failures never reach here and keep the user's edits.
+    if was_typing && !state.is_typing() {
+        state.entry_text.borrow_mut().clear();
+    }
     if state.panel_identity() != previous_owner {
         state.presented_owner.borrow_mut().changed();
     }

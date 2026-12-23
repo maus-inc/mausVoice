@@ -1922,6 +1922,13 @@ impl BoundaryRig {
         // when the app is struggling. The sample is dropped instead, so the lean holds
         // where it was and resumes on the next real frame.
         if seconds > TRAVEL_MAX_SAMPLE_SECONDS {
+            // A stall that reports no movement says the pill is still. The lean it was
+            // given describes motion that has ended, so it is cleared rather than held,
+            // or repeated slow frames would keep a stationary pill tilted. A stall with a
+            // changed origin keeps its lean, as above.
+            if px.is_finite() && py.is_finite() && origin_x == px && origin_y == py {
+                self.point_lean(0.0, 0.0);
+            }
             self.travel_from.set((origin_x, origin_y));
             self.travel_seconds.set(0.0);
             return;
@@ -6039,6 +6046,27 @@ mod tests {
         rig.note_travel(50.0, 0.0, 1.0 / 60.0);
         run(&mut rig, RENDERER_STIFFNESS, 6);
         assert!(rig.lean().0 > 0.3, "fresh movement must still lean");
+    }
+
+    #[test]
+    fn repeated_stalled_samples_at_a_standstill_clear_the_lean() {
+        let mut rig = BoundaryRig::default();
+        rig.note_travel(0.0, 0.0, 1.0 / 60.0);
+        run(&mut rig, RENDERER_STIFFNESS, 1);
+        rig.note_travel(10.0, 0.0, 1.0 / 60.0);
+        run(&mut rig, RENDERER_STIFFNESS, 6);
+        assert!(rig.lean().0 > 0.1, "setup: a brisk move leans");
+        // Half-second frames with the origin unchanged: each is a stall, and none of them
+        // is movement. The lean must not survive them.
+        for _ in 0..20 {
+            rig.note_travel(10.0, 0.0, 0.5);
+            run(&mut rig, RENDERER_STIFFNESS, 6);
+        }
+        assert!(
+            rig.lean().0.abs() < 1e-3,
+            "stationary stalls kept the pill tilted: {:?}",
+            rig.lean()
+        );
     }
 
     /// An unusable travel sample clears the lean rather than holding the last one.
