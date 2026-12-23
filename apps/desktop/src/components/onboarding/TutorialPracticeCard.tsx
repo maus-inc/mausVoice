@@ -288,7 +288,10 @@ const FloatingCapturePill = ({
           </Typography>
         </Stack>
       </AnimatedStatusSwap>
-      {!dictationVerified && <PillShortcutBadge dictateCombo={dictateCombo} />}
+      {readiness === "ready" &&
+        !isListening &&
+        !isTranscribing &&
+        !dictationVerified && <PillShortcutBadge dictateCombo={dictateCombo} />}
       {showWave && (
         <CapturePillWaveform
           isListening={isListening}
