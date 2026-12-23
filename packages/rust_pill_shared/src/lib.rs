@@ -3468,6 +3468,7 @@ mod tests {
         extra_velocity: f64,
         extra_motion: bool,
         selector_jumped: bool,
+        press_clock: bool,
     }
 
     impl VisibleMotion for MotionHost {
@@ -3538,6 +3539,10 @@ mod tests {
         fn extra_motion(&self) -> bool {
             self.extra_motion
         }
+
+        fn press_clock_running(&self) -> bool {
+            self.press_clock
+        }
     }
 
     #[test]
@@ -3603,6 +3608,21 @@ mod tests {
         };
         assert!(visible_motion_is_running(&host));
         host.extra_motion = false;
+        assert!(!visible_motion_is_running(&host));
+    }
+
+    #[test]
+    fn a_press_clock_still_easing_asks_for_a_frame_with_every_spring_still() {
+        // The press dip decays with no spring velocity, so a gate that reads only the
+        // springs stops repainting mid-restore and freezes the compressed pill. The
+        // frame that stops the clock is the last one painted; this fails a predicate
+        // that drops the term.
+        let mut host = MotionHost {
+            press_clock: true,
+            ..MotionHost::default()
+        };
+        assert!(visible_motion_is_running(&host));
+        host.press_clock = false;
         assert!(!visible_motion_is_running(&host));
     }
 
