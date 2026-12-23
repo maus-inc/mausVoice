@@ -28,6 +28,7 @@ import {
 import { visuallyHidden } from "../../styles/a11y";
 import { cssTransition } from "../../styles/motion";
 import { CollapsingHeaderPage } from "../common/CollapsingHeaderPage";
+import { useClearSearchFocus } from "../common/use-clear-search-focus";
 import { useSettingsAvailability } from "./settings-availability";
 import { SETTINGS_PAGE_COPY } from "./settings-page-copy";
 import {
@@ -359,6 +360,23 @@ const SearchStatus = ({
   </Box>
 );
 
+const SettingsPaneBody = ({
+  searching,
+  hits,
+  onSelect,
+  onClear,
+}: {
+  searching: boolean;
+  hits: SettingHit[];
+  onSelect: (hit: SettingHit) => void;
+  onClear: () => void;
+}) =>
+  searching ? (
+    <SettingsSearchResults hits={hits} onSelect={onSelect} onClear={onClear} />
+  ) : (
+    <Outlet />
+  );
+
 export const SettingsLayout = () => {
   const intl = useIntl();
   const location = useLocation();
@@ -373,6 +391,7 @@ export const SettingsLayout = () => {
   );
 
   const clearQuery = useCallback(() => setQuery(""), []);
+  const clearSearchAndFocus = useClearSearchFocus(setQuery, searchInput);
   const searching = query.trim().length > 0;
   const {
     highlight,
@@ -503,11 +522,12 @@ export const SettingsLayout = () => {
                 // page when there is none or the link is stale.
                 resetKey={paneKey}
               >
-                {searching ? (
-                  <SettingsSearchResults hits={hits} onSelect={openHit} />
-                ) : (
-                  <Outlet />
-                )}
+                <SettingsPaneBody
+                  searching={searching}
+                  hits={hits}
+                  onSelect={openHit}
+                  onClear={clearSearchAndFocus}
+                />
               </CollapsingHeaderPage>
             </Box>
           </Stack>
