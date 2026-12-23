@@ -372,11 +372,14 @@ pub enum PillPhase {
 ///
 /// Levels are sent on every capture callback and are skipped rather than
 /// blocked when the pipe is busy, so they take a different write path from the
-/// records the pill interprets as state.
+/// records the pill interprets as state. A snapshot is a control record whose
+/// content replaces an earlier one whole, so the startup queue keeps only the
+/// latest rather than spending a slot per streaming update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PillMessageKind {
     Control,
     Levels,
+    Snapshot,
 }
 
 /// What happened to one message handed to the pill.
@@ -480,6 +483,16 @@ impl PillStartup {
             let mut inner = self.lock();
             match inner.phase.clone() {
                 PillPhase::Starting => {
+                    if kind == PillMessageKind::Snapshot {
+                        // The pill draws the last snapshot it receives, so an
+                        // earlier one is dead weight. Streaming text can send
+                        // hundreds of these during one slow launch, and without
+                        // this they would fill the queue and cost the pill its
+                        // phase changes and permission buttons.
+                        inner
+                            .queued
+                            .retain(|(_, queued)| *queued != PillMessageKind::Snapshot);
+                    }
                     if inner.queued.len() >= MAX_QUEUED_PILL_MESSAGES {
                         // A dropped level is one skipped frame. A control frame
                         // is state the caller keeps a promise about: a dropped
@@ -490,7 +503,7 @@ impl PillStartup {
                         // control frame makes room by evicting the oldest
                         // level, and only a queue with no level to evict
                         // rejects it.
-                        let evictable = if kind == PillMessageKind::Control {
+                        let evictable = if kind != PillMessageKind::Levels {
                             inner
                                 .queued
                                 .iter()
@@ -512,10 +525,13 @@ impl PillStartup {
                                     );
                                 }
                                 return match kind {
-                                    PillMessageKind::Control => Routed::Failed(format!(
-                                        "the pill message queue is full ({MAX_QUEUED_PILL_MESSAGES})"
-                                    )),
                                     PillMessageKind::Levels => Routed::Queued,
+                                    PillMessageKind::Control | PillMessageKind::Snapshot => {
+                                        Routed::Failed(format!(
+                                            "the pill message queue is full \
+                                             ({MAX_QUEUED_PILL_MESSAGES})"
+                                        ))
+                                    }
                                 };
                             }
                         }
@@ -626,7 +642,7 @@ impl PillStartup {
 
 fn send_to_pill(pill: &PillProcess, message: &str, kind: PillMessageKind) -> Result<(), String> {
     match kind {
-        PillMessageKind::Control => pill.send(message),
+        PillMessageKind::Control | PillMessageKind::Snapshot => pill.send(message),
         PillMessageKind::Levels => {
             #[cfg(target_os = "linux")]
             {
@@ -868,14 +884,14 @@ pub fn pill_is_running<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
 /// Send a snapshot of the assistant state to the pill.
 ///
 /// Queued rather than written straight to the handle, because the pill can
-/// still be starting and there is no handle to write to yet. A queued control
-/// frame is never evicted from the startup queue, so `Ok` means the snapshot
-/// reaches the pill when it reports ready, or that it was written now.
+/// still be starting and there is no handle to write to yet. Only the latest
+/// snapshot waits in that queue, so `Ok` means this one reaches the pill when
+/// it reports ready, or that it was written now.
 pub fn notify_assistant_state<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     payload: &str,
 ) -> Result<(), String> {
-    match deliver_message(app, payload, PillMessageKind::Control)? {
+    match deliver_message(app, payload, PillMessageKind::Snapshot)? {
         Routed::Delivered | Routed::Queued => Ok(()),
         Routed::NoPill => Err("no managed pill process to notify".to_string()),
         Routed::Failed(err) => Err(format!("failed to notify pill of assistant state: {err}")),
@@ -3057,7 +3073,73 @@ mod pill_startup_state_tests {
                 .queued
                 .last()
                 .map(|(message, kind)| (message.as_str(), *kind)),
-            Some((snapshot, super::PillMessageKind::Control))
+            Some((snapshot, super::PillMessageKind::Snapshot))
+        );
+    }
+
+    #[test]
+    fn a_later_snapshot_replaces_the_queued_one() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        assert_eq!(
+            super::notify_assistant_state(&handle, r#"{"type":"assistant_state","text":"a"}"#),
+            Ok(())
+        );
+        assert_eq!(
+            super::notify_assistant_state(&handle, r#"{"type":"assistant_state","text":"b"}"#),
+            Ok(())
+        );
+        let inner = startup.lock();
+        assert_eq!(inner.queued.len(), 1, "only the latest snapshot waits");
+        assert_eq!(
+            inner.queued.first().map(|(message, _)| message.as_str()),
+            Some(r#"{"type":"assistant_state","text":"b"}"#)
+        );
+    }
+
+    #[test]
+    fn a_stream_of_snapshots_does_not_crowd_out_queued_controls() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        // A phase change and a permission snapshot are state the pill cannot
+        // recover on its own, and streaming text can send far more snapshots
+        // than the queue has slots.
+        assert_eq!(
+            startup.deliver(
+                &handle,
+                r#"{"type":"phase","phase":"recording","seq":1}"#,
+                super::PillMessageKind::Control
+            ),
+            super::Routed::Queued
+        );
+        for index in 0..(super::MAX_QUEUED_PILL_MESSAGES + 64) {
+            assert_eq!(
+                super::notify_assistant_state(&handle, &format!(r#"{{"text":"{index}"}}"#)),
+                Ok(())
+            );
+        }
+        let inner = startup.lock();
+        assert!(
+            inner
+                .queued
+                .iter()
+                .any(|(message, _)| message == r#"{"type":"phase","phase":"recording","seq":1}"#),
+            "the phase change must survive the snapshot stream"
+        );
+        assert_eq!(
+            inner
+                .queued
+                .iter()
+                .filter(|(_, kind)| *kind == super::PillMessageKind::Snapshot)
+                .count(),
+            1,
+            "the snapshot stream collapses to the newest frame"
         );
     }
 

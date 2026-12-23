@@ -99,3 +99,11 @@ starting and the caller shows it on the app window instead, because a queued
 copy would be drawn a second time when the pill appears. Both go through the
 same router, and a snapshot queued during startup no longer fails for a handle
 that setup has not created yet.
+
+The startup queue keeps only the newest assistant snapshot, because the pill
+draws the last one it receives and streaming text can emit far more snapshots
+than the queue has slots. Snapshots therefore take their own message kind,
+replace the queued one on arrival, and are never counted as crowding out a
+phase change, a permission snapshot or a position control. A snapshot that
+arrives with the queue full of controls still evicts the oldest audio level,
+the same way a control frame does.
