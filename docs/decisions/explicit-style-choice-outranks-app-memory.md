@@ -27,8 +27,11 @@ of two outcomes.
 
 The protection ends when the app's memory catches up to the choice, because
 there is nothing left to undo, and when a take saves the choice as that app's
-style. Assigning a style to an app from Writing Styles also ends it, because
-that assignment is the newest decision for that app.
+style. Assigning a style from Writing Styles also ends it. That marker is not
+kept per app, so an assignment to one app ends the protection for the focused
+app too. The alternative, comparing the assignment's app against the focused
+app at save time, needs a foreground lookup inside a settings write, and the
+next take re-establishes the choice anyway.
 
 Rejected: comparing `updatedAt` across the user and app-target rows. The two
 writes happen in different tables and at different moments of the same

@@ -562,10 +562,6 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
     if (decision.clearExplicitChoice) clearExplicitManualStyleChoice();
     return;
   }
-  if (decision.toneId === getManuallySelectedToneId(getAppState())) {
-    clearExplicitManualStyleChoice();
-    return;
-  }
   await setSelectedToneId(decision.toneId, undefined, "adopted");
 };
 

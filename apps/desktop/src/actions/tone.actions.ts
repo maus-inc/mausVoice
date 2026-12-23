@@ -251,6 +251,8 @@ const applyWritingStyleSelectionNow = (
   if (!getMyUser(getAppState())) {
     return false;
   }
+  // No same-value short circuit: choosing the style the app already remembers
+  // is how a person re-asserts that choice against the app's memory.
   selectManualStyleNow(toneId, "explicit", lease);
   return true;
 };

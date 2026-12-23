@@ -593,9 +593,10 @@ export const getToneIdToUse = (
  * The manual style the live selection names right now, captured with what it
  * named.
  *
- * The pill label, the start snapshot and the stop snapshot all read this, so
- * the style on screen is the style a take opens and closes with. Nothing may
- * derive the recording's style from a second source.
+ * The start seed and the stop snapshot both read this, and it reads the same
+ * live selection the pill names, so the style on screen is the style a take
+ * opens and closes with. Nothing may derive the recording's style from a second
+ * source.
  */
 export const snapshotLiveManualTone = (state: AppState): ToneSnapshot =>
   toneSnapshot(
