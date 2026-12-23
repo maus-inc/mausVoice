@@ -36,6 +36,7 @@ export default function LoginPage() {
     >
       <VectorField />
       <Stack
+        useFlexGap
         spacing={2.5}
         sx={{
           position: "relative",
@@ -44,6 +45,7 @@ export default function LoginPage() {
           m: "auto",
           px: 2.5,
           py: { xs: 4, md: 6 },
+          "@media (max-height: 700px)": { py: 2, gap: 1.5 },
           width: "100%",
           maxWidth: 440,
           "@keyframes loginCardSettle": {
@@ -58,6 +60,7 @@ export default function LoginPage() {
         <Box
           sx={{
             p: { xs: 3, sm: 4 },
+            "@media (max-height: 700px)": { p: 2.5 },
             width: "100%",
             overflow: "hidden",
             ...getOnboardingStageCardSx(isDark),
