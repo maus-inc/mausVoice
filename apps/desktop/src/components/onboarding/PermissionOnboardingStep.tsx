@@ -79,53 +79,58 @@ type PermissionOnboardingStepProps = {
   }) => ReactNode;
 };
 
+const getToggleTrackSx = (authorized: boolean, isDark: boolean) => ({
+  width: 42,
+  height: 24,
+  borderRadius: RADIUS_PILL,
+  bgcolor: authorized ? "success.main" : isDark ? highlight(0.12) : ink(0.12),
+  border: authorized
+    ? "1px solid transparent"
+    : isDark
+      ? hairline.dark(0.08)
+      : hairline.light(0.06),
+  boxShadow: authorized
+    ? `0 0 0 4px ${isDark ? highlight(0.05) : ink(0.04)}, 0 2px 8px -2px ${ink(0.24)}`
+    : "none",
+  position: "relative",
+  flexShrink: 0,
+  transition: cssTransition(
+    "background-color, border-color, box-shadow",
+    duration.base,
+    easeOutQuint,
+  ),
+  "@media (forced-colors: active)": {
+    border: authorized ? "2px solid Highlight" : "1px solid CanvasText",
+  },
+});
+
+const getToggleThumbSx = (authorized: boolean) => ({
+  position: "absolute",
+  top: "2px",
+  left: "2px",
+  width: "18px",
+  height: "18px",
+  borderRadius: RADIUS_PILL,
+  bgcolor: highlight(0.98),
+  boxShadow: `inset 0 1px 0 ${highlight(1)}, 0 1px 3px ${ink(0.28)}, 0 0 0 0.5px ${ink(0.06)}`,
+  transform: authorized ? "translateX(18px)" : "translateX(0)",
+  transition: cssTransition("transform", duration.base, easeOutQuint),
+  "@media (forced-colors: active)": {
+    border: authorized ? "2px solid Highlight" : "2px solid CanvasText",
+  },
+});
+
 const SettingsTogglePreview = ({
   authorized,
   isDark,
 }: {
   authorized: boolean;
   isDark: boolean;
-}) => {
-  const trackBg = isDark ? highlight(0.12) : ink(0.12);
-  const trackBorder = isDark ? hairline.dark(0.08) : hairline.light(0.06);
-  return (
-    <Box
-      aria-hidden="true"
-      sx={{
-        width: 42,
-        height: 24,
-        borderRadius: RADIUS_PILL,
-        bgcolor: authorized ? "success.main" : trackBg,
-        border: authorized ? "1px solid transparent" : trackBorder,
-        boxShadow: authorized
-          ? `0 0 0 4px ${isDark ? highlight(0.05) : ink(0.04)}, 0 2px 8px -2px ${ink(0.24)}`
-          : "none",
-        position: "relative",
-        flexShrink: 0,
-        transition: cssTransition(
-          "background-color, border-color, box-shadow",
-          duration.base,
-          easeOutQuint,
-        ),
-      }}
-    >
-      <Box
-        sx={{
-          position: "absolute",
-          top: "2px",
-          left: "2px",
-          width: "18px",
-          height: "18px",
-          borderRadius: RADIUS_PILL,
-          bgcolor: highlight(0.98),
-          boxShadow: `inset 0 1px 0 ${highlight(1)}, 0 1px 3px ${ink(0.28)}, 0 0 0 0.5px ${ink(0.06)}`,
-          transform: authorized ? "translateX(18px)" : "translateX(0)",
-          transition: cssTransition("transform", duration.base, easeOutQuint),
-        }}
-      />
-    </Box>
-  );
-};
+}) => (
+  <Box aria-hidden="true" sx={getToggleTrackSx(authorized, isDark)}>
+    <Box sx={getToggleThumbSx(authorized)} />
+  </Box>
+);
 
 const SettingsWindowTitlebar = ({
   sectionLabel,
@@ -347,6 +352,13 @@ const PermissionSettingsPreview = ({
   );
 };
 
+const getPermissionToneColors = (isDark: boolean) => ({
+  success: isDark ? "success.main" : "success.dark",
+  warningIcon: isDark ? "warning.main" : "warning.dark",
+  warningText: isDark ? "warning.main" : "text.primary",
+  neutralDot: isDark ? highlight(0.28) : ink(0.28),
+});
+
 const resolvePermissionStatus = (flags: {
   isAuthorized: boolean;
   isRestricted: boolean;
@@ -354,10 +366,11 @@ const resolvePermissionStatus = (flags: {
   isUnavailable: boolean;
   isDark: boolean;
 }) => {
+  const tone = getPermissionToneColors(flags.isDark);
   if (flags.isAuthorized) {
     return {
-      dot: "success.main",
-      color: "success.main",
+      dot: tone.success,
+      color: tone.success,
       icon: <Check size={12} strokeWidth={1.9} aria-hidden="true" />,
       label: <FormattedMessage defaultMessage="Authorized" />,
     };
@@ -372,14 +385,21 @@ const resolvePermissionStatus = (flags: {
   }
   if (flags.isDenied) {
     return {
-      dot: "warning.main",
-      color: "warning.main",
-      icon: <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />,
+      dot: tone.warningIcon,
+      color: tone.warningText,
+      icon: (
+        <Box
+          component="span"
+          sx={{ display: "inline-flex", color: tone.warningIcon }}
+        >
+          <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />
+        </Box>
+      ),
       label: <FormattedMessage defaultMessage="Denied" />,
     };
   }
   return {
-    dot: flags.isDark ? highlight(0.28) : ink(0.28),
+    dot: tone.neutralDot,
     color: "text.secondary",
     icon: null,
     label: flags.isUnavailable ? (
