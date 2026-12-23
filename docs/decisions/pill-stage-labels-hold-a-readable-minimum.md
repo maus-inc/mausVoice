@@ -44,8 +44,13 @@ after a take.
 
 ## Consequences
 
-- A stage that ran now reaches the pill for at least one frame even when it finished in
-  milliseconds, and a stage that ran for longer than 450 ms loses nothing.
+- A label that arrives while the pill holds nothing paints at once, and the newest label of
+  a burst always reaches the pill. An intermediate label superseded inside the same hold
+  window collapses into that newest label and is never painted. That is the trade the burst
+  rule makes: the pill names the step actually running instead of replaying a queue after
+  it.
+- A step that held the pill for longer than 450 ms loses nothing, because its label never
+  overlaps the next one.
 - Rapid takes do not inherit a queue: a new take paints its first label at once.
 - A step that finishes inside 450 ms of the take's end can still be replaced by the clear
   before it is painted. Should that read badly, the next move is to hold the clear for one
