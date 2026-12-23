@@ -394,42 +394,7 @@ impl PillState {
         )
     }
 
-    pub(crate) fn needs_redraw(&self) -> bool {
-        rust_pill_shared::frame_needs_paint(
-            &rust_pill_shared::RedrawSignals {
-                dirty: self.dirty.get(),
-                phase_active: self.phase.get() != Phase::Idle,
-                press_active: self.press_feedback.dip(0.0) > 1e-5,
-                spring_velocities: &[
-                    self.expand_velocity.get(),
-                    self.tooltip_velocity.get(),
-                    self.panel_open_velocity.get(),
-                    self.kb_button_velocity.get(),
-                    self.draw_w_velocity.get(),
-                    self.draw_h_velocity.get(),
-                    self.flash_velocity.get(),
-                    self.cancel_velocity.get(),
-                    self.pause_velocity.get(),
-                    self.inflate_velocity.get(),
-                    self.drag_label_velocity.get(),
-                ],
-                selector_blend_velocity: self.selector_placement.borrow().blend_velocity(),
-                crossing_animating: self.crossing.borrow().animating(),
-                effects_active: self.fireworks_active.get()
-                    || self.flame_active.get()
-                    || self.flash_visible.get()
-                    || self.flash_blue_active.get()
-                    || self.transcript_has_message.get()
-                    || self.transcript_opacity.get() > 0.001,
-                ring: &self.ring,
-                long_press_active: self.long_press_active.get(),
-                dragging: self.dragging.get(),
-                assistant_active: self.assistant_active.get(),
-                review_pending: self.assistant_review.borrow().is_some(),
-            },
-            &self.settle_pending,
-        )
-    }
+    rust_pill_shared::needs_redraw_method!(self.phase.get() != Phase::Idle);
 }
 
 rust_pill_shared::impl_ring_host!(

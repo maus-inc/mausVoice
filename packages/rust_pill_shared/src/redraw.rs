@@ -74,6 +74,56 @@ pub fn frame_needs_paint(signals: &RedrawSignals<'_>, settle: &Cell<bool>) -> bo
     }
 }
 
+/// Generates the per-platform `needs_redraw` method.
+///
+/// The three renderers hold the same spring, effect and ring fields, so the
+/// body lives here once instead of in three near-identical copies. The phase
+/// comparison is the platform's own enum. The optional third argument is an
+/// extra effect only one platform paints, such as GTK's cancel flash.
+#[macro_export]
+macro_rules! needs_redraw_method {
+    ($phase_active:expr $(, $extra_effects:expr)?) => {
+        /// Whether the next frame can differ from the last painted one.
+        pub(crate) fn needs_redraw(&self) -> bool {
+            $crate::frame_needs_paint(
+                &$crate::RedrawSignals {
+                    dirty: self.dirty.get(),
+                    phase_active: $phase_active,
+                    press_active: self.press_feedback.dip(0.0) > 1e-5,
+                    spring_velocities: &[
+                        self.expand_velocity.get(),
+                        self.tooltip_velocity.get(),
+                        self.panel_open_velocity.get(),
+                        self.kb_button_velocity.get(),
+                        self.draw_w_velocity.get(),
+                        self.draw_h_velocity.get(),
+                        self.flash_velocity.get(),
+                        self.cancel_velocity.get(),
+                        self.pause_velocity.get(),
+                        self.inflate_velocity.get(),
+                        self.drag_label_velocity.get(),
+                    ],
+                    selector_blend_velocity: self.selector_placement.borrow().blend_velocity(),
+                    crossing_animating: self.crossing.borrow().animating(),
+                    effects_active: self.fireworks_active.get()
+                        || self.flame_active.get()
+                        || self.flash_visible.get()
+                        || self.flash_blue_active.get()
+                        || self.transcript_has_message.get()
+                        || self.transcript_opacity.get() > 0.001
+                        $(|| $extra_effects)?,
+                    ring: &self.ring,
+                    long_press_active: self.long_press_active.get(),
+                    dragging: self.dragging.get(),
+                    assistant_active: self.assistant_active.get(),
+                    review_pending: self.assistant_review.borrow().is_some(),
+                },
+                &self.settle_pending,
+            )
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
