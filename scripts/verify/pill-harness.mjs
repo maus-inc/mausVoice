@@ -197,30 +197,38 @@ const fetchRawBranchFile = (path, outFile) => {
   // one after an interruption, and the manifest would then parse the truncated
   // bytes and lose the entries it was supposed to verify.
   const partFile = `${outFile}.part`;
-  const fd = openSync(partFile, "w");
-  const result = spawnSync(
-    "gh",
-    [
-      "api",
-      "-H",
-      "Accept: application/vnd.github.raw",
-      `repos/maus-inc/mausVoice/contents/${path}?ref=${sha}`,
-    ],
-    {
-      stdio: ["ignore", fd, "pipe"],
-      encoding: "utf8",
-      timeout: 30 * 60 * 1000,
-    },
-  );
-  closeSync(fd);
-  if (result.status === 0) {
-    renameSync(partFile, outFile);
-    return outFile;
+  let lastError = "";
+  // A transport failure (a reset stream, a 5xx from the contents API) is the
+  // same class of problem as a payload that arrived damaged: worth another
+  // attempt here, where the transfer lives, rather than one flake failing the
+  // whole setup. The digest check in `fetchBranchFile` still guards what lands.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const fd = openSync(partFile, "w");
+    const result = spawnSync(
+      "gh",
+      [
+        "api",
+        "-H",
+        "Accept: application/vnd.github.raw",
+        `repos/maus-inc/mausVoice/contents/${path}?ref=${sha}`,
+      ],
+      {
+        stdio: ["ignore", fd, "pipe"],
+        encoding: "utf8",
+        timeout: 30 * 60 * 1000,
+      },
+    );
+    closeSync(fd);
+    if (result.status === 0) {
+      renameSync(partFile, outFile);
+      return outFile;
+    }
+    rmSync(partFile, { force: true });
+    lastError =
+      (result.stderr ?? "").slice(0, 200) || `exit ${result.status}`;
+    if (attempt < 3) say(`retrying ${path}: ${lastError}`);
   }
-  rmSync(partFile, { force: true });
-  fail(
-    `fetching ${path} failed: ${(result.stderr ?? "").slice(0, 200) || `exit ${result.status}`}`,
-  );
+  fail(`fetching ${path} failed after 3 attempts: ${lastError}`);
 };
 
 /** A file from the vendor branch whose digest the manifest records. */
@@ -287,78 +295,57 @@ const verifyDigest = (file, manifestPath) => {
   if (problem) fail(problem);
 };
 
-const partsDir = (outFile) => join(VENDOR, "parts", basename(outFile));
+/**
+ * The manifest rows for one split archive, in order.
+ *
+ * FETCH.md records only the parts: the joined file is never stored on the
+ * branch, so the manifest is both the list of what to fetch and the count.
+ * Hardcoding either drifts the moment an archive is re-split.
+ */
+const partRows = (prefix) =>
+  [...manifest().keys()]
+    .filter((path) => path.startsWith(`${prefix}.part-`))
+    .sort();
 
-/** How many parts the manifest lists for a split archive, zero when it lists none. */
-const manifestPartCount = (prefix) => {
-  let count = 0;
-  for (const path of manifest().keys()) {
-    if (!path.startsWith(`${prefix}.part-`)) continue;
-    const suffix = path.slice(prefix.length + ".part-".length);
-    if (/^\d{2}$/.test(suffix)) count = Math.max(count, Number(suffix) + 1);
-  }
-  return count;
-};
+/** The `part-XX` suffix of a manifest row for `prefix`. */
+const partSuffix = (prefix, row) => row.slice(`${prefix}.part-`.length);
 
 /**
- * What is wrong with a reassembled archive, or an empty string when it is sound.
+ * Fetch a split archive and reassemble it.
  *
- * FETCH.md records each part under its own name and carries no row for the
- * joined archive, so the parts are the trust anchor: every part is checked
- * against the manifest, and the archive must be their concatenation. A row for
- * the joined name, when the payload carries one, is honoured first.
+ * Each part is checked against its own manifest row as it arrives, which is
+ * the integrity check FETCH.md specifies for a split archive: the joined
+ * bytes are the concatenation of verified parts. When the manifest also
+ * carries a row for the joined file, that row is checked too, but a parts-only
+ * manifest is the documented convention, not an error.
  */
-const joinedProblem = (prefix, count, outFile) => {
-  if (manifest().has(prefix)) return digestProblem(outFile, prefix);
-  if (!existsSync(outFile)) return `${basename(outFile)} is missing`;
-  const dir = partsDir(outFile);
-  const digest = createHash("sha256");
-  const total = manifestPartCount(prefix) || count;
-  for (let i = 0; i < total; i += 1) {
-    const suffix = String(i).padStart(2, "0");
-    const part = join(dir, `part-${suffix}`);
-    if (!existsSync(part)) return `${prefix}.part-${suffix} is missing`;
-    const problem = digestProblem(part, `${prefix}.part-${suffix}`);
-    if (problem) return problem;
-    digest.update(readFileSync(part));
-  }
-  // Hashed by `sha256sum` so a 416MB archive is read in chunks rather than
-  // held in a buffer beside the parts.
-  if (sha256(outFile) === digest.digest("hex")) return "";
-  return `${basename(outFile)} is not the concatenation of its verified parts`;
-};
-
-/** Fetch a split file and reassemble it, retrying a truncated transfer. */
-const fetchParts = (prefix, count, outFile, minimumBytes) => {
-  const dir = partsDir(outFile);
+const fetchParts = (prefix, outFile) => {
+  const rows = partRows(prefix);
+  if (rows.length === 0)
+    fail(
+      `MANIFEST.sha256 lists no ${prefix}.part-* rows, so the archive cannot be fetched`,
+    );
+  const dir = join(VENDOR, "parts", basename(outFile));
   mkdirSync(dir, { recursive: true });
-  const parts = [];
-  const total = manifestPartCount(prefix) || count;
-  for (let i = 0; i < total; i += 1)
-    parts.push(fetchPart(prefix, i, dir, minimumBytes));
-  // One part at a time, so the join never holds the archive and its parts in
-  // memory together.
-  writeFileSync(outFile, "");
-  for (const part of parts) appendFileSync(outFile, readFileSync(part));
-  const problem = joinedProblem(prefix, total, outFile);
-  if (problem) fail(problem);
-  // A manifest that lists fewer parts than the archive needs still joins to a
-  // file whose digest matches its own parts, so the floor is what catches a
-  // truncated payload before `tar` reports it as a corrupt archive.
-  if (statSync(outFile).size < minimumBytes)
-    fail(`${basename(outFile)} is smaller than the payload it replaces`, 1);
+  const parts = rows.map((row) => fetchPart(prefix, row, dir));
+  writeFileSync(
+    outFile,
+    Buffer.concat(parts.map((part) => readFileSync(part))),
+  );
+  if (manifest().has(prefix)) verifyDigest(outFile, prefix);
   return outFile;
 };
 
-const fetchPart = (prefix, index, dir, minimumBytes) => {
-  const suffix = String(index).padStart(2, "0");
-  const partPath = join(dir, `part-${suffix}`);
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    fetchBranchFile(`${prefix}.part-${suffix}`, partPath);
-    if (statSync(partPath).size >= minimumBytes) return partPath;
-    say(`${suffix} truncated at ${statSync(partPath).size} bytes, retrying`);
-  }
-  return partPath;
+/**
+ * One part, fetched under its manifest row.
+ *
+ * The digest check inside `fetchBranchFile` is the truncation check too: a
+ * short transfer fails it and is retried there, so a byte-count threshold
+ * would only re-download a valid short last part.
+ */
+const fetchPart = (prefix, row, dir) => {
+  const partPath = join(dir, `part-${partSuffix(prefix, row)}`);
+  return fetchBranchFile(row, partPath);
 };
 
 const untar = (file, into, args = []) => {
@@ -398,16 +385,41 @@ const installUnless = (marker, description, install) => {
 };
 
 /**
- * The archive for an install, from the cache when the cache is whole.
+ * Whether a cached archive is the one the manifest vouches for.
  *
  * Re-unpacking is cheap and local; re-downloading 416MB because a marker was
- * missing is not. A cached archive that matches its digest is used as is.
+ * missing is not. A whole-file archive has its own row and is checked against
+ * it. A split archive has none -- FETCH.md records only the parts -- so the
+ * cache counts as whole when every part on disk still matches its row and the
+ * joined file is exactly their concatenation, the same procedure FETCH.md
+ * gives a fresh download.
  */
-const ensureArchive = (prefix, count, outFile, minimumBytes) => {
-  if (existsSync(outFile) && !joinedProblem(prefix, count, outFile))
-    return outFile;
+const archiveCacheValid = (prefix, outFile) => {
+  if (!existsSync(outFile)) return false;
+  if (manifest().has(prefix)) return !digestProblem(outFile, prefix);
+  const rows = partRows(prefix);
+  if (rows.length === 0) return false;
+  const dir = join(VENDOR, "parts", basename(outFile));
+  const parts = [];
+  for (const row of rows) {
+    const part = join(dir, `part-${partSuffix(prefix, row)}`);
+    if (!existsSync(part)) return false;
+    if (digestProblem(part, row)) return false;
+    parts.push(part);
+  }
+  // Equal length would only prove that something of the right size sits at
+  // outFile: a stale or damaged join of the correct byte count would pass.
+  // Hashing the concatenation of the verified parts and comparing it with the
+  // cached archive checks exactly what FETCH.md specifies for a fresh download.
+  const hash = createHash("sha256");
+  for (const part of parts) hash.update(readFileSync(part));
+  return hash.digest("hex") === sha256(outFile);
+};
+
+const ensureArchive = (prefix, outFile) => {
+  if (archiveCacheValid(prefix, outFile)) return outFile;
   rmSync(outFile, { force: true });
-  return fetchParts(prefix, count, outFile, minimumBytes);
+  return fetchParts(prefix, outFile);
 };
 
 const installSysroot = () =>
@@ -417,27 +429,39 @@ const installSysroot = () =>
     () => {
       const archive = ensureArchive(
         "system/debian12-dev-sysroot.tar.xz",
-        5,
         join(VENDOR, "sysroot.tar.xz"),
-        30_000_000,
       );
       untar(archive, SYSROOT);
     },
   );
 
 const installRust = () =>
-  installUnless(join(RUST, "bin", "cargo"), "fetching Rust 1.88.0", () => {
-    const staging = join(VENDOR, "rust-staging");
-    const archives = RUST_ARCHIVES.map((pkg) => stageRustArchive(pkg, staging));
-    void archives;
-    for (const entry of readdirSync(staging))
-      runRustInstaller(join(staging, entry));
-  });
+  // The marker is the fmt component, not `cargo`: a toolchain installed before
+  // the fmt/clippy archives joined the list has to run the install again, or
+  // the gates that need them stay missing on every later setup.
+  installUnless(
+    join(RUST, "bin", "cargo-fmt"),
+    "fetching Rust 1.88.0",
+    () => {
+      const staging = join(VENDOR, "rust-staging");
+      const archives = RUST_ARCHIVES.map((pkg) =>
+        stageRustArchive(pkg, staging),
+      );
+      void archives;
+      for (const entry of readdirSync(staging))
+        runRustInstaller(join(staging, entry));
+    },
+  );
 
 const RUST_ARCHIVES = [
   "rustc-1.88.0-x86_64-unknown-linux-gnu.tar.xz",
   "rust-std-1.88.0-x86_64-unknown-linux-gnu.tar.xz",
   "cargo-1.88.0-x86_64-unknown-linux-gnu.tar.xz",
+  // The repository's Rust gates run `cargo fmt --check` and
+  // `cargo clippy -- -D warnings`; a toolchain without these two components
+  // can build the pill but cannot run the gates the preflight requires.
+  "rustfmt-1.88.0-x86_64-unknown-linux-gnu.tar.xz",
+  "clippy-1.88.0-x86_64-unknown-linux-gnu.tar.xz",
 ];
 
 const stageRustArchive = (pkg, staging) => {
@@ -487,9 +511,7 @@ const installCrates = () =>
     () => {
       const archive = ensureArchive(
         "rust/cargo-vendor.tar.xz",
-        2,
         join(VENDOR, "cargo-vendor.tar.xz"),
-        30_000_000,
       );
       untar(archive, CARGO_VENDOR);
     },
@@ -1142,9 +1164,66 @@ const PAINT_MS = 250;
  */
 const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
 
+/** The xdotool arguments one pointer action needs, or null for an unknown one. */
+const pointerCommand = (action, window) => {
+  if (action.action === "move") {
+    const { x, y, dx = 0, dy = 0 } = action;
+    const absolute = Number.isFinite(x) && Number.isFinite(y);
+    const cx = window.X + window.WIDTH / 2;
+    const cy = window.Y + window.HEIGHT / 2;
+    const px = absolute ? x : cx + dx;
+    const py = absolute ? y : cy + dy;
+    return ["mousemove", "--sync", String(Math.round(px)), String(Math.round(py))];
+  }
+  if (action.action === "down") return ["mousedown", "1"];
+  if (action.action === "up") return ["mouseup", "1"];
+  return null;
+};
+
+/**
+ * Drive the real pointer over the pill with xdotool, the way a hand would.
+ *
+ * `x`/`y` are absolute screen pixels, measured from a recorded idle frame:
+ * the capture screen size is fixed per scenario and the pill is bottom
+ * anchored, so the pixel it sits at is stable - while window-relative guesses
+ * drift with layer-shell sizing (the window surface is far larger than the
+ * visible pill). The press-feedback and long-press states this harness has to
+ * show are pointer-driven, so a scenario that only writes stdin messages
+ * cannot reach them at all.
+ */
+const runPointer = async (actions) => {
+  const xdotool = tool("xdotool");
+  const run = (args) => {
+    const result = spawnSync(xdotool, args, {
+      env: xEnv({ DISPLAY }),
+      encoding: "utf8",
+    });
+    if (result.status !== 0)
+      fail(
+        `xdotool ${args[0]} failed: ${(result.stderr ?? "").slice(0, 200) || `exit ${result.status}`}`,
+        1,
+      );
+  };
+  for (const action of actions) {
+    if (action.action === "wait") {
+      await sleep(action.ms ?? 50);
+      continue;
+    }
+    const window = pillWindow();
+    if (!window) fail("the pill has no window to point at", 1);
+    const args = pointerCommand(action, window);
+    if (!args) fail(`unknown pointer action ${action.action}`, 1);
+    run(args);
+    // One frame for GTK to deliver and paint the event before whatever comes
+    // next, unless the action asks for its own pause.
+    await sleep(action.after ?? 30);
+  }
+};
+
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
+  if (step.pointer) await runPointer(step.pointer);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and

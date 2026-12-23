@@ -141,6 +141,7 @@ A scenario is the pill's stdin script plus the narration a recording needs.
 | Field | Meaning |
 | --- | --- |
 | `send` | Messages written to the pill's stdin, in order, as JSON lines |
+| `pointer` | Pointer actions on the live pill window, run after `send`: `move` to the absolute screen pixels `x`/`y` (measured from a recorded idle frame; falls back to the window centre plus `dx`/`dy`), `down`, `up`, or `wait` for `ms`; every action settles for `after` milliseconds (default 30) so the next one lands on a painted frame. Press feedback and the long-press states are pointer-driven, so a scenario that only writes stdin cannot show them |
 | `levelsMs` | While this step runs, emit microphone levels at 15Hz, the way the host does, so the waveform moves |
 | `holdMs` | Hold the state with no messages, so it can be read. It also moves the clock: an effect with a fixed lifetime has to fit inside the holds after it. The flame runs five seconds, so a hold that pushes the burn-out between two steps leaves no frame of it |
 | `caption` | The subtitle drawn under the frame for this step |
