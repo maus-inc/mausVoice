@@ -241,32 +241,35 @@ const resolveCapsuleReadout = (
   isLocal: boolean,
   isStreaming: boolean,
   phase: DemoPhase,
-): React.ReactNode => {
+  intl: ReturnType<typeof useIntl>,
+): { key: string; label: string } => {
   if (phase === "transcribing") {
-    return <FormattedMessage defaultMessage="Transcribing" />;
+    return {
+      key: "transcribing",
+      label: intl.formatMessage({ defaultMessage: "Transcribing" }),
+    };
   }
   if (phase === "capturing" && !isStreaming) {
-    return <FormattedMessage defaultMessage="Listening" />;
+    return {
+      key: "listening",
+      label: intl.formatMessage({ defaultMessage: "Listening" }),
+    };
   }
   if (isLocal) {
-    return <FormattedMessage defaultMessage="On device" />;
+    return {
+      key: "local",
+      label: intl.formatMessage({ defaultMessage: "On device" }),
+    };
   }
-  return isStreaming ? (
-    <FormattedMessage defaultMessage="Live" />
-  ) : (
-    <FormattedMessage defaultMessage="Batch" />
-  );
-};
-
-const resolveCapsuleReadoutKey = (
-  isLocal: boolean,
-  isStreaming: boolean,
-  phase: DemoPhase,
-): string => {
-  if (phase === "transcribing") return "transcribing";
-  if (phase === "capturing" && !isStreaming) return "listening";
-  if (isLocal) return "local";
-  return isStreaming ? "live" : "batch";
+  return isStreaming
+    ? {
+        key: "live",
+        label: intl.formatMessage({ defaultMessage: "Live" }),
+      }
+    : {
+        key: "batch",
+        label: intl.formatMessage({ defaultMessage: "Batch" }),
+      };
 };
 
 const getCapsuleButtonSx = ({
@@ -286,6 +289,7 @@ const getCapsuleButtonSx = ({
   borderRadius: RADIUS_PILL,
   bgcolor: surfaceAlpha(surfaces.dark.level1, 0.96),
   color: onDark(0.92),
+  userSelect: "none",
   border: `1px solid ${highlight(isCapturing ? 0.22 : 0.14)}`,
   boxShadow: isDark
     ? `inset 0 1px 0 ${highlight(0.12)}, 0 16px 36px -14px ${ink(0.9)}`
@@ -320,12 +324,13 @@ const DictationCapsuleButton = ({
 }) => {
   const intl = useIntl();
   const isCapturing = phase === "capturing";
-  const readoutKey = resolveCapsuleReadoutKey(isLocal, isStreaming, phase);
+  const readout = resolveCapsuleReadout(isLocal, isStreaming, phase, intl);
+  const tryAgainLabel = intl.formatMessage({ defaultMessage: "Try again" });
 
   return (
     <ButtonBase
       onClick={onReplay}
-      aria-label={intl.formatMessage({ defaultMessage: "Try again" })}
+      aria-label={`${readout.label}: ${tryAgainLabel}`}
       sx={getCapsuleButtonSx({ isDark, isCapturing, reducedMotion })}
     >
       <Box
@@ -345,7 +350,7 @@ const DictationCapsuleButton = ({
       />
       <Box sx={{ minWidth: 72, textAlign: "left" }}>
         <motion.div
-          key={readoutKey}
+          key={readout.key}
           initial={reducedMotion ? false : { opacity: 0.35, y: 2 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{
@@ -364,7 +369,7 @@ const DictationCapsuleButton = ({
               letterSpacing: "0.01em",
             }}
           >
-            {resolveCapsuleReadout(isLocal, isStreaming, phase)}
+            {readout.label}
           </Typography>
         </motion.div>
       </Box>
