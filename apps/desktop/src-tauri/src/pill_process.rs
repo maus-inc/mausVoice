@@ -44,6 +44,9 @@ pub enum PillFailure {
     ReaderEnded,
     /// A pill process was already managed, so this attempt was rejected.
     AlreadyManaged,
+    /// The app exited while the pill was still starting, so the child was
+    /// stopped before it reported ready.
+    Cancelled,
 }
 
 impl std::fmt::Display for PillFailure {
@@ -69,6 +72,7 @@ impl std::fmt::Display for PillFailure {
                 )
             }
             Self::AlreadyManaged => write!(formatter, "another pill process is already managed"),
+            Self::Cancelled => write!(formatter, "the app exited while the pill was starting"),
         }
     }
 }
@@ -312,77 +316,54 @@ fn spawn_pill_child(
     Ok((child, stdin, stdout))
 }
 
-/// Stop a process this app started, by pid.
-///
-/// Used only for a pill that has not been published, so there is no `Child`
-/// handle to call `kill` on. The handle is not waited on, because the process
-/// is about to be gone with the app either way.
-fn kill_process(pid: u32) {
-    #[cfg(unix)]
-    {
-        // SAFETY: `kill` takes a pid and a signal and has no other contract.
-        // A pid that has already been reaped makes it return `ESRCH`, which is
-        // the outcome this call wants anyway.
-        unsafe {
-            libc::kill(pid as libc::pid_t, libc::SIGKILL);
-        }
-    }
-    #[cfg(windows)]
-    {
-        use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-
-        // SAFETY: the handle is closed on both paths, and a pid that has
-        // already exited fails to open, which leaves nothing to terminate.
-        unsafe {
-            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) {
-                let _ = TerminateProcess(handle, 1);
-                let _ = CloseHandle(handle);
-            }
-        }
-    }
-}
-
 pub fn try_spawn_pill(
     app: &tauri::AppHandle,
     pill_path: &std::path::Path,
+    startup: &PillStartup,
 ) -> Result<PillSpawnTiming, PillFailure> {
     let spawn_started = Instant::now();
     log::info!("Spawning pill overlay from: {}", pill_path.display());
 
-    let (mut child, stdin, stdout) = spawn_pill_child(
+    let (child, stdin, stdout) = spawn_pill_child(
         pill_path,
         crate::pill_position::saved_position_argument(app),
     )?;
     let spawn = spawn_started.elapsed();
-    let startup = app.try_state::<Arc<PillStartup>>();
-    if let Some(startup) = &startup {
-        startup.record_pending_child(child.id());
+    if !startup.install_pending_child(child) {
+        return Err(PillFailure::Cancelled);
     }
 
     let ready_started = Instant::now();
-    let reader = match wait_for_ready(stdout, &mut child) {
+    let reader = match wait_for_ready(stdout, &startup.pending_child) {
         Ok(reader) => reader,
         Err(failure) => {
-            if let Some(startup) = &startup {
-                startup.clear_pending_child();
-            }
-            kill_and_reap(&mut child);
+            startup.stop_pending_child();
             return Err(failure);
         }
     };
     let ready = ready_started.elapsed();
 
+    // The child moves from the slot into the process while the slot is held, so
+    // an exit either finds the child here or finds it published. A registration
+    // that lands in between would be lost, and a landing after the publish that
+    // this guard covers would leave a child that nothing owns.
+    let mut slot = startup.lock_pending();
+    let Some(child) = slot.take() else {
+        return Err(PillFailure::Cancelled);
+    };
     let process = Arc::new(PillProcess {
         _child: Mutex::new(child),
         stdin: Mutex::new(Some(stdin)),
         reader_running: AtomicBool::new(true),
     });
-
-    if let Some(startup) = &startup {
-        startup.clear_pending_child();
-    }
-    if !publish_pill_process(app, process) {
+    let published = publish_pill_process(app, process.clone());
+    drop(slot);
+    if !published {
+        let mut child = process
+            ._child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        kill_and_reap(&mut child);
         return Err(PillFailure::AlreadyManaged);
     }
 
@@ -447,6 +428,13 @@ enum Routed {
 pub struct PillStartup {
     inner: Mutex<PillStartupInner>,
     settled: Condvar,
+    /// The child this startup is waiting on, until it is published as a
+    /// `PillProcess`. Separate from `inner` because the readiness poll looks at
+    /// it on every tick, and the queue lock must not wait behind that.
+    pending_child: Mutex<Option<Child>>,
+    /// Set once the app is exiting, so a child that appears after that point is
+    /// stopped instead of being waited on.
+    exiting: std::sync::atomic::AtomicBool,
 }
 
 struct PillStartupInner {
@@ -455,10 +443,6 @@ struct PillStartupInner {
     /// Set once the first frame was dropped for lack of room, so a sender that
     /// floods the queue cannot also flood the log.
     overflow_reported: bool,
-    /// The child this startup is waiting on, before it is published as a
-    /// `PillProcess`. An exit has to reach it by pid because no handle exists
-    /// anywhere else yet.
-    pending_child: Option<u32>,
 }
 
 /// The erase declaration a queued frame carries, if it carries one.
@@ -496,33 +480,60 @@ impl PillStartup {
                 phase: PillPhase::Starting,
                 queued: Vec::new(),
                 overflow_reported: false,
-                pending_child: None,
             }),
             settled: Condvar::new(),
+            pending_child: Mutex::new(None),
+            exiting: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    /// Record the child a startup is waiting on, so an exit can stop it.
-    fn record_pending_child(&self, pid: u32) {
-        self.lock().pending_child = Some(pid);
+    fn lock_pending(&self) -> std::sync::MutexGuard<'_, Option<Child>> {
+        self.pending_child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn clear_pending_child(&self) {
-        self.lock().pending_child = None;
-    }
-
-    /// Kill the child this startup is still waiting on.
+    /// Hand the child to the state that an exit can reach it through.
     ///
-    /// A pill that is wedged before its event loop starts never reads stdin, so
-    /// closing the pipe is what ends the ordinary child and not this one. It is
-    /// not published as a `PillProcess` until it reports ready, so the exit path
-    /// has no other way to reach it.
-    pub fn kill_pending_child(&self) {
-        let pid = self.lock().pending_child.take();
-        if let Some(pid) = pid {
-            log::warn!("Stopping the pill that had not reported ready (pid {pid})");
-            kill_process(pid);
+    /// Returns false when the app is already exiting, in which case the child
+    /// is stopped here rather than waited on.
+    fn install_pending_child(&self, mut child: Child) -> bool {
+        let mut slot = self.lock_pending();
+        if self.exiting.load(Ordering::Acquire) {
+            kill_and_reap(&mut child);
+            return false;
         }
+        *slot = Some(child);
+        true
+    }
+
+    /// Stop whatever child the startup is still waiting on.
+    fn stop_pending_child(&self) {
+        let mut slot = self.lock_pending();
+        if let Some(mut child) = slot.take() {
+            kill_and_reap(&mut child);
+        }
+    }
+
+    /// Stop the child this startup is still waiting on, because the app exits.
+    ///
+    /// A pill that is wedged before it reads stdin ends on nothing but a signal,
+    /// and it is not published as a `PillProcess` until it reports ready, so the
+    /// exit path has no other way to reach it. Killing and reaping under the slot
+    /// lock is what keeps that safe: the readiness poll cannot collect this child
+    /// between the lookup and the kill, which is what would free the pid for
+    /// reuse and let the signal land on an unrelated process.
+    pub fn kill_pending_child(&self) {
+        self.exiting.store(true, Ordering::Release);
+        let mut slot = self.lock_pending();
+        let Some(mut child) = slot.take() else {
+            return;
+        };
+        log::warn!(
+            "Stopping the pill that had not reported ready (pid {})",
+            child.id()
+        );
+        kill_and_reap(&mut child);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, PillStartupInner> {
@@ -752,11 +763,14 @@ pub fn spawn_pill_async(app: &tauri::AppHandle, pill_path: PathBuf, timeline: St
     let app = app.clone();
     std::thread::spawn(move || {
         let began = Instant::now();
-        match try_spawn_pill(&app, &pill_path) {
+        match try_spawn_pill(&app, &pill_path, &startup) {
             Ok(timing) => {
                 timeline.record("native-pill-spawn", &StageOutcome::Ok, timing.spawn);
                 timeline.record("native-pill-ready", &StageOutcome::Ok, timing.ready);
                 startup.settle_ready(&app);
+            }
+            Err(PillFailure::Cancelled) => {
+                log::info!("The app exited while the native pill was starting");
             }
             Err(failure) => {
                 timeline.record(
@@ -784,7 +798,8 @@ fn failure_stage(failure: &PillFailure) -> &'static str {
         | PillFailure::AlreadyManaged => "native-pill-spawn",
         PillFailure::ExitedBeforeReady(_)
         | PillFailure::ReadyTimeout(_)
-        | PillFailure::ReaderEnded => "native-pill-ready",
+        | PillFailure::ReaderEnded
+        | PillFailure::Cancelled => "native-pill-ready",
     }
 }
 
@@ -1167,9 +1182,32 @@ fn is_ready_message(line: &str) -> bool {
 
 fn wait_for_ready(
     stdout: ChildStdout,
-    child: &mut Child,
+    pending: &Mutex<Option<Child>>,
 ) -> Result<std::io::BufReader<ChildStdout>, PillFailure> {
-    wait_for_ready_with_timeout(stdout, child, READY_TIMEOUT)
+    wait_for_ready_with_timeout(stdout, pending, READY_TIMEOUT)
+}
+
+/// What the slot the startup shares with the exit path holds right now.
+enum PendingState {
+    Running,
+    Exited(std::process::ExitStatus),
+    /// The exit path took the child and stopped it.
+    Taken,
+}
+
+fn pending_state(pending: &Mutex<Option<Child>>) -> PendingState {
+    let mut slot = pending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match slot.as_mut() {
+        Some(child) => match child.try_wait() {
+            Ok(Some(status)) => PendingState::Exited(status),
+            // A query that fails says nothing about the child's lifetime, which
+            // is the same reading the wait had before the slot existed.
+            Ok(None) | Err(_) => PendingState::Running,
+        },
+        None => PendingState::Taken,
+    }
 }
 
 /// Wait for the pill's readiness record, up to `timeout`.
@@ -1181,7 +1219,7 @@ fn wait_for_ready(
 /// can tell them apart.
 fn wait_for_ready_with_timeout(
     stdout: ChildStdout,
-    child: &mut Child,
+    pending: &Mutex<Option<Child>>,
     timeout: Duration,
 ) -> Result<std::io::BufReader<ChildStdout>, PillFailure> {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1211,11 +1249,17 @@ fn wait_for_ready_with_timeout(
             // The reader ended without a ready record. The exit status is the
             // useful half when there is one, and a child that is still alive
             // means it closed its own output instead.
-            Ok(None) => return Err(ended_before_ready(child)),
-            Err(RecvTimeoutError::Disconnected) => return Err(ended_before_ready(child)),
+            Ok(None) => return Err(ended_before_ready(pending)),
+            Err(RecvTimeoutError::Disconnected) => return Err(ended_before_ready(pending)),
             Err(RecvTimeoutError::Timeout) => {
-                if let Ok(Some(status)) = child.try_wait() {
-                    return Err(PillFailure::ExitedBeforeReady(status.to_string()));
+                match pending_state(pending) {
+                    PendingState::Exited(status) => {
+                        return Err(PillFailure::ExitedBeforeReady(status.to_string()))
+                    }
+                    // The exit path stopped this child, so there is nothing left
+                    // to wait for and nothing to report as a failure.
+                    PendingState::Taken => return Err(PillFailure::Cancelled),
+                    PendingState::Running => {}
                 }
                 if Instant::now() >= deadline {
                     return Err(PillFailure::ReadyTimeout(timeout));
@@ -1225,7 +1269,7 @@ fn wait_for_ready_with_timeout(
     }
 }
 
-fn ended_before_ready(child: &mut Child) -> PillFailure {
+fn ended_before_ready(pending: &Mutex<Option<Child>>) -> PillFailure {
     // The exit status is the useful half when there is one, so the child gets a
     // moment to finish exiting: a sidecar that closes its output and exits
     // immediately is the common shape, and calling that a closed stream would
@@ -1233,10 +1277,12 @@ fn ended_before_ready(child: &mut Child) -> PillFailure {
     // own output and stays alive is a different failure and must not hang here.
     let deadline = Instant::now() + Duration::from_millis(500);
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return PillFailure::ExitedBeforeReady(status.to_string()),
-            Err(_) => return PillFailure::ReaderEnded,
-            Ok(None) => {}
+        match pending_state(pending) {
+            PendingState::Exited(status) => {
+                return PillFailure::ExitedBeforeReady(status.to_string())
+            }
+            PendingState::Taken => return PillFailure::Cancelled,
+            PendingState::Running => {}
         }
         if Instant::now() >= deadline {
             return PillFailure::ReaderEnded;
@@ -2465,10 +2511,15 @@ mod control_frame_tests {
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
-        let mut reader = super::wait_for_ready(stdout, &mut child).expect("ready message");
+        let pending = std::sync::Mutex::new(Some(child));
+        let mut reader = super::wait_for_ready(stdout, &pending).expect("ready message");
         let mut next = String::new();
         assert!(rust_pill_shared::ipc::read_complete_line(&mut reader, &mut next).unwrap());
         assert_eq!(next, "{\"type\":\"click\"}\n");
+        let mut child = pending
+            .into_inner()
+            .unwrap()
+            .expect("the child is still here");
         assert!(child.wait().unwrap().success());
 
         let mut child = Command::new("sh")
@@ -2477,12 +2528,17 @@ mod control_frame_tests {
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
+        let pending = std::sync::Mutex::new(Some(child));
         // An incomplete record is not readiness, and the child's own exit is
         // the reason to report: it closed the stream on its way out.
         assert!(matches!(
-            super::wait_for_ready(stdout, &mut child),
+            super::wait_for_ready(stdout, &pending),
             Err(super::PillFailure::ExitedBeforeReady(_))
         ));
+        let mut child = pending
+            .into_inner()
+            .unwrap()
+            .expect("the child is still here");
         assert!(child.wait().unwrap().success());
     }
 
@@ -2497,9 +2553,10 @@ mod control_frame_tests {
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
+        let pending = std::sync::Mutex::new(Some(child));
         let began = Instant::now();
         let failure =
-            super::wait_for_ready_with_timeout(stdout, &mut child, Duration::from_millis(300))
+            super::wait_for_ready_with_timeout(stdout, &pending, Duration::from_millis(300))
                 .expect_err("a silent sidecar cannot report ready");
         assert_eq!(
             failure,
@@ -2508,6 +2565,10 @@ mod control_frame_tests {
         // The point of the deadline is that the wait is bounded, so this must
         // not have run anywhere near the child's own lifetime.
         assert!(began.elapsed() < Duration::from_secs(5));
+        let mut child = pending
+            .into_inner()
+            .unwrap()
+            .expect("the child is still here");
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -2523,15 +2584,16 @@ mod control_frame_tests {
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
-        let failure =
-            super::wait_for_ready_with_timeout(stdout, &mut child, Duration::from_secs(5))
-                .expect_err("an exited sidecar cannot report ready");
+        let pending = std::sync::Mutex::new(Some(child));
+        let failure = super::wait_for_ready_with_timeout(stdout, &pending, Duration::from_secs(5))
+            .expect_err("an exited sidecar cannot report ready");
         match failure {
             super::PillFailure::ExitedBeforeReady(status) => {
                 assert!(status.contains('3'), "status was {status}")
             }
             other => panic!("expected the exit status, got {other:?}"),
         }
+        let mut child = pending.into_inner().unwrap().expect("the child is still here");
         let _ = child.wait();
     }
 
@@ -3185,32 +3247,47 @@ mod pill_startup_state_tests {
     #[test]
     fn an_unpublished_child_is_killed_at_exit() {
         let startup = PillStartup::new();
-        let mut child = std::process::Command::new("sleep")
+        let child = std::process::Command::new("sleep")
             .arg("30")
             .spawn()
             .expect("spawn a stand-in child");
-        startup.record_pending_child(child.id());
+        let pid = child.id();
+        assert!(startup.install_pending_child(child));
 
-        // A pill wedged before its event loop never reads stdin, so closing the
-        // pipe is not enough. No handle is published while it starts, which
-        // leaves the recorded pid as the only way to reach it.
+        // A pill wedged before it reads stdin ends on nothing but a signal, and
+        // no handle is published while it starts, so the shared slot is the only
+        // way the exit path can reach it.
         startup.kill_pending_child();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while child
-            .try_wait()
-            .map(|status| status.is_none())
-            .unwrap_or(false)
-        {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the pending child was not stopped"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
         assert!(
-            startup.lock().pending_child.is_none(),
+            startup.lock_pending().is_none(),
             "the slot is taken once the child is stopped"
         );
+        assert!(!process_exists(pid), "the pending child was not stopped");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_appears_after_the_exit_starts_is_stopped() {
+        let startup = PillStartup::new();
+        startup.kill_pending_child();
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn a stand-in child");
+        let pid = child.id();
+
+        // The exit can land before the spawn finishes, and a child installed
+        // after it would otherwise be waited on by a thread that is going away.
+        assert!(!startup.install_pending_child(child));
+        assert!(startup.lock_pending().is_none());
+        assert!(!process_exists(pid), "the late child was not stopped");
+    }
+
+    /// Whether a pid is still a live process, so a kill can be observed.
+    #[cfg(unix)]
+    fn process_exists(pid: u32) -> bool {
+        // SAFETY: `kill` with signal 0 only reports whether the pid exists.
+        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
     }
 
     #[test]

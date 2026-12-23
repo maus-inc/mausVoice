@@ -118,6 +118,14 @@ snapshot cannot erase the conversation the pill has not drawn yet.
 A pill that has not reported ready is also stopped when the app exits. The
 ordinary case needs nothing: the stdin reader starts before the ready record is
 written, and the shared reader turns end of stream into a quit, so closing the
-pipe on exit ends it. A pill wedged before its event loop starts never reads
-that pipe, and it is not published as a managed process until it reports ready,
-so the exit path reaches it by the pid the startup recorded and kills it once.
+pipe on exit ends it. A pill wedged before it reads that pipe ends on nothing
+but a signal, and it is not published as a managed process until it reports
+ready, so the startup keeps the child itself until then.
+
+The exit path takes that child out of the startup slot, kills it and reaps it
+while the slot is held. A copy of the pid is not enough: the readiness poll
+collects the child as soon as it exits, which frees the pid for reuse, and a
+signal sent afterwards would land on an unrelated process. One lock around the
+lookup, the kill and the reap is what makes the stop safe, and an exit that
+lands before the child is installed leaves a latch that makes the installer
+stop the child instead of publishing it.
