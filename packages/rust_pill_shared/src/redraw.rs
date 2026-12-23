@@ -74,53 +74,52 @@ pub fn frame_needs_paint(signals: &RedrawSignals<'_>, settle: &Cell<bool>) -> bo
     }
 }
 
-/// Generates the per-platform `needs_redraw` method.
+/// Expands to the shared idle-redraw expression for one state value.
 ///
 /// The three renderers hold the same spring, effect and ring fields, so the
-/// body lives here once instead of in three near-identical copies. The phase
-/// comparison is the platform's own enum. The optional third argument is an
-/// extra effect only one platform paints, such as GTK's cancel flash.
+/// body lives here once instead of in three near-identical copies. The
+/// invocation passes the state as `$state` from inside a method, because
+/// `self` inside a macro body resolves at the call site and an item-position
+/// invocation has no `self`. The phase comparison is the platform's own enum,
+/// and the optional third argument is an effect only one platform paints.
 #[macro_export]
-macro_rules! needs_redraw_method {
-    ($phase_active:expr $(, $extra_effects:expr)?) => {
-        /// Whether the next frame can differ from the last painted one.
-        pub(crate) fn needs_redraw(&self) -> bool {
-            $crate::frame_needs_paint(
-                &$crate::RedrawSignals {
-                    dirty: self.dirty.get(),
-                    phase_active: $phase_active,
-                    press_active: self.press_feedback.dip(0.0) > 1e-5,
-                    spring_velocities: &[
-                        self.expand_velocity.get(),
-                        self.tooltip_velocity.get(),
-                        self.panel_open_velocity.get(),
-                        self.kb_button_velocity.get(),
-                        self.draw_w_velocity.get(),
-                        self.draw_h_velocity.get(),
-                        self.flash_velocity.get(),
-                        self.cancel_velocity.get(),
-                        self.pause_velocity.get(),
-                        self.inflate_velocity.get(),
-                        self.drag_label_velocity.get(),
-                    ],
-                    selector_blend_velocity: self.selector_placement.borrow().blend_velocity(),
-                    crossing_animating: self.crossing.borrow().animating(),
-                    effects_active: self.fireworks_active.get()
-                        || self.flame_active.get()
-                        || self.flash_visible.get()
-                        || self.flash_blue_active.get()
-                        || self.transcript_has_message.get()
-                        || self.transcript_opacity.get() > 0.001
-                        $(|| $extra_effects)?,
-                    ring: &self.ring,
-                    long_press_active: self.long_press_active.get(),
-                    dragging: self.dragging.get(),
-                    assistant_active: self.assistant_active.get(),
-                    review_pending: self.assistant_review.borrow().is_some(),
-                },
-                &self.settle_pending,
-            )
-        }
+macro_rules! needs_redraw_expr {
+    ($state:expr, $phase_active:expr $(, $extra_effects:expr)?) => {
+        $crate::frame_needs_paint(
+            &$crate::RedrawSignals {
+                dirty: $state.dirty.get(),
+                phase_active: $phase_active,
+                press_active: $state.press_feedback.dip(0.0) > 1e-5,
+                spring_velocities: &[
+                    $state.expand_velocity.get(),
+                    $state.tooltip_velocity.get(),
+                    $state.panel_open_velocity.get(),
+                    $state.kb_button_velocity.get(),
+                    $state.draw_w_velocity.get(),
+                    $state.draw_h_velocity.get(),
+                    $state.flash_velocity.get(),
+                    $state.cancel_velocity.get(),
+                    $state.pause_velocity.get(),
+                    $state.inflate_velocity.get(),
+                    $state.drag_label_velocity.get(),
+                ],
+                selector_blend_velocity: $state.selector_placement.borrow().blend_velocity(),
+                crossing_animating: $state.crossing.borrow().animating(),
+                effects_active: $state.fireworks_active.get()
+                    || $state.flame_active.get()
+                    || $state.flash_visible.get()
+                    || $state.flash_blue_active.get()
+                    || $state.transcript_has_message.get()
+                    || $state.transcript_opacity.get() > 0.001
+                    $(|| $extra_effects)?,
+                ring: &$state.ring,
+                long_press_active: $state.long_press_active.get(),
+                dragging: $state.dragging.get(),
+                assistant_active: $state.assistant_active.get(),
+                review_pending: $state.assistant_review.borrow().is_some(),
+            },
+            &$state.settle_pending,
+        )
     };
 }
 
