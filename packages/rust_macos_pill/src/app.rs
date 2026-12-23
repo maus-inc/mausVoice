@@ -645,6 +645,9 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                     persist_drag_position(&ctx.state, ctx.window);
                 }
                 ctx.state.pointer_down.set(true);
+                ctx.state.long_press_active.set(true);
+                ctx.state.long_press_elapsed.set(0.0);
+                ctx.state.press_feedback.record_press();
                 ctx.state.press_began_on_body.set(true);
                 // Whether this press could have dragged when it began. The tick that
                 // finds the pill undraggable reads it, so the click that stops a take
@@ -655,8 +658,6 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                         true,
                         drag_available(&ctx.state),
                     ));
-                ctx.state.long_press_active.set(true);
-                ctx.state.long_press_elapsed.set(0.0);
                 // Both ends of the slop are kept in screen space: this point below
                 // is the event's own window coordinate, while `tick_long_press`
                 // subtracts the window origin from the global pointer. Mixing the
@@ -699,11 +700,10 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 // Through `set_drag_cursor` rather than a closed hand written
                 // here, so the press, the entry and the interior motion all name
                 // the cursor from one rule and cannot drift apart.
-                set_drag_cursor(&ctx.state, view_loc.x, view_loc.y);
-                // The guard is armed where the drag actually arms, in
-                // `tick_long_press`. Arming it here would clear a previous drop's
-                // hold on every click, including a click that never becomes a drag,
-                // and that drop would then be written before its own hold expired.
+                set_drag_cursor(&ctx.state, view_loc.x, view_loc.y); // The guard is armed where the drag actually arms, in
+                                                                     // `tick_long_press`. Arming it here would clear a previous drop's
+                                                                     // hold on every click, including a click that never becomes a drag,
+                                                                     // and that drop would then be written before its own hold expired.
             }
         }
     });
@@ -2881,78 +2881,8 @@ fn tick(state: &PillState, window: id, dt: f64) {
         dt,
     );
 
-    // Recording <-> paused crossfade uses the same spring integrator as the
-    // other transitions; its continuous model is critically damped.
-    let pause_target = if state.phase.get() == Phase::Paused {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.pause_t,
-        &state.pause_velocity,
-        pause_target,
-        SPRING_STIFFNESS,
-        dt,
-    );
-
-    // Cancel + pause controls.
-    let controls_phase = state.phase.get();
-    let show_controls = !state.assistant_active.get()
-        && match controls_phase {
-            // Hover-revealed while recording, pinned open while paused.
-            Phase::Recording => state.hovered.get(),
-            Phase::Paused => true,
-            // Post-recording processing: neither cancel nor pause can still
-            // act on the take, so the controls fade out with the same spring.
-            Phase::Idle | Phase::Loading => false,
-        };
-    let cancel_target = if show_controls { 1.0 } else { 0.0 };
-    rust_pill_shared::spring::spring_01(
-        &state.cancel_t,
-        &state.cancel_velocity,
-        cancel_target,
-        SPRING_STIFFNESS * 2.0,
-        dt,
-    );
-
-    // Inflate animation. The target ramps up partway through the hold (not at
-    // the arm moment), so the pill is already growing while the ring fills and
-    // arming continues that motion instead of starting a new one.
-    let hold_p = rust_pill_shared::long_press_progress(state.long_press_elapsed.get());
-    let inflate_target = rust_pill_shared::inflate_target(
-        hold_p,
-        state.long_press_active.get(),
-        state.dragging.get(),
-    );
-    rust_pill_shared::spring::spring_01(
-        &state.inflate_t,
-        &state.inflate_velocity,
-        inflate_target,
-        DRAG_INFLATE_STIFFNESS,
-        dt,
-    );
-
-    let drag_target = if state.dragging.get() || state.long_press_active.get() {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.drag_label_t,
-        &state.drag_label_velocity,
-        drag_target,
-        rust_pill_shared::LABEL_SPRING_STIFFNESS,
-        dt,
-    );
-
+    // The AppKit frame steps the shared pause/cancel/scroll, drag-label, inflate and ring springs exactly once through `tick_hold_and_ring`; a second copy here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
-
-    // Auto-scroll to bottom
-    if state.should_stick.get() && state.assistant_active.get() && !state.assistant_compact.get() {
-        let max_scroll = (state.content_height.get() - state.viewport_height.get()).max(0.0);
-        state.scroll_offset.set(max_scroll);
-    }
 }
 
 /// The flame, swaying on its own schedule.
@@ -4376,6 +4306,7 @@ unsafe fn setup(
     let state = Rc::new(PillState {
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
+        press_feedback: rust_pill_shared::PressFeedback::new(),
         visibility: Cell::new(Visibility::WhileActive),
         ui_scale,
         window_mode: Cell::new(WindowMode::Dictation),

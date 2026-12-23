@@ -1814,6 +1814,22 @@ impl RingLayers {
     }
 }
 
+/// Whether this frame's gesture may show the drag affordance.
+///
+/// Physical press alone never opens it: the hold must first pass
+/// [`LONG_PRESS_HOLD_DELAY`], the same threshold the outline waits behind, so
+/// an ordinary click cannot start the drag-label crossfade that used to flash
+/// "Drag To Move" on every press and reverse on release. Arming the drag
+/// ([`LONG_PRESS_DURATION`]) still sets `dragging`, which opens it outright.
+#[must_use]
+pub const fn drag_affordance_active(
+    dragging: bool,
+    long_press_active: bool,
+    long_press_elapsed: f64,
+) -> bool {
+    dragging || (long_press_active && long_press_elapsed > LONG_PRESS_HOLD_DELAY)
+}
+
 /// Inflate target for the current gesture state.
 ///
 /// Inflation begins partway through the hold (`INFLATE_PRE_AT`) so the pill is
@@ -1838,6 +1854,88 @@ pub fn press_dip(press_elapsed: f64, inflate: f64) -> f64 {
     }
     let decay = (-press_elapsed / PRESS_DIP_DECAY).exp();
     PRESS_DIP * decay * (1.0 - (inflate * 2.0).clamp(0.0, 1.0))
+}
+
+/// The compression an ordinary click paints, and the restore after it.
+///
+/// This answers the physical pointer, not the long press. The gesture flags
+/// flip off when a movement cancels the hold and reset when the button comes
+/// up, so driving the dip from [`RingGesture::long_press_active`] popped the
+/// pill back to full size in the middle of a press and snapped the scale on
+/// release instead of easing it. `PressFeedback` keeps one clock: it restarts
+/// on the frame the pointer goes down, keeps the [`press_dip`] curve while the
+/// button is held (a cancelled hold leaves it alone), and keeps decaying after
+/// release, so the restore is the tail of the curve the press began on.
+///
+/// One field per platform state, owned here like [`RingState`], ticked once a
+/// frame from [`RingHost::tick_hold_and_ring`].
+#[derive(Debug, Clone)]
+pub struct PressFeedback {
+    /// Seconds since the current press began; infinite while at rest, so a
+    /// pill that has never been pressed reads as fully released.
+    elapsed: Cell<f64>,
+    /// The pointer state of the previous frame, which is what makes the
+    /// restart an edge and not a level.
+    pointer_was_down: Cell<bool>,
+    /// A press the pointer handlers saw between frames, so the next tick
+    /// restarts even when the pointer never reads as up at a boundary.
+    pressed_between_frames: Cell<bool>,
+}
+
+impl PressFeedback {
+    /// The clock at rest: no press has happened, nothing is compressed.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            elapsed: Cell::new(f64::INFINITY),
+            pointer_was_down: Cell::new(false),
+            pressed_between_frames: Cell::new(false),
+        }
+    }
+
+    /// Latch a press the handlers observed between frame ticks.
+    ///
+    /// The tick only samples the pointer's level at frame boundaries, so a
+    /// release and a second press inside one frame would otherwise leave
+    /// `pointer_down` true across the boundary and skip the restart the
+    /// second press earned.
+    pub fn record_press(&self) {
+        self.pressed_between_frames.set(true);
+    }
+
+    /// Advance the press clock by one frame.
+    ///
+    /// The restart is edge-triggered on the pointer so a press that begins
+    /// between frames still opens at the top of the curve, the handlers'
+    /// [`PressFeedback::record_press`] latch covers a release and re-press
+    /// that both land inside one frame, and the decay runs on every frame
+    /// after that -- pressed or released -- because a restore that stops at
+    /// the release frame is the snap this state exists to avoid.
+    pub fn tick(&self, pointer_down: bool, delta_seconds: f64) {
+        if (pointer_down && !self.pointer_was_down.get()) || self.pressed_between_frames.get() {
+            self.elapsed.set(0.0);
+        }
+        self.pressed_between_frames.set(false);
+        self.pointer_was_down.set(pointer_down);
+        if delta_seconds > 0.0 {
+            self.elapsed.set(self.elapsed.get() + delta_seconds);
+        }
+    }
+
+    /// How far the body is compressed this frame, `0.0` at rest.
+    ///
+    /// `inflate` suppresses the dip exactly as before: an inflated pill is
+    /// already answering the drag, and the two movements must not stack.
+    #[must_use]
+    pub fn dip(&self, inflate: f64) -> f64 {
+        press_dip(self.elapsed.get(), inflate)
+    }
+}
+
+impl Default for PressFeedback {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Once the press/drag ends, the long-press outline lingers only this long.
@@ -2743,7 +2841,11 @@ pub fn tick_drag(tick: &DragTick<'_>, delta_seconds: f64) {
         delta_seconds,
     );
 
-    let label = if tick.dragging || tick.long_press_active {
+    let label = if drag_affordance_active(
+        tick.dragging,
+        tick.long_press_active,
+        tick.long_press_elapsed,
+    ) {
         1.0
     } else {
         0.0
@@ -2768,6 +2870,12 @@ pub fn tick_drag(tick: &DragTick<'_>, delta_seconds: f64) {
 pub trait RingHost {
     fn ring(&self) -> &RingState;
     fn ring_gesture(&self) -> RingGesture;
+
+    /// The click press feedback this platform's state owns.
+    ///
+    /// It is ticked here, next to the gesture it must not be confused with,
+    /// so all three pills advance it on the same frame.
+    fn press_feedback(&self) -> &PressFeedback;
 
     /// The platform's reduced-motion preference, read when a locate replay
     /// starts so the shared controller can skip the decorative sweep.
@@ -2800,6 +2908,10 @@ pub trait RingHost {
 
     /// Advances the drag affordances and the ring for one frame.
     fn tick_hold_and_ring(&self, delta_seconds: f64) {
+        // The press clock reads the physical pointer, so it advances even
+        // when every gesture flag says nothing is happening.
+        self.press_feedback()
+            .tick(self.ring_gesture().pointer_down, delta_seconds);
         tick_drag(&self.drag_tick(), delta_seconds);
         self.tick_ring(delta_seconds);
         tick_hold_tail(&self.hold_tail(), delta_seconds);
@@ -2852,6 +2964,10 @@ macro_rules! impl_ring_host {
 
             fn ring(&self) -> &$crate::RingState {
                 &self.ring
+            }
+
+            fn press_feedback(&self) -> &$crate::PressFeedback {
+                &self.press_feedback
             }
 
             fn ring_gesture(&self) -> $crate::RingGesture {
@@ -3052,6 +3168,17 @@ pub trait VisibleMotion {
     fn extra_motion(&self) -> bool {
         false
     }
+
+    /// Whether the press clock is still easing the compression back.
+    ///
+    /// The press dip decays on its own schedule with no spring velocity to report, so
+    /// without this term the restore after a click would freeze at the last painted
+    /// frame. The threshold is 1e-5 of scale, below anything the eye reads; the frame
+    /// that stops above it is the last one repainted, so the restore ends within that
+    /// margin of rest. Defaulted to `false` for hosts with no press clock.
+    fn press_clock_running(&self) -> bool {
+        false
+    }
 }
 
 /// Emit a backend's [`VisibleMotion`] implementation from its spring list.
@@ -3069,6 +3196,10 @@ macro_rules! impl_visible_motion {
     // three do, so they are listed once here instead of three times at the call sites.
     ($ty:ty, $idle:expr, [$($subtype:ident),* $(,)?], [$($stale:ident),* $(,)?]) => {
         impl $crate::VisibleMotion for $ty {
+            fn press_clock_running(&self) -> bool {
+                self.press_feedback.dip(0.0) > 1e-5
+            }
+
             fn phase_busy(&self) -> bool {
                 // The phase comparison is passed in: `Phase` lives in each renderer's
                 // own `ipc` module, so a path written here would resolve against this
@@ -3173,7 +3304,8 @@ macro_rules! impl_visible_motion {
 /// one wasted frame, so anything that moves the canvas belongs in the list. What it must
 /// *not* be is unconditional -- issue #428 rules out a pill that repaints at rest.
 pub fn visible_motion_is_running<H: VisibleMotion + ?Sized>(host: &H) -> bool {
-    host.extra_motion()
+    host.press_clock_running()
+        || host.extra_motion()
         || host.selector_jumped()
         || host.phase_busy()
         || host.assistant_busy()
@@ -4281,6 +4413,272 @@ mod tests {
         assert!(press_dip(0.2, 0.0) < at_press);
         // Once the pill inflates the dip is suppressed.
         assert_eq!(press_dip(0.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn drag_affordance_stays_closed_until_the_hold_passes_the_delay() {
+        // A plain press opens nothing, however long the frame has counted it,
+        // until it is strictly past the same delay the outline waits behind.
+        assert!(!drag_affordance_active(false, true, 0.0));
+        assert!(!drag_affordance_active(false, true, LONG_PRESS_HOLD_DELAY));
+        assert!(drag_affordance_active(
+            false,
+            true,
+            LONG_PRESS_HOLD_DELAY + 1e-6
+        ));
+        // An armed drag opens it regardless of the hold flags, and nothing
+        // pressed shows nothing.
+        assert!(drag_affordance_active(true, false, 0.0));
+        assert!(!drag_affordance_active(false, false, 10.0));
+    }
+
+    #[test]
+    fn ordinary_click_never_starts_the_drag_label_crossfade() {
+        let inflate_t = Cell::new(0.0);
+        let inflate_velocity = Cell::new(0.0);
+        let drag_label_t = Cell::new(0.0);
+        let drag_label_velocity = Cell::new(0.0);
+        let gesture = |long_press_active: bool, long_press_elapsed: f64, dragging: bool| DragTick {
+            inflate_t: &inflate_t,
+            inflate_velocity: &inflate_velocity,
+            drag_label_t: &drag_label_t,
+            drag_label_velocity: &drag_label_velocity,
+            long_press_active,
+            long_press_elapsed,
+            dragging,
+        };
+        let frame = 1.0 / 60.0;
+
+        // The click itself: press down, hold for less than the delay, release.
+        // Every frame of it runs through the shared spring, and the label must
+        // never leave zero -- this is the flicker issue #477 is about.
+        let mut held = 0.0;
+        while held < LONG_PRESS_HOLD_DELAY {
+            tick_drag(&gesture(true, held, false), frame);
+            assert_eq!(
+                drag_label_t.get(),
+                0.0,
+                "an ordinary press must not start the crossfade at {held:.3}s"
+            );
+            held += frame;
+        }
+        for _ in 0..10 {
+            tick_drag(&gesture(false, 0.0, false), frame);
+        }
+        assert_eq!(
+            drag_label_t.get(),
+            0.0,
+            "a released press must leave the label where it started"
+        );
+
+        // Past the delay the same hold does open it, so the gate is the delay
+        // and not a permanent mute.
+        tick_drag(&gesture(true, LONG_PRESS_HOLD_DELAY + 0.05, false), frame);
+        assert!(drag_label_t.get() > 0.0);
+        // And an armed drag still opens it outright.
+        for _ in 0..120 {
+            tick_drag(&gesture(false, 0.0, true), frame);
+        }
+        assert!((drag_label_t.get() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn press_feedback_compresses_on_pointer_down_and_eases_out_after_release() {
+        let press = PressFeedback::new();
+        let frame = 1.0 / 60.0;
+
+        // At rest the pill starts at full size, never mid-press.
+        for _ in 0..5 {
+            press.tick(false, frame);
+            assert_eq!(press.dip(0.0), 0.0);
+        }
+
+        // The first frame of a press already compresses.
+        press.tick(true, frame);
+        let pressed = press.dip(0.0);
+        assert!(pressed > 0.0 && pressed <= PRESS_DIP);
+
+        // Held, the curve decays; it never resets while the button is down.
+        press.tick(true, frame);
+        let held = press.dip(0.0);
+        assert!(held < pressed && held > 0.0);
+
+        // Release eases the rest of the way: the first released frame is
+        // still compressed, then the curve falls monotonically to rest. No
+        // snap to zero, no bounce back up.
+        press.tick(false, frame);
+        let released = press.dip(0.0);
+        assert!(released > 0.0 && released < held);
+        let mut previous = released;
+        for _ in 0..60 {
+            press.tick(false, frame);
+            let current = press.dip(0.0);
+            assert!(
+                current <= previous,
+                "the restore must never bounce back up: {current} > {previous}"
+            );
+            previous = current;
+        }
+        assert!(
+            previous < 1e-6,
+            "one second after release, rest: {previous}"
+        );
+    }
+
+    #[test]
+    fn press_feedback_keeps_its_curve_when_a_cancelled_hold_still_holds_the_button() {
+        let press = PressFeedback::new();
+        let frame = 1.0 / 60.0;
+
+        press.tick(true, frame);
+        press.tick(true, frame);
+        let before_cancel = press.dip(0.0);
+
+        // A movement cancels the hold: the gesture flags fall, the button
+        // does not. The compression keeps decaying on the same curve -- no
+        // reset to the top of a press that did not restart, no snap to rest
+        // while the finger is still down.
+        for _ in 0..5 {
+            press.tick(true, frame);
+        }
+        let after_cancel = press.dip(0.0);
+        assert!(after_cancel < before_cancel && after_cancel > 0.0);
+
+        // A genuine new press opens at the top again.
+        press.tick(false, frame);
+        press.tick(true, frame);
+        assert!(press.dip(0.0) > after_cancel);
+    }
+
+    #[test]
+    fn a_press_the_handlers_latched_still_opens_at_the_top_of_the_curve() {
+        let frame = 1.0 / 60.0;
+        let press = PressFeedback::new();
+        press.tick(true, frame);
+        for _ in 0..20 {
+            press.tick(true, frame);
+        }
+        let decayed = press.dip(0.0);
+
+        // Release and re-press both land between frame ticks, so the pointer
+        // never reads as up at a boundary. The handlers latch the press and
+        // the next frame opens the curve again instead of inheriting the
+        // first click's decay.
+        press.record_press();
+        press.tick(true, frame);
+
+        let fresh = PressFeedback::new();
+        fresh.tick(true, frame);
+        assert_eq!(
+            press.dip(0.0),
+            fresh.dip(0.0),
+            "a latched press must restart on the very frame it is seen"
+        );
+        assert!(fresh.dip(0.0) > decayed);
+    }
+
+    #[test]
+    fn reduced_motion_keeps_the_clicks_own_feedback() {
+        // Reduced motion removes decorative travel, not the feedback that
+        // tells a click happened: the press clock does not read the
+        // preference, so the compression is identical with it on.
+        let press = PressFeedback::new();
+        press.tick(true, 1.0 / 60.0);
+        let with_motion = press.dip(0.0);
+
+        let still = PressFeedback::new();
+        still.tick(true, 1.0 / 60.0);
+        assert_eq!(still.dip(0.0), with_motion);
+
+        // The drag affordance still waits for the delay under reduced motion.
+        assert!(!drag_affordance_active(false, true, 0.05));
+        assert!(drag_affordance_active(
+            false,
+            true,
+            LONG_PRESS_HOLD_DELAY + 0.01
+        ));
+    }
+
+    #[test]
+    fn all_three_pills_take_click_feedback_from_the_shared_press_clock() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for crate_dir in ["rust_gtk_pill", "rust_macos_pill", "rust_windows_pill"] {
+            // The painter reads the shared press clock, never the gesture
+            // flag: the flag is what used to snap the scale on release.
+            let draw =
+                std::fs::read_to_string(manifest.join(format!("../{crate_dir}/src/draw.rs")))
+                    .unwrap_or_else(|e| panic!("{crate_dir} draw.rs: {e}"));
+            assert!(
+                draw.contains("state.press_feedback.dip("),
+                "{crate_dir}: the press dip must come from PressFeedback"
+            );
+            assert!(
+                !draw.contains("press_dip(state.long_press_elapsed"),
+                "{crate_dir}: the press dip must not read the hold clock"
+            );
+
+            // The platform frame tick advances the shared sequence once and
+            // keeps no spring of its own for the drag label or the inflate:
+            // a second copy is what ran them at twice dt.
+            let tick_src = std::fs::read_to_string(manifest.join(format!(
+                "../{crate_dir}/src/{}",
+                if crate_dir == "rust_macos_pill" {
+                    "app.rs"
+                } else {
+                    "pill.rs"
+                }
+            )))
+            .unwrap_or_else(|e| panic!("{crate_dir} tick source: {e}"));
+            let tick_body = tick_src
+                .split("fn tick(")
+                .nth(1)
+                .and_then(|rest| rest.split("\n}\n").next())
+                .unwrap_or_else(|| panic!("{crate_dir}: fn tick not found"));
+            assert!(
+                tick_body.contains("tick_hold_and_ring("),
+                "{crate_dir}: fn tick must run the shared sequence"
+            );
+            // The inline copies addressed the cells directly (`&state.x`); a
+            // reintroduced duplicate spring shows up as one of these.
+            for duplicate in [
+                "&state.drag_label_t",
+                "&state.inflate_t",
+                "&state.pause_t",
+                "&state.cancel_t",
+            ] {
+                assert!(
+                    !tick_body.contains(duplicate),
+                    "{crate_dir}: fn tick must not re-run the shared spring for {duplicate}"
+                );
+            }
+
+            // The state owns one press clock, wired into the shared host.
+            let state_src =
+                std::fs::read_to_string(manifest.join(format!("../{crate_dir}/src/state.rs")))
+                    .unwrap_or_else(|e| panic!("{crate_dir} state.rs: {e}"));
+            assert!(
+                state_src.contains("press_feedback: rust_pill_shared::PressFeedback::new()")
+                    || tick_src.contains("press_feedback: rust_pill_shared::PressFeedback::new()"),
+                "{crate_dir}: PillState must own a PressFeedback"
+            );
+        }
+
+        // And the shared host is what ticks it.
+        let shared = std::fs::read_to_string(manifest.join("src/lib.rs"))
+            .unwrap_or_else(|e| panic!("lib.rs: {e}"));
+        let hold_and_ring = shared
+            .split("fn tick_hold_and_ring(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n    }").next())
+            .unwrap_or("tick_hold_and_ring not found");
+        assert!(
+            hold_and_ring.contains("press_feedback()"),
+            "tick_hold_and_ring must advance the press clock"
+        );
+        assert!(
+            hold_and_ring.contains("pointer_down"),
+            "the press clock must read the physical pointer"
+        );
     }
 
     #[test]

@@ -117,11 +117,8 @@ pub(crate) fn draw_all(cr: &cairo::Context, state: &PillState) {
 /// by the drag offset (X11 moves the real toplevel instead).
 pub(crate) fn pill_position(state: &PillState, ww: f64, wh: f64) -> (f64, f64, f64, f64) {
     let inflate = state.inflate_t.get();
-    let dip = if state.long_press_active.get() {
-        rust_pill_shared::press_dip(state.long_press_elapsed.get(), inflate)
-    } else {
-        0.0
-    };
+    // The press clock is the pointer's, so the dip eases the release back.
+    let dip = state.press_feedback.dip(inflate);
     pill_position_scaled(state, ww, wh, inflate, dip)
 }
 

@@ -1099,6 +1099,9 @@ fn record_drag_sample_if_dragging(state: &Rc<PillState>, mx: f64, my: f64) {
 /// that a body press owns. Split out so the body-press state is a function of its own.
 fn arm_body_press(state: &PillState, x: f64, y: f64) {
     state.pointer_down.set(true);
+    state.long_press_active.set(true);
+    state.long_press_elapsed.set(0.0);
+    state.press_feedback.record_press();
     state.press_began_on_body.set(true);
     // Whether this press could have dragged when it began, so the tick that finds the
     // pill undraggable can tell a refused gesture from a click that stops a take.
@@ -1106,8 +1109,6 @@ fn arm_body_press(state: &PillState, x: f64, y: f64) {
         true,
         drag_available(state),
     ));
-    state.long_press_active.set(true);
-    state.long_press_elapsed.set(0.0);
     state.long_press_start_x.set(x);
     state.long_press_start_y.set(y);
     state.drag_cursor_x.set(x);
@@ -1420,6 +1421,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
     Rc::new(PillState {
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
+        press_feedback: rust_pill_shared::PressFeedback::new(),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
         draw_width: Cell::new(DICTATION_WINDOW_WIDTH as f64),
@@ -2381,6 +2383,11 @@ fn frame_elapsed() -> f64 {
 
 /// True when the desktop asks GTK clients not to animate.
 pub(crate) fn reduced_motion() -> bool {
+    // Unit tests step the ring host before gtk::init, and Settings asserts on
+    // that path; pre-init answers the same as Settings being absent.
+    if !gtk::is_initialized() {
+        return false;
+    }
     !gtk::Settings::default()
         .map(|s| s.property::<bool>("gtk-enable-animations"))
         .unwrap_or(true)
@@ -3335,78 +3342,8 @@ fn tick(state: &PillState, dt: f64) {
         state.cancel_flash.set(remaining.max(0.0));
     }
 
-    // Recording <-> paused crossfade uses the same spring integrator as the
-    // other transitions; its continuous model is critically damped.
-    let pause_target = if state.phase.get() == Phase::Paused {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.pause_t,
-        &state.pause_velocity,
-        pause_target,
-        SPRING_STIFFNESS,
-        dt,
-    );
-
-    // Cancel + pause controls.
-    let controls_phase = state.phase.get();
-    let show_controls = !state.assistant_active.get()
-        && match controls_phase {
-            // Hover-revealed while recording, pinned open while paused.
-            Phase::Recording => state.hovered.get(),
-            Phase::Paused => true,
-            // Post-recording processing: neither cancel nor pause can still
-            // act on the take, so the controls fade out with the same spring.
-            Phase::Idle | Phase::Loading => false,
-        };
-    let cancel_target = if show_controls { 1.0 } else { 0.0 };
-    rust_pill_shared::spring::spring_01(
-        &state.cancel_t,
-        &state.cancel_velocity,
-        cancel_target,
-        SPRING_STIFFNESS * 2.0,
-        dt,
-    );
-
-    // Inflate animation. The target ramps up partway through the hold (not at
-    // the arm moment), so the pill is already growing while the ring fills and
-    // arming continues that motion instead of starting a new one.
-    let hold_p = rust_pill_shared::long_press_progress(state.long_press_elapsed.get());
-    let inflate_target = rust_pill_shared::inflate_target(
-        hold_p,
-        state.long_press_active.get(),
-        state.dragging.get(),
-    );
-    rust_pill_shared::spring::spring_01(
-        &state.inflate_t,
-        &state.inflate_velocity,
-        inflate_target,
-        DRAG_INFLATE_STIFFNESS,
-        dt,
-    );
-
-    let drag_target = if state.dragging.get() || state.long_press_active.get() {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.drag_label_t,
-        &state.drag_label_velocity,
-        drag_target,
-        rust_pill_shared::LABEL_SPRING_STIFFNESS,
-        dt,
-    );
-
+    // The GTK frame steps the shared pause/cancel/scroll, drag-label, inflate and ring springs exactly once through `tick_hold_and_ring`; a second copy here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
-
-    // Auto-scroll to bottom when new content arrives
-    if state.should_stick.get() && state.assistant_active.get() && !state.assistant_compact.get() {
-        let max_scroll = (state.content_height.get() - state.viewport_height.get()).max(0.0);
-        state.scroll_offset.set(max_scroll);
-    }
 }
 
 /// Audio-level meters and the waveform phase they drive.
@@ -5329,6 +5266,8 @@ mod painted_deformation_tests {
         let state = recording_state();
         state.long_press_active.set(true);
         state.long_press_elapsed.set(0.0);
+        state.press_feedback.record_press();
+        state.press_feedback.tick(true, 1.0 / 60.0);
         let (w, h) = (state.draw_width.get(), state.draw_height.get());
         let (x, y, width, height) = draw::pill_hit_box(&state, w, h);
         let point = (x + width / 2.0, y + height - 0.1);
@@ -5375,6 +5314,8 @@ mod painted_deformation_tests {
                 assert!(crate::input::is_on_pill_at(&state, pointer.0, pointer.1));
                 begin_press(&state, &entry, &window, Backend::X11, pointer.0, pointer.1);
                 assert!(state.pointer_down.get());
+                // The press clock advances on the frame the press lands.
+                state.press_feedback.tick(true, 1.0 / 60.0);
                 let (_, painted, _) = rust_pill_shared::boundary::body_paint_for(
                     state.as_ref(),
                     draw::pill_position(&state, w, h),
@@ -6021,6 +5962,8 @@ mod painted_deformation_tests {
         // the dip takes off.
         state.long_press_active.set(true);
         state.long_press_elapsed.set(0.0);
+        state.press_feedback.record_press();
+        state.press_feedback.tick(true, 1.0 / 60.0);
         let dipped =
             crate::draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
         let hit =
@@ -7049,5 +6992,106 @@ mod painted_deformation_tests {
             !state.stale.get(),
             "the draw that answered the request is the one that consumes it"
         );
+    }
+}
+
+/// The gesture lifecycle issue #477 pins down: a hold arms the drag only at
+/// the full duration, movement cancels it before that, and a quick click
+/// leaves no drag state behind while keeping its own press feedback.
+#[cfg(test)]
+mod gesture_tests {
+    use super::*;
+
+    #[test]
+    fn long_press_arms_the_drag_only_after_the_full_duration() {
+        let state = initial_state(Backend::X11, None);
+        state.pointer_down.set(true);
+        state.press_began_on_body.set(true);
+        state
+            .press_arm
+            .set(rust_pill_shared::PressArm::for_press(true, true));
+        state.long_press_active.set(true);
+        state.long_press_elapsed.set(0.0);
+
+        // Eleven frames at 40ms stop just short of the duration: still a
+        // hold, with its elapsed count intact.
+        for _ in 0..11 {
+            tick_long_press(&state, 0.04);
+        }
+        assert!(state.long_press_active.get());
+        assert!(!state.dragging.get());
+        assert!(state.long_press_elapsed.get() < LONG_PRESS_DURATION);
+
+        // The frame that crosses the duration arms the drag and spends the
+        // hold flags, exactly as a real long press does.
+        tick_long_press(&state, 0.04);
+        assert!(state.dragging.get());
+        assert!(!state.long_press_active.get());
+        assert_eq!(state.long_press_elapsed.get(), 0.0);
+    }
+
+    #[test]
+    fn movement_arms_the_pending_hold_before_it_completes() {
+        // Movement past the slop is the other way into a drag: a hand that pushes
+        // the pill during the hold arms it at once, rather than cancelling the hold.
+        let state = initial_state(Backend::X11, None);
+        state.long_press_elapsed.set(0.0);
+        state.long_press_active.set(true);
+        state.pointer_down.set(true);
+        state.press_began_on_body.set(true);
+        state
+            .press_arm
+            .set(rust_pill_shared::PressArm::for_press(true, true));
+        state.long_press_start_x.set(100.0);
+        state.long_press_start_y.set(100.0);
+
+        tick_long_press(&state, 0.1);
+        assert!(state.long_press_active.get());
+
+        arm_drag_if_moved(&state, 100.0 + rust_pill_shared::DRAG_SLOP + 1.0, 100.0);
+        assert!(state.dragging.get());
+        assert!(!state.long_press_active.get());
+    }
+
+    #[test]
+    fn quick_press_leaves_no_drag_and_keeps_its_press_feedback() {
+        use rust_pill_shared::RingHost;
+        let state = initial_state(Backend::X11, None);
+        let step = 1.0 / 60.0;
+
+        // Press: the shared frame tick advances the press clock on the same
+        // frame the button goes down.
+        state.pointer_down.set(true);
+        state.long_press_elapsed.set(0.0);
+        state.long_press_active.set(true);
+        tick_long_press(&state, step);
+        RingHost::tick_hold_and_ring(&*state, step);
+        let pressed = state.press_feedback.dip(0.0);
+        assert!(pressed > 0.0, "a click must compress as it lands");
+
+        // A click shorter than the hold delay arms nothing.
+        for _ in 0..6 {
+            tick_long_press(&state, step);
+            RingHost::tick_hold_and_ring(&*state, step);
+        }
+        assert!(state.long_press_active.get());
+        assert!(!state.dragging.get());
+
+        // Release, the way the release handler leaves the flags: the
+        // compression eases the rest of the way out instead of snapping.
+        state.pointer_down.set(false);
+        state.long_press_active.set(false);
+        state.long_press_elapsed.set(0.0);
+        RingHost::tick_hold_and_ring(&*state, step);
+        let released = state.press_feedback.dip(0.0);
+        assert!(released > 0.0, "the restore must ease, not snap to rest");
+        assert!(released < pressed);
+
+        for _ in 0..90 {
+            RingHost::tick_hold_and_ring(&*state, step);
+        }
+        assert!(state.press_feedback.dip(0.0) < 1e-6);
+        assert!(!state.dragging.get());
+        assert!(!state.long_press_active.get());
     }
 }

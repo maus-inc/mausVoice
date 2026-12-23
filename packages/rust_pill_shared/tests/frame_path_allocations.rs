@@ -410,6 +410,7 @@ fn warmed_ring_frames_reuse_geometry_buffers() {
 
     struct Host {
         ring: RingState,
+        press_feedback: rust_pill_shared::PressFeedback,
         points: RefCell<Vec<(f64, f64, f64)>>,
         pulsing: Cell<f64>,
     }
@@ -417,6 +418,9 @@ fn warmed_ring_frames_reuse_geometry_buffers() {
     impl RingHost for Host {
         fn ring(&self) -> &RingState {
             &self.ring
+        }
+        fn press_feedback(&self) -> &rust_pill_shared::PressFeedback {
+            &self.press_feedback
         }
         fn ring_gesture(&self) -> RingGesture {
             RingGesture::default()
@@ -495,6 +499,7 @@ fn warmed_ring_frames_reuse_geometry_buffers() {
 
     let host = Host {
         ring: RingState::new(),
+        press_feedback: rust_pill_shared::PressFeedback::new(),
         points: RefCell::new(Vec::new()),
         pulsing: Cell::new(0.0),
     };

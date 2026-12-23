@@ -395,6 +395,12 @@ pub(crate) struct PillState {
     // The long-press outline and the locate replay. Owned by the shared crate so
     // the field list and the tick exist once for all three platforms.
     pub(crate) ring: rust_pill_shared::RingState,
+    /// The click's own press clock, kept beside the ring because the Win32 frame tick advances both and the two must not share a flag.
+    pub(crate) press_feedback: rust_pill_shared::PressFeedback,
+    /// One frame is owed after the press clock crosses below the readable
+    /// threshold, so the surface paints the uncompressed state before the
+    /// frame loop culls.
+    pub(crate) press_paint_pending: Cell<bool>,
     /// Scratch buffer for the Direct2D ring painter's stroked path. The painter
     /// borrows it, so a fresh Vec is not allocated on every paint while the
     /// pill is held or loading.
@@ -567,6 +573,24 @@ impl PillState {
     }
 
     pub(crate) fn needs_redraw(&self) -> bool {
+        // The click's press clock decays on its own schedule with no spring
+        // velocity to report here, so without this check the restore after
+        // release would freeze at the last painted frame. The threshold is
+        // below anything the eye can read: 1e-5 of scale, reached well before
+        // the curve's tail would otherwise keep an idle pill repainting. The
+        // frame that crosses the threshold draws once more so the last
+        // painted state is the uncompressed one. This check runs first so
+        // every frame painted while the dip is still readable arms that final
+        // paint, even when an earlier condition below ends on the crossing
+        // tick and would otherwise return before the clock was seen.
+        if self.press_feedback.dip(0.0) > 1e-5 {
+            self.press_paint_pending.set(true);
+            return true;
+        }
+        if self.press_paint_pending.replace(false) {
+            return true;
+        }
+
         // The terms every backend answers the same way live in the shared predicate,
         // so the rule is stated once. This crate supplies the springs it ticks.
         rust_pill_shared::visible_motion_is_running(self)
