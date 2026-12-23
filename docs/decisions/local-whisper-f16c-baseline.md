@@ -86,12 +86,14 @@ CMake cache rather than trusted from the directory name. `GGML_AVX:BOOL=ON` and
 `cmake/linux-ci-toolchain.cmake`.
 
     CMAKE_TOOLCHAIN_FILE=$PWD/packages/rust_transcription/cmake/linux-ci-toolchain.cmake \
-      CARGO_TARGET_DIR=target/f16c cargo build --locked --release --bin rust-transcription-cpu
+      CARGO_TARGET_DIR=target/f16c cargo build --locked --release \
+      --manifest-path packages/rust_transcription/Cargo.toml --bin rust-transcription-cpu
     sed 's/set(GGML_F16C ON/set(GGML_F16C OFF/' \
       packages/rust_transcription/cmake/linux-ci-toolchain.cmake \
       > target/linux-nof16c-toolchain.cmake
     CMAKE_TOOLCHAIN_FILE=$PWD/target/linux-nof16c-toolchain.cmake \
-      CARGO_TARGET_DIR=target/nof16c cargo build --locked --release --bin rust-transcription-cpu
+      CARGO_TARGET_DIR=target/nof16c cargo build --locked --release \
+      --manifest-path packages/rust_transcription/Cargo.toml --bin rust-transcription-cpu
 
 Each server ran with `RUST_TRANSCRIPTION_MODELS_DIR` pointing at `ggml-tiny.bin`
 and `ggml-base.bin`. The request is the sidecar's own HTTP session API, the same
@@ -117,11 +119,8 @@ dominated. `apps/desktop/test/integration/local-sidecar.real.test.ts` removes
 that noise by exercising the desktop's own client: 3.07 s on the F16C build
 against 18.82 s with F16C OFF, same clip, same machine, same asserted
 transcript. The F16C release build took all 44.1 s of the fixture in 12
-streamed chunks and returned this on Tiny.
-
-    The morning light slipped through the blinds in thin bright stripes, turning
-    dust into slow-moving constellations, and making the room feel briefly
-    waitless.
+streamed chunks and returned a transcript of the passage the fixture speaks, which
+the test asserts by phrase rather than by storing the text here.
 
 Session lifecycle on the same run: a second finalize replays the stored result
 instead of failing, append to a finished session returns 404 `session_not_found`,
