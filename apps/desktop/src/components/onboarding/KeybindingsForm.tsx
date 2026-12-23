@@ -27,6 +27,7 @@ import { KeyPressSimulator } from "../common/KeyPressSimulator";
 import {
   getOnboardingPrimaryButtonSx,
   getOnboardingStageSecondaryButtonSx,
+  getOnboardingStatusColors,
 } from "./onboarding-styles";
 import { AnimatedStatusSwap } from "./AnimatedStatusSwap";
 import {
@@ -48,6 +49,7 @@ const KeybindingPromptHeading = ({
   comboCurrentlyHeld: boolean;
   shortcutDetected: boolean;
 }) => {
+  const statusColors = getOnboardingStatusColors(useIsDarkMode());
   if (isListening) {
     return (
       <Typography
@@ -63,9 +65,14 @@ const KeybindingPromptHeading = ({
       <Stack
         direction="row"
         spacing={0.75}
-        sx={{ alignItems: "center", color: "warning.main" }}
+        sx={{ alignItems: "center", color: statusColors.warningText }}
       >
-        <TriangleAlert size={15} strokeWidth={1.9} aria-hidden="true" />
+        <Box
+          component="span"
+          sx={{ display: "inline-flex", color: statusColors.warningIcon }}
+        >
+          <TriangleAlert size={15} strokeWidth={1.9} aria-hidden="true" />
+        </Box>
         <Typography variant="body2" sx={{ fontWeight: 560 }}>
           <FormattedMessage defaultMessage="Listener unavailable" />
         </Typography>
@@ -77,7 +84,7 @@ const KeybindingPromptHeading = ({
       <Stack
         direction="row"
         spacing={0.75}
-        sx={{ alignItems: "center", color: "success.main" }}
+        sx={{ alignItems: "center", color: statusColors.success }}
       >
         <Check size={15} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="body2" sx={{ fontWeight: 560 }}>

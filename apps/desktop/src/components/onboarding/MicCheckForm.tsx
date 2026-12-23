@@ -36,6 +36,7 @@ import {
   getOnboardingStageCardSx,
   getOnboardingStageSecondaryButtonSx,
 } from "./onboarding-styles";
+import { getOnboardingStatusColors } from "./onboarding-styles";
 import {
   BackButton,
   DualPaneLayout,
@@ -65,6 +66,7 @@ const MicCardHeading = ({
   signalDetected: boolean;
   startError: string | null;
 }) => {
+  const statusColors = getOnboardingStatusColors(useIsDarkMode());
   if (isStarting) {
     return (
       <Stack
@@ -89,7 +91,7 @@ const MicCardHeading = ({
       <Stack
         direction="row"
         spacing={0.75}
-        sx={{ alignItems: "center", color: "success.main" }}
+        sx={{ alignItems: "center", color: statusColors.success }}
       >
         <Check size={15} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="body2" sx={{ fontWeight: 560 }}>

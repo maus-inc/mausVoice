@@ -39,7 +39,10 @@ import {
 import { hairline } from "../../styles/shadows";
 import { AnimatedStatusSwap } from "./AnimatedStatusSwap";
 import { HotkeyBadge } from "../common/HotkeyBadge";
-import { getOnboardingStageCardSx } from "./onboarding-styles";
+import {
+  getOnboardingStageCardSx,
+  getOnboardingStatusColors,
+} from "./onboarding-styles";
 import type { TutorialReadiness } from "./tutorial-readiness";
 
 export type PracticeTemplate = "message" | "email";
@@ -302,61 +305,72 @@ const FloatingCapturePill = ({
   );
 };
 
-const OUTCOME_BADGE_MAP: Record<
+const getOutcomeBadgeMap = (
+  isDark: boolean,
+): Record<
   "failed" | "empty" | "cancelled",
   { color: string; weight: number; label: React.ReactNode }
-> = {
-  failed: {
-    color: "error.main",
-    weight: 560,
-    label: <FormattedMessage defaultMessage="Dictation failed" />,
-  },
-  empty: {
-    color: "warning.main",
-    weight: 560,
-    label: <FormattedMessage defaultMessage="No speech detected" />,
-  },
-  cancelled: {
-    color: "text.secondary",
-    weight: 400,
-    label: <FormattedMessage defaultMessage="Cancelled" />,
-  },
+> => {
+  const tone = getOnboardingStatusColors(isDark);
+  return {
+    failed: {
+      color: "error.main",
+      weight: 560,
+      label: <FormattedMessage defaultMessage="Dictation failed" />,
+    },
+    empty: {
+      color: tone.warningText,
+      weight: 560,
+      label: <FormattedMessage defaultMessage="No speech detected" />,
+    },
+    cancelled: {
+      color: "text.secondary",
+      weight: 400,
+      label: <FormattedMessage defaultMessage="Cancelled" />,
+    },
+  };
 };
 
-const READINESS_BADGE_MAP: Record<
+const getReadinessBadgeMap = (
+  isDark: boolean,
+): Record<
   TutorialReadiness,
   { color: string; weight: number; label: React.ReactNode }
-> = {
-  checking: {
-    color: "text.secondary",
-    weight: 400,
-    label: <FormattedMessage defaultMessage="Checking readiness" />,
-  },
-  unavailable: {
-    color: "error.main",
-    weight: 560,
-    label: <FormattedMessage defaultMessage="Unavailable" />,
-  },
-  "not-configured": {
-    color: "warning.main",
-    weight: 560,
-    label: <FormattedMessage defaultMessage="Not configured" />,
-  },
-  ready: {
-    color: "success.main",
-    weight: 540,
-    label: <FormattedMessage defaultMessage="Ready to test" />,
-  },
+> => {
+  const tone = getOnboardingStatusColors(isDark);
+  return {
+    checking: {
+      color: "text.secondary",
+      weight: 400,
+      label: <FormattedMessage defaultMessage="Checking readiness" />,
+    },
+    unavailable: {
+      color: "error.main",
+      weight: 560,
+      label: <FormattedMessage defaultMessage="Unavailable" />,
+    },
+    "not-configured": {
+      color: tone.warningText,
+      weight: 560,
+      label: <FormattedMessage defaultMessage="Not configured" />,
+    },
+    ready: {
+      color: tone.success,
+      weight: 540,
+      label: <FormattedMessage defaultMessage="Ready to test" />,
+    },
+  };
 };
 
 const resolveStatusBadgeSpec = (
   readiness: TutorialReadiness,
   lastOutcome: OnboardingDictationOutcome | null,
+  isDark: boolean,
 ) => {
   if (lastOutcome && lastOutcome.status !== "completed") {
-    return OUTCOME_BADGE_MAP[lastOutcome.status];
+    return getOutcomeBadgeMap(isDark)[lastOutcome.status];
   }
-  return readiness === "ready" ? READINESS_BADGE_MAP.ready : null;
+  return readiness === "ready" ? getReadinessBadgeMap(isDark).ready : null;
 };
 
 const PracticeStatusBadge = ({
@@ -374,6 +388,8 @@ const PracticeStatusBadge = ({
   isTranscribing: boolean;
   lastOutcome: OnboardingDictationOutcome | null;
 }) => {
+  const isDark = useIsDarkMode();
+  const statusColors = getOnboardingStatusColors(isDark);
   if (isListening || isTranscribing) {
     return (
       <Typography
@@ -396,7 +412,7 @@ const PracticeStatusBadge = ({
       <Stack
         direction="row"
         spacing={0.5}
-        sx={{ alignItems: "center", color: "success.main" }}
+        sx={{ alignItems: "center", color: statusColors.success }}
       >
         <Check size={13} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="caption" sx={{ fontWeight: 560 }}>
@@ -408,7 +424,7 @@ const PracticeStatusBadge = ({
       </Stack>
     );
   }
-  const spec = resolveStatusBadgeSpec(readiness, lastOutcome);
+  const spec = resolveStatusBadgeSpec(readiness, lastOutcome, isDark);
   if (!spec) return null;
   return (
     <Typography
@@ -611,43 +627,46 @@ const PracticeOutcomeFeedback = ({
   dictationVerified: boolean;
   lastOutcome: OnboardingDictationOutcome | null;
   onRetryPractice: () => void;
-}) => (
-  <>
-    {typedWithoutDictation && !dictationVerified && (
-      <Alert
-        severity="info"
-        sx={{ boxShadow: "none", borderRadius: RADIUS_INPUT }}
-      >
-        <FormattedMessage defaultMessage="Typed text does not verify dictation. Hold your shortcut and speak to complete this test." />
-      </Alert>
-    )}
-    <PracticeOutcomeAlert
-      lastOutcome={lastOutcome}
-      onRetryPractice={onRetryPractice}
-    />
-    {dictationVerified && (
-      <Stack
-        direction="row"
-        spacing={1}
-        sx={{ alignItems: "center", justifyContent: "space-between" }}
-      >
+}) => {
+  const statusColors = getOnboardingStatusColors(useIsDarkMode());
+  return (
+    <>
+      {typedWithoutDictation && !dictationVerified && (
+        <Alert
+          severity="info"
+          sx={{ boxShadow: "none", borderRadius: RADIUS_INPUT }}
+        >
+          <FormattedMessage defaultMessage="Typed text does not verify dictation. Hold your shortcut and speak to complete this test." />
+        </Alert>
+      )}
+      <PracticeOutcomeAlert
+        lastOutcome={lastOutcome}
+        onRetryPractice={onRetryPractice}
+      />
+      {dictationVerified && (
         <Stack
           direction="row"
-          spacing={0.65}
-          sx={{ alignItems: "center", color: "success.main" }}
+          spacing={1}
+          sx={{ alignItems: "center", justifyContent: "space-between" }}
         >
-          <Check size={15} strokeWidth={1.9} aria-hidden="true" />
-          <Typography variant="caption" sx={{ fontWeight: 560 }}>
-            <FormattedMessage defaultMessage="Real dictation confirmed" />
-          </Typography>
+          <Stack
+            direction="row"
+            spacing={0.65}
+            sx={{ alignItems: "center", color: statusColors.success }}
+          >
+            <Check size={15} strokeWidth={1.9} aria-hidden="true" />
+            <Typography variant="caption" sx={{ fontWeight: 560 }}>
+              <FormattedMessage defaultMessage="Real dictation confirmed" />
+            </Typography>
+          </Stack>
+          <Button size="small" variant="text" onClick={onRetryPractice}>
+            <FormattedMessage defaultMessage="Try again" />
+          </Button>
         </Stack>
-        <Button size="small" variant="text" onClick={onRetryPractice}>
-          <FormattedMessage defaultMessage="Try again" />
-        </Button>
-      </Stack>
-    )}
-  </>
-);
+      )}
+    </>
+  );
+};
 
 const PracticeSheetHeader = ({
   template,

@@ -4,6 +4,12 @@ import { highlight, ink } from "../../styles/palette";
 import { RADIUS_CARD, RADIUS_INPUT } from "../../styles/radii";
 import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 
+export const getOnboardingStatusColors = (isDark: boolean) => ({
+  success: isDark ? "success.main" : "success.dark",
+  warningIcon: isDark ? "warning.main" : "warning.dark",
+  warningText: isDark ? "warning.main" : "text.primary",
+});
+
 export const getOnboardingPrimaryButtonSx = (
   isDark: boolean,
   theme: Theme,

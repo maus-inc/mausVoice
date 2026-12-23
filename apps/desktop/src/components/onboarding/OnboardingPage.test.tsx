@@ -24,21 +24,57 @@ const motionSpy = vi.hoisted(() => ({
   variants: undefined as
     | { gone?: (custom: unknown) => { transition?: { duration?: number } } }
     | undefined,
+  deferExit: false,
+  pendingExitCount: 0,
+  flushListeners: new Set<() => void>(),
 }));
 vi.mock("framer-motion", async (importOriginal) => {
   const actual = await importOriginal<typeof import("framer-motion")>();
+  const { isValidElement, useEffect, useRef, useState } = await import("react");
+  const getChildKey = (node: unknown) =>
+    isValidElement(node) ? node.key : null;
+  const MockAnimatePresence = ({
+    custom,
+    mode,
+    children,
+  }: {
+    custom?: unknown;
+    mode?: string;
+    children: React.ReactNode;
+  }) => {
+    const [, setTick] = useState(0);
+    const heldRef = useRef<React.ReactNode | null>(null);
+    const holdingRef = useRef(false);
+    if (custom !== undefined) motionSpy.animatePresenceCustom = custom;
+    useEffect(() => {
+      const listener = () => setTick((n) => n + 1);
+      motionSpy.flushListeners.add(listener);
+      return () => {
+        motionSpy.flushListeners.delete(listener);
+      };
+    }, []);
+    const shouldHold =
+      motionSpy.deferExit &&
+      mode === "wait" &&
+      heldRef.current !== null &&
+      getChildKey(children) !== getChildKey(heldRef.current);
+    if (shouldHold) {
+      if (!holdingRef.current) {
+        holdingRef.current = true;
+        motionSpy.pendingExitCount += 1;
+      }
+      return heldRef.current;
+    }
+    if (holdingRef.current) {
+      holdingRef.current = false;
+      motionSpy.pendingExitCount -= 1;
+    }
+    heldRef.current = children;
+    return children;
+  };
   return {
     ...actual,
-    AnimatePresence: ({
-      custom,
-      children,
-    }: {
-      custom?: unknown;
-      children: unknown;
-    }) => {
-      if (custom !== undefined) motionSpy.animatePresenceCustom = custom;
-      return children;
-    },
+    AnimatePresence: MockAnimatePresence,
     motion: {
       ...actual.motion,
       create: actual.motion.create,
@@ -108,6 +144,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  motionSpy.deferExit = false;
+  motionSpy.pendingExitCount = 0;
   act(() => root.unmount());
   container.remove();
 });
@@ -208,15 +246,37 @@ describe("OnboardingPage auth handoff", () => {
       0,
     );
 
+    const initialHeading = container.querySelector<HTMLElement>(
+      '[data-onboarding-step-heading="true"]',
+    );
+    expect(initialHeading).not.toBeNull();
+
     const nextStep = structuredClone(getAppState());
     nextStep.onboarding.currentPage = "personalCredentials";
     nextStep.onboarding.history = ["signIn", "chooseTranscription"];
+    motionSpy.deferExit = true;
     act(() => setAppState(nextStep, true));
+
+    // While mode="wait" is holding the exiting step, focus stays on body and
+    // the outgoing step heading remains mounted until exit completes.
+    expect(motionSpy.pendingExitCount).toBeGreaterThan(0);
+    expect(document.activeElement).toBe(document.body);
+    expect(
+      container.querySelector<HTMLElement>(
+        '[data-onboarding-step-heading="true"]',
+      ),
+    ).toBe(initialHeading);
+
+    act(() => {
+      motionSpy.deferExit = false;
+      motionSpy.flushListeners.forEach((listener) => listener());
+    });
 
     const heading = container.querySelector<HTMLElement>(
       '[data-onboarding-step-heading="true"]',
     );
     expect(heading).not.toBeNull();
+    expect(heading).not.toBe(initialHeading);
     expect(document.activeElement).toBe(heading);
     expect(container.querySelectorAll('li[aria-current="step"]')).toHaveLength(
       1,

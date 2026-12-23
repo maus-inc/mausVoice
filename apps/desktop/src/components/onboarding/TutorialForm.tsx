@@ -21,7 +21,10 @@ import {
 } from "../../utils/keyboard.utils";
 import { getEffectiveTranscriptionMode } from "../../utils/user.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
-import { getOnboardingStageSecondaryButtonSx } from "./onboarding-styles";
+import {
+  getOnboardingStageSecondaryButtonSx,
+  getOnboardingStatusColors,
+} from "./onboarding-styles";
 import {
   BackButton,
   DualPaneLayout,
@@ -67,7 +70,7 @@ const NotConfiguredNotice = ({
     <Box
       aria-hidden="true"
       sx={{
-        color: "warning.main",
+        color: getOnboardingStatusColors(isDark).warningIcon,
         display: "flex",
         flexShrink: 0,
         alignSelf: "flex-start",
@@ -210,93 +213,100 @@ const TutorialInstructionsPane = ({
   dictationVerified: boolean;
   onRetryReadiness: () => void;
   onRetrySubmit: () => void;
-}) => (
-  <OnboardingFormLayout
-    back={<BackButton />}
-    actions={actions}
-    hideActionsBelowMd
-  >
-    <Stack spacing={2.5}>
-      <OnboardingFormHeader
-        title={<FormattedMessage defaultMessage="Try your first dictation" />}
-        subtitle={
-          <FormattedMessage
-            defaultMessage="Click in the practice field, hold {shortcut}, say a short sentence, then release."
-            values={{
-              shortcut: (
-                <Box
-                  component="span"
-                  key="shortcut"
-                  sx={{ whiteSpace: "nowrap" }}
-                >
-                  <HotkeyBadge
-                    keys={dictateCombo}
-                    appearance="classic"
-                    sx={{
-                      verticalAlign: "middle",
-                      ml: 0.1,
-                      mr: -0.5,
-                      mt: "-2px",
-                    }}
-                  />
-                  {"\u2060"}
-                </Box>
-              ),
-            }}
-          />
-        }
-      />
-
-      <ReadinessNotice
-        readiness={readiness}
-        effectiveMode={effectiveMode}
-        modelStatusesError={modelStatusesError}
-        onFixEngine={() => {
-          trackButtonClick("onboarding_tutorial_fix_engine");
-          goToOnboardingPage("chooseTranscription");
-        }}
-        onRetryReadiness={onRetryReadiness}
-      />
-
-      {submitError && (
-        <Alert
-          severity="warning"
-          sx={{ boxShadow: "none", borderRadius: RADIUS_INPUT }}
-          action={
-            <Button
-              color="inherit"
-              size="small"
-              disabled={retryingSubmit || finishing}
-              onClick={onRetrySubmit}
-            >
-              <FormattedMessage defaultMessage="Retry" />
-            </Button>
+}) => {
+  const statusColors = getOnboardingStatusColors(useIsDarkMode());
+  return (
+    <OnboardingFormLayout
+      back={<BackButton />}
+      actions={actions}
+      hideActionsBelowMd
+    >
+      <Stack spacing={2.5}>
+        <OnboardingFormHeader
+          title={<FormattedMessage defaultMessage="Try your first dictation" />}
+          subtitle={
+            <FormattedMessage
+              defaultMessage="Click in the practice field, hold {shortcut}, say a short sentence, then release."
+              values={{
+                shortcut: (
+                  <Box
+                    component="span"
+                    key="shortcut"
+                    sx={{ whiteSpace: "nowrap" }}
+                  >
+                    <HotkeyBadge
+                      keys={dictateCombo}
+                      appearance="classic"
+                      sx={{
+                        verticalAlign: "middle",
+                        ml: 0.1,
+                        mr: -0.5,
+                        mt: "-2px",
+                      }}
+                    />
+                    {"\u2060"}
+                  </Box>
+                ),
+              }}
+            />
           }
-        >
-          {submitError}
-        </Alert>
-      )}
+        />
 
-      {finishError && (
-        <Alert
-          severity="error"
-          sx={{ boxShadow: "none", borderRadius: RADIUS_INPUT }}
-        >
-          {finishError}
-        </Alert>
-      )}
+        <ReadinessNotice
+          readiness={readiness}
+          effectiveMode={effectiveMode}
+          modelStatusesError={modelStatusesError}
+          onFixEngine={() => {
+            trackButtonClick("onboarding_tutorial_fix_engine");
+            goToOnboardingPage("chooseTranscription");
+          }}
+          onRetryReadiness={onRetryReadiness}
+        />
 
-      {dictationVerified && (
-        <Typography
-          variant="caption"
-          sx={{ color: "success.main", fontWeight: 540, lineHeight: 1.5 }}
-        >
-          <FormattedMessage defaultMessage="Your shortcut, microphone, and transcription path all worked together. Select Finish setup to open mausVoice." />
-        </Typography>
-      )}
-    </Stack>
-  </OnboardingFormLayout>
-);
+        {submitError && (
+          <Alert
+            severity="warning"
+            sx={{ boxShadow: "none", borderRadius: RADIUS_INPUT }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                disabled={retryingSubmit || finishing}
+                onClick={onRetrySubmit}
+              >
+                <FormattedMessage defaultMessage="Retry" />
+              </Button>
+            }
+          >
+            {submitError}
+          </Alert>
+        )}
+
+        {finishError && (
+          <Alert
+            severity="error"
+            sx={{ boxShadow: "none", borderRadius: RADIUS_INPUT }}
+          >
+            {finishError}
+          </Alert>
+        )}
+
+        {dictationVerified && (
+          <Typography
+            variant="caption"
+            sx={{
+              color: statusColors.success,
+              fontWeight: 540,
+              lineHeight: 1.5,
+            }}
+          >
+            <FormattedMessage defaultMessage="Your shortcut, microphone, and transcription path all worked together. Select Finish setup to open mausVoice." />
+          </Typography>
+        )}
+      </Stack>
+    </OnboardingFormLayout>
+  );
+};
 
 const resolveDictateCombo = (
   hotkeyById: ReturnType<typeof useAppStore.getState>["hotkeyById"],

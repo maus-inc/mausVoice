@@ -126,6 +126,7 @@ import {
   OnboardingFormLayout,
 } from "./OnboardingCommon";
 import { ProcessingWireframe } from "./OnboardingWireframe";
+import { getOnboardingStatusColors } from "./onboarding-styles";
 
 type ModelSpec = {
   size: string;
@@ -422,7 +423,9 @@ const ModelDownloadButton = ({
         typography: "labelSmall",
         fontWeight: 560,
         whiteSpace: "nowrap",
-        color: hasErr ? "warning.main" : "text.primary",
+        color: hasErr
+          ? getOnboardingStatusColors(isDark).warningText
+          : "text.primary",
         bgcolor: isDark ? highlight(0.1) : ink(0.065),
         border: isDark ? hairline.dark(0.12) : hairline.light(0.1),
         transition: cssTransition("background-color, transform", duration.fast),
@@ -500,33 +503,37 @@ const DownloadProgressRow = ({
   progressPercent: number | null;
   progressText: string | null;
   intl: ReturnType<typeof useIntl>;
-}) => (
-  <Stack spacing={0.5}>
-    <LinearProgress
-      color={paused ? "warning" : "primary"}
-      variant={progressPercent != null ? "determinate" : "indeterminate"}
-      value={progressPercent ?? undefined}
-      sx={{ borderRadius: RADIUS_PILL, height: 3 }}
-    />
-    {progressText && (
-      <Typography
-        variant="caption"
-        sx={{
-          color: paused ? "warning.main" : "text.secondary",
-          fontFamily: "var(--font-data)",
-          fontVariantNumeric: "tabular-nums",
-        }}
-      >
-        {paused
-          ? `${intl.formatMessage({ defaultMessage: "Paused" })} · ${progressText}`
-          : progressText}
-      </Typography>
-    )}
-  </Stack>
-);
+}) => {
+  const statusColors = getOnboardingStatusColors(useIsDarkMode());
+  return (
+    <Stack spacing={0.5}>
+      <LinearProgress
+        color={paused ? "warning" : "primary"}
+        variant={progressPercent != null ? "determinate" : "indeterminate"}
+        value={progressPercent ?? undefined}
+        sx={{ borderRadius: RADIUS_PILL, height: 3 }}
+      />
+      {progressText && (
+        <Typography
+          variant="caption"
+          sx={{
+            color: paused ? statusColors.warningText : "text.secondary",
+            fontFamily: "var(--font-data)",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {paused
+            ? `${intl.formatMessage({ defaultMessage: "Paused" })} · ${progressText}`
+            : progressText}
+        </Typography>
+      )}
+    </Stack>
+  );
+};
 
 const ModelTagBadge = ({
   tag,
+  isDark,
 }: {
   tag: { label: string; tone: "neutral" | "caution" };
   isDark: boolean;
@@ -541,7 +548,9 @@ const ModelTagBadge = ({
         fontWeight: 540,
         letterSpacing: "0.01em",
         whiteSpace: "nowrap",
-        color: isCaution ? "warning.main" : "text.secondary",
+        color: isCaution
+          ? getOnboardingStatusColors(isDark).warningText
+          : "text.secondary",
       }}
     >
       {tag.label}
@@ -1202,7 +1211,10 @@ const ApiProvidersSection = ({
       <Stack
         direction="row"
         spacing={0.75}
-        sx={{ alignItems: "center", color: "success.main" }}
+        sx={{
+          alignItems: "center",
+          color: getOnboardingStatusColors(isDark).success,
+        }}
       >
         <Check size={15} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="caption" sx={{ fontWeight: 540 }}>
