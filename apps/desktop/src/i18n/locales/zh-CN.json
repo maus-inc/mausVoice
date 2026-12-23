@@ -1695,7 +1695,7 @@
   "which_models_transcribe_your_speech_and_which_provider_polis": "哪些模型转录你的语音，以及哪个提供商进行润色。",
   "which_screen_the_pill_returns_to_when_you_reset_its_position": "从托盘重置位置时，悬浮条返回哪个屏幕。此操作不会立即移动它。",
   "while_active": "激活时",
-  "while_active_shows_it_only_while_a_recording_runs": "“激活时”仅在录制进行时显示它。",
+  "while_active_shows_it_while_dictation_runs_and_while_a_resul": "激活时会在听写进行期间显示，并在结果仍显示在屏幕上时保持显示。",
   "while_you_dictate": "听写时",
   "whisper_base": "Whisper Base",
   "whisper_base_148_mb": "Whisper Base (148 MB)",

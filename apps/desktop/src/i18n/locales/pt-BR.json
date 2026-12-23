@@ -1695,7 +1695,7 @@
   "which_models_transcribe_your_speech_and_which_provider_polis": "Quais modelos transcrevem sua fala e qual provedor a refina.",
   "which_screen_the_pill_returns_to_when_you_reset_its_position": "Para qual tela a pílula volta quando você redefine a posição pela bandeja. Isso não a move agora.",
   "while_active": "Enquanto ativo",
-  "while_active_shows_it_only_while_a_recording_runs": "“Enquanto ativo” só a mostra enquanto uma gravação está em andamento.",
+  "while_active_shows_it_while_dictation_runs_and_while_a_resul": "Enquanto ativo mostra a pílula enquanto o ditado estiver em andamento e enquanto um resultado estiver na tela.",
   "while_you_dictate": "Enquanto você dita",
   "whisper_base": "Whisper Base",
   "whisper_base_148_mb": "Whisper Base (148 MB)",

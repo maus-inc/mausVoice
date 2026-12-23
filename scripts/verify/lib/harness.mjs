@@ -256,6 +256,22 @@ export const claimArtifactDir = ({ dir, lockRoot, fail }) => {
 };
 
 /**
+ * Whether a failed button release on this display can be ignored, because nothing
+ * is left on the display to hold the button. The display's own answer decides it:
+ *  - `owned` is false for a display another owner started, which is not ours to clear;
+ *  - `probeAvailable` is false when the probe cannot run (no xdotool), so the state is
+ *    unknown and the quarantine stays;
+ *  - `stillAnswers` is the probe's result. An exit recorded by Node is not used: when
+ *    the server is stopped inside a synchronous cleanup, its exit callback has not run
+ *    yet, so the exit can be stale in either direction.
+ */
+export const displayStoppedForRelease = ({
+  owned,
+  probeAvailable,
+  stillAnswers,
+}) => Boolean(owned) && Boolean(probeAvailable) && !stillAnswers;
+
+/**
  * Settle a display lock when a run ends. `keep` means a button release failed on a
  * display that still answers, so the lock becomes a quarantine that the next run
  * refuses to use. `quarantinedHere` says this run wrote that quarantine. When a later

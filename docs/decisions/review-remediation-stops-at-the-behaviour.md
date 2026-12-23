@@ -21,12 +21,6 @@ Left open, deliberately: the GTK pill's captured-frame tests keep one shared Cai
 setup per test rather than a fixture, and the recorder asserts across a timeline of
 its own. Each could read better; none changes what is drawn.
 
-`paint_contact` used to be on this list for repeating `settle`'s step loop. It does
-not any more: it calls `settle` itself, so a change to the spring setup reaches
-every caller. The record kept the old wording past the fix, which made a closed
-finding read as an open one -- worth correcting rather than leaving, because the
-whole point of the list is that a reader can trust it to be current.
-
 Platforms that are compiled and linted but never launched are reported as such. No
 finding is closed by pointing at another instance of the same pattern.
 

@@ -1695,7 +1695,7 @@
   "which_models_transcribe_your_speech_and_which_provider_polis": "어떤 모델이 음성을 전사하고 어떤 제공자가 다듬는지입니다.",
   "which_screen_the_pill_returns_to_when_you_reset_its_position": "트레이에서 위치를 초기화할 때 알약이 돌아갈 화면입니다. 지금 바로 이동하지는 않습니다.",
   "while_active": "활성 중",
-  "while_active_shows_it_only_while_a_recording_runs": "‘활성 중’은 녹음이 진행되는 동안에만 필을 표시합니다.",
+  "while_active_shows_it_while_dictation_runs_and_while_a_resul": "활성 중에는 받아쓰기가 진행되는 동안과 결과가 화면에 남아 있는 동안 표시됩니다.",
   "while_you_dictate": "받아쓰는 동안",
   "whisper_base": "Whisper Base",
   "whisper_base_148_mb": "Whisper Base (148 MB)",

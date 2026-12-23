@@ -28,9 +28,16 @@ way.
 
 `PillTransform::body_rect` returns the one rectangle every renderer draws the body from.
 It builds the window deformation geometrically, from the per-axis depth and the side that
-was met: the pressed side moves inward and the far edge stays exactly where the layout put
-it, while the perpendicular axis grows about the centre. It is a rectangle, not a
+was met: the pressed side moves inward and the far edge stays where the layout put
+it (see the handover below), while the perpendicular axis grows about the centre. It is a rectangle, not a
 transform, because keeping one edge still is not something a scale about a point can do.
+
+The far edge is anchored, with one exception: the axis handover. A bulge the free axis
+already carries starts centred and moves to the far-edge anchor as the second axis
+engages, and its remaining growth can extend past the laid-out far edge while that
+transition runs. This is the intended shape of those frames, not a regression; the
+anchor is exact at rest and at full engagement. `body_rect` in
+`packages/rust_pill_shared/src/boundary.rs` is the source of the exception.
 
 The growth is conditional on the perpendicular axis *not* being pressed itself, and that
 condition is a continuous **taper**, not a switch. With one axis engaged the free axis

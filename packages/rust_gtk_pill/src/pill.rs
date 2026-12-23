@@ -978,6 +978,9 @@ fn arm_drag(state: &PillState) {
     // chose. The owed drop was for a gesture that is over, and this one will
     // produce its own.
     state.drag_save_due.set(None);
+    // The deferred drop goes with the deadline. Left in place, the next settle would
+    // write that superseded drop's coordinates instead of the position this drag ends on.
+    state.x11_drop_owed.borrow_mut().take();
     // Every drag starts by clearing the "a layout change interrupted this"
     // latch. Without this the latch set during one interrupted drag outlived
     // it and refused every later save, so a pill that once had a display pulled
@@ -5584,6 +5587,35 @@ mod painted_deformation_tests {
             }
             window.close();
         });
+    }
+
+    #[test]
+    fn a_new_drag_discards_the_drop_a_refused_save_left_owed() {
+        // A refused save keeps its drop so the retry can report it. A drag started
+        // after that must not carry the old drop into its own settle.
+        let state = initial_state(Backend::X11, None);
+        *state.x11_drop_owed.borrow_mut() = Some(crate::state::OwedDrop {
+            x: 10.0,
+            y: 10.0,
+            monitor: None,
+            display_id: None,
+        });
+        state.drag_save_due.set(Some(12.0));
+        arm_drag(&state);
+        assert!(state.x11_drop_owed.borrow().is_none());
+        assert!(state.drag_save_due.get().is_none());
+    }
+
+    #[test]
+    fn ring_cleared_marks_the_gtk_surface_stale_so_the_outline_frame_is_drawn() {
+        // The locate outline's last frame changes no spring. GTK only paints when the
+        // motion gate is open, so clearing the ring has to open it once.
+        let state = initial_state(Backend::X11, None);
+        state.stale.set(false);
+        assert!(!state.needs_frame());
+        rust_pill_shared::RingHost::ring_cleared(&*state);
+        assert!(state.stale.get());
+        assert!(state.needs_frame());
     }
 
     #[test]

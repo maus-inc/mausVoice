@@ -567,6 +567,12 @@ rust_pill_shared::impl_ring_host!(
     SPRING_STIFFNESS,
     fn reduced_motion(&self) -> bool {
         crate::pill::reduced_motion()
+    },
+    // GTK paints on demand: the timer queues a draw only while the motion gate is
+    // open. The frame that clears the outline changes no spring, so the surface has
+    // to be marked stale here or the last painted outline stays on screen.
+    fn ring_cleared(&self) {
+        self.stale.set(true);
     }
 );
 

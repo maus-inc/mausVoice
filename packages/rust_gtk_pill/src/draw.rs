@@ -2520,17 +2520,22 @@ fn draw_keyboard_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64
     cr.restore().ok();
 
     if kb_t > 0.5 {
-        state
-            .click_regions_staging
-            .borrow_mut()
-            .push(ClickRegion::rect(
-                btn_x,
-                btn_y,
-                KB_BUTTON_SIZE,
-                KB_BUTTON_SIZE,
-                ClickAction::KeyboardButton,
-            ));
+        state.click_regions_staging.borrow_mut().push({
+            let (x, y, w, h) = painted_hit_rect(btn_x, btn_y, KB_BUTTON_SIZE, scale);
+            ClickRegion::rect(x, y, w, h, ClickAction::KeyboardButton)
+        });
     }
+}
+
+/// The click target of a button painted at `scale` about its centre.
+///
+/// The buttons shrink in on their entrance, so a full-size target would accept clicks
+/// on the transparent margin around a button that is still growing. The target shrinks
+/// with the paint, centred on the same point.
+fn painted_hit_rect(x: f64, y: f64, size: f64, scale: f64) -> (f64, f64, f64, f64) {
+    let side = size * scale;
+    let inset = (size - side) / 2.0;
+    (x + inset, y + inset, side, side)
 }
 
 fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
@@ -2575,16 +2580,10 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     cr.restore().ok();
 
     if t > 0.5 {
-        state
-            .click_regions_staging
-            .borrow_mut()
-            .push(ClickRegion::rect(
-                btn_x,
-                btn_y,
-                CANCEL_BUTTON_SIZE,
-                CANCEL_BUTTON_SIZE,
-                ClickAction::CancelDictation,
-            ));
+        state.click_regions_staging.borrow_mut().push({
+            let (x, y, w, h) = painted_hit_rect(btn_x, btn_y, CANCEL_BUTTON_SIZE, scale);
+            ClickRegion::rect(x, y, w, h, ClickAction::CancelDictation)
+        });
     }
 }
 
@@ -2644,16 +2643,10 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
         } else {
             ClickAction::PauseDictation
         };
-        state
-            .click_regions_staging
-            .borrow_mut()
-            .push(ClickRegion::rect(
-                pause_x,
-                pause_y,
-                CANCEL_BUTTON_SIZE,
-                CANCEL_BUTTON_SIZE,
-                action,
-            ));
+        state.click_regions_staging.borrow_mut().push({
+            let (x, y, w, h) = painted_hit_rect(pause_x, pause_y, CANCEL_BUTTON_SIZE, scale);
+            ClickRegion::rect(x, y, w, h, action)
+        });
     }
 }
 
@@ -2872,6 +2865,29 @@ fn draw_broadcast_transcript(cr: &cairo::Context, state: &PillState, ww: f64, wh
     cr.move_to(tx, ty);
     cr.set_source_rgba(1.0, 1.0, 1.0, 0.95 * alpha);
     let _ = cr.show_text(&text);
+}
+
+#[cfg(test)]
+mod painted_hit_rect_tests {
+    use super::painted_hit_rect;
+
+    #[test]
+    fn a_settled_button_keeps_its_full_target() {
+        assert_eq!(
+            painted_hit_rect(10.0, 20.0, 30.0, 1.0),
+            (10.0, 20.0, 30.0, 30.0)
+        );
+    }
+
+    #[test]
+    fn a_growing_button_takes_clicks_only_on_its_painted_extent() {
+        // Half size during the entrance: the target is centred on the same point, so
+        // the margin the button has not reached is not clickable.
+        let (x, y, w, h) = painted_hit_rect(10.0, 20.0, 30.0, 0.5);
+        assert_eq!((x, y, w, h), (17.5, 27.5, 15.0, 15.0));
+        assert_eq!(x + w / 2.0, 10.0 + 15.0);
+        assert_eq!(y + h / 2.0, 20.0 + 15.0);
+    }
 }
 
 #[cfg(test)]

@@ -1695,7 +1695,7 @@
   "which_models_transcribe_your_speech_and_which_provider_polis": "哪些模型轉錄您的語音，以及哪個供應商負責潤飾。",
   "which_screen_the_pill_returns_to_when_you_reset_its_position": "從系統匣重設位置時，語音輸入小工具會回到哪個畫面。此操作不會立即移動它。",
   "while_active": "啟用時",
-  "while_active_shows_it_only_while_a_recording_runs": "「啟用時」僅在錄音進行時顯示它。",
+  "while_active_shows_it_while_dictation_runs_and_while_a_resul": "啟用時會在聽寫進行期間顯示，並在結果仍顯示於螢幕上時保持顯示。",
   "while_you_dictate": "聽寫時",
   "whisper_base": "Whisper Base",
   "whisper_base_148_mb": "Whisper Base (148 MB)",

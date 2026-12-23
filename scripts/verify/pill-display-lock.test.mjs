@@ -6,12 +6,15 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { finishDisplayLock } from "./lib/harness.mjs";
+import { displayStoppedForRelease, finishDisplayLock } from "./lib/harness.mjs";
 
 const DISPLAY = ":99";
 
 const ownLock = () => {
-  const lock = join(mkdtempSync(join(tmpdir(), "display-lock-")), "display.lock");
+  const lock = join(
+    mkdtempSync(join(tmpdir(), "display-lock-")),
+    "display.lock",
+  );
   writeFileSync(lock, String(process.pid));
   return lock;
 };
@@ -47,7 +50,11 @@ test("a quarantine this run wrote is removed once a later release succeeds", () 
   });
   assert.equal(state.lock, null);
   assert.equal(state.quarantinedHere, false);
-  assert.equal(existsSync(lock), false, "the quarantine outlived a clean release");
+  assert.equal(
+    existsSync(lock),
+    false,
+    "the quarantine outlived a clean release",
+  );
 });
 
 test("a clean release with no quarantine removes this run's own lock", () => {
@@ -63,9 +70,17 @@ test("a clean release with no quarantine removes this run's own lock", () => {
 });
 
 test("a lock held by another run is never removed by this run's release", () => {
-  const lock = join(mkdtempSync(join(tmpdir(), "display-lock-")), "display.lock");
+  const lock = join(
+    mkdtempSync(join(tmpdir(), "display-lock-")),
+    "display.lock",
+  );
   writeFileSync(lock, "424242");
-  finishDisplayLock({ lock, keep: false, quarantinedHere: false, display: DISPLAY });
+  finishDisplayLock({
+    lock,
+    keep: false,
+    quarantinedHere: false,
+    display: DISPLAY,
+  });
   assert.equal(readFileSync(lock, "utf8"), "424242");
 });
 
@@ -86,7 +101,29 @@ test("a quarantine whose release keeps failing stays in place", () => {
 
 test("no lock means nothing to settle", () => {
   assert.deepEqual(
-    finishDisplayLock({ lock: null, keep: true, quarantinedHere: true, display: DISPLAY }),
+    finishDisplayLock({
+      lock: null,
+      keep: true,
+      quarantinedHere: true,
+      display: DISPLAY,
+    }),
     { lock: null, quarantinedHere: false },
   );
+});
+
+test("a display counts as stopped only when this run owns it, can be probed and no longer answers", () => {
+  const stopped = { owned: true, probeAvailable: true, stillAnswers: false };
+  assert.equal(displayStoppedForRelease(stopped), true);
+  // A display that still answers keeps the quarantine, whatever the child's exit state.
+  assert.equal(
+    displayStoppedForRelease({ ...stopped, stillAnswers: true }),
+    false,
+  );
+  // Without a probe the state is unknown, so the quarantine stays.
+  assert.equal(
+    displayStoppedForRelease({ ...stopped, probeAvailable: false }),
+    false,
+  );
+  // A display another owner started is never this run's to clear.
+  assert.equal(displayStoppedForRelease({ ...stopped, owned: false }), false);
 });

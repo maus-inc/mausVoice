@@ -226,11 +226,12 @@ const logicalLines = (source) => {
   const out = [];
   let pending = "";
   for (const raw of source.replace(/\r\n?/g, "\n").split("\n")) {
-    // A backslash inside a shell comment does not continue the line: bash ends the
-    // comment at the newline, so the next line is a new command.
+    // Bash continues a line only when the backslash is the last character before the
+    // newline, and only outside a comment. `\\  # note` is not a continuation: the
+    // comment runs to the newline and the next line is a new command.
     const code = stripShellComment(raw);
-    if (/\\\s*$/.test(code)) {
-      pending += raw.replace(/\\\s*$/, " ");
+    if (code === raw && /\\$/.test(raw)) {
+      pending += raw.slice(0, -1) + " ";
       continue;
     }
     out.push(pending + raw);
@@ -273,6 +274,18 @@ describe("path filters include the guards they run", () => {
         "scripts/ci/third.test.mjs",
         "scripts/ci/fourth.test.mjs",
       ],
+    );
+  });
+
+  it("does not join a command onto the next line after a backslash that sits in a comment", () => {
+    const source = [
+      "      run: |",
+      "        echo ready \\  # status",
+      "        node --test scripts/ci/example.test.mjs",
+    ].join("\n");
+    assert.deepEqual(
+      [...directCiTests(source)],
+      ["scripts/ci/example.test.mjs"],
     );
   });
 

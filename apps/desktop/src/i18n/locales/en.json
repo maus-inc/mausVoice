@@ -1695,7 +1695,7 @@
   "which_models_transcribe_your_speech_and_which_provider_polis": "Which models transcribe your speech, and which provider polishes it.",
   "which_screen_the_pill_returns_to_when_you_reset_its_position": "Which screen the pill returns to when you reset its position from the tray. This does not move it now.",
   "while_active": "While active",
-  "while_active_shows_it_only_while_a_recording_runs": "While active shows it only while a recording runs.",
+  "while_active_shows_it_while_dictation_runs_and_while_a_resul": "While active shows it while dictation runs and while a result is still on screen.",
   "while_you_dictate": "While you dictate",
   "whisper_base": "Whisper Base",
   "whisper_base_148_mb": "Whisper Base (148 MB)",

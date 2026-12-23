@@ -4112,15 +4112,25 @@ describe("PR28 workflow and public-asset contracts", () => {
     // drift then surfaced much later, on an unrelated docs edit. Deriving the
     // requirement from `PATHS` means a new source in this map that the filter
     // does not cover fails here, in the run that would otherwise stay silent.
-    const trigger = readRaw(".github/workflows/test-docs.yml")
-      .split("\n  workflow_dispatch:")[0]
-      .split("\n    paths:")[1];
-    assert.ok(trigger, "Test Docs must keep a push `paths:` filter");
-
-    const globs = trigger
-      .split("\n")
-      .map((line) => /^\s*-\s*"([^"]+)"/.exec(line)?.[1])
-      .filter(Boolean);
+    // Each event has its own `paths:` filter, and a pull request runs only the
+    // pull_request one. Checking only `push` let the pull_request filter lose a
+    // guard's source without any test noticing, so every filter is checked on its own.
+    const onBlock = readRaw(".github/workflows/test-docs.yml").split(
+      "\n  workflow_dispatch:",
+    )[0];
+    const [pushPart, pullRequestPart = ""] = onBlock.split("\n  pull_request:");
+    const filters = [
+      ["push", pushPart],
+      ["pull_request", pullRequestPart],
+    ].map(([event, part]) => {
+      const trigger = part.split("\n    paths:")[1];
+      assert.ok(trigger, `Test Docs must keep a ${event} \`paths:\` filter`);
+      const globs = trigger
+        .split("\n")
+        .map((line) => /^\s*-\s*"([^"]+)"/.exec(line)?.[1])
+        .filter(Boolean);
+      return { event, globs };
+    });
 
     const matchesGlob = (glob, path) =>
       glob.endsWith("/**")
@@ -4130,7 +4140,7 @@ describe("PR28 workflow and public-asset contracts", () => {
     // A filter is a union of positive globs minus its `!` exclusions, so a path
     // needs a positive match and no exclusion. Testing only for a positive
     // match would pass a path a later `!` pattern takes back out.
-    const covered = (path) =>
+    const covered = (globs, path) =>
       globs.some((glob) => !glob.startsWith("!") && matchesGlob(glob, path)) &&
       !globs.some(
         (glob) => glob.startsWith("!") && matchesGlob(glob.slice(1), path),
@@ -4151,11 +4161,13 @@ describe("PR28 workflow and public-asset contracts", () => {
       ...PATHS,
       ...literalReads.map((path) => [path, path]),
     ]);
-    for (const [label, path] of required) {
-      assert.ok(
-        covered(path),
-        `Test Docs does not trigger on ${label} (${path}); add a matching path to .github/workflows/test-docs.yml or the guards go unrun when only that source changes`,
-      );
+    for (const { event, globs } of filters) {
+      for (const [label, path] of required) {
+        assert.ok(
+          covered(globs, path),
+          `Test Docs does not trigger on ${label} (${path}) for ${event}; add a matching path to .github/workflows/test-docs.yml or the guards go unrun when only that source changes`,
+        );
+      }
     }
   });
 

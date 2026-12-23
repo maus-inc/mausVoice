@@ -51,6 +51,7 @@ import {
   probeTool,
   readOption,
   releaseArtifactDir,
+  displayStoppedForRelease,
   movementStillAt,
   resolveArtifactDir,
   safeName,
@@ -229,8 +230,7 @@ const fetchRawBranchFile = (path, outFile) => {
       return outFile;
     }
     rmSync(partFile, { force: true });
-    lastError =
-      (result.stderr ?? "").slice(0, 200) || `exit ${result.status}`;
+    lastError = (result.stderr ?? "").slice(0, 200) || `exit ${result.status}`;
     if (attempt < 3) say(`retrying ${path}: ${lastError}`);
   }
   fail(`fetching ${path} failed after 3 attempts: ${lastError}`);
@@ -444,19 +444,13 @@ const installRust = () =>
   // The marker is the fmt component, not `cargo`: a toolchain installed before
   // the fmt/clippy archives joined the list has to run the install again, or
   // the gates that need them stay missing on every later setup.
-  installUnless(
-    join(RUST, "bin", "cargo-fmt"),
-    "fetching Rust 1.88.0",
-    () => {
-      const staging = join(VENDOR, "rust-staging");
-      const archives = RUST_ARCHIVES.map((pkg) =>
-        stageRustArchive(pkg, staging),
-      );
-      void archives;
-      for (const entry of readdirSync(staging))
-        runRustInstaller(join(staging, entry));
-    },
-  );
+  installUnless(join(RUST, "bin", "cargo-fmt"), "fetching Rust 1.88.0", () => {
+    const staging = join(VENDOR, "rust-staging");
+    const archives = RUST_ARCHIVES.map((pkg) => stageRustArchive(pkg, staging));
+    void archives;
+    for (const entry of readdirSync(staging))
+      runRustInstaller(join(staging, entry));
+  });
 
 const RUST_ARCHIVES = [
   "rustc-1.88.0-x86_64-unknown-linux-gnu.tar.xz",
@@ -833,15 +827,15 @@ const reap = () => {
   if (server && server.exitCode === null && server.signalCode === null) {
     for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
   }
-  // A display this process started and has now stopped cannot keep a button held,
-  // so a failed release there needs no quarantine. Only an exit already recorded
-  // counts: see the wait above. A display that still answers, or
-  // one whose ownership is unknown, keeps the quarantine so the next run skips it.
-  // A reused display is not ours to stop, so its exit tells us nothing: keep the quarantine.
-  const displayGone =
-    !displayReused &&
-    server !== null &&
-    (server.exitCode !== null || server.signalCode !== null);
+  // A display this process started and that no longer answers cannot keep a button
+  // held, so a failed release there needs no quarantine. The probe decides, not the
+  // child's exit state: see displayStoppedForRelease. A display that still answers, a
+  // display another owner started, or a state that cannot be probed keeps the quarantine.
+  const displayGone = displayStoppedForRelease({
+    owned: server !== null && !displayReused,
+    probeAvailable: Boolean(xdotool()),
+    stillAnswers: displayUp(),
+  });
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
@@ -1370,7 +1364,12 @@ const pointerCommand = (action, window) => {
     const cy = window.Y + window.HEIGHT / 2;
     const px = absolute ? x : cx + dx;
     const py = absolute ? y : cy + dy;
-    return ["mousemove", "--sync", String(Math.round(px)), String(Math.round(py))];
+    return [
+      "mousemove",
+      "--sync",
+      String(Math.round(px)),
+      String(Math.round(py)),
+    ];
   }
   if (action.action === "down") return ["mousedown", "1"];
   if (action.action === "up") return ["mouseup", "1"];
