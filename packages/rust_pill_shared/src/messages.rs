@@ -173,6 +173,27 @@ pub enum InMessage {
     StageText {
         text: Option<String>,
     },
+    /// A terminal dictation outcome the desktop wants the user to notice.
+    ///
+    /// Separate from `Toast` because a terminal outcome is not a transient
+    /// notification: it carries no action, it is bounded to the outcome window,
+    /// and it is numbered so a late message from an older recording cannot
+    /// replace the outcome of a newer one. It is separate from `Phase` and from
+    /// `StageText` so a terminal result never borrows the loading label.
+    Outcome {
+        text: String,
+        /// "success", "info" or "error"; an unknown value reads as "info".
+        #[serde(default)]
+        tone: Option<String>,
+        /// How long the outcome stays up, in milliseconds. The pill clamps it
+        /// to the outcome window rather than trusting the sender.
+        #[serde(default)]
+        duration_ms: Option<u32>,
+        /// Monotonic per-desktop counter; an outcome older than the last one
+        /// applied is ignored.
+        #[serde(default)]
+        seq: u64,
+    },
     AssistantState {
         active: bool,
         input_mode: String,
@@ -349,6 +370,47 @@ pub fn start_stdin_reader(sender: std::sync::mpsc::Sender<InMessage>) {
 #[cfg(test)]
 mod review_localization_tests {
     use super::{InMessage, PillReview};
+
+    #[test]
+    fn outcome_wire_message_accepts_an_optional_tone_and_duration() {
+        // The desktop always sends text. Tone, duration and seq are optional so
+        // an older desktop, and a newer one that leaves a field out, both parse.
+        let minimal: InMessage =
+            serde_json::from_str(r#"{"type":"outcome","text":"Saved for retry"}"#)
+                .expect("parse a minimal outcome");
+        match minimal {
+            InMessage::Outcome {
+                text,
+                tone,
+                duration_ms,
+                seq,
+            } => {
+                assert_eq!(text, "Saved for retry");
+                assert!(tone.is_none());
+                assert!(duration_ms.is_none());
+                assert_eq!(seq, 0);
+            }
+            _ => panic!("expected the outcome variant"),
+        }
+
+        let full: InMessage = serde_json::from_str(
+            r#"{"type":"outcome","text":"Audio not saved","tone":"error","duration_ms":3000,"seq":12}"#,
+        )
+        .expect("parse a full outcome");
+        match full {
+            InMessage::Outcome {
+                tone,
+                duration_ms,
+                seq,
+                ..
+            } => {
+                assert_eq!(tone.as_deref(), Some("error"));
+                assert_eq!(duration_ms, Some(3_000));
+                assert_eq!(seq, 12);
+            }
+            _ => panic!("expected the outcome variant"),
+        }
+    }
 
     #[test]
     fn loading_indicator_wire_message_carries_the_style() {

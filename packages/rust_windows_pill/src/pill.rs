@@ -20,6 +20,7 @@ use rust_pill_shared::drag::{DragBounds, DragController, DragFrame};
 use rust_pill_shared::edge::MonitorRect;
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
+use rust_pill_shared::flash_banner::{OutcomeTone, ToastContent, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::hover::{HoverFrame, HoverIntent};
 use rust_pill_shared::restore::ParkedWindow;
 
@@ -519,6 +520,7 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 state.pointer_down.set(true);
                 state.long_press_active.set(true);
                 state.long_press_elapsed.set(0.0);
+                state.press_feedback.record_press();
                 state.long_press_start_x.set(x);
                 state.long_press_start_y.set(y);
             }
@@ -986,16 +988,15 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
             reject_action,
             reject_action_label,
         } => {
-            *state.flash_message.borrow_mut() = message;
-            state
-                .flash_is_error
-                .set(toast_type.as_deref() == Some("error"));
-            state.flash_visible.set(true);
-            state.flash_timer.set(duration.unwrap_or(FLASH_DURATION));
-            *state.flash_action.borrow_mut() = action;
-            *state.flash_action_label.borrow_mut() = action_label;
-            *state.flash_reject_action.borrow_mut() = reject_action;
-            *state.flash_reject_action_label.borrow_mut() = reject_action_label;
+            state.show_flash(ToastContent {
+                message,
+                is_error: toast_type.as_deref() == Some("error"),
+                duration,
+                action,
+                action_label,
+                reject_action,
+                reject_action_label,
+            });
         }
         InMessage::DismissToast => {
             clear_flash(state);
@@ -1033,6 +1034,19 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
         InMessage::StageText { text } => {
             let stage = rust_pill_shared::active_stage_text(text.as_deref());
             *state.stage_text.borrow_mut() = stage.map(str::to_owned);
+        }
+        InMessage::Outcome {
+            text,
+            tone,
+            duration_ms,
+            seq,
+        } => {
+            state.show_outcome(
+                &text,
+                OutcomeTone::from_wire(tone.as_deref()),
+                duration_ms.unwrap_or(OUTCOME_DEFAULT_DURATION_MS),
+                seq,
+            );
         }
         InMessage::Visibility { visibility } => {
             state.visibility.set(visibility);
@@ -1281,19 +1295,9 @@ fn tick(state: &PillState, dt: f64) {
         dt,
     );
 
-    let drag_target = if state.dragging.get() || state.long_press_active.get() {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.drag_label_t,
-        &state.drag_label_velocity,
-        drag_target,
-        rust_pill_shared::LABEL_SPRING_STIFFNESS,
-        dt,
-    );
-
+    // The drag-label spring steps inside `tick_hold_and_ring` below, with the
+    // rest of the shared gesture springs; a second copy here would advance it
+    // at twice dt.
     if phase == Phase::Loading {
         state.advance_loading_frame(LOADING_SPEED, dt, reduced_motion());
     }
@@ -1367,7 +1371,7 @@ fn tick(state: &PillState, dt: f64) {
     rust_pill_shared::flash_banner::tick_banner_timer(state, dt);
     let flash_target = rust_pill_shared::flash_banner_target(
         state.flash_visible.get(),
-        state.flash_action.borrow().is_some() || state.flash_reject_action.borrow().is_some(),
+        state.indicator.keeps_strip.get(),
         tooltip_target > 0.5,
     );
     rust_pill_shared::spring::spring_01(
@@ -1378,64 +1382,8 @@ fn tick(state: &PillState, dt: f64) {
         dt,
     );
 
-    // Recording <-> paused crossfade driven by the same critically damped
-    // spring as the other pill transitions (settles, never overshoots).
-    let pause_target = if state.phase.get() == Phase::Paused {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.pause_t,
-        &state.pause_velocity,
-        pause_target,
-        SPRING_STIFFNESS,
-        dt,
-    );
-
-    // Cancel + pause controls.
-    let controls_phase = state.phase.get();
-    let show_controls = !state.assistant_active.get()
-        && match controls_phase {
-            // Hover-revealed while recording, pinned open while paused.
-            Phase::Recording => state.hovered.get(),
-            Phase::Paused => true,
-            // Post-recording processing: neither cancel nor pause can still
-            // act on the take, so the controls fade out with the same spring.
-            Phase::Idle | Phase::Loading => false,
-        };
-    let cancel_target = if show_controls { 1.0 } else { 0.0 };
-    rust_pill_shared::spring::spring_01(
-        &state.cancel_t,
-        &state.cancel_velocity,
-        cancel_target,
-        SPRING_STIFFNESS * 2.0,
-        dt,
-    );
-
-    // Inflate animation. The target ramps up partway through the hold (not at
-    // the arm moment), so the pill is already growing while the ring fills and
-    // arming continues that motion instead of starting a new one.
-    let hold_p = rust_pill_shared::long_press_progress(state.long_press_elapsed.get());
-    let inflate_target = rust_pill_shared::inflate_target(
-        hold_p,
-        state.long_press_active.get(),
-        state.dragging.get(),
-    );
-    rust_pill_shared::spring::spring_01(
-        &state.inflate_t,
-        &state.inflate_velocity,
-        inflate_target,
-        DRAG_INFLATE_STIFFNESS,
-        dt,
-    );
-
+    // The Win32 frame steps the shared pause/cancel/scroll, inflate and ring springs exactly once through `tick_hold_and_ring`; a second copy here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
-
-    if state.should_stick.get() && state.assistant_active.get() && !state.assistant_compact.get() {
-        let max_scroll = (state.content_height.get() - state.viewport_height.get()).max(0.0);
-        state.scroll_offset.set(max_scroll);
-    }
 }
 
 /// The flame, swaying on its own schedule.
@@ -1509,6 +1457,7 @@ fn update_visibility(hwnd: HWND, state: &PillState) {
             state.flash_reject_action.borrow().as_deref(),
         ),
         state.ring.locate_active(),
+        state.flash_visible.get(),
     );
 
     unsafe {
@@ -2418,6 +2367,8 @@ fn initial_state(
     PillState {
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
+        press_feedback: rust_pill_shared::PressFeedback::new(),
+        press_paint_pending: Cell::new(false),
         path_scratch: std::cell::RefCell::new(Vec::new()),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
@@ -3920,6 +3871,88 @@ mod tests {
         assert!(!rest.active);
         assert_eq!((rest.scale_x, rest.scale_y), (1.0, 1.0));
         assert!(!advance_crossing(&mut crossing, &frame).1);
+    }
+
+    /// The click's press clock decays with no spring velocity for
+    /// `needs_redraw` to notice, so the restore after release needs its own
+    /// liveness check: frames keep coming while the eased-back size is still
+    /// moving, the frame that crosses the readable threshold paints the
+    /// uncompressed state, and only then does the idle pill stop asking.
+    #[test]
+    fn the_press_clock_keeps_repainting_until_the_restore_rests() {
+        let state = initial_state(None, None, None, None);
+        state.dirty.set(false);
+        assert!(!state.needs_redraw());
+
+        // The first frame of a press compresses the body: the surface must
+        // repaint even though no spring reports motion.
+        state.press_feedback.tick(true, 1.0 / 60.0);
+        assert!(state.press_feedback.dip(0.0) > 1e-5);
+        assert!(state.needs_redraw());
+
+        // After the release the clock decays on its own. Simulate the frame
+        // loop: keep drawing while the size is still moving, then exactly
+        // one more frame — the one that crosses below the readable
+        // threshold — so the last painted state is the uncompressed one.
+        let mut painted_at_rest = false;
+        let mut frames = 0;
+        loop {
+            state.press_feedback.tick(false, 1.0 / 60.0);
+            if !state.needs_redraw() {
+                break;
+            }
+            frames += 1;
+            assert!(frames < 200, "the restore must stop asking for frames");
+            if state.press_feedback.dip(0.0) <= 1e-5 {
+                painted_at_rest = true;
+            }
+        }
+        assert!(
+            painted_at_rest,
+            "the final painted frame must be at or below the readable threshold"
+        );
+        assert!(!state.needs_redraw());
+    }
+
+    /// Another redraw condition can end on the very tick the press clock
+    /// crosses the readable threshold; the final uncompressed frame is still
+    /// owed and must paint before the pill rests.
+    #[test]
+    fn the_final_uncompressed_frame_survives_a_condition_ending_on_the_crossing() {
+        let state = initial_state(None, None, None, None);
+        state.dirty.set(false);
+        let frame = 1.0 / 60.0;
+
+        for _ in 0..6 {
+            state.press_feedback.tick(true, frame);
+        }
+        state.press_feedback.tick(false, frame);
+        assert!(state.press_feedback.dip(0.0) > 1e-5);
+
+        // A second condition keeps frames coming while the clock decays.
+        state.pause_velocity.set(2.0);
+        let mut painted_at_rest = false;
+        let mut frames = 0;
+        loop {
+            state.press_feedback.tick(false, frame);
+            if state.press_feedback.dip(0.0) <= 1e-5 {
+                // The other condition ends on the crossing tick.
+                state.pause_velocity.set(0.0);
+            }
+            if !state.needs_redraw() {
+                break;
+            }
+            frames += 1;
+            assert!(frames < 200, "the restore must stop asking for frames");
+            if state.press_feedback.dip(0.0) <= 1e-5 {
+                painted_at_rest = true;
+            }
+        }
+        assert!(
+            painted_at_rest,
+            "the final painted frame must be at or below the readable threshold"
+        );
+        assert!(!state.needs_redraw());
     }
 
     #[test]

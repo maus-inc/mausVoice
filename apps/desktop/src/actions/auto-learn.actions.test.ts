@@ -77,14 +77,22 @@ const rejectionOf = async (run: Promise<unknown>): Promise<Error> => {
 const seed = ({
   incognito = false,
   ephemeral = false,
-}: { incognito?: boolean; ephemeral?: boolean } = {}) => {
+  recoveryPending = null,
+}: {
+  incognito?: boolean;
+  ephemeral?: boolean;
+  recoveryPending?: boolean | null;
+} = {}) => {
   const state = structuredClone(INITIAL_APP_STATE);
   const prefs = createDefaultPreferences();
   prefs.incognitoModeEnabled = incognito;
   prefs.autoLearnDictionaryEnabled = false;
   state.userPrefs = prefs;
   state.local.ephemeralSessionActive = ephemeral;
-  state.transcriptionById["tx"] = sampleTranscription("tx");
+  state.transcriptionById["tx"] = {
+    ...sampleTranscription("tx"),
+    recoveryPending,
+  };
   setAppState(state, true);
 };
 
@@ -138,6 +146,21 @@ describe("saveCorrectedTranscript persistence gate", () => {
     expect(updateTranscription).not.toHaveBeenCalled();
     expect(getAppState().transcriptionById["tx"]?.transcript).toBe(
       "my wife's name is Soniya",
+    );
+  });
+
+  it("clears the pending recovery once the person supplies the text", async () => {
+    seed({ recoveryPending: true });
+
+    await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: "my wife's name is Soniya",
+    });
+
+    expect(getAppState().transcriptionById["tx"]?.recoveryPending).toBeNull();
+    expect(updateTranscription).toHaveBeenCalledWith(
+      expect.objectContaining({ recoveryPending: null }),
+      expect.any(Object),
     );
   });
 

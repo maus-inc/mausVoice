@@ -10,6 +10,7 @@ use gtk_layer_shell::LayerShell;
 pub(crate) use rust_pill_shared::clock::monotonic_now as drag_clock_now;
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
+use rust_pill_shared::flash_banner::{OutcomeTone, ToastContent, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::restore::ParkedWindow;
 
 use crate::constants::*;
@@ -74,6 +75,18 @@ fn drain_messages(
             InMessage::FlashBlue => on_flash_blue(state_tick),
             InMessage::BroadcastTranscript { text } => on_broadcast_transcript(text, state_tick),
             InMessage::StageText { text } => on_stage_text(text, state_tick),
+            InMessage::Outcome {
+                text,
+                tone,
+                duration_ms,
+                seq,
+            } => on_outcome(
+                &text,
+                OutcomeTone::from_wire(tone.as_deref()),
+                duration_ms.unwrap_or(OUTCOME_DEFAULT_DURATION_MS),
+                seq,
+                state_tick,
+            ),
             InMessage::Visibility { visibility } => on_visibility(visibility, state_tick),
             InMessage::WindowSize { ref size } => on_window_size(size, state_tick),
             InMessage::AssistantState { .. } => on_assistant_state(msg, state_tick, entry_tick),
@@ -121,18 +134,15 @@ fn on_toast(msg: InMessage, state_tick: &Rc<PillState>) {
     else {
         return;
     };
-    *state_tick.flash_message.borrow_mut() = message;
-    state_tick
-        .flash_is_error
-        .set(toast_type.as_deref() == Some("error"));
-    state_tick.flash_visible.set(true);
-    state_tick
-        .flash_timer
-        .set(duration.unwrap_or(FLASH_DURATION));
-    *state_tick.flash_action.borrow_mut() = action;
-    *state_tick.flash_action_label.borrow_mut() = action_label;
-    *state_tick.flash_reject_action.borrow_mut() = reject_action;
-    *state_tick.flash_reject_action_label.borrow_mut() = reject_action_label;
+    state_tick.show_flash(ToastContent {
+        message,
+        is_error: toast_type.as_deref() == Some("error"),
+        duration,
+        action,
+        action_label,
+        reject_action,
+        reject_action_label,
+    });
 }
 
 /// Applies `InMessage::DismissToast`.
@@ -182,6 +192,17 @@ fn on_broadcast_transcript(text: String, state_tick: &Rc<PillState>) {
 fn on_stage_text(text: Option<String>, state_tick: &Rc<PillState>) {
     let stage = rust_pill_shared::active_stage_text(text.as_deref());
     *state_tick.stage_text.borrow_mut() = stage.map(str::to_owned);
+}
+
+/// Applies `InMessage::Outcome`.
+fn on_outcome(
+    text: &str,
+    tone: OutcomeTone,
+    duration_ms: u32,
+    seq: u64,
+    state_tick: &Rc<PillState>,
+) {
+    state_tick.show_outcome(text, tone, duration_ms, seq);
 }
 
 /// Applies `InMessage::Visibility`.
@@ -614,6 +635,7 @@ fn frame_tick(
             state_tick.flash_reject_action.borrow().as_deref(),
         ),
         state_tick.ring.locate_active(),
+        state_tick.flash_visible.get(),
     );
     if should_show {
         win_tick.show();
@@ -897,6 +919,7 @@ fn wire_events(wiring: Wiring) {
             state_press.pointer_down.set(true);
             state_press.long_press_active.set(true);
             state_press.long_press_elapsed.set(0.0);
+            state_press.press_feedback.record_press();
             state_press.long_press_start_x.set(x);
             state_press.long_press_start_y.set(y);
             state_press.drag_cursor_x.set(x);
@@ -997,6 +1020,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
     Rc::new(PillState {
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
+        press_feedback: rust_pill_shared::PressFeedback::new(),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
         draw_width: Cell::new(DICTATION_WINDOW_WIDTH as f64),
@@ -1782,6 +1806,11 @@ fn frame_dt() -> f64 {
 
 /// True when the desktop asks GTK clients not to animate.
 pub(crate) fn reduced_motion() -> bool {
+    // Unit tests step the ring host before gtk::init, and Settings asserts on
+    // that path; pre-init answers the same as Settings being absent.
+    if !gtk::is_initialized() {
+        return false;
+    }
     !gtk::Settings::default()
         .map(|s| s.property::<bool>("gtk-enable-animations"))
         .unwrap_or(true)
@@ -2330,78 +2359,8 @@ fn tick(state: &PillState, dt: f64) {
         state.cancel_flash.set(remaining.max(0.0));
     }
 
-    // Recording <-> paused crossfade driven by the same critically damped
-    // spring as the other pill transitions (settles, never overshoots).
-    let pause_target = if state.phase.get() == Phase::Paused {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.pause_t,
-        &state.pause_velocity,
-        pause_target,
-        SPRING_STIFFNESS,
-        dt,
-    );
-
-    // Cancel + pause controls.
-    let controls_phase = state.phase.get();
-    let show_controls = !state.assistant_active.get()
-        && match controls_phase {
-            // Hover-revealed while recording, pinned open while paused.
-            Phase::Recording => state.hovered.get(),
-            Phase::Paused => true,
-            // Post-recording processing: neither cancel nor pause can still
-            // act on the take, so the controls fade out with the same spring.
-            Phase::Idle | Phase::Loading => false,
-        };
-    let cancel_target = if show_controls { 1.0 } else { 0.0 };
-    rust_pill_shared::spring::spring_01(
-        &state.cancel_t,
-        &state.cancel_velocity,
-        cancel_target,
-        SPRING_STIFFNESS * 2.0,
-        dt,
-    );
-
-    // Inflate animation. The target ramps up partway through the hold (not at
-    // the arm moment), so the pill is already growing while the ring fills and
-    // arming continues that motion instead of starting a new one.
-    let hold_p = rust_pill_shared::long_press_progress(state.long_press_elapsed.get());
-    let inflate_target = rust_pill_shared::inflate_target(
-        hold_p,
-        state.long_press_active.get(),
-        state.dragging.get(),
-    );
-    rust_pill_shared::spring::spring_01(
-        &state.inflate_t,
-        &state.inflate_velocity,
-        inflate_target,
-        DRAG_INFLATE_STIFFNESS,
-        dt,
-    );
-
-    let drag_target = if state.dragging.get() || state.long_press_active.get() {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.drag_label_t,
-        &state.drag_label_velocity,
-        drag_target,
-        rust_pill_shared::LABEL_SPRING_STIFFNESS,
-        dt,
-    );
-
+    // The GTK frame steps the shared pause/cancel/scroll, drag-label, inflate and ring springs exactly once through `tick_hold_and_ring`; a second copy here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
-
-    // Auto-scroll to bottom when new content arrives
-    if state.should_stick.get() && state.assistant_active.get() && !state.assistant_compact.get() {
-        let max_scroll = (state.content_height.get() - state.viewport_height.get()).max(0.0);
-        state.scroll_offset.set(max_scroll);
-    }
 }
 
 /// Audio-level meters and the waveform phase they drive.
@@ -2431,7 +2390,7 @@ fn tick_flash(state: &PillState, tooltip_revealed: bool, dt: f64) {
     rust_pill_shared::flash_banner::tick_banner_timer(state, dt);
     let flash_target = rust_pill_shared::flash_banner_target(
         state.flash_visible.get(),
-        state.flash_action.borrow().is_some() || state.flash_reject_action.borrow().is_some(),
+        state.indicator.keeps_strip.get(),
         tooltip_revealed,
     );
     rust_pill_shared::spring::spring_01(
@@ -2679,5 +2638,106 @@ mod geometry_tests {
         // needed here.
         assert!(pill.x + pill.width > monitor.x + monitor.width);
         assert!(pill.x < monitor.x + monitor.width);
+    }
+}
+
+/// The gesture lifecycle issue #477 pins down: a hold arms the drag only at
+/// the full duration, movement cancels it before that, and a quick click
+/// leaves no drag state behind while keeping its own press feedback.
+#[cfg(test)]
+mod gesture_tests {
+    use super::*;
+
+    #[test]
+    fn long_press_arms_the_drag_only_after_the_full_duration() {
+        let state = initial_state(Backend::X11, None);
+        state.pointer_down.set(true);
+        state.long_press_active.set(true);
+        state.long_press_elapsed.set(0.0);
+
+        // Eleven frames at 40ms stop just short of the duration: still a
+        // hold, with its elapsed count intact.
+        for _ in 0..11 {
+            tick_long_press(&state, 0.04);
+        }
+        assert!(state.long_press_active.get());
+        assert!(!state.dragging.get());
+        assert!(state.long_press_elapsed.get() < LONG_PRESS_DURATION);
+
+        // The frame that crosses the duration arms the drag and spends the
+        // hold flags, exactly as a real long press does.
+        tick_long_press(&state, 0.04);
+        assert!(state.dragging.get());
+        assert!(!state.long_press_active.get());
+        assert_eq!(state.long_press_elapsed.get(), 0.0);
+    }
+
+    #[test]
+    fn movement_cancels_the_pending_hold_before_it_arms() {
+        let state = initial_state(Backend::X11, None);
+        state.long_press_elapsed.set(0.0);
+        state.long_press_active.set(true);
+        state.pointer_down.set(true);
+        state.long_press_start_x.set(100.0);
+        state.long_press_start_y.set(100.0);
+
+        tick_long_press(&state, 0.1);
+        assert!(state.long_press_active.get());
+
+        // Past the movement threshold the hold is cancelled, not armed, and
+        // the cancel flash marks the gesture.
+        cancel_long_press_if_moved(&state, 100.0 + LONG_PRESS_MOVE_THRESHOLD + 1.0, 100.0);
+        assert!(!state.long_press_active.get());
+        assert!(state.drag_cancelled.get());
+        assert!(state.cancel_flash.get() > 0.0);
+
+        // However long the button stays down afterwards, a cancelled hold
+        // never arms the drag.
+        for _ in 0..30 {
+            tick_long_press(&state, 0.04);
+        }
+        assert!(!state.dragging.get());
+    }
+
+    #[test]
+    fn quick_press_leaves_no_drag_and_keeps_its_press_feedback() {
+        use rust_pill_shared::RingHost;
+        let state = initial_state(Backend::X11, None);
+        let step = 1.0 / 60.0;
+
+        // Press: the shared frame tick advances the press clock on the same
+        // frame the button goes down.
+        state.pointer_down.set(true);
+        state.long_press_elapsed.set(0.0);
+        state.long_press_active.set(true);
+        tick_long_press(&state, step);
+        RingHost::tick_hold_and_ring(&*state, step);
+        let pressed = state.press_feedback.dip(0.0);
+        assert!(pressed > 0.0, "a click must compress as it lands");
+
+        // A click shorter than the hold delay arms nothing.
+        for _ in 0..6 {
+            tick_long_press(&state, step);
+            RingHost::tick_hold_and_ring(&*state, step);
+        }
+        assert!(state.long_press_active.get());
+        assert!(!state.dragging.get());
+
+        // Release, the way the release handler leaves the flags: the
+        // compression eases the rest of the way out instead of snapping.
+        state.pointer_down.set(false);
+        state.long_press_active.set(false);
+        state.long_press_elapsed.set(0.0);
+        RingHost::tick_hold_and_ring(&*state, step);
+        let released = state.press_feedback.dip(0.0);
+        assert!(released > 0.0, "the restore must ease, not snap to rest");
+        assert!(released < pressed);
+
+        for _ in 0..90 {
+            RingHost::tick_hold_and_ring(&*state, step);
+        }
+        assert!(state.press_feedback.dip(0.0) < 1e-6);
+        assert!(!state.dragging.get());
+        assert!(!state.long_press_active.get());
     }
 }

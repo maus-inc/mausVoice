@@ -24,6 +24,7 @@ use rust_pill_shared::clock::monotonic_now as drag_now;
 use rust_pill_shared::drag::{DragBounds, DragController, DragFrame};
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
+use rust_pill_shared::flash_banner::{OutcomeTone, ToastContent, OUTCOME_DEFAULT_DURATION_MS};
 use rust_pill_shared::hover::{HoverFrame, HoverIntent};
 use rust_pill_shared::restore::ParkedWindow;
 
@@ -598,6 +599,7 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
                 ctx.state.pointer_down.set(true);
                 ctx.state.long_press_active.set(true);
                 ctx.state.long_press_elapsed.set(0.0);
+                ctx.state.press_feedback.record_press();
                 ctx.state.long_press_start_x.set(view_loc.x);
                 ctx.state.long_press_start_y.set(view_loc.y);
                 // The guard is armed where the drag actually arms, in
@@ -887,18 +889,15 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
             reject_action,
             reject_action_label,
         } => {
-            *ctx.state.flash_message.borrow_mut() = message;
-            ctx.state
-                .flash_is_error
-                .set(toast_type.as_deref() == Some("error"));
-            ctx.state.flash_visible.set(true);
-            ctx.state
-                .flash_timer
-                .set(duration.unwrap_or(FLASH_DURATION));
-            *ctx.state.flash_action.borrow_mut() = action;
-            *ctx.state.flash_action_label.borrow_mut() = action_label;
-            *ctx.state.flash_reject_action.borrow_mut() = reject_action;
-            *ctx.state.flash_reject_action_label.borrow_mut() = reject_action_label;
+            ctx.state.show_flash(ToastContent {
+                message,
+                is_error: toast_type.as_deref() == Some("error"),
+                duration,
+                action,
+                action_label,
+                reject_action,
+                reject_action_label,
+            });
         }
         InMessage::DismissToast => {
             clear_flash(&ctx.state);
@@ -937,6 +936,19 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
         InMessage::StageText { text } => {
             let stage = rust_pill_shared::active_stage_text(text.as_deref());
             *ctx.state.stage_text.borrow_mut() = stage.map(str::to_owned);
+        }
+        InMessage::Outcome {
+            text,
+            tone,
+            duration_ms,
+            seq,
+        } => {
+            ctx.state.show_outcome(
+                &text,
+                OutcomeTone::from_wire(tone.as_deref()),
+                duration_ms.unwrap_or(OUTCOME_DEFAULT_DURATION_MS),
+                seq,
+            );
         }
         InMessage::Visibility { visibility } => {
             ctx.state.visibility.set(visibility);
@@ -1196,6 +1208,7 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
             ctx.state.flash_reject_action.borrow().as_deref(),
         ),
         ctx.state.ring.locate_active(),
+        ctx.state.flash_visible.get(),
     );
     unsafe {
         if should_show {
@@ -1789,7 +1802,7 @@ fn tick(state: &PillState, window: id, dt: f64) {
     rust_pill_shared::flash_banner::tick_banner_timer(state, dt);
     let flash_target = rust_pill_shared::flash_banner_target(
         state.flash_visible.get(),
-        state.flash_action.borrow().is_some() || state.flash_reject_action.borrow().is_some(),
+        state.indicator.keeps_strip.get(),
         tooltip_target > 0.5,
     );
     rust_pill_shared::spring::spring_01(
@@ -1800,78 +1813,8 @@ fn tick(state: &PillState, window: id, dt: f64) {
         dt,
     );
 
-    // Recording <-> paused crossfade driven by the same critically damped
-    // spring as the other pill transitions (settles, never overshoots).
-    let pause_target = if state.phase.get() == Phase::Paused {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.pause_t,
-        &state.pause_velocity,
-        pause_target,
-        SPRING_STIFFNESS,
-        dt,
-    );
-
-    // Cancel + pause controls.
-    let controls_phase = state.phase.get();
-    let show_controls = !state.assistant_active.get()
-        && match controls_phase {
-            // Hover-revealed while recording, pinned open while paused.
-            Phase::Recording => state.hovered.get(),
-            Phase::Paused => true,
-            // Post-recording processing: neither cancel nor pause can still
-            // act on the take, so the controls fade out with the same spring.
-            Phase::Idle | Phase::Loading => false,
-        };
-    let cancel_target = if show_controls { 1.0 } else { 0.0 };
-    rust_pill_shared::spring::spring_01(
-        &state.cancel_t,
-        &state.cancel_velocity,
-        cancel_target,
-        SPRING_STIFFNESS * 2.0,
-        dt,
-    );
-
-    // Inflate animation. The target ramps up partway through the hold (not at
-    // the arm moment), so the pill is already growing while the ring fills and
-    // arming continues that motion instead of starting a new one.
-    let hold_p = rust_pill_shared::long_press_progress(state.long_press_elapsed.get());
-    let inflate_target = rust_pill_shared::inflate_target(
-        hold_p,
-        state.long_press_active.get(),
-        state.dragging.get(),
-    );
-    rust_pill_shared::spring::spring_01(
-        &state.inflate_t,
-        &state.inflate_velocity,
-        inflate_target,
-        DRAG_INFLATE_STIFFNESS,
-        dt,
-    );
-
-    let drag_target = if state.dragging.get() || state.long_press_active.get() {
-        1.0
-    } else {
-        0.0
-    };
-    rust_pill_shared::spring::spring_01(
-        &state.drag_label_t,
-        &state.drag_label_velocity,
-        drag_target,
-        rust_pill_shared::LABEL_SPRING_STIFFNESS,
-        dt,
-    );
-
+    // The AppKit frame steps the shared pause/cancel/scroll, drag-label, inflate and ring springs exactly once through `tick_hold_and_ring`; a second copy here would advance them at twice dt.
     tick_hold_and_ring(state, dt);
-
-    // Auto-scroll to bottom
-    if state.should_stick.get() && state.assistant_active.get() && !state.assistant_compact.get() {
-        let max_scroll = (state.content_height.get() - state.viewport_height.get()).max(0.0);
-        state.scroll_offset.set(max_scroll);
-    }
 }
 
 /// The flame, swaying on its own schedule.
@@ -3146,6 +3089,7 @@ unsafe fn setup(
     let state = Rc::new(PillState {
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
+        press_feedback: rust_pill_shared::PressFeedback::new(),
         visibility: Cell::new(Visibility::WhileActive),
         ui_scale,
         window_mode: Cell::new(WindowMode::Dictation),

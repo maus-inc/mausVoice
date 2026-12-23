@@ -1084,6 +1084,22 @@ mod tests {
         assert_eq!(std::fs::read(&journal).unwrap(), b"journal");
     }
 
+    /// Two migrations sharing a version is silent data loss: `sqlx` records one
+    /// row per version, so the second never runs on a database that already
+    /// applied the first. Order matters for the same reason, because the list is
+    /// applied in the order it is written.
+    #[test]
+    fn migration_versions_are_unique_and_ascending() {
+        let versions: Vec<i64> = migrations().iter().map(|m| m.version).collect();
+        let mut expected = versions.clone();
+        expected.sort_unstable();
+        expected.dedup();
+        assert_eq!(
+            versions, expected,
+            "migrations() must list each version once, in ascending order"
+        );
+    }
+
     #[tokio::test]
     async fn corrupt_sqlite_file_is_quarantined_and_reopened() {
         let temp = TempDb::new();

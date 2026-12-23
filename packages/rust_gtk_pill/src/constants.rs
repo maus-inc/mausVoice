@@ -141,7 +141,6 @@ pub(crate) const WINDOW_W_TYPING: i32 = 600;
 pub(crate) const WINDOW_H_TYPING: i32 = 362; // 14 + 338 + 10
 
 // ── Flash message / toast ────────────────────────────────────────
-pub(crate) const FLASH_DURATION: f64 = 2.5;
 pub(crate) const FLASH_RADIUS: f64 = 12.0;
 pub(crate) const FLASH_ACTION_PADDING_H: f64 = 10.0;
 // ── Fireworks ────────────────────────────────────────────────────
@@ -167,6 +166,4 @@ pub(crate) const TRANSCRIPT_RADIUS: f64 = 10.0;
 pub(crate) const TRANSCRIPT_FONT_SIZE: f64 = 12.0;
 pub(crate) const TRANSCRIPT_MAX_WIDTH: f64 = 440.0;
 
-pub(crate) use rust_pill_shared::{
-    DRAG_INFLATE_STIFFNESS, LONG_PRESS_DURATION, LONG_PRESS_MOVE_THRESHOLD,
-};
+pub(crate) use rust_pill_shared::{LONG_PRESS_DURATION, LONG_PRESS_MOVE_THRESHOLD};
