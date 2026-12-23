@@ -9,29 +9,44 @@ type FakeTimer = { run: () => void; at: number };
 const harness = (minVisibleMs = STAGE_MIN_VISIBLE_MS) => {
   let clock = 0;
   const painted: (string | null)[] = [];
+  const paintedAt: { at: number; text: string | null }[] = [];
   const timers = new Map<FakeTimer, undefined>();
-  const sequencer = createPillStageSequencer((text) => painted.push(text), {
-    minVisibleMs,
-    now: () => clock,
-    setTimer: (run, delayMs) => {
-      const timer: FakeTimer = { run, at: clock + delayMs };
-      timers.set(timer, undefined);
-      return timer as unknown as ReturnType<typeof setTimeout>;
+  const sequencer = createPillStageSequencer(
+    (text) => {
+      painted.push(text);
+      paintedAt.push({ at: clock, text });
     },
-    clearTimer: (timer) => {
-      timers.delete(timer as unknown as FakeTimer);
+    {
+      minVisibleMs,
+      now: () => clock,
+      setTimer: (run, delayMs) => {
+        const timer: FakeTimer = { run, at: clock + delayMs };
+        timers.set(timer, undefined);
+        return timer as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer: (timer) => {
+        timers.delete(timer as unknown as FakeTimer);
+      },
     },
-  });
+  );
   const advance = (ms: number) => {
-    clock += ms;
-    for (const timer of timers.keys()) {
-      if (timer.at <= clock) {
-        timers.delete(timer);
-        timer.run();
-      }
+    const target = clock + ms;
+    const due = [...timers.keys()].filter((timer) => timer.at <= target);
+    due.sort((left, right) => left.at - right.at);
+    for (const timer of due) {
+      timers.delete(timer);
+      clock = timer.at;
+      timer.run();
     }
+    clock = target;
   };
-  return { sequencer, painted, advance, pendingTimers: () => timers.size };
+  return {
+    sequencer,
+    painted,
+    paintedAt,
+    advance,
+    pendingTimers: () => timers.size,
+  };
 };
 
 describe("pill stage sequencing", () => {
@@ -120,6 +135,25 @@ describe("pill stage sequencing", () => {
     sequencer.send("Polishing");
     advance(STAGE_MIN_VISIBLE_MS);
     expect(painted).toEqual(["Transcribing", "Polishing"]);
+  });
+
+  it("paints the timeline one fast take produces", () => {
+    const { sequencer, paintedAt, advance } = harness();
+    sequencer.send("Starting");
+    advance(900);
+    sequencer.send("Transcribing");
+    advance(60);
+    sequencer.send("Polishing");
+    advance(40);
+    sequencer.send("Inserting");
+    advance(930);
+    sequencer.send(null);
+    expect(paintedAt).toEqual([
+      { at: 0, text: "Starting" },
+      { at: 900, text: "Transcribing" },
+      { at: 1_350, text: "Inserting" },
+      { at: 1_930, text: null },
+    ]);
   });
 
   it("drops a queued label when the newest request is the one on screen", () => {

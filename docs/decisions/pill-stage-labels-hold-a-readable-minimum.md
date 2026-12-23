@@ -56,6 +56,7 @@ after a take.
   before it is painted. Should that read badly, the next move is to hold the clear for one
   bounded hold, not to grow the number here.
 - The renderer side is covered by `apps/desktop/src/utils/__tests__/pill-stage-sequence.test.ts`
-  and `apps/desktop/src/utils/__tests__/overlay.utils.test.ts`. The shipped GTK pill paints
-  whatever text arrives, which the scenario in
+  and `apps/desktop/src/utils/__tests__/overlay.utils.test.ts`. The first asserts the paint
+  times of one fast take, where Polishing collapses into Inserting and the clear lands at
+  once. The shipped GTK pill paints whatever text arrives, which the scenario in
   `docs/visual-verification/pill-scenarios/dictation-local-lifecycle.json` already records.
