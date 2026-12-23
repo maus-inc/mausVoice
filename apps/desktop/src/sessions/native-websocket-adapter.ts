@@ -90,90 +90,113 @@ export class NativeWebSocketAdapter {
         maxFrameSize: 256 * 1_024,
       });
       this.nativeSocket = nativeSocket;
-      if (this.connectionTimer) clearTimeout(this.connectionTimer);
-      this.connectionTimer = null;
-      const pendingMessages: NativeMessage[] = [];
-      const removeListener = nativeSocket.addListener((message) => {
-        // `addListener` synchronously replays frames buffered before JS could
-        // subscribe. Match browser WebSocket ordering: OPEN/onopen must happen
-        // before those messages are delivered, otherwise protocol handlers can
-        // try to send while this adapter still reports CONNECTING.
-        if (
-          this.readyState === WebSocket.CONNECTING &&
-          typeof message !== "string"
-        ) {
-          if (message.type !== "Close") {
-            pendingMessages.push(message);
-            return;
-          }
-        }
-        // tauri-plugin-websocket serializes a failed native read as a bare
-        // string, although its TypeScript declaration only lists frames.
-        // Surface that transport failure as the browser-compatible error/close
-        // pair instead of silently dropping it as an unknown message.
-        if (typeof message === "string") {
-          this.onerror?.call(this as unknown as WebSocket, new Event("error"));
-          this.finishClose(1006, "WebSocket read failed");
-          return;
-        }
-        if (message.type === "Close") {
-          this.finishClose(
-            message.data?.code ?? 1000,
-            message.data?.reason ?? "",
-          );
-          return;
-        }
-        if (message.type === "Ping" || message.type === "Pong") return;
-        const data = toMessageData(message);
-        if (data === null) return;
-        this.onmessage?.call(
-          this as unknown as WebSocket,
-          new MessageEvent("message", { data }),
-        );
-      });
-      // The plugin replays buffered frames inside addListener before returning
-      // its disposer. A queued Close/read error can therefore close this adapter
-      // before `removeListener` is assigned; clean up the returned disposer and
-      // do not transition the already-closed socket back to OPEN.
-      if (this.readyState === WebSocket.CLOSED) {
-        removeListener();
-        if (this.closing) void nativeSocket.disconnect().catch(() => undefined);
-        return;
-      }
-      this.removeListener = removeListener;
-      if (this.closing) {
-        void nativeSocket.disconnect().catch(() => undefined);
-        this.finishClose(1000, "Disconnected by client");
-        return;
-      }
-      this.readyState = WebSocket.OPEN;
-      this.onopen?.call(this as unknown as WebSocket, new Event("open"));
-      if (this.readyState !== WebSocket.OPEN) return;
-      for (const message of pendingMessages) {
-        if (this.readyState !== WebSocket.OPEN) break;
-        const data = toMessageData(message);
-        if (data === null) continue;
-        this.onmessage?.call(
-          this as unknown as WebSocket,
-          new MessageEvent("message", { data }),
-        );
-      }
+      this.clearConnectionTimer();
+      this.subscribeToNativeSocket(nativeSocket);
     } catch {
-      if (this.connectionTimer) clearTimeout(this.connectionTimer);
-      this.connectionTimer = null;
-      const failedSocket = this.nativeSocket;
-      this.nativeSocket = null;
-      this.removeListener?.();
-      this.removeListener = null;
-      if (this.readyState !== WebSocket.CLOSED) {
-        this.closing = true;
-        this.readyState = WebSocket.CLOSING;
-      }
-      void failedSocket?.disconnect().catch(() => undefined);
-      if (this.readyState === WebSocket.CLOSED) return;
-      this.onerror?.call(this as unknown as WebSocket, new Event("error"));
-      this.finishClose(1006, "WebSocket connection failed");
+      this.handleConnectionFailure();
     }
+  }
+
+  private subscribeToNativeSocket(
+    nativeSocket: Awaited<ReturnType<typeof NativeWebSocket.connect>>,
+  ): void {
+    const pendingMessages: NativeMessage[] = [];
+    const removeListener = nativeSocket.addListener((message) => {
+      this.receiveNativeMessage(message, pendingMessages);
+    });
+    // The plugin replays buffered frames inside addListener before returning
+    // its disposer. A queued Close/read error can therefore close this adapter
+    // before `removeListener` is assigned; clean up the returned disposer and
+    // do not transition the already-closed socket back to OPEN.
+    if (this.readyState === WebSocket.CLOSED) {
+      removeListener();
+      if (this.closing) void nativeSocket.disconnect().catch(() => undefined);
+      return;
+    }
+    this.removeListener = removeListener;
+    if (this.closing) {
+      void nativeSocket.disconnect().catch(() => undefined);
+      this.finishClose(1000, "Disconnected by client");
+      return;
+    }
+    this.openNativeSocket(pendingMessages);
+  }
+
+  private receiveNativeMessage(
+    message: NativeMessage,
+    pendingMessages: NativeMessage[],
+  ): void {
+    // `addListener` synchronously replays frames buffered before JS could
+    // subscribe. Match browser WebSocket ordering: OPEN/onopen must happen
+    // before those messages are delivered, otherwise protocol handlers can
+    // try to send while this adapter still reports CONNECTING.
+    const queueBeforeOpen =
+      this.readyState === WebSocket.CONNECTING &&
+      typeof message !== "string" &&
+      message.type !== "Close";
+    if (queueBeforeOpen) {
+      pendingMessages.push(message as NativeMessage);
+      return;
+    }
+    this.dispatchNativeMessage(message);
+  }
+
+  private dispatchNativeMessage(message: NativeMessage): void {
+    // tauri-plugin-websocket serializes a failed native read as a bare
+    // string, although its TypeScript declaration only lists frames.
+    // Surface that transport failure as the browser-compatible error/close
+    // pair instead of silently dropping it as an unknown message.
+    if (typeof message === "string") {
+      this.onerror?.call(this as unknown as WebSocket, new Event("error"));
+      this.finishClose(1006, "WebSocket read failed");
+      return;
+    }
+    if (message.type === "Close") {
+      this.finishClose(message.data?.code ?? 1000, message.data?.reason ?? "");
+      return;
+    }
+    if (message.type === "Ping" || message.type === "Pong") return;
+    const data = toMessageData(message);
+    if (data !== null) this.emitMessage(data);
+  }
+
+  private openNativeSocket(pendingMessages: NativeMessage[]): void {
+    this.readyState = WebSocket.OPEN;
+    this.onopen?.call(this as unknown as WebSocket, new Event("open"));
+    if (this.readyState !== WebSocket.OPEN) return;
+    for (const message of pendingMessages) {
+      if (this.readyState !== WebSocket.OPEN) break;
+      const data = toMessageData(message);
+      if (data !== null) this.emitMessage(data);
+    }
+  }
+
+  private emitMessage(data: string | ArrayBuffer): void {
+    this.onmessage?.call(
+      this as unknown as WebSocket,
+      new MessageEvent("message", { data }),
+    );
+  }
+
+  private clearConnectionTimer(): void {
+    if (this.connectionTimer) clearTimeout(this.connectionTimer);
+    this.connectionTimer = null;
+  }
+
+  private handleConnectionFailure(): void {
+    this.clearConnectionTimer();
+    const failedSocket = this.nativeSocket;
+    this.nativeSocket = null;
+    this.removeListener?.();
+    this.removeListener = null;
+    if (this.readyState !== WebSocket.CLOSED) {
+      this.closing = true;
+      this.readyState = WebSocket.CLOSING;
+    }
+    void failedSocket?.disconnect().catch(() => undefined);
+    if (this.readyState === WebSocket.CLOSED) return;
+    this.onerror?.call(this as unknown as WebSocket, new Event("error"));
+    this.finishClose(1006, "WebSocket connection failed");
   }
 
   send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
