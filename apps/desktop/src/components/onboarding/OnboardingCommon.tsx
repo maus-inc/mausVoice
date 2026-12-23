@@ -319,6 +319,12 @@ const StagePane = ({
         bgcolor: isDark ? highlight(0.018) : ink(0.024),
         backgroundImage: studioSurface,
         borderRadius: RADIUS_STAGE,
+        border: isDark
+          ? `1px solid ${highlight(0.048)}`
+          : `1px solid ${ink(0.045)}`,
+        boxShadow: isDark
+          ? `inset 0 1px 0 ${highlight(0.06)}, inset 0 -1px 0 ${ink(0.4)}`
+          : `inset 0 1px 0 ${highlight(0.75)}, inset 0 -1px 0 ${ink(0.03)}`,
         minWidth: 0,
         minHeight: stackBelowMd
           ? { xs: 256, md: "min(460px, 100%)" }

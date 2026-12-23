@@ -1,13 +1,14 @@
-import { Collapse, Stack, Typography, useMediaQuery } from "@mui/material";
-import { useEffect, useState } from "react";
+import { Stack, Typography, useMediaQuery } from "@mui/material";
+import { useState } from "react";
 import { FormattedMessage } from "react-intl";
 import { useSearchParams } from "react-router-dom";
-import { TransitionGroup } from "react-transition-group";
 import { useOnExit } from "../../hooks/helper.hooks";
 import { useConsumeQueryParams } from "../../hooks/navigation.hooks";
 import { INITIAL_LOGIN_STATE, LoginMode } from "../../state/login.state";
 import { produceAppState, useAppStore } from "../../store";
 import { reducedMotionQuery } from "../../styles/motion";
+import { Logo } from "../common/Logo";
+import { AnimatedStatusSwap } from "../onboarding/AnimatedStatusSwap";
 import { ResetPasswordForm } from "./ResetPasswordForm";
 import { ResetSentForm } from "./ResetSentForm";
 import { SignInForm } from "./SignInForm";
@@ -32,9 +33,15 @@ type LoginFormProps = {
   defaultMode?: LoginMode;
 };
 
-const useLoginCollapseTimeout = (animate: boolean): number => {
-  const prefersReducedMotion = useMediaQuery(reducedMotionQuery);
-  return animate && !prefersReducedMotion ? 400 : 0;
+const resolveHeading = (mode: LoginMode) => {
+  if (mode === "signUp") return <FormattedMessage defaultMessage="Sign up" />;
+  if (mode === "resetPassword") {
+    return <FormattedMessage defaultMessage="Reset password" />;
+  }
+  if (mode === "passwordResetSent") {
+    return <FormattedMessage defaultMessage="Email sent" />;
+  }
+  return <FormattedMessage defaultMessage="Sign in" />;
 };
 
 export const LoginForm = ({
@@ -49,14 +56,9 @@ export const LoginForm = ({
     }
   });
 
-  const [animate, setAnimate] = useState(false);
-  useEffect(() => {
-    setAnimate(true);
-  }, []);
-
   const mode = useMode();
   const errorMessage = useAppStore((state) => state.login.errorMessage);
-  const timeout = useLoginCollapseTimeout(animate);
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
 
   useOnExit(() => {
     produceAppState((draft) => {
@@ -64,9 +66,9 @@ export const LoginForm = ({
     });
   });
 
-  useConsumeQueryParams(["mode"], ([mode]) => {
+  useConsumeQueryParams(["mode"], ([nextMode]) => {
     produceAppState((draft) => {
-      const mapped = mapMode(mode);
+      const mapped = mapMode(nextMode);
       if (mapped) {
         draft.login.mode = mapped;
       }
@@ -74,55 +76,48 @@ export const LoginForm = ({
   });
 
   return (
-    <Stack spacing={1.5}>
-      <Typography
-        variant="body1"
-        sx={{
-          fontWeight: "bold",
-        }}
-      >
-        {mode === "signIn" && <FormattedMessage defaultMessage="Sign in" />}
-        {mode === "signUp" && <FormattedMessage defaultMessage="Sign up" />}
-        {mode === "resetPassword" && (
-          <FormattedMessage defaultMessage="Reset password" />
-        )}
-        {mode === "passwordResetSent" && (
-          <FormattedMessage defaultMessage="Email sent" />
-        )}
-      </Typography>
+    <Stack spacing={3}>
+      <Stack spacing={1.25} sx={{ alignItems: "center", textAlign: "center" }}>
+        <Logo width="2.25rem" height="2.25rem" />
+        <AnimatedStatusSwap
+          swapKey={mode}
+          reducedMotion={reducedMotion}
+          yOffset={4}
+        >
+          <Typography
+            component="h1"
+            sx={{
+              fontSize: "1.375rem",
+              fontWeight: 560,
+              letterSpacing: "-0.025em",
+              lineHeight: 1.15,
+              color: "text.primary",
+            }}
+          >
+            {resolveHeading(mode)}
+          </Typography>
+        </AnimatedStatusSwap>
+      </Stack>
 
-      <TransitionGroup>
-        {mode === "signIn" && (
-          <Collapse key="signIn" timeout={timeout} unmountOnExit>
-            <SignInForm />
-          </Collapse>
-        )}
-        {mode === "signUp" && (
-          <Collapse key="signUp" timeout={timeout} unmountOnExit>
-            <SignUpForm hideModeSwitch={hideModeSwitch} />
-          </Collapse>
-        )}
-        {mode === "resetPassword" && (
-          <Collapse key="resetPassword" timeout={timeout} unmountOnExit>
-            <ResetPasswordForm />
-          </Collapse>
-        )}
-        {mode === "passwordResetSent" && (
-          <Collapse key="passwordResetSent" timeout={timeout} unmountOnExit>
-            <ResetSentForm />
-          </Collapse>
-        )}
-      </TransitionGroup>
+      <AnimatedStatusSwap
+        swapKey={`form-${mode}`}
+        reducedMotion={reducedMotion}
+        yOffset={6}
+      >
+        {mode === "signIn" && <SignInForm />}
+        {mode === "signUp" && <SignUpForm hideModeSwitch={hideModeSwitch} />}
+        {mode === "resetPassword" && <ResetPasswordForm />}
+        {mode === "passwordResetSent" && <ResetSentForm />}
+      </AnimatedStatusSwap>
 
       <TermsNotice />
 
       {errorMessage && (
         <Typography
           role="alert"
+          variant="caption"
           color="error"
-          sx={{
-            textAlign: "center",
-          }}
+          sx={{ textAlign: "center" }}
         >
           {errorMessage}
         </Typography>

@@ -4,18 +4,24 @@ import { ThemeProvider } from "@mui/material/styles";
 import React, { useMemo } from "react";
 import { IntlProvider } from "react-intl";
 import { getIntlConfig } from "../i18n";
-import { THEME_PROVIDER_CONFIG, theme } from "../theme";
+import {
+  THEME_COLOR_SCHEME_SELECTOR,
+  THEME_PROVIDER_CONFIG,
+  theme,
+} from "../theme";
 import { applyDomMutationGuards } from "../utils/dom-guard.utils";
 import {
   installGlobalErrorOverlay,
   paintFatalError,
 } from "../utils/global-error-overlay.utils";
 import { getOrCreateReactRoot } from "../utils/react-root.utils";
+import { installThemeSchemeGuard } from "../utils/theme-transition.utils";
 import { PreviewApp } from "./PreviewApp";
 import { applyPreviewScenario, previewScenarioFromLocation } from "./runtime";
 
 installGlobalErrorOverlay();
 applyDomMutationGuards();
+installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
 applyPreviewScenario(previewScenarioFromLocation(window.location));
 
 const rootElement = document.getElementById("root") as HTMLElement;

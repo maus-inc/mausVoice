@@ -35,6 +35,7 @@ import {
   Skeleton,
   Stack,
   Typography,
+  useTheme,
 } from "@mui/material";
 import {
   useCallback,
@@ -773,9 +774,12 @@ const ModeToggleGroup = ({
   onModeChange: (nextMode: TranscriptionMode) => void;
   modeRadioRefs: React.RefObject<Array<HTMLButtonElement | null>>;
 }) => {
+  const theme = useTheme();
   const thumbId = useId();
   const reducedMotion = useMediaQuery(reducedMotionQuery);
-  const activeBg = isDark ? highlight(0.13) : "background.paper";
+  const activeBg = isDark
+    ? highlight(0.13)
+    : (theme.vars?.palette.background.paper ?? theme.palette.background.paper);
   const activeShadow = isDark
     ? `inset 0 1px 0 ${highlight(0.12)}, 0 1px 2px ${ink(0.45)}`
     : `0 1px 2px ${ink(0.08)}, 0 0 0 0.5px ${ink(0.07)}`;
@@ -835,6 +839,7 @@ const ModeToggleGroup = ({
               fontWeight: selected ? 580 : 500,
               color: selected ? "text.primary" : "text.secondary",
               whiteSpace: "nowrap",
+              userSelect: "none",
               transition: cssTransition("color", duration.fast, easeOutQuint),
               "&:hover": {
                 color: "text.primary",

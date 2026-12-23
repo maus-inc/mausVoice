@@ -1,102 +1,100 @@
-import { Button, IconButton, Link, Stack, TextField } from "@mui/material";
+import { Button, Link, Stack } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { setMode, submitSignIn } from "../../actions/login.actions";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { produceAppState, useAppStore } from "../../store";
 import {
   getCanSubmitLogin,
   getShouldShowEmailForm,
 } from "../../utils/login.utils";
-import { useState } from "react";
-import { Visibility, VisibilityOff } from "@mui/icons-material";
+import { getOnboardingPrimaryButtonSx } from "../onboarding/onboarding-styles";
+import { LoginEmailField, LoginPasswordField } from "./login-fields";
 
-export const SignInForm = () => {
-  const [passwordVisible, setPasswordVisible] = useState(false);
+type SignInFormProps = {
+  hideModeSwitch?: boolean;
+};
 
+export const SignInForm = ({ hideModeSwitch = false }: SignInFormProps) => {
+  const isDark = useIsDarkMode();
   const email = useAppStore((state) => state.login.email);
   const password = useAppStore((state) => state.login.password);
-  const canSubmit = useAppStore((state) => getCanSubmitLogin(state));
   const showEmailForm = useAppStore((state) => getShouldShowEmailForm(state));
+  const canSubmit = useAppStore((state) => getCanSubmitLogin(state));
 
-  const handleClickReset = () => {
-    setMode("resetPassword");
-  };
-
-  const handleClickRegister = () => {
-    setMode("signUp");
-  };
-
-  const handleChangeEmail = (event: React.ChangeEvent<HTMLInputElement>) => {
-    produceAppState((state) => {
-      state.login.email = event.target.value;
-    });
-  };
-
-  const handleChangePassword = (event: React.ChangeEvent<HTMLInputElement>) => {
-    produceAppState((state) => {
-      state.login.password = event.target.value;
-    });
-  };
-
-  const handleSubmit = async () => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canSubmit) return;
     await submitSignIn();
   };
 
   return (
-    <Stack spacing={2}>
+    <Stack component="form" onSubmit={handleSubmit} spacing={2}>
       {showEmailForm && (
         <>
-          <TextField
-            label={<FormattedMessage defaultMessage="Email" />}
-            type="email"
-            fullWidth
+          <LoginEmailField
             value={email}
-            onChange={handleChangeEmail}
-            size="small"
+            onChange={(value) => {
+              produceAppState((state) => {
+                state.login.email = value;
+              });
+            }}
           />
-          <TextField
+          <LoginPasswordField
             label={<FormattedMessage defaultMessage="Password" />}
-            type={passwordVisible ? "text" : "password"}
-            fullWidth
             value={password}
-            onChange={handleChangePassword}
-            size="small"
-            slotProps={{
-              input: {
-                endAdornment: (
-                  <IconButton
-                    onClick={() => setPasswordVisible((v) => !v)}
-                    tabIndex={-1}
-                    size="small"
-                  >
-                    {!passwordVisible ? <VisibilityOff /> : <Visibility />}
-                  </IconButton>
-                ),
-              },
+            autoComplete="current-password"
+            onChange={(value) => {
+              produceAppState((state) => {
+                state.login.password = value;
+              });
             }}
           />
 
           <Button
+            type="submit"
             variant="contained"
             fullWidth
             disabled={!canSubmit}
-            onClick={handleSubmit}
+            sx={(theme) => ({
+              mt: 0.5,
+              ...getOnboardingPrimaryButtonSx(isDark, theme),
+            })}
           >
             <FormattedMessage defaultMessage="Log in" />
           </Button>
 
           <Stack
             direction="row"
-            spacing={1}
-            sx={{
-              justifyContent: "space-between",
-            }}
+            sx={{ justifyContent: "space-between", alignItems: "center" }}
           >
-            <Link component="button" onClick={handleClickReset}>
+            <Link
+              component="button"
+              type="button"
+              variant="caption"
+              underline="hover"
+              onClick={() => setMode("resetPassword")}
+              sx={{
+                color: "text.secondary",
+                "&:hover": { color: "text.primary" },
+              }}
+            >
               <FormattedMessage defaultMessage="Forgot?" />
             </Link>
-            <Link component="button" onClick={handleClickRegister}>
-              <FormattedMessage defaultMessage="Create account" />
-            </Link>
+            {!hideModeSwitch && (
+              <Link
+                component="button"
+                type="button"
+                variant="caption"
+                underline="hover"
+                onClick={() => setMode("signUp")}
+                sx={{
+                  color: "text.secondary",
+                  "&:hover": { color: "text.primary" },
+                }}
+              >
+                <FormattedMessage defaultMessage="Create account" />
+              </Link>
+            )}
           </Stack>
         </>
       )}

@@ -1,62 +1,53 @@
-import { ArrowBack } from "@mui/icons-material";
-import { Button, Stack, TextField, Typography } from "@mui/material";
+import { Button, Stack, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
-import { setMode, submitResetPassword } from "../../actions/login.actions";
+import { submitResetPassword } from "../../actions/login.actions";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { produceAppState, useAppStore } from "../../store";
 import { getCanSubmitResetPassword } from "../../utils/login.utils";
+import { getOnboardingPrimaryButtonSx } from "../onboarding/onboarding-styles";
+import { LoginBackToSignInButton, LoginEmailField } from "./login-fields";
 
 export const ResetPasswordForm = () => {
+  const isDark = useIsDarkMode();
   const email = useAppStore((state) => state.login.email);
   const canSubmit = useAppStore((state) => getCanSubmitResetPassword(state));
 
-  const handleClickBack = () => {
-    setMode("signIn");
-  };
-
-  const handleChangeEmail = (event: React.ChangeEvent<HTMLInputElement>) => {
-    produceAppState((state) => {
-      state.login.email = event.target.value;
-    });
-  };
-
-  const handleSubmit = async () => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!canSubmit) return;
     await submitResetPassword();
   };
 
   return (
-    <Stack
-      spacing={2}
-      sx={{
-        alignItems: "center",
-      }}
-    >
+    <Stack component="form" onSubmit={handleSubmit} spacing={2}>
       <Typography
         variant="body2"
-        sx={{
-          textAlign: "center",
-        }}
+        color="text.secondary"
+        sx={{ textAlign: "center", lineHeight: 1.5 }}
       >
         <FormattedMessage defaultMessage="Enter your email and we'll send a reset link." />
       </Typography>
-      <TextField
-        label={<FormattedMessage defaultMessage="Email" />}
-        type="email"
-        fullWidth
+      <LoginEmailField
         value={email}
-        onChange={handleChangeEmail}
-        size="small"
+        onChange={(value) => {
+          produceAppState((state) => {
+            state.login.email = value;
+          });
+        }}
       />
       <Button
+        type="submit"
         variant="contained"
         fullWidth
         disabled={!canSubmit}
-        onClick={handleSubmit}
+        sx={(theme) => ({
+          mt: 0.5,
+          ...getOnboardingPrimaryButtonSx(isDark, theme),
+        })}
       >
         <FormattedMessage defaultMessage="Send reset link" />
       </Button>
-      <Button size="small" startIcon={<ArrowBack />} onClick={handleClickBack}>
-        <FormattedMessage defaultMessage="Back" />
-      </Button>
+      <LoginBackToSignInButton />
     </Stack>
   );
 };

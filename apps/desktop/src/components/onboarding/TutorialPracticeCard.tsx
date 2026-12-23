@@ -494,6 +494,7 @@ const TemplateTabButton = ({
         color: visual.color,
         bgcolor: "transparent",
         whiteSpace: "nowrap",
+        userSelect: "none",
         cursor: "pointer",
         transition: cssTransition("color", duration.fast, easeOutQuint),
       }}

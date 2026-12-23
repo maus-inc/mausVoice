@@ -118,7 +118,7 @@ const SettingsTogglePreview = ({
           height: "18px",
           borderRadius: RADIUS_PILL,
           bgcolor: highlight(0.98),
-          boxShadow: `0 1px 3px ${ink(0.26)}`,
+          boxShadow: `inset 0 1px 0 ${highlight(1)}, 0 1px 3px ${ink(0.28)}, 0 0 0 0.5px ${ink(0.06)}`,
           transform: authorized ? "translateX(18px)" : "translateX(0)",
           transition: cssTransition("transform", duration.base, easeOutQuint),
         }}
@@ -153,7 +153,10 @@ const SettingsWindowTitlebar = ({
             width: "8px",
             height: "8px",
             borderRadius: RADIUS_PILL,
-            bgcolor: isDark ? highlight(0.18) : ink(0.16),
+            bgcolor: isDark ? highlight(0.16) : ink(0.14),
+            boxShadow: isDark
+              ? `inset 0 1px 0 ${highlight(0.14)}`
+              : `inset 0 1px 0 ${highlight(0.4)}`,
           }}
         />
       ))}

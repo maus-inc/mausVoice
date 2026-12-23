@@ -20,6 +20,7 @@ import {
   springSoft,
 } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
+import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { KeyPressSimulator } from "../common/KeyPressSimulator";
@@ -337,6 +338,8 @@ const KeybindingsCard = ({
       sx={{
         width: "100%",
         maxWidth: 340,
+        pt: 2,
+        borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
         alignItems: "center",
         justifyContent: "space-between",
       }}

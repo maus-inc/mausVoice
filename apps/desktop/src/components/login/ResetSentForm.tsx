@@ -1,31 +1,16 @@
-import { ArrowBack } from "@mui/icons-material";
-import { Button, Stack, Typography } from "@mui/material";
+import { Stack, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
-import { setMode } from "../../actions/login.actions";
+import { LoginBackToSignInButton } from "./login-fields";
 
-export const ResetSentForm = () => {
-  const handleClickBack = () => {
-    setMode("signIn");
-  };
-
-  return (
-    <Stack
-      spacing={2}
-      sx={{
-        alignItems: "center",
-      }}
+export const ResetSentForm = () => (
+  <Stack spacing={2.5} sx={{ alignItems: "center" }}>
+    <Typography
+      variant="body2"
+      color="text.secondary"
+      sx={{ textAlign: "center", maxWidth: 300, lineHeight: 1.5 }}
     >
-      <Typography
-        variant="body2"
-        sx={{
-          textAlign: "center",
-        }}
-      >
-        <FormattedMessage defaultMessage="An email has been sent to you with a link to reset your password." />
-      </Typography>
-      <Button size="small" startIcon={<ArrowBack />} onClick={handleClickBack}>
-        <FormattedMessage defaultMessage="Back" />
-      </Button>
-    </Stack>
-  );
-};
+      <FormattedMessage defaultMessage="An email has been sent to you with a link to reset your password." />
+    </Typography>
+    <LoginBackToSignInButton />
+  </Stack>
+);

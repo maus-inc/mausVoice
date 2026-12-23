@@ -1,45 +1,99 @@
-import { Button, Card, Stack } from "@mui/material";
+import { Box, Button, Stack, useMediaQuery } from "@mui/material";
 import { ArrowLeft } from "lucide-react";
 import { FormattedMessage } from "react-intl";
 import { Link } from "react-router-dom";
-import { hairline } from "../../styles/shadows";
+import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { useAppStore } from "../../store";
+import {
+  cssEase,
+  cssTransition,
+  duration,
+  easeOutQuint,
+  reducedMotionQuery,
+} from "../../styles/motion";
+import { RADIUS_CONTROL } from "../../styles/radii";
+import { getOnboardingStageCardSx } from "../onboarding/onboarding-styles";
+import { VectorField } from "../welcome/VectorField";
 import { LoginForm } from "./LoginForm";
 
 export default function LoginPage() {
+  const isDark = useIsDarkMode();
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
+  const mode = useAppStore((state) => state.login.mode);
+  const showExitBack = mode !== "resetPassword" && mode !== "passwordResetSent";
+
   return (
-    <Stack sx={{ p: 2, minHeight: "100%", pb: { xs: 4, md: 8 } }}>
+    <Box
+      component="main"
+      sx={{
+        position: "relative",
+        minHeight: "100%",
+        width: "100%",
+        display: "flex",
+        flexDirection: "column",
+        overflow: "hidden",
+      }}
+    >
+      <VectorField />
       <Stack
-        spacing={2}
+        spacing={2.5}
         sx={{
+          position: "relative",
+          zIndex: 1,
           alignItems: "center",
           m: "auto",
+          px: 2.5,
+          py: { xs: 4, md: 6 },
           width: "100%",
-          maxWidth: 520,
+          maxWidth: 440,
+          "@keyframes loginCardSettle": {
+            from: { opacity: 0.92, transform: "translateY(8px)" },
+            to: { opacity: 1, transform: "translateY(0)" },
+          },
+          animation: reducedMotion
+            ? "none"
+            : `loginCardSettle 320ms ${cssEase(easeOutQuint)} both`,
         }}
       >
-        <Card
+        <Box
           sx={{
-            p: { xs: 2, sm: 4 },
-            boxShadow: "none",
-            border: (theme) =>
-              theme.palette.mode === "dark"
-                ? hairline.dark()
-                : hairline.light(),
+            p: { xs: 3, sm: 4 },
             width: "100%",
             overflow: "hidden",
-            borderRadius: 2.5,
+            ...getOnboardingStageCardSx(isDark),
           }}
         >
           <LoginForm />
-        </Card>
-        <Button
-          component={Link}
-          to="/"
-          startIcon={<ArrowLeft size={16} strokeWidth={2} />}
-        >
-          <FormattedMessage defaultMessage="Go back" />
-        </Button>
+        </Box>
+        {showExitBack && (
+          <Button
+            component={Link}
+            to="/"
+            size="small"
+            startIcon={<ArrowLeft size={15} strokeWidth={1.9} />}
+            sx={{
+              color: "text.secondary",
+              fontWeight: 500,
+              borderRadius: RADIUS_CONTROL,
+              px: 1.5,
+              minHeight: 32,
+              userSelect: "none",
+              transition: cssTransition("color", duration.fast),
+              "& .MuiButton-startIcon": {
+                transition: cssTransition(
+                  "transform",
+                  duration.fast,
+                  easeOutQuint,
+                ),
+              },
+              "&:hover": { color: "text.primary", bgcolor: "transparent" },
+              "&:hover .MuiButton-startIcon": { transform: "translateX(-2px)" },
+            }}
+          >
+            <FormattedMessage defaultMessage="Go back" />
+          </Button>
+        )}
       </Stack>
-    </Stack>
+    </Box>
   );
 }

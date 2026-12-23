@@ -23,7 +23,7 @@ import {
   reducedMotionQuery,
 } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
-import { flatCtaShadowSx } from "../../styles/shadows";
+import { flatCtaShadowSx, hairline } from "../../styles/shadows";
 import { commands } from "@maus-inc/desktop-native-apis";
 import { subscribeDeviceChange } from "../../utils/device-change.utils";
 import { trackButtonClick } from "../../utils/analytics.utils";
@@ -408,7 +408,12 @@ const MicCardFooter = ({
   <Stack
     direction="row"
     spacing={1.5}
-    sx={{ alignItems: "center", justifyContent: "space-between", pt: 0.5 }}
+    sx={{
+      alignItems: "center",
+      justifyContent: "space-between",
+      pt: 2,
+      borderTop: isDark ? hairline.dark(0.08) : hairline.light(0.08),
+    }}
   >
     <Stack
       direction="row"
