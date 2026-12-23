@@ -8,7 +8,10 @@ import {
 
 const invokeMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@tauri-apps/api/core", () => ({
+// Keep the real exports: the repo layer the boundary push goes through imports more
+// than `invoke` from core at load time.
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
   invoke: invokeMock,
 }));
 

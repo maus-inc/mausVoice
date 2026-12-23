@@ -427,8 +427,11 @@ impl BoundaryInfluence {
     }
 
     /// Whether this frame asks the renderer to draw anything different.
+    ///
+    /// A press counts even when both scales are exactly 1.0: equal presses cancel
+    /// in the taper, and the contour still dents (see `engaged_depths`).
     pub fn deformed(&self) -> bool {
-        self.scale_x != 1.0 || self.scale_y != 1.0
+        self.scale_x != 1.0 || self.scale_y != 1.0 || self.press_x > 0.0 || self.press_y > 0.0
     }
 
     /// Whether any emphasis channel is non-zero.
@@ -2788,9 +2791,10 @@ impl PillTransform {
         (c + (x - c) * s, w * s)
     }
 
-    /// Whether the renderer has to push a transform before drawing.
+    /// Whether the renderer has to push a transform before drawing. A press counts
+    /// even when both scales are exactly 1.0, as on [`BoundaryInfluence::deformed`].
     pub fn deformed(&self) -> bool {
-        self.scale_x != 1.0 || self.scale_y != 1.0
+        self.scale_x != 1.0 || self.scale_y != 1.0 || self.press_x > 0.0 || self.press_y > 0.0
     }
 
     /// Whether any emphasis channel is non-zero.
@@ -3005,6 +3009,9 @@ mod tests {
         transform.depth_x = press;
         transform.depth_y = press;
         assert!(transform.has_deformed_contour());
+        // The scales are exactly 1.0 here, so a scale test alone reports no deformation.
+        assert_eq!((transform.scale_x, transform.scale_y), (1.0, 1.0));
+        assert!(transform.deformed());
     }
 
     #[test]

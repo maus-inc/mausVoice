@@ -1,8 +1,12 @@
 // Serializes replaceable native preferences. A slow call is bounded so newer
 // choices can proceed; if it eventually lands out of order, send the current
 // choice again. Limit unresolved native calls because a timeout does not cancel
-// them. Failed or timed-out writes retry with bounded backoff when a slot is
-// available; a timeout does not free the slot occupied by its underlying call.
+// them. The native commands behind these pushes share one process-wide delivery
+// lock (`pill_preferences::with_delivery`), so a call sent past a hung one would
+// only queue behind it on the Rust side. The cap keeps those from piling up, and
+// the newest choice goes out as soon as a call settles. Failed or timed-out writes
+// retry with bounded backoff when a slot is available; a timeout does not free the
+// slot occupied by its underlying call.
 // This is process-local and does not imply a native paint ack.
 class PushTimeout extends Error {
   constructor(ms: number) {

@@ -868,6 +868,11 @@ impl Gfx {
     }
 
     /// Round-cap, round-join stroke style shared by every line draw.
+    ///
+    /// A failure here is cosmetic. `None` is the default stroke that every caller
+    /// already passes through `style.as_ref()`, so the frame is not tallied as
+    /// incomplete: tallying it would suppress every later brush in the frame and make
+    /// a persistent failure reject, and redraw, every frame.
     fn round_stroke_style(&self) -> Option<ID2D1StrokeStyle> {
         unsafe {
             self.factory
@@ -880,9 +885,6 @@ impl Gfx {
                     },
                     None,
                 )
-                .map_err(|_| {
-                    self.frame_incomplete.skip();
-                })
                 .ok()
         }
     }

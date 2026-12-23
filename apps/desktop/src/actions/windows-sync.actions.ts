@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PillLoadingIndicator, PillPlacement } from "@maus-inc/types";
+import { getNativeRepo } from "../repos";
 
 /**
  * Re-registers the global keyboard hook after a Windows sleep/wake or
@@ -51,7 +52,7 @@ export const pushPillLoadingIndicatorToNative = async (
 export const pushPillBoundaryDeformationToNative = async (
   enabled: boolean,
 ): Promise<void> => {
-  await invoke("set_pill_boundary_deformation", { enabled });
+  await getNativeRepo().setPillBoundaryDeformation(enabled);
 };
 
 /**
