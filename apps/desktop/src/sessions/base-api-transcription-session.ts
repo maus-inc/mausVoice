@@ -60,6 +60,7 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
   private batchFallback: BatchTranscriptionSession | null = null;
   private batchFallbackWarning: string | null = null;
   private recoverySession: BatchTranscriptionSession | null = null;
+  private recoveryAbortController: AbortController | null = null;
   private transcriptionPrefsSnapshot: RecordingSessionOptions["transcriptionPrefsSnapshot"];
   private cancellationRequested = false;
   private lifecycleGeneration = 0;
@@ -180,6 +181,8 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     this.batchFallback?.cleanup();
     this.batchFallback = null;
     this.batchFallbackWarning = null;
+    this.recoveryAbortController?.abort();
+    this.recoveryAbortController = null;
     this.recoverySession?.cleanup();
     this.recoverySession = null;
   }
@@ -269,7 +272,9 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     const recoveryWarning = realtimeBatchRecoveryAttemptWarning(
       this.providerLabel,
     );
+    const recoveryAbortController = new AbortController();
     this.recoverySession = fallback;
+    this.recoveryAbortController = recoveryAbortController;
     try {
       const recovered = await this.runBatchRecovery(
         fallback,
@@ -277,6 +282,7 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
         sampleRate,
         fallbackOptions,
         recoveryDeadline,
+        recoveryAbortController.signal,
       );
       if (!this.isCurrentRecovery(fallback, recoveryGeneration))
         return streamed;
@@ -293,6 +299,10 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
         return streamed;
       return this.batchRecoveryFailureResult(error, streamed, recoveryWarning);
     } finally {
+      recoveryAbortController.abort();
+      if (this.recoveryAbortController === recoveryAbortController) {
+        this.recoveryAbortController = null;
+      }
       if (this.recoverySession === fallback) {
         fallback.cleanup();
         this.recoverySession = null;
@@ -337,16 +347,19 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     sampleRate: number,
     options: RecordingSessionOptions,
     deadline: number,
+    signal: AbortSignal,
   ): Promise<TranscriptionSessionResult | null> {
     const startup = await this.runWithinRecoveryDeadline(
-      fallback.onRecordingStart(sampleRate, undefined, options),
+      fallback.onRecordingStart(sampleRate, signal, options),
       deadline,
+      signal,
     );
     if (startup.timedOut) return null;
 
     const recovery = await this.runWithinRecoveryDeadline(
       fallback.finalize(audio, options),
       deadline,
+      signal,
     );
     return recovery.timedOut ? null : recovery.value;
   }
@@ -354,8 +367,10 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
   private async runWithinRecoveryDeadline<T>(
     operation: Promise<T>,
     deadline: number,
+    signal: AbortSignal,
   ): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
     let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+    let abortHandler: (() => void) | undefined;
     return Promise.race([
       operation.then((value) => ({ timedOut: false as const, value })),
       new Promise<{ timedOut: true }>((resolve) => {
@@ -364,8 +379,14 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
           Math.max(0, deadline - performance.now()),
         );
       }),
+      new Promise<{ timedOut: true }>((resolve) => {
+        abortHandler = () => resolve({ timedOut: true });
+        if (signal.aborted) abortHandler();
+        else signal.addEventListener("abort", abortHandler, { once: true });
+      }),
     ]).finally(() => {
       if (recoveryTimer !== undefined) clearTimeout(recoveryTimer);
+      if (abortHandler) signal.removeEventListener("abort", abortHandler);
     });
   }
 

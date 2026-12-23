@@ -209,6 +209,36 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     vi.useRealTimers();
   });
 
+  it("cancels a pending recovery deadline when the session is cleaned up", async () => {
+    mocks.batchStartup.mockReturnValue(new Promise(() => undefined));
+    const session = new TestTranscriptionSession();
+    session.setStreamSession({
+      cleanup: vi.fn(),
+      finalize: vi.fn(async () => ({
+        transcript: "partial transcript",
+        settlement: "timeout" as const,
+      })),
+    });
+    await session.beginWith(async () => undefined);
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(16_000),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(mocks.batchInstances).toHaveLength(1));
+
+    session.cancel();
+
+    const result = await finalizing;
+    expect(result.rawTranscript).toBe("partial transcript");
+    expect(
+      result.warnings.some((warning) =>
+        warning.includes("batch recovery exceeded its time budget"),
+      ),
+    ).toBe(false);
+    expect(mocks.batchInstances[0]?.cleanup).toHaveBeenCalledOnce();
+  });
+
   it("budgets batch recovery from the start of streaming finalization", async () => {
     vi.useFakeTimers();
     mocks.batchFinalize.mockReturnValue(new Promise(() => undefined));
