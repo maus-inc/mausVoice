@@ -122,6 +122,15 @@ transcript. The F16C release build took all 44.1 s of the fixture in 12
 streamed chunks and returned a transcript of the passage the fixture speaks, which
 the test asserts by phrase rather than by storing the text here.
 
+The shipped Linux artifact was disassembled to confirm the baseline is the one
+that reaches a user rather than only the one in the cache. The `rust-transcription-cpu`
+binary inside `mausVoice_0.1.6_amd64.deb` carries 32 `vcvtph2ps`, and 22 of them
+sit in ggml kernels, 12 in `ggml_compute_forward_flash_attn_ext`, 8 in
+`ggml_vec_dot_f16` and 2 in `ggml_cpu_fp16_to_fp32`. The remaining 10 belong to
+onnxruntime, which dispatches on CPUID at run time. FMA does not appear in any
+ggml or whisper symbol, so an AVX CPU without FMA still runs these kernels, which
+is what makes the guard's baseline the real one.
+
 Session lifecycle on the same run: a second finalize replays the stored result
 instead of failing, append to a finished session returns 404 `session_not_found`,
 finalize of an unknown id returns 404 `session_not_found`, and DELETE after
