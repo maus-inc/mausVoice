@@ -8,7 +8,13 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { Alert, Box, Button, Stack, Typography } from "@mui/material";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage } from "react-intl";
 import {
   advanceResumedPermissionPage,
@@ -390,6 +396,7 @@ const usePermissionStepActions = ({
   const [requesting, setRequesting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
+  const actionInFlightRef = useRef(false);
 
   const runAction = useCallback(
     async (
@@ -398,6 +405,8 @@ const usePermissionStepActions = ({
       eventName: string,
       failureVerb: string,
     ) => {
+      if (actionInFlightRef.current) return;
+      actionInFlightRef.current = true;
       trackButtonClick(eventName);
       setPending(true);
       setRequestError(null);
@@ -413,6 +422,7 @@ const usePermissionStepActions = ({
         );
         setRequestError(error instanceof Error ? error.message : String(error));
       } finally {
+        actionInFlightRef.current = false;
         setPending(false);
       }
     },
@@ -420,7 +430,7 @@ const usePermissionStepActions = ({
   );
 
   const handleAllow = useCallback(() => {
-    if (requesting || isAuthorized || isRestricted) return;
+    if (requesting || checking || isAuthorized || isRestricted) return;
     return runAction(
       requestPermission,
       setRequesting,
@@ -429,6 +439,7 @@ const usePermissionStepActions = ({
     );
   }, [
     analyticsPrefix,
+    checking,
     isAuthorized,
     isRestricted,
     requestPermission,
@@ -437,14 +448,14 @@ const usePermissionStepActions = ({
   ]);
 
   const handleCheckAgain = useCallback(() => {
-    if (checking) return;
+    if (checking || requesting) return;
     return runAction(
       checkPermission,
       setChecking,
       `${analyticsPrefix}_check_again`,
       "re-check",
     );
-  }, [analyticsPrefix, checkPermission, checking, runAction]);
+  }, [analyticsPrefix, checkPermission, checking, requesting, runAction]);
 
   return {
     requesting,

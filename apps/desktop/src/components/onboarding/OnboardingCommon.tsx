@@ -468,11 +468,13 @@ const StepSegment = ({
         aria-label={label}
         title={label}
         sx={{
-          py: 1,
+          minWidth: 24,
+          minHeight: 24,
           px: 0.25,
           borderRadius: RADIUS_CONTROL,
           display: "inline-flex",
           alignItems: "center",
+          justifyContent: "center",
           "&:hover > span": {
             bgcolor: isDark ? highlight(0.65) : ink(0.62),
           },

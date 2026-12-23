@@ -391,6 +391,7 @@ const TemplateTabButton = ({
       sx={{
         display: "inline-flex",
         alignItems: "center",
+        minHeight: 26,
         gap: 0.65,
         px: 1.4,
         py: 0.45,
@@ -398,6 +399,7 @@ const TemplateTabButton = ({
         borderRadius: RADIUS_PILL,
         font: "inherit",
         typography: "labelSmall",
+        whiteSpace: "nowrap",
         cursor: "pointer",
         transition: cssTransition(
           "background-color",
@@ -429,6 +431,7 @@ const RetryAlertAction = ({
     size="small"
     startIcon={withIcon ? <RefreshCw size={13} strokeWidth={1.9} /> : undefined}
     onClick={onRetry}
+    sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
   >
     <FormattedMessage defaultMessage="Try again" />
   </Button>

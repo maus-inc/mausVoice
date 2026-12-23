@@ -568,11 +568,12 @@ const ModelRowInfo = ({
     </Typography>
     <Stack
       direction="row"
-      spacing={2.5}
       useFlexGap
       sx={{
         alignItems: "center",
         flexWrap: "wrap",
+        columnGap: 1.75,
+        rowGap: 0.4,
         mt: 0.95,
         "@media (max-height: 680px)": { mt: 0.5 },
       }}
@@ -581,7 +582,6 @@ const ModelRowInfo = ({
         label={intl.formatMessage({ defaultMessage: "Speed" })}
         value={spec.speed}
         isDark={isDark}
-        minWidth={84}
       />
       <SpecPips
         label={intl.formatMessage({ defaultMessage: "Accuracy" })}

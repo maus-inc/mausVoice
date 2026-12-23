@@ -309,10 +309,14 @@ const useVerifiedDictationCelebration = (
 ) => {
   const lastCelebratedSeqRef = useRef<number | null>(null);
   useEffect(() => {
-    if (
-      lastOutcome?.status !== "completed" ||
-      lastOutcome.seq === lastCelebratedSeqRef.current
-    ) {
+    if (!lastOutcome) return;
+    if (lastOutcome.status !== "completed") {
+      produceAppState((draft) => {
+        if (draft.confettiCounter > 0) draft.confettiCounter = 0;
+      });
+      return;
+    }
+    if (lastOutcome.seq === lastCelebratedSeqRef.current) {
       return;
     }
     lastCelebratedSeqRef.current = lastOutcome.seq;
@@ -337,11 +341,20 @@ const TutorialActions = ({
   finishing: boolean;
   onComplete: (outcome: "completed" | "skipped") => void;
 }) => (
-  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+  <Stack
+    direction="row"
+    spacing={1}
+    useFlexGap
+    sx={{
+      alignItems: "center",
+      justifyContent: "flex-end",
+      flexWrap: "wrap",
+    }}
+  >
     <Button
       onClick={() => onComplete("skipped")}
       disabled={actionsBusy}
-      sx={{ color: "text.secondary" }}
+      sx={{ color: "text.secondary", whiteSpace: "nowrap" }}
     >
       <FormattedMessage defaultMessage="Skip tutorial" />
     </Button>

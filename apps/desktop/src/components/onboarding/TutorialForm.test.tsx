@@ -227,6 +227,7 @@ describe("TutorialForm real dictation verification", () => {
 
     act(() => {
       produceAppState((draft) => {
+        draft.confettiCounter = 2;
         draft.onboarding.lastDictationOutcome = {
           seq: 2,
           status: "failed",
@@ -235,6 +236,7 @@ describe("TutorialForm real dictation verification", () => {
       });
     });
     expect(container.textContent).toContain("Dictation failed");
+    expect(getAppState().confettiCounter).toBe(0);
 
     act(() => {
       produceAppState((draft) => {

@@ -82,6 +82,9 @@ const ConsoleLink = ({
     onClick={() => openExternalUrl(url, "the provider console")}
     sx={{
       alignSelf: "flex-start",
+      minHeight: 24,
+      display: "inline-flex",
+      alignItems: "center",
       color: "text.secondary",
       "&:hover": { color: "text.primary" },
     }}
