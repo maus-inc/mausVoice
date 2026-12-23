@@ -2,13 +2,73 @@ import {
   type LocalDataWriteLease,
   withRequiredLocalDataWriteSync,
 } from "../utils/local-data-write-gate";
-import { Nullable, StylingMode } from "@maus-inc/types";
+import { Nullable, StylingMode, User } from "@maus-inc/types";
 import { getIntl } from "../i18n";
 import { getAppState, produceAppState } from "../store";
-import { getMyEffectiveUserId } from "../utils/user.utils";
+import { getMyEffectiveUserId, getMyUser } from "../utils/user.utils";
 import { getActiveManualToneIds, getSortedToneIds } from "../utils/tone.utils";
 import { setLocalStorageValue } from "./local-storage.actions";
 import { updateUser } from "./user-actions-core";
+
+/** Where the live manual selection came from. */
+export type ManualStyleSource =
+  /** The person chose it: a chevron, an arrow, a shortcut, or the editor. */
+  | "explicit"
+  /** The focused app's remembered style was loaded for this recording. */
+  | "adopted";
+
+/**
+ * Write the manual selection and its provenance in one state transition.
+ *
+ * The provenance is what stops a recording start from replacing a style the
+ * person just picked with the style an app remembers from an earlier take. Both
+ * values move together, so no reader can see one without the other.
+ */
+export const selectManualStyleNow = (
+  toneId: string | null,
+  source: ManualStyleSource,
+  lease?: LocalDataWriteLease,
+): void => {
+  produceAppState((draft) => {
+    const user = getMyUser(draft);
+    if (!user) return;
+    user.selectedToneId = toneId;
+    draft.local.explicitManualStyleToneId =
+      source === "explicit" ? toneId : null;
+  }, lease);
+};
+
+/** The app's remembered style has caught up with the choice; stop protecting it. */
+export const clearExplicitManualStyleChoice = (): void => {
+  produceAppState((draft) => {
+    draft.local.explicitManualStyleToneId = null;
+  });
+};
+
+/**
+ * Clear the protection only while it still names `toneId`.
+ *
+ * A style chosen after a take stopped belongs to the next recording. Clearing
+ * unconditionally would drop the protection for that newer choice when the
+ * older take finalizes.
+ */
+export const clearExplicitManualStyleChoiceIfStill = (
+  toneId: string | null,
+): void => {
+  produceAppState((draft) => {
+    if (draft.local.explicitManualStyleToneId === toneId) {
+      draft.local.explicitManualStyleToneId = null;
+    }
+  });
+};
+
+const activateToneInUser = (user: User, toneId: string): void => {
+  const currentIds = user.activeToneIds ?? [];
+  if (!currentIds.includes(toneId)) {
+    user.activeToneIds = [toneId, ...currentIds];
+  }
+  user.selectedToneId = toneId;
+};
 
 export const setStylingMode = async (
   mode: Nullable<StylingMode>,
@@ -58,7 +118,9 @@ export const toggleActiveTone = (toneId: string): Promise<void> => {
 export const setSelectedToneId = async (
   toneId: string | null,
   lease?: LocalDataWriteLease,
+  source: ManualStyleSource = "explicit",
 ): Promise<void> => {
+  selectManualStyleNow(toneId, source, lease);
   const intl = getIntl();
   await updateUser(
     (user) => {
@@ -79,14 +141,16 @@ export const activateAndSelectTone = async (
   toneId: string,
   lease?: LocalDataWriteLease,
 ): Promise<void> => {
+  produceAppState((draft) => {
+    const user = getMyUser(draft);
+    if (!user) return;
+    activateToneInUser(user, toneId);
+    draft.local.explicitManualStyleToneId = toneId;
+  }, lease);
   const intl = getIntl();
   await updateUser(
     (user) => {
-      const currentIds = user.activeToneIds ?? [];
-      if (!currentIds.includes(toneId)) {
-        user.activeToneIds = [toneId, ...currentIds];
-      }
-      user.selectedToneId = toneId;
+      activateToneInUser(user, toneId);
     },
     intl.formatMessage({
       defaultMessage: "Unable to activate style. User not found.",

@@ -15,6 +15,12 @@ export type LocalState = {
   disablePillRewards: boolean;
   hasHiddenTrialExtensionCard: boolean;
   disableAutoStyleLoading?: boolean;
+  /**
+   * The style the person chose, while that choice is newer than the focused
+   * app's remembered style. A recording start keeps this selection instead of
+   * loading the app's older style. Cleared once the app holds the choice.
+   */
+  explicitManualStyleToneId: string | null;
   ephemeralSessionActive: boolean;
   /** Onboarding flow version last seen. Migrations never replay steps. */
   onboardingFlowVersion: number;
@@ -55,6 +61,7 @@ export const INITIAL_LOCAL_STATE: LocalState = {
   disablePillRewards: false,
   hasHiddenTrialExtensionCard: false,
   disableAutoStyleLoading: false,
+  explicitManualStyleToneId: null,
   ephemeralSessionActive: false,
   onboardingFlowVersion: 0,
   dismissedTipIds: [],

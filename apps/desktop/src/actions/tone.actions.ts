@@ -29,7 +29,11 @@ import {
 import { clearDeletedToneAssignments } from "./app-target.actions";
 import { showErrorSnackbar, showSnackbar } from "./app.actions";
 import { showToast } from "./toast.actions";
-import { activateAndSelectTone, setSelectedToneId } from "./user.actions";
+import {
+  activateAndSelectTone,
+  selectManualStyleNow,
+  setSelectedToneId,
+} from "./user.actions";
 import { updateUserPreferences } from "./user-actions-core";
 
 export const loadTones = async (): Promise<void> => {
@@ -244,19 +248,10 @@ const applyWritingStyleSelectionNow = (
   toneId: string,
   lease?: LocalDataWriteLease,
 ): boolean => {
-  const existing = getMyUser(getAppState());
-  if (!existing) {
+  if (!getMyUser(getAppState())) {
     return false;
   }
-  if (existing.selectedToneId === toneId) {
-    return true;
-  }
-  produceAppState((draft) => {
-    const user = getMyUser(draft);
-    if (user) {
-      user.selectedToneId = toneId;
-    }
-  }, lease);
+  selectManualStyleNow(toneId, "explicit", lease);
   return true;
 };
 
