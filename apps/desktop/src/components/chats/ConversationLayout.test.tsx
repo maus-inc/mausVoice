@@ -96,6 +96,17 @@ it.each(["tool", "tool-result"] as const)(
     expect(container.textContent).toContain(" (Grund: User-provided reason)");
   },
 );
+it("frames the empty conversation with the shared state heading and keeps the starters", async () => {
+  await render(<ConversationLayout conversationId="chat" />);
+  const frame = container.querySelector("[data-state-message]");
+  expect(frame).not.toBeNull();
+  // The catalog is German here, so the heading proves the shared frame keeps
+  // the translated copy rather than the raw default message.
+  expect(frame?.querySelector("h2")?.textContent).toBe(de.no_messages_yet);
+  // The starters are the only way out of the empty pane, so they stay.
+  expect(frame?.querySelectorAll('[role="button"]').length).toBe(3);
+});
+
 it("reports a failed starter without copying its private error payload to logs", async () => {
   const error = new Error("private transcript / response / credential");
   mocks.send.mockRejectedValueOnce(error);
