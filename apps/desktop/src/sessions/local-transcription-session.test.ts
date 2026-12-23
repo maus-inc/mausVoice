@@ -192,7 +192,9 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
       validate: false,
     });
     expect(mocks.downloadModel).not.toHaveBeenCalled();
-    expect(mocks.order).toEqual(["listen", "getModelStatus"]);
+    await vi.waitFor(() =>
+      expect(mocks.order).toEqual(["listen", "getModelStatus"]),
+    );
   });
 
   it("downloads a missing model while the user is still speaking", async () => {
@@ -200,8 +202,42 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     const session = makeSession();
     await session.onRecordingStart(RATE);
 
-    expect(mocks.downloadModel).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(mocks.downloadModel).toHaveBeenCalledTimes(1),
+    );
     expect(mocks.order).toEqual(["listen", "getModelStatus", "downloadModel"]);
+  });
+
+  it("returns before a first-run download settles, so a stop is not held behind it", async () => {
+    // The activation gate defers a stop until the start callback returns. A
+    // download awaited inside it kept the microphone open after the user let
+    // go, so the callback returns while the download runs on, and the live
+    // spans attach when it finishes.
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    let releaseDownload: () => void = () => {};
+    mocks.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseDownload = () =>
+            resolve({ downloaded: true, valid: true, checked: true });
+        }),
+    );
+    const session = makeSession();
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.downloadModel).toHaveBeenCalled());
+
+    await expect(
+      Promise.race([
+        starting.then(() => "started" as const),
+        new Promise<"held">((resolve) => {
+          setTimeout(() => resolve("held"), 50);
+        }),
+      ]),
+    ).resolves.toBe("started");
+    expect(mocks.pretranscriberRates).toEqual([]);
+
+    releaseDownload();
+    await vi.waitFor(() => expect(mocks.pretranscriberRates).toEqual([RATE]));
   });
 
   it("subscribes without touching the model before the microphone opens", async () => {
@@ -235,8 +271,9 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     releaseWarm();
     await starting;
 
+    await vi.waitFor(() => expect(mocks.unlisten).toHaveBeenCalled());
     expect(mocks.transcribeAudio).not.toHaveBeenCalled();
-    expect(mocks.unlisten).toHaveBeenCalled();
+    expect(mocks.pretranscriberRates).toEqual([]);
   });
 
   it("does not attach a pretranscriber to a take that began finalizing during the warm", async () => {
@@ -260,7 +297,10 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     releaseWarm();
     await starting;
 
-    expect(requestedAudio()).toEqual([recording.length]);
+    await vi.waitFor(() =>
+      expect(requestedAudio()).toEqual([recording.length]),
+    );
+    expect(mocks.pretranscriberRates).toEqual([]);
   });
 
   it("leaves a later take's pretranscriber alone when an earlier warm outlives it", async () => {
@@ -285,7 +325,9 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     releaseFirstWarm();
     await firstTake;
 
-    expect(mocks.pretranscriberRates).toEqual([RATE * 2]);
+    await vi.waitFor(() =>
+      expect(mocks.pretranscriberRates).toEqual([RATE * 2]),
+    );
   });
 
   it("drops a chunk with no offset instead of treating it as sample zero", async () => {

@@ -4589,12 +4589,6 @@ export const DictationSideEffects = () => {
           return;
         }
 
-        // Capture is open, so the take's own limits start counting now. The
-        // session hook below can wait on a first-run model download, and
-        // holding the duration limit and the volume dim behind that wait left
-        // the microphone open with neither.
-        startActiveRecordingEffects();
-
         // The language is part of the recording: a take that outlives the pill
         // must not be transcribed in whatever language is selected when its
         // audio finally reaches the provider.
@@ -4609,12 +4603,15 @@ export const DictationSideEffects = () => {
           // `session.cleanup()` itself and clears the timers, and a stop hands
           // the session to its take, whose finalize cleans up in its own
           // `finally`. A second cleanup here aborts the take's request scope,
-          // which discards the transcript the user is still waiting for. The
-          // window is longest on a first local run, where this wait is a model
-          // download.
+          // which discards the transcript the user is still waiting for.
           return;
         }
 
+        // Capture is open and this start still owns it, so the take's own
+        // limits start counting here. Starting them before the guard above
+        // let a cancel during the phase write leave timers and the volume dim
+        // running over a teardown that had already restored both.
+        startActiveRecordingEffects();
         replayStartupAudio();
       } catch (error) {
         handleStartFailure(error, activeSession, operationId);

@@ -46,18 +46,26 @@ opening describes a recording that does not exist yet. The write still goes
 through the phase bookkeeper, so an idle retry issued before it cannot land
 after it.
 
-**The take's own limits start when capture opens.** The duration timers and the
-volume dim start before the session hook, not after it. The hook can wait on a
-first-run model download, and holding the limit and the dim behind that wait
-left the microphone open with neither.
+**The take's own limits start when capture opens, and only while the start still
+owns the recording.** The duration timers and the volume dim start after the
+session hook returns and after the ownership recheck, not before either. The
+hook now returns one status round trip after the subscription, so nothing slow
+sits in front of the limits, and a start cancelled during the recording phase
+write can no longer leave timers and the dim running over a teardown that
+already cleared both.
 
-**The local model warm runs after capture, never in front of it.**
-`onBeforeRecordingStart` subscribes and nothing else. `onRecordingStart` listens,
-warms, and bails when the take was cancelled or its finalize already began
-while the warm ran, so a slow download cannot attach a pretranscriber to a take
-nobody will read. A stop during the download is covered by the stop path's own
-readiness check, which asks the sidecar for the download job it already has
-running rather than starting a second one.
+**The local model warm runs after capture, never in front of it, and never
+inside a callback the stop waits on.** `onBeforeRecordingStart` subscribes and
+nothing else. `onRecordingStart` listens and reads the model status, which is
+one IPC round trip, and attaches the pretranscriber when the model is present.
+A missing model is downloaded detached from that callback, because the
+activation gate defers a stop until the start callback returns, and a first-run
+download awaited there kept the microphone open after the user let go. When the
+download finishes, the attach re-checks the scope, the abort flag and the
+finalize flag first, so a slow download cannot attach a pretranscriber to a take
+nobody will read. The final transcript never waited on the download: the
+request path asks the sidecar for the download job it already has running rather
+than starting a second one.
 
 **A stop with no live native recording cancels the start.** `captureStopForTake`
 reads `hasLiveNativeRecording()` before it invokes the native stop. Until the
@@ -70,8 +78,8 @@ away real audio to avoid a short transcript.
 
 **A superseded start does not clean its session up.** The start tail that runs
 after `onRecordingStart` used to call `session.cleanup()` whenever the recording
-was no longer current. With the warm moved into that hook, the window is now as
-long as a model download, and a stop inside it hands the session to a take whose
+was no longer current. With the model work moved into that hook, the window is
+now as long as a model read, and a stop inside it hands the session to a take whose
 finalize is still transcribing. `cleanup()` aborts that take's request scope, so
 the transcript came back discarded. Every path that invalidates a start already
 owns the teardown: an abort cleans the session itself, and a stop leaves it to

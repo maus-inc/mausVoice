@@ -827,3 +827,27 @@ describe("stop cue", () => {
     expect(body).not.toContain("stop_recording_clip");
   });
 });
+
+/**
+ * The take's own limits start only while this start still owns the recording.
+ *
+ * An abort or a replacement can land while the recording phase write is in
+ * flight. Starting the timers and the volume dim before the ownership recheck
+ * left them running over a teardown that had already cleared the timers and
+ * restored the volume, and the later `return` does not undo them. This is an
+ * order assertion because the branch has no render-level harness for a start
+ * cancelled mid-write; the observable effect is the order of these calls.
+ */
+describe("recording effects ownership", () => {
+  it("starts the take's timers and dim only after the start is still current", () => {
+    const body = startRecordingBody();
+    const ownershipRecheck = body.lastIndexOf("if (!isCurrentStart()) {");
+    const effects = body.lastIndexOf("startActiveRecordingEffects();");
+    const replay = body.lastIndexOf("replayStartupAudio();");
+
+    expect(ownershipRecheck).toBeGreaterThan(-1);
+    expect(effects).toBeGreaterThan(ownershipRecheck);
+    expect(replay).toBeGreaterThan(effects);
+    expect(body.split("startActiveRecordingEffects();")).toHaveLength(3);
+  });
+});
