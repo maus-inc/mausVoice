@@ -746,8 +746,17 @@ describe("voice activation start cue", () => {
     expect(postProcess).toContain(
       "if (shouldSendIdle && getAppState().onboarding.dictationOverrideEnabled)",
     );
-    expect(postProcess).toContain("if (result.deliverySucceeded === false)");
-    expect(postProcess).toContain('status: "failed"');
+    expect(postProcess).toContain("resolveOnboardingDictationOutcome(result)");
+    const resolver = bodyBetween(
+      "const resolveOnboardingDictationOutcome =",
+      "const createPostProcessStopResponse = async (",
+    );
+    expect(resolver).toContain(
+      "if (deliveredText.length === 0 && !result.deliveryError)",
+    );
+    expect(resolver).toContain('return { status: "empty" };');
+    expect(resolver).toContain("if (result.deliverySucceeded === false)");
+    expect(resolver).toContain('status: "failed"');
 
     const runTake = bodyBetween(
       "const runDictationTake = useCallback(",

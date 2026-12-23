@@ -1646,6 +1646,29 @@ const scheduleStopPathHistory = ({
   });
 };
 
+const resolveOnboardingDictationOutcome = (
+  result: Pick<
+    HandleTranscriptResult,
+    "transcript" | "sanitizedTranscript" | "deliverySucceeded" | "deliveryError"
+  >,
+): Parameters<typeof recordOnboardingDictationOutcome>[0] => {
+  const deliveredText = (
+    result.sanitizedTranscript ??
+    result.transcript ??
+    ""
+  ).trim();
+  if (deliveredText.length === 0 && !result.deliveryError) {
+    return { status: "empty" };
+  }
+  if (result.deliverySucceeded === false) {
+    return {
+      status: "failed",
+      error: result.deliveryError ?? undefined,
+    };
+  }
+  return { status: "completed", text: deliveredText };
+};
+
 const createPostProcessStopResponse = async (
   input: PostTranscriptInput,
   result: HandleTranscriptResult,
@@ -1664,19 +1687,7 @@ const createPostProcessStopResponse = async (
   // deferred timeout path calls this with `shouldSendIdle: false` solely to
   // persist late text to History after `cancel_typing` kept it out of the field.
   if (shouldSendIdle && getAppState().onboarding.dictationOverrideEnabled) {
-    const deliveredText = (sanitizedTranscript ?? transcript ?? "").trim();
-    if (result.deliverySucceeded === false) {
-      recordOnboardingDictationOutcome({
-        status: "failed",
-        error: result.deliveryError ?? undefined,
-      });
-    } else {
-      recordOnboardingDictationOutcome(
-        deliveredText.length > 0
-          ? { status: "completed", text: deliveredText }
-          : { status: "empty" },
-      );
-    }
+    recordOnboardingDictationOutcome(resolveOnboardingDictationOutcome(result));
   }
   if (shouldSendIdle) {
     // Bounded, because this wait is the last thing between a finished take and
