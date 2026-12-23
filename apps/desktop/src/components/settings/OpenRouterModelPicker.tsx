@@ -253,6 +253,15 @@ const ModelSearchHeader = ({
   );
 };
 
+// An empty picker means two different things: nothing matches what was typed,
+// or the provider has returned no models at all.
+const EmptyModelListCopy = ({ searching }: { searching: boolean }) =>
+  searching ? (
+    <FormattedMessage defaultMessage="No models match that search." />
+  ) : (
+    <FormattedMessage defaultMessage="No models found" />
+  );
+
 export const OpenRouterModelPicker = ({
   apiKeyId,
   selectedModel,
@@ -536,7 +545,7 @@ export const OpenRouterModelPicker = ({
                   color: "text.secondary",
                 }}
               >
-                <FormattedMessage defaultMessage="No models found" />
+                <EmptyModelListCopy searching={searchQuery.trim().length > 0} />
               </Typography>
             </Box>
           )}

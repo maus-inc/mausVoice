@@ -15,6 +15,8 @@ export const duration = {
   base: 0.2,
   enter: 0.25,
   exit: 0.18,
+  /** One illustration stroke draw. Longer than a transition, played once. */
+  draw: 0.42,
 } as const;
 
 /**

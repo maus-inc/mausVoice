@@ -26,11 +26,13 @@ import {
   type ThreadDayGroup,
 } from "../../utils/date.utils";
 import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
+import { EmptyState } from "../common/EmptyState";
+import { EmptyStateArt } from "../common/empty-state-art";
+import { ListLoadErrorState } from "../common/ListLoadErrorState";
+import { ScrollListPage } from "../common/ScrollListPage";
 import { HistoryListSkeleton } from "./HistoryListSkeleton";
 import { TranscriptionsSideEffects } from "./TranscriptionsSideEffects";
 import { TranscriptionRow } from "./TranscriptRow";
-import { ListLoadErrorState } from "../common/ListLoadErrorState";
-import { ScrollListPage } from "../common/ScrollListPage";
 import {
   AUTO_LANGUAGE,
   type DictationLanguageCode,
@@ -150,17 +152,13 @@ const HistoryEmptyState = ({
     );
   }
   return (
-    <Stack spacing={1} sx={{ alignItems: "center", px: 2 }}>
-      <Typography variant="h6" component="h2" sx={{ textAlign: "center" }}>
-        <FormattedMessage defaultMessage="No transcriptions yet." />
-      </Typography>
-      <Typography
-        variant="body2"
-        sx={{ color: "text.secondary", textAlign: "center" }}
-      >
+    <EmptyState
+      art={<EmptyStateArt variant="history" />}
+      title={<FormattedMessage defaultMessage="No transcriptions yet." />}
+      description={
         <FormattedMessage defaultMessage="Dictate something, or import an audio file to get started." />
-      </Typography>
-    </Stack>
+      }
+    />
   );
 };
 
