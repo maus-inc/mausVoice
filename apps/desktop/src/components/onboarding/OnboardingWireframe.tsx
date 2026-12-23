@@ -581,16 +581,21 @@ const DictatedPhraseLine = ({
 const TransportBadge = ({
   isLocal,
   transportScheme,
+  isDark,
 }: {
   isLocal: boolean;
   transportScheme: ProviderTransportScheme;
+  isDark: boolean;
 }) => {
   if (isLocal) {
     return (
       <Stack
         direction="row"
         spacing={0.55}
-        sx={{ alignItems: "center", color: "success.main" }}
+        sx={{
+          alignItems: "center",
+          color: isDark ? "success.main" : "success.dark",
+        }}
       >
         <ShieldCheck size={13} strokeWidth={1.9} aria-hidden="true" />
         <Typography
@@ -629,9 +634,20 @@ const TransportBadge = ({
       <Stack
         direction="row"
         spacing={0.5}
-        sx={{ alignItems: "center", color: "warning.main" }}
+        sx={{
+          alignItems: "center",
+          color: isDark ? "warning.main" : "text.primary",
+        }}
       >
-        <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />
+        <Box
+          component="span"
+          sx={{
+            display: "inline-flex",
+            color: isDark ? "warning.main" : "warning.dark",
+          }}
+        >
+          <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />
+        </Box>
         <Typography
           variant="caption"
           sx={{
@@ -741,7 +757,11 @@ const TelemetryReadout = ({
         </Typography>
       </Stack>
     )}
-    <TransportBadge isLocal={isLocal} transportScheme={transportScheme} />
+    <TransportBadge
+      isLocal={isLocal}
+      transportScheme={transportScheme}
+      isDark={isDark}
+    />
     {isLocal ? (
       <TierGauge label={tier.label} bars={tier.bars} isDark={isDark} />
     ) : (
@@ -995,7 +1015,7 @@ const getCredentialsStatusSpec = (
   if (status === "connected") {
     return {
       tone: "success" as const,
-      color: "success.main",
+      color: isDark ? "success.main" : "success.dark",
       icon: <Check size={13} strokeWidth={2.2} aria-hidden="true" />,
       label: <FormattedMessage defaultMessage="Connected" />,
     };
@@ -1003,7 +1023,7 @@ const getCredentialsStatusSpec = (
   if (status === "unsaved") {
     return {
       tone: "success" as const,
-      color: "success.main",
+      color: isDark ? "success.main" : "success.dark",
       icon: null,
       label: <FormattedMessage defaultMessage="Ready to save" />,
     };
@@ -1011,14 +1031,24 @@ const getCredentialsStatusSpec = (
   if (status === "reentry") {
     return {
       tone: "warning" as const,
-      color: "warning.main",
-      icon: <TriangleAlert size={13} strokeWidth={1.9} aria-hidden="true" />,
+      color: isDark ? "warning.main" : "text.primary",
+      icon: (
+        <Box
+          component="span"
+          sx={{
+            display: "inline-flex",
+            color: isDark ? "warning.main" : "warning.dark",
+          }}
+        >
+          <TriangleAlert size={13} strokeWidth={1.9} aria-hidden="true" />
+        </Box>
+      ),
       label: <FormattedMessage defaultMessage="Needs re-entry" />,
     };
   }
   return {
     tone: "neutral" as const,
-    color: isDark ? highlight(0.56) : ink(0.54),
+    color: isDark ? highlight(0.62) : ink(0.64),
     icon: null,
     label: <FormattedMessage defaultMessage="Not added" />,
   };

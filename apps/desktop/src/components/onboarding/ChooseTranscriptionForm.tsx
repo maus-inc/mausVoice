@@ -318,6 +318,10 @@ const DownloadProgressControls = ({
       size="small"
       aria-label={intl.formatMessage({ defaultMessage: "Cancel download" })}
       onClick={() => void cancelLocalTranscriptionModelDownload(model)}
+      sx={{
+        ml: 0.5,
+        "&:hover": { color: "error.main" },
+      }}
     >
       <X size={14} strokeWidth={1.9} />
     </IconButton>

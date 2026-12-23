@@ -110,7 +110,11 @@ const ProviderStatusIndicator = ({
       <Stack
         direction="row"
         spacing={0.5}
-        sx={{ alignItems: "center", color: "success.main", flexShrink: 0 }}
+        sx={{
+          alignItems: "center",
+          color: isDark ? "success.main" : "success.dark",
+          flexShrink: 0,
+        }}
       >
         <Check size={12} strokeWidth={1.9} aria-hidden="true" />
         <Typography variant="caption" sx={{ fontWeight: 560 }}>
@@ -131,9 +135,21 @@ const ProviderStatusIndicator = ({
       <Stack
         direction="row"
         spacing={0.5}
-        sx={{ alignItems: "center", color: "warning.main", flexShrink: 0 }}
+        sx={{
+          alignItems: "center",
+          color: isDark ? "warning.main" : "text.primary",
+          flexShrink: 0,
+        }}
       >
-        <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />
+        <Box
+          component="span"
+          sx={{
+            display: "inline-flex",
+            color: isDark ? "warning.main" : "warning.dark",
+          }}
+        >
+          <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />
+        </Box>
         <Typography variant="caption" sx={{ fontWeight: 560 }}>
           <FormattedMessage defaultMessage="Re-enter key" />
         </Typography>
