@@ -74,6 +74,46 @@ fn cleanup_invalidates_a_confirmation_that_finishes_after_local_data_clear() {
 }
 
 #[test]
+fn a_trusted_connection_finishing_after_clear_cannot_register() {
+    let policy = AllowedHosts::default();
+    let destination = origin("wss://api.openai.com");
+    let connection_epoch = policy
+        .authorization_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
+    let registered = std::sync::atomic::AtomicBool::new(false);
+
+    policy.clear_session_approvals();
+
+    // Trusted providers remain allowed for new connections, but a handshake
+    // that began before the clear must not run the connection-registration step.
+    assert!(policy.permits_origin(&destination));
+    let result = tauri::async_runtime::block_on(policy.register_connection(
+        connection_epoch,
+        &destination,
+        || async {
+            registered.store(true, std::sync::atomic::Ordering::Release);
+        },
+    ));
+
+    assert!(matches!(result, Err(super::Error::DestinationNotAllowed)));
+    assert!(!registered.load(std::sync::atomic::Ordering::Acquire));
+
+    let fresh_epoch = policy
+        .authorization_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
+    let fresh_connection_registered = std::sync::atomic::AtomicBool::new(false);
+    assert!(tauri::async_runtime::block_on(policy.register_connection(
+        fresh_epoch,
+        &destination,
+        || async {
+            fresh_connection_registered.store(true, std::sync::atomic::Ordering::Release);
+        },
+    ))
+    .is_ok());
+    assert!(fresh_connection_registered.load(std::sync::atomic::Ordering::Acquire));
+}
+
+#[test]
 fn trusted_provider_origins_and_loopback_do_not_need_confirmation() {
     let policy = AllowedHosts::default();
 

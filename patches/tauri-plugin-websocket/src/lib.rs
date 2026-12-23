@@ -142,6 +142,29 @@ impl AllowedHosts {
             .unwrap_or(false)
     }
 
+    async fn register_connection<T, F, Fut>(
+        &self,
+        expected_epoch: u64,
+        origin: &str,
+        register: F,
+    ) -> Result<T>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = T>,
+    {
+        let _authorization_guard = self.authorization_lock.read().await;
+        if self
+            .authorization_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
+            != expected_epoch
+            || !self.permits_origin(origin)
+        {
+            return Err(Error::DestinationNotAllowed);
+        }
+
+        Ok(register().await)
+    }
+
     fn record_user_decision(&self, origin: &str, approved: bool, prompt_epoch: u64) -> bool {
         if !approved
             || self
@@ -376,6 +399,13 @@ async fn connect<R: Runtime>(
             request.headers_mut().insert(header_name, header_value);
         }
     }
+    // A local-data clear revokes session approvals and drains active sockets.
+    // Snapshot its generation before any async authorization or network work so
+    // a trusted-origin connection that completes after that drain cannot be
+    // registered as a fresh, untracked socket.
+    let connection_epoch = allowed_hosts
+        .authorization_epoch
+        .load(std::sync::atomic::Ordering::Acquire);
     allowed_hosts.authorize(&window, &origin, host).await?;
 
     #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
@@ -391,21 +421,25 @@ async fn connect<R: Runtime>(
     #[cfg(not(any(feature = "rustls-tls", feature = "native-tls")))]
     let (ws_stream, _) = connect_async_with_config(request, config.map(Into::into), false).await?;
 
-    let _authorization_guard = allowed_hosts.authorization_lock.read().await;
-    if !allowed_hosts.permits_origin(&origin) {
-        return Err(Error::DestinationNotAllowed);
-    }
-    let (write, read) = ws_stream.split();
-    {
-        let manager = window.state::<ConnectionManager>();
-        manager.0.lock().await.insert(
-            id,
-            ActiveConnection {
-                origin,
-                writer: Arc::new(Mutex::new(Some(write))),
-            },
-        );
-    }
+    // Keep the clear-session read guard through registration. If a clear ran
+    // during the handshake, the callback is never invoked and the unsplit
+    // stream is dropped with this future.
+    let registration_window = window.clone();
+    let connection_origin = origin.clone();
+    let read = allowed_hosts
+        .register_connection(connection_epoch, &origin, move || async move {
+            let (write, read) = ws_stream.split();
+            let manager = registration_window.state::<ConnectionManager>();
+            manager.0.lock().await.insert(
+                id,
+                ActiveConnection {
+                    origin: connection_origin,
+                    writer: Arc::new(Mutex::new(Some(write))),
+                },
+            );
+            read
+        })
+        .await?;
 
     tauri::async_runtime::spawn(async move {
         let reader_window = window.clone();
