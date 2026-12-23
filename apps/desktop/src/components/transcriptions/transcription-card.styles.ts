@@ -55,11 +55,14 @@ export const transcriptionCardSx = (
  *
  * Sits inside the card as a sibling of the header, transcript and footer (never
  * around them) so controls never nest inside a `<button>` (WCAG 4.1.2) and their
- * clicks or keys never bubble through it. Non-interactive text and date wrappers
- * keep `z-index: auto` below this button's `zIndex: 2`; only the compact player
- * pill, options pill and Show more toggle rise to `zIndex: 3`. Because the button
- * is inside the card, hovering or clicking it still keeps the card's `:hover`
- * gradient active.
+ * clicks or keys never bubble through it. Header time and footer date wrappers
+ * keep `z-index: auto` below this button's `zIndex: 2` so their area opens
+ * details; the transcript text, compact player pill, options pill and Show more
+ * toggle rise to `zIndex: 3`. The transcript sits above so pointer drags stay
+ * selectable and forward only plain clicks here. Because the button is inside
+ * the card, hovering or clicking it still keeps the card's `:hover` gradient
+ * active, and `:active` paints the theme's own selected wash as press feedback
+ * without transforming the full-card surface.
  */
 export const transcriptionDetailsTriggerSx = (
   theme: Theme,
@@ -79,6 +82,9 @@ export const transcriptionDetailsTriggerSx = (
     outline: "2px solid",
     outlineColor: theme.vars?.palette.chrome,
     outlineOffset: "2px",
+  },
+  "&:active": {
+    backgroundColor: "action.selected",
   },
 });
 

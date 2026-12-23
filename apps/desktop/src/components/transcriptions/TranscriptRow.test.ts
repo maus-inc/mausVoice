@@ -23,6 +23,7 @@ import { produceAppState, setAppState, useAppStore } from "../../store";
 import { createDefaultPreferences } from "../../actions/user-actions-core";
 import {
   transcriptionCardSx,
+  transcriptionDetailsTriggerSx,
   transcriptionDividerSx,
 } from "./transcription-card.styles";
 import { Button, Dialog, DialogContent, DialogTitle } from "@mui/material";
@@ -341,6 +342,20 @@ describe("TranscriptionRow card composition", () => {
         opacity: 1,
       },
     );
+  });
+
+  it("gives the details trigger a themed active press state", () => {
+    const styles =
+      typeof transcriptionDetailsTriggerSx === "function"
+        ? transcriptionDetailsTriggerSx(theme)
+        : transcriptionDetailsTriggerSx;
+    const resolved = styles as Record<string, unknown>;
+    expect(resolved["&:active"]).toEqual({
+      backgroundColor: "action.selected",
+    });
+    // Press feedback must not move the full-card surface.
+    const active = resolved["&:active"] as Record<string, unknown>;
+    expect(active.transform).toBeUndefined();
   });
 
   it("narrows and edge-fades the card divider across light and dark modes", () => {
@@ -930,7 +945,16 @@ describe("TranscriptionRow card details surface", () => {
     expect(trigger.getAttribute("role")).toBeNull();
     expect(trigger.tabIndex).toBe(0);
     expect(trigger.getAttribute("tabindex")).not.toBe("-1");
-    expect(trigger.getAttribute("aria-label")).toBe("Transcription Details");
+    expect(trigger.getAttribute("aria-label")).toBe(
+      `Transcription Details: ${new Intl.DateTimeFormat("en", {
+        dateStyle: "medium",
+      }).format(
+        new Date(sampleTranscription("row-1").createdAt),
+      )} ${new Intl.DateTimeFormat("en", {
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(new Date(sampleTranscription("row-1").createdAt))}`,
+    );
     expect(trigger.parentElement).toBe(card);
     expect(trigger.childElementCount).toBe(0);
     expect(trigger.textContent).toBe("");
@@ -959,8 +983,9 @@ describe("TranscriptionRow card details surface", () => {
       expect(control.closest("[data-details-trigger]")).toBeNull();
     }
 
-    // Layering contract: non-interactive surface sits below trigger z2, and the
-    // player and options wrappers sit at z3 above trigger in the same context.
+    // Layering contract: header time and footer date stay below trigger z2 so
+    // their area opens details; the transcript, player and options wrappers sit
+    // at z3 above the trigger in the same context.
     expect(getComputedStyle(trigger).position).toBe("absolute");
     expect(getComputedStyle(trigger).zIndex).toBe("2");
     expect(getComputedStyle(trigger).cursor).toBe("pointer");
@@ -991,6 +1016,11 @@ describe("TranscriptionRow card details surface", () => {
     expect(dateNode).toBeDefined();
     expect(trigger.contains(dateNode ?? null)).toBe(false);
     expect(getComputedStyle(dateNode as HTMLElement).zIndex).toBe("auto");
+
+    // The transcript layer rises above the trigger so drags stay selectable.
+    const transcriptLayer = card.children[1] as HTMLElement;
+    expect(Number(getComputedStyle(transcriptLayer).zIndex)).toBe(3);
+    expect(getComputedStyle(transcriptLayer).cursor).toBe("pointer");
 
     const cardStyles = (
       typeof transcriptionCardSx === "function"
@@ -1038,6 +1068,53 @@ describe("TranscriptionRow card details surface", () => {
       "row-1",
     );
     expect(document.activeElement).toBe(trigger1);
+  });
+
+  it("forwards a plain transcript click to the one details trigger", async () => {
+    root = await mountSingleRow();
+    const trigger = requireElement<HTMLButtonElement>(
+      detailsRowCard("row-1"),
+      "[data-details-trigger]",
+    );
+    const transcriptLayer = detailsRowCard("row-1").children[1] as HTMLElement;
+    expect(Number(getComputedStyle(transcriptLayer).zIndex)).toBeGreaterThan(
+      Number(getComputedStyle(trigger).zIndex),
+    );
+
+    await act(() => {
+      transcriptLayer.click();
+    });
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps a transcript selection drag from opening details", async () => {
+    root = await mountSingleRow();
+    const transcriptLayer = detailsRowCard("row-1").children[1] as HTMLElement;
+    const selectionSpy = vi.spyOn(window, "getSelection");
+    try {
+      selectionSpy.mockReturnValue({
+        isCollapsed: false,
+      } as unknown as Selection);
+      await act(() => {
+        transcriptLayer.click();
+      });
+      expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+
+      selectionSpy.mockReturnValue({
+        isCollapsed: true,
+      } as unknown as Selection);
+      await act(() => {
+        transcriptLayer.click();
+      });
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
+        "row-1",
+      );
+    } finally {
+      selectionSpy.mockRestore();
+    }
   });
 
   it("keeps Copy, Retranscribe and disabled in-flight Retranscribe off details", async () => {
@@ -1179,6 +1256,10 @@ describe("TranscriptionRow card details surface", () => {
       expect(
         Number(getComputedStyle(showMore as HTMLElement).zIndex),
       ).toBeGreaterThan(Number(getComputedStyle(trigger).zIndex));
+      // Target-size fix: the toggle's clickable box reaches at least 24px tall.
+      expect(
+        parseFloat(getComputedStyle(showMore as HTMLElement).minHeight),
+      ).toBeGreaterThanOrEqual(24);
 
       await act(() => {
         (showMore as HTMLButtonElement).click();

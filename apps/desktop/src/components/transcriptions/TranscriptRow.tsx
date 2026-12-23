@@ -99,7 +99,7 @@ const footerExpandSx = (theme: Theme): SystemStyleObject<Theme> => ({
   zIndex: 3,
   textTransform: "none",
   minWidth: 0,
-  minHeight: 20,
+  minHeight: 24,
   py: 0,
   px: 0.5,
   fontSize: 12,
@@ -288,9 +288,16 @@ const TranscriptHeader = ({
  *
  * Positioned over the card's non-action area as a sibling of every control
  * inside the card. Focusing itself on click makes sure MUI Dialog's focus trap
- * returns focus to this row's control when the dialog closes.
+ * returns focus to this row's control when the dialog closes. `contextLabel`
+ * appends the row's own date and time so assistive tech can tell rows apart.
  */
-const CardDetailsTrigger = ({ id }: { id: string }) => {
+const CardDetailsTrigger = ({
+  id,
+  contextLabel,
+}: {
+  id: string;
+  contextLabel?: string;
+}) => {
   const intl = useIntl();
   const handleOpenDetails = useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -299,15 +306,14 @@ const CardDetailsTrigger = ({ id }: { id: string }) => {
     },
     [id],
   );
+  const label = intl.formatMessage({ defaultMessage: "Transcription Details" });
 
   return (
     <Box
       component="button"
       type="button"
       data-details-trigger="true"
-      aria-label={intl.formatMessage({
-        defaultMessage: "Transcription Details",
-      })}
+      aria-label={contextLabel ? `${label}: ${contextLabel}` : label}
       onClick={handleOpenDetails}
       sx={transcriptionDetailsTriggerSx}
     />
@@ -349,6 +355,23 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     setTranscriptExpanded((value) => !value);
   }, []);
 
+  // The transcript layer sits above the details trigger so pointer drags stay
+  // selectable. Only a plain click (no live selection) forwards to the one
+  // native trigger, keeping a single activation path for opening details.
+  const handleTranscriptClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed) return;
+      event.currentTarget
+        .closest("[data-transcription-row]")
+        ?.querySelector<HTMLButtonElement>("button[data-details-trigger]")
+        ?.click();
+    },
+    [],
+  );
+
+  const detailsContext = [dateLabel, timeLabel].filter(Boolean).join(" ");
+
   return (
     <Box
       component="div"
@@ -369,18 +392,23 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           quickActions={quickActions}
           onOpenChange={setMenuOpen}
         />
-        <TypographyWithMore
-          variant="body2"
-          color="text.primary"
-          maxLines={3}
-          expanded={transcriptExpanded}
-          onExpandedChange={setTranscriptExpanded}
-          onOverflowChange={setTranscriptOverflowing}
-          hideToggle
-          sx={{ mt: 0.75, lineHeight: 1.36 }}
+        <Box
+          sx={{ position: "relative", zIndex: 3, cursor: "pointer" }}
+          onClick={handleTranscriptClick}
         >
-          {transcription?.transcript}
-        </TypographyWithMore>
+          <TypographyWithMore
+            variant="body2"
+            color="text.primary"
+            maxLines={3}
+            expanded={transcriptExpanded}
+            onExpandedChange={setTranscriptExpanded}
+            onOverflowChange={setTranscriptOverflowing}
+            hideToggle
+            sx={{ mt: 0.75, lineHeight: 1.36 }}
+          >
+            {transcription?.transcript}
+          </TypographyWithMore>
+        </Box>
         <TranscriptFooter
           dateLabel={dateLabel}
           isRemoteTranscript={isRemoteTranscript}
@@ -390,7 +418,10 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           onToggleExpanded={handleToggleExpanded}
           intl={intl}
         />
-        <CardDetailsTrigger id={id} />
+        <CardDetailsTrigger
+          id={id}
+          contextLabel={detailsContext || undefined}
+        />
       </Box>
       <Divider sx={transcriptionDividerSx} />
       {ctxMenu.renderMenu()}
