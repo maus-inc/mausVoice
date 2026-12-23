@@ -6,7 +6,7 @@ import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { ScrollListPage } from "./ScrollListPage";
 ensureUiHarness();
 
-it("uses auto vertical margins for scrollable empty-state content", () => {
+it("starts the settled empty message on the row start line", () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -25,12 +25,15 @@ it("uses auto vertical margins for scrollable empty-state content", () => {
     const emptyStateCopy = host.querySelector("[data-empty-state-copy]");
     const content = emptyStateCopy?.closest(".MuiContainer-root");
     if (!content) throw new Error("Expected the empty-state content container");
+    const scroller = content.parentElement;
+    if (!scroller) throw new Error("Expected the empty-state scroll region");
 
-    // jsdom cannot measure overflow. Auto margins center the content when it
-    // fits and resolve to zero instead of hiding its top when it is too tall.
+    // Rows and their skeleton start under the header, so the settled message
+    // does too. Auto margins would recenter it and move it off that line.
     const style = getComputedStyle(content);
-    expect(style.marginTop).toBe("auto");
-    expect(style.marginBottom).toBe("auto");
+    expect(style.marginTop).not.toBe("auto");
+    expect(style.marginBottom).not.toBe("auto");
+    expect(getComputedStyle(scroller).alignItems).toBe("flex-start");
   } finally {
     act(() => root.unmount());
     host.remove();

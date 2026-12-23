@@ -128,19 +128,16 @@ const EmptyScrollListView = ({
         sx={{
           flex: 1,
           display: "flex",
-          // A skeleton stands in for rows that start under the header, so it
-          // sits at the top of the list region; only a settled empty message
-          // centers itself in the viewport.
-          alignItems: loading ? "flex-start" : "center",
+          // Rows, their skeleton, and the settled message share one start line
+          // under the header. Centering the settled message moved it a few
+          // hundred pixels down, so the page jumped when the first row arrived,
+          // and the copy slid under the bottom-anchored tips and toasts.
+          alignItems: "flex-start",
           justifyContent: "center",
           overflow: "auto",
         }}
       >
-        {/* Auto margins center content when it fits and collapse to zero when it overflows. */}
-        <Container
-          maxWidth={contentMaxWidth}
-          sx={{ pb: 8, my: loading ? 0 : "auto" }}
-        >
+        <Container maxWidth={contentMaxWidth} sx={{ pt: 3, pb: 8 }}>
           {body}
         </Container>
       </Box>
