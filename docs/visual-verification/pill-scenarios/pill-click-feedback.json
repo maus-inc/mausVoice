@@ -47,20 +47,19 @@
         {
           "action": "down",
           "after": 15
+        },
+        {
+          "action": "up",
+          "after": 75
         }
       ],
-      "holdMs": 90,
+      "holdMs": 150,
       "sampleAt": 0.4
     },
     {
       "caption": "Release eases the compression back with no label flash",
       "label": "04-release",
-      "pointer": [
-        {
-          "action": "up",
-          "after": 30
-        }
-      ],
+      "pointer": [],
       "holdMs": 300,
       "sampleAt": 0.5
     },
