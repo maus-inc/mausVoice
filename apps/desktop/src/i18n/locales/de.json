@@ -1307,6 +1307,7 @@
   "save_the_clips_you_record_with_record_phrase_so_you_can_repl": "Speichern Sie die Clips, die Sie mit „Phrase aufnehmen“ aufnehmen, damit Sie sie erneut abspielen können. Aufnahmen verlassen dieses Gerät nie.",
   "save_to": "Speichern unter",
   "save_your_history_recordings_preferences_dictionary_writing": "Speichere Verlauf, Aufnahmen, Einstellungen, Wörterbuch, Schreibstile und gespeicherte API-Schlüssel in einer verschlüsselten Datei.",
+  "saved_configuration_must_be_a_json_object_correct_it_below": "Die gespeicherte Konfiguration muss ein JSON-Objekt sein. Korrigieren Sie sie unten, um zum strukturierten Editor zurückzukehren.",
   "saved_for_retry": "Für den erneuten Versuch gespeichert",
   "saved_to_path_size": "Gespeichert unter {path} ({size}).",
   "saved_transcriptions_and_audio": "Gespeicherte Transkriptionen und Audiodateien",

@@ -202,6 +202,12 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     let seenSegmentIds = new Set<string>();
     let audioQueueBytes = 0;
     let sendQueue: Promise<void> = Promise.resolve();
+    let invalidateSession!: () => void;
+    const sessionInvalidated = new Promise<void>((resolve) => {
+      invalidateSession = resolve;
+    });
+    const isSessionCurrent = (): boolean =>
+      generation === this.generation && !signal?.aborted;
     let waitForCompletion:
       ((settlement: FinalizationOutcome["settlement"]) => void) | null = null;
     let completionTimer: ReturnType<typeof setTimeout> | null = null;
@@ -247,9 +253,11 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     };
     const readText = () => readCommittedText() || latestInterim;
     const cleanup = () => {
-      // Cancellation/outer-timeout must settle the promise awaiting the provider
-      // completion event before its listener and timer are removed.
-      waitForCompletion?.("timeout");
+      // Cancellation/outer-timeout must settle any current send or completion
+      // wait before its listener and timer are removed. Retry cleanup leaves the
+      // generation current, so it does not invalidate the next attempt.
+      if (!isSessionCurrent()) invalidateSession();
+      waitForCompletion?.("not_open");
       waitForCompletion = null;
       const activeSocket = socket;
       socket = null;
@@ -305,6 +313,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
           () => true,
           () => false,
         ),
+        sessionInvalidated.then(() => false),
         new Promise<boolean>((resolve) => {
           timer = setTimeout(() => resolve(false), timeoutMs);
         }),
@@ -521,6 +530,9 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       settlement: completionSeen ? "confirmed" : "not_open",
     });
 
+    const canceledOutcome = (): FinalizationOutcome =>
+      closeAfterFinalize({ transcript: readText(), settlement: "not_open" });
+
     const unconfirmedOutcome = (): FinalizationOutcome => {
       const outcome = closeAfterFinalize({
         transcript: readText(),
@@ -571,15 +583,16 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     > => {
       if (completionSeen) return "confirmed";
       if (socketClosedAfterFinalize) return "socket_closed";
-      const settlement = await new Promise<FinalizationOutcome["settlement"]>(
-        (resolve) => {
+      const settlement = await Promise.race([
+        new Promise<FinalizationOutcome["settlement"]>((resolve) => {
           waitForCompletion = resolve;
           completionTimer = setTimeout(
             () => resolve("timeout"),
             config.finalization.timeoutMs,
           );
-        },
-      );
+        }),
+        sessionInvalidated.then(() => "not_open" as const),
+      ]);
       waitForCompletion = null;
       if (completionTimer) clearTimeout(completionTimer);
       completionTimer = null;
@@ -590,21 +603,28 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       if (finalizationPromise) return finalizationPromise;
       if (finalized) return Promise.resolve(alreadyFinalizedOutcome());
       finalizationPromise = (async () => {
+        if (!isSessionCurrent()) return canceledOutcome();
         throwIfSessionFailed();
         finalized = true;
         flushAudioTail();
-        if (
-          !(await waitForSendQueue(FINALIZATION_BOUNDS.customWebSocketSendMs))
-        ) {
+        const audioSent = await waitForSendQueue(
+          FINALIZATION_BOUNDS.customWebSocketSendMs,
+        );
+        if (!isSessionCurrent()) return canceledOutcome();
+        if (!audioSent) {
           setError("Custom provider audio send timed out during finalization.");
           return unconfirmedOutcome();
         }
         throwIfSessionFailed();
-        if (!(await sendFinalizationPayload())) return unconfirmedOutcome();
+        const finalizationSent = await sendFinalizationPayload();
+        if (!isSessionCurrent()) return canceledOutcome();
+        if (!finalizationSent) return unconfirmedOutcome();
         throwIfSessionFailed();
+        const settlement = await waitForFinalization();
+        if (!isSessionCurrent()) return canceledOutcome();
         const outcome = closeAfterFinalize({
           transcript: readText(),
-          settlement: await waitForFinalization(),
+          settlement,
         });
         cleanup();
         return outcome;

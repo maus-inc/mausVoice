@@ -7,6 +7,11 @@ export const customStreamingEditorMessages = defineMessages({
     defaultMessage:
       "The saved configuration is not valid JSON. Correct it below to return to the structured editor.",
   },
+  savedConfigMustBeObject: {
+    id: "saved_configuration_must_be_a_json_object_correct_it_below",
+    defaultMessage:
+      "The saved configuration must be a JSON object. Correct it below to return to the structured editor.",
+  },
   rawConfigLabel: {
     id: "streaming_configuration_json",
     defaultMessage: "Streaming configuration (JSON)",

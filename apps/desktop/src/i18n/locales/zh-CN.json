@@ -1307,6 +1307,7 @@
   "save_the_clips_you_record_with_record_phrase_so_you_can_repl": "保存你用“录制短语”录制的片段以便重播。录音永远不会离开此设备。",
   "save_to": "保存到",
   "save_your_history_recordings_preferences_dictionary_writing": "将历史记录、录音、偏好设置、词典、写作样式和已存储的 API 密钥保存为一个加密文件。",
+  "saved_configuration_must_be_a_json_object_correct_it_below": "保存的配置必须是 JSON 对象。请在下方更正，以返回结构化编辑器。",
   "saved_for_retry": "已保存，可重试",
   "saved_to_path_size": "已保存到 {path}（{size}）。",
   "saved_transcriptions_and_audio": "已保存的转录文本和音频",

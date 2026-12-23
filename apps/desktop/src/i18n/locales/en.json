@@ -1307,6 +1307,7 @@
   "save_the_clips_you_record_with_record_phrase_so_you_can_repl": "Save the clips you record with Record phrase so you can replay them. Recordings never leave this device.",
   "save_to": "Save to",
   "save_your_history_recordings_preferences_dictionary_writing": "Save your history, recordings, preferences, dictionary, writing styles and stored API keys as one encrypted file.",
+  "saved_configuration_must_be_a_json_object_correct_it_below": "The saved configuration must be a JSON object. Correct it below to return to the structured editor.",
   "saved_for_retry": "Saved for retry",
   "saved_to_path_size": "Saved to {path} ({size}).",
   "saved_transcriptions_and_audio": "Saved transcriptions and audio",

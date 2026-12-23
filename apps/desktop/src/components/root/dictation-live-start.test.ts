@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../sessions/provider-startup.utils", () => ({
+  getLiveProviderStartupTimeoutMs: vi.fn(() => 15_000),
   startLiveProviderSession: mocks.startLiveProviderSession,
 }));
 vi.mock("../../utils/log.utils", () => ({

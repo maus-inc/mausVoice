@@ -72,6 +72,7 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   private readyResolve: (() => void) | null = null;
   private batchFallback: BatchTranscriptionSession | null = null;
   private recoverySession: BatchTranscriptionSession | null = null;
+  private recoveryAbortController: AbortController | null = null;
   private transcriptionPrefsSnapshot: RecordingSessionOptions["transcriptionPrefsSnapshot"];
 
   constructor(apiKey: string, model: string | null) {
@@ -340,6 +341,8 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     audio: StopRecordingResponse,
     options?: RecordingSessionOptions,
   ): Promise<TranscriptionSessionResult> {
+    const finalizeGeneration = this.generation;
+    const finalizeStartedAt = performance.now();
     await this.startupPromise?.catch(() => undefined);
     this.finalized = true;
     if (this.batchFallback) return this.finalizeBatchFallback(audio, options);
@@ -348,7 +351,13 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     if (!activeSession) return this.finalizeMissingSession();
 
     try {
-      return await this.finalizeLiveSession(activeSession, audio, options);
+      return await this.finalizeLiveSession(
+        activeSession,
+        audio,
+        options,
+        finalizeGeneration,
+        finalizeStartedAt,
+      );
     } finally {
       this.cleanup();
     }
@@ -389,12 +398,20 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   private async finalizeLiveSession(
     session: GladiaStreamingSession,
     audio: StopRecordingResponse,
-    options?: RecordingSessionOptions,
+    options: RecordingSessionOptions | undefined,
+    finalizeGeneration: number,
+    finalizeStartedAt: number,
   ): Promise<TranscriptionSessionResult> {
     await this.waitForReadyBeforeFinalize();
     this.flushFinalAudio();
     const streamed = await this.finalizeStream(session);
-    return this.recoverEmptyStream(streamed, audio, options);
+    return this.recoverEmptyStream(
+      streamed,
+      audio,
+      options,
+      finalizeGeneration,
+      finalizeStartedAt,
+    );
   }
 
   private async waitForReadyBeforeFinalize(): Promise<void> {
@@ -448,55 +465,58 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   private async recoverEmptyStream(
     streamed: TranscriptionSessionResult,
     audio: StopRecordingResponse,
-    options?: RecordingSessionOptions,
+    options: RecordingSessionOptions | undefined,
+    finalizeGeneration: number,
+    finalizeStartedAt: number,
   ): Promise<TranscriptionSessionResult> {
-    if (!this.shouldRecoverEmptyStream(streamed, audio, options))
+    if (
+      this.generation !== finalizeGeneration ||
+      !this.shouldRecoverEmptyStream(streamed, audio, options)
+    ) {
       return streamed;
+    }
     const fallbackOptions = {
       ...options,
       transcriptionPrefsSnapshot:
         options?.transcriptionPrefsSnapshot ?? this.transcriptionPrefsSnapshot,
     };
     const fallback = new BatchTranscriptionSession();
-    const recoveryGeneration = this.generation;
+    const recoveryController = new AbortController();
+    const recoveryDeadline =
+      finalizeStartedAt +
+      FINALIZATION_BOUNDS.outerMs -
+      FINALIZATION_BOUNDS.recoveryReturnReserveMs;
     this.recoverySession = fallback;
+    this.recoveryAbortController = recoveryController;
     try {
-      await fallback.onRecordingStart(
-        audio.sampleRate!,
-        undefined,
-        fallbackOptions,
+      const startup = await this.runWithinRecoveryDeadline(
+        () =>
+          fallback.onRecordingStart(
+            audio.sampleRate!,
+            recoveryController.signal,
+            fallbackOptions,
+          ),
+        recoveryDeadline,
+        recoveryController.signal,
+        finalizeGeneration,
       );
-      if (this.generation !== recoveryGeneration) return streamed;
-      let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
-      const recovered = await Promise.race([
-        fallback.finalize(audio, fallbackOptions),
-        new Promise<null>((resolve) => {
-          recoveryTimer = setTimeout(
-            () => resolve(null),
-            FINALIZATION_BOUNDS.outerMs - 15_000,
-          );
-        }),
-      ]).finally(() => {
-        if (recoveryTimer) clearTimeout(recoveryTimer);
-      });
-      if (this.generation !== recoveryGeneration) return streamed;
-      if (!recovered) {
-        fallback.cleanup();
-        return {
-          ...streamed,
-          warnings: [
-            realtimeBatchRecoveryAttemptWarning("Gladia"),
-            ...streamed.warnings,
-            batchRecoveryTimedOutWarning("Gladia"),
-          ],
-        };
+      if (this.generation !== finalizeGeneration) return streamed;
+      if (startup.timedOut) return this.recoveryTimeoutResult(streamed);
+
+      const recovery = await this.runWithinRecoveryDeadline(
+        () => fallback.finalize(audio, fallbackOptions),
+        recoveryDeadline,
+        recoveryController.signal,
+        finalizeGeneration,
+      );
+      if (this.generation !== finalizeGeneration) return streamed;
+      if (recovery.timedOut) return this.recoveryTimeoutResult(streamed);
+      if (recovery.value.rawTranscript?.trim()) {
+        this.interimCallback?.(recovery.value.rawTranscript);
       }
-      if (recovered.rawTranscript?.trim()) {
-        this.interimCallback?.(recovered.rawTranscript);
-      }
-      return this.combineRecoveryResult(streamed, recovered);
+      return this.combineRecoveryResult(streamed, recovery.value);
     } catch (error) {
-      if (this.generation !== recoveryGeneration) return streamed;
+      if (this.generation !== finalizeGeneration) return streamed;
       getLogger().warning("Gladia batch recovery failed", error);
       return {
         ...streamed,
@@ -507,9 +527,61 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
         ],
       };
     } finally {
+      recoveryController.abort();
+      if (this.recoveryAbortController === recoveryController) {
+        this.recoveryAbortController = null;
+      }
       fallback.cleanup();
       if (this.recoverySession === fallback) this.recoverySession = null;
     }
+  }
+
+  private async runWithinRecoveryDeadline<T>(
+    startOperation: () => Promise<T>,
+    deadline: number,
+    signal: AbortSignal,
+    expectedGeneration: number,
+  ): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
+    if (
+      signal.aborted ||
+      this.generation !== expectedGeneration ||
+      performance.now() >= deadline
+    ) {
+      return { timedOut: true };
+    }
+    const operation = startOperation();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abortListener: (() => void) | undefined;
+    return Promise.race([
+      operation.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true }>((resolve) => {
+        timer = setTimeout(
+          () => resolve({ timedOut: true }),
+          Math.max(0, deadline - performance.now()),
+        );
+      }),
+      new Promise<{ timedOut: true }>((resolve) => {
+        abortListener = () => resolve({ timedOut: true });
+        if (signal.aborted) abortListener();
+        else signal.addEventListener("abort", abortListener, { once: true });
+      }),
+    ]).finally(() => {
+      if (timer) clearTimeout(timer);
+      if (abortListener) signal.removeEventListener("abort", abortListener);
+    });
+  }
+
+  private recoveryTimeoutResult(
+    streamed: TranscriptionSessionResult,
+  ): TranscriptionSessionResult {
+    return {
+      ...streamed,
+      warnings: [
+        realtimeBatchRecoveryAttemptWarning("Gladia"),
+        ...streamed.warnings,
+        batchRecoveryTimedOutWarning("Gladia"),
+      ],
+    };
   }
 
   private shouldRecoverEmptyStream(
@@ -560,12 +632,14 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     const activeSession = this.session;
     const batchFallback = this.batchFallback;
     const recoverySession = this.recoverySession;
+    const recoveryAbortController = this.recoveryAbortController;
     const pump = this.pump;
     const resampler = this.resampler;
     const resolveReady = this.readyResolve;
     this.session = null;
     this.batchFallback = null;
     this.recoverySession = null;
+    this.recoveryAbortController = null;
     this.pump = null;
     this.resampler = null;
     this.readyResolve = null;
@@ -573,6 +647,7 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     this.streamReady = false;
     resolveReady?.();
 
+    recoveryAbortController?.abort();
     try {
       recoverySession?.cleanup();
     } catch (error) {

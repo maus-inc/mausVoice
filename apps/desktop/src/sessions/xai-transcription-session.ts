@@ -161,7 +161,20 @@ const createXaiStreamingSession = async (args: {
   };
 
   return new Promise((resolve, reject) => {
-    const session = { finalize, cleanup, writeAudioChunk };
+    const finalizeWithTail = async (): Promise<FinalizationOutcome> => {
+      try {
+        return await finalize();
+      } finally {
+        // A close or timeout can leave chunk-final words unconfirmed. They are
+        // still committed text and must reach the streamed insertion callback.
+        flushCurrentUtteranceFinals();
+      }
+    };
+    const session = {
+      finalize: finalizeWithTail,
+      cleanup,
+      writeAudioChunk,
+    };
     const settler = createStartupSettler<XaiStreamingSession>({
       signal,
       cleanup,
@@ -246,6 +259,13 @@ const createXaiStreamingSession = async (args: {
       else handleChunkFinal(segment);
     };
 
+    const flushCurrentUtteranceFinals = (): void => {
+      if (!currentUtteranceFinals) return;
+      onFinalTranscript(currentUtteranceFinals);
+      currentUtteranceFinals = "";
+      confirmedTranscript = finalTranscript;
+    };
+
     const handleTranscriptDone = (data: XaiStreamingEvent): void => {
       if (typeof data.text === "string") {
         completedTranscript = data.text
@@ -254,11 +274,7 @@ const createXaiStreamingSession = async (args: {
       }
       // Some sessions end without a speech_final marker. Flush any buffered
       // chunk-final text once the provider confirms completion.
-      if (currentUtteranceFinals) {
-        onFinalTranscript(currentUtteranceFinals);
-        currentUtteranceFinals = "";
-        confirmedTranscript = finalTranscript;
-      }
+      flushCurrentUtteranceFinals();
       bookkeeper.complete("confirmed");
     };
 

@@ -1307,6 +1307,7 @@
   "save_the_clips_you_record_with_record_phrase_so_you_can_repl": "Salva i clip che registri con «Registra frase» per poterli riprodurre. Le registrazioni non lasciano mai questo dispositivo.",
   "save_to": "Salva in",
   "save_your_history_recordings_preferences_dictionary_writing": "Salva cronologia, registrazioni, preferenze, dizionario, stili di scrittura e chiavi API memorizzate in un unico file cifrato.",
+  "saved_configuration_must_be_a_json_object_correct_it_below": "La configurazione salvata deve essere un oggetto JSON. Correggila qui sotto per tornare all’editor strutturato.",
   "saved_for_retry": "Salvato per riprovare",
   "saved_to_path_size": "Salvato in {path} ({size}).",
   "saved_transcriptions_and_audio": "Trascrizioni e audio salvati",

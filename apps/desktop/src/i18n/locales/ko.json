@@ -1307,6 +1307,7 @@
   "save_the_clips_you_record_with_record_phrase_so_you_can_repl": "문구 녹음으로 녹음한 클립을 저장하여 다시 재생할 수 있습니다. 녹음은 이 기기를 떠나지 않습니다.",
   "save_to": "저장 위치",
   "save_your_history_recordings_preferences_dictionary_writing": "기록, 녹음, 환경 설정, 사전, 작성 스타일 및 저장된 API 키를 하나의 암호화된 파일로 저장합니다.",
+  "saved_configuration_must_be_a_json_object_correct_it_below": "저장된 설정은 JSON 객체여야 합니다. 아래에서 수정하면 구조화된 편집기로 돌아갈 수 있습니다.",
   "saved_for_retry": "다시 시도할 수 있도록 저장했습니다",
   "saved_to_path_size": "{path}에 저장됨({size}).",
   "saved_transcriptions_and_audio": "저장된 전사 내용 및 오디오",

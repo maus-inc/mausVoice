@@ -1,6 +1,9 @@
 import type { RefObject } from "react";
 import { getLogger } from "../../utils/log.utils";
-import { startLiveProviderSession } from "../../sessions/provider-startup.utils";
+import {
+  getLiveProviderStartupTimeoutMs,
+  startLiveProviderSession,
+} from "../../sessions/provider-startup.utils";
 import type {
   RecordingSessionOptions,
   TranscriptionSession,
@@ -77,6 +80,7 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
         sampleRate,
         controller,
         options: recordingOptions,
+        timeoutMs: getLiveProviderStartupTimeoutMs(recordingOptions),
       });
       if (!isCurrentStart()) {
         cleanupStartedSession();

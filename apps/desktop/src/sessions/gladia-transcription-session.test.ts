@@ -56,6 +56,7 @@ vi.mock("../utils/prompt.utils", () => ({
 }));
 
 import { GladiaTranscriptionSession } from "./gladia-transcription-session";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import { transcribeAudio } from "../actions/transcribe.actions";
 
 beforeEach(() => {
@@ -277,6 +278,90 @@ describe("GladiaTranscriptionSession", () => {
     expect(transcribeAudio).toHaveBeenCalledWith(
       expect.objectContaining({ transcriptionPrefsSnapshot: prefs }),
     );
+  });
+
+  it("keeps empty-stream recovery inside the original stop deadline", async () => {
+    vi.useFakeTimers();
+    mocks.finalize.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          setTimeout(() => resolve(""), 20_000);
+        }),
+    );
+    vi.mocked(transcribeAudio).mockReturnValueOnce(
+      new Promise(() => undefined) as never,
+    );
+    const prefs = {
+      mode: "api" as const,
+      provider: "gladia" as const,
+      apiKeyId: "take-gladia-key",
+      apiKeyValue: "gladia-take-secret",
+      transcriptionModel: "solaria-1",
+      warnings: [],
+    };
+    const session = new GladiaTranscriptionSession("gladia-take-secret", null);
+    const startup = session.onRecordingStart(16_000, undefined, {
+      transcriptionPrefsSnapshot: prefs,
+    });
+    await vi.waitFor(() => expect(mocks.sessionOptions).not.toBeNull());
+    mocks.sessionOptions?.onReady?.();
+    await startup;
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(1_600),
+      sampleRate: 16_000,
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(transcribeAudio).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(
+      FINALIZATION_BOUNDS.outerMs -
+        FINALIZATION_BOUNDS.recoveryReturnReserveMs -
+        20_000,
+    );
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: null,
+      warnings: expect.arrayContaining([
+        expect.stringContaining("batch recovery exceeded its time budget"),
+      ]),
+    });
+    vi.useRealTimers();
+  });
+
+  it("does not start paid batch recovery after cancellation during live finalization", async () => {
+    let resolveLiveFinalize!: (transcript: string) => void;
+    mocks.finalize.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveLiveFinalize = resolve;
+        }),
+    );
+    const prefs = {
+      mode: "api" as const,
+      provider: "gladia" as const,
+      apiKeyId: "take-gladia-key",
+      apiKeyValue: "gladia-take-secret",
+      transcriptionModel: "solaria-1",
+      warnings: [],
+    };
+    const session = new GladiaTranscriptionSession("gladia-take-secret", null);
+    const startup = session.onRecordingStart(16_000, undefined, {
+      transcriptionPrefsSnapshot: prefs,
+    });
+    await vi.waitFor(() => expect(mocks.sessionOptions).not.toBeNull());
+    mocks.sessionOptions?.onReady?.();
+    await startup;
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(1_600),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(mocks.finalize).toHaveBeenCalledOnce());
+    session.cancel();
+    resolveLiveFinalize("");
+
+    await expect(finalizing).resolves.toMatchObject({ rawTranscript: null });
+    expect(transcribeAudio).not.toHaveBeenCalled();
   });
 
   it("unblocks startup and contains SDK cleanup errors", async () => {

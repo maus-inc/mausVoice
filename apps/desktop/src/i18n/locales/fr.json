@@ -1307,6 +1307,7 @@
   "save_the_clips_you_record_with_record_phrase_so_you_can_repl": "Enregistrez les extraits que vous créez avec « Enregistrer la phrase » pour pouvoir les réécouter. Les enregistrements ne quittent jamais cet appareil.",
   "save_to": "Enregistrer sous",
   "save_your_history_recordings_preferences_dictionary_writing": "Enregistrez votre historique, vos enregistrements, vos préférences, votre dictionnaire, vos styles d'écriture et vos clés d'API stockées dans un seul fichier chiffré.",
+  "saved_configuration_must_be_a_json_object_correct_it_below": "La configuration enregistrée doit être un objet JSON. Corrigez-la ci-dessous pour revenir à l’éditeur structuré.",
   "saved_for_retry": "Enregistré pour une nouvelle tentative",
   "saved_to_path_size": "Enregistré dans {path} ({size}).",
   "saved_transcriptions_and_audio": "Transcriptions et audio enregistrés",

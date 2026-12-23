@@ -286,6 +286,31 @@ describe("xAI streaming transcription session", () => {
     });
   });
 
+  it("flushes committed chunk-final text when the socket closes without transcript.done", async () => {
+    const { session, socket } = await establish();
+    const interim: string[] = [];
+    session.setInterimResultCallback((segment) => interim.push(segment));
+    sendEvent(socket, {
+      type: "transcript.partial",
+      text: "The committed final tail.",
+      is_final: true,
+      speech_final: false,
+    });
+    expect(interim).toEqual([]);
+
+    const finalizing = session.finalize({ samples: [], sampleRate: 16_000 });
+    await vi.waitFor(() =>
+      expect(socket.sent).toContain(JSON.stringify({ type: "audio.done" })),
+    );
+    socket.onclose?.({ code: 1006, reason: "connection lost" } as CloseEvent);
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "The committed final tail.",
+      warnings: [expect.stringContaining("could not be confirmed")],
+    });
+    expect(interim).toEqual(["The committed final tail."]);
+  });
+
   it("retries an empty unconfirmed stream through the take's xAI batch route", async () => {
     vi.mocked(transcribeAudio).mockResolvedValueOnce({
       rawTranscript: "Recovered after the stream ended.",
@@ -392,7 +417,7 @@ describe("xAI streaming transcription session", () => {
 
     const result = await finalizing;
     expect(result.rawTranscript).toBe("The complete recovered sentence.");
-    expect(recoveredInterim).toEqual(["The complete recovered sentence."]);
+    expect(recoveredInterim.join("")).toBe("The complete recovered sentence.");
     expect(result.rawTranscript).not.toContain(
       "The complete recovered The complete",
     );

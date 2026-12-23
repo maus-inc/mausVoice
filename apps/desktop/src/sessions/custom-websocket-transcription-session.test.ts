@@ -490,8 +490,32 @@ describe("CustomWebSocketTranscriptionSession", () => {
     session.cancel();
 
     await expect(finalization).resolves.toMatchObject({
-      warnings: [expect.stringContaining("did not report the end")],
+      warnings: [expect.stringContaining("could not be confirmed")],
     });
+  });
+
+  it("cancels an in-flight send-queue wait without starting the completion timeout", async () => {
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Canceled send wait provider"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      finalization: {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG().finalization,
+        timeoutMs: 60_000,
+      },
+    };
+    socketSend.mockImplementation(() => new Promise<void>(() => undefined));
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+    await session.onRecordingStart(16_000);
+    const finalization = session.finalize(STOP_AUDIO);
+    await vi.waitFor(() => expect(socketSend).toHaveBeenCalled());
+
+    const canceledAt = Date.now();
+    session.cancel();
+    await expect(finalization).resolves.toMatchObject({
+      warnings: [expect.stringContaining("could not be confirmed")],
+    });
+    expect(Date.now() - canceledAt).toBeLessThan(1_000);
   });
 
   it("orders timestamp-mapped segments before publishing the final transcript", async () => {
