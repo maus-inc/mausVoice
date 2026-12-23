@@ -316,15 +316,12 @@ describe("path filters include the guards they run", () => {
     ]);
   });
 
-  it("reads an escaped quote as literal, so a test after it still counts", () => {
+  it("reads an escaped quote as literal, so a comment after it hides nothing real", () => {
     // `\"` is a literal quote, not the start of a string. Read as a string opener it
-    // hid the test below, which bash does run, behind a quote that never closes.
+    // left the `#` uncommented, so bash's comment reported a test that never runs.
     const source =
-      '        run: echo \\" && node --test scripts/ci/escaped-quote.test.mjs # ignored';
-    assert.deepEqual(
-      [...directCiTests(source)],
-      ["scripts/ci/escaped-quote.test.mjs"],
-    );
+      '        run: echo \\" # node --test scripts/ci/escaped-quote.test.mjs';
+    assert.deepEqual([...directCiTests(source)], []);
   });
 
   it("lists every scripts/ci test a workflow executes", () => {
