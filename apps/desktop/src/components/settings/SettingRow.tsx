@@ -46,10 +46,10 @@ import { useSettingHighlight } from "./settings-highlight";
  * group is a list of rows and no row should have to know what its neighbours
  * look like to be laid out.
  *
- * The slot takes the row's centre alignment, so a glyph is centred against the
- * full row height whether or not the label carries a description. The mark
- * names the row, not its first line, and every row kind puts its glyph on the
- * same axis.
+ * The slot takes the row's centre alignment, so a glyph centres on the label
+ * block rather than on the title's first line, and a row reads the same whether
+ * or not the label carries a description. A row whose wide control wraps takes
+ * its label with it, and the centring follows the line the two share.
  *
  * A `span`, not a `div`: the slot is a child of a row that is sometimes a
  * button, and a button may only contain phrasing content.
@@ -58,6 +58,9 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
   flexShrink: 0,
+  // A floor, not a fixed width: the identity row's 48px avatar takes a slot of
+  // its own, because centred in 24px the picture reached into the gutter and
+  // left 3px of air against its own title.
   minWidth: settingsRowLeadingSlotFloor,
   color: "text.secondary",
   // A flex item shrinks by default, so without this the wider avatar would be
