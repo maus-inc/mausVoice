@@ -205,10 +205,15 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     settings: SettingsTranscriptionState,
     input: PretranscriberAttach,
   ): Promise<void> {
-    let failure: unknown = null;
+    // A rejection value is `unknown`, so the outcome is tracked by a flag. A
+    // falsy rejection must still count as a failure, or the pretranscriber
+    // would attach to a model that never arrived.
+    let failed = false;
+    let failure: unknown;
     try {
       await this.downloadModel(settings);
     } catch (error) {
+      failed = true;
       failure = error;
     }
     if (input.scope !== this.abortScope) {
@@ -220,7 +225,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       );
       return;
     }
-    if (failure) {
+    if (failed) {
       this.reportStartFailure(failure);
       return;
     }

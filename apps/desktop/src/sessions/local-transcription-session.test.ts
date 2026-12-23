@@ -253,6 +253,22 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.downloadModel).not.toHaveBeenCalled();
   });
 
+  it("treats a falsy download rejection as a failure", async () => {
+    // The rejection value is `unknown`, and a rejected promise with no reason
+    // is still a failed download. Attaching anyway would build a pretranscriber
+    // over a model that never arrived.
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    mocks.downloadModel.mockRejectedValueOnce(undefined);
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.loggerWarning).toHaveBeenCalled());
+
+    expect(mocks.pretranscriberRates).toEqual([]);
+    expect(mocks.loggerWarning.mock.calls[0][0]).toContain(
+      "transcribing the whole recording",
+    );
+  });
+
   it("ignores a superseded take's download failure instead of tearing down its replacement", async () => {
     // The download runs detached, so it can reject after the next take armed
     // its own scope. Reporting that failure on the shared session would append
