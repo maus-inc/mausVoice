@@ -28,14 +28,18 @@ export const getLiveProviderStartupTimeoutMs = (
   const config = options?.transcriptionPrefsSnapshot?.customStreamingConfig;
   if (!config) return LIVE_PROVIDER_STARTUP_TIMEOUT_MS;
   if (config.protocol === "openai-realtime") {
+    const connectionTimeoutMs = boundedInteger(
+      config.connectionTimeoutMs,
+      LIVE_PROVIDER_STARTUP_TIMEOUT_MS,
+      1_000,
+      60_000,
+    );
+    // Connection timeout governs only socket establishment. Realtime startup
+    // also waits for session.updated, so preserve a separate readiness window
+    // rather than treating the connection budget as the whole startup budget.
     return Math.min(
       MAX_LIVE_PROVIDER_STARTUP_TIMEOUT_MS,
-      boundedInteger(
-        config.connectionTimeoutMs,
-        LIVE_PROVIDER_STARTUP_TIMEOUT_MS,
-        1_000,
-        60_000,
-      ),
+      connectionTimeoutMs + LIVE_PROVIDER_STARTUP_TIMEOUT_MS,
     );
   }
 

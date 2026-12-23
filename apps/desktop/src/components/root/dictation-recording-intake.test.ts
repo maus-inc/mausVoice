@@ -154,6 +154,7 @@ const attachSessionAudioIntake = (
   onOverflow: Parameters<typeof attachStrictSessionAudioIntake>[3],
   getAdmission: Parameters<typeof attachStrictSessionAudioIntake>[4] = () =>
     testAdmission,
+  startupTimeoutMs?: Parameters<typeof attachStrictSessionAudioIntake>[5],
 ) =>
   attachStrictSessionAudioIntake(
     session,
@@ -161,6 +162,7 @@ const attachSessionAudioIntake = (
     shouldForwardLive,
     onOverflow,
     getAdmission,
+    startupTimeoutMs,
   );
 
 /** Emits one `audio_chunk` Tauri event at the given recording index. */
@@ -643,6 +645,34 @@ describe("audio intake ownership", () => {
 
     expect(onOverflow).toHaveBeenCalled();
     expect(intake.buffer.overflowed()).toBe(true);
+  });
+
+  it("keeps startup audio until the configured provider startup deadline", async () => {
+    const writeAudioChunk = vi.fn();
+    const intake = await attachSessionAudioIntake(
+      sessionWith(writeAudioChunk),
+      () => true,
+      () => false,
+      noOverflow,
+      () => testAdmission,
+      80_000,
+    );
+    intake.buffer.setSampleRate(1_000);
+
+    for (let second = 0; second < 40; second += 1) {
+      emitChunk(
+        Array.from({ length: 1_000 }, () => 0.1),
+        second * 1_000,
+      );
+    }
+
+    expect(intake.buffer.overflowed()).toBe(false);
+    expect(intake.hasDiscontinuity()).toBe(false);
+    intake.buffer.setSink(intake.forward);
+    intake.buffer.replay();
+    expect(writeAudioChunk).toHaveBeenCalledTimes(40);
+    expect(writeAudioChunk.mock.calls[0]?.[1]).toBe(0);
+    expect(writeAudioChunk.mock.calls.at(-1)?.[1]).toBe(39_000);
   });
 
   it("releases a stale intake listener when the start was superseded", async () => {

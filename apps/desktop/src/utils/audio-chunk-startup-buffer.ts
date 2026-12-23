@@ -18,7 +18,7 @@ export type AudioChunkStartupBuffer = {
   overflowed: () => boolean;
 };
 
-const DEFAULT_MAX_STARTUP_SECONDS = 30;
+export const DEFAULT_MAX_STARTUP_SECONDS = 30;
 const ASSUMED_STARTUP_SAMPLE_RATE = 48_000;
 
 export const createAudioChunkStartupBuffer = (

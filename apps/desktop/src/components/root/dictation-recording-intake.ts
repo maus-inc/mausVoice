@@ -12,6 +12,7 @@ import type {
 } from "../../types/transcription-session.types";
 import {
   createAudioChunkStartupBuffer,
+  DEFAULT_MAX_STARTUP_SECONDS,
   type AudioChunkStartupBuffer,
 } from "../../utils/audio-chunk-startup-buffer";
 import { ensureFloat32Array } from "../../utils/audio.utils";
@@ -137,16 +138,27 @@ export const attachSessionAudioIntake = async (
   shouldForwardLive: () => boolean,
   onOverflow: (droppedSamples: number) => void,
   getAdmission: () => AudioChunkAdmission | null,
+  startupTimeoutMs?: number,
 ): Promise<SessionAudioIntake> => {
   let discontinuity = false;
   let sealed = false;
   let sealResult = false;
   let nextOffset = 0;
   let forwarding = true;
+  // Startup audio must survive as long as a live provider is allowed to
+  // connect; otherwise a slow but in-budget connection turns the take
+  // discontinuous before it becomes ready. Keep the buffer bounded by the same
+  // startup timeout and retain the historical 30-second floor for other work.
+  const maxStartupSeconds = Math.max(
+    DEFAULT_MAX_STARTUP_SECONDS,
+    startupTimeoutMs !== undefined && Number.isFinite(startupTimeoutMs)
+      ? Math.ceil(Math.max(0, startupTimeoutMs) / 1_000)
+      : DEFAULT_MAX_STARTUP_SECONDS,
+  );
   const buffer = createAudioChunkStartupBuffer((droppedSamples) => {
     discontinuity = true;
     onOverflow(droppedSamples);
-  });
+  }, maxStartupSeconds);
   const forward = (chunk: Float32Array, offset: number) => {
     if (!forwarding) return;
     if (!forwardAudioChunk(session, chunk, offset)) discontinuity = true;

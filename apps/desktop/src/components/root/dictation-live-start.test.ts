@@ -66,6 +66,9 @@ describe("startLiveProviderRecording", () => {
     await startLiveProviderRecording(ctx);
 
     expect(ctx.replayStartupAudio).toHaveBeenCalledOnce();
+    expect(mocks.startLiveProviderSession).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: 15_000 }),
+    );
     expect(ctx.sendPillStageText).toHaveBeenCalledWith(null);
     expect(ctx.onLiveProviderUnavailable).not.toHaveBeenCalled();
     expect(ctx.cleanupStartedSession).not.toHaveBeenCalled();

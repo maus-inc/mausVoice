@@ -675,13 +675,25 @@ describe("detached finalize", () => {
     expect(session).toBeGreaterThan(capture);
     expect(sessionKind).toBeGreaterThan(session);
 
-    const start = bodyBetween(
-      "const takeSessionKind = resolveSessionKind(transcriptPrefs);",
-      "await strategy.onBeforeStart();",
+    const startupContext = bodyBetween(
+      "const recordingStartupContextFor = (",
+      "type RawStopResp =",
     );
-    expect(start).toContain(
+    expect(startupContext).toContain("sessionKind: resolveSessionKind(prefs)");
+    expect(startupContext).toContain(
+      "getLiveProviderStartupTimeoutMs(recordingOptions)",
+    );
+
+    const start = bodyBetween(
+      "const transcriptPrefs = getTranscriptionPrefs(state);",
+      "recordingAudioDisclosureRef.current =",
+    );
+    expect(start).toContain("recordingStartupContextFor(");
+    expect(start).toContain("sessionKind: takeSessionKind");
+    expect(source).toContain(
       "shouldForwardInterimSegment(\n                    takeSessionKind,",
     );
+    expect(source).toContain("const sessionKind = takeSessionKind;");
   });
 
   it("gives a new take the delivery barrier it must not insert past", () => {

@@ -18,6 +18,30 @@ describe("live provider startup", () => {
     expect(getLiveProviderStartupTimeoutMs()).toBe(15_000);
   });
 
+  it("keeps a readiness allowance after the OpenAI Realtime connection timeout", () => {
+    const config = {
+      protocol: "openai-realtime" as const,
+      endpointUrl: "wss://api.example.test/realtime",
+      model: "gpt-realtime",
+      sampleRate: 24_000 as const,
+      auth: { type: "none" as const },
+      connectionTimeoutMs: 1_000,
+    };
+    expect(
+      getLiveProviderStartupTimeoutMs({
+        transcriptionPrefsSnapshot: {
+          mode: "api",
+          provider: "custom-websocket",
+          apiKeyId: "custom-key",
+          apiKeyValue: "secret",
+          transcriptionModel: null,
+          customStreamingConfig: config,
+          warnings: [],
+        },
+      }),
+    ).toBe(16_000);
+  });
+
   it("budgets custom connection, initialization, readiness, and retry phases", () => {
     const config = DEFAULT_CUSTOM_WEBSOCKET_CONFIG();
     expect(

@@ -51,6 +51,9 @@ type XaiStreamingSession = {
   finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk: (chunk: Float32Array) => void;
+  onRecoverySettled: (
+    outcome: "recovered" | "not_recovered" | "cancelled",
+  ) => void;
 };
 
 const createXaiStreamingSession = async (args: {
@@ -161,19 +164,24 @@ const createXaiStreamingSession = async (args: {
   };
 
   return new Promise((resolve, reject) => {
-    const finalizeWithTail = async (): Promise<FinalizationOutcome> => {
-      try {
-        return await finalize();
-      } finally {
-        // A close or timeout can leave chunk-final words unconfirmed. They are
-        // still committed text and must reach the streamed insertion callback.
-        flushCurrentUtteranceFinals();
-      }
-    };
     const session = {
-      finalize: finalizeWithTail,
+      finalize,
       cleanup,
       writeAudioChunk,
+      onRecoverySettled: (
+        outcome: "recovered" | "not_recovered" | "cancelled",
+      ) => {
+        if (outcome === "recovered" || outcome === "cancelled") {
+          // The recovered transcript was already delivered as a coherent
+          // suffix, or the user cancelled before insertion could finish.
+          currentUtteranceFinals = "";
+          return;
+        }
+        // Without recovered text, keep committed provider-tail text available
+        // after recovery settles; emitting it before recovery can split a
+        // subsequently recovered punctuation suffix across insertion spaces.
+        flushCurrentUtteranceFinals();
+      },
     };
     const settler = createStartupSettler<XaiStreamingSession>({
       signal,

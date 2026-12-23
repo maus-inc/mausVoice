@@ -26,6 +26,16 @@ export type BaseApiTranscriptionSessionOptions = {
   inferenceDevice: string;
 };
 
+type RecoveredTranscriptDelivery = {
+  result: TranscriptionSessionResult;
+  delivered: boolean;
+};
+
+type RecoveryTranscriptDelivery = {
+  warning: string | null;
+  delivered: boolean;
+};
+
 class PartialTranscriptionError extends Error {
   constructor(
     error: Error,
@@ -50,6 +60,13 @@ export type BaseApiStreamSession = {
   finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk?: (chunk: Float32Array) => void;
+  /**
+   * Resolve provider-buffered text after same-provider batch recovery so a
+   * recovered suffix can be inserted as a coherent segment first.
+   */
+  onRecoverySettled?: (
+    outcome: "recovered" | "not_recovered" | "cancelled",
+  ) => void;
 };
 
 export abstract class BaseApiTranscriptionSession implements TranscriptionSession {
@@ -197,15 +214,16 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     this.deliveredInterimTranscript = "";
   }
 
-  protected emitInterimResult(text: string): void {
+  protected emitInterimResult(text: string): boolean {
     const callback = this.interimCallback;
-    if (!callback || !text) return;
+    if (!callback || !text) return false;
     callback(text);
     const needsSeparator =
       this.deliveredInterimTranscript.length > 0 &&
       !/\s$/u.test(this.deliveredInterimTranscript) &&
       !/^\s/u.test(text);
     this.deliveredInterimTranscript += `${needsSeparator ? " " : ""}${text}`;
+    return true;
   }
 
   async finalize(
@@ -222,6 +240,7 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
       };
     }
     const finalizeStartedAt = performance.now();
+    const finalizationGeneration = this.lifecycleGeneration;
     if (!this.streamSession) {
       const missing = this.notEstablishedResult();
       return this.recoverIncompleteStream(
@@ -230,15 +249,20 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
         missing,
         "not_open",
         finalizeStartedAt,
+        undefined,
+        finalizationGeneration,
       );
     }
-    const { result, settlement } = await this.runFinalize(this.streamSession);
+    const streamSession = this.streamSession;
+    const { result, settlement } = await this.runFinalize(streamSession);
     return this.recoverIncompleteStream(
       audio,
       options,
       result,
       settlement,
       finalizeStartedAt,
+      streamSession.onRecoverySettled,
+      finalizationGeneration,
     );
   }
 
@@ -248,64 +272,91 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     streamed: TranscriptionSessionResult,
     settlement: FinalizationOutcome["settlement"],
     finalizeStartedAt: number,
+    onRecoverySettled: BaseApiStreamSession["onRecoverySettled"] | undefined,
+    finalizationGeneration: number,
   ): Promise<TranscriptionSessionResult> {
-    const prefs = this.transcriptionPrefsSnapshot;
-    const sampleRate = audio.sampleRate;
-    if (
-      !prefs ||
-      !sampleRate ||
-      !this.canRecoverIncompleteStream(audio, settlement, prefs)
-    ) {
-      return streamed;
-    }
-
-    const fallback = new BatchTranscriptionSession();
-    const recoveryGeneration = this.lifecycleGeneration;
-    const recoveryDeadline =
-      finalizeStartedAt +
-      FINALIZATION_BOUNDS.outerMs -
-      FINALIZATION_BOUNDS.recoveryReturnReserveMs;
-    const fallbackOptions = {
-      ...options,
-      transcriptionPrefsSnapshot: prefs,
-    };
-    const recoveryWarning = realtimeBatchRecoveryAttemptWarning(
-      this.providerLabel,
-    );
-    const recoveryAbortController = new AbortController();
-    this.recoverySession = fallback;
-    this.recoveryAbortController = recoveryAbortController;
+    let recoveredTranscriptDelivered = false;
     try {
-      const recovered = await this.runBatchRecovery(
-        fallback,
-        audio,
-        sampleRate,
-        fallbackOptions,
-        recoveryDeadline,
-        recoveryAbortController.signal,
-      );
-      if (!this.isCurrentRecovery(fallback, recoveryGeneration))
+      const prefs = this.transcriptionPrefsSnapshot;
+      const sampleRate = audio.sampleRate;
+      if (
+        !prefs ||
+        !sampleRate ||
+        !this.canRecoverIncompleteStream(audio, settlement, prefs)
+      ) {
         return streamed;
-      if (!recovered) {
-        return this.batchRecoveryTimeoutResult(streamed, recoveryWarning);
       }
-      return this.mergeRecoveredTranscript(
-        recovered,
-        streamed,
-        recoveryWarning,
+
+      const fallback = new BatchTranscriptionSession();
+      const recoveryGeneration = this.lifecycleGeneration;
+      const recoveryDeadline =
+        finalizeStartedAt +
+        FINALIZATION_BOUNDS.outerMs -
+        FINALIZATION_BOUNDS.recoveryReturnReserveMs;
+      const fallbackOptions = {
+        ...options,
+        transcriptionPrefsSnapshot: prefs,
+      };
+      const recoveryWarning = realtimeBatchRecoveryAttemptWarning(
+        this.providerLabel,
       );
-    } catch (error) {
-      if (!this.isCurrentRecovery(fallback, recoveryGeneration))
-        return streamed;
-      return this.batchRecoveryFailureResult(error, streamed, recoveryWarning);
+      const recoveryAbortController = new AbortController();
+      this.recoverySession = fallback;
+      this.recoveryAbortController = recoveryAbortController;
+      try {
+        const recovered = await this.runBatchRecovery(
+          fallback,
+          audio,
+          sampleRate,
+          fallbackOptions,
+          recoveryDeadline,
+          recoveryAbortController.signal,
+        );
+        if (!this.isCurrentRecovery(fallback, recoveryGeneration))
+          return streamed;
+        if (!recovered) {
+          return this.batchRecoveryTimeoutResult(streamed, recoveryWarning);
+        }
+        const delivery = this.mergeRecoveredTranscript(
+          recovered,
+          streamed,
+          recoveryWarning,
+        );
+        recoveredTranscriptDelivered = delivery.delivered;
+        return delivery.result;
+      } catch (error) {
+        if (!this.isCurrentRecovery(fallback, recoveryGeneration))
+          return streamed;
+        return this.batchRecoveryFailureResult(
+          error,
+          streamed,
+          recoveryWarning,
+        );
+      } finally {
+        recoveryAbortController.abort();
+        if (this.recoveryAbortController === recoveryAbortController) {
+          this.recoveryAbortController = null;
+        }
+        if (this.recoverySession === fallback) {
+          fallback.cleanup();
+          this.recoverySession = null;
+        }
+      }
     } finally {
-      recoveryAbortController.abort();
-      if (this.recoveryAbortController === recoveryAbortController) {
-        this.recoveryAbortController = null;
-      }
-      if (this.recoverySession === fallback) {
-        fallback.cleanup();
-        this.recoverySession = null;
+      const outcome =
+        this.cancellationRequested ||
+        this.lifecycleGeneration !== finalizationGeneration
+          ? "cancelled"
+          : recoveredTranscriptDelivered
+            ? "recovered"
+            : "not_recovered";
+      try {
+        onRecoverySettled?.(outcome);
+      } catch (error) {
+        getLogger().warning(
+          `[${this.providerLabel}] Post-recovery transcript settlement failed`,
+          error,
+        );
       }
     }
   }
@@ -408,45 +459,63 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     recovered: TranscriptionSessionResult,
     streamed: TranscriptionSessionResult,
     recoveryWarning: string,
-  ): TranscriptionSessionResult {
+  ): RecoveredTranscriptDelivery {
     const recoveredTranscript = recovered.rawTranscript?.trim();
     if (!recoveredTranscript) {
       return {
-        ...streamed,
-        warnings: [
-          recoveryWarning,
-          ...streamed.warnings,
-          ...recovered.warnings,
-        ],
+        result: {
+          ...streamed,
+          warnings: [
+            recoveryWarning,
+            ...streamed.warnings,
+            ...recovered.warnings,
+          ],
+        },
+        delivered: false,
       };
     }
 
-    const deliveryWarning =
-      this.deliverRecoveredTranscript(recoveredTranscript);
+    const delivery = this.deliverRecoveredTranscript(recoveredTranscript);
     return {
-      ...recovered,
-      warnings: [
-        recoveryWarning,
-        ...(deliveryWarning ? [deliveryWarning] : []),
-        ...recovered.warnings,
-      ],
+      result: {
+        ...recovered,
+        warnings: [
+          recoveryWarning,
+          ...(delivery.warning ? [delivery.warning] : []),
+          ...recovered.warnings,
+        ],
+      },
+      delivered: delivery.delivered,
     };
   }
 
   private deliverRecoveredTranscript(
     recoveredTranscript: string,
-  ): string | null {
+  ): RecoveryTranscriptDelivery {
     const delivered = this.deliveredInterimTranscript.trimEnd();
     if (!delivered) {
-      this.emitInterimResult(recoveredTranscript);
-      return null;
+      return {
+        warning: null,
+        delivered: this.emitInterimResult(recoveredTranscript),
+      };
     }
     if (!recoveredTranscript.startsWith(delivered)) {
-      return recoveryTranscriptConflictWarning();
+      return {
+        warning: recoveryTranscriptConflictWarning(),
+        delivered: false,
+      };
     }
-    const suffix = recoveredTranscript.slice(delivered.length);
-    if (suffix.trim()) this.emitInterimResult(suffix);
-    return null;
+    // Interim insertion already leaves a trailing word separator in the
+    // focused field. Strip only the recovered transcript's horizontal join
+    // separator so the callback doesn't paste a second space; keep newlines,
+    // which can represent intentional spoken structure.
+    const suffix = recoveredTranscript
+      .slice(delivered.length)
+      .replace(/^[ \t]+/u, "");
+    return {
+      warning: null,
+      delivered: suffix.trim() ? this.emitInterimResult(suffix) : false,
+    };
   }
 
   private batchRecoveryFailureResult(

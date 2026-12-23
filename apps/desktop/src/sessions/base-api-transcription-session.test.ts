@@ -284,7 +284,7 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     vi.useRealTimers();
   });
 
-  it("delivers only the unrepeated suffix when batch recovery improves the streamed transcript", async () => {
+  it("delivers only the unrepeated suffix without duplicating the insertion separator", async () => {
     mocks.batchFinalize.mockResolvedValue({
       rawTranscript: "Hello world",
       metadata: { transcriptionMode: "api" },
@@ -311,7 +311,7 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     expect(result.rawTranscript).toBe("Hello world");
     expect(onInterim.mock.calls.map(([text]) => text)).toEqual([
       "Hello",
-      " world",
+      "world",
     ]);
     expect(
       result.warnings.some((warning) =>

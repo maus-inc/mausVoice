@@ -368,6 +368,64 @@ describe("xAI streaming transcription session", () => {
     );
   });
 
+  it("delivers recovered punctuation with the deferred committed tail", async () => {
+    vi.mocked(transcribeAudio).mockResolvedValueOnce({
+      rawTranscript: "Earlier. Hello.",
+      sanitizedTranscript: "Earlier. Hello.",
+      warnings: [],
+      metadata: {},
+    });
+    const prefsSnapshot = {
+      mode: "api" as const,
+      provider: "xai" as const,
+      apiKeyId: "take-xai-key",
+      apiKeyValue: "take-xai-secret",
+      transcriptionModel: null,
+      warnings: [],
+    };
+    const session = new XaiTranscriptionSession("take-xai-secret");
+    const recoveredInterim: string[] = [];
+    session.setInterimResultCallback((segment) =>
+      recoveredInterim.push(segment),
+    );
+    const startup = session.onRecordingStart(16_000, undefined, {
+      transcriptionPrefsSnapshot: prefsSnapshot,
+    });
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    const socket = sockets[0] as MockSocketType | undefined;
+    if (!socket) throw new Error("Expected xAI WebSocket");
+    socket.readyState = MockSocket.OPEN;
+    socket.onopen?.({} as Event);
+    sendEvent(socket, { type: "transcript.created" });
+    await startup;
+    sendEvent(socket, {
+      type: "transcript.partial",
+      text: "Earlier.",
+      is_final: true,
+      speech_final: true,
+    });
+    sendEvent(socket, {
+      type: "transcript.partial",
+      text: "Hello",
+      is_final: true,
+      speech_final: false,
+    });
+
+    const finalizing = session.finalize(
+      { samples: new Float32Array(1_600).fill(0.2), sampleRate: 16_000 },
+      { transcriptionPrefsSnapshot: prefsSnapshot },
+    );
+    await vi.waitFor(() =>
+      expect(socket.sent).toContain(JSON.stringify({ type: "audio.done" })),
+    );
+    socket.readyState = MockSocket.CLOSED;
+    socket.onclose?.({ code: 1006, reason: "network ended" } as CloseEvent);
+
+    const result = await finalizing;
+    expect(result.rawTranscript).toBe("Earlier. Hello.");
+    expect(recoveredInterim).toEqual(["Earlier.", "Hello."]);
+  });
+
   it("replaces a partial unconfirmed stream with same-provider batch recovery", async () => {
     vi.mocked(transcribeAudio).mockResolvedValueOnce({
       rawTranscript: "The complete recovered sentence.",

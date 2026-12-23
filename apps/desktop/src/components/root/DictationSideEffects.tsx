@@ -68,6 +68,7 @@ import {
   type TranscriptionSessionKind,
 } from "../../sessions";
 import type { AudioChunkAdmission } from "../../sessions/audio-chunk-events";
+import { getLiveProviderStartupTimeoutMs } from "../../sessions/provider-startup.utils";
 import {
   LIVE_PROVIDER_UNAVAILABLE_WARNING,
   shouldForwardInterimSegment,
@@ -701,6 +702,18 @@ const recordingOptionsFor = (
   dictationLanguage,
   transcriptionPrefsSnapshot: prefs.mode === "api" ? prefs : undefined,
 });
+
+const recordingStartupContextFor = (
+  prefs: TranscriptionPrefs,
+  dictationLanguage: string | null,
+) => {
+  const recordingOptions = recordingOptionsFor(prefs, dictationLanguage);
+  return {
+    sessionKind: resolveSessionKind(prefs),
+    recordingOptions,
+    startupTimeoutMs: getLiveProviderStartupTimeoutMs(recordingOptions),
+  };
+};
 
 type RawStopResp = {
   shouldContinue: boolean;
@@ -4362,6 +4375,14 @@ export const DictationSideEffects = () => {
 
         const preferredMicrophone = getMyPreferredMicrophone(state);
         const transcriptPrefs = getTranscriptionPrefs(state);
+        const {
+          sessionKind: takeSessionKind,
+          recordingOptions,
+          startupTimeoutMs,
+        } = recordingStartupContextFor(
+          transcriptPrefs,
+          recordingLanguageRef.current,
+        );
         recordingAudioDisclosureRef.current =
           getTranscriptionAudioDisclosureForPrefs(transcriptPrefs);
         getLogger().info(`Transcription prefs: mode=${transcriptPrefs.mode}`);
@@ -4403,6 +4424,7 @@ export const DictationSideEffects = () => {
             );
           },
           getChunkAdmission,
+          startupTimeoutMs,
         );
         const startupAudioBuffer = intake.buffer;
         if (!intake.current) {
@@ -4415,7 +4437,6 @@ export const DictationSideEffects = () => {
         // decides whether a lost subscription is a live-provider failure
         // (live-streaming kind) or only lost pause pretranscription
         // (batch/after-stop/local kinds still transcribe the recording).
-        const takeSessionKind = resolveSessionKind(transcriptPrefs);
         recordingSessionKindRef.current = takeSessionKind;
         recordingSessionKindBySessionRef.current.set(session, takeSessionKind);
         releaseAudioIntake(audioChunkUnlistenRef);
@@ -4521,7 +4542,7 @@ export const DictationSideEffects = () => {
         }
         commitNativeStart(nativeStartOwnerRef, operationId);
         const startedSession = session;
-        const sessionKind = resolveSessionKind(transcriptPrefs);
+        const sessionKind = takeSessionKind;
         const cleanupStartedSession = () => {
           try {
             startedSession.cleanup();
@@ -4552,10 +4573,7 @@ export const DictationSideEffects = () => {
             operationId,
             session: startedSession,
             sampleRate,
-            recordingOptions: recordingOptionsFor(
-              transcriptPrefs,
-              recordingLanguageRef.current,
-            ),
+            recordingOptions,
             controller,
             isCurrentStart,
             cleanupStartedSession,
