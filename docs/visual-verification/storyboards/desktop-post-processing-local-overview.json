@@ -1,0 +1,211 @@
+{
+  "name": "desktop-post-processing-local-overview",
+  "description": "Opens Settings > AI and models, moves post processing to a provider and back to Local, then walks to Overview and scrolls to the Your models card. The clip shows the page row replace the provider name with the on-device engine and the card follow it, with no reload. Recorded against the real app on the mocked Tauri backend.",
+  "url": "http://127.0.0.1:1420/dashboard/settings/ai-models?previewPopup=hidden",
+  "locale": "en-US",
+  "colorScheme": "dark",
+  "viewport": {
+    "width": 1152,
+    "height": 720
+  },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 1200,
+  "tailMs": 800,
+  "steps": [
+    {
+      "action": "badge",
+      "text": "post-processing-local-overview"
+    },
+    {
+      "action": "dismiss",
+      "attempts": 5,
+      "ms": 400
+    },
+    {
+      "action": "subtitle",
+      "text": "Open the post processing dialog"
+    },
+    {
+      "action": "move",
+      "selector": "#setting-ai_post_processing",
+      "ms": 500
+    },
+    {
+      "action": "click",
+      "selector": "#setting-ai_post_processing",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 544
+    },
+    {
+      "action": "subtitle",
+      "text": "Run on a provider"
+    },
+    {
+      "action": "move",
+      "selector": "[role=\"tab\"]:has-text(\"API\")",
+      "ms": 450
+    },
+    {
+      "action": "click",
+      "selector": "[role=\"tab\"]:has-text(\"API\")",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 408
+    },
+    {
+      "action": "screenshot",
+      "label": "dialog-api"
+    },
+    {
+      "action": "click",
+      "selector": "div[role=\"dialog\"] button:has-text(\"Done\")",
+      "ms": 300
+    },
+    {
+      "action": "wait",
+      "ms": 476
+    },
+    {
+      "action": "dismiss",
+      "attempts": 4,
+      "ms": 300
+    },
+    {
+      "action": "screenshot",
+      "label": "page-api"
+    },
+    {
+      "action": "subtitle",
+      "text": "Switch to Local"
+    },
+    {
+      "action": "move",
+      "selector": "#setting-ai_post_processing",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "#setting-ai_post_processing",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 476
+    },
+    {
+      "action": "move",
+      "selector": "[role=\"tab\"]:has-text(\"Local\")",
+      "ms": 450
+    },
+    {
+      "action": "click",
+      "selector": "[role=\"tab\"]:has-text(\"Local\")",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 476
+    },
+    {
+      "action": "screenshot",
+      "label": "dialog-local"
+    },
+    {
+      "action": "subtitle",
+      "text": "The provider name is gone"
+    },
+    {
+      "action": "click",
+      "selector": "div[role=\"dialog\"] button:has-text(\"Done\")",
+      "ms": 300
+    },
+    {
+      "action": "wait",
+      "ms": 544
+    },
+    {
+      "action": "dismiss",
+      "attempts": 4,
+      "ms": 300
+    },
+    {
+      "action": "screenshot",
+      "label": "page-local"
+    },
+    {
+      "action": "subtitle",
+      "text": "The Overview card reports the on-device engine"
+    },
+    {
+      "action": "move",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/home\"]",
+      "ms": 450
+    },
+    {
+      "action": "click",
+      "selector": "nav.settings-layout-navigation a[href=\"/dashboard/settings/home\"]",
+      "ms": 0
+    },
+    {
+      "action": "wait",
+      "ms": 680
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 430,
+      "ms": 300
+    },
+    {
+      "action": "scroll",
+      "dy": 340
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "scroll",
+      "dy": 340
+    },
+    {
+      "action": "wait",
+      "ms": 300
+    },
+    {
+      "action": "scroll",
+      "dy": 220
+    },
+    {
+      "action": "wait",
+      "ms": 300
+    },
+    {
+      "action": "wait",
+      "ms": 260
+    },
+    {
+      "action": "wait",
+      "ms": 340
+    },
+    {
+      "action": "dismiss",
+      "attempts": 4,
+      "ms": 300
+    },
+    {
+      "action": "screenshot",
+      "label": "overview-local"
+    },
+    {
+      "action": "wait",
+      "ms": 476
+    }
+  ]
+}
