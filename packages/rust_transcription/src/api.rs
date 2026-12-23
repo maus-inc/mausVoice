@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::streaming_sessions::{FinalizeClaim, FinalizeResult, TranscriptionSessionRegistry};
 
+use crate::compute::ComputeMode;
 use crate::downloads::DownloadArtifact;
 use crate::errors::ApiError;
 use crate::models::WhisperModel;
@@ -699,14 +700,16 @@ async fn finalize_transcription_session(
         // The first request finished; a retry replays its result, or the same
         // failure, instead of starting a second inference.
         FinalizeClaim::Complete(Ok(result), _) => Ok(Json(finalize_result_response(result))),
-        FinalizeClaim::Complete(Err(error), model) => Err(map_transcription_error(model, error)),
+        FinalizeClaim::Complete(Err(error), model) => {
+            Err(map_transcription_error(model, state.config.mode, error))
+        }
         // The first request is still running. Join it rather than starting a
         // second native run, which is how retries used to double the work.
         FinalizeClaim::Wait(receiver, model) => {
             let wait = state.transcriber.inference_timeout() + Duration::from_secs(5);
             match tokio::time::timeout(wait, receiver).await {
                 Ok(Ok(Ok(result))) => Ok(Json(finalize_result_response(result))),
-                Ok(Ok(Err(error))) => Err(map_transcription_error(model, error)),
+                Ok(Ok(Err(error))) => Err(map_transcription_error(model, state.config.mode, error)),
                 Ok(Err(_)) => Err(ApiError::internal(
                     "transcription_failed",
                     "finalize result channel closed",
@@ -1107,7 +1110,7 @@ async fn run_transcription_request(
             cancel,
         )
         .await
-        .map_err(|error| map_transcription_error(model, error))
+        .map_err(|error| map_transcription_error(model, state.config.mode, error))
 }
 
 async fn read_model_status(
@@ -1289,7 +1292,7 @@ async fn remove_partial_model_downloads(
     Ok(())
 }
 
-fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
+fn map_transcription_error(model: WhisperModel, mode: ComputeMode, error: String) -> ApiError {
     let lower = error.to_ascii_lowercase();
 
     // Match the engine's exact abort messages, not a substring: a device id or
@@ -1301,17 +1304,24 @@ fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
         // it. The prefix stays because the desktop matches on it and the error
         // code stays `inference_timeout`; the 504 status comes from the
         // constructor, not from the text.
+        let device = match mode {
+            ComputeMode::Cpu => "CPU",
+            ComputeMode::Gpu => "GPU",
+        };
         let advice = match model.smaller_whisper_sibling() {
             Some(smaller) => format!(
                 "run the smaller '{smaller}' model, or switch transcription to a cloud provider"
             ),
-            None => "switch transcription to a cloud provider, or use a machine with a faster CPU"
-                .to_string(),
+            None if mode == ComputeMode::Cpu => {
+                "switch transcription to a cloud provider, or use a machine with a faster CPU"
+                    .to_string()
+            }
+            None => "switch transcription to a cloud provider".to_string(),
         };
         return ApiError::gateway_timeout(
             "inference_timeout",
             format!(
-                "{error} on model '{}'. Local inference on this CPU did not finish within the limit: {advice}.",
+                "{error} on model '{}'. Local inference on the {device} did not finish within the limit: {advice}.",
                 model.as_slug()
             ),
         );
@@ -1348,7 +1358,6 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use tower::util::ServiceExt;
 
-    use crate::compute::ComputeMode;
     use crate::config::SidecarConfig;
 
     use super::*;
@@ -1359,6 +1368,7 @@ mod tests {
 
         let response = map_transcription_error(
             WhisperModel::Tiny,
+            ComputeMode::Cpu,
             "inference timed out after 75000ms".to_string(),
         )
         .into_response();
@@ -1372,6 +1382,8 @@ mod tests {
         // The bound alone leaves the reader with nothing to change.
         assert!(body.contains("75000ms"), "{body}");
         assert!(body.contains("'tiny'"), "{body}");
+        assert!(body.contains("on the CPU"), "{body}");
+        assert!(body.contains("faster CPU"), "{body}");
         // Tiny is the smallest local model, so a smaller one is impossible
         // advice and the message must not offer it.
         assert!(!body.contains("smaller"), "{body}");
@@ -1384,6 +1396,7 @@ mod tests {
 
         let response = map_transcription_error(
             WhisperModel::Base,
+            ComputeMode::Cpu,
             "inference timed out after 75000ms".to_string(),
         )
         .into_response();
@@ -1392,6 +1405,29 @@ mod tests {
             .expect("timeout body");
         let body = String::from_utf8(body.to_vec()).expect("utf8 body");
         assert!(body.contains("'tiny'"), "{body}");
+        assert!(body.contains("cloud provider"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_gpu_timeout_names_the_gpu_and_no_cpu() {
+        use axum::response::IntoResponse;
+
+        let response = map_transcription_error(
+            WhisperModel::Tiny,
+            ComputeMode::Gpu,
+            "inference timed out after 75000ms".to_string(),
+        )
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("timeout body");
+        let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+        // The GPU engine reports the same text, so a CPU sentence here would
+        // name hardware that never ran and send the reader to the wrong fix.
+        assert!(body.contains("on the GPU"), "{body}");
+        assert!(!body.contains("CPU"), "{body}");
         assert!(body.contains("cloud provider"), "{body}");
     }
 
