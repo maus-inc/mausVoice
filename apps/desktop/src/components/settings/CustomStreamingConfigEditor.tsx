@@ -1011,9 +1011,11 @@ export const CustomStreamingConfigEditor = ({
     return message ? intl.formatMessage(message) : copy;
   };
   const config = useMemo(() => parse(value), [value]);
+  const [structuredJsonInvalid, setStructuredJsonInvalid] = useState(false);
   useEffect(() => {
-    onInvalidJsonChange?.(!config);
-  }, [config, onInvalidJsonChange]);
+    if (!config) setStructuredJsonInvalid(false);
+    onInvalidJsonChange?.(!config || structuredJsonInvalid);
+  }, [config, onInvalidJsonChange, structuredJsonInvalid]);
 
   return (
     <Box
@@ -1052,7 +1054,7 @@ export const CustomStreamingConfigEditor = ({
         <StructuredStreamingConfigEditor
           config={config}
           onChange={onChange}
-          onInvalidJsonChange={onInvalidJsonChange}
+          onInvalidJsonChange={setStructuredJsonInvalid}
           disabled={disabled}
           format={format}
         />

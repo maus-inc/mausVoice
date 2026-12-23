@@ -119,6 +119,57 @@ describe("CustomStreamingConfigEditor", () => {
     expect(onInvalidJsonChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("keeps invalid JSON drafts blocking after another setting updates the config", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const onInvalidJsonChange = vi.fn();
+    const config = DEFAULT_CUSTOM_WEBSOCKET_CONFIG();
+    renderEditor(root, {
+      value: JSON.stringify(config),
+      onChange: vi.fn(),
+      onInvalidJsonChange,
+    });
+
+    openSection(container, "Session initialization");
+    const payloadLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Initialization payload"));
+    const payload = document.getElementById(
+      payloadLabel?.htmlFor ?? "",
+    ) as HTMLTextAreaElement;
+    expect(payload).not.toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )?.set?.call(payload, "{");
+      payload.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onInvalidJsonChange).toHaveBeenLastCalledWith(true);
+
+    openSection(container, "Model and audio");
+    const modelLabel = [
+      ...container.querySelectorAll<HTMLLabelElement>("label"),
+    ].find((label) => label.textContent?.includes("Model identifier"));
+    const model = document.getElementById(
+      modelLabel?.htmlFor ?? "",
+    ) as HTMLInputElement;
+    expect(model).not.toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set?.call(model, "updated-model");
+      model.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(onInvalidJsonChange).toHaveBeenLastCalledWith(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Enter valid JSON before saving or testing this provider.",
+    );
+  });
+
   it("keeps the JSON error visible after its accordion section is collapsed", () => {
     container = document.createElement("div");
     document.body.appendChild(container);

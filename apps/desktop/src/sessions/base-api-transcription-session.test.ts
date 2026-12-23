@@ -32,6 +32,7 @@ import {
   BaseApiTranscriptionSession,
   type BaseApiStreamSession,
 } from "./base-api-transcription-session";
+import type { FinalizationOutcome } from "./streaming-session.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 
 class TestTranscriptionSession extends BaseApiTranscriptionSession {
@@ -149,7 +150,98 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
       sampleRate: 16_000,
     });
     await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(FINALIZATION_BOUNDS.outerMs - 15_000);
+    await vi.advanceTimersByTimeAsync(
+      FINALIZATION_BOUNDS.outerMs - FINALIZATION_BOUNDS.recoveryReturnReserveMs,
+    );
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "partial transcript",
+      warnings: expect.arrayContaining([
+        expect.stringContaining("same provider's batch route was tried"),
+        expect.stringContaining("batch recovery exceeded its time budget"),
+      ]),
+    });
+    expect(mocks.batchInstances[0]?.cleanup).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it("bounds batch recovery startup by the same remaining stop deadline", async () => {
+    vi.useFakeTimers();
+    mocks.batchStartup.mockReturnValue(new Promise(() => undefined));
+    const session = new TestTranscriptionSession();
+    session.setStreamSession({
+      cleanup: vi.fn(),
+      finalize: vi.fn(
+        () =>
+          new Promise<FinalizationOutcome>((resolve) => {
+            setTimeout(
+              () =>
+                resolve({
+                  transcript: "partial transcript",
+                  settlement: "timeout",
+                }),
+              15_000,
+            );
+          }),
+      ),
+    });
+    await session.beginWith(async () => undefined);
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(16_000),
+      sampleRate: 16_000,
+    });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(
+      FINALIZATION_BOUNDS.outerMs -
+        FINALIZATION_BOUNDS.recoveryReturnReserveMs -
+        15_000,
+    );
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "partial transcript",
+      warnings: expect.arrayContaining([
+        expect.stringContaining("same provider's batch route was tried"),
+        expect.stringContaining("batch recovery exceeded its time budget"),
+      ]),
+    });
+    expect(mocks.batchInstances[0]?.cleanup).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it("budgets batch recovery from the start of streaming finalization", async () => {
+    vi.useFakeTimers();
+    mocks.batchFinalize.mockReturnValue(new Promise(() => undefined));
+    const session = new TestTranscriptionSession();
+    session.setStreamSession({
+      cleanup: vi.fn(),
+      finalize: vi.fn(
+        () =>
+          new Promise<FinalizationOutcome>((resolve) => {
+            setTimeout(
+              () =>
+                resolve({
+                  transcript: "partial transcript",
+                  settlement: "timeout",
+                }),
+              15_000,
+            );
+          }),
+      ),
+    });
+    await session.beginWith(async () => undefined);
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(16_000),
+      sampleRate: 16_000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(
+      FINALIZATION_BOUNDS.outerMs -
+        FINALIZATION_BOUNDS.recoveryReturnReserveMs -
+        15_000,
+    );
 
     await expect(finalizing).resolves.toMatchObject({
       rawTranscript: "partial transcript",

@@ -20,6 +20,15 @@ describe("finalization bounds", () => {
     );
   });
 
+  it("reserves time for a partial result after streaming and batch recovery", () => {
+    expect(FINALIZATION_BOUNDS.recoveryReturnReserveMs).toBeGreaterThanOrEqual(
+      10_000,
+    );
+    expect(
+      FINALIZATION_BOUNDS.outerMs - FINALIZATION_BOUNDS.recoveryReturnReserveMs,
+    ).toBeGreaterThanOrEqual(LONGEST_PROVIDER_FINALIZE_BOUND_MS);
+  });
+
   it("keeps the longest provider bound below the outer bound with room left", () => {
     // Not just smaller: the outer guard has to have time to build its result
     // and reach History after the provider gives up.

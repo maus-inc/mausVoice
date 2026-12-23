@@ -10,10 +10,13 @@
  * A provider bound only covers the wait after the end-of-stream frame is on the
  * wire. It is not a fixed delay: a confirmed settlement returns as soon as the
  * confirmation arrives, and the bound only decides how long a silent provider
- * is tolerated before the partial transcript is reported as incomplete.
+ * is tolerated before the partial transcript is reported as incomplete. Same-
+ * provider batch recovery shares the original outer deadline and leaves the
+ * recovery return reserve so a recovered or partial result wins the outer race.
  */
 export const FINALIZATION_BOUNDS = {
   outerMs: 90_000,
+  recoveryReturnReserveMs: 10_000,
   deepgramMs: 10_000,
   assemblyAiMs: 15_000,
   elevenLabsMs: 10_000,

@@ -218,12 +218,25 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
           : result.warnings,
       };
     }
+    const finalizeStartedAt = performance.now();
     if (!this.streamSession) {
       const missing = this.notEstablishedResult();
-      return this.recoverIncompleteStream(audio, options, missing, "not_open");
+      return this.recoverIncompleteStream(
+        audio,
+        options,
+        missing,
+        "not_open",
+        finalizeStartedAt,
+      );
     }
     const { result, settlement } = await this.runFinalize(this.streamSession);
-    return this.recoverIncompleteStream(audio, options, result, settlement);
+    return this.recoverIncompleteStream(
+      audio,
+      options,
+      result,
+      settlement,
+      finalizeStartedAt,
+    );
   }
 
   private async recoverIncompleteStream(
@@ -231,11 +244,13 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     options: RecordingSessionOptions | undefined,
     streamed: TranscriptionSessionResult,
     settlement: FinalizationOutcome["settlement"],
+    finalizeStartedAt: number,
   ): Promise<TranscriptionSessionResult> {
     const prefs = this.transcriptionPrefsSnapshot;
+    const sampleRate = audio.sampleRate;
     if (
       !prefs ||
-      !audio.sampleRate ||
+      !sampleRate ||
       !this.canRecoverIncompleteStream(audio, settlement, prefs)
     ) {
       return streamed;
@@ -243,6 +258,10 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
 
     const fallback = new BatchTranscriptionSession();
     const recoveryGeneration = this.lifecycleGeneration;
+    const recoveryDeadline =
+      finalizeStartedAt +
+      FINALIZATION_BOUNDS.outerMs -
+      FINALIZATION_BOUNDS.recoveryReturnReserveMs;
     const fallbackOptions = {
       ...options,
       transcriptionPrefsSnapshot: prefs,
@@ -252,17 +271,12 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     );
     this.recoverySession = fallback;
     try {
-      await fallback.onRecordingStart(
-        audio.sampleRate,
-        undefined,
-        fallbackOptions,
-      );
-      if (!this.isCurrentRecovery(fallback, recoveryGeneration))
-        return streamed;
-      const recovered = await this.finalizeBatchRecovery(
+      const recovered = await this.runBatchRecovery(
         fallback,
         audio,
+        sampleRate,
         fallbackOptions,
+        recoveryDeadline,
       );
       if (!this.isCurrentRecovery(fallback, recoveryGeneration))
         return streamed;
@@ -317,22 +331,41 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     );
   }
 
-  private async finalizeBatchRecovery(
+  private async runBatchRecovery(
     fallback: BatchTranscriptionSession,
     audio: StopRecordingResponse,
+    sampleRate: number,
     options: RecordingSessionOptions,
+    deadline: number,
   ): Promise<TranscriptionSessionResult | null> {
-    let recoveryTimer: ReturnType<typeof setTimeout> | null = null;
-    return Promise.race([
+    const startup = await this.runWithinRecoveryDeadline(
+      fallback.onRecordingStart(sampleRate, undefined, options),
+      deadline,
+    );
+    if (startup.timedOut) return null;
+
+    const recovery = await this.runWithinRecoveryDeadline(
       fallback.finalize(audio, options),
-      new Promise<null>((resolve) => {
+      deadline,
+    );
+    return recovery.timedOut ? null : recovery.value;
+  }
+
+  private async runWithinRecoveryDeadline<T>(
+    operation: Promise<T>,
+    deadline: number,
+  ): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
+    let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([
+      operation.then((value) => ({ timedOut: false as const, value })),
+      new Promise<{ timedOut: true }>((resolve) => {
         recoveryTimer = setTimeout(
-          () => resolve(null),
-          FINALIZATION_BOUNDS.outerMs - 15_000,
+          () => resolve({ timedOut: true }),
+          Math.max(0, deadline - performance.now()),
         );
       }),
     ]).finally(() => {
-      if (recoveryTimer) clearTimeout(recoveryTimer);
+      if (recoveryTimer !== undefined) clearTimeout(recoveryTimer);
     });
   }
 
