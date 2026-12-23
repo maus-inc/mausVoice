@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   goToOnboardingPage: vi.fn(),
   clearOnboardingDictationOutcome: vi.fn(),
   refreshLocalTranscriptionModelStatuses: vi.fn(async () => undefined),
+  selectValidLocalTranscriptionFallbackModel: vi.fn(async () => undefined),
   trackButtonClick: vi.fn(),
   trackOnboardingOutcome: vi.fn(),
 }));
@@ -37,6 +38,8 @@ vi.mock("../../actions/onboarding.actions", () => ({
 vi.mock("../../actions/settings-local-transcription.actions", () => ({
   refreshLocalTranscriptionModelStatuses:
     mocks.refreshLocalTranscriptionModelStatuses,
+  selectValidLocalTranscriptionFallbackModel:
+    mocks.selectValidLocalTranscriptionFallbackModel,
 }));
 
 vi.mock("../../actions/api-key.actions", () => ({
@@ -307,13 +310,17 @@ describe("TutorialForm real dictation verification", () => {
     expect(container.textContent).not.toContain("Dictation confirmed");
   });
 
-  it("disables Skip and Finish while retrying initial submit, and Retry while finishing", async () => {
+  it("keeps Skip and Finish disabled until initial submit succeeds, and disables Retry while finishing", async () => {
     let resolveRetry!: (value: { id: string } | null) => void;
     let resolveFinish!: (value: { id: string } | null) => void;
     mocks.submitOnboarding.mockResolvedValueOnce(null);
     await renderForm();
 
     expect(container.textContent).toContain("Retry");
+    expect(findButton("Skip tutorial").disabled).toBe(true);
+    expect(findButton("Finish setup").disabled).toBe(true);
+    expect(findButton("Retry").disabled).toBe(false);
+
     mocks.submitOnboarding.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -332,6 +339,14 @@ describe("TutorialForm real dictation verification", () => {
       resolveRetry(null);
       await Promise.resolve();
     });
+    expect(findButton("Skip tutorial").disabled).toBe(true);
+    expect(findButton("Finish setup").disabled).toBe(true);
+
+    mocks.submitOnboarding.mockResolvedValueOnce({ id: "local-user-id" });
+    await act(async () => {
+      findButton("Retry").click();
+      await Promise.resolve();
+    });
     expect(findButton("Skip tutorial").disabled).toBe(false);
 
     mocks.finishOnboarding.mockImplementationOnce(
@@ -344,11 +359,42 @@ describe("TutorialForm real dictation verification", () => {
       findButton("Skip tutorial").click();
       await Promise.resolve();
     });
-    expect(findButton("Retry").disabled).toBe(true);
+    expect(findButton("Skip tutorial").disabled).toBe(true);
 
     await act(async () => {
       resolveFinish(null);
       await Promise.resolve();
     });
+  });
+
+  it("reports missing selected local model even when another model is downloaded and triggers fallback", async () => {
+    mocks.selectValidLocalTranscriptionFallbackModel.mockClear();
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.modelSize = "medium";
+      draft.settings.aiTranscription.localModelManagement.modelStatusesLoaded = true;
+      draft.settings.aiTranscription.localModelManagement.modelStatuses.tiny = {
+        model: "tiny",
+        downloaded: true,
+        checked: true,
+        valid: true,
+        fileBytes: 75_000_000,
+        validationError: null,
+      };
+      draft.settings.aiTranscription.localModelManagement.modelStatuses.medium =
+        {
+          model: "medium",
+          downloaded: false,
+          checked: true,
+          valid: false,
+          fileBytes: null,
+          validationError: null,
+        };
+    });
+    await renderForm();
+
+    expect(container.textContent).toContain("No local model is downloaded yet");
+    expect(
+      mocks.selectValidLocalTranscriptionFallbackModel,
+    ).toHaveBeenCalledTimes(1);
   });
 });

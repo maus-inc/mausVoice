@@ -1665,11 +1665,18 @@ const createPostProcessStopResponse = async (
   // persist late text to History after `cancel_typing` kept it out of the field.
   if (shouldSendIdle && getAppState().onboarding.dictationOverrideEnabled) {
     const deliveredText = (sanitizedTranscript ?? transcript ?? "").trim();
-    recordOnboardingDictationOutcome(
-      deliveredText.length > 0
-        ? { status: "completed", text: deliveredText }
-        : { status: "empty" },
-    );
+    if (result.deliverySucceeded === false) {
+      recordOnboardingDictationOutcome({
+        status: "failed",
+        error: result.deliveryError ?? undefined,
+      });
+    } else {
+      recordOnboardingDictationOutcome(
+        deliveredText.length > 0
+          ? { status: "completed", text: deliveredText }
+          : { status: "empty" },
+      );
+    }
   }
   if (shouldSendIdle) {
     // Bounded, because this wait is the last thing between a finished take and

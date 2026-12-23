@@ -89,11 +89,15 @@ type BulkTranscriptState = {
   remoteDeviceId: string | null;
   historyOwner: HistoryOwner;
   pendingPersistence: HandleTranscriptResult["pendingPersistence"];
+  delivered: boolean;
+  deliveryError: string | null;
 };
 
 export class DictationStrategy extends BaseStrategy {
   private streamedSegmentCount = 0;
   private streamedProcessedText = "";
+  private streamedDeliverySucceeded = false;
+  private streamedDeliveryError: string | null = null;
   private pasteQueue: Promise<void> = Promise.resolve();
   private currentAppId: string | null = null;
   /** True when the last known paste target was NOT editable, meaning
@@ -267,11 +271,17 @@ export class DictationStrategy extends BaseStrategy {
       // (no newSegment).  When the caller provides newSegment it has
       // already appended the segment text to streamedProcessedText, so
       // adding another space here would double-space.
-      if (result.delivered && !newSegment) {
-        this.streamedProcessedText += " ";
+      if (result.delivered) {
+        this.streamedDeliverySucceeded = true;
+        this.streamedDeliveryError = null;
+        if (!newSegment) {
+          this.streamedProcessedText += " ";
+        }
       }
       return result.delivered;
     } catch (error) {
+      this.streamedDeliveryError =
+        error instanceof Error ? error.message : String(error);
       getLogger().error(`Backlog drain failed: ${error}`);
       return false;
     }
@@ -371,7 +381,7 @@ export class DictationStrategy extends BaseStrategy {
           // (`deliverWithInsertionStage`) and `beginEditWatch` -- a clipboard
           // read and a toast dismissal -- on every interim segment, none of which
           // the local path does.
-          await routeTranscriptOutput(
+          const result = await routeTranscriptOutput(
             {
               text: textToPaste,
               mode: "dictation",
@@ -383,7 +393,13 @@ export class DictationStrategy extends BaseStrategy {
             null,
             this.routeOutputHooks,
           );
+          if (result.delivered) {
+            this.streamedDeliverySucceeded = true;
+            this.streamedDeliveryError = null;
+          }
         } catch (error) {
+          this.streamedDeliveryError =
+            error instanceof Error ? error.message : String(error);
           getLogger().error(
             `Failed to remote-deliver interim segment: ${error}`,
           );
@@ -470,10 +486,15 @@ export class DictationStrategy extends BaseStrategy {
       if (this.sessionGeneration !== generation) {
         return;
       }
-      if (!result.delivered) {
+      if (result.delivered) {
+        this.streamedDeliverySucceeded = true;
+        this.streamedDeliveryError = null;
+      } else {
         this.appendToBacklog(text);
       }
     } catch (error) {
+      this.streamedDeliveryError =
+        error instanceof Error ? error.message : String(error);
       getLogger().error(`Failed to paste interim segment: ${error}`);
       this.appendToBacklog(text);
     }
@@ -585,6 +606,10 @@ export class DictationStrategy extends BaseStrategy {
       `Streaming dictation complete (${this.streamedSegmentCount} segments)`,
     );
 
+    const streamedDelivered =
+      this.streamedDeliverySucceeded &&
+      !this.deliveryCancelled &&
+      !hasDictationBacklog();
     return {
       shouldContinue: false,
       transcript: transcript,
@@ -593,6 +618,8 @@ export class DictationStrategy extends BaseStrategy {
       postProcessWarnings: [],
       remoteStatus: null,
       remoteDeviceId: null,
+      deliverySucceeded: streamedDelivered,
+      deliveryError: streamedDelivered ? null : this.streamedDeliveryError,
     };
   }
 
@@ -608,6 +635,8 @@ export class DictationStrategy extends BaseStrategy {
       remoteDeviceId: null,
       historyOwner: "stop-path",
       pendingPersistence: undefined,
+      delivered: false,
+      deliveryError: null,
     };
 
     try {
@@ -627,12 +656,13 @@ export class DictationStrategy extends BaseStrategy {
         await this.deliverBulkTranscript(args, state);
       }
     } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : "An error occurred.";
+      state.delivered = false;
+      state.deliveryError = errorMessage;
       getLogger().error(`Failed to process transcription: ${error}`);
 
-      this.recordBulkFailureWarning(
-        state,
-        error instanceof Error ? error.message : "An error occurred.",
-      );
+      this.recordBulkFailureWarning(state, errorMessage);
 
       await showToast({
         message: "Transcription failed",
@@ -640,6 +670,12 @@ export class DictationStrategy extends BaseStrategy {
       });
     }
 
+    const deliveryError = state.delivered
+      ? null
+      : (state.deliveryError ??
+        state.postProcessMetadata.postProcessError ??
+        state.postProcessWarnings[0] ??
+        null);
     return {
       shouldContinue: false,
       transcript: state.transcript,
@@ -648,6 +684,8 @@ export class DictationStrategy extends BaseStrategy {
       postProcessWarnings: state.postProcessWarnings,
       remoteStatus: state.remoteStatus,
       remoteDeviceId: state.remoteStatus ? state.remoteDeviceId : null,
+      deliverySucceeded: state.delivered,
+      deliveryError,
       historyOwner: state.historyOwner,
       pendingPersistence: state.pendingPersistence,
     };
@@ -861,6 +899,7 @@ export class DictationStrategy extends BaseStrategy {
       if (editedText !== null && !concurrentPersistence) {
         await this.adoptReviewedTranscript(args, state, editedText);
       }
+      state.delivered = result.delivered;
       this.reportRemoteDelivery(state, result);
 
       getLogger().info("Transcript output routed successfully");
@@ -922,6 +961,12 @@ export class DictationStrategy extends BaseStrategy {
     state: BulkTranscriptState,
     error: unknown,
   ): void {
+    const errorMessage =
+      error instanceof Error
+        ? error.message
+        : String(error) || "Unable to insert transcription.";
+    state.delivered = false;
+    state.deliveryError = errorMessage;
     getLogger().error(`Failed to route transcription output: ${error}`);
     // A delivery failure is a failure of this utterance, so it rides on the
     // row the same way a post-processing failure does: on the serial path via
@@ -930,11 +975,7 @@ export class DictationStrategy extends BaseStrategy {
       state,
       error instanceof Error ? error.message : "An error occurred.",
     );
-    showErrorSnackbar(
-      error instanceof Error
-        ? error.message
-        : String(error) || "Unable to insert transcription.",
-    );
+    showErrorSnackbar(errorMessage);
   }
 
   async handleTranscript(
@@ -963,6 +1004,8 @@ export class DictationStrategy extends BaseStrategy {
     this.pasteQueue = Promise.resolve();
     this.streamedSegmentCount = 0;
     this.streamedProcessedText = "";
+    this.streamedDeliverySucceeded = false;
+    this.streamedDeliveryError = null;
     this.currentAppId = null;
     this.backlogActive = false;
     // The lease, not the buffer: another take may have claimed it by now, and

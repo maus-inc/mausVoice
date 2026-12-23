@@ -650,6 +650,7 @@ const PracticeComposeEditor = ({
         inputRef={inputRef}
         multiline
         minRows={4}
+        maxRows={7}
         fullWidth
         variant="standard"
         value={practiceText}
@@ -669,6 +670,16 @@ const PracticeComposeEditor = ({
           "& .MuiInputBase-input": {
             typography: "body2",
             lineHeight: 1.55,
+            overflowY: "auto",
+            "@supports not selector(::-webkit-scrollbar)": {
+              scrollbarWidth: "thin",
+            },
+            "&::-webkit-scrollbar": { width: 6 },
+            "&::-webkit-scrollbar-track": { background: "transparent" },
+            "&::-webkit-scrollbar-thumb": {
+              borderRadius: 999,
+              bgcolor: isDark ? highlight(0.14) : ink(0.14),
+            },
           },
           "& .MuiInputBase-input::placeholder": {
             fontFamily: "var(--font-ui)",

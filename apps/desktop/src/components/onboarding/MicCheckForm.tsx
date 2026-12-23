@@ -19,6 +19,8 @@ import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
 import { highlight, ink } from "../../styles/palette";
 import { flatCtaShadowSx, hairline } from "../../styles/shadows";
+import { commands } from "@maus-inc/desktop-native-apis";
+import { subscribeDeviceChange } from "../../utils/device-change.utils";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { AudioWaveform } from "../common/AudioWaveform";
 import {
@@ -480,6 +482,36 @@ const useMicCheckModel = () => {
     }
     return devices.find((d) => d.isDefault) ?? devices[0] ?? null;
   }, [devices, preferredMicrophone]);
+
+  useEffect(() => {
+    if (showMicSelector) return;
+    let active = true;
+    const refreshDevices = async () => {
+      try {
+        const result = await commands.listMicrophones();
+        if (!active || !Array.isArray(result)) return;
+        setDevices(
+          result.map((device) => ({
+            value: device.label,
+            label: device.label,
+            isDefault: device.isDefault,
+            caution: device.caution,
+            bluetooth: device.bluetooth,
+          })),
+        );
+      } catch {
+        // Leave devices as last known state; MicrophoneSelector surfaces errors when opened.
+      }
+    };
+    void refreshDevices();
+    const unsubscribe = subscribeDeviceChange(navigator.mediaDevices, () => {
+      void refreshDevices();
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [showMicSelector]);
 
   useEffect(() => {
     setSignalDetected(false);

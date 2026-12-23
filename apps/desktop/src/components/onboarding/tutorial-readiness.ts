@@ -6,7 +6,7 @@ import {
 } from "../../state/settings.state";
 import type { TranscriptionMode } from "../../types/ai.types";
 import { isApiKeyUsable } from "../../utils/api-key.utils";
-import { LOCAL_MODEL_OPTIONS } from "../../utils/local-transcription.utils";
+import { normalizeLocalWhisperModel } from "../../utils/local-transcription.utils";
 
 export type TutorialReadiness =
   "checking" | "ready" | "not-configured" | "unavailable";
@@ -30,10 +30,10 @@ export const getTutorialReadiness = ({
     if (!management.modelStatusesLoaded) {
       return "checking";
     }
-    const hasReadyLocalModel = LOCAL_MODEL_OPTIONS.some((option) =>
-      isLocalTranscriptionModelSelectable(transcription, option.value),
-    );
-    return hasReadyLocalModel ? "ready" : "not-configured";
+    const selectedModel = normalizeLocalWhisperModel(transcription.modelSize);
+    return isLocalTranscriptionModelSelectable(transcription, selectedModel)
+      ? "ready"
+      : "not-configured";
   }
 
   if (apiKeysStatus === "idle" || apiKeysStatus === "loading") {

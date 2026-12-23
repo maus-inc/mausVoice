@@ -215,17 +215,23 @@ const TutorialInstructionsPane = ({
             defaultMessage="Click in the practice field, hold {shortcut}, say a short sentence, then release."
             values={{
               shortcut: (
-                <HotkeyBadge
+                <Box
+                  component="span"
                   key="shortcut"
-                  keys={dictateCombo}
-                  appearance="classic"
-                  sx={{
-                    verticalAlign: "middle",
-                    ml: 0.25,
-                    mr: 0,
-                    mt: "-2px",
-                  }}
-                />
+                  sx={{ whiteSpace: "nowrap" }}
+                >
+                  <HotkeyBadge
+                    keys={dictateCombo}
+                    appearance="classic"
+                    sx={{
+                      verticalAlign: "middle",
+                      ml: 0.25,
+                      mr: 0,
+                      mt: "-2px",
+                    }}
+                  />
+                  {"\u2060"}
+                </Box>
               ),
             }}
           />
@@ -373,6 +379,7 @@ export const TutorialForm = () => {
 
   const lifecycle = useTutorialLifecycle({
     effectiveMode,
+    transcription,
     apiKeysStatus,
     intl,
   });
@@ -440,7 +447,11 @@ export const TutorialForm = () => {
 
   const actions = (
     <TutorialActions
-      actionsBusy={lifecycle.finishing || lifecycle.retryingSubmit}
+      actionsBusy={
+        lifecycle.finishing ||
+        lifecycle.retryingSubmit ||
+        !lifecycle.submitSucceeded
+      }
       dictationVerified={dictationVerified}
       finishing={lifecycle.finishing}
       onComplete={(outcome) => void lifecycle.completeOnboarding(outcome)}

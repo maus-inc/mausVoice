@@ -77,6 +77,10 @@ export type HandleTranscriptResult = {
   postProcessWarnings: string[];
   remoteStatus?: "sent" | "received" | null;
   remoteDeviceId?: string | null;
+  /** Whether utterance text was actually delivered to the target field or receiver. */
+  deliverySucceeded?: boolean;
+  /** Error message when delivery failed or was withheld before insertion. */
+  deliveryError?: string | null;
   historyOwner?: HistoryOwner;
   /**
    * The already-started History write, when persistence ran concurrently with

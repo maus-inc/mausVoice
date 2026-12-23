@@ -1785,4 +1785,64 @@ describe("DictationStrategy backlog lifecycle", () => {
       );
     });
   });
+
+  it("reports deliverySucceeded false when routeTranscriptOutput throws or is blocked by post-processing", async () => {
+    seedState();
+    setTargetState("editable");
+    const { postProcessTranscript } =
+      await import("../actions/transcribe.actions");
+    vi.mocked(postProcessTranscript).mockResolvedValueOnce({
+      transcript: "hello world",
+      warnings: [],
+      metadata: {},
+    });
+    routeTranscriptOutputMock.mockRejectedValueOnce(
+      new Error("Accessibility blocked"),
+    );
+
+    const failedDelivery = await new DictationStrategy().handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "hello world" }),
+    );
+    expect(failedDelivery.transcript).toBe("hello world");
+    expect(failedDelivery.deliverySucceeded).toBe(false);
+    expect(failedDelivery.deliveryError).toBe("Accessibility blocked");
+
+    vi.mocked(postProcessTranscript).mockResolvedValueOnce({
+      transcript: "preserved raw text",
+      warnings: ["edit failed"],
+      metadata: { postProcessEditFailed: true },
+    });
+    const blocked = await new DictationStrategy().handleTranscript(
+      createHandleTranscriptParams({
+        rawTranscript: "preserved raw text",
+        toneId: "custom-tone",
+      }),
+    );
+    expect(blocked.transcript).toBe("preserved raw text");
+    expect(blocked.deliverySucceeded).toBe(false);
+    expect(blocked.deliveryError).toBe("edit failed");
+  });
+
+  it("reports deliverySucceeded true when bulk output is delivered", async () => {
+    seedState();
+    setTargetState("editable");
+    const { postProcessTranscript } =
+      await import("../actions/transcribe.actions");
+    vi.mocked(postProcessTranscript).mockResolvedValueOnce({
+      transcript: "hello world",
+      warnings: [],
+      metadata: {},
+    });
+    routeTranscriptOutputMock.mockResolvedValueOnce({
+      delivered: true,
+      remote: false,
+      deliveredText: "hello world ",
+    });
+
+    const delivered = await new DictationStrategy().handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "hello world" }),
+    );
+    expect(delivered.deliverySucceeded).toBe(true);
+    expect(delivered.deliveryError).toBeNull();
+  });
 });

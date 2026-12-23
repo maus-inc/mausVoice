@@ -7,12 +7,23 @@ import {
   finishOnboarding,
   submitOnboarding,
 } from "../../actions/onboarding.actions";
-import { refreshLocalTranscriptionModelStatuses } from "../../actions/settings-local-transcription.actions";
+import {
+  refreshLocalTranscriptionModelStatuses,
+  selectValidLocalTranscriptionFallbackModel,
+} from "../../actions/settings-local-transcription.actions";
+import {
+  isLocalTranscriptionModelSelectable,
+  type SettingsState,
+} from "../../state/settings.state";
 import { produceAppState } from "../../store";
 import {
   trackButtonClick,
   trackOnboardingOutcome,
 } from "../../utils/analytics.utils";
+import {
+  LOCAL_MODEL_OPTIONS,
+  normalizeLocalWhisperModel,
+} from "../../utils/local-transcription.utils";
 import type { TranscriptionMode } from "../../types/ai.types";
 import type { ActionStatus } from "../../types/state.types";
 
@@ -21,10 +32,12 @@ const extractErrorMessage = (error: unknown, fallback: string): string =>
 
 export const useTutorialLifecycle = ({
   effectiveMode,
+  transcription,
   apiKeysStatus,
   intl,
 }: {
   effectiveMode: TranscriptionMode;
+  transcription: SettingsState["aiTranscription"];
   apiKeysStatus: ActionStatus;
   intl: IntlShape;
 }) => {
@@ -37,8 +50,10 @@ export const useTutorialLifecycle = ({
   const [finishError, setFinishError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [retryingSubmit, setRetryingSubmit] = useState(false);
+  const [submitSucceeded, setSubmitSucceeded] = useState(false);
   const finishingRef = useRef(false);
   const retryingSubmitRef = useRef(false);
+  const submitSucceededRef = useRef(false);
 
   const runInitialSubmit = useCallback(async () => {
     if (finishingRef.current || retryingSubmitRef.current) return;
@@ -47,7 +62,12 @@ export const useTutorialLifecycle = ({
     setSubmitError(null);
     try {
       const saved = await submitOnboarding();
-      if (!saved && mountedRef.current) {
+      if (saved) {
+        submitSucceededRef.current = true;
+        if (mountedRef.current) {
+          setSubmitSucceeded(true);
+        }
+      } else if (mountedRef.current) {
         setSubmitError(
           intlRef.current.formatMessage({
             defaultMessage:
@@ -101,6 +121,34 @@ export const useTutorialLifecycle = ({
     }
   }, [effectiveMode, apiKeysStatus]);
 
+  const statusesLoaded = transcription.localModelManagement.modelStatusesLoaded;
+  const selectedModel = normalizeLocalWhisperModel(transcription.modelSize);
+  const selectedModelSelectable = isLocalTranscriptionModelSelectable(
+    transcription,
+    selectedModel,
+  );
+  const hasAnySelectableLocalModel = LOCAL_MODEL_OPTIONS.some((option) =>
+    isLocalTranscriptionModelSelectable(transcription, option.value),
+  );
+  useEffect(() => {
+    if (
+      effectiveMode !== "local" ||
+      !statusesLoaded ||
+      selectedModelSelectable ||
+      !hasAnySelectableLocalModel
+    ) {
+      return;
+    }
+    void selectValidLocalTranscriptionFallbackModel().catch((error) => {
+      console.error("Local transcription model fallback failed", error);
+    });
+  }, [
+    effectiveMode,
+    statusesLoaded,
+    selectedModelSelectable,
+    hasAnySelectableLocalModel,
+  ]);
+
   const reportFinishFailure = (error: unknown) => {
     if (!mountedRef.current) return;
     setFinishError(
@@ -116,7 +164,13 @@ export const useTutorialLifecycle = ({
   const completeOnboarding = async (
     tutorialOutcome: "completed" | "skipped",
   ) => {
-    if (finishingRef.current || retryingSubmitRef.current) return;
+    if (
+      finishingRef.current ||
+      retryingSubmitRef.current ||
+      !submitSucceededRef.current
+    ) {
+      return;
+    }
     finishingRef.current = true;
     setFinishing(true);
     setFinishError(null);
@@ -151,6 +205,7 @@ export const useTutorialLifecycle = ({
     finishError,
     submitError,
     retryingSubmit,
+    submitSucceeded,
     runInitialSubmit,
     completeOnboarding,
   };

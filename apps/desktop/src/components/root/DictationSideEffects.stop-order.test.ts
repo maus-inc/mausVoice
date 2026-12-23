@@ -746,6 +746,8 @@ describe("voice activation start cue", () => {
     expect(postProcess).toContain(
       "if (shouldSendIdle && getAppState().onboarding.dictationOverrideEnabled)",
     );
+    expect(postProcess).toContain("if (result.deliverySucceeded === false)");
+    expect(postProcess).toContain('status: "failed"');
 
     const runTake = bodyBetween(
       "const runDictationTake = useCallback(",

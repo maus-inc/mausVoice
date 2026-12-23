@@ -10,14 +10,26 @@ import {
 import { resetNativeRecordingSession } from "../../utils/native-recording-session";
 import { MicCheckForm } from "./MicCheckForm";
 
-const { invoke, state } = vi.hoisted(() => ({
+const { invoke, listMicrophones, state } = vi.hoisted(() => ({
   invoke:
     vi.fn<(cmd: string, args?: Record<string, unknown>) => Promise<unknown>>(),
+  listMicrophones: vi.fn(
+    async () =>
+      [] as Array<{
+        label: string;
+        isDefault?: boolean;
+        caution?: boolean;
+        bluetooth?: boolean;
+      }>,
+  ),
   state: {
     onboarding: { preferredMicrophone: "first", didSignUpWithAccount: false },
     overlayPhase: "idle",
     audioLevels: [0.5],
   },
+}));
+vi.mock("@maus-inc/desktop-native-apis", () => ({
+  commands: { listMicrophones },
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/window", () => ({
@@ -53,6 +65,7 @@ vi.mock("react-intl", () => ({
 
 ensureUiHarness();
 let root: Root;
+let container: HTMLDivElement;
 const flush = (action: () => void) =>
   act(() => {
     action();
@@ -70,9 +83,12 @@ const render = () =>
 beforeEach(() => {
   resetNativeRecordingSession();
   invoke.mockReset();
+  listMicrophones.mockReset();
+  listMicrophones.mockResolvedValue([]);
   state.overlayPhase = "idle";
   state.onboarding.preferredMicrophone = "first";
-  root = createRoot(document.createElement("div"));
+  container = document.createElement("div");
+  root = createRoot(container);
 });
 
 afterEach(async () => {
@@ -123,5 +139,20 @@ describe("Mic Check capture ownership", () => {
       ["recording_generation", { ownerId: owner }],
       ["discard_recording", { ownerId: owner, generation: 3 }],
     ]);
+  });
+
+  it("loads devices on mount to surface Bluetooth and empty-device warnings immediately", async () => {
+    invoke.mockResolvedValue(1);
+    listMicrophones.mockResolvedValue([
+      { label: "first", isDefault: true, bluetooth: true },
+    ]);
+    await render();
+    expect(listMicrophones).toHaveBeenCalled();
+    expect(container.textContent).toContain("Bluetooth headsets");
+
+    await flush(() => root.render(null));
+    listMicrophones.mockResolvedValue([]);
+    await render();
+    expect(container.textContent).toContain("No microphones were detected");
   });
 });
