@@ -24,6 +24,8 @@ Two sections carry a nested subsection: **Input permissions** sits inside System
 
 The overview brings frequently used shortcuts and the currently selected models together, with links to their full settings. Shortcut summaries wait for saved bindings to load and offer a retry if loading fails. They show the primary binding, including an explicitly cleared one.
 
+Each model row reports the task's current setup. Local post-processing reads **Local engine** with **On this computer**, while local transcription names the selected model with the same location. A task that dispatches to a provider names that provider. A hosted provider adds **Cloud**, a loopback endpoint adds **On this computer**, and an endpoint the app cannot place adds no location. A task that is off reads **Off**. The row follows a mode switch in the open window, and the stored mode survives a restart.
+
 ## Dictation
 
 - **Microphone** selects a capture device and tests it.
