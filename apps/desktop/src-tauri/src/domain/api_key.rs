@@ -101,7 +101,7 @@ fn is_credential_field_name(name: &str) -> bool {
 
 fn canonical_field_name(name: &str) -> String {
     name.chars()
-        .filter(|character| character.is_ascii_alphanumeric())
+        .filter(char::is_ascii_alphanumeric)
         .map(|character| character.to_ascii_lowercase())
         .collect()
 }
