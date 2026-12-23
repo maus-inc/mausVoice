@@ -153,7 +153,8 @@ export const OnboardingFormHeader = ({
           sx={{
             color: "text.secondary",
             lineHeight: 1.55,
-            maxWidth: 440,
+            maxWidth: 472,
+            textWrap: "balance",
           }}
         >
           {subtitle}
@@ -189,6 +190,7 @@ export const OnboardingFormLayout = ({
             position: "relative",
             zIndex: 1,
             pb: 1,
+            "@media (max-height: 680px)": { pb: 0.5 },
           }}
         >
           {back}
@@ -200,8 +202,14 @@ export const OnboardingFormLayout = ({
           minHeight: 0,
           overflowY: "auto",
           scrollbarGutter: "stable",
-          scrollbarWidth: "thin",
-          scrollbarColor: `${thumb} transparent`,
+          // Chromium >= 121 switches to the spec scrollbar renderer (with GTK
+          // arrow buttons on Linux) whenever scrollbar-width/color are set,
+          // ignoring ::-webkit-scrollbar. Gate them to engines without webkit
+          // scrollbar pseudo-elements so Chromium keeps the 4px translucent pill.
+          "@supports not selector(::-webkit-scrollbar)": {
+            scrollbarWidth: "thin",
+            scrollbarColor: `${thumb} transparent`,
+          },
           "&::-webkit-scrollbar": { width: 4 },
           "&::-webkit-scrollbar-track": { background: "transparent" },
           "&::-webkit-scrollbar-thumb": {
@@ -214,6 +222,7 @@ export const OnboardingFormLayout = ({
           display: "flex",
           flexDirection: "column",
           py: { xs: 1.5, md: 2 },
+          "@media (max-height: 680px)": { py: 0.75 },
           pl: 0.25,
           pr: 1.75,
         }}
@@ -230,6 +239,7 @@ export const OnboardingFormLayout = ({
             flexWrap: "wrap",
             gap: 1.25,
             pt: 1.75,
+            "@media (max-height: 680px)": { pt: 1 },
             pb: 0.25,
             pr: 1.75,
             position: "relative",

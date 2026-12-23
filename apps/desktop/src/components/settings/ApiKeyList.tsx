@@ -1144,6 +1144,107 @@ const generateApiKeyId = () =>
 const isPendingApiKeysStatus = (status: string): boolean =>
   status === "idle" || status === "loading";
 
+const ApiKeyFooterAction = ({
+  showAddCard,
+  canShowAddButton,
+  onSave,
+  onCancel,
+  onShowAdd,
+  context,
+}: {
+  showAddCard: boolean;
+  canShowAddButton: boolean;
+  onSave: React.ComponentProps<typeof AddApiKeyCard>["onSave"];
+  onCancel: () => void;
+  onShowAdd: () => void;
+  context: React.ComponentProps<typeof AddApiKeyCard>["context"];
+}) => {
+  if (showAddCard) {
+    return (
+      <AddApiKeyCard onSave={onSave} onCancel={onCancel} context={context} />
+    );
+  }
+  if (!canShowAddButton) return null;
+  return (
+    <Button
+      variant="outlined"
+      startIcon={<Plus size={16} strokeWidth={1.9} />}
+      onClick={onShowAdd}
+      sx={{ alignSelf: "flex-start" }}
+    >
+      <FormattedMessage defaultMessage="Add another key" />
+    </Button>
+  );
+};
+
+const ApiKeyErrorState = ({ onRetry }: { onRetry: () => void }) => (
+  <Stack
+    spacing={1.5}
+    sx={{
+      alignItems: "flex-start",
+    }}
+  >
+    <Typography
+      variant="subtitle1"
+      sx={{
+        fontWeight: 600,
+      }}
+    >
+      <FormattedMessage defaultMessage="Failed to load API keys" />
+    </Typography>
+    <Typography
+      variant="body2"
+      sx={{
+        color: "text.secondary",
+      }}
+    >
+      <FormattedMessage defaultMessage="We couldn't load your saved API keys. Please try again." />
+    </Typography>
+    <Button variant="outlined" onClick={onRetry}>
+      <FormattedMessage defaultMessage="Retry" />
+    </Button>
+  </Stack>
+);
+
+const ApiKeyEmptyState = ({
+  compactCards,
+  onAdd,
+}: {
+  compactCards: boolean;
+  onAdd: () => void;
+}) => (
+  <Stack
+    spacing={1.5}
+    sx={{
+      alignItems: "flex-start",
+    }}
+  >
+    <Typography
+      variant="subtitle1"
+      sx={{
+        fontWeight: 600,
+      }}
+    >
+      <FormattedMessage defaultMessage="No API keys yet" />
+    </Typography>
+    <Typography
+      variant="body2"
+      sx={{
+        color: "text.secondary",
+      }}
+    >
+      <FormattedMessage defaultMessage="Connect a transcription provider like Groq with your API key." />
+    </Typography>
+    <Button
+      variant={compactCards ? "outlined" : "contained"}
+      startIcon={<Plus size={16} strokeWidth={1.9} />}
+      onClick={onAdd}
+    >
+      <FormattedMessage defaultMessage="Add API key" />
+    </Button>
+  </Stack>
+);
+
 const useLoadApiKeysWhenIdle = (status: string) => {
   useEffect(() => {
     if (status === "idle") {
@@ -1389,66 +1490,13 @@ export const ApiKeyList = ({
     </Stack>
   );
 
-  const errorState = (
-    <Stack
-      spacing={1.5}
-      sx={{
-        alignItems: "flex-start",
-      }}
-    >
-      <Typography
-        variant="subtitle1"
-        sx={{
-          fontWeight: 600,
-        }}
-      >
-        <FormattedMessage defaultMessage="Failed to load API keys" />
-      </Typography>
-      <Typography
-        variant="body2"
-        sx={{
-          color: "text.secondary",
-        }}
-      >
-        <FormattedMessage defaultMessage="We couldn't load your saved API keys. Please try again." />
-      </Typography>
-      <Button variant="outlined" onClick={handleRetryLoad}>
-        <FormattedMessage defaultMessage="Retry" />
-      </Button>
-    </Stack>
-  );
+  const errorState = <ApiKeyErrorState onRetry={handleRetryLoad} />;
 
   const emptyState = (
-    <Stack
-      spacing={1.5}
-      sx={{
-        alignItems: "flex-start",
-      }}
-    >
-      <Typography
-        variant="subtitle1"
-        sx={{
-          fontWeight: 600,
-        }}
-      >
-        <FormattedMessage defaultMessage="No API keys yet" />
-      </Typography>
-      <Typography
-        variant="body2"
-        sx={{
-          color: "text.secondary",
-        }}
-      >
-        <FormattedMessage defaultMessage="Connect a transcription provider like Groq with your API key." />
-      </Typography>
-      <Button
-        variant={compactCards ? "outlined" : "contained"}
-        startIcon={<Plus size={16} strokeWidth={1.9} />}
-        onClick={() => setShowAddCard(true)}
-      >
-        <FormattedMessage defaultMessage="Add API key" />
-      </Button>
-    </Stack>
+    <ApiKeyEmptyState
+      compactCards={compactCards}
+      onAdd={() => setShowAddCard(true)}
+    />
   );
 
   const shouldShowLoading =
@@ -1508,22 +1556,14 @@ export const ApiKeyList = ({
           )}
         </Box>
       )}
-      {showAddCard ? (
-        <AddApiKeyCard
-          onSave={handleAddApiKey}
-          onCancel={() => setShowAddCard(false)}
-          context={context}
-        />
-      ) : apiKeys.length > 0 || shouldShowError ? (
-        <Button
-          variant="outlined"
-          startIcon={<Plus size={16} strokeWidth={1.9} />}
-          onClick={() => setShowAddCard(true)}
-          sx={{ alignSelf: "flex-start" }}
-        >
-          <FormattedMessage defaultMessage="Add another key" />
-        </Button>
-      ) : null}
+      <ApiKeyFooterAction
+        showAddCard={showAddCard}
+        canShowAddButton={apiKeys.length > 0 || shouldShowError}
+        onSave={handleAddApiKey}
+        onCancel={() => setShowAddCard(false)}
+        onShowAdd={() => setShowAddCard(true)}
+        context={context}
+      />
       <Dialog
         open={apiKeyToDelete !== null}
         onClose={handleCloseDeleteDialog}

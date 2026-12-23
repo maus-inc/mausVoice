@@ -152,7 +152,7 @@ const KeycapWell = ({
   currentKeys: string[];
   isDark: boolean;
 }) => (
-  <Box sx={getKeycapWellSx(isListening, isDark)}>
+  <Box sx={getKeycapWellSx(isListening, isDark)} data-keycap-well="true">
     <KeycapContent
       isListening={isListening}
       keysHeld={keysHeld}
@@ -199,6 +199,11 @@ const KeybindingsCard = ({
         outline: isDark
           ? `2px solid ${highlight(0.75)}`
           : `2px solid ${ink(0.75)}`,
+        // Suppress the inner listening border while keyboard focus paints the
+        // outer ring so focused listeners see one clear focus indicator.
+        "& [data-keycap-well='true']": {
+          borderColor: isDark ? highlight(0.08) : ink(0.06),
+        },
       },
     }}
   >

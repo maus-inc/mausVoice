@@ -293,4 +293,99 @@ describe("PersonalCredentialsForm", () => {
 
     expect(container.textContent).toContain("Ready to save");
   });
+
+  it("updates CredentialsWireframe aria-label across empty, unsaved, reentry, and connected states", async () => {
+    await renderForm();
+    const imgLabel = () =>
+      container.querySelector('[role="img"]')?.getAttribute("aria-label") ?? "";
+
+    expect(imgLabel()).toBe(
+      "Add a Deepgram API key to connect directly for live streaming",
+    );
+
+    const input = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    if (!input) throw new Error("Deepgram password input not found");
+    setInputValue(input, "dg_unsaved");
+    expect(imgLabel()).toBe(
+      "Unsaved API key ready to connect directly to Deepgram live streaming",
+    );
+
+    setInputValue(input, "");
+    act(() => {
+      produceAppState((draft) => {
+        draft.apiKeyById = {
+          "personal-deepgram": {
+            id: "personal-deepgram",
+            name: "Personal Deepgram",
+            provider: "deepgram",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            keySuffix: "…9a1b",
+            keyFull: "",
+            credentialStatus: "needs_reentry",
+          },
+        };
+      });
+    });
+    expect(imgLabel()).toBe(
+      "Stored Deepgram API key needs to be re-entered before connecting",
+    );
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.apiKeyById["personal-deepgram"].credentialStatus = "usable";
+      });
+    });
+    expect(imgLabel()).toBe(
+      "API key stored locally connects directly to Deepgram live streaming",
+    );
+
+    const groqSwitch = Array.from(container.querySelectorAll("button")).find(
+      (btn) =>
+        btn.textContent?.includes("Groq") &&
+        btn.textContent?.includes("Not added"),
+    );
+    if (!groqSwitch) throw new Error("Groq switch button not found");
+    await click(groqSwitch);
+    expect(imgLabel()).toBe(
+      "Add a Groq API key to connect directly for batch transcription",
+    );
+
+    const groqInput = container.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    if (!groqInput) throw new Error("Groq password input not found");
+    setInputValue(groqInput, "gsk_unsaved");
+    expect(imgLabel()).toBe(
+      "Unsaved API key ready to connect directly to Groq batch transcription",
+    );
+
+    setInputValue(groqInput, "");
+    act(() => {
+      produceAppState((draft) => {
+        draft.apiKeyById["personal-groq"] = {
+          id: "personal-groq",
+          name: "Personal Groq",
+          provider: "groq",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          keySuffix: "…3c4d",
+          keyFull: "",
+          credentialStatus: "needs_reentry",
+        };
+      });
+    });
+    expect(imgLabel()).toBe(
+      "Stored Groq API key needs to be re-entered before connecting",
+    );
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.apiKeyById["personal-groq"].credentialStatus = "usable";
+      });
+    });
+    expect(imgLabel()).toBe(
+      "API key stored locally connects directly to Groq batch transcription",
+    );
+  });
 });

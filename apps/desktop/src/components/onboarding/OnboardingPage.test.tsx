@@ -19,6 +19,43 @@ vi.mock("../../utils/analytics.utils", async (importOriginal) => ({
 }));
 vi.mock("../login/LoginForm", () => ({ LoginForm: () => null }));
 
+const motionSpy = vi.hoisted(() => ({
+  animatePresenceCustom: undefined as unknown,
+  variants: undefined as
+    | { gone?: (custom: unknown) => { transition?: { duration?: number } } }
+    | undefined,
+}));
+vi.mock("framer-motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("framer-motion")>();
+  return {
+    ...actual,
+    AnimatePresence: ({
+      custom,
+      children,
+    }: {
+      custom?: unknown;
+      children: unknown;
+    }) => {
+      motionSpy.animatePresenceCustom = custom;
+      return children;
+    },
+    motion: {
+      ...actual.motion,
+      create: actual.motion.create,
+      div: ({
+        variants,
+        children,
+      }: {
+        variants?: typeof motionSpy.variants;
+        children?: React.ReactNode;
+      }) => {
+        motionSpy.variants = variants;
+        return createElement("div", null, children);
+      },
+    },
+  };
+});
+
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, setAppState } from "../../store";
 import OnboardingPage from "./OnboardingPage";
@@ -107,5 +144,40 @@ describe("OnboardingPage auth handoff", () => {
     expect(getAppState().local.onboardingNameDraftUserId).toBe(
       "second-user-id",
     );
+  });
+
+  it("passes live departure exit timing through AnimatePresence custom prop", async () => {
+    const start = structuredClone(getAppState());
+    start.onboarding.currentPage = "signIn";
+    start.onboarding.lastNavigationWasKeyboard = false;
+    setAppState(start, true);
+
+    await act(async () => {
+      root.render(
+        createElement(MemoryRouter, null, createElement(OnboardingPage)),
+      );
+    });
+    expect(
+      motionSpy.variants?.gone?.(motionSpy.animatePresenceCustom)?.transition
+        ?.duration,
+    ).toBeGreaterThan(0);
+
+    const kbDeparture = structuredClone(getAppState());
+    kbDeparture.onboarding.currentPage = "chooseTranscription";
+    kbDeparture.onboarding.lastNavigationWasKeyboard = true;
+    act(() => setAppState(kbDeparture, true));
+    expect(
+      motionSpy.variants?.gone?.(motionSpy.animatePresenceCustom)?.transition
+        ?.duration,
+    ).toBe(0);
+
+    const mouseDeparture = structuredClone(getAppState());
+    mouseDeparture.onboarding.currentPage = "personalCredentials";
+    mouseDeparture.onboarding.lastNavigationWasKeyboard = false;
+    act(() => setAppState(mouseDeparture, true));
+    expect(
+      motionSpy.variants?.gone?.(motionSpy.animatePresenceCustom)?.transition
+        ?.duration,
+    ).toBeGreaterThan(0);
   });
 });

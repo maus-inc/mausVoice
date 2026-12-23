@@ -222,7 +222,7 @@ const TutorialInstructionsPane = ({
                   sx={{
                     verticalAlign: "middle",
                     ml: 0.25,
-                    mr: 0.1,
+                    mr: 0,
                     mt: "-2px",
                   }}
                 />
@@ -283,11 +283,75 @@ const TutorialInstructionsPane = ({
   </OnboardingFormLayout>
 );
 
+const resolveDictateCombo = (
+  hotkeyById: ReturnType<typeof useAppStore.getState>["hotkeyById"],
+): string[] => {
+  const combos = getHotkeyCombosForAction(
+    { hotkeyById } as Parameters<typeof getHotkeyCombosForAction>[0],
+    DICTATE_HOTKEY,
+  );
+  return combos.length > 0 ? combos[0] : EMPTY_COMBO;
+};
+
+const useVerifiedDictationCelebration = (
+  lastOutcome: ReturnType<
+    typeof useAppStore.getState
+  >["onboarding"]["lastDictationOutcome"],
+  practiceText: string,
+  setPracticeText: (value: string) => void,
+  setTypedWithoutDictation: (value: boolean) => void,
+) => {
+  const lastCelebratedSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      lastOutcome?.status !== "completed" ||
+      lastOutcome.seq === lastCelebratedSeqRef.current
+    ) {
+      return;
+    }
+    lastCelebratedSeqRef.current = lastOutcome.seq;
+    setTypedWithoutDictation(false);
+    if (lastOutcome.text && practiceText.trim().length === 0) {
+      setPracticeText(lastOutcome.text);
+    }
+    produceAppState((draft) => {
+      draft.confettiCounter += 1;
+    });
+  }, [lastOutcome, practiceText, setPracticeText, setTypedWithoutDictation]);
+};
+
+const TutorialActions = ({
+  actionsBusy,
+  dictationVerified,
+  finishing,
+  onComplete,
+}: {
+  actionsBusy: boolean;
+  dictationVerified: boolean;
+  finishing: boolean;
+  onComplete: (outcome: "completed" | "skipped") => void;
+}) => (
+  <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+    <Button
+      onClick={() => onComplete("skipped")}
+      disabled={actionsBusy}
+      sx={{ color: "text.secondary" }}
+    >
+      <FormattedMessage defaultMessage="Skip tutorial" />
+    </Button>
+    <OnboardingContinueButton
+      onClick={() => onComplete("completed")}
+      disabled={actionsBusy || !dictationVerified}
+      loading={finishing}
+      label={<FormattedMessage defaultMessage="Finish setup" />}
+    />
+  </Stack>
+);
+
 export const TutorialForm = () => {
   const intl = useIntl();
   const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const lastCelebratedSeqRef = useRef<number | null>(null);
 
   const [template, setTemplate] = useState<PracticeTemplate>("message");
   const [practiceText, setPracticeText] = useState("");
@@ -312,14 +376,10 @@ export const TutorialForm = () => {
     apiKeysStatus,
     intl,
   });
-  const dictateCombo = useMemo(() => {
-    const combos = getHotkeyCombosForAction(
-      { hotkeyById } as Parameters<typeof getHotkeyCombosForAction>[0],
-      DICTATE_HOTKEY,
-    );
-    return combos.length > 0 ? combos[0] : EMPTY_COMBO;
-  }, [hotkeyById]);
-
+  const dictateCombo = useMemo(
+    () => resolveDictateCombo(hotkeyById),
+    [hotkeyById],
+  );
   const readiness = useMemo(
     () =>
       getTutorialReadiness({
@@ -336,21 +396,12 @@ export const TutorialForm = () => {
     ? countWords(lastOutcome.text ?? practiceText)
     : 0;
 
-  useEffect(() => {
-    if (
-      lastOutcome?.status === "completed" &&
-      lastOutcome.seq !== lastCelebratedSeqRef.current
-    ) {
-      lastCelebratedSeqRef.current = lastOutcome.seq;
-      setTypedWithoutDictation(false);
-      if (lastOutcome.text && practiceText.trim().length === 0) {
-        setPracticeText(lastOutcome.text);
-      }
-      produceAppState((draft) => {
-        draft.confettiCounter += 1;
-      });
-    }
-  }, [lastOutcome, practiceText]);
+  useVerifiedDictationCelebration(
+    lastOutcome,
+    practiceText,
+    setPracticeText,
+    setTypedWithoutDictation,
+  );
 
   const handlePracticeChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const nextValue = event.target.value;
@@ -369,11 +420,9 @@ export const TutorialForm = () => {
   };
 
   const handleRetryReadiness = () => {
-    if (effectiveMode === "local") {
-      void refreshLocalTranscriptionModelStatuses();
-      return;
-    }
-    void loadApiKeys({ force: true });
+    void (effectiveMode === "local"
+      ? refreshLocalTranscriptionModelStatuses()
+      : loadApiKeys({ force: true }));
   };
 
   const handleTemplateKeyDown = (
@@ -389,23 +438,13 @@ export const TutorialForm = () => {
     tabRefs.current[nextIndex]?.focus();
   };
 
-  const actionsBusy = lifecycle.finishing || lifecycle.retryingSubmit;
   const actions = (
-    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-      <Button
-        onClick={() => void lifecycle.completeOnboarding("skipped")}
-        disabled={actionsBusy}
-        sx={{ color: "text.secondary" }}
-      >
-        <FormattedMessage defaultMessage="Skip tutorial" />
-      </Button>
-      <OnboardingContinueButton
-        onClick={() => void lifecycle.completeOnboarding("completed")}
-        disabled={actionsBusy || !dictationVerified}
-        loading={lifecycle.finishing}
-        label={<FormattedMessage defaultMessage="Finish setup" />}
-      />
-    </Stack>
+    <TutorialActions
+      actionsBusy={lifecycle.finishing || lifecycle.retryingSubmit}
+      dictationVerified={dictationVerified}
+      finishing={lifecycle.finishing}
+      onComplete={(outcome) => void lifecycle.completeOnboarding(outcome)}
+    />
   );
 
   return (

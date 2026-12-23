@@ -723,6 +723,66 @@ const reportOnboardingOutcome = (
   }
 };
 
+const reportEmptyOrFailedOnboardingOutcome = (error: string | null): void => {
+  reportOnboardingOutcome(
+    error !== null ? { status: "failed", error } : { status: "empty" },
+  );
+};
+
+const resolveAbortReason = (
+  recordingSessionKind: TranscriptionSessionKind,
+  liveProviderUnavailable: boolean,
+  audioIntakeDiscontinuous: boolean,
+): string | null => {
+  if (recordingSessionKind !== "live-streaming") return null;
+  if (liveProviderUnavailable) return "Transcription provider was unavailable.";
+  if (audioIntakeDiscontinuous) {
+    return "Audio stream was interrupted before transcription finished.";
+  }
+  return null;
+};
+
+const resolveFinalizeFailureWarning = (
+  result: TranscriptionSessionResult,
+  fallback: string,
+): string => result.warnings?.[0] ?? fallback;
+
+const cleanupTakeSurface = async (take: DictationTake): Promise<void> => {
+  if (!take.retiresSurface) return;
+  try {
+    take.session.cleanup();
+  } catch (error) {
+    getLogger().warning(`Session cleanup failed after stop: ${error}`);
+  }
+  try {
+    await take.strategy.cleanup();
+  } catch (error) {
+    getLogger().warning(`Strategy cleanup failed after stop: ${error}`);
+  }
+};
+
+const recordOnboardingFailure = (error: unknown): void => {
+  reportOnboardingOutcome({
+    status: "failed",
+    error: error instanceof Error ? error.message : String(error),
+  });
+};
+
+const formatAbortFinalizeError = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+const abortAndNotify = async (
+  abortRecording: () => Promise<void>,
+  cancelledTake: boolean,
+  abortsLive: boolean,
+): Promise<void> => {
+  const activeLive = abortsLive && getAppState().activeRecordingMode !== null;
+  if (abortsLive && (activeLive || !cancelledTake)) await abortRecording();
+  if (cancelledTake || activeLive) {
+    reportOnboardingOutcome({ status: "cancelled" });
+  }
+};
+
 type DictationToastOptions = {
   message: string;
   toastType: "info" | "error";
@@ -3134,31 +3194,16 @@ export const DictationSideEffects = () => {
           persistAllowedAtCapture,
         });
 
-      if (
-        recordingSessionKind === "live-streaming" &&
-        take.liveProviderUnavailable
-      ) {
-        // The provider never opened a socket, so finalize could only hang or
-        // return nothing. The waveform is complete, so the stop path keeps it.
+      const abortReason = resolveAbortReason(
+        recordingSessionKind,
+        Boolean(take.liveProviderUnavailable),
+        audioIntakeDiscontinuous,
+      );
+      if (abortReason !== null) {
+        // The live session cannot safely finalize (no open socket or broken
+        // audio stream); preserve the complete waveform and notify onboarding.
         await preserveFailedRecording(undefined);
-        reportOnboardingOutcome({
-          status: "failed",
-          error: "Transcription provider was unavailable.",
-        });
-        return { shouldContinue: false };
-      }
-      if (
-        recordingSessionKind === "live-streaming" &&
-        audioIntakeDiscontinuous
-      ) {
-        // Do not wait for a broken live provider to finalize before preserving
-        // the waveform: finalize can hang, reject, or return a plausible but
-        // incomplete transcript. The caller tears the session down afterward.
-        await preserveFailedRecording(undefined);
-        reportOnboardingOutcome({
-          status: "failed",
-          error: "Audio stream was interrupted before transcription finished.",
-        });
+        reportOnboardingOutcome({ status: "failed", error: abortReason });
         return { shouldContinue: false };
       }
       getLogger().info("Finalizing transcription session");
@@ -3189,21 +3234,22 @@ export const DictationSideEffects = () => {
             "Finalize exceeded the outer bound; keeping the recording",
           );
           const timedOut = finalizeTimeoutResult(FINALIZE_TIMEOUT_MS);
-          finalizeFailureError =
-            timedOut.warnings?.[0] ?? "Transcription timed out.";
+          finalizeFailureError = resolveFinalizeFailureWarning(
+            timedOut,
+            "Transcription timed out.",
+          );
           return timedOut;
         })
         .catch((error: unknown): TranscriptionSessionResult | undefined => {
           // A provider or sidecar failure is not a reason to lose a recording the
           // user already made. The failed result flows into the empty-transcript
           // branch below, which keeps the audio with a warning that names it.
-          const message =
-            error instanceof Error ? error.message : String(error);
+          const message = formatAbortFinalizeError(error);
           getLogger().error(
             `finalizeCapturedTake: transcription failed: ${message}`,
           );
           const failed = finalizeFailedResult(error);
-          finalizeFailureError = failed.warnings?.[0] ?? message;
+          finalizeFailureError = resolveFinalizeFailureWarning(failed, message);
           return failed;
         });
 
@@ -3298,11 +3344,7 @@ export const DictationSideEffects = () => {
       if (!rawTranscript || !trimmedResult) {
         await preserveFailedRecording(trimmedResult);
         getLogger().warning("finalizeCapturedTake: no complete transcript");
-        reportOnboardingOutcome(
-          finalizeFailureError !== null
-            ? { status: "failed", error: finalizeFailureError }
-            : { status: "empty" },
-        );
+        reportEmptyOrFailedOnboardingOutcome(finalizeFailureError);
         return { shouldContinue: false };
       }
 
@@ -3379,39 +3421,6 @@ export const DictationSideEffects = () => {
    * recording, which no longer exists once the pill has gone idle; the words the
    * user cancelled would still be transcribed and inserted.
    */
-  const cleanupTakeSurface = useCallback(async (take: DictationTake) => {
-    if (!take.retiresSurface) return;
-    try {
-      take.session.cleanup();
-    } catch (error) {
-      getLogger().warning(`Session cleanup failed after stop: ${error}`);
-    }
-    try {
-      await take.strategy.cleanup();
-    } catch (error) {
-      getLogger().warning(`Strategy cleanup failed after stop: ${error}`);
-    }
-  }, []);
-
-  const recordOnboardingFailure = useCallback((error: unknown) => {
-    reportOnboardingOutcome({
-      status: "failed",
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }, []);
-
-  const abortAndNotify = useCallback(
-    async (cancelledTake: boolean, abortsLive: boolean): Promise<void> => {
-      const activeLive =
-        abortsLive && getAppState().activeRecordingMode !== null;
-      if (abortsLive && (activeLive || !cancelledTake)) await abortRecording();
-      if (cancelledTake || activeLive) {
-        reportOnboardingOutcome({ status: "cancelled" });
-      }
-    },
-    [abortRecording],
-  );
-
   const cancelDictationNow = useCallback(
     async (options?: { utterance?: number }): Promise<void> => {
       // Cancel finalizing takes first so a live recording's abort cannot hide
@@ -3424,9 +3433,9 @@ export const DictationSideEffects = () => {
           : cancelTakesOfUtterance(utterance);
       const abortsLive =
         utterance === undefined || utterance === utteranceRef.current;
-      await abortAndNotify(cancelledTake, abortsLive);
+      await abortAndNotify(abortRecording, cancelledTake, abortsLive);
     },
-    [abortAndNotify, cancelInFlightTakes, cancelTakesOfUtterance],
+    [abortRecording, cancelInFlightTakes, cancelTakesOfUtterance],
   );
 
   /**
@@ -3491,7 +3500,7 @@ export const DictationSideEffects = () => {
       );
       return res;
     },
-    [cleanupTakeSurface, finalizeCapturedTake, intl, recordOnboardingFailure],
+    [finalizeCapturedTake, intl],
   );
 
   /**

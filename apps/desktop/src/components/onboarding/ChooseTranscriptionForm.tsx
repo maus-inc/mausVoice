@@ -505,11 +505,12 @@ const ModelTagBadge = ({
     <Typography
       variant="caption"
       sx={{
-        px: 0.9,
+        px: 0.75,
         py: 0.2,
         borderRadius: RADIUS_PILL,
         fontWeight: 560,
         letterSpacing: "0.005em",
+        whiteSpace: "nowrap",
         bgcolor: isCaution ? "action.hover" : defaultBg,
         border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
         color: isCaution ? "warning.main" : "text.primary",
@@ -569,7 +570,12 @@ const ModelRowInfo = ({
       direction="row"
       spacing={2.5}
       useFlexGap
-      sx={{ alignItems: "center", flexWrap: "wrap", mt: 0.95 }}
+      sx={{
+        alignItems: "center",
+        flexWrap: "wrap",
+        mt: 0.95,
+        "@media (max-height: 680px)": { mt: 0.5 },
+      }}
     >
       <SpecPips
         label={intl.formatMessage({ defaultMessage: "Speed" })}
@@ -658,11 +664,17 @@ const LocalModelRow = (props: {
   const topLine = props.isDark ? hairline.dark(0.07) : hairline.light(0.07);
 
   return (
-    <Box sx={{ py: 1.75, borderTop: props.hasTopBorder ? topLine : "none" }}>
+    <Box
+      sx={{
+        py: 1.75,
+        "@media (max-height: 680px)": { py: 1.05 },
+        borderTop: props.hasTopBorder ? topLine : "none",
+      }}
+    >
       <Stack spacing={1}>
         <Stack
           direction="row"
-          spacing={2}
+          spacing={1.25}
           sx={{ alignItems: "center", justifyContent: "space-between" }}
         >
           <ModelRowInfo
@@ -1015,7 +1027,11 @@ const LocalModelsSection = (props: {
     !local.modelStatusesLoading &&
     !local.modelStatusesError;
   return (
-    <Stack spacing={1.25}>
+    <Stack
+      spacing={1.25}
+      useFlexGap
+      sx={{ "@media (max-height: 680px)": { gap: 0.75 } }}
+    >
       <LocalCapabilityHeader
         loading={props.capabilitiesLoading}
         summary={props.capabilitySummary}
@@ -1067,7 +1083,12 @@ const LocalModelsSection = (props: {
       {showNoneHint && (
         <Typography
           variant="caption"
-          sx={{ color: "text.secondary", lineHeight: 1.5, pt: 0.25 }}
+          sx={{
+            color: "text.secondary",
+            lineHeight: 1.5,
+            pt: 0.25,
+            "@media (max-height: 680px)": { lineHeight: 1.35, pt: 0 },
+          }}
         >
           <FormattedMessage defaultMessage="No local model is downloaded yet. Nothing will download in the background; start a download above or set one up later in Settings." />
         </Typography>
@@ -1415,7 +1436,11 @@ export const ChooseTranscriptionForm = () => {
         />
       }
     >
-      <Stack spacing={2.75}>
+      <Stack
+        spacing={2.75}
+        useFlexGap
+        sx={{ "@media (max-height: 680px)": { gap: 1.25 } }}
+      >
         <OnboardingFormHeader
           title={
             <FormattedMessage defaultMessage="Choose how speech is processed" />

@@ -370,12 +370,12 @@ describe("detached finalize", () => {
     // recording left to abort. Without this, the words the user cancelled would
     // still be inserted.
     const abortHelper = bodyBetween(
-      "const abortAndNotify = useCallback(",
-      "    [abortRecording],",
+      "const abortAndNotify = async (",
+      "type DictationToastOptions = {",
     );
     const handler = bodyBetween(
       "const cancelDictationNow = useCallback(",
-      "    [abortAndNotify, cancelInFlightTakes, cancelTakesOfUtterance],",
+      "    [abortRecording, cancelInFlightTakes, cancelTakesOfUtterance],",
     );
     expect(handler).toContain("cancelInFlightTakes()");
     expect(handler).toContain("abortAndNotify(");
