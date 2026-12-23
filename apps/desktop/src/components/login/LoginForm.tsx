@@ -76,7 +76,11 @@ export const LoginForm = ({
   });
 
   return (
-    <Stack spacing={3}>
+    <Stack
+      useFlexGap
+      spacing={3}
+      sx={{ "@media (max-height: 700px)": { gap: 2 } }}
+    >
       <Stack spacing={1.25} sx={{ alignItems: "center", textAlign: "center" }}>
         <Logo width="2.25rem" height="2.25rem" />
         <AnimatedStatusSwap

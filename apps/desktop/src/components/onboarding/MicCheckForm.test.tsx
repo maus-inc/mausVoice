@@ -61,6 +61,10 @@ vi.mock("./OnboardingCommon", () => ({
 vi.mock("react-intl", () => ({
   FormattedMessage: ({ defaultMessage }: { defaultMessage: string }) =>
     defaultMessage,
+  useIntl: () => ({
+    formatMessage: ({ defaultMessage }: { defaultMessage: string }) =>
+      defaultMessage,
+  }),
 }));
 
 ensureUiHarness();

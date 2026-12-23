@@ -10,7 +10,7 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
 import {
   goToOnboardingPage,
   setOnboardingPreferredMicrophone,
@@ -281,6 +281,73 @@ const CalibrationTicks = ({ isDark }: { isDark: boolean }) => (
   </Box>
 );
 
+const resolveMeterA11y = ({
+  energy,
+  isRecording,
+  isStarting,
+  startError,
+  intl,
+}: {
+  energy: number;
+  isRecording: boolean;
+  isStarting: boolean;
+  startError: string | null;
+  intl: ReturnType<typeof useIntl>;
+}) => {
+  if (startError) {
+    return {
+      percent: 0,
+      valueText: intl.formatMessage({
+        defaultMessage: "Unavailable",
+      }),
+    };
+  }
+  if (!isRecording || isStarting) {
+    return {
+      percent: 0,
+      valueText: intl.formatMessage({
+        defaultMessage: "Waiting for microphone",
+      }),
+    };
+  }
+  const percent = Math.round(energy * 100);
+  return { percent, valueText: `${percent}%` };
+};
+
+const computeMeterLevels = ({
+  audioLevels,
+  isRecording,
+  isStarting,
+  startError,
+}: {
+  audioLevels: number[];
+  isRecording: boolean;
+  isStarting: boolean;
+  startError: string | null;
+}) => {
+  const peak = audioLevels.reduce((max, v) => (v > max ? v : max), 0);
+  const avg =
+    audioLevels.length > 0
+      ? audioLevels.reduce((sum, v) => sum + v, 0) / audioLevels.length
+      : 0;
+  const energy = Math.min(
+    1,
+    Math.sqrt(Math.max(0, avg * 0.9 + peak * 0.85)) * 1.4,
+  );
+  const barHeights = METER_ENVELOPE.map((shape, index) => {
+    if (startError) return Math.round(6 + shape * 10);
+    if (!isRecording || isStarting) return Math.round(8 + shape * 34);
+    const sampleIdx =
+      audioLevels.length > 0
+        ? Math.floor((index / METER_BAR_COUNT) * audioLevels.length)
+        : -1;
+    const rawSample = sampleIdx >= 0 ? (audioLevels[sampleIdx] ?? 0) : 0;
+    const barEnergy = Math.min(1, Math.max(energy * 0.68, rawSample * 1.8));
+    return Math.round(10 + shape * (24 + barEnergy * 108));
+  });
+  return { energy, barHeights };
+};
+
 const AcousticBarMeter = ({
   audioLevels,
   isRecording,
@@ -296,27 +363,13 @@ const AcousticBarMeter = ({
   signalDetected: boolean;
   isDark: boolean;
 }) => {
+  const intl = useIntl();
   const reducedMotion = useMediaQuery(reducedMotionQuery);
-  const peak = audioLevels.reduce((max, v) => (v > max ? v : max), 0);
-  const avg =
-    audioLevels.length > 0
-      ? audioLevels.reduce((sum, v) => sum + v, 0) / audioLevels.length
-      : 0;
-  const energy = Math.min(
-    1,
-    Math.sqrt(Math.max(0, avg * 0.9 + peak * 0.85)) * 1.4,
-  );
-
-  const barHeights = METER_ENVELOPE.map((shape, index) => {
-    if (startError) return Math.round(6 + shape * 10);
-    if (!isRecording || isStarting) return Math.round(8 + shape * 34);
-    const sampleIdx =
-      audioLevels.length > 0
-        ? Math.floor((index / METER_BAR_COUNT) * audioLevels.length)
-        : -1;
-    const rawSample = sampleIdx >= 0 ? (audioLevels[sampleIdx] ?? 0) : 0;
-    const barEnergy = Math.min(1, Math.max(energy * 0.68, rawSample * 1.8));
-    return Math.round(10 + shape * (24 + barEnergy * 108));
+  const { energy, barHeights } = computeMeterLevels({
+    audioLevels,
+    isRecording,
+    isStarting,
+    startError,
   });
 
   const activeColor = signalDetected
@@ -334,11 +387,25 @@ const AcousticBarMeter = ({
   const isActiveBar =
     isRecording && !startError && (energy > 0.04 || signalDetected);
   const breathe = isRecording && !startError && !isActiveBar && !reducedMotion;
+  const meter = resolveMeterA11y({
+    energy,
+    isRecording,
+    isStarting,
+    startError,
+    intl,
+  });
 
   return (
     <Stack spacing={2.5} sx={{ width: "100%", alignItems: "center", py: 3 }}>
       <Box
-        aria-hidden="true"
+        role="meter"
+        aria-label={intl.formatMessage({
+          defaultMessage: "Microphone input level",
+        })}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={meter.percent}
+        aria-valuetext={meter.valueText}
         sx={{
           width: "100%",
           maxWidth: 360,

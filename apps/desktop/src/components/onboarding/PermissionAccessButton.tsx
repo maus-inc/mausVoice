@@ -5,6 +5,7 @@ import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import {
   getOnboardingPrimaryButtonSx,
   getOnboardingStageSecondaryButtonSx,
+  getOnboardingStatusColors,
 } from "./onboarding-styles";
 
 type PermissionAccessButtonProps = {
@@ -31,24 +32,35 @@ export const PermissionAccessButton = ({
 }: PermissionAccessButtonProps) => {
   const isDark = useIsDarkMode();
   if (isAuthorized) {
+    const statusColors = getOnboardingStatusColors(isDark);
     return (
       <Button
         variant="outlined"
         color="success"
         startIcon={<Check size={16} strokeWidth={1.9} />}
         disabled
-        sx={(theme) => ({
-          alignSelf: "flex-start",
-          minHeight: 40,
-          px: 2,
-          borderRadius:
-            getOnboardingStageSecondaryButtonSx(isDark).borderRadius,
-          "&.Mui-disabled": {
-            color: (theme.vars ?? theme).palette.success.main,
-            borderColor: alpha(theme.palette.success.main, isDark ? 0.35 : 0.3),
-            bgcolor: alpha(theme.palette.success.main, isDark ? 0.1 : 0.06),
-          },
-        })}
+        sx={(theme) => {
+          const successHex = isDark
+            ? theme.palette.success.main
+            : theme.palette.success.dark;
+          return {
+            alignSelf: "flex-start",
+            minHeight: 40,
+            px: 2,
+            borderRadius:
+              getOnboardingStageSecondaryButtonSx(isDark).borderRadius,
+            "&.Mui-disabled": {
+              color: statusColors.success,
+              borderColor: alpha(successHex, isDark ? 0.42 : 0.36),
+              bgcolor: alpha(successHex, isDark ? 0.12 : 0.08),
+              "@media (forced-colors: active)": {
+                color: "CanvasText",
+                borderColor: "CanvasText",
+                bgcolor: "Canvas",
+              },
+            },
+          };
+        }}
       >
         <FormattedMessage defaultMessage="Access granted" />
       </Button>
