@@ -1,0 +1,111 @@
+{
+  "name": "pill-dictation-stage-sequence",
+  "description": "The labels one local take now puts on the pill in order. The press raises it on the loading phase with Starting, capture opening names the recording, the stop returns it to loading and the pipeline walks Finalizing audio, Transcribing, Polishing and Inserting with the renderer's paced hold between them, then idle dismisses it. Each frame is the shipped GTK pill driven over the host's own stdin protocol, so this shows the pill paints every stage; the hold between stages is the renderer's and is covered by apps/desktop/src/utils/__tests__/pill-stage-sequence.test.ts.",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 320,
+    "height": 200,
+    "scale": 2
+  },
+  "fps": 30,
+  "tailMs": 700,
+  "steps": [
+    {
+      "caption": "Press: loading phase with the Starting label while the device opens",
+      "label": "01-starting",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        },
+        {
+          "type": "style_info",
+          "count": 3,
+          "name": "Professional"
+        },
+        {
+          "type": "stage_text",
+          "text": "Starting"
+        },
+        {
+          "type": "phase",
+          "phase": "loading"
+        }
+      ],
+      "holdMs": 1600
+    },
+    {
+      "caption": "Capture open: the recording phase, named only once the microphone is live",
+      "label": "02-recording",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "recording"
+        }
+      ],
+      "levelsMs": 1600
+    },
+    {
+      "caption": "Stop: Finalizing audio, the first stage the pipeline reports",
+      "label": "03-finalizing",
+      "send": [
+        {
+          "type": "stage_text",
+          "text": "Finalizing audio"
+        },
+        {
+          "type": "phase",
+          "phase": "loading"
+        }
+      ],
+      "holdMs": 900
+    },
+    {
+      "caption": "Transcribing: the sidecar is turning the take into text",
+      "label": "04-transcribing",
+      "send": [
+        {
+          "type": "stage_text",
+          "text": "Transcribing"
+        }
+      ],
+      "holdMs": 900
+    },
+    {
+      "caption": "Polishing: the transcript is being cleaned up before it lands",
+      "label": "05-polishing",
+      "send": [
+        {
+          "type": "stage_text",
+          "text": "Polishing"
+        }
+      ],
+      "holdMs": 900
+    },
+    {
+      "caption": "Inserting: the text is going into the target field",
+      "label": "06-inserting",
+      "send": [
+        {
+          "type": "stage_text",
+          "text": "Inserting"
+        }
+      ],
+      "holdMs": 900
+    },
+    {
+      "caption": "Inserted: idle dismisses the pill and the label",
+      "label": "07-idle",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "idle"
+        }
+      ],
+      "holdMs": 1000
+    }
+  ]
+}
