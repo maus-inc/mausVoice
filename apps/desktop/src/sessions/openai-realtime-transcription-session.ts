@@ -710,7 +710,7 @@ export class OpenAIRealtimeTranscriptionSession extends BaseApiTranscriptionSess
           sampleRate,
           language,
           realtimeConfig: this.realtimeConfig ?? undefined,
-          onFinalTranscript: (text) => this.interimCallback?.(text),
+          onFinalTranscript: (text) => this.emitInterimResult(text),
           signal,
         });
       },

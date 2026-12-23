@@ -63,6 +63,7 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
   private transcriptionPrefsSnapshot: RecordingSessionOptions["transcriptionPrefsSnapshot"];
   private cancellationRequested = false;
   private lifecycleGeneration = 0;
+  private deliveredInterimTranscript = "";
 
   constructor(options: BaseApiTranscriptionSessionOptions) {
     this.providerLabel = options.providerLabel;
@@ -85,6 +86,7 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     options: RecordingSessionOptions | undefined,
   ): Promise<void> {
     this.cancellationRequested = false;
+    this.deliveredInterimTranscript = "";
     const startupGeneration = this.lifecycleGeneration;
     this.transcriptionPrefsSnapshot = options?.transcriptionPrefsSnapshot;
     try {
@@ -189,6 +191,18 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
 
   setInterimResultCallback(callback: InterimResultCallback): void {
     this.interimCallback = callback;
+    this.deliveredInterimTranscript = "";
+  }
+
+  protected emitInterimResult(text: string): void {
+    const callback = this.interimCallback;
+    if (!callback || !text) return;
+    callback(text);
+    const needsSeparator =
+      this.deliveredInterimTranscript.length > 0 &&
+      !/\s$/u.test(this.deliveredInterimTranscript) &&
+      !/^\s/u.test(text);
+    this.deliveredInterimTranscript += `${needsSeparator ? " " : ""}${text}`;
   }
 
   async finalize(
@@ -353,10 +367,8 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
       };
     }
 
-    const deliveryWarning = this.deliverRecoveredTranscript(
-      recoveredTranscript,
-      streamed.rawTranscript?.trim() ?? "",
-    );
+    const deliveryWarning =
+      this.deliverRecoveredTranscript(recoveredTranscript);
     return {
       ...recovered,
       warnings: [
@@ -369,17 +381,17 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
 
   private deliverRecoveredTranscript(
     recoveredTranscript: string,
-    streamedTranscript: string,
   ): string | null {
-    if (!streamedTranscript) {
-      this.interimCallback?.(recoveredTranscript);
+    const delivered = this.deliveredInterimTranscript.trimEnd();
+    if (!delivered) {
+      this.emitInterimResult(recoveredTranscript);
       return null;
     }
-    if (!recoveredTranscript.startsWith(streamedTranscript)) {
+    if (!recoveredTranscript.startsWith(delivered)) {
       return recoveryTranscriptConflictWarning();
     }
-    const suffix = recoveredTranscript.slice(streamedTranscript.length).trim();
-    if (suffix) this.interimCallback?.(suffix);
+    const suffix = recoveredTranscript.slice(delivered.length);
+    if (suffix.trim()) this.emitInterimResult(suffix);
     return null;
   }
 

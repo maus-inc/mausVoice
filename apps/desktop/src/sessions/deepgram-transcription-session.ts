@@ -304,7 +304,7 @@ export class DeepgramTranscriptionSession extends BaseApiTranscriptionSession {
           sampleRate,
           deepgramLanguage,
           keyterms,
-          this.interimCallback ?? undefined,
+          (text) => this.emitInterimResult(text),
           signal,
         );
         getLogger().verbose(

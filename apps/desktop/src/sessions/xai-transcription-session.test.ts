@@ -392,7 +392,7 @@ describe("xAI streaming transcription session", () => {
 
     const result = await finalizing;
     expect(result.rawTranscript).toBe("The complete recovered sentence.");
-    expect(recoveredInterim).toEqual(["sentence."]);
+    expect(recoveredInterim).toEqual(["The complete recovered sentence."]);
     expect(result.rawTranscript).not.toContain(
       "The complete recovered The complete",
     );

@@ -76,6 +76,10 @@ class TestTranscriptionSession extends BaseApiTranscriptionSession {
   get hasBatchFallback(): boolean {
     return this.isUsingBatchFallback;
   }
+
+  deliverInterim(text: string): void {
+    this.emitInterimResult(text);
+  }
 }
 
 describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
@@ -175,6 +179,7 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
       })),
     });
     await session.beginWith(async () => undefined);
+    session.deliverInterim("Hello");
 
     const result = await session.finalize({
       samples: new Float32Array(16_000),
@@ -182,13 +187,43 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     });
 
     expect(result.rawTranscript).toBe("Hello world");
-    expect(onInterim).toHaveBeenCalledExactlyOnceWith("world");
+    expect(onInterim.mock.calls.map(([text]) => text)).toEqual([
+      "Hello",
+      " world",
+    ]);
     expect(
       result.warnings.some((warning) =>
         warning.includes("recovered transcript differs"),
       ),
     ).toBe(false);
     expect(mocks.batchInstances[0]?.cleanup).toHaveBeenCalledOnce();
+  });
+
+  it("delivers the full recovered result when the stream result was never emitted", async () => {
+    mocks.batchFinalize.mockResolvedValue({
+      rawTranscript: "Hello world",
+      metadata: { transcriptionMode: "api" },
+      warnings: [],
+    });
+    const session = new TestTranscriptionSession();
+    const onInterim = vi.fn();
+    session.setInterimResultCallback(onInterim);
+    session.setStreamSession({
+      cleanup: vi.fn(),
+      finalize: vi.fn(async () => ({
+        transcript: "Hello",
+        settlement: "timeout" as const,
+      })),
+    });
+    await session.beginWith(async () => undefined);
+
+    const result = await session.finalize({
+      samples: new Float32Array(16_000),
+      sampleRate: 16_000,
+    });
+
+    expect(result.rawTranscript).toBe("Hello world");
+    expect(onInterim).toHaveBeenCalledExactlyOnceWith("Hello world");
   });
 
   it("does not deliver a recovered transcript after session cleanup", async () => {
@@ -247,6 +282,7 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
       })),
     });
     await session.beginWith(async () => undefined);
+    session.deliverInterim("Inserted prefix");
 
     const result = await session.finalize({
       samples: new Float32Array(16_000),
@@ -254,7 +290,7 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     });
 
     expect(result.rawTranscript).toBe("Different replacement");
-    expect(onInterim).not.toHaveBeenCalled();
+    expect(onInterim).toHaveBeenCalledExactlyOnceWith("Inserted prefix");
     expect(result.warnings).toContain(
       "The recovered transcript differs from text already inserted; it was saved in History but not replayed. Use History's copy action if you need to replace the inserted text.",
     );

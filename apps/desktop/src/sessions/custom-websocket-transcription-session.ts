@@ -352,7 +352,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       }
       transcript = transcript ? `${transcript} ${bounded}` : bounded;
       storedCharacters += bounded.length + (transcript === bounded ? 0 : 1);
-      this.interimCallback?.(bounded);
+      this.emitInterimResult(bounded);
     };
 
     const handleFinalEvent = (event: unknown): void => {
@@ -508,7 +508,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         !callbackEmitted
       ) {
         callbackEmitted = true;
-        this.interimCallback?.(committedText);
+        this.emitInterimResult(committedText);
       }
       if (!committedText && latestInterim) {
         return { transcript: latestInterim, settlement: "timeout" };

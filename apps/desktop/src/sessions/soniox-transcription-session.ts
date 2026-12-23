@@ -155,6 +155,10 @@ const createSonioxSession = async (args: {
     },
     markFinalized: () => {
       finalized = true;
+      // Final tokens can be committed without a trailing whitespace boundary.
+      // Flush that tail at stop even if the server closes or times out before
+      // sending its final `finished` response; settlement remains unconfirmed.
+      flushCallback(true);
       if (keepaliveTimer !== null) clearInterval(keepaliveTimer);
       keepaliveTimer = null;
       audioPump?.flushPendingSamples(true, true);
@@ -403,7 +407,7 @@ export class SonioxTranscriptionSession extends BaseApiTranscriptionSession {
           apiKey: this.apiKey,
           sampleRate,
           language,
-          onFinalTranscript: (text) => this.interimCallback?.(text),
+          onFinalTranscript: (text) => this.emitInterimResult(text),
           signal,
         });
       },

@@ -59,7 +59,7 @@ export class AzureTranscriptionSession extends BaseApiTranscriptionSession {
           sampleRate,
           language,
           phrases,
-          onFinalResult: (segment) => this.interimCallback?.(segment),
+          onFinalResult: (segment) => this.emitInterimResult(segment),
           signal,
         });
         // The SDK reports its own settlement names for the same three outcomes,

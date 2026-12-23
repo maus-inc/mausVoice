@@ -59,6 +59,32 @@ describe("NativeWebSocketAdapter", () => {
     expect(disconnect).not.toHaveBeenCalled();
   });
 
+  it("opens before replaying buffered protocol messages so handlers can send", async () => {
+    const order: string[] = [];
+    addListener.mockImplementationOnce((callback) => {
+      callback({
+        type: "Text",
+        data: JSON.stringify({ type: "session.created" }),
+      });
+      return vi.fn();
+    });
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.onopen = () => order.push("open");
+    socket.onmessage = () => {
+      order.push("message");
+      expect(socket.readyState).toBe(WebSocket.OPEN);
+      socket.send(JSON.stringify({ type: "session.update" }));
+    };
+
+    socket.connect();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+
+    expect(order).toEqual(["open", "message"]);
+    expect(send).toHaveBeenCalledWith(
+      JSON.stringify({ type: "session.update" }),
+    );
+  });
+
   it("closes immediately when close is requested before connection resolves", async () => {
     let resolveConnect!: (value: unknown) => void;
     connect.mockReturnValueOnce(

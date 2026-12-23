@@ -92,7 +92,21 @@ export class NativeWebSocketAdapter {
       this.nativeSocket = nativeSocket;
       if (this.connectionTimer) clearTimeout(this.connectionTimer);
       this.connectionTimer = null;
+      const pendingMessages: NativeMessage[] = [];
       const removeListener = nativeSocket.addListener((message) => {
+        // `addListener` synchronously replays frames buffered before JS could
+        // subscribe. Match browser WebSocket ordering: OPEN/onopen must happen
+        // before those messages are delivered, otherwise protocol handlers can
+        // try to send while this adapter still reports CONNECTING.
+        if (
+          this.readyState === WebSocket.CONNECTING &&
+          typeof message !== "string"
+        ) {
+          if (message.type !== "Close") {
+            pendingMessages.push(message);
+            return;
+          }
+        }
         // tauri-plugin-websocket serializes a failed native read as a bare
         // string, although its TypeScript declaration only lists frames.
         // Surface that transport failure as the browser-compatible error/close
@@ -134,6 +148,16 @@ export class NativeWebSocketAdapter {
       }
       this.readyState = WebSocket.OPEN;
       this.onopen?.call(this as unknown as WebSocket, new Event("open"));
+      if (this.readyState !== WebSocket.OPEN) return;
+      for (const message of pendingMessages) {
+        if (this.readyState !== WebSocket.OPEN) break;
+        const data = toMessageData(message);
+        if (data === null) continue;
+        this.onmessage?.call(
+          this as unknown as WebSocket,
+          new MessageEvent("message", { data }),
+        );
+      }
     } catch {
       if (this.connectionTimer) clearTimeout(this.connectionTimer);
       this.connectionTimer = null;

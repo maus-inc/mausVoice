@@ -477,7 +477,7 @@ export class GeminiLiveTranscriptionSession extends BaseApiTranscriptionSession 
           language,
           vocabulary: [],
           signal,
-          onFinalTranscript: (text) => this.interimCallback?.(text),
+          onFinalTranscript: (text) => this.emitInterimResult(text),
         });
       },
       sampleRate,

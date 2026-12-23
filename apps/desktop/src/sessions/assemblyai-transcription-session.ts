@@ -277,7 +277,7 @@ export class AssemblyAITranscriptionSession extends BaseApiTranscriptionSession 
           this.apiKey,
           sampleRate,
           keyterms,
-          this.interimCallback ?? undefined,
+          (text) => this.emitInterimResult(text),
           signal,
         );
         getLogger().info("[AssemblyAI] Streaming session started successfully");

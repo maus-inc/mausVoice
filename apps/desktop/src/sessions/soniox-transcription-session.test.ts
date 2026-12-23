@@ -152,6 +152,32 @@ describe("Soniox transcription session", () => {
     });
   });
 
+  it("flushes the last committed word when the socket closes before finished", async () => {
+    const { session, socket } = await startSession();
+    const onSegment = vi.fn();
+    session.setInterimResultCallback(onSegment);
+    response(socket, { tokens: [{ text: "Hello ", is_final: true }] });
+    response(socket, { tokens: [{ text: "world", is_final: true }] });
+    expect(onSegment.mock.calls.map(([text]) => text)).toEqual(["Hello"]);
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 48_000,
+    });
+    await vi.waitFor(() => expect(socket.sent).toContain(""));
+    expect(onSegment.mock.calls.map(([text]) => text)).toEqual([
+      "Hello",
+      "world",
+    ]);
+    socket.readyState = MockWebSocket.CLOSED;
+    socket.onclose?.({ code: 1006, reason: "network ended" } as CloseEvent);
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "Hello world",
+      warnings: [expect.stringContaining("could not be confirmed")],
+    });
+  });
+
   it("flushes callback boundaries across repeated and trailing whitespace", async () => {
     const { session, socket } = await startSession();
     const onSegment = vi.fn();

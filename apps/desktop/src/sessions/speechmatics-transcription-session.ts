@@ -340,7 +340,7 @@ export class SpeechmaticsTranscriptionSession extends BaseApiTranscriptionSessio
           apiKey: this.apiKey,
           sampleRate,
           language,
-          onFinalTranscript: (text) => this.interimCallback?.(text),
+          onFinalTranscript: (text) => this.emitInterimResult(text),
           signal,
         });
       },

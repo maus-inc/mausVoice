@@ -592,7 +592,7 @@ export class ElevenLabsTranscriptionSession extends BaseApiTranscriptionSession 
           this.apiKey,
           sampleRate,
           keyterms,
-          this.interimCallback ?? undefined,
+          (text) => this.emitInterimResult(text),
           signal,
         );
         getLogger().verbose(
