@@ -114,3 +114,10 @@ snapshot slot is claimed by the payload type rather than by the function. Only
 A toast, a dismissal, a stage label, a flame or a locate request are separate
 records and take a control slot each, so a stage label arriving after a
 snapshot cannot erase the conversation the pill has not drawn yet.
+
+A pill that has not reported ready is also stopped when the app exits. The
+ordinary case needs nothing: the stdin reader starts before the ready record is
+written, and the shared reader turns end of stream into a quit, so closing the
+pipe on exit ends it. A pill wedged before its event loop starts never reads
+that pipe, and it is not published as a managed process until it reports ready,
+so the exit path reaches it by the pid the startup recorded and kills it once.

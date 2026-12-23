@@ -535,6 +535,10 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
             // and a stream still open here would keep the device lit until the
             // process is gone.
             release_held_microphone(app_handle);
+            // A pill that is still starting is not published anywhere, and a
+            // wedged one never reads the closed pipe, so an exit has to stop it
+            // by the pid its startup recorded.
+            crate::pill_process::kill_pending_pill(app_handle);
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {

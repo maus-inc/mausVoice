@@ -312,6 +312,37 @@ fn spawn_pill_child(
     Ok((child, stdin, stdout))
 }
 
+/// Stop a process this app started, by pid.
+///
+/// Used only for a pill that has not been published, so there is no `Child`
+/// handle to call `kill` on. The handle is not waited on, because the process
+/// is about to be gone with the app either way.
+fn kill_process(pid: u32) {
+    #[cfg(unix)]
+    {
+        // SAFETY: `kill` takes a pid and a signal and has no other contract.
+        // A pid that has already been reaped makes it return `ESRCH`, which is
+        // the outcome this call wants anyway.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+        // SAFETY: the handle is closed on both paths, and a pid that has
+        // already exited fails to open, which leaves nothing to terminate.
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                let _ = TerminateProcess(handle, 1);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+}
+
 pub fn try_spawn_pill(
     app: &tauri::AppHandle,
     pill_path: &std::path::Path,
@@ -324,11 +355,18 @@ pub fn try_spawn_pill(
         crate::pill_position::saved_position_argument(app),
     )?;
     let spawn = spawn_started.elapsed();
+    let startup = app.try_state::<Arc<PillStartup>>();
+    if let Some(startup) = &startup {
+        startup.record_pending_child(child.id());
+    }
 
     let ready_started = Instant::now();
     let reader = match wait_for_ready(stdout, &mut child) {
         Ok(reader) => reader,
         Err(failure) => {
+            if let Some(startup) = &startup {
+                startup.clear_pending_child();
+            }
             kill_and_reap(&mut child);
             return Err(failure);
         }
@@ -341,6 +379,9 @@ pub fn try_spawn_pill(
         reader_running: AtomicBool::new(true),
     });
 
+    if let Some(startup) = &startup {
+        startup.clear_pending_child();
+    }
     if !publish_pill_process(app, process) {
         return Err(PillFailure::AlreadyManaged);
     }
@@ -414,6 +455,10 @@ struct PillStartupInner {
     /// Set once the first frame was dropped for lack of room, so a sender that
     /// floods the queue cannot also flood the log.
     overflow_reported: bool,
+    /// The child this startup is waiting on, before it is published as a
+    /// `PillProcess`. An exit has to reach it by pid because no handle exists
+    /// anywhere else yet.
+    pending_child: Option<u32>,
 }
 
 /// The erase declaration a queued frame carries, if it carries one.
@@ -451,8 +496,32 @@ impl PillStartup {
                 phase: PillPhase::Starting,
                 queued: Vec::new(),
                 overflow_reported: false,
+                pending_child: None,
             }),
             settled: Condvar::new(),
+        }
+    }
+
+    /// Record the child a startup is waiting on, so an exit can stop it.
+    fn record_pending_child(&self, pid: u32) {
+        self.lock().pending_child = Some(pid);
+    }
+
+    fn clear_pending_child(&self) {
+        self.lock().pending_child = None;
+    }
+
+    /// Kill the child this startup is still waiting on.
+    ///
+    /// A pill that is wedged before its event loop starts never reads stdin, so
+    /// closing the pipe is what ends the ordinary child and not this one. It is
+    /// not published as a `PillProcess` until it reports ready, so the exit path
+    /// has no other way to reach it.
+    pub fn kill_pending_child(&self) {
+        let pid = self.lock().pending_child.take();
+        if let Some(pid) = pid {
+            log::warn!("Stopping the pill that had not reported ready (pid {pid})");
+            kill_process(pid);
         }
     }
 
@@ -725,6 +794,17 @@ fn failure_stage(failure: &PillFailure) -> &'static str {
 /// binary is detected before [`spawn_pill_async`] runs, so without this the
 /// surface probe would find no state and report the generic did-not-start
 /// reason instead of naming the missing binary.
+/// Stop a pill that is still waiting for its readiness record.
+///
+/// Called from the app exit path. A published pill ends on stdin end of stream,
+/// which the pill turns into a quit, so this covers only the child that has not
+/// reported ready and is therefore not published anywhere.
+pub fn kill_pending_pill<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(startup) = app.try_state::<Arc<PillStartup>>() {
+        startup.kill_pending_child();
+    }
+}
+
 pub fn report_pill_unavailable<R: tauri::Runtime>(app: &tauri::AppHandle<R>, failure: PillFailure) {
     let startup = begin_pill_startup(app).or_else(|| {
         app.try_state::<Arc<PillStartup>>()
@@ -3098,6 +3178,38 @@ mod pill_startup_state_tests {
                 .last()
                 .map(|(message, kind)| (message.as_str(), *kind)),
             Some((snapshot, super::PillMessageKind::Snapshot))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unpublished_child_is_killed_at_exit() {
+        let startup = PillStartup::new();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn a stand-in child");
+        startup.record_pending_child(child.id());
+
+        // A pill wedged before its event loop never reads stdin, so closing the
+        // pipe is not enough. No handle is published while it starts, which
+        // leaves the recorded pid as the only way to reach it.
+        startup.kill_pending_child();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while child
+            .try_wait()
+            .map(|status| status.is_none())
+            .unwrap_or(false)
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the pending child was not stopped"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            startup.lock().pending_child.is_none(),
+            "the slot is taken once the child is stopped"
         );
     }
 
