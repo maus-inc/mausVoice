@@ -47,6 +47,8 @@ import {
   SettingsApiKeyProvider,
 } from "../../state/settings.state";
 import { useAppStore } from "../../store";
+import { EmptyState } from "../common/EmptyState";
+import { EmptyStateArt } from "../common/empty-state-art";
 import { ProviderLogo } from "../common/provider-logos/ProviderLogo";
 import { getModelProviderRepo } from "../../repos";
 import type { FetchModelsOptions } from "../../repos/model-provider.repo";
@@ -1303,7 +1305,11 @@ export const ApiKeyList = ({
     const root = listRef.current;
     if (!root) return;
     if (pending.kind === "add") {
-      root.querySelector<HTMLButtonElement>("[data-api-key-add]")?.focus();
+      root
+        .querySelector<HTMLButtonElement>(
+          "[data-api-key-add], [data-state-action]",
+        )
+        ?.focus();
       return;
     }
     const card = Array.from(
@@ -1578,37 +1584,18 @@ export const ApiKeyList = ({
   );
 
   const emptyState = (
-    <Stack
-      spacing={1.5}
-      sx={{
-        alignItems: "flex-start",
-      }}
-    >
-      <Typography
-        variant="subtitle1"
-        sx={{
-          fontWeight: 600,
-        }}
-      >
-        <FormattedMessage defaultMessage="No API keys yet" />
-      </Typography>
-      <Typography
-        variant="body2"
-        sx={{
-          color: "text.secondary",
-        }}
-      >
+    <EmptyState
+      art={<EmptyStateArt variant="keys" />}
+      title={<FormattedMessage defaultMessage="No API keys yet" />}
+      description={
         <FormattedMessage defaultMessage="Connect a transcription provider like Groq with your API key." />
-      </Typography>
-      <Button
-        variant="contained"
-        startIcon={<Plus size={16} strokeWidth={1.9} />}
-        data-api-key-add
-        onClick={() => setShowAddCard(true)}
-      >
-        <FormattedMessage defaultMessage="Add API key" />
-      </Button>
-    </Stack>
+      }
+      action={{
+        label: <FormattedMessage defaultMessage="Add API key" />,
+        onClick: () => setShowAddCard(true),
+        icon: <Plus size={16} strokeWidth={1.9} />,
+      }}
+    />
   );
 
   const shouldShowLoading =

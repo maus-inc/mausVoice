@@ -85,7 +85,7 @@ describe("DictionaryPage loading, empty, and error states", () => {
     expect(
       container.querySelector('[data-testid="dictionary-list-skeleton"]'),
     ).not.toBeNull();
-    expect(container.textContent).not.toContain("It's quiet in here");
+    expect(container.textContent).not.toContain("No dictionary terms yet");
 
     await act(async () => {
       firstLoad.resolve([]);
@@ -112,6 +112,7 @@ describe("DictionaryPage loading, empty, and error states", () => {
       container.querySelector<HTMLButtonElement>("button[data-dictionary-add]")
         ?.textContent,
     ).toContain("Add term");
+
     expect(getAppState().dictionary.status).toBe("success");
 
     await act(async () => {
@@ -120,6 +121,27 @@ describe("DictionaryPage loading, empty, and error states", () => {
         ?.click();
     });
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("opens the add-term dialog from the empty state", async () => {
+    mocks.listTerms.mockResolvedValueOnce([]);
+
+    await mountPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const addTerm = container.querySelector<HTMLButtonElement>(
+      "button[data-dictionary-add]",
+    );
+    expect(addTerm?.textContent?.trim()).toBe("Add term");
+    expect(addTerm).toBeDefined();
+
+    await act(async () => {
+      addTerm?.click();
+    });
+
+    expect(document.body.textContent).toContain("Add term");
   });
 
   it("renders error copy with a retry button when listTerms rejects", async () => {
@@ -131,7 +153,7 @@ describe("DictionaryPage loading, empty, and error states", () => {
       container.querySelector('[data-testid="dictionary-list-skeleton"]'),
     ).toBeNull();
     expect(container.textContent).toContain("Couldn't load your dictionary.");
-    expect(container.textContent).not.toContain("It's quiet in here");
+    expect(container.textContent).not.toContain("No dictionary terms yet");
 
     const retryLoad = deferred<Term[]>();
     mocks.listTerms.mockReturnValueOnce(retryLoad.promise);

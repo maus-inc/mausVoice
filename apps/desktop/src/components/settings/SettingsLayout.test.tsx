@@ -395,6 +395,19 @@ describe("SettingsLayout", () => {
     expect(container.querySelector("h1")?.textContent).toBe("Settings");
   });
 
+  it("returns focus to the search field when the empty results are cleared", async () => {
+    await render("/dashboard/settings/account");
+    setQuery("no-matching-setting-xyz");
+
+    const clear = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Clear search",
+    );
+    act(() => requireElement(clear, "the clear-search action").click());
+
+    expect(searchInput()?.value).toBe("");
+    expect(document.activeElement).toBe(searchInput());
+  });
+
   it("announces search results and clears the status when search ends", async () => {
     await render("/dashboard/settings/account");
     const status = requireElement(

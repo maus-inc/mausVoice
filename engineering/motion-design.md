@@ -36,6 +36,7 @@ update in that file. `motion.test.ts` and `motion.noHover.test.ts` cover the mod
 | `base`    | 0.2   | Compact disclosure, short fade, press release           |
 | `exit`    | 0.18  | Leaving. Exits are shorter than entries                 |
 | `enter`   | 0.25  | Arriving, when a spring is not the right tool           |
+| `draw`    | 0.42  | One illustration stroke draw, on a settled empty state  |
 
 Entries use `enterTransition`, which is `springSnappy`. Exits use `exitTransition`,
 which is `duration.exit`. Layout continuity uses `layoutTransition`, which is

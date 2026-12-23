@@ -1,4 +1,4 @@
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Stack } from "@mui/material";
 import { useCallback } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
@@ -9,6 +9,7 @@ import type { TonesLoadStatus } from "../../state/tones.state";
 import { useAppStore } from "../../store";
 import { isPostProcessingOff } from "../../utils/post-processing.utils";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
+import { StateMessage } from "../common/StateMessage";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { ToneSelect } from "../tones/ToneSelect";
@@ -185,28 +186,24 @@ export function AppStylingLayout() {
             onRetry={() => void retryAppStylingLoad()}
           />
         ) : (
-          <Stack
-            spacing={1}
-            sx={{
-              alignItems: "flex-start",
-              width: 300,
-              alignSelf: "center",
-              mx: "auto",
-            }}
-          >
-            <Typography variant="h6">
-              <FormattedMessage defaultMessage="How it works" />
-            </Typography>
-            <Typography variant="body2">
-              <FormattedMessage defaultMessage="1. Open up the app you want to style (like Slack or Chrome)." />
-            </Typography>
-            <Typography variant="body2">
-              <FormattedMessage defaultMessage='2. Click on the mausVoice icon in the menu bar, and click "Register current app".' />
-            </Typography>
-            <Typography variant="body2">
-              <FormattedMessage defaultMessage="3. Go back to mausVoice, and select a writing style for that app." />
-            </Typography>
-          </Stack>
+          <StateMessage
+            title={<FormattedMessage defaultMessage="How it works" />}
+            description={
+              // Numbered steps read as a list, so they start at the same left
+              // edge while the heading above them stays centred.
+              <Stack spacing={1} sx={{ textAlign: "start" }}>
+                <span>
+                  <FormattedMessage defaultMessage="1. Open up the app you want to style (like Slack or Chrome)." />
+                </span>
+                <span>
+                  <FormattedMessage defaultMessage='2. Click on the mausVoice icon in the menu bar, and click "Register current app".' />
+                </span>
+                <span>
+                  <FormattedMessage defaultMessage="3. Go back to mausVoice, and select a writing style for that app." />
+                </span>
+              </Stack>
+            }
+          />
         )
       }
     />

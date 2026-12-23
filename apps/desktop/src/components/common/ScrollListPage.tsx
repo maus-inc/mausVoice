@@ -24,7 +24,11 @@ export type ScrollListPageProps<Item> = {
   contentMaxWidth?: ContainerProps["maxWidth"];
   itemWrapperSx?: SxProps<Theme>;
   itemContainerSx?: SxProps<Theme>;
-  emptyState?: ReactNode;
+  /**
+   * Required: a page with no rows must say why it has none. The generic filler
+   * this used to fall back to told the person nothing and named no action.
+   */
+  emptyState: ReactNode;
   /**
    * True only while the initial load is in flight and no settled rows exist yet.
    * Callers with cached rows must pass `false` on background refresh so the list
@@ -70,36 +74,9 @@ const EmptyScrollListView = ({
   contentMaxWidth: ContainerProps["maxWidth"];
   loading?: boolean;
   loadingState?: ReactNode;
-  emptyState?: ReactNode;
+  emptyState: ReactNode;
 }) => {
-  const body = loading
-    ? loadingState
-    : emptyState || (
-        <Stack
-          spacing={1}
-          sx={{
-            alignItems: "center",
-          }}
-        >
-          <Typography
-            variant="h6"
-            component="h2"
-            sx={{
-              color: "text.secondary",
-            }}
-          >
-            <FormattedMessage defaultMessage="It's quiet in here" />
-          </Typography>
-          <Typography
-            variant="body2"
-            sx={{
-              color: "text.secondary",
-            }}
-          >
-            <FormattedMessage defaultMessage="There are no items to display." />
-          </Typography>
-        </Stack>
-      );
+  const body = loading ? loadingState : emptyState;
   return (
     <>
       <Box
@@ -169,19 +146,16 @@ const EmptyScrollListView = ({
         sx={{
           flex: 1,
           display: "flex",
-          // A skeleton stands in for rows that start under the header, so it
-          // sits at the top of the list region; only a settled empty message
-          // centers itself in the viewport.
-          alignItems: loading ? "flex-start" : "center",
+          // Rows, their skeleton, and the settled message share one start line
+          // under the header. Centering the settled message moved it a few
+          // hundred pixels down, so the page jumped when the first row arrived,
+          // and the copy slid under the bottom-anchored tips and toasts.
+          alignItems: "flex-start",
           justifyContent: "center",
           overflow: "auto",
         }}
       >
-        {/* Auto margins center content when it fits and collapse to zero when it overflows. */}
-        <Container
-          maxWidth={contentMaxWidth}
-          sx={{ pb: 8, my: loading ? 0 : "auto" }}
-        >
+        <Container maxWidth={contentMaxWidth} sx={{ pt: 3, pb: 8 }}>
           {body}
         </Container>
       </Box>
