@@ -1087,49 +1087,140 @@ describe("TranscriptionRow card details surface", () => {
   });
 
   it("forwards a plain transcript click to the one details trigger", async () => {
-    root = await mountSingleRow();
-    const trigger = requireElement<HTMLButtonElement>(
-      detailsRowCard("row-1"),
-      "[data-details-trigger]",
-    );
-    const transcriptLayer = detailsRowCard("row-1").children[1] as HTMLElement;
-    expect(Number(getComputedStyle(transcriptLayer).zIndex)).toBeGreaterThan(
-      Number(getComputedStyle(trigger).zIndex),
-    );
+    vi.useFakeTimers();
+    try {
+      root = await mountSingleRow();
+      const trigger = requireElement<HTMLButtonElement>(
+        detailsRowCard("row-1"),
+        "[data-details-trigger]",
+      );
+      const transcriptLayer = detailsRowCard("row-1")
+        .children[1] as HTMLElement;
+      expect(Number(getComputedStyle(transcriptLayer).zIndex)).toBeGreaterThan(
+        Number(getComputedStyle(trigger).zIndex),
+      );
 
-    await act(() => {
-      transcriptLayer.click();
-    });
-    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
-    expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
-    expect(document.activeElement).toBe(trigger);
+      await act(() => {
+        transcriptLayer.click();
+      });
+      // Forwarding waits out the double-click window first.
+      expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
+        "row-1",
+      );
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("keeps a transcript selection drag from opening details", async () => {
-    root = await mountSingleRow();
-    const transcriptLayer = detailsRowCard("row-1").children[1] as HTMLElement;
-    const selectionSpy = vi.spyOn(window, "getSelection");
+  it("waits out a double-click before forwarding a transcript click", async () => {
+    vi.useFakeTimers();
     try {
-      selectionSpy.mockReturnValue({
-        isCollapsed: false,
-      } as unknown as Selection);
+      root = await mountSingleRow();
+      const transcriptLayer = detailsRowCard("row-1")
+        .children[1] as HTMLElement;
+
       await act(() => {
         transcriptLayer.click();
       });
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
 
-      selectionSpy.mockReturnValue({
-        isCollapsed: true,
-      } as unknown as Selection);
+      // The second press of a double-click cancels the pending forward, so
+      // the word selection it triggers is never preempted by the dialog.
+      await act(() => {
+        transcriptLayer.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
+        );
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+
+      // A later plain click still opens once the delay elapses.
       await act(() => {
         transcriptLayer.click();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
         "row-1",
       );
     } finally {
-      selectionSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops a pending forward when a selection appears during the delay", async () => {
+    vi.useFakeTimers();
+    try {
+      root = await mountSingleRow();
+      const transcriptLayer = detailsRowCard("row-1")
+        .children[1] as HTMLElement;
+      const selectionSpy = vi.spyOn(window, "getSelection");
+      try {
+        selectionSpy.mockReturnValue({
+          isCollapsed: true,
+        } as unknown as Selection);
+        await act(() => {
+          transcriptLayer.click();
+        });
+        selectionSpy.mockReturnValue({
+          isCollapsed: false,
+        } as unknown as Selection);
+        await act(async () => {
+          vi.advanceTimersByTime(300);
+        });
+        expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+      } finally {
+        selectionSpy.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a transcript selection drag from opening details", async () => {
+    vi.useFakeTimers();
+    try {
+      root = await mountSingleRow();
+      const transcriptLayer = detailsRowCard("row-1")
+        .children[1] as HTMLElement;
+      const selectionSpy = vi.spyOn(window, "getSelection");
+      try {
+        selectionSpy.mockReturnValue({
+          isCollapsed: false,
+        } as unknown as Selection);
+        await act(() => {
+          transcriptLayer.click();
+        });
+        expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+
+        selectionSpy.mockReturnValue({
+          isCollapsed: true,
+        } as unknown as Selection);
+        await act(() => {
+          transcriptLayer.click();
+        });
+        await act(async () => {
+          vi.advanceTimersByTime(300);
+        });
+        expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+        expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
+          "row-1",
+        );
+      } finally {
+        selectionSpy.mockRestore();
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 

@@ -1,7 +1,7 @@
 import { Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
 import type { SystemStyleObject } from "@mui/system";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
 import { ink, onDark } from "../../styles/palette";
@@ -359,16 +359,33 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   // The transcript layer sits above the details trigger so pointer drags stay
   // selectable. Only a plain click (no live selection) forwards to the one
   // native trigger, keeping a single activation path for opening details.
+  // Forwarding waits out the double-click window and re-checks the selection
+  // so click-to-open never steals a double-click word selection.
+  const transcriptForwardTimer = useRef<number | null>(null);
+  const cancelTranscriptForward = useCallback(() => {
+    if (transcriptForwardTimer.current !== null) {
+      window.clearTimeout(transcriptForwardTimer.current);
+      transcriptForwardTimer.current = null;
+    }
+  }, []);
+  useEffect(() => cancelTranscriptForward, [cancelTranscriptForward]);
   const handleTranscriptClick = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed) return;
-      event.currentTarget
-        .closest("[data-transcription-row]")
-        ?.querySelector<HTMLButtonElement>("button[data-details-trigger]")
-        ?.click();
+      const layer = event.currentTarget;
+      cancelTranscriptForward();
+      transcriptForwardTimer.current = window.setTimeout(() => {
+        transcriptForwardTimer.current = null;
+        const current = window.getSelection();
+        if (current && !current.isCollapsed) return;
+        layer
+          .closest("[data-transcription-row]")
+          ?.querySelector<HTMLButtonElement>("button[data-details-trigger]")
+          ?.click();
+      }, 300);
     },
-    [],
+    [cancelTranscriptForward],
   );
 
   const detailsContext = [dateLabel, timeLabel].filter(Boolean).join(" ");
@@ -393,7 +410,11 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           quickActions={quickActions}
           onOpenChange={setMenuOpen}
         />
-        <Box sx={transcriptClickLayerSx} onClick={handleTranscriptClick}>
+        <Box
+          sx={transcriptClickLayerSx}
+          onClick={handleTranscriptClick}
+          onPointerDown={cancelTranscriptForward}
+        >
           <TypographyWithMore
             variant="body2"
             color="text.primary"
