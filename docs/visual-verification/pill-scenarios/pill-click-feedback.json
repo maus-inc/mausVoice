@@ -46,15 +46,15 @@
       "pointer": [
         {
           "action": "down",
-          "after": 15
+          "after": 75
         },
         {
           "action": "up",
-          "after": 75
+          "after": 15
         }
       ],
       "holdMs": 150,
-      "sampleAt": 0.4
+      "sampleAt": 0.25
     },
     {
       "caption": "Release eases the compression back with no label flash",
