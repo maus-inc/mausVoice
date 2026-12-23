@@ -253,6 +253,40 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.downloadModel).not.toHaveBeenCalled();
   });
 
+  it("ignores a superseded take's download failure instead of tearing down its replacement", async () => {
+    // The download runs detached, so it can reject after the next take armed
+    // its own scope. Reporting that failure on the shared session would append
+    // a warning to the replacement's list and release the stream the
+    // replacement now owns, dropping its startup buffer.
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    let rejectDownload: (error: Error) => void = () => {};
+    mocks.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDownload = reject;
+        }),
+    );
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+    await vi.waitFor(() =>
+      expect(mocks.downloadModel).toHaveBeenCalledTimes(1),
+    );
+
+    modelStatus = { downloaded: true, valid: true, checked: true };
+    await session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.pretranscriberRates).toEqual([RATE]));
+    mocks.loggerWarning.mockClear();
+    mocks.unlisten.mockClear();
+
+    rejectDownload(new Error("download failed after replacement"));
+    // Let the rejected promise settle before judging what it touched.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(mocks.loggerWarning).not.toHaveBeenCalled();
+    expect(mocks.unlisten).not.toHaveBeenCalled();
+    expect(mocks.pretranscriberRates).toEqual([RATE]);
+  });
+
   it("does not build a pretranscriber for a recording that ended during the warm", async () => {
     // A stop can land while the model warms. Finalize has already cleaned the
     // session up, so attaching a pretranscriber here would leave one alive for

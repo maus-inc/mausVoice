@@ -832,22 +832,38 @@ describe("stop cue", () => {
  * The take's own limits start only while this start still owns the recording.
  *
  * An abort or a replacement can land while the recording phase write is in
- * flight. Starting the timers and the volume dim before the ownership recheck
+ * flight. Starting the timers and the volume dim before an ownership recheck
  * left them running over a teardown that had already cleared the timers and
- * restored the volume, and the later `return` does not undo them. This is an
- * order assertion because the branch has no render-level harness for a start
- * cancelled mid-write; the observable effect is the order of these calls.
+ * restored the volume, and the later `return` does not undo them. Both legs
+ * need the guard: the live-streaming leg starts the effects in its own helper,
+ * and the local leg starts them after the session hook. This is an order
+ * assertion because the start has no render-level harness that can cancel it
+ * mid-write; the call order is the observable.
  */
 describe("recording effects ownership", () => {
-  it("starts the take's timers and dim only after the start is still current", () => {
+  it("starts the live-streaming effects only after the phase-write recheck", () => {
     const body = startRecordingBody();
-    const ownershipRecheck = body.lastIndexOf("if (!isCurrentStart()) {");
+    const recheck = body.indexOf(
+      "if (!isCurrentStart()) {",
+      body.indexOf("await orderExternalPhaseWrite("),
+    );
+    const effects = body.indexOf("startActiveRecordingEffects();");
+
+    expect(recheck).toBeGreaterThan(-1);
+    expect(effects).toBeGreaterThan(recheck);
+  });
+
+  it("starts the local take's effects only after the session-hook recheck", () => {
+    const body = startRecordingBody();
+    const recheck = body.indexOf(
+      "if (!isCurrentStart()) {",
+      body.indexOf("await startedSession.onRecordingStart("),
+    );
     const effects = body.lastIndexOf("startActiveRecordingEffects();");
     const replay = body.lastIndexOf("replayStartupAudio();");
 
-    expect(ownershipRecheck).toBeGreaterThan(-1);
-    expect(effects).toBeGreaterThan(ownershipRecheck);
+    expect(recheck).toBeGreaterThan(-1);
+    expect(effects).toBeGreaterThan(recheck);
     expect(replay).toBeGreaterThan(effects);
-    expect(body.split("startActiveRecordingEffects();")).toHaveLength(3);
   });
 });

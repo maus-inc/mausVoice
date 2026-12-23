@@ -4505,6 +4505,14 @@ export const DictationSideEffects = () => {
           "recording",
           () => strategy.setPhase("recording"),
         );
+        if (!isCurrentStart()) {
+          // A cancel or a replacement lands here as well, while the phase
+          // write is in flight. Neither leg below has started the take's
+          // limits or its session hook yet, and the path that invalidated this
+          // start owns the teardown, so both must not resume into a recording.
+          getLogger().warning("Recording start was superseded before it began");
+          return;
+        }
         const startedSession = session;
         const sessionKind = resolveTranscriptionSessionKind({
           mode: transcriptPrefs.mode,

@@ -205,10 +205,23 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     settings: SettingsTranscriptionState,
     input: PretranscriberAttach,
   ): Promise<void> {
+    let failure: unknown = null;
     try {
       await this.downloadModel(settings);
     } catch (error) {
-      this.reportStartFailure(error);
+      failure = error;
+    }
+    if (input.scope !== this.abortScope) {
+      // A later take re-armed the scope while the download ran. Its outcome
+      // belongs to a take that ended, so it must not append a warning to the
+      // replacement's list or release the stream the replacement now owns.
+      getLogger().info(
+        "[local-session] a later take replaced this one while the model downloaded; ignoring the outcome",
+      );
+      return;
+    }
+    if (failure) {
+      this.reportStartFailure(failure);
       return;
     }
     this.attachPretranscriber(input);
