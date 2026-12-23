@@ -152,7 +152,34 @@ describe("Soniox transcription session", () => {
     });
   });
 
-  it("flushes the last committed word when the socket closes before finished", async () => {
+  it("keeps a token spanning stop in one callback when the socket closes", async () => {
+    const { session, socket } = await startSession();
+    const onSegment = vi.fn();
+    session.setInterimResultCallback(onSegment);
+    response(socket, { tokens: [{ text: "trans", is_final: true }] });
+    expect(onSegment).not.toHaveBeenCalled();
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 48_000,
+    });
+    await vi.waitFor(() => expect(socket.sent).toContain(""));
+    expect(onSegment).not.toHaveBeenCalled();
+
+    response(socket, { tokens: [{ text: "cription ", is_final: true }] });
+    expect(onSegment.mock.calls.map(([text]) => text)).toEqual([
+      "transcription",
+    ]);
+    socket.readyState = MockWebSocket.CLOSED;
+    socket.onclose?.({ code: 1006, reason: "network ended" } as CloseEvent);
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "transcription",
+      warnings: [expect.stringContaining("could not be confirmed")],
+    });
+  });
+
+  it("flushes the committed tail after an unconfirmed socket close", async () => {
     const { session, socket } = await startSession();
     const onSegment = vi.fn();
     session.setInterimResultCallback(onSegment);
@@ -165,17 +192,18 @@ describe("Soniox transcription session", () => {
       sampleRate: 48_000,
     });
     await vi.waitFor(() => expect(socket.sent).toContain(""));
-    expect(onSegment.mock.calls.map(([text]) => text)).toEqual([
-      "Hello",
-      "world",
-    ]);
+    expect(onSegment.mock.calls.map(([text]) => text)).toEqual(["Hello"]);
+
     socket.readyState = MockWebSocket.CLOSED;
     socket.onclose?.({ code: 1006, reason: "network ended" } as CloseEvent);
-
     await expect(finalizing).resolves.toMatchObject({
       rawTranscript: "Hello world",
       warnings: [expect.stringContaining("could not be confirmed")],
     });
+    expect(onSegment.mock.calls.map(([text]) => text)).toEqual([
+      "Hello",
+      "world",
+    ]);
   });
 
   it("flushes callback boundaries across repeated and trailing whitespace", async () => {

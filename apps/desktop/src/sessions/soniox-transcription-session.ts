@@ -139,7 +139,11 @@ const createSonioxSession = async (args: {
     }
   };
 
-  const { cleanup, finalize, bookkeeper } = createStreamSessionRuntime({
+  const {
+    cleanup,
+    finalize: finalizeStream,
+    bookkeeper,
+  } = createStreamSessionRuntime({
     loggerPrefix: LOGGER_PREFIX,
     isFinalized: () => finalized,
     readSessionError: () => sessionError,
@@ -155,10 +159,9 @@ const createSonioxSession = async (args: {
     },
     markFinalized: () => {
       finalized = true;
-      // Final tokens can be committed without a trailing whitespace boundary.
-      // Flush that tail at stop even if the server closes or times out before
-      // sending its final `finished` response; settlement remains unconfirmed.
-      flushCallback(true);
+      // Keep the final token tail buffered until no more server tokens can
+      // arrive. Flushing here can split a word across callbacks if the server
+      // sends the rest of that word after the stop frame.
       if (keepaliveTimer !== null) clearInterval(keepaliveTimer);
       keepaliveTimer = null;
       audioPump?.flushPendingSamples(true, true);
@@ -182,6 +185,17 @@ const createSonioxSession = async (args: {
       }
     },
   });
+
+  const finalize = async (): Promise<FinalizationOutcome> => {
+    try {
+      return await finalizeStream();
+    } finally {
+      // At this point a confirmed `finished`, an unconfirmed close/timeout,
+      // or a terminal error has settled the wait, so the server cannot extend
+      // a pending token tail. Flush now to keep callback boundaries word-safe.
+      flushCallback(true);
+    }
+  };
 
   audioPump = createAudioChunkPump({
     sampleRate,
