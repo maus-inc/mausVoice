@@ -36,7 +36,15 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 import { loadApiKeys } from "../../actions/api-key.actions";
 import { showErrorSnackbar } from "../../actions/app.actions";
@@ -66,7 +74,13 @@ import {
   isLocalTranscriptionModelSelectable,
 } from "../../state/settings.state";
 import { useAppStore } from "../../store";
-import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
+import {
+  cssTransition,
+  duration,
+  easeOutQuint,
+  reducedMotionQuery,
+  springSnappy,
+} from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { CPU_DEVICE_VALUE, type TranscriptionMode } from "../../types/ai.types";
@@ -98,7 +112,11 @@ import {
 } from "../../utils/user.utils";
 import { ApiKeyList } from "../settings/ApiKeyList";
 import { AudioTransmissionDisclosure } from "../settings/AudioTransmissionDisclosure";
-import { getProviderDisplayName } from "../settings/api-key-provider-config";
+import { useMediaQuery } from "@mui/material";
+import {
+  getProviderDisplayName,
+  getProviderTransportScheme,
+} from "../settings/api-key-provider-config";
 import {
   BackButton,
   DualPaneLayout,
@@ -754,79 +772,109 @@ const ModeToggleGroup = ({
   intl: ReturnType<typeof useIntl>;
   onModeChange: (nextMode: TranscriptionMode) => void;
   modeRadioRefs: React.RefObject<Array<HTMLButtonElement | null>>;
-}) => (
-  <Box
-    role="radiogroup"
-    aria-label={intl.formatMessage({ defaultMessage: "Processing mode" })}
-    sx={{
-      display: "grid",
-      gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-      p: 0.5,
-      borderRadius: RADIUS_INPUT,
-      bgcolor: isDark ? highlight(0.055) : ink(0.048),
-      border: isDark ? hairline.dark(0.075) : hairline.light(0.06),
-      width: "100%",
-      maxWidth: 380,
-    }}
-  >
-    {MODE_TABS.map(({ mode, icon: Icon, label }, index) => {
-      const selected = effectiveMode === mode;
-      const activeBg = isDark ? highlight(0.13) : "background.paper";
-      const activeShadow = isDark
-        ? `inset 0 1px 0 ${highlight(0.12)}, 0 1px 2px ${ink(0.45)}`
-        : `0 1px 2px ${ink(0.08)}, 0 0 0 0.5px ${ink(0.07)}`;
-      const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-        const isNext = event.key === "ArrowRight" || event.key === "ArrowDown";
-        const isPrev = event.key === "ArrowLeft" || event.key === "ArrowUp";
-        if (!isNext && !isPrev) return;
-        event.preventDefault();
-        const delta = isNext ? 1 : -1;
-        const nextIndex = (index + delta + MODE_TABS.length) % MODE_TABS.length;
-        onModeChange(MODE_TABS[nextIndex].mode);
-        modeRadioRefs.current[nextIndex]?.focus();
-      };
-      return (
-        <ButtonBase
-          key={mode}
-          ref={(el: HTMLButtonElement | null) => {
-            modeRadioRefs.current[index] = el;
-          }}
-          role="radio"
-          aria-checked={selected}
-          tabIndex={selected ? 0 : -1}
-          onClick={() => onModeChange(mode)}
-          onKeyDown={handleKeyDown}
-          sx={{
-            borderRadius: RADIUS_CONTROL,
-            py: 0.85,
-            px: 1.75,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 0.75,
-            typography: "labelMedium",
-            fontWeight: 540,
-            color: selected ? "text.primary" : "text.secondary",
-            bgcolor: selected ? activeBg : "transparent",
-            boxShadow: selected ? activeShadow : "none",
-            whiteSpace: "nowrap",
-            transition: cssTransition(
-              "background-color, color",
-              duration.fast,
-              easeOutQuint,
-            ),
-            "&:hover": {
-              color: "text.primary",
-            },
-          }}
-        >
-          <Icon size={14} strokeWidth={1.9} aria-hidden="true" />
-          <span>{label}</span>
-        </ButtonBase>
-      );
-    })}
-  </Box>
-);
+}) => {
+  const thumbId = useId();
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
+  const activeBg = isDark ? highlight(0.13) : "background.paper";
+  const activeShadow = isDark
+    ? `inset 0 1px 0 ${highlight(0.12)}, 0 1px 2px ${ink(0.45)}`
+    : `0 1px 2px ${ink(0.08)}, 0 0 0 0.5px ${ink(0.07)}`;
+
+  return (
+    <Box
+      role="radiogroup"
+      aria-label={intl.formatMessage({ defaultMessage: "Processing mode" })}
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+        p: 0.5,
+        borderRadius: RADIUS_INPUT,
+        bgcolor: isDark ? highlight(0.055) : ink(0.048),
+        border: isDark ? hairline.dark(0.075) : hairline.light(0.06),
+        width: "100%",
+        maxWidth: 380,
+      }}
+    >
+      {MODE_TABS.map(({ mode, icon: Icon, label }, index) => {
+        const selected = effectiveMode === mode;
+        const handleKeyDown = (
+          event: React.KeyboardEvent<HTMLButtonElement>,
+        ) => {
+          const isNext =
+            event.key === "ArrowRight" || event.key === "ArrowDown";
+          const isPrev = event.key === "ArrowLeft" || event.key === "ArrowUp";
+          if (!isNext && !isPrev) return;
+          event.preventDefault();
+          const delta = isNext ? 1 : -1;
+          const nextIndex =
+            (index + delta + MODE_TABS.length) % MODE_TABS.length;
+          onModeChange(MODE_TABS[nextIndex].mode);
+          modeRadioRefs.current[nextIndex]?.focus();
+        };
+        return (
+          <ButtonBase
+            key={mode}
+            ref={(el: HTMLButtonElement | null) => {
+              modeRadioRefs.current[index] = el;
+            }}
+            role="radio"
+            aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onModeChange(mode)}
+            onKeyDown={handleKeyDown}
+            sx={{
+              position: "relative",
+              borderRadius: RADIUS_CONTROL,
+              py: 0.85,
+              px: 1.75,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 0.75,
+              typography: "labelMedium",
+              fontWeight: selected ? 580 : 500,
+              color: selected ? "text.primary" : "text.secondary",
+              whiteSpace: "nowrap",
+              transition: cssTransition("color", duration.fast, easeOutQuint),
+              "&:hover": {
+                color: "text.primary",
+              },
+            }}
+          >
+            {selected && (
+              <motion.span
+                layoutId={`${thumbId}-thumb`}
+                transition={reducedMotion ? { duration: 0 } : springSnappy}
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  borderRadius: RADIUS_CONTROL,
+                  backgroundColor: activeBg,
+                  boxShadow: activeShadow,
+                  zIndex: 0,
+                }}
+              />
+            )}
+            <Box
+              component="span"
+              sx={{
+                position: "relative",
+                zIndex: 1,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.75,
+              }}
+            >
+              <Icon size={14} strokeWidth={1.9} aria-hidden="true" />
+              <span>{label}</span>
+            </Box>
+          </ButtonBase>
+        );
+      })}
+    </Box>
+  );
+};
 
 const LocalCapabilityHeader = ({
   loading,
@@ -1374,11 +1422,20 @@ const useTranscriptionViewModel = () => {
     [s.transcription],
   );
 
+  const selectedApiKey = s.transcription.selectedApiKeyId
+    ? (s.apiKeyById[s.transcription.selectedApiKeyId] ?? null)
+    : null;
+  const transportScheme = getProviderTransportScheme(
+    selectedApiKey?.provider ?? s.disclosure.provider,
+    selectedApiKey?.baseUrl,
+  );
+
   return {
     intl,
     transcription: s.transcription,
     effectiveMode: s.effectiveMode,
     disclosure: s.disclosure,
+    transportScheme,
     capabilities,
     capabilitiesLoading,
     selectedModel,
@@ -1394,6 +1451,7 @@ const useTranscriptionViewModel = () => {
 
 export const ChooseTranscriptionForm = () => {
   const isDark = useIsDarkMode();
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
   const modeRadioRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [showAllModels, setShowAllModels] = useState(false);
   const vm = useTranscriptionViewModel();
@@ -1449,46 +1507,59 @@ export const ChooseTranscriptionForm = () => {
           onModeChange={handleModeChange}
           modeRadioRefs={modeRadioRefs}
         />
-        {vm.effectiveMode === "local" ? (
-          <LocalModelsSection
-            transcription={vm.transcription}
-            selectedModel={vm.selectedModel}
-            recommendedOption={vm.recommendedOption}
-            recommendedModel={vm.recommendedModel}
-            otherModels={vm.otherModels}
-            capabilities={vm.capabilities}
-            capabilitiesLoading={vm.capabilitiesLoading}
-            capabilitySummary={formatCapabilitySummary(vm.capabilities)
-              .replace(/\bno GPU\b/i, "CPU")
-              .replaceAll(", ", " · ")}
-            hasAnyDownloadedModel={vm.hasAnyDownloadedModel}
-            showAllModels={showAllModels}
-            onToggleShowAll={() => setShowAllModels((open) => !open)}
-            isDark={isDark}
-            intl={vm.intl}
-            onSelect={vm.modelActions.handleSelectModel}
-            onDelete={vm.modelActions.handleDeleteModel}
-            onDownload={vm.modelActions.handleDownloadModel}
-            onDeviceChange={(deviceId) =>
-              void setPreferredTranscriptionDevice(deviceId).catch(() => {})
-            }
-          />
-        ) : (
-          <ApiProvidersSection
-            usableCount={vm.usableCount}
-            attentionKeys={vm.attentionKeys}
-            selectedApiKeyId={vm.transcription.selectedApiKeyId}
-            disclosure={vm.disclosure}
-            isDark={isDark}
-            onApiKeyChange={(id) =>
-              void setPreferredTranscriptionApiKeyId(id).catch(() => {})
-            }
-            onOpenQuickSetup={() => {
-              trackButtonClick("onboarding_open_quick_api_setup");
-              goToOnboardingPage("personalCredentials");
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={vm.effectiveMode}
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{
+              duration: reducedMotion ? 0.08 : duration.base,
+              ease: easeOutQuint,
             }}
-          />
-        )}
+          >
+            {vm.effectiveMode === "local" ? (
+              <LocalModelsSection
+                transcription={vm.transcription}
+                selectedModel={vm.selectedModel}
+                recommendedOption={vm.recommendedOption}
+                recommendedModel={vm.recommendedModel}
+                otherModels={vm.otherModels}
+                capabilities={vm.capabilities}
+                capabilitiesLoading={vm.capabilitiesLoading}
+                capabilitySummary={formatCapabilitySummary(vm.capabilities)
+                  .replace(/\bno GPU\b/i, "CPU")
+                  .replaceAll(", ", " · ")}
+                hasAnyDownloadedModel={vm.hasAnyDownloadedModel}
+                showAllModels={showAllModels}
+                onToggleShowAll={() => setShowAllModels((open) => !open)}
+                isDark={isDark}
+                intl={vm.intl}
+                onSelect={vm.modelActions.handleSelectModel}
+                onDelete={vm.modelActions.handleDeleteModel}
+                onDownload={vm.modelActions.handleDownloadModel}
+                onDeviceChange={(deviceId) =>
+                  void setPreferredTranscriptionDevice(deviceId).catch(() => {})
+                }
+              />
+            ) : (
+              <ApiProvidersSection
+                usableCount={vm.usableCount}
+                attentionKeys={vm.attentionKeys}
+                selectedApiKeyId={vm.transcription.selectedApiKeyId}
+                disclosure={vm.disclosure}
+                isDark={isDark}
+                onApiKeyChange={(id) =>
+                  void setPreferredTranscriptionApiKeyId(id).catch(() => {})
+                }
+                onOpenQuickSetup={() => {
+                  trackButtonClick("onboarding_open_quick_api_setup");
+                  goToOnboardingPage("personalCredentials");
+                }}
+              />
+            )}
+          </motion.div>
+        </AnimatePresence>
         {vm.hasExternalText && (
           <Typography variant="caption" sx={{ color: "text.secondary" }}>
             <FormattedMessage defaultMessage="Note: AI post-processing or Assistant Mode sends transcript text to its configured provider." />
@@ -1510,6 +1581,9 @@ export const ChooseTranscriptionForm = () => {
           mode={vm.effectiveMode}
           modelTier={resolveModelTier(displayModel)}
           isStreaming={vm.disclosure.kind === "live-streaming"}
+          provider={vm.disclosure.provider}
+          providerName={vm.disclosure.providerName}
+          transportScheme={vm.transportScheme}
         />
       }
     />

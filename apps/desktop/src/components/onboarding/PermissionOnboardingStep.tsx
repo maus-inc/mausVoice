@@ -7,7 +7,14 @@ import {
   ShieldAlert,
   TriangleAlert,
 } from "lucide-react";
-import { Alert, Box, Button, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Stack,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
 import {
   type ReactNode,
   useCallback,
@@ -24,7 +31,12 @@ import {
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import type { OnboardingPageKey } from "../../state/onboarding.state";
 import { produceAppState, useAppStore } from "../../store";
-import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
+import {
+  cssTransition,
+  duration,
+  easeOutQuint,
+  reducedMotionQuery,
+} from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
@@ -32,6 +44,7 @@ import type { PermissionStatus } from "../../types/permission.types";
 import { isPermissionAuthorized } from "../../utils/permission.utils";
 import { Logo } from "../common/Logo";
 import { getOnboardingStageCardSx } from "./onboarding-styles";
+import { AnimatedStatusSwap } from "./AnimatedStatusSwap";
 import {
   BackButton,
   DualPaneLayout,
@@ -386,6 +399,7 @@ const PermissionStatusChip = ({
   isUnavailable: boolean;
 }) => {
   const isDark = useIsDarkMode();
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
   const status = resolvePermissionStatus({
     isAuthorized,
     isRestricted,
@@ -393,38 +407,61 @@ const PermissionStatusChip = ({
     isUnavailable,
     isDark,
   });
+  const statusKey = isAuthorized
+    ? "authorized"
+    : isRestricted
+      ? "restricted"
+      : isDenied
+        ? "denied"
+        : isUnavailable
+          ? "unavailable"
+          : "waiting";
 
   return (
-    <Stack
-      direction="row"
-      spacing={0.85}
-      role="status"
-      aria-live="polite"
-      sx={{
-        alignItems: "center",
-        color: status.color,
-        typography: "labelSmall",
-        fontWeight: 540,
-      }}
-    >
-      {status.icon ?? (
-        <Box
-          aria-hidden="true"
+    <Box role="status" aria-live="polite" sx={{ minHeight: 20 }}>
+      <AnimatedStatusSwap swapKey={statusKey} reducedMotion={reducedMotion}>
+        <Stack
+          direction="row"
+          spacing={0.85}
           sx={{
-            width: "6px",
-            height: "6px",
-            borderRadius: RADIUS_PILL,
-            bgcolor: status.dot,
+            alignItems: "center",
+            color: status.color,
+            typography: "labelSmall",
+            fontWeight: 540,
           }}
-        />
-      )}
-      <Typography
-        variant="caption"
-        sx={{ color: "inherit", fontSize: "inherit", fontWeight: "inherit" }}
-      >
-        {status.label}
-      </Typography>
-    </Stack>
+        >
+          {status.icon ?? (
+            <Box
+              aria-hidden="true"
+              sx={{
+                width: "6px",
+                height: "6px",
+                borderRadius: RADIUS_PILL,
+                bgcolor: status.dot,
+                "@keyframes waitingPulse": {
+                  "0%, 100%": { opacity: 1 },
+                  "50%": { opacity: 0.35 },
+                },
+                animation:
+                  reducedMotion || isUnavailable
+                    ? "none"
+                    : "waitingPulse 2.2s ease-in-out infinite",
+              }}
+            />
+          )}
+          <Typography
+            variant="caption"
+            sx={{
+              color: "inherit",
+              fontSize: "inherit",
+              fontWeight: "inherit",
+            }}
+          >
+            {status.label}
+          </Typography>
+        </Stack>
+      </AnimatedStatusSwap>
+    </Box>
   );
 };
 

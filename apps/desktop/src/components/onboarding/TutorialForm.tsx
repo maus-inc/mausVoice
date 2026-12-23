@@ -519,6 +519,7 @@ export const TutorialForm = () => {
           lastOutcome={lastOutcome}
           typedWithoutDictation={typedWithoutDictation}
           onRetryPractice={handleRetryPractice}
+          dictateCombo={dictateCombo}
         />
       }
       narrowActions={actions}

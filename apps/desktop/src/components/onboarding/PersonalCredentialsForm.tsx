@@ -709,6 +709,9 @@ export const PersonalCredentialsForm = () => {
   const activeSuffix = isDeepgram
     ? state.existingDeepgram?.keySuffix
     : state.existingGroq?.keySuffix;
+  const activeInput = isDeepgram ? state.trimmedDeepgram : state.trimmedGroq;
+  const liveKeySuffix =
+    activeInput.length >= 4 ? activeInput.slice(-4) : (activeSuffix ?? null);
   const otherProvider: PersonalProvider = isDeepgram ? "groq" : "deepgram";
   const otherStatus = isDeepgram ? groqStatus : deepgramStatus;
 
@@ -816,6 +819,7 @@ export const PersonalCredentialsForm = () => {
         <CredentialsWireframe
           provider={state.selectedProvider}
           status={activeStatus}
+          keySuffix={liveKeySuffix}
         />
       }
     />

@@ -412,6 +412,33 @@ export const getProviderLocation = (
   }
 };
 
+export type ProviderTransportScheme = "https" | "http" | null;
+
+/**
+ * Returns the actual URL scheme used for requests to a provider so onboarding
+ * and privacy copy never claim HTTPS for plain HTTP endpoints (e.g. Speaches
+ * defaulting to http://localhost:8000).
+ */
+export const getProviderTransportScheme = (
+  provider: ApiKeyProvider | null | undefined,
+  baseUrl: string | null | undefined,
+): ProviderTransportScheme => {
+  if (!provider) return null;
+  if (!ENDPOINT_PROVIDERS.has(provider) && provider !== "azure") {
+    return "https";
+  }
+  const url = baseUrl?.trim() || DEFAULT_ENDPOINT_URLS[provider];
+  if (!url) return null;
+  try {
+    const protocol = new URL(url).protocol;
+    if (protocol === "https:") return "https";
+    if (protocol === "http:") return "http";
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 export function getProviderFormConfig(
   provider: ApiKeyProvider,
   context: ApiKeyListContext,

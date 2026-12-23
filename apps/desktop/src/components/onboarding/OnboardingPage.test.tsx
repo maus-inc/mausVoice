@@ -36,7 +36,7 @@ vi.mock("framer-motion", async (importOriginal) => {
       custom?: unknown;
       children: unknown;
     }) => {
-      motionSpy.animatePresenceCustom = custom;
+      if (custom !== undefined) motionSpy.animatePresenceCustom = custom;
       return children;
     },
     motion: {
@@ -49,9 +49,16 @@ vi.mock("framer-motion", async (importOriginal) => {
         variants?: typeof motionSpy.variants;
         children?: React.ReactNode;
       }) => {
-        motionSpy.variants = variants;
+        if (variants) motionSpy.variants = variants;
         return createElement("div", null, children);
       },
+      span: ({
+        style,
+        children,
+      }: {
+        style?: React.CSSProperties;
+        children?: React.ReactNode;
+      }) => createElement("span", { style }, children),
     },
   };
 });

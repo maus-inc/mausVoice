@@ -15,12 +15,20 @@ import {
   Stack,
   TextField,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
-import type { RefObject } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { useId, type RefObject } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import type { OnboardingDictationOutcome } from "../../state/onboarding.state";
-import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
+import {
+  cssTransition,
+  duration,
+  easeOutQuint,
+  reducedMotionQuery,
+  springSnappy,
+} from "../../styles/motion";
 import {
   highlight,
   ink,
@@ -29,27 +37,44 @@ import {
   surfaces,
 } from "../../styles/palette";
 import { hairline } from "../../styles/shadows";
+import { AnimatedStatusSwap } from "./AnimatedStatusSwap";
+import { HotkeyBadge } from "../common/HotkeyBadge";
 import { getOnboardingStageCardSx } from "./onboarding-styles";
 import type { TutorialReadiness } from "./tutorial-readiness";
 
 export type PracticeTemplate = "message" | "email";
 const PRACTICE_TEMPLATES: readonly PracticeTemplate[] = ["message", "email"];
 
-const CapturePillWaveform = ({ isListening }: { isListening: boolean }) => (
+const CapturePillWaveform = ({
+  isListening,
+  reducedMotion,
+}: {
+  isListening: boolean;
+  reducedMotion: boolean;
+}) => (
   <Stack
     direction="row"
     spacing="2px"
     aria-hidden="true"
     sx={{ alignItems: "center", height: 12, ml: 0.25 }}
   >
-    {[0.35, 0.75, 1, 0.6, 0.35].map((r, i) => (
+    {[0.4, 0.78, 1, 0.64, 0.4].map((r, i) => (
       <Box
         key={i}
         sx={{
           width: 2,
-          height: Math.max(3, Math.round(r * 11)),
+          height: 11,
           borderRadius: RADIUS_PILL,
-          bgcolor: isListening ? "error.main" : onDark(0.45),
+          bgcolor: isListening ? "error.main" : onDark(0.55),
+          transformOrigin: "center",
+          transform: `scaleY(${r})`,
+          "@keyframes pillWave": {
+            "0%, 100%": { transform: `scaleY(${Math.max(0.28, r * 0.45)})` },
+            "50%": { transform: `scaleY(${r})` },
+          },
+          animation: reducedMotion
+            ? "none"
+            : `pillWave ${isListening ? 0.72 + i * 0.08 : 1.55 + i * 0.14}s ${i * 0.1}s ease-in-out infinite`,
         }}
       />
     ))}
@@ -164,19 +189,55 @@ const resolveCapturePillContent = ({
   };
 };
 
+const PillShortcutBadge = ({ dictateCombo }: { dictateCombo?: string[] }) => {
+  if (!dictateCombo || dictateCombo.length === 0) return null;
+  return (
+    <HotkeyBadge
+      keys={dictateCombo}
+      appearance="classic"
+      sx={{
+        "& span": {
+          bgcolor: highlight(0.14),
+          color: onDark(0.9),
+          boxShadow: `inset 0 1px 0 ${highlight(0.2)}, inset 0 -1.5px 0 ${ink(0.4)}`,
+          minWidth: 19,
+          minHeight: 19,
+          fontSize: "0.6875rem",
+          px: 0.55,
+          py: 0.15,
+        },
+      }}
+    />
+  );
+};
+
+const resolvePillStateKey = (
+  isListening: boolean,
+  isTranscribing: boolean,
+  dictationVerified: boolean,
+  readiness: TutorialReadiness,
+): string => {
+  if (isListening) return "listening";
+  if (isTranscribing) return "transcribing";
+  if (dictationVerified) return "verified";
+  return readiness;
+};
+
 const FloatingCapturePill = ({
   isListening,
   isTranscribing,
   dictationVerified,
   readiness,
+  dictateCombo,
 }: {
   isListening: boolean;
   isTranscribing: boolean;
   dictationVerified: boolean;
   readiness: TutorialReadiness;
+  dictateCombo?: string[];
 }) => {
   const isDark = useIsDarkMode();
-  const pillBg = surfaceAlpha(surfaces.dark.level1, 0.94);
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
   const { leading, label } = resolveCapturePillContent({
     isListening,
     isTranscribing,
@@ -184,6 +245,12 @@ const FloatingCapturePill = ({
     readiness,
   });
   const showWave = (readiness === "ready" || isListening) && !dictationVerified;
+  const pillStateKey = resolvePillStateKey(
+    isListening,
+    isTranscribing,
+    dictationVerified,
+    readiness,
+  );
 
   return (
     <Stack
@@ -198,7 +265,7 @@ const FloatingCapturePill = ({
         px: 2,
         py: 0.85,
         borderRadius: RADIUS_PILL,
-        bgcolor: pillBg,
+        bgcolor: surfaceAlpha(surfaces.dark.level1, 0.94),
         color: onDark(0.92),
         border: `1px solid ${highlight(0.14)}`,
         boxShadow: isDark
@@ -206,18 +273,28 @@ const FloatingCapturePill = ({
           : `inset 0 1px 0 ${highlight(0.16)}, 0 2px 6px ${ink(0.12)}, 0 14px 30px -12px ${ink(0.28)}`,
       }}
     >
-      {leading}
-      <Typography
-        variant="caption"
-        sx={{
-          fontWeight: 540,
-          color: onDark(0.92),
-          whiteSpace: "nowrap",
-        }}
+      <AnimatedStatusSwap
+        swapKey={pillStateKey}
+        reducedMotion={reducedMotion}
+        yOffset={3}
       >
-        {label}
-      </Typography>
-      {showWave && <CapturePillWaveform isListening={isListening} />}
+        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+          {leading}
+          <Typography
+            variant="caption"
+            sx={{ fontWeight: 540, color: onDark(0.92), whiteSpace: "nowrap" }}
+          >
+            {label}
+          </Typography>
+        </Stack>
+      </AnimatedStatusSwap>
+      {!dictationVerified && <PillShortcutBadge dictateCombo={dictateCombo} />}
+      {showWave && (
+        <CapturePillWaveform
+          isListening={isListening}
+          reducedMotion={reducedMotion}
+        />
+      )}
     </Stack>
   );
 };
@@ -362,6 +439,8 @@ const TemplateTabButton = ({
   index,
   active,
   isDark,
+  thumbId,
+  reducedMotion,
   tabRefs,
   onSelect,
   onKeyDown,
@@ -370,6 +449,8 @@ const TemplateTabButton = ({
   index: number;
   active: boolean;
   isDark: boolean;
+  thumbId: string;
+  reducedMotion: boolean;
   tabRefs: RefObject<Array<HTMLButtonElement | null>>;
   onSelect: (next: PracticeTemplate) => void;
   onKeyDown: (
@@ -395,6 +476,7 @@ const TemplateTabButton = ({
       onClick={() => onSelect(templateKey)}
       onKeyDown={(event) => onKeyDown(event, index)}
       sx={{
+        position: "relative",
         display: "inline-flex",
         alignItems: "center",
         minHeight: 26,
@@ -405,22 +487,46 @@ const TemplateTabButton = ({
         borderRadius: RADIUS_CONTROL,
         font: "inherit",
         typography: "labelSmall",
+        fontWeight: visual.fontWeight,
+        color: visual.color,
+        bgcolor: "transparent",
         whiteSpace: "nowrap",
         cursor: "pointer",
-        transition: cssTransition(
-          "background-color",
-          duration.fast,
-          easeOutQuint,
-        ),
-        ...visual,
+        transition: cssTransition("color", duration.fast, easeOutQuint),
       }}
     >
-      <Icon size={12} strokeWidth={1.9} aria-hidden="true" />
-      {templateKey === "message" ? (
-        <FormattedMessage defaultMessage="Message" />
-      ) : (
-        <FormattedMessage defaultMessage="Email" />
+      {active && (
+        <motion.span
+          layoutId={thumbId}
+          transition={reducedMotion ? { duration: 0 } : springSnappy}
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            inset: 0,
+            borderRadius: RADIUS_CONTROL,
+            backgroundColor: visual.bgcolor,
+            boxShadow: visual.boxShadow,
+            zIndex: 0,
+          }}
+        />
       )}
+      <Box
+        component="span"
+        sx={{
+          position: "relative",
+          zIndex: 1,
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.65,
+        }}
+      >
+        <Icon size={12} strokeWidth={1.9} aria-hidden="true" />
+        {templateKey === "message" ? (
+          <FormattedMessage defaultMessage="Message" />
+        ) : (
+          <FormattedMessage defaultMessage="Email" />
+        )}
+      </Box>
     </Box>
   );
 };
@@ -556,6 +662,8 @@ const PracticeSheetHeader = ({
   ) => void;
 }) => {
   const intl = useIntl();
+  const thumbId = useId();
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
   return (
     <Box
       sx={{
@@ -600,6 +708,8 @@ const PracticeSheetHeader = ({
             index={index}
             active={template === key}
             isDark={isDark}
+            thumbId={`${thumbId}-template-thumb`}
+            reducedMotion={reducedMotion}
             tabRefs={tabRefs}
             onSelect={onTemplateChange}
             onKeyDown={onTemplateKeyDown}
@@ -647,6 +757,7 @@ const PracticeComposeEditor = ({
   userName: string;
 }) => {
   const intl = useIntl();
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
   const fieldLabel = isMessage
     ? intl.formatMessage({ defaultMessage: "Practice message" })
     : intl.formatMessage({ defaultMessage: "Practice email" });
@@ -654,7 +765,22 @@ const PracticeComposeEditor = ({
 
   return (
     <Box sx={{ p: 2.25, pb: 2.5 }}>
-      {!isMessage && <EmailComposeMeta isDark={isDark} />}
+      <AnimatePresence initial={false}>
+        {!isMessage && (
+          <motion.div
+            key="email-meta"
+            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={{
+              duration: reducedMotion ? 0.08 : duration.fast,
+              ease: easeOutQuint,
+            }}
+          >
+            <EmailComposeMeta isDark={isDark} />
+          </motion.div>
+        )}
+      </AnimatePresence>
       <TextField
         inputRef={inputRef}
         multiline
@@ -726,6 +852,7 @@ export const TutorialPracticeCard = (props: {
   lastOutcome: OnboardingDictationOutcome | null;
   typedWithoutDictation: boolean;
   onRetryPractice: () => void;
+  dictateCombo?: string[];
 }) => {
   const isDark = useIsDarkMode();
   const isMessage = props.template === "message";
@@ -780,6 +907,7 @@ export const TutorialPracticeCard = (props: {
         isTranscribing={props.isTranscribing}
         dictationVerified={props.dictationVerified}
         readiness={props.readiness}
+        dictateCombo={props.dictateCombo}
       />
       <PracticeOutcomeFeedback
         typedWithoutDictation={props.typedWithoutDictation}

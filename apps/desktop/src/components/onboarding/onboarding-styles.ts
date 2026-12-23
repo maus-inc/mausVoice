@@ -19,6 +19,12 @@ export const getOnboardingPrimaryButtonSx = (
     "transform, background-color, color, border-color",
     duration.fast,
   ),
+  "& .MuiButton-endIcon": {
+    transition: cssTransition("transform", duration.fast),
+  },
+  "&:hover:not(.Mui-disabled) .MuiButton-endIcon": {
+    transform: "translateX(2px)",
+  },
   ...flatCtaShadowSx(theme),
   "&:active": { boxShadow: "none", transform: "scale(0.975)" },
   "&.Mui-disabled": {

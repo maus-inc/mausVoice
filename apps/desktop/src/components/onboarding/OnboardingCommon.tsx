@@ -10,7 +10,9 @@ import {
   useMediaQuery,
   useTheme,
 } from "@mui/material";
-import { createContext, useContext, useMemo, useState } from "react";
+import { motion } from "framer-motion";
+import { createContext, useContext, useId, useMemo, useState } from "react";
+import { AnimatedStatusSwap } from "./AnimatedStatusSwap";
 import { createPortal } from "react-dom";
 import { defineMessages, FormattedMessage, useIntl } from "react-intl";
 import { useNavigate } from "react-router-dom";
@@ -26,6 +28,7 @@ import {
   duration,
   easeOutQuint,
   reducedMotionQuery,
+  springSnappy,
 } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
 import { trackButtonClick } from "../../utils/analytics.utils";
@@ -77,7 +80,11 @@ export const BackButton = ({
         px: 1,
         minHeight: 30,
         transition: cssTransition("color", duration.fast),
+        "& .MuiButton-startIcon": {
+          transition: cssTransition("transform", duration.fast, easeOutQuint),
+        },
         "&:hover": { color: "text.primary", bgcolor: "transparent" },
+        "&:hover .MuiButton-startIcon": { transform: "translateX(-2px)" },
       }}
     >
       {label ?? <FormattedMessage defaultMessage="Back" />}
@@ -516,6 +523,30 @@ const getStepBarColor = (
   return isDark ? highlight(0.18) : ink(0.16);
 };
 
+const StepBarFill = ({
+  isCurrent,
+  indicatorId,
+  reducedMotion,
+  currentColor,
+}: {
+  isCurrent: boolean;
+  indicatorId: string;
+  reducedMotion: boolean;
+  currentColor: string;
+}) =>
+  isCurrent ? (
+    <motion.span
+      layoutId={indicatorId}
+      transition={reducedMotion ? { duration: 0 } : springSnappy}
+      style={{
+        position: "absolute",
+        inset: 0,
+        borderRadius: RADIUS_PILL,
+        backgroundColor: currentColor,
+      }}
+    />
+  ) : null;
+
 const StepSegment = ({
   step,
   label,
@@ -524,6 +555,7 @@ const StepSegment = ({
   canNavigate,
   isDark,
   reducedMotion,
+  indicatorId,
 }: {
   step: OnboardingPageKey;
   label: string;
@@ -532,18 +564,23 @@ const StepSegment = ({
   canNavigate: boolean;
   isDark: boolean;
   reducedMotion: boolean;
+  indicatorId: string;
 }) => {
-  const barColor = getStepBarColor(isCurrent, isCompleted, isDark);
+  const trackColor = getStepBarColor(false, isCompleted, isDark);
+  const currentColor = isDark ? highlight(0.94) : ink(0.92);
   const bar = (
     <Box
       component="span"
       aria-hidden="true"
       sx={{
-        display: "inline-block",
+        position: "relative",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
         width: isCurrent ? 28 : 10,
         height: 3,
         borderRadius: RADIUS_PILL,
-        bgcolor: barColor,
+        bgcolor: isCurrent ? "transparent" : trackColor,
         transition: reducedMotion
           ? "none"
           : cssTransition(
@@ -552,7 +589,14 @@ const StepSegment = ({
               easeOutQuint,
             ),
       }}
-    />
+    >
+      <StepBarFill
+        isCurrent={isCurrent}
+        indicatorId={indicatorId}
+        reducedMotion={reducedMotion}
+        currentColor={currentColor}
+      />
+    </Box>
   );
 
   if (canNavigate) {
@@ -618,6 +662,7 @@ export const OnboardingProgress = ({
 }) => {
   const intl = useIntl();
   const isDark = useIsDarkMode();
+  const indicatorId = useId();
   const reducedMotion = useMediaQuery(reducedMotionQuery);
   const currentIndex = Math.max(0, steps.indexOf(currentPage));
   const totalSteps = steps.length;
@@ -694,25 +739,42 @@ export const OnboardingProgress = ({
                   canNavigate={canNavigate}
                   isDark={isDark}
                   reducedMotion={reducedMotion}
+                  indicatorId={`${indicatorId}-active-step`}
                 />
               </Box>
             );
           })}
         </Box>
 
-        <Typography
-          variant="labelSmall"
+        <Box
           sx={{
-            color: "text.primary",
-            fontWeight: 540,
-            textAlign: "right",
-            whiteSpace: "nowrap",
+            position: "relative",
             overflow: "hidden",
-            textOverflow: "ellipsis",
+            display: "flex",
+            justifyContent: "flex-end",
+            minHeight: 20,
           }}
         >
-          {currentLabel}
-        </Typography>
+          <AnimatedStatusSwap
+            swapKey={currentPage}
+            reducedMotion={reducedMotion}
+            yOffset={5}
+          >
+            <Typography
+              variant="labelSmall"
+              sx={{
+                color: "text.primary",
+                fontWeight: 540,
+                textAlign: "right",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {currentLabel}
+            </Typography>
+          </AnimatedStatusSwap>
+        </Box>
       </Box>
     </Box>
   );

@@ -1,11 +1,24 @@
 import { RADIUS_INPUT } from "../../styles/radii";
 import { ArrowRight, Check, RefreshCw, TriangleAlert } from "lucide-react";
-import { Alert, Box, Button, Stack, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Stack,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
+import { motion } from "framer-motion";
 import type { RefObject } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { goToOnboardingPage } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
-import { cssTransition, duration } from "../../styles/motion";
+import {
+  cssTransition,
+  duration,
+  reducedMotionQuery,
+  springSoft,
+} from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
@@ -14,6 +27,7 @@ import {
   getOnboardingPrimaryButtonSx,
   getOnboardingStageSecondaryButtonSx,
 } from "./onboarding-styles";
+import { AnimatedStatusSwap } from "./AnimatedStatusSwap";
 import {
   BackButton,
   DualPaneLayout,
@@ -138,6 +152,37 @@ const KeycapContent = ({
   );
 };
 
+const KeycapContactShadow = ({
+  isSingle,
+  isPressed,
+  isDark,
+  reducedMotion,
+}: {
+  isSingle: boolean;
+  isPressed: boolean;
+  isDark: boolean;
+  reducedMotion: boolean;
+}) => (
+  <Box
+    aria-hidden="true"
+    sx={{
+      width: isSingle ? 132 : 188,
+      height: 20,
+      mt: -1.25,
+      borderRadius: "50%",
+      background: isDark
+        ? `radial-gradient(ellipse 50% 50% at 50% 50%, ${ink(0.75)} 0%, transparent 72%)`
+        : `radial-gradient(ellipse 50% 50% at 50% 50%, ${ink(0.24)} 0%, transparent 72%)`,
+      transform: isPressed ? "scaleX(0.88) scaleY(0.78)" : "scale(1)",
+      opacity: isPressed ? 1 : 0.78,
+      transition: reducedMotion
+        ? "none"
+        : cssTransition("transform, opacity", duration.instant),
+      pointerEvents: "none",
+    }}
+  />
+);
+
 const KeycapWell = ({
   isListening,
   keysHeld,
@@ -148,40 +193,83 @@ const KeycapWell = ({
   keysHeld: string[];
   currentKeys: string[];
   isDark: boolean;
-}) => (
-  <Box sx={getKeycapWellSx(isListening, isDark)} data-keycap-well="true">
-    <Box
-      sx={{
-        position: "relative",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-      }}
-    >
-      <KeycapContent
-        isListening={isListening}
-        keysHeld={keysHeld}
-        currentKeys={currentKeys}
-      />
-      {/* Grounding physical contact shadow beneath the unboxed 3D keycap. */}
-      {!isListening && (
-        <Box
-          aria-hidden="true"
-          sx={{
-            width: currentKeys.length === 1 ? 132 : 188,
-            height: 20,
-            mt: -1.25,
-            borderRadius: "50%",
-            background: isDark
-              ? `radial-gradient(ellipse 50% 50% at 50% 50%, ${ink(0.75)} 0%, transparent 72%)`
-              : `radial-gradient(ellipse 50% 50% at 50% 50%, ${ink(0.22)} 0%, transparent 72%)`,
-            pointerEvents: "none",
-          }}
+}) => {
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
+  const initial = reducedMotion
+    ? { opacity: 0 }
+    : { opacity: 0, y: 10, scale: 0.96 };
+  const animate = reducedMotion
+    ? { opacity: 1 }
+    : { opacity: 1, y: 0, scale: 1 };
+
+  return (
+    <Box sx={getKeycapWellSx(isListening, isDark)} data-keycap-well="true">
+      <motion.div
+        initial={initial}
+        animate={animate}
+        transition={reducedMotion ? { duration: 0.08 } : springSoft}
+        style={{
+          position: "relative",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+        }}
+      >
+        <KeycapContent
+          isListening={isListening}
+          keysHeld={keysHeld}
+          currentKeys={currentKeys}
         />
-      )}
+        {!isListening && (
+          <KeycapContactShadow
+            isSingle={currentKeys.length === 1}
+            isPressed={keysHeld.length > 0}
+            isDark={isDark}
+            reducedMotion={reducedMotion}
+          />
+        )}
+      </motion.div>
     </Box>
-  </Box>
-);
+  );
+};
+
+const KeybindingsStatusLabel = ({
+  isListening,
+  listenerUnavailable,
+  comboCurrentlyHeld,
+  shortcutDetected,
+}: {
+  isListening: boolean;
+  listenerUnavailable: boolean;
+  comboCurrentlyHeld: boolean;
+  shortcutDetected: boolean;
+}) => {
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
+  const statusKey = isListening
+    ? "listening"
+    : listenerUnavailable
+      ? "unavailable"
+      : comboCurrentlyHeld || shortcutDetected
+        ? "detected"
+        : "idle";
+  return (
+    <Box
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      sx={{ display: "flex", justifyContent: "center", minHeight: 22 }}
+    >
+      <AnimatedStatusSwap swapKey={statusKey} reducedMotion={reducedMotion}>
+        <KeybindingPromptHeading
+          isListening={isListening}
+          listenerUnavailable={listenerUnavailable}
+          comboCurrentlyHeld={comboCurrentlyHeld}
+          shortcutDetected={shortcutDetected}
+        />
+      </AnimatedStatusSwap>
+    </Box>
+  );
+};
 
 const KeybindingsCard = ({
   boxRef,
@@ -229,19 +317,12 @@ const KeybindingsCard = ({
       },
     }}
   >
-    <Box
-      role="status"
-      aria-live="polite"
-      aria-atomic="true"
-      sx={{ display: "flex", justifyContent: "center" }}
-    >
-      <KeybindingPromptHeading
-        isListening={isListening}
-        listenerUnavailable={listenerUnavailable}
-        comboCurrentlyHeld={comboCurrentlyHeld}
-        shortcutDetected={shortcutDetected}
-      />
-    </Box>
+    <KeybindingsStatusLabel
+      isListening={isListening}
+      listenerUnavailable={listenerUnavailable}
+      comboCurrentlyHeld={comboCurrentlyHeld}
+      shortcutDetected={shortcutDetected}
+    />
 
     <KeycapWell
       isListening={isListening}

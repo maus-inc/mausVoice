@@ -117,7 +117,7 @@ const MicCardHeading = ({
       variant="body2"
       sx={{ fontWeight: 520, color: "text.secondary" }}
     >
-      <FormattedMessage defaultMessage="Do the waves respond to your voice?" />
+      <FormattedMessage defaultMessage="Listening" />
     </Typography>
   );
 };
@@ -188,6 +188,56 @@ const MicCheckAlerts = ({
   </>
 );
 
+const MeterBar = ({
+  index,
+  pxHeight,
+  isActiveBar,
+  barBg,
+  breathe,
+  reducedMotion,
+}: {
+  index: number;
+  pxHeight: number;
+  isActiveBar: boolean;
+  barBg: string;
+  breathe: boolean;
+  reducedMotion: boolean;
+}) => {
+  const scale = Math.max(0.08, Math.min(1, pxHeight / 148));
+  return (
+    <Box
+      sx={{
+        flex: "1 1 0",
+        maxWidth: 5,
+        minWidth: 2,
+        height: "148px",
+        borderRadius: RADIUS_PILL,
+        bgcolor: barBg,
+        opacity: isActiveBar ? 0.45 + METER_ENVELOPE[index] * 0.55 : 0.72,
+        transformOrigin: "center",
+        transform: `scaleY(${scale})`,
+        "@keyframes micIdleWave": {
+          "0%, 100%": {
+            transform: `scaleY(${Math.max(0.06, scale * 0.65)})`,
+          },
+          "50%": {
+            transform: `scaleY(${Math.min(0.45, scale * 1.45)})`,
+          },
+        },
+        animation: breathe
+          ? `micIdleWave ${1.6 + (index % 5) * 0.22}s ${(index * 0.06).toFixed(2)}s ease-in-out infinite`
+          : "none",
+        transition: reducedMotion
+          ? "none"
+          : cssTransition(
+              "transform, background-color, opacity",
+              duration.fast,
+            ),
+      }}
+    />
+  );
+};
+
 const AcousticBarMeter = ({
   audioLevels,
   isRecording,
@@ -215,12 +265,8 @@ const AcousticBarMeter = ({
   );
 
   const barHeights = METER_ENVELOPE.map((shape, index) => {
-    if (startError) {
-      return Math.round(6 + shape * 10);
-    }
-    if (!isRecording || isStarting) {
-      return Math.round(8 + shape * 34);
-    }
+    if (startError) return Math.round(6 + shape * 10);
+    if (!isRecording || isStarting) return Math.round(8 + shape * 34);
     const sampleIdx =
       audioLevels.length > 0
         ? Math.floor((index / METER_BAR_COUNT) * audioLevels.length)
@@ -242,6 +288,9 @@ const AcousticBarMeter = ({
     : isDark
       ? highlight(0.28)
       : ink(0.22);
+  const isActiveBar =
+    isRecording && !startError && (energy > 0.04 || signalDetected);
+  const breathe = isRecording && !startError && !isActiveBar && !reducedMotion;
 
   return (
     <Stack spacing={2.5} sx={{ width: "100%", alignItems: "center", py: 3 }}>
@@ -257,33 +306,17 @@ const AcousticBarMeter = ({
           gap: "4px",
         }}
       >
-        {barHeights.map((pxHeight, index) => {
-          const isActiveBar =
-            isRecording && !startError && (energy > 0.04 || signalDetected);
-          const barBg = isActiveBar ? activeColor : restingColor;
-          return (
-            <Box
-              key={index}
-              sx={{
-                flex: "1 1 0",
-                maxWidth: 5,
-                minWidth: 2,
-                height: `${Math.min(148, pxHeight)}px`,
-                borderRadius: RADIUS_PILL,
-                bgcolor: barBg,
-                opacity: isActiveBar
-                  ? 0.45 + METER_ENVELOPE[index] * 0.55
-                  : 0.72,
-                transition: reducedMotion
-                  ? "none"
-                  : cssTransition(
-                      "height, background-color, opacity",
-                      duration.fast,
-                    ),
-              }}
-            />
-          );
-        })}
+        {barHeights.map((pxHeight, index) => (
+          <MeterBar
+            key={index}
+            index={index}
+            pxHeight={pxHeight}
+            isActiveBar={isActiveBar}
+            barBg={isActiveBar ? activeColor : restingColor}
+            breathe={breathe}
+            reducedMotion={reducedMotion}
+          />
+        ))}
       </Box>
 
       {/* Precision acoustic calibration ticks */}

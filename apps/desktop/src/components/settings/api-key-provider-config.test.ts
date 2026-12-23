@@ -56,7 +56,10 @@ const firstCallArgOf = (
   return call[0] as Record<string, unknown>;
 };
 import { API_KEY_PROVIDERS } from "@maus-inc/types";
-import { getProviderFormConfig } from "./api-key-provider-config";
+import {
+  getProviderFormConfig,
+  getProviderTransportScheme,
+} from "./api-key-provider-config";
 
 describe("provider form config coverage", () => {
   // Regression: `gladia` was a valid ApiKeyProvider with no STANDARD_PROVIDERS
@@ -184,5 +187,34 @@ describe("provider test-integration transport", () => {
     expect(
       firstCallArgOf(spy, "openaiCompatibleTestIntegration").customFetch,
     ).toBeDefined();
+  });
+});
+
+describe("getProviderTransportScheme", () => {
+  it("reports https for standard cloud providers", () => {
+    expect(getProviderTransportScheme("deepgram", null)).toBe("https");
+    expect(getProviderTransportScheme("groq", undefined)).toBe("https");
+  });
+
+  it("reports http for Speaches default localhost URL", () => {
+    expect(getProviderTransportScheme("speaches", null)).toBe("http");
+  });
+
+  it("reflects custom endpoint schemes accurately", () => {
+    expect(
+      getProviderTransportScheme("speaches", "https://stt.internal.example"),
+    ).toBe("https");
+    expect(
+      getProviderTransportScheme("openai-compatible", "http://10.0.0.5:8080"),
+    ).toBe("http");
+    expect(
+      getProviderTransportScheme("azure", "https://example.openai.azure.com"),
+    ).toBe("https");
+  });
+
+  it("returns null when the scheme is unknown or malformed", () => {
+    expect(getProviderTransportScheme(null, null)).toBeNull();
+    expect(getProviderTransportScheme("azure", null)).toBeNull();
+    expect(getProviderTransportScheme("speaches", "not-a-url")).toBeNull();
   });
 });

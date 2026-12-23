@@ -1,4 +1,11 @@
-import { Box, Button, Stack, Typography, useTheme } from "@mui/material";
+import {
+  Box,
+  Button,
+  Stack,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
 import { useEffect } from "react";
 import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
@@ -6,16 +13,33 @@ import { resetOnboarding } from "../../actions/onboarding.actions";
 import { clearGotStartedAt } from "../../actions/user.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
-import { cssTransition, duration } from "../../styles/motion";
+import {
+  cssEase,
+  cssTransition,
+  duration,
+  easeOutQuint,
+  reducedMotionQuery,
+} from "../../styles/motion";
 import { RADIUS_INPUT } from "../../styles/radii";
 import { getShouldGoToOnboarding } from "../../utils/user.utils";
 import { Logo } from "../common/Logo";
 import { getOnboardingPrimaryButtonSx } from "../onboarding/onboarding-styles";
 import { VectorField } from "./VectorField";
 
+const cssRiseSx = (reducedMotion: boolean, delayMs: number, yPx = 8) => ({
+  "@keyframes welcomeSettle": {
+    from: { opacity: 0.92, transform: `translateY(${yPx}px)` },
+    to: { opacity: 1, transform: "translateY(0)" },
+  },
+  animation: reducedMotion
+    ? "none"
+    : `welcomeSettle 320ms ${delayMs}ms ${cssEase(easeOutQuint)} both`,
+});
+
 export default function WelcomePage() {
   const theme = useTheme();
   const isDark = useIsDarkMode();
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
   const nav = useNavigate();
   const shouldGotoOnboarding = useAppStore(getShouldGoToOnboarding);
 
@@ -69,7 +93,14 @@ export default function WelcomePage() {
           }}
         >
           <Stack spacing={2} sx={{ alignItems: "center" }}>
-            <Stack direction="row" spacing={1.75} sx={{ alignItems: "center" }}>
+            <Stack
+              direction="row"
+              spacing={1.75}
+              sx={{
+                alignItems: "center",
+                ...cssRiseSx(reducedMotion, 0, 10),
+              }}
+            >
               <Logo width="3.75rem" height="3.75rem" />
               <Typography
                 component="h1"
@@ -91,6 +122,7 @@ export default function WelcomePage() {
                 lineHeight: 1.5,
                 color: "text.secondary",
                 letterSpacing: "-0.01em",
+                ...cssRiseSx(reducedMotion, 45, 7),
               }}
             >
               <FormattedMessage defaultMessage="Voice is your new keyboard." />
@@ -99,7 +131,12 @@ export default function WelcomePage() {
 
           <Stack
             spacing={1.25}
-            sx={{ alignItems: "center", width: "100%", maxWidth: 264 }}
+            sx={{
+              alignItems: "center",
+              width: "100%",
+              maxWidth: 264,
+              ...cssRiseSx(reducedMotion, 90, 6),
+            }}
           >
             <Button
               variant="contained"
