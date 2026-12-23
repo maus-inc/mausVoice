@@ -481,25 +481,44 @@ impl PillStartup {
             match inner.phase.clone() {
                 PillPhase::Starting => {
                     if inner.queued.len() >= MAX_QUEUED_PILL_MESSAGES {
-                        if !inner.overflow_reported {
-                            inner.overflow_reported = true;
-                            log::warn!(
-                                "Dropping pill messages: more than {MAX_QUEUED_PILL_MESSAGES} \
-                                 were queued before the pill reported ready"
-                            );
-                        }
-                        // A dropped level is one skipped frame, but a dropped
-                        // control message is a promise the caller keeps. A
-                        // forget or reset that reports `Queued` while it was
-                        // dropped leaves its erase declaration outstanding, and
-                        // the closed latch discards every saved position for
-                        // the rest of the launch.
-                        return match kind {
-                            PillMessageKind::Control => Routed::Failed(format!(
-                                "the pill message queue is full ({MAX_QUEUED_PILL_MESSAGES})"
-                            )),
-                            PillMessageKind::Levels => Routed::Queued,
+                        // A dropped level is one skipped frame. A control frame
+                        // is state the caller keeps a promise about: a dropped
+                        // phase leaves the pill rendering the previous one, and
+                        // a dropped forget or reset leaves its erase
+                        // declaration outstanding, which closes the saved
+                        // position latch for the rest of the launch. So a
+                        // control frame makes room by evicting the oldest
+                        // level, and only a queue with no level to evict
+                        // rejects it.
+                        let evictable = if kind == PillMessageKind::Control {
+                            inner
+                                .queued
+                                .iter()
+                                .position(|(_, queued)| *queued == PillMessageKind::Levels)
+                        } else {
+                            None
                         };
+                        match evictable {
+                            Some(index) => {
+                                inner.queued.remove(index);
+                            }
+                            None => {
+                                if !inner.overflow_reported {
+                                    inner.overflow_reported = true;
+                                    log::warn!(
+                                        "Dropping pill messages: more than \
+                                         {MAX_QUEUED_PILL_MESSAGES} were queued before the pill \
+                                         reported ready"
+                                    );
+                                }
+                                return match kind {
+                                    PillMessageKind::Control => Routed::Failed(format!(
+                                        "the pill message queue is full ({MAX_QUEUED_PILL_MESSAGES})"
+                                    )),
+                                    PillMessageKind::Levels => Routed::Queued,
+                                };
+                            }
+                        }
                     }
                     inner.queued.push((message.to_string(), kind));
                     return Routed::Queued;
@@ -539,11 +558,17 @@ impl PillStartup {
                 Some(pill) => {
                     for (message, kind) in &batch {
                         if let Err(err) = send_to_pill(&pill, message, *kind) {
-                            // The pill is still managed, so a saved-position
-                            // report may be on its way that predates the clear
-                            // this frame carried. Its declaration stays until
-                            // the pill answers or the reader stops.
                             log::error!("Failed to deliver a queued pill message: {err}");
+                            // A live reader may still answer with a report that
+                            // predates the clear this frame carried, so the
+                            // declaration stays until that answer or the
+                            // reader stops. A reader that has already stopped
+                            // withdrew every declaration when it stopped, which
+                            // was before this one was made, so nothing is left
+                            // to withdraw it.
+                            if !pill.reader_running.load(Ordering::Acquire) {
+                                withdraw_queued_erase(message);
+                            }
                         }
                     }
                 }
@@ -2863,6 +2888,9 @@ mod pill_startup_tests {
 
     #[test]
     fn a_failed_startup_drops_the_queue_and_reports_no_pill() {
+        // Settling as unavailable withdraws every erase declaration, so
+        // this test must hold the process-wide latch turn.
+        let _turn = crate::pill_position::take_latch();
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
         let startup = Arc::new(PillStartup::new());
@@ -2908,6 +2936,9 @@ mod pill_startup_state_tests {
 
     #[test]
     fn a_settled_startup_returns_without_waiting_for_the_timeout() {
+        // Settling as unavailable withdraws every erase declaration, so
+        // this test must hold the process-wide latch turn.
+        let _turn = crate::pill_position::take_latch();
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
         let startup = Arc::new(PillStartup::new());
@@ -2941,7 +2972,7 @@ mod pill_startup_state_tests {
     }
 
     #[test]
-    fn a_control_message_that_does_not_fit_is_reported_instead_of_queued() {
+    fn a_control_message_evicts_a_queued_level_when_the_queue_is_full() {
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
         let startup = Arc::new(PillStartup::new());
@@ -2953,16 +2984,47 @@ mod pill_startup_state_tests {
                 Routed::Queued
             );
         }
-        // A dropped level is one skipped frame, but a forget or reset that
-        // reported `Queued` while it was dropped would leave its erase
-        // declaration outstanding and close the saved-position latch for the
-        // rest of the launch.
-        assert!(matches!(
+        // A dropped level is one skipped frame, but a dropped phase leaves the
+        // pill rendering the previous one and a dropped forget or reset closes
+        // the saved-position latch for the rest of the launch. The control
+        // frame is kept and the oldest level goes instead.
+        assert_eq!(
             startup.deliver(
                 &handle,
                 r#"{"type":"forget_position","ack":7}"#,
                 PillMessageKind::Control
             ),
+            Routed::Queued
+        );
+        let inner = startup.lock();
+        assert_eq!(inner.queued.len(), super::MAX_QUEUED_PILL_MESSAGES);
+        assert_eq!(
+            inner.queued.last().map(|(message, _)| message.as_str()),
+            Some(r#"{"type":"forget_position","ack":7}"#)
+        );
+        assert!(
+            inner.queued.iter().all(|(message, _)| message != "frame 0"),
+            "the oldest level must be the frame that makes room"
+        );
+    }
+
+    #[test]
+    fn a_control_message_is_rejected_only_when_no_level_is_left_to_evict() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        handle.manage(startup.clone());
+
+        for index in 0..super::MAX_QUEUED_PILL_MESSAGES {
+            assert_eq!(
+                startup.deliver(&handle, &format!("frame {index}"), PillMessageKind::Control),
+                Routed::Queued
+            );
+        }
+        // Nothing replaceable is left, so the caller has to be told its frame
+        // did not go: a silent drop would leave its declaration outstanding.
+        assert!(matches!(
+            startup.deliver(&handle, "one more", PillMessageKind::Control),
             Routed::Failed(_)
         ));
         assert_eq!(startup.lock().queued.len(), super::MAX_QUEUED_PILL_MESSAGES);
@@ -2970,6 +3032,9 @@ mod pill_startup_state_tests {
 
     #[test]
     fn a_missing_binary_publishes_its_own_reason() {
+        // Settling as unavailable withdraws every erase declaration, so
+        // this test must hold the process-wide latch turn.
+        let _turn = crate::pill_position::take_latch();
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
 
@@ -2983,6 +3048,9 @@ mod pill_startup_state_tests {
 
     #[test]
     fn a_starting_pill_counts_as_running() {
+        // Settling as unavailable withdraws every erase declaration, so
+        // this test must hold the process-wide latch turn.
+        let _turn = crate::pill_position::take_latch();
         let app = tauri::test::mock_app();
         let handle = app.handle().clone();
         let startup = Arc::new(PillStartup::new());
@@ -3130,6 +3198,33 @@ mod pill_startup_state_tests {
 
     // Spawns `cat`, which is not present on every platform the app ships.
     #[cfg(unix)]
+    fn pill_without_writer(reader_running: bool) -> Arc<super::PillProcess> {
+        let child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the child the drain writes to");
+        Arc::new(super::PillProcess {
+            _child: std::sync::Mutex::new(child),
+            // No writer, so the drain's write fails the way a broken pipe does.
+            stdin: std::sync::Mutex::new(None),
+            reader_running: std::sync::atomic::AtomicBool::new(reader_running),
+        })
+    }
+
+    #[cfg(unix)]
+    fn reap(process: &Arc<super::PillProcess>) {
+        let mut child = process
+            ._child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    // Spawns `cat`, which is not present on every platform the app ships.
+    #[cfg(unix)]
     #[test]
     fn a_queued_forget_the_managed_pill_missed_keeps_its_declaration() {
         // The pill is still the managed process, so it may already have a
@@ -3140,18 +3235,7 @@ mod pill_startup_state_tests {
         let _turn = crate::pill_position::take_latch();
         let app = tauri::test::mock_app();
         let (handle, startup, declaration) = declared_startup(&app);
-        let child = std::process::Command::new("cat")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .expect("spawn the child the drain writes to");
-        let process = Arc::new(super::PillProcess {
-            _child: std::sync::Mutex::new(child),
-            // No writer, so the drain's write fails the way a broken pipe does.
-            stdin: std::sync::Mutex::new(None),
-            reader_running: std::sync::atomic::AtomicBool::new(true),
-        });
+        let process = pill_without_writer(true);
 
         queue_forget(&startup, &handle, declaration);
         handle.manage(process.clone());
@@ -3162,11 +3246,30 @@ mod pill_startup_state_tests {
             crate::pill_position::outstanding_erases().contains(&declaration),
             "a clear the running pill never received lost its latch protection"
         );
-        let mut child = process
-            ._child
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _ = child.kill();
-        let _ = child.wait();
+        reap(&process);
+    }
+
+    // Spawns `cat`, which is not present on every platform the app ships.
+    #[cfg(unix)]
+    #[test]
+    fn a_queued_forget_a_stopped_reader_cannot_answer_withdraws_its_declaration() {
+        // The reader withdrew every declaration when it stopped, which was
+        // before this one was made, so nothing else can withdraw it. Leaving it
+        // declared would discard every later position save for the launch.
+        let _turn = crate::pill_position::take_latch();
+        let app = tauri::test::mock_app();
+        let (handle, startup, declaration) = declared_startup(&app);
+        let process = pill_without_writer(false);
+
+        queue_forget(&startup, &handle, declaration);
+        handle.manage(process.clone());
+
+        startup.settle_ready(&handle);
+
+        assert!(
+            !crate::pill_position::outstanding_erases().contains(&declaration),
+            "a clear no reader can answer must withdraw its declaration"
+        );
+        reap(&process);
     }
 }
