@@ -12,14 +12,14 @@ export const STAGE_MIN_VISIBLE_MS = 450;
 
 type Timer = ReturnType<typeof setTimeout>;
 
-export type PillStageSequenceOptions = {
+type PillStageSequenceOptions = {
   minVisibleMs?: number;
   now?: () => number;
   setTimer?: (run: () => void, delayMs: number) => Timer;
   clearTimer?: (timer: Timer) => void;
 };
 
-export type PillStageSequencer = {
+type PillStageSequencer = {
   send: (text: string | null) => void;
 };
 

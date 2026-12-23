@@ -44,16 +44,16 @@ after a take.
 
 ## Consequences
 
-- A label that arrives while the pill holds nothing paints at once, and the newest label of
-  a burst always reaches the pill. An intermediate label superseded inside the same hold
-  window collapses into that newest label and is never painted. That is the trade the burst
-  rule makes: the pill names the step actually running instead of replaying a queue after
-  it.
-- A step that held the pill for longer than 450 ms loses nothing, because its label never
-  overlaps the next one.
+- A label that arrives while the pill holds nothing paints at once. One label waits at a
+  time, so a burst is never replayed: a label superseded before its turn never paints, and
+  a short stage inside a burst can be skipped entirely. That is the trade the burst rule
+  makes: the pill names the step actually running instead of replaying a queue after it.
+- A waiting label can paint later than its own step began, and it can be dropped before it
+  paints, either by a newer label or by the clear at the end of the take. A clear also cuts
+  short the label on screen, because it is never held. The hold bounds how long a label
+  stays up, and it never delays the moment the work ends.
 - Rapid takes do not inherit a queue: a new take paints its first label at once.
-- A step that finishes inside 450 ms of the take's end can still be replaced by the clear
-  before it is painted. Should that read badly, the next move is to hold the clear for one
+- Should a dropped or shortened label read badly, the next move is to hold the clear for one
   bounded hold, not to grow the number here.
 - The renderer side is covered by `apps/desktop/src/utils/__tests__/pill-stage-sequence.test.ts`
   and `apps/desktop/src/utils/__tests__/overlay.utils.test.ts`. The first asserts the paint
