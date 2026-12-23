@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { VoquillMigrationReport } from "@maus-inc/desktop-native-apis";
-import type { ApiKey, Tone } from "@maus-inc/types";
+import type { ApiKey, PostProcessingMode, Tone } from "@maus-inc/types";
 import { ThemeProvider } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -250,7 +250,7 @@ describe("AiModelsSettingsPage", () => {
   };
 
   const setPostProcessing = (
-    mode: "api" | "none" | null,
+    mode: PostProcessingMode | null,
     selectedApiKeyId: string | null,
     postProcessingModel: string | null = null,
   ) => {
@@ -324,6 +324,33 @@ describe("AiModelsSettingsPage", () => {
     // and it says what happens instead.
     expect(off.textContent).not.toContain("Gemini");
     expect(off.textContent).toContain("Built-in styles still run");
+
+    act(() => setPostProcessing("api", "key-groq"));
+
+    expect(rowOf("ai_post_processing").textContent).toContain("Groq");
+  });
+
+  it("reports Local post processing as running on this computer, and the provider again when switched back", () => {
+    // The reported defect: Local left the row naming the provider the switch
+    // had moved away from, because the resolver had no Local case and fell
+    // through to the credential checks. Every switch re-answers from the store
+    // without a reload, so the row follows the segmented control both ways.
+    setKeys([
+      makeKey({ id: "key-groq", name: "Personal Groq", provider: "groq" }),
+    ]);
+    setPostProcessing("api", "key-groq");
+    render();
+
+    expect(rowOf("ai_post_processing").textContent).toContain("Groq");
+
+    act(() => setPostProcessing("local", "key-groq"));
+
+    const local = rowOf("ai_post_processing");
+    expect(local.textContent).toContain("On this computer");
+    expect(local.textContent).toContain(
+      "runs on this computer, with no API key",
+    );
+    expect(local.textContent).not.toContain("Groq");
 
     act(() => setPostProcessing("api", "key-groq"));
 

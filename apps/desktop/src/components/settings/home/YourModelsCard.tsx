@@ -1,4 +1,8 @@
-import type { ApiKeyProvider, PostProcessingMode } from "@maus-inc/types";
+import type {
+  ApiKeyProvider,
+  PostProcessingMode,
+  TranscriptionMode,
+} from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import type { LucideIcon } from "lucide-react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
@@ -224,19 +228,62 @@ const optionalCapabilitySummaryOf = (
     : apiSummaryOf(key, "post-processing", dispatches, copy);
 
 /**
+ * Transcription has two modes, and the local one answers from the downloaded
+ * model rather than a key. The switch covers the whole union, so a third mode
+ * cannot fall through to the provider branch and name a key it is not using.
+ */
+const transcriptionSummaryOf = (
+  mode: TranscriptionMode,
+  local: ModelSummary,
+  key: SettingsApiKey | null,
+  dispatches: boolean,
+  copy: SummaryCopy,
+): ModelSummary => {
+  switch (mode) {
+    case "local":
+      return local;
+    case "api":
+      return apiSummaryOf(key, "transcription", dispatches, copy);
+    default: {
+      const _exhaustive: never = mode;
+      return _exhaustive;
+    }
+  }
+};
+
+/**
  * Post processing has three modes where the other capabilities have two, and
  * the on-device engine is not a provider: it runs here, with no key and no
  * network, so it must not read "Not configured".
+ *
+ * The switch covers the whole mode union. The AI and models page reads the
+ * same three answers from `resolveAiProviderSummary`; this row presents them in
+ * two lines, and both surfaces are exhaustive so a mode added later cannot fall
+ * through to the provider branch and report a key the app is not using.
  */
 const postProcessingSummaryOf = (
   mode: PostProcessingMode,
   key: SettingsApiKey | null,
   dispatches: boolean,
   copy: SummaryCopy,
-): ModelSummary =>
-  mode === "local"
-    ? { model: copy.localEngine, location: copy.onThisComputer, tone: "active" }
-    : optionalCapabilitySummaryOf(mode === "none", key, dispatches, copy);
+): ModelSummary => {
+  switch (mode) {
+    case "local":
+      return {
+        model: copy.localEngine,
+        location: copy.onThisComputer,
+        tone: "active",
+      };
+    case "none":
+      return { model: copy.off, location: null, tone: "inactive" };
+    case "api":
+      return apiSummaryOf(key, "post-processing", dispatches, copy);
+    default: {
+      const _exhaustive: never = mode;
+      return _exhaustive;
+    }
+  }
+};
 
 /**
  * Leading mark helper audited by `settings-row-icon-coverage.test.ts`.
@@ -336,25 +383,23 @@ export const YourModelsCard = ({
     localEngine: intl.formatMessage({ defaultMessage: "Local engine" }),
   };
 
-  const transcriptionSummary =
-    transcriptionMode === "local"
-      ? localTranscriptionSummary(
-          intl,
-          transcriptionModel,
-          {
-            downloaded: transcriptionDownloaded,
-            checked: transcriptionChecked,
-            selectable: transcriptionSelectable,
-            loaded: transcriptionStatusesLoaded,
-          },
-          copy,
-        )
-      : apiSummaryOf(
-          transcriptionKey,
-          "transcription",
-          transcriptionDispatches,
-          copy,
-        );
+  const transcriptionSummary = transcriptionSummaryOf(
+    transcriptionMode,
+    localTranscriptionSummary(
+      intl,
+      transcriptionModel,
+      {
+        downloaded: transcriptionDownloaded,
+        checked: transcriptionChecked,
+        selectable: transcriptionSelectable,
+        loaded: transcriptionStatusesLoaded,
+      },
+      copy,
+    ),
+    transcriptionKey,
+    transcriptionDispatches,
+    copy,
+  );
 
   const postProcessingSummary = postProcessingSummaryOf(
     postProcessingMode,
