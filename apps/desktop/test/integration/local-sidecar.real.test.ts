@@ -5,8 +5,9 @@
 // Tauri shell and path adapters are replaced; every request, retry, timeout
 // and payload is the code the app runs.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { parseWavFile } from "../helpers/wav.utils";
 
 const binary = process.env.MAUS_LOCAL_SIDECAR_BIN;
 const modelsParent = process.env.MAUS_LOCAL_SIDECAR_MODELS;
@@ -57,25 +58,29 @@ vi.mock("../../src/utils/tauri-shell.utils", () => ({
 const { LocalTranscriptionSidecar } =
   await import("../../src/sidecars/local-transcription.sidecar");
 
-const samples = (() => {
-  const wav = readFileSync("test/assets/transcript-0.wav");
-  const data = wav.subarray(44);
-  const out = new Float32Array(data.length / 2);
-  for (let i = 0; i < out.length; i += 1)
-    out[i] = data.readInt16LE(i * 2) / 32768;
-  return out;
-})();
+const { samples, sampleRate } = parseWavFile(
+  readFileSync("test/assets/transcript-0.wav"),
+);
 
 describe.runIf(Boolean(binary && modelsParent))(
   "real sidecar transcription through the desktop client",
   () => {
     it("returns the transcript for a 44 second clip", async () => {
+      // A missing model makes the sidecar download it, which turns this test
+      // into a network call. Fail here instead, with the path it looked for.
+      const modelFile = `${modelsParent}/transcription-models/ggml-tiny.bin`;
+      if (!existsSync(modelFile)) {
+        throw new Error(
+          `MAUS_LOCAL_SIDECAR_MODELS must contain transcription-models/ggml-tiny.bin, missing ${modelFile}`,
+        );
+      }
+
       const sidecar = new LocalTranscriptionSidecar("cpu");
       try {
         const result = await sidecar.transcribe({
           model: "tiny",
           samples,
-          sampleRate: 44_100,
+          sampleRate,
           preferGpu: false,
           signal: new AbortController().signal,
         });
