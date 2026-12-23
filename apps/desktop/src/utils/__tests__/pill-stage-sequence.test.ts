@@ -113,6 +113,15 @@ describe("pill stage sequencing", () => {
     expect(painted).toEqual(["Transcribing"]);
   });
 
+  it("ignores a repeat of the label already waiting", () => {
+    const { sequencer, painted, advance } = harness();
+    sequencer.send("Transcribing");
+    sequencer.send("Polishing");
+    sequencer.send("Polishing");
+    advance(STAGE_MIN_VISIBLE_MS);
+    expect(painted).toEqual(["Transcribing", "Polishing"]);
+  });
+
   it("drops a queued label when the newest request is the one on screen", () => {
     const { sequencer, painted, advance } = harness();
     sequencer.send("Finalizing audio");
