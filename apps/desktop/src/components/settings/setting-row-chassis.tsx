@@ -26,8 +26,11 @@ const settingsCardBorderWidth = 1;
 /** The horizontal inset a row takes inside its card, in theme spacing units. */
 const settingsRowInset = 2;
 
-/** The gap between a row's leading mark and the words beside it, in spacing units. */
-export const settingsRowLabelGap = 2;
+/**
+ * The gap inside a settings row, in spacing units: between its leading mark and
+ * the words beside it, and between its words and its control.
+ */
+export const settingsRowInnerGap = 2;
 
 /** The distance from the card's outside edge to the row's content edge. */
 export const settingsCardContentInset = (theme: Theme): string =>
@@ -49,7 +52,7 @@ const settingsRowLeadingSlotWidth = 24;
 export const rowSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
-  gap: 2,
+  gap: settingsRowInnerGap,
   width: "100%",
   minHeight: 56,
   px: settingsRowInset,
@@ -249,7 +252,7 @@ const dangerGlyphSx: SystemStyleObject<Theme> = { color: "error.main" };
 const settingRowLabelSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
-  gap: settingsRowLabelGap,
+  gap: settingsRowInnerGap,
   flexGrow: 1,
   minWidth: 0,
   // The identity row's avatar is wider than the glyph lane and is meant to
