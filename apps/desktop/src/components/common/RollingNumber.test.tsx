@@ -42,10 +42,51 @@ describe("RollingNumber", () => {
     container.remove();
   });
 
-  it("renders the current value without wheels when nothing changed", () => {
+  it("renders the current value in stationary windows when nothing changed", () => {
     render(12_340, 12_340);
 
-    expect(container.textContent).toBe("12,340");
+    expect(
+      container.querySelector('[data-testid="rolling-number-accessible"]')
+        ?.textContent,
+    ).toBe("12,340");
+    expect(wheels("static")).toHaveLength(5);
+    expect(wheels("rolling")).toHaveLength(0);
+    expect(wheels("entering")).toHaveLength(0);
+    expect(wheels("leaving")).toHaveLength(0);
+  });
+
+  it("gives every digit the tall fading window, settled or rolling", () => {
+    render(1_234, 1_236);
+
+    const windows = container.querySelectorAll<HTMLElement>(
+      "[data-odometer-window]",
+    );
+    expect(windows).toHaveLength(4);
+    for (const window of windows) {
+      expect(window.style.height).toBe("1.5em");
+      expect(window.style.marginTop).toBe("-0.25em");
+      expect(window.style.overflow).toBe("hidden");
+      expect(window.style.maskImage).toContain("30%");
+      expect(window.style.maskImage).toContain("70%");
+    }
+  });
+
+  it("shows a value that had no prior number in stationary windows", () => {
+    render(null, 1_234);
+
+    expect(wheels("static")).toHaveLength(4);
+    expect(wheels("rolling")).toHaveLength(0);
+    expect(wheels("entering")).toHaveLength(0);
+    expect(
+      container.querySelector('[data-testid="rolling-number-accessible"]')
+        ?.textContent,
+    ).toBe("1,234");
+  });
+
+  it("renders negative values as plain text without windows", () => {
+    render(5, -3);
+
+    expect(container.textContent).toBe("-3");
     expect(container.querySelector("[data-odometer-digit]")).toBeNull();
   });
 
