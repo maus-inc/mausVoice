@@ -8,6 +8,7 @@ import {
 } from "@mui/material";
 import { keyframes } from "@mui/material/styles";
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -142,6 +143,7 @@ const useHeatmapPresentation = (
 };
 
 const heatmapGridSx = (weekCount: number) => ({
+  position: "relative" as const,
   display: "grid",
   gridTemplateColumns: `repeat(${weekCount}, ${activityHeatmapGeometry.cellSize}px)`,
   gridTemplateRows: `repeat(7, ${activityHeatmapGeometry.cellSize}px)`,
@@ -383,6 +385,22 @@ const ActivityHeatmapSkeleton = ({
   );
 };
 
+type HoveredCell = {
+  date: string;
+  wordCount: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * MUI's default touch schedule, reproduced because one delegated anchor drives
+ * the tooltip instead of one Tooltip per cell.
+ */
+const TOOLTIP_TOUCH_OPEN_MS = 700;
+const TOOLTIP_TOUCH_CLOSE_MS = 1500;
+
 const ActivityHeatmapGrid = ({
   grid,
   colors,
@@ -399,6 +417,11 @@ const ActivityHeatmapGrid = ({
   prefersReducedMotion: boolean;
 }) => {
   const theme = useTheme();
+  const [hovered, setHovered] = useState<HoveredCell | null>(null);
+  const [open, setOpen] = useState(false);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const touchOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Heatmap cells are 10px squares, so the tooltip sits over neighboring rows.
   // Non-interactive poppers with instant exit keep pointer sweeps unobstructed.
@@ -415,6 +438,83 @@ const ActivityHeatmapGrid = ({
     [prefersReducedMotion],
   );
 
+  const clearTouchTimers = () => {
+    if (touchOpenTimer.current !== null) {
+      clearTimeout(touchOpenTimer.current);
+      touchOpenTimer.current = null;
+    }
+    if (touchCloseTimer.current !== null) {
+      clearTimeout(touchCloseTimer.current);
+      touchCloseTimer.current = null;
+    }
+  };
+
+  useEffect(() => clearTouchTimers, []);
+
+  const cellAt = (target: EventTarget | null): HTMLElement | null => {
+    if (!(target instanceof HTMLElement)) return null;
+    const cell = target.closest<HTMLElement>('[data-testid="activity-day"]');
+    return cell && gridRef.current?.contains(cell) ? cell : null;
+  };
+
+  const showCell = (cell: HTMLElement) => {
+    if (cell.dataset.future === "true") {
+      setOpen(false);
+      return;
+    }
+    setHovered({
+      date: cell.dataset.date ?? "",
+      wordCount: Number(cell.dataset.wordCount ?? "0"),
+      left: cell.offsetLeft,
+      top: cell.offsetTop,
+      width: cell.offsetWidth,
+      height: cell.offsetHeight,
+    });
+    setOpen(true);
+  };
+
+  const hide = () => {
+    clearTouchTimers();
+    setOpen(false);
+  };
+
+  const handleMouseOver = (event: React.MouseEvent<HTMLDivElement>) => {
+    const cell = cellAt(event.target);
+    if (cell) showCell(cell);
+  };
+
+  const handleMouseOut = (event: React.MouseEvent<HTMLDivElement>) => {
+    const to = cellAt(event.relatedTarget);
+    // Moving between live cells updates the anchor on the next mouseover.
+    // Leaving for a future cell or anything outside the grid closes it.
+    if (to && to.dataset.future !== "true") return;
+    hide();
+  };
+
+  const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    const cell = cellAt(event.target);
+    if (!cell) return;
+    clearTouchTimers();
+    touchOpenTimer.current = setTimeout(() => {
+      touchOpenTimer.current = null;
+      showCell(cell);
+    }, TOOLTIP_TOUCH_OPEN_MS);
+  };
+
+  const handleTouchEnd = () => {
+    if (touchOpenTimer.current !== null) {
+      clearTimeout(touchOpenTimer.current);
+      touchOpenTimer.current = null;
+    }
+    if (touchCloseTimer.current !== null) {
+      clearTimeout(touchCloseTimer.current);
+    }
+    touchCloseTimer.current = setTimeout(() => {
+      touchCloseTimer.current = null;
+      setOpen(false);
+    }, TOOLTIP_TOUCH_CLOSE_MS);
+  };
+
   return (
     <ActivityHeatmapFrame
       weekdayRows={weekdayRows}
@@ -422,72 +522,89 @@ const ActivityHeatmapGrid = ({
       interactive
     >
       <Box
+        ref={gridRef}
         role="img"
         aria-label={accessibleSummary}
+        onMouseOver={handleMouseOver}
+        onMouseOut={handleMouseOut}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         sx={heatmapGridSx(grid.weeks.length)}
       >
         {grid.weeks.flatMap((week, weekIndex) =>
           week.map((cell, dayIndex) => (
-            <Tooltip
+            <Box
               key={cell.localDate}
-              title={
-                cell.isFuture
-                  ? ""
-                  : describeCell(cell.localDate, cell.wordCount)
-              }
-              arrow
-              placement="top"
-              disableInteractive
-              disableHoverListener={cell.isFuture}
-              enterDelay={0}
-              enterNextDelay={0}
-              leaveDelay={0}
-              slotProps={tooltipSlotProps}
-            >
-              <Box
-                aria-hidden="true"
-                data-date={cell.localDate}
-                data-word-count={cell.wordCount}
-                data-intensity={cell.intensity}
-                data-testid="activity-day"
-                sx={{
-                  gridColumn: weekIndex + 1,
-                  gridRow: dayIndex + 1,
-                  width: activityHeatmapGeometry.cellSize,
-                  height: activityHeatmapGeometry.cellSize,
-                  borderRadius: CELL_BORDER_RADIUS,
-                  bgcolor: cell.isFuture
-                    ? "transparent"
-                    : colors[compactIntensity(cell.intensity)],
-                  outline: cell.isToday
-                    ? `1px solid ${theme.palette.text.secondary}`
-                    : "none",
-                  outlineOffset: 1,
-                  pointerEvents: cell.isFuture ? "none" : "auto",
-                  transformOrigin: "center",
-                  transition: cssTransition(
-                    "transform",
-                    duration.fast,
-                    easeOutQuint,
-                  ),
-                  "@media (hover: hover) and (pointer: fine)": cell.isFuture
-                    ? {}
-                    : {
-                        "&:hover": {
-                          transform: `scale(${activityHeatmapGeometry.cellHoverScale})`,
-                          outline: `1px solid ${theme.palette.text.primary}`,
-                          zIndex: 1,
-                        },
+              aria-hidden="true"
+              data-date={cell.localDate}
+              data-word-count={cell.wordCount}
+              data-intensity={cell.intensity}
+              data-future={cell.isFuture ? "true" : undefined}
+              data-testid="activity-day"
+              sx={{
+                gridColumn: weekIndex + 1,
+                gridRow: dayIndex + 1,
+                width: activityHeatmapGeometry.cellSize,
+                height: activityHeatmapGeometry.cellSize,
+                borderRadius: CELL_BORDER_RADIUS,
+                bgcolor: cell.isFuture
+                  ? "transparent"
+                  : colors[compactIntensity(cell.intensity)],
+                outline: cell.isToday
+                  ? `1px solid ${theme.palette.text.secondary}`
+                  : "none",
+                outlineOffset: 1,
+                pointerEvents: cell.isFuture ? "none" : "auto",
+                transformOrigin: "center",
+                transition: cssTransition(
+                  "transform",
+                  duration.fast,
+                  easeOutQuint,
+                ),
+                "@media (hover: hover) and (pointer: fine)": cell.isFuture
+                  ? {}
+                  : {
+                      "&:hover": {
+                        transform: `scale(${activityHeatmapGeometry.cellHoverScale})`,
+                        outline: `1px solid ${theme.palette.text.primary}`,
+                        zIndex: 1,
                       },
-                  "@media (prefers-reduced-motion: reduce)": {
-                    transition: "none",
-                    "&:hover": { transform: "none" },
-                  },
-                }}
-              />
-            </Tooltip>
+                    },
+                "@media (prefers-reduced-motion: reduce)": {
+                  transition: "none",
+                  "&:hover": { transform: "none" },
+                },
+              }}
+            />
           )),
         )}
+        <Tooltip
+          key={hovered?.date ?? "none"}
+          open={open}
+          onClose={() => setOpen(false)}
+          title={hovered ? describeCell(hovered.date, hovered.wordCount) : ""}
+          arrow
+          placement="top"
+          disableInteractive
+          disableHoverListener
+          enterDelay={0}
+          enterNextDelay={0}
+          leaveDelay={0}
+          slotProps={tooltipSlotProps}
+        >
+          <Box
+            aria-hidden="true"
+            sx={{
+              position: "absolute",
+              left: hovered?.left ?? 0,
+              top: hovered?.top ?? 0,
+              width: hovered?.width ?? 0,
+              height: hovered?.height ?? 0,
+              pointerEvents: "none",
+            }}
+          />
+        </Tooltip>
       </Box>
     </ActivityHeatmapFrame>
   );

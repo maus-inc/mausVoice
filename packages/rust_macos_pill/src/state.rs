@@ -275,6 +275,11 @@ pub(crate) struct PillState {
     pub(crate) ring: rust_pill_shared::RingState,
     /// The click's own press clock, kept beside the ring because the AppKit frame tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
+    /// Set by any discrete change a spring cannot report. The frame tick clears
+    /// it when it requests a paint, so an idle surface stops repainting.
+    pub(crate) dirty: Cell<bool>,
+    /// The press restore's final paint, latched by the shared gate.
+    pub(crate) settle_pending: Cell<bool>,
 
     // True from press until release, regardless of whether the long press or
     // drag survived. The move threshold cancels `long_press_active` before
@@ -288,6 +293,48 @@ pub(crate) struct PillState {
 }
 
 impl PillState {
+    /// Whether the next frame can differ from the last painted one.
+    ///
+    /// The frame tick keeps running so the springs and the pointer poll keep
+    /// sampling, but a still surface has nothing to paint. This is the same
+    /// gate Windows already used, shared so the three ports cannot drift.
+    pub(crate) fn needs_redraw(&self) -> bool {
+        rust_pill_shared::frame_needs_paint(
+            &rust_pill_shared::RedrawSignals {
+                dirty: self.dirty.get(),
+                phase_active: self.phase.get() != Phase::Idle,
+                press_active: self.press_feedback.dip(0.0) > 1e-5,
+                spring_velocities: &[
+                    self.expand_velocity.get(),
+                    self.tooltip_velocity.get(),
+                    self.panel_open_velocity.get(),
+                    self.kb_button_velocity.get(),
+                    self.draw_w_velocity.get(),
+                    self.draw_h_velocity.get(),
+                    self.flash_velocity.get(),
+                    self.cancel_velocity.get(),
+                    self.pause_velocity.get(),
+                    self.inflate_velocity.get(),
+                    self.drag_label_velocity.get(),
+                ],
+                selector_blend_velocity: self.selector_placement.borrow().blend_velocity(),
+                crossing_animating: self.crossing.borrow().animating(),
+                effects_active: self.fireworks_active.get()
+                    || self.flame_active.get()
+                    || self.flash_visible.get()
+                    || self.flash_blue_active.get()
+                    || self.transcript_has_message.get()
+                    || self.transcript_opacity.get() > 0.001,
+                ring: &self.ring,
+                long_press_active: self.long_press_active.get(),
+                dragging: self.dragging.get(),
+                assistant_active: self.assistant_active.get(),
+                review_pending: self.assistant_review.borrow().is_some(),
+            },
+            &self.settle_pending,
+        )
+    }
+
     /// Shared paint/input visibility during a selector side transition.
     pub(crate) fn tooltip_opacity(&self) -> f64 {
         rust_pill_shared::placement::tooltip_opacity(
@@ -352,6 +399,12 @@ impl PillState {
 rust_pill_shared::impl_ring_host!(
     PillState,
     SPRING_STIFFNESS,
+    /// The surface only repaints when something reports motion, so the frame
+    /// that clears the ring has to be dirtied by hand or the last painted
+    /// state lingers as a ghost.
+    fn ring_cleared(&self) {
+        self.dirty.set(true);
+    },
     fn reduced_motion(&self) -> bool {
         crate::app::reduced_motion()
     }

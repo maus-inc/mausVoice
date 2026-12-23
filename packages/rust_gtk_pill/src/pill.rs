@@ -60,6 +60,7 @@ fn drain_messages(
 ) {
     let rx = receiver.borrow();
     while let Ok(msg) = rx.try_recv() {
+        state_tick.dirty.set(true);
         match msg {
             InMessage::Phase { phase, seq } => {
                 state_tick
@@ -637,16 +638,23 @@ fn frame_tick(
         state_tick.ring.locate_active(),
         state_tick.flash_visible.get(),
     );
+    let was_visible = gtk::prelude::WidgetExt::is_visible(win_tick);
     if should_show {
         win_tick.show();
     } else {
         win_tick.hide();
     }
+    if should_show && !was_visible {
+        state_tick.dirty.set(true);
+    }
 
     if let Some(gdk_win) = win_tick.window() {
         input::update_input_region(&gdk_win, state_tick);
     }
-    da.queue_draw();
+    if state_tick.needs_redraw() {
+        state_tick.dirty.set(false);
+        da.queue_draw();
+    }
     ControlFlow::Continue
 }
 
@@ -1021,6 +1029,8 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
         press_feedback: rust_pill_shared::PressFeedback::new(),
+        dirty: Cell::new(true),
+        settle_pending: Cell::new(false),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
         draw_width: Cell::new(DICTATION_WINDOW_WIDTH as f64),
