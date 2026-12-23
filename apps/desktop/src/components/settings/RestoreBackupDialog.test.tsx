@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { scopedRule } from "../../../test/helpers/generated-styles";
 import en from "../../i18n/locales/en.json";
 import { RestoreBackupDialog } from "./RestoreBackupDialog";
 
@@ -162,6 +163,33 @@ describe("RestoreBackupDialog", () => {
       );
     });
   };
+
+  it("hides the Edge reveal control on the archive password field", async () => {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "backup_pick_archive") {
+        return Promise.resolve("/tmp/profile.mvbackup");
+      }
+      return Promise.resolve(undefined);
+    });
+    openDialog();
+    render();
+
+    await act(async () => button("Choose")?.click());
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLInputElement>("input")?.value).toBe(
+        "/tmp/profile.mvbackup",
+      );
+    });
+
+    const field = document.querySelector<HTMLInputElement>(
+      'input[type="password"]',
+    );
+    const fieldRoot = field?.closest<HTMLElement>(".MuiOutlinedInput-root");
+    if (!fieldRoot) throw new Error("Expected the password field root");
+    expect(scopedRule(fieldRoot, "input::-ms-reveal")).toContain(
+      "display:none",
+    );
+  });
 
   it("shows the archive contents and requires the typed confirmation", async () => {
     mocks.invoke.mockImplementation((command: string) => {

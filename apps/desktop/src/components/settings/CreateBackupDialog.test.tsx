@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import { scopedRule } from "../../../test/helpers/generated-styles";
 import en from "../../i18n/locales/en.json";
 import { CreateBackupDialog } from "./CreateBackupDialog";
 
@@ -83,6 +84,11 @@ const setInput = async (input: HTMLInputElement, value: string) => {
 
 const passwordInputs = () =>
   document.querySelectorAll<HTMLInputElement>('input[type="password"]');
+
+const edgeRevealRule = (field: HTMLInputElement) => {
+  const root = field.closest<HTMLElement>(".MuiOutlinedInput-root");
+  return root ? scopedRule(root, "input::-ms-reveal") : "";
+};
 
 describe("CreateBackupDialog", () => {
   let container: HTMLDivElement;
@@ -382,6 +388,8 @@ describe("CreateBackupDialog", () => {
       ...document.querySelectorAll<HTMLInputElement>("input"),
     ];
     expect(first.type).toBe("password");
+    expect(edgeRevealRule(first)).toContain("display:none");
+    expect(edgeRevealRule(second)).toContain("display:none");
     const showPassword = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Show password"]',
     );
