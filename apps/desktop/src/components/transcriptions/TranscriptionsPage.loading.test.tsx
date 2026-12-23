@@ -140,6 +140,32 @@ describe("TranscriptionsPage loading, empty, error, and revisit states", () => {
     });
   });
 
+  it("leaves the import action to the header, so the empty state does not repeat it", async () => {
+    mocks.list.mockResolvedValueOnce([]);
+
+    await mountPage();
+
+    const emptyState = container.querySelector("[data-empty-state]");
+    expect(emptyState?.querySelector("button")).toBeNull();
+    expect(
+      emptyState?.querySelector('[data-empty-art="history"]'),
+    ).not.toBeNull();
+    expect(container.textContent).toContain("No transcriptions yet.");
+
+    const headerImport = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Import audio",
+    );
+    expect(headerImport).toBeDefined();
+
+    await act(async () => {
+      headerImport?.click();
+    });
+
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Import audio",
+    );
+  });
+
   it("renders the error state with a retry button when the repository fails", async () => {
     mocks.list.mockRejectedValueOnce(new Error("sqlite busy"));
 

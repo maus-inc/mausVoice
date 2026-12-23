@@ -13,6 +13,8 @@ import { getAppState, produceAppState, useAppStore } from "../../store";
 import { createId } from "../../utils/id.utils";
 import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import { createDictionaryTerm } from "../../utils/term-mutation-queue";
+import { EmptyState } from "../common/EmptyState";
+import { EmptyStateArt } from "../common/empty-state-art";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
@@ -150,7 +152,7 @@ export default function DictionaryPage() {
           <Button
             data-dictionary-add
             variant="text"
-            startIcon={<Plus size={16} strokeWidth={2} />}
+            startIcon={<Plus size={16} strokeWidth={1.9} />}
             onClick={() => setIsAddDialogOpen(true)}
           >
             <FormattedMessage defaultMessage="Add" />
@@ -170,7 +172,22 @@ export default function DictionaryPage() {
               }
               onRetry={() => void retryDictionaryLoad()}
             />
-          ) : undefined
+          ) : (
+            <EmptyState
+              art={<EmptyStateArt variant="dictionary" />}
+              title={
+                <FormattedMessage defaultMessage="No dictionary terms yet" />
+              }
+              description={
+                <FormattedMessage defaultMessage="Add a term when mausVoice mishears a name or a word." />
+              }
+              action={{
+                label: <FormattedMessage defaultMessage="Add a term" />,
+                onClick: () => setIsAddDialogOpen(true),
+                icon: <Plus size={16} strokeWidth={1.9} />,
+              }}
+            />
+          )
         }
         items={termIds}
         computeItemKey={(id) => id}
