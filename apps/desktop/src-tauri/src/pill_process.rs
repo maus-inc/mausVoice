@@ -2593,7 +2593,10 @@ mod control_frame_tests {
             }
             other => panic!("expected the exit status, got {other:?}"),
         }
-        let mut child = pending.into_inner().unwrap().expect("the child is still here");
+        let mut child = pending
+            .into_inner()
+            .unwrap()
+            .expect("the child is still here");
         let _ = child.wait();
     }
 
