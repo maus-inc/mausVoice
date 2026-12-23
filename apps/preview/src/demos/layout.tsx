@@ -3,11 +3,18 @@ import { History, MicNoneOutlined } from "@mui/icons-material";
 import { Box, Button, Stack, Switch, Typography } from "@mui/material";
 import { useState } from "react";
 import { FadingScrollArea } from "@desktop/components/common/FadingScrollArea";
+import { EmptyState } from "@desktop/components/common/EmptyState";
+import {
+  EmptyStateArt,
+  type EmptyStateArtVariant,
+} from "@desktop/components/common/empty-state-art";
+import { ListLoadErrorState } from "@desktop/components/common/ListLoadErrorState";
 import { ListTile } from "@desktop/components/common/ListTile";
 import { PageLayout } from "@desktop/components/common/PageLayout";
 import { ScrollListPage } from "@desktop/components/common/ScrollListPage";
 import { Section } from "@desktop/components/common/Section";
 import { SettingSection } from "@desktop/components/common/SettingSection";
+import { StateMessage } from "@desktop/components/common/StateMessage";
 import { SplitLayout } from "@desktop/components/common/SplitLayout";
 import { TitleBar } from "@desktop/components/root/TitleBar";
 import { ThemeModeToggle } from "@desktop/components/root/ThemeModeToggle";
@@ -124,8 +131,51 @@ export const LayoutDemo = () => {
         </Matrix>
       </DemoSection>
       <DemoSection
+        title="EmptyStateArt"
+        hint="The figure a settled empty state leads with: a hairline preview of the surface the person is about to fill, one per empty surface. Strokes draw on once, staggered, then stop, because a loop longer than five seconds would need a pause control (WCAG 2.2.2). It is decorative, so it is aria-hidden and the heading beside it carries the message. Reduced motion renders it already drawn."
+      >
+        <Matrix>
+          {(
+            [
+              "history",
+              "dictionary",
+              "styles",
+              "apps",
+              "keys",
+              "chat",
+            ] as EmptyStateArtVariant[]
+          ).map((variant) => (
+            <State key={variant} label={variant}>
+              <EmptyStateArt variant={variant} />
+            </State>
+          ))}
+        </Matrix>
+        <Matrix>
+          <State label="page" wide>
+            <EmptyState
+              art={<EmptyStateArt variant="history" />}
+              title="No transcriptions yet."
+              description="Dictate something, or import an audio file to get started."
+            />
+          </State>
+          <State label="compact section" wide>
+            <EmptyState
+              density="compact"
+              art={<EmptyStateArt variant="history" />}
+              title="No transcriptions yet."
+              description="Dictate something, and it will appear here."
+              action={{
+                label: "Open history",
+                onClick: () => undefined,
+                variant: "outlined",
+              }}
+            />
+          </State>
+        </Matrix>
+      </DemoSection>
+      <DemoSection
         title="ScrollListPage"
-        hint="List template: header (title/action/subtitle, maxWidth sm) + items + emptyState + infinite onLoadMore. Used by Apps, Dictionary, Styling, Transcriptions."
+        hint="List template: header (title/action/subtitle, maxWidth sm) + items + a required emptyState + infinite onLoadMore. Used by Apps, Dictionary, Styling, Transcriptions. A settled empty surface uses EmptyState, a failed read uses ListLoadErrorState; both draw the shared StateMessage frame, and both pass density=compact in a narrow rail so the title drops from h2 to a body2 paragraph. An empty state offers a button only when the page header does not already carry that action, and the button takes the same leading icon as its header twin."
       >
         <Matrix>
           <State label="default" wide>
@@ -159,20 +209,63 @@ export const LayoutDemo = () => {
                     ),
                   ])
                 }
-                emptyState={<Typography>No items</Typography>}
+                emptyState={
+                  <EmptyState
+                    title="No items"
+                    description="Rows you add appear here."
+                  />
+                }
               />
             </Box>
           </State>
           <State label="empty">
-            <Box sx={{ height: 200, width: "100%", overflow: "hidden" }}>
+            <Box sx={{ height: 400, width: "100%", overflow: "hidden" }}>
               <ScrollListPage
                 title="Empty list"
+                subtitle="Nothing has been added yet"
                 items={[]}
                 renderItem={(item: string) => <Typography>{item}</Typography>}
                 emptyState={
-                  <Typography color="text.secondary">
-                    Nothing here yet.
-                  </Typography>
+                  <EmptyState
+                    title="No items yet"
+                    description="Add one to see it listed here."
+                    action={{ label: "Add an item", onClick: () => undefined }}
+                  />
+                }
+              />
+            </Box>
+          </State>
+          <State label="rail density">
+            <Box
+              sx={{
+                width: 232,
+                height: 320,
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 2,
+              }}
+            >
+              <StateMessage
+                density="compact"
+                title="No conversations yet"
+                description="Start one with New Thread above."
+              />
+            </Box>
+          </State>
+          <State label="load error">
+            <Box sx={{ height: 400, width: "100%", overflow: "hidden" }}>
+              <ScrollListPage
+                title="Failed list"
+                items={[]}
+                renderItem={(item: string) => <Typography>{item}</Typography>}
+                emptyState={
+                  <ListLoadErrorState
+                    title="Couldn't load your items."
+                    onRetry={() => undefined}
+                  />
                 }
               />
             </Box>
