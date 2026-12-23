@@ -43,7 +43,10 @@ import { trackButtonClick } from "../../utils/analytics.utils";
 import type { PermissionStatus } from "../../types/permission.types";
 import { isPermissionAuthorized } from "../../utils/permission.utils";
 import { Logo } from "../common/Logo";
-import { getOnboardingStageCardSx } from "./onboarding-styles";
+import {
+  getOnboardingStageCardSx,
+  getOnboardingStatusColors,
+} from "./onboarding-styles";
 import { AnimatedStatusSwap } from "./AnimatedStatusSwap";
 import {
   BackButton,
@@ -353,9 +356,7 @@ const PermissionSettingsPreview = ({
 };
 
 const getPermissionToneColors = (isDark: boolean) => ({
-  success: isDark ? "success.main" : "success.dark",
-  warningIcon: isDark ? "warning.main" : "warning.dark",
-  warningText: isDark ? "warning.main" : "text.primary",
+  ...getOnboardingStatusColors(isDark),
   neutralDot: isDark ? highlight(0.28) : ink(0.28),
 });
 

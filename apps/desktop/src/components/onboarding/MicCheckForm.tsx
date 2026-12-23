@@ -235,10 +235,51 @@ const MeterBar = ({
               "transform, background-color, opacity",
               duration.fast,
             ),
+        "@media (forced-colors: active)": {
+          border: isActiveBar ? "2px solid Highlight" : "1px solid CanvasText",
+        },
       }}
     />
   );
 };
+
+const CalibrationTicks = ({ isDark }: { isDark: boolean }) => (
+  <Box
+    aria-hidden="true"
+    sx={{
+      width: "100%",
+      maxWidth: 360,
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "flex-end",
+    }}
+  >
+    {Array.from({ length: 17 }, (_, i) => {
+      const isMajor = i % 4 === 0;
+      return (
+        <Box
+          key={i}
+          sx={{
+            width: "1px",
+            height: isMajor ? "9px" : "4px",
+            bgcolor: isMajor
+              ? isDark
+                ? highlight(0.24)
+                : ink(0.22)
+              : isDark
+                ? highlight(0.1)
+                : ink(0.1),
+            "@media (forced-colors: active)": {
+              borderLeft: isMajor
+                ? "1px solid CanvasText"
+                : "1px solid GrayText",
+            },
+          }}
+        />
+      );
+    })}
+  </Box>
+);
 
 const AcousticBarMeter = ({
   audioLevels,
@@ -322,36 +363,7 @@ const AcousticBarMeter = ({
       </Box>
 
       {/* Precision acoustic calibration ticks */}
-      <Box
-        aria-hidden="true"
-        sx={{
-          width: "100%",
-          maxWidth: 360,
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-end",
-        }}
-      >
-        {Array.from({ length: 17 }, (_, i) => {
-          const isMajor = i % 4 === 0;
-          return (
-            <Box
-              key={i}
-              sx={{
-                width: "1px",
-                height: isMajor ? "9px" : "4px",
-                bgcolor: isMajor
-                  ? isDark
-                    ? highlight(0.24)
-                    : ink(0.22)
-                  : isDark
-                    ? highlight(0.1)
-                    : ink(0.1),
-              }}
-            />
-          );
-        })}
-      </Box>
+      <CalibrationTicks isDark={isDark} />
     </Stack>
   );
 };

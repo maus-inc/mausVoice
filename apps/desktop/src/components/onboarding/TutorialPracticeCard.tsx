@@ -516,17 +516,21 @@ const TemplateTabButton = ({
       }}
     >
       {active && (
-        <motion.span
+        <Box
+          component={motion.span}
           layoutId={thumbId}
           transition={reducedMotion ? { duration: 0 } : springSnappy}
           aria-hidden="true"
-          style={{
+          sx={{
             position: "absolute",
             inset: 0,
             borderRadius: RADIUS_CONTROL,
-            backgroundColor: visual.bgcolor,
+            bgcolor: visual.bgcolor,
             boxShadow: visual.boxShadow,
             zIndex: 0,
+            "@media (forced-colors: active)": {
+              border: "2px solid Highlight",
+            },
           }}
         />
       )}
@@ -722,6 +726,9 @@ const PracticeSheetHeader = ({
           p: 0.35,
           borderRadius: RADIUS_INPUT,
           bgcolor: isDark ? highlight(0.065) : ink(0.055),
+          "@media (forced-colors: active)": {
+            border: "1px solid CanvasText",
+          },
         }}
       >
         {PRACTICE_TEMPLATES.map((key, index) => (

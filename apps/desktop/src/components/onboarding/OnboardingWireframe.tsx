@@ -37,7 +37,10 @@ import { ProviderLogo } from "../common/provider-logos/ProviderLogo";
 import type { ProviderTransportScheme } from "../settings/api-key-provider-config";
 import type { ApiKeyProvider } from "@maus-inc/types";
 import { AnimatedStatusSwap } from "./AnimatedStatusSwap";
-import { getOnboardingStageCardSx } from "./onboarding-styles";
+import {
+  getOnboardingStageCardSx,
+  getOnboardingStatusColors,
+} from "./onboarding-styles";
 
 export type CredentialsStatus = "empty" | "unsaved" | "reentry" | "connected";
 
@@ -587,6 +590,7 @@ const TransportBadge = ({
   transportScheme: ProviderTransportScheme;
   isDark: boolean;
 }) => {
+  const statusColors = getOnboardingStatusColors(isDark);
   if (isLocal) {
     return (
       <Stack
@@ -594,7 +598,7 @@ const TransportBadge = ({
         spacing={0.55}
         sx={{
           alignItems: "center",
-          color: isDark ? "success.main" : "success.dark",
+          color: statusColors.success,
         }}
       >
         <ShieldCheck size={13} strokeWidth={1.9} aria-hidden="true" />
@@ -636,14 +640,14 @@ const TransportBadge = ({
         spacing={0.5}
         sx={{
           alignItems: "center",
-          color: isDark ? "warning.main" : "text.primary",
+          color: statusColors.warningText,
         }}
       >
         <Box
           component="span"
           sx={{
             display: "inline-flex",
-            color: isDark ? "warning.main" : "warning.dark",
+            color: statusColors.warningIcon,
           }}
         >
           <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />
@@ -1012,10 +1016,11 @@ const getCredentialsStatusSpec = (
   status: CredentialsStatus,
   isDark: boolean,
 ) => {
+  const statusColors = getOnboardingStatusColors(isDark);
   if (status === "connected") {
     return {
       tone: "success" as const,
-      color: isDark ? "success.main" : "success.dark",
+      color: statusColors.success,
       icon: <Check size={13} strokeWidth={2.2} aria-hidden="true" />,
       label: <FormattedMessage defaultMessage="Connected" />,
     };
@@ -1023,7 +1028,7 @@ const getCredentialsStatusSpec = (
   if (status === "unsaved") {
     return {
       tone: "success" as const,
-      color: isDark ? "success.main" : "success.dark",
+      color: statusColors.success,
       icon: null,
       label: <FormattedMessage defaultMessage="Ready to save" />,
     };
@@ -1031,13 +1036,13 @@ const getCredentialsStatusSpec = (
   if (status === "reentry") {
     return {
       tone: "warning" as const,
-      color: isDark ? "warning.main" : "text.primary",
+      color: statusColors.warningText,
       icon: (
         <Box
           component="span"
           sx={{
             display: "inline-flex",
-            color: isDark ? "warning.main" : "warning.dark",
+            color: statusColors.warningIcon,
           }}
         >
           <TriangleAlert size={13} strokeWidth={1.9} aria-hidden="true" />

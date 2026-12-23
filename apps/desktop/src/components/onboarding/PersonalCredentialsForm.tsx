@@ -51,6 +51,7 @@ import {
   OnboardingFormLayout,
 } from "./OnboardingCommon";
 import { CredentialsWireframe } from "./OnboardingWireframe";
+import { getOnboardingStatusColors } from "./onboarding-styles";
 
 type PersonalProvider = "deepgram" | "groq";
 
@@ -105,6 +106,7 @@ const ProviderStatusIndicator = ({
   suffix?: string | null;
   isDark: boolean;
 }) => {
+  const statusColors = getOnboardingStatusColors(isDark);
   if (status === "connected") {
     return (
       <Stack
@@ -112,7 +114,7 @@ const ProviderStatusIndicator = ({
         spacing={0.5}
         sx={{
           alignItems: "center",
-          color: isDark ? "success.main" : "success.dark",
+          color: statusColors.success,
           flexShrink: 0,
         }}
       >
@@ -137,7 +139,7 @@ const ProviderStatusIndicator = ({
         spacing={0.5}
         sx={{
           alignItems: "center",
-          color: isDark ? "warning.main" : "text.primary",
+          color: statusColors.warningText,
           flexShrink: 0,
         }}
       >
@@ -145,7 +147,7 @@ const ProviderStatusIndicator = ({
           component="span"
           sx={{
             display: "inline-flex",
-            color: isDark ? "warning.main" : "warning.dark",
+            color: statusColors.warningIcon,
           }}
         >
           <TriangleAlert size={12} strokeWidth={1.9} aria-hidden="true" />
