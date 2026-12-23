@@ -125,7 +125,7 @@ describe("CustomStreamingConfigEditor", () => {
     root = createRoot(container);
     const onInvalidJsonChange = vi.fn();
     const config = DEFAULT_CUSTOM_WEBSOCKET_CONFIG();
-    renderEditor(root, {
+    const onChange = renderControlledEditor(root, {
       value: JSON.stringify(config),
       onChange: vi.fn(),
       onInvalidJsonChange,
@@ -164,6 +164,7 @@ describe("CustomStreamingConfigEditor", () => {
       model.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
+    expect(onChange).toHaveBeenCalledOnce();
     expect(onInvalidJsonChange).toHaveBeenLastCalledWith(true);
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "Enter valid JSON before saving or testing this provider.",
