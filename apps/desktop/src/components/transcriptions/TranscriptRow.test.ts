@@ -1187,6 +1187,92 @@ describe("TranscriptionRow card details surface", () => {
     }
   });
 
+  it("drops a pending forward when another pointer or key lands in the delay", async () => {
+    vi.useFakeTimers();
+    try {
+      root = await mountSingleRow();
+      const transcriptLayer = detailsRowCard("row-1")
+        .children[1] as HTMLElement;
+
+      await act(() => {
+        transcriptLayer.click();
+      });
+      await act(() => {
+        document.body.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
+        );
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+
+      await act(() => {
+        transcriptLayer.click();
+      });
+      await act(() => {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", { bubbles: true, cancelable: true }),
+        );
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a stale forward from stealing another row's details", async () => {
+    vi.useFakeTimers();
+    try {
+      produceAppState((draft) => {
+        draft.transcriptionById["row-2"] = {
+          ...sampleTranscription("row-2"),
+          transcript: "second row transcript",
+        };
+        draft.transcriptions.transcriptionIds.push("row-2");
+      });
+      root = await mountNodes([
+        createElement(TranscriptionRow, { key: "row-1", id: "row-1" }),
+        createElement(TranscriptionRow, { key: "row-2", id: "row-2" }),
+      ]);
+      const layer1 = detailsRowCard("row-1").children[1] as HTMLElement;
+      const trigger2 = requireElement<HTMLButtonElement>(
+        detailsRowCard("row-2"),
+        "[data-details-trigger]",
+      );
+
+      await act(() => {
+        layer1.click();
+      });
+      // Row 2's own activation is a real pointer press first; that press must
+      // cancel row 1's pending forward before row 2 opens.
+      await act(() => {
+        trigger2.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
+        );
+      });
+      await act(() => {
+        trigger2.click();
+      });
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
+        "row-2",
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
+        "row-2",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a transcript selection drag from opening details", async () => {
     vi.useFakeTimers();
     try {

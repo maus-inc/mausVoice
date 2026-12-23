@@ -360,13 +360,22 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   // selectable. Only a plain click (no live selection) forwards to the one
   // native trigger, keeping a single activation path for opening details.
   // Forwarding waits out the double-click window and re-checks the selection
-  // so click-to-open never steals a double-click word selection.
+  // so click-to-open never steals a double-click word selection. Any later
+  // pointer press or key cancels a pending forward, so a stale timer cannot
+  // reopen details over Copy, Options or another row's own activation.
   const transcriptForwardTimer = useRef<number | null>(null);
+  const transcriptForwardGuards = useRef<
+    Array<{ type: string; fn: EventListener }>
+  >([]);
   const cancelTranscriptForward = useCallback(() => {
     if (transcriptForwardTimer.current !== null) {
       window.clearTimeout(transcriptForwardTimer.current);
       transcriptForwardTimer.current = null;
     }
+    for (const guard of transcriptForwardGuards.current) {
+      document.removeEventListener(guard.type, guard.fn, true);
+    }
+    transcriptForwardGuards.current = [];
   }, []);
   useEffect(() => cancelTranscriptForward, [cancelTranscriptForward]);
   const handleTranscriptClick = useCallback(
@@ -375,8 +384,20 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
       if (selection && !selection.isCollapsed) return;
       const layer = event.currentTarget;
       cancelTranscriptForward();
+      const onSupersedingInteraction = () => cancelTranscriptForward();
+      for (const type of ["pointerdown", "keydown"]) {
+        document.addEventListener(type, onSupersedingInteraction, true);
+        transcriptForwardGuards.current.push({
+          type,
+          fn: onSupersedingInteraction,
+        });
+      }
       transcriptForwardTimer.current = window.setTimeout(() => {
         transcriptForwardTimer.current = null;
+        for (const guard of transcriptForwardGuards.current) {
+          document.removeEventListener(guard.type, guard.fn, true);
+        }
+        transcriptForwardGuards.current = [];
         const current = window.getSelection();
         if (current && !current.isCollapsed) return;
         layer
@@ -410,11 +431,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           quickActions={quickActions}
           onOpenChange={setMenuOpen}
         />
-        <Box
-          sx={transcriptClickLayerSx}
-          onClick={handleTranscriptClick}
-          onPointerDown={cancelTranscriptForward}
-        >
+        <Box sx={transcriptClickLayerSx} onClick={handleTranscriptClick}>
           <TypographyWithMore
             variant="body2"
             color="text.primary"
