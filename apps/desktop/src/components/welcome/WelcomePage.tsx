@@ -7,7 +7,7 @@ import { clearGotStartedAt } from "../../actions/user.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
 import { cssTransition, duration } from "../../styles/motion";
-import { RADIUS_CIRCLE, RADIUS_INPUT } from "../../styles/radii";
+import { RADIUS_INPUT } from "../../styles/radii";
 import { getShouldGoToOnboarding } from "../../utils/user.utils";
 import { Logo } from "../common/Logo";
 import { getOnboardingPrimaryButtonSx } from "../onboarding/onboarding-styles";
@@ -18,7 +18,6 @@ export default function WelcomePage() {
   const isDark = useIsDarkMode();
   const nav = useNavigate();
   const shouldGotoOnboarding = useAppStore(getShouldGoToOnboarding);
-  const bg = theme.vars?.palette.background.default;
 
   const handleGetStarted = () => {
     resetOnboarding();
@@ -61,30 +60,25 @@ export default function WelcomePage() {
         }}
       >
         <Stack
-          spacing={5}
+          spacing={4.5}
           sx={{
             alignItems: "center",
             textAlign: "center",
-            maxWidth: 420,
+            maxWidth: 440,
             width: "100%",
-            position: "relative",
-            backgroundColor: bg,
-            boxShadow: `0 0 140px 140px ${bg}`,
-            borderRadius: RADIUS_CIRCLE,
-            p: 5,
           }}
         >
-          <Stack spacing={2.25} sx={{ alignItems: "center" }}>
-            <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-              <Logo width="3.5rem" height="3.5rem" />
+          <Stack spacing={2} sx={{ alignItems: "center" }}>
+            <Stack direction="row" spacing={1.75} sx={{ alignItems: "center" }}>
+              <Logo width="3.75rem" height="3.75rem" />
               <Typography
                 component="h1"
                 sx={{
                   fontFamily: "var(--font-display)",
                   fontWeight: 400,
-                  fontSize: { xs: "2.25rem", sm: "2.75rem" },
+                  fontSize: { xs: "2.5rem", sm: "3.25rem" },
                   letterSpacing: "0.005em",
-                  lineHeight: 1.05,
+                  lineHeight: 1.02,
                   color: "text.primary",
                 }}
               >
@@ -92,14 +86,21 @@ export default function WelcomePage() {
               </Typography>
             </Stack>
             <Typography
-              variant="body1"
-              sx={{ color: "text.secondary", letterSpacing: "-0.005em" }}
+              sx={{
+                fontSize: { xs: "1rem", sm: "1.0625rem" },
+                lineHeight: 1.5,
+                color: "text.secondary",
+                letterSpacing: "-0.01em",
+              }}
             >
               <FormattedMessage defaultMessage="Voice is your new keyboard." />
             </Typography>
           </Stack>
 
-          <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 296 }}>
+          <Stack
+            spacing={1.25}
+            sx={{ alignItems: "center", width: "100%", maxWidth: 264 }}
+          >
             <Button
               variant="contained"
               size="large"
@@ -112,10 +113,10 @@ export default function WelcomePage() {
             <Button
               variant="text"
               size="medium"
-              fullWidth
               onClick={handleLogin}
               sx={{
                 borderRadius: RADIUS_INPUT,
+                px: 2,
                 color: "text.secondary",
                 fontWeight: 500,
                 transition: cssTransition("color", duration.fast),

@@ -2,7 +2,10 @@ import { Check, ExternalLink } from "lucide-react";
 import { alpha, Button } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
-import { getOnboardingStageSecondaryButtonSx } from "./onboarding-styles";
+import {
+  getOnboardingPrimaryButtonSx,
+  getOnboardingStageSecondaryButtonSx,
+} from "./onboarding-styles";
 
 type PermissionAccessButtonProps = {
   isAuthorized: boolean;
@@ -58,18 +61,16 @@ export const PermissionAccessButton = ({
 
   return (
     <Button
-      variant="outlined"
+      variant="contained"
       onClick={onAllow}
       disabled={requesting}
-      endIcon={<ExternalLink size={14} strokeWidth={1.9} />}
-      sx={{
-        ...getOnboardingStageSecondaryButtonSx(isDark),
+      endIcon={
+        isDenied ? <ExternalLink size={14} strokeWidth={1.9} /> : undefined
+      }
+      sx={(theme) => ({
+        ...getOnboardingPrimaryButtonSx(isDark, theme),
         alignSelf: "flex-start",
-        minHeight: 40,
-        px: 2,
-        typography: "body2",
-        fontWeight: 540,
-      }}
+      })}
     >
       {isDenied ? (
         <FormattedMessage defaultMessage="Open System Settings" />

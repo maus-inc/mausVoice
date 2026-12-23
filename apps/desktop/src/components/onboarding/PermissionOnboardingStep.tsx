@@ -30,6 +30,7 @@ import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import type { PermissionStatus } from "../../types/permission.types";
 import { isPermissionAuthorized } from "../../utils/permission.utils";
+import { Logo } from "../common/Logo";
 import { getOnboardingStageCardSx } from "./onboarding-styles";
 import {
   BackButton,
@@ -250,7 +251,6 @@ const SettingsPreviewFillerRow = ({
 );
 
 const PermissionSettingsPreview = ({
-  icon: Icon,
   sectionLabel,
   authorized,
   enabledLabel,
@@ -269,7 +269,7 @@ const PermissionSettingsPreview = ({
     <Box
       sx={{
         width: "100%",
-        maxWidth: 432,
+        maxWidth: 428,
         overflow: "hidden",
         ...getOnboardingStageCardSx(isDark),
       }}
@@ -289,7 +289,7 @@ const PermissionSettingsPreview = ({
           alignItems: "center",
           justifyContent: "space-between",
           px: 2.5,
-          py: 2.1,
+          py: 2.25,
           bgcolor: activeBg,
           borderTop: rowDivider,
           borderBottom: rowDivider,
@@ -299,18 +299,13 @@ const PermissionSettingsPreview = ({
           <Box
             aria-hidden="true"
             sx={{
-              width: 30,
-              height: 30,
-              borderRadius: RADIUS_CONTROL,
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              bgcolor: isDark ? highlight(0.065) : ink(0.055),
-              border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
-              color: "text.primary",
+              flexShrink: 0,
             }}
           >
-            <Icon size={16} strokeWidth={1.9} />
+            <Logo width="2rem" height="2rem" />
           </Box>
           <Box>
             <Typography

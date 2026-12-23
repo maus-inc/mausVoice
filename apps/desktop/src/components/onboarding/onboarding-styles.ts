@@ -9,22 +9,22 @@ export const getOnboardingPrimaryButtonSx = (
   theme: Theme,
 ) => ({
   borderRadius: RADIUS_INPUT,
-  px: 2.75,
-  py: 1,
-  minHeight: 40,
+  px: 3,
+  py: 1.05,
+  minHeight: 42,
   fontWeight: 560,
   letterSpacing: "-0.012em",
   whiteSpace: "nowrap",
   transition: cssTransition(
-    "transform, background-color, color",
+    "transform, background-color, color, border-color",
     duration.fast,
   ),
   ...flatCtaShadowSx(theme),
   "&:active": { boxShadow: "none", transform: "scale(0.975)" },
   "&.Mui-disabled": {
-    bgcolor: isDark ? highlight(0.07) : ink(0.055),
-    color: isDark ? highlight(0.36) : ink(0.36),
-    border: "1px solid transparent",
+    bgcolor: isDark ? highlight(0.055) : ink(0.05),
+    color: isDark ? highlight(0.42) : ink(0.4),
+    border: isDark ? hairline.dark(0.1) : hairline.light(0.09),
     boxShadow: "none",
   },
 });
@@ -32,10 +32,10 @@ export const getOnboardingPrimaryButtonSx = (
 export const getOnboardingStageCardSx = (isDark: boolean) => ({
   bgcolor: isDark ? "level1" : "background.paper",
   borderRadius: RADIUS_CARD,
-  border: isDark ? hairline.dark(0.11) : hairline.light(0.085),
+  border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
   boxShadow: isDark
-    ? `inset 0 1px 0 ${highlight(0.085)}, inset 0 2px 0 ${highlight(0.025)}, 0 1px 2px ${ink(0.45)}, 0 24px 52px -22px ${ink(0.86)}`
-    : `inset 0 1px 0 ${highlight(0.92)}, 0 1px 2px ${ink(0.05)}, 0 18px 40px -20px ${ink(0.14)}`,
+    ? `inset 0 1px 0 ${highlight(0.085)}, inset 0 2px 0 ${highlight(0.02)}, 0 1px 3px ${ink(0.45)}, 0 28px 60px -24px ${ink(0.88)}`
+    : `inset 0 1px 0 ${highlight(0.95)}, 0 1px 2px ${ink(0.05)}, 0 20px 44px -22px ${ink(0.15)}`,
 });
 
 export const getOnboardingStageSecondaryButtonSx = (isDark: boolean) => ({

@@ -1,4 +1,4 @@
-import { RADIUS_CONTROL, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_CONTROL, RADIUS_PILL, RADIUS_STAGE } from "../../styles/radii";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import {
   Box,
@@ -28,7 +28,6 @@ import {
   reducedMotionQuery,
 } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
-import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { getOnboardingPrimaryButtonSx } from "./onboarding-styles";
 
@@ -148,12 +147,12 @@ export const OnboardingFormHeader = ({
       <Typography
         component="h1"
         sx={{
-          typography: { xs: "headlineSmall", sm: "headlineMedium" },
-          fontWeight: 580,
-          letterSpacing: "-0.035em",
+          fontSize: { xs: "1.625rem", sm: "2rem" },
+          fontWeight: 560,
+          letterSpacing: "-0.032em",
           lineHeight: 1.08,
           color: "text.primary",
-          pb: subtitle ? 1.15 : 0,
+          pb: subtitle ? 1.25 : 0,
           textWrap: "balance",
         }}
       >
@@ -161,12 +160,12 @@ export const OnboardingFormHeader = ({
       </Typography>
       {subtitle && (
         <Typography
-          variant="body2"
           component="div"
           sx={{
+            fontSize: "0.9375rem",
             color: "text.secondary",
             lineHeight: 1.55,
-            maxWidth: 472,
+            maxWidth: 460,
             textWrap: "balance",
           }}
         >
@@ -298,9 +297,9 @@ const StagePane = ({
   rightSx?: SxProps;
 }) => {
   const isDark = useIsDarkMode();
-  const studioGlow = isDark
-    ? `radial-gradient(ellipse 68% 60% at 50% 50%, ${highlight(0.036)} 0%, transparent 72%)`
-    : `radial-gradient(ellipse 68% 60% at 50% 50%, ${highlight(0.72)} 0%, transparent 72%)`;
+  const studioSurface = isDark
+    ? `radial-gradient(ellipse 84% 72% at 50% 22%, ${highlight(0.058)} 0%, ${highlight(0.02)} 58%, ${highlight(0.01)} 100%)`
+    : `radial-gradient(ellipse 82% 74% at 50% 20%, ${highlight(0.88)} 0%, ${ink(0.022)} 70%, ${ink(0.036)} 100%)`;
 
   return (
     <Box
@@ -310,19 +309,20 @@ const StagePane = ({
         flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
-        bgcolor: "transparent",
-        backgroundImage: studioGlow,
+        bgcolor: isDark ? highlight(0.018) : ink(0.024),
+        backgroundImage: studioSurface,
+        borderRadius: RADIUS_STAGE,
         minWidth: 0,
         minHeight: stackBelowMd
-          ? { xs: 240, md: "min(440px, 100%)" }
-          : { md: "min(440px, 100%)" },
-        maxHeight: { md: 600 },
+          ? { xs: 256, md: "min(460px, 100%)" }
+          : { md: "min(460px, 100%)" },
+        maxHeight: { md: 580 },
         height: { md: "100%" },
         width: "100%",
         maxWidth: stackBelowMd ? { xs: 560, md: "none" } : undefined,
         mx: stackBelowMd ? { xs: "auto", md: 0 } : undefined,
         overflow: stackBelowMd ? { xs: "visible", md: "hidden" } : "hidden",
-        p: { xs: 1.25, sm: 1.5, md: 1.5 },
+        p: { xs: 2.5, sm: 3, md: 3.5 },
         "& img": {
           maxWidth: "100%",
           maxHeight: "100%",
@@ -337,11 +337,9 @@ const StagePane = ({
 };
 
 const OnboardingFooterRail = ({
-  isDark,
   setBackSlot,
   setActionsSlot,
 }: {
-  isDark: boolean;
   setBackSlot: (node: HTMLDivElement | null) => void;
   setActionsSlot: (node: HTMLDivElement | null) => void;
 }) => (
@@ -356,7 +354,6 @@ const OnboardingFooterRail = ({
       minHeight: 72,
       py: 2,
       "@media (max-height: 680px)": { minHeight: 58, py: 1.25 },
-      borderTop: isDark ? hairline.dark(0.065) : hairline.light(0.065),
     }}
   >
     <Box
@@ -385,7 +382,6 @@ export const DualPaneLayout = ({
   flex = [1.02, 0.98],
   stackBelowMd = false,
 }: DualPaneLayoutProps) => {
-  const isDark = useIsDarkMode();
   const theme = useTheme();
   const isMdUp = useMediaQuery(theme.breakpoints.up("md"));
   const [backSlot, setBackSlot] = useState<HTMLDivElement | null>(null);
@@ -479,7 +475,6 @@ export const DualPaneLayout = ({
         </Box>
 
         <OnboardingFooterRail
-          isDark={isDark}
           setBackSlot={setBackSlot}
           setActionsSlot={setActionsSlot}
         />
@@ -651,9 +646,8 @@ export const OnboardingProgress = ({
           alignItems: "center",
           gap: 2,
           minHeight: 32,
-          pb: 1.5,
-          "@media (max-height: 680px)": { minHeight: 26, pb: 1 },
-          borderBottom: isDark ? hairline.dark(0.065) : hairline.light(0.065),
+          pb: 1,
+          "@media (max-height: 680px)": { minHeight: 26, pb: 0.75 },
         }}
       >
         <Typography

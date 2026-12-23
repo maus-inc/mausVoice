@@ -7,13 +7,11 @@ import { goToOnboardingPage } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { cssTransition, duration } from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
-import { hairline } from "../../styles/shadows";
 import { trackButtonClick } from "../../utils/analytics.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
 import { KeyPressSimulator } from "../common/KeyPressSimulator";
 import {
   getOnboardingPrimaryButtonSx,
-  getOnboardingStageCardSx,
   getOnboardingStageSecondaryButtonSx,
 } from "./onboarding-styles";
 import {
@@ -99,26 +97,25 @@ const KeybindingPromptHeading = ({
 
 const getKeycapWellSx = (isListening: boolean, isDark: boolean) => {
   const listeningBorder = isDark
-    ? `1.5px solid ${highlight(0.55)}`
-    : `1.5px solid ${ink(0.5)}`;
-  const idleBorder = isDark ? hairline.dark(0.06) : hairline.light(0.05);
-  const listeningBg = isDark ? highlight(0.04) : ink(0.03);
-  const idleBg = isDark ? highlight(0.02) : ink(0.022);
-  const idleGlow = isDark
-    ? `radial-gradient(circle at 50% 44%, ${highlight(0.045)} 0%, transparent 66%)`
-    : `radial-gradient(circle at 50% 44%, ${highlight(0.85)} 0%, transparent 68%)`;
+    ? `1.5px dashed ${highlight(0.45)}`
+    : `1.5px dashed ${ink(0.4)}`;
   return {
     position: "relative",
     borderRadius: RADIUS_INPUT,
     px: 3,
-    py: 3,
+    py: 4,
     display: "flex",
+    flexDirection: "column",
     justifyContent: "center",
     alignItems: "center",
-    minHeight: 208,
-    border: isListening ? listeningBorder : idleBorder,
-    bgcolor: isListening ? listeningBg : idleBg,
-    backgroundImage: isListening ? "none" : idleGlow,
+    minHeight: 240,
+    width: "100%",
+    border: isListening ? listeningBorder : "1.5px solid transparent",
+    bgcolor: isListening
+      ? isDark
+        ? highlight(0.03)
+        : ink(0.025)
+      : "transparent",
     transition: cssTransition("border-color, background-color", duration.base),
   };
 };
@@ -153,11 +150,36 @@ const KeycapWell = ({
   isDark: boolean;
 }) => (
   <Box sx={getKeycapWellSx(isListening, isDark)} data-keycap-well="true">
-    <KeycapContent
-      isListening={isListening}
-      keysHeld={keysHeld}
-      currentKeys={currentKeys}
-    />
+    <Box
+      sx={{
+        position: "relative",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+      }}
+    >
+      <KeycapContent
+        isListening={isListening}
+        keysHeld={keysHeld}
+        currentKeys={currentKeys}
+      />
+      {/* Grounding physical contact shadow beneath the unboxed 3D keycap. */}
+      {!isListening && (
+        <Box
+          aria-hidden="true"
+          sx={{
+            width: currentKeys.length === 1 ? 132 : 188,
+            height: 20,
+            mt: -1.25,
+            borderRadius: "50%",
+            background: isDark
+              ? `radial-gradient(ellipse 50% 50% at 50% 50%, ${ink(0.75)} 0%, transparent 72%)`
+              : `radial-gradient(ellipse 50% 50% at 50% 50%, ${ink(0.22)} 0%, transparent 72%)`,
+            pointerEvents: "none",
+          }}
+        />
+      )}
+    </Box>
   </Box>
 );
 
@@ -188,21 +210,21 @@ const KeybindingsCard = ({
     ref={boxRef}
     tabIndex={0}
     onBlur={onBlur}
-    spacing={2}
+    spacing={2.5}
     sx={{
-      maxWidth: 440,
+      maxWidth: 460,
       width: "100%",
-      p: 2.5,
-      ...getOnboardingStageCardSx(isDark),
-      outlineOffset: 2,
+      px: 2,
+      py: 1,
+      alignItems: "center",
+      borderRadius: RADIUS_INPUT,
+      outlineOffset: 6,
       "&:focus-visible": {
         outline: isDark
           ? `2px solid ${highlight(0.75)}`
           : `2px solid ${ink(0.75)}`,
-        // Suppress the inner listening border while keyboard focus paints the
-        // outer ring so focused listeners see one clear focus indicator.
         "& [data-keycap-well='true']": {
-          borderColor: isDark ? highlight(0.08) : ink(0.06),
+          borderColor: "transparent",
         },
       },
     }}
@@ -211,7 +233,7 @@ const KeybindingsCard = ({
       role="status"
       aria-live="polite"
       aria-atomic="true"
-      sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}
+      sx={{ display: "flex", justifyContent: "center" }}
     >
       <KeybindingPromptHeading
         isListening={isListening}
@@ -230,14 +252,15 @@ const KeybindingsCard = ({
 
     <Stack
       direction="row"
-      spacing={1}
+      spacing={2}
       sx={{
+        width: "100%",
+        maxWidth: 340,
         alignItems: "center",
         justifyContent: "space-between",
-        pt: 0.5,
       }}
     >
-      <Typography variant="labelSmall" sx={{ color: "text.secondary" }}>
+      <Typography variant="caption" sx={{ color: "text.secondary" }}>
         {isListening ? (
           <FormattedMessage defaultMessage="Press Escape to cancel recording." />
         ) : (

@@ -234,8 +234,8 @@ const TutorialInstructionsPane = ({
                     appearance="classic"
                     sx={{
                       verticalAlign: "middle",
-                      ml: 0.25,
-                      mr: 0,
+                      ml: 0.1,
+                      mr: -0.5,
                       mt: "-2px",
                     }}
                   />

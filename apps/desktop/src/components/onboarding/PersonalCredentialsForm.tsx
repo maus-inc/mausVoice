@@ -1,4 +1,4 @@
-import { RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_CONTROL, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import {
   Check,
   ChevronDown,
@@ -647,16 +647,14 @@ const SecondaryProviderRow = ({
           sx={{
             display: "inline-flex",
             alignItems: "center",
-            gap: 0.9,
-            px: 1.15,
-            py: 0.6,
-            ml: -0.5,
-            borderRadius: RADIUS_PILL,
-            bgcolor: isDark ? highlight(0.04) : "background.paper",
-            border: isDark ? hairline.dark(0.09) : hairline.light(0.08),
+            gap: 1,
+            px: 0.75,
+            py: 0.5,
+            ml: -0.75,
+            borderRadius: RADIUS_CONTROL,
+            transition: cssTransition("background-color", duration.fast),
             "&:hover": {
-              bgcolor: isDark ? highlight(0.08) : ink(0.03),
-              border: isDark ? hairline.dark(0.16) : hairline.light(0.14),
+              bgcolor: isDark ? highlight(0.06) : ink(0.045),
             },
             "&:focus-visible": {
               outline: isDark
@@ -666,9 +664,9 @@ const SecondaryProviderRow = ({
             },
           }}
         >
-          <ProviderLogo provider={otherProvider} size={13} />
+          <ProviderLogo provider={otherProvider} size={14} />
           <Typography
-            variant="caption"
+            variant="body2"
             sx={{ color: "text.primary", fontWeight: 540 }}
           >
             {meta.name}

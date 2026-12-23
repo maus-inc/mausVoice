@@ -1,4 +1,4 @@
-import { RADIUS_INPUT } from "../../styles/radii";
+import { RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import { ArrowRight, Check, Mic, RefreshCw, TriangleAlert } from "lucide-react";
 import {
   Alert,
@@ -7,7 +7,7 @@ import {
   Skeleton,
   Stack,
   Typography,
-  useTheme,
+  useMediaQuery,
 } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import { FormattedMessage } from "react-intl";
@@ -17,12 +17,16 @@ import {
 } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { useAppStore } from "../../store";
+import {
+  cssTransition,
+  duration,
+  reducedMotionQuery,
+} from "../../styles/motion";
 import { highlight, ink } from "../../styles/palette";
-import { flatCtaShadowSx, hairline } from "../../styles/shadows";
+import { flatCtaShadowSx } from "../../styles/shadows";
 import { commands } from "@maus-inc/desktop-native-apis";
 import { subscribeDeviceChange } from "../../utils/device-change.utils";
 import { trackButtonClick } from "../../utils/analytics.utils";
-import { AudioWaveform } from "../common/AudioWaveform";
 import {
   MicrophoneSelector,
   type MicrophoneOption,
@@ -42,13 +46,15 @@ import { useMicCheckRecording } from "./useMicCheckRecording";
 
 const SIGNAL_THRESHOLD = 0.08;
 const QUIET_HINT_DELAY_MS = 4_000;
-
-const getTickColor = (isMajor: boolean, isDark: boolean): string => {
-  if (isMajor) {
-    return isDark ? highlight(0.2) : ink(0.2);
-  }
-  return isDark ? highlight(0.1) : ink(0.1);
-};
+const METER_BAR_COUNT = 36;
+const METER_ENVELOPE = Array.from({ length: METER_BAR_COUNT }, (_, i) => {
+  const norm = Math.abs(
+    (i - (METER_BAR_COUNT - 1) / 2) / ((METER_BAR_COUNT - 1) / 2),
+  );
+  const bell = Math.cos(norm * Math.PI * 0.48);
+  const ripple = 0.72 + 0.28 * Math.sin(i * 1.15);
+  return Math.max(0.18, bell * ripple);
+});
 
 const MicCardHeading = ({
   isStarting,
@@ -182,7 +188,7 @@ const MicCheckAlerts = ({
   </>
 );
 
-const MicWaveformWell = ({
+const AcousticBarMeter = ({
   audioLevels,
   isRecording,
   isStarting,
@@ -197,45 +203,98 @@ const MicWaveformWell = ({
   signalDetected: boolean;
   isDark: boolean;
 }) => {
-  const theme = useTheme();
-  const wellBg = isDark ? highlight(0.025) : ink(0.02);
+  const reducedMotion = useMediaQuery(reducedMotionQuery);
+  const peak = audioLevels.reduce((max, v) => (v > max ? v : max), 0);
+  const avg =
+    audioLevels.length > 0
+      ? audioLevels.reduce((sum, v) => sum + v, 0) / audioLevels.length
+      : 0;
+  const energy = Math.min(
+    1,
+    Math.sqrt(Math.max(0, avg * 0.9 + peak * 0.85)) * 1.4,
+  );
+
+  const barHeights = METER_ENVELOPE.map((shape, index) => {
+    if (startError) {
+      return Math.round(6 + shape * 10);
+    }
+    if (!isRecording || isStarting) {
+      return Math.round(8 + shape * 34);
+    }
+    const sampleIdx =
+      audioLevels.length > 0
+        ? Math.floor((index / METER_BAR_COUNT) * audioLevels.length)
+        : -1;
+    const rawSample = sampleIdx >= 0 ? (audioLevels[sampleIdx] ?? 0) : 0;
+    const barEnergy = Math.min(1, Math.max(energy * 0.68, rawSample * 1.8));
+    return Math.round(10 + shape * (24 + barEnergy * 108));
+  });
+
+  const activeColor = signalDetected
+    ? "success.main"
+    : isDark
+      ? highlight(0.88)
+      : ink(0.84);
+  const restingColor = startError
+    ? isDark
+      ? highlight(0.16)
+      : ink(0.16)
+    : isDark
+      ? highlight(0.28)
+      : ink(0.22);
+
   return (
-    <Box
-      sx={{
-        px: 2,
-        py: 3,
-        position: "relative",
-        overflow: "hidden",
-        borderRadius: RADIUS_INPUT,
-        bgcolor: wellBg,
-        border: isDark ? hairline.dark(0.06) : hairline.light(0.05),
-      }}
-    >
-      {/* Delicate acoustic centerline reticle */}
+    <Stack spacing={2.5} sx={{ width: "100%", alignItems: "center", py: 3 }}>
       <Box
         aria-hidden="true"
         sx={{
-          position: "absolute",
-          left: 20,
-          right: 20,
-          top: "50%",
-          height: "1px",
-          borderTop: `1px dashed ${isDark ? highlight(0.085) : ink(0.085)}`,
-          pointerEvents: "none",
+          width: "100%",
+          maxWidth: 360,
+          height: 152,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "4px",
         }}
-      />
-      {/* Precision baseline calibration ticks */}
+      >
+        {barHeights.map((pxHeight, index) => {
+          const isActiveBar =
+            isRecording && !startError && (energy > 0.04 || signalDetected);
+          const barBg = isActiveBar ? activeColor : restingColor;
+          return (
+            <Box
+              key={index}
+              sx={{
+                flex: "1 1 0",
+                maxWidth: 5,
+                minWidth: 2,
+                height: `${Math.min(148, pxHeight)}px`,
+                borderRadius: RADIUS_PILL,
+                bgcolor: barBg,
+                opacity: isActiveBar
+                  ? 0.45 + METER_ENVELOPE[index] * 0.55
+                  : 0.72,
+                transition: reducedMotion
+                  ? "none"
+                  : cssTransition(
+                      "height, background-color, opacity",
+                      duration.fast,
+                    ),
+              }}
+            />
+          );
+        })}
+      </Box>
+
+      {/* Precision acoustic calibration ticks */}
       <Box
         aria-hidden="true"
         sx={{
-          position: "absolute",
-          bottom: 10,
-          left: 20,
-          right: 20,
+          width: "100%",
+          maxWidth: 360,
           display: "flex",
           justifyContent: "space-between",
           alignItems: "flex-end",
-          pointerEvents: "none",
         }}
       >
         {Array.from({ length: 17 }, (_, i) => {
@@ -245,42 +304,20 @@ const MicWaveformWell = ({
               key={i}
               sx={{
                 width: "1px",
-                height: isMajor ? "8px" : "4px",
-                bgcolor: getTickColor(isMajor, isDark),
+                height: isMajor ? "9px" : "4px",
+                bgcolor: isMajor
+                  ? isDark
+                    ? highlight(0.24)
+                    : ink(0.22)
+                  : isDark
+                    ? highlight(0.1)
+                    : ink(0.1),
               }}
             />
           );
         })}
       </Box>
-      <Box
-        sx={{
-          position: "relative",
-          width: "100%",
-          height: 156,
-          display: "flex",
-          alignItems: "center",
-          maskImage:
-            "linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%)",
-          WebkitMaskImage:
-            "linear-gradient(90deg, transparent 0%, #000 14%, #000 86%, transparent 100%)",
-        }}
-      >
-        <AudioWaveform
-          levels={audioLevels}
-          active={isRecording}
-          processing={isStarting || (!isRecording && !startError)}
-          width={320}
-          height={96}
-          strokeWidth={1.85}
-          strokeColor={
-            signalDetected
-              ? theme.vars?.palette.success.main
-              : theme.vars?.palette.primary.main
-          }
-          style={{ width: "100%", height: "100%" }}
-        />
-      </Box>
-    </Box>
+    </Stack>
   );
 };
 
@@ -429,12 +466,15 @@ const MicCheckCard = ({
   }
 
   return (
-    <Stack spacing={2} sx={cardSx}>
+    <Stack
+      spacing={2.5}
+      sx={{ width: "100%", maxWidth: 420, alignItems: "center" }}
+    >
       <Box
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        sx={{ display: "flex", justifyContent: "center", pt: 0.25 }}
+        sx={{ display: "flex", justifyContent: "center" }}
       >
         <MicCardHeading
           isStarting={isStarting}
@@ -442,7 +482,7 @@ const MicCheckCard = ({
           startError={startError}
         />
       </Box>
-      <MicWaveformWell
+      <AcousticBarMeter
         audioLevels={audioLevels}
         isRecording={isRecording}
         isStarting={isStarting}
@@ -450,14 +490,16 @@ const MicCheckCard = ({
         signalDetected={signalDetected}
         isDark={isDark}
       />
-      <MicCardFooter
-        activeDeviceLabel={activeDeviceLabel}
-        startError={startError}
-        isStopping={isStopping}
-        isDark={isDark}
-        onRetry={onRetry}
-        onChangeMic={onChangeMic}
-      />
+      <Box sx={{ width: "100%", maxWidth: 360 }}>
+        <MicCardFooter
+          activeDeviceLabel={activeDeviceLabel}
+          startError={startError}
+          isStopping={isStopping}
+          isDark={isDark}
+          onRetry={onRetry}
+          onChangeMic={onChangeMic}
+        />
+      </Box>
 
       <MicCheckAlerts
         startError={startError}

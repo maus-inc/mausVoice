@@ -11,7 +11,6 @@ import {
   ChevronUp,
   Cloud,
   Cpu,
-  Info,
   KeyRound,
   Pause,
   Play,
@@ -258,7 +257,7 @@ const resolveModelTier = (
 ): "fast" | "balanced" | "accurate" => {
   const { speed, accuracy } = MODEL_SPECS[model];
   if (speed >= 5 && accuracy <= 3) return "fast";
-  if (accuracy >= 5 && speed <= 3) return "accurate";
+  if (accuracy >= 6) return "accurate";
   return "balanced";
 };
 
@@ -500,26 +499,21 @@ const DownloadProgressRow = ({
 
 const ModelTagBadge = ({
   tag,
-  isDark,
 }: {
   tag: { label: string; tone: "neutral" | "caution" };
   isDark: boolean;
 }) => {
   const isCaution = tag.tone === "caution";
-  const defaultBg = isDark ? highlight(0.08) : ink(0.055);
   return (
     <Typography
       variant="caption"
       sx={{
-        px: 0.75,
-        py: 0.2,
-        borderRadius: RADIUS_PILL,
-        fontWeight: 560,
-        letterSpacing: "0.005em",
+        fontFamily: "var(--font-data)",
+        fontSize: "0.7rem",
+        fontWeight: 540,
+        letterSpacing: "0.01em",
         whiteSpace: "nowrap",
-        bgcolor: isCaution ? "action.hover" : defaultBg,
-        border: isDark ? hairline.dark(0.1) : hairline.light(0.08),
-        color: isCaution ? "warning.main" : "text.primary",
+        color: isCaution ? "warning.main" : "text.secondary",
       }}
     >
       {tag.label}
@@ -543,9 +537,9 @@ const ModelRowInfo = ({
   <Box sx={{ minWidth: 0, flex: 1 }}>
     <Stack
       direction="row"
-      spacing={1}
+      spacing={0.75}
       useFlexGap
-      sx={{ alignItems: "center", flexWrap: "wrap" }}
+      sx={{ alignItems: "baseline", flexWrap: "wrap" }}
     >
       <Typography
         variant="body2"
@@ -768,9 +762,9 @@ const ModeToggleGroup = ({
       display: "grid",
       gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
       p: 0.5,
-      borderRadius: RADIUS_PILL,
-      bgcolor: isDark ? highlight(0.06) : ink(0.05),
-      border: isDark ? hairline.dark(0.08) : hairline.light(0.06),
+      borderRadius: RADIUS_INPUT,
+      bgcolor: isDark ? highlight(0.055) : ink(0.048),
+      border: isDark ? hairline.dark(0.075) : hairline.light(0.06),
       width: "100%",
       maxWidth: 380,
     }}
@@ -803,7 +797,7 @@ const ModeToggleGroup = ({
           onClick={() => onModeChange(mode)}
           onKeyDown={handleKeyDown}
           sx={{
-            borderRadius: RADIUS_PILL,
+            borderRadius: RADIUS_CONTROL,
             py: 0.85,
             px: 1.75,
             display: "flex",
@@ -1080,30 +1074,17 @@ const LocalModelsSection = (props: {
         </Collapse>
       </Box>
       {showNoneHint && (
-        <Stack
-          direction="row"
-          spacing={0.85}
+        <Typography
+          variant="caption"
           sx={{
-            alignItems: "flex-start",
             color: "text.secondary",
+            lineHeight: 1.5,
             pt: 0.25,
-            "@media (max-height: 680px)": { pt: 0 },
+            "@media (max-height: 680px)": { pt: 0, lineHeight: 1.35 },
           }}
         >
-          <Box sx={{ mt: "2px", display: "flex", flexShrink: 0 }}>
-            <Info size={13} strokeWidth={1.9} aria-hidden="true" />
-          </Box>
-          <Typography
-            variant="caption"
-            sx={{
-              color: "inherit",
-              lineHeight: 1.5,
-              "@media (max-height: 680px)": { lineHeight: 1.35 },
-            }}
-          >
-            <FormattedMessage defaultMessage="No local model is downloaded yet. Nothing will download in the background; start a download above or set one up later in Settings." />
-          </Typography>
-        </Stack>
+          <FormattedMessage defaultMessage="No local model is downloaded yet. Nothing will download in the background; start a download above or set one up later in Settings." />
+        </Typography>
       )}
       <Box sx={{ pt: 0.25 }}>
         <ToggleModelsButton

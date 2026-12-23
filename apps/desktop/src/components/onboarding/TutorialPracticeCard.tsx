@@ -1,4 +1,4 @@
-import { RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
+import { RADIUS_CONTROL, RADIUS_INPUT, RADIUS_PILL } from "../../styles/radii";
 import {
   Check,
   Mail,
@@ -402,7 +402,7 @@ const TemplateTabButton = ({
         px: 1.4,
         py: 0.45,
         border: 0,
-        borderRadius: RADIUS_PILL,
+        borderRadius: RADIUS_CONTROL,
         font: "inherit",
         typography: "labelSmall",
         whiteSpace: "nowrap",
@@ -588,9 +588,9 @@ const PracticeSheetHeader = ({
         sx={{
           display: "inline-flex",
           gap: 0.25,
-          p: 0.3,
-          borderRadius: RADIUS_PILL,
-          bgcolor: isDark ? highlight(0.07) : ink(0.06),
+          p: 0.35,
+          borderRadius: RADIUS_INPUT,
+          bgcolor: isDark ? highlight(0.065) : ink(0.055),
         }}
       >
         {PRACTICE_TEMPLATES.map((key, index) => (
@@ -694,7 +694,7 @@ const PracticeComposeEditor = ({
           "& .MuiInputBase-input::placeholder": {
             fontFamily: "var(--font-ui)",
             fontStyle: "normal",
-            opacity: isDark ? 0.42 : 0.46,
+            opacity: isDark ? 0.56 : 0.54,
           },
         }}
         slotProps={{
