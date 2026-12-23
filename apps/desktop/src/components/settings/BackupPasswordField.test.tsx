@@ -3,10 +3,7 @@ import { act, useState } from "react";
 import { IntlProvider } from "react-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
-import {
-  generatedStyles,
-  scopedRule,
-} from "../../../test/helpers/generated-styles";
+import { generatedStyles, scopedRule } from "../../../test/helpers/dom";
 import { mountWithTheme } from "../../../test/helpers/render";
 import en from "../../i18n/locales/en.json";
 import { BackupPasswordField } from "./BackupPasswordField";

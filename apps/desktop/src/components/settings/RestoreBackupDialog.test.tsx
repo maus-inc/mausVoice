@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
-import { scopedRule } from "../../../test/helpers/generated-styles";
+import { scopedRule } from "../../../test/helpers/dom";
 import en from "../../i18n/locales/en.json";
 import { RestoreBackupDialog } from "./RestoreBackupDialog";
 
