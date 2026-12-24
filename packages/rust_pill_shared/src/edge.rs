@@ -12,16 +12,12 @@
 //! inside the band anchors its held map to the displayed origin, so re-grabbing
 //! during release does not remap that origin and jump. For a given press, the
 //! map has no time-dependent state. The maps are not integrators, so they are
-//! frame-rate independent by construction: no
-//! substeps, stall clamping, or snap thresholds. An earlier field compressed
-//! its pull on a fast fling, keyed to the pointer's speed. That made the map
-//! depend on history rather than position, and two defects followed. A held
-//! pill crept inward on its own the moment the sample ring's velocity estimate
-//! decayed, up to `EDGE_REST_GAP` away from a pointer that had not moved, so
-//! the grab point slid out from under the cursor. A slow drag and a fast fling
-//! to the same pointer position also landed the pill in two different places.
-//! Both break the contract that the pill follows the pointer, so the
-//! resistance is distance only and every approach to the same point within a
+//! frame-rate independent by construction: there is no substep, stall clamp,
+//! or snap threshold. The resistance depends on distance alone, never on the
+//! pointer's speed. A speed-dependent pull would make the map depend on the
+//! history of the gesture, so a held pill could drift inward while the pointer
+//! stood still, and a slow drag and a fast fling to the same point would land
+//! the pill in different places. Every approach to the same point within a
 //! gesture maps to one origin.
 //!
 //! The maps run on the window origin against bounds already adjusted for the
@@ -33,16 +29,20 @@
 //! ends the seam exception: settling uses work-area bounds and returns the
 //! pill fully on-screen.
 
-/// Resting gap from each exposed work-area edge, in logical pixels. This is
-/// where the window belongs and where the release settle puts it back.
+/// Resting gap from each exposed work-area edge, in the units of the work area
+/// the caller supplies (the platform's drag space). The map never scales it: on
+/// X11 GTK the work area is physical pixels, so the gap is that many device
+/// pixels. This is where the window belongs and where the release settle puts
+/// it back.
 pub const EDGE_REST_GAP: f64 = 12.0;
-/// Closest a held drag may travel to a work-area edge, in logical pixels. The
-/// pointer can reach the boundary, so the window has to be allowed nearer than
-/// [`EDGE_REST_GAP`] or the last few pixels of pointer travel would move
-/// nothing. This is the nearest the held map lets the origin get, so the pill
-/// reaches the edge visibly without being swallowed by it. The value is a floor
-/// on the origin, not a measured on-screen distance; the exact position a
-/// pressed pointer settles at depends on the rubber-band curve above it.
+/// Closest a held drag may travel to a work-area edge, in the same drag-space
+/// units as [`EDGE_REST_GAP`]. The pointer can reach the boundary, so the
+/// window has to be allowed nearer than [`EDGE_REST_GAP`] or the last few
+/// pixels of pointer travel would move nothing. This is the nearest the held
+/// map lets the origin get, so the pill reaches the edge visibly without being
+/// swallowed by it. The value is a floor on the origin, not a measured
+/// on-screen distance; the exact position a pressed pointer settles at depends
+/// on the rubber-band curve above it.
 pub const EDGE_DRAG_FLOOR: f64 = 6.0;
 const MONITOR_SEAM_TOLERANCE: f64 = 1.0;
 

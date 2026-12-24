@@ -2362,11 +2362,9 @@ pub enum PressArm {
 
 /// Whether a held press may still turn into a drag.
 ///
-/// Answers the same way as [`refuses_the_click`] for every arm, and deliberately not
-/// merely `== Eligible` in spirit: a press that was not on the body can never become a
-/// drag either, and `NotOnBody` should answer false here for the same reason it answers
-/// false there. Spelled as its own predicate
-/// because the two call sites that matter -- GTK's `tick_long_press` and AppKit's
+/// Answers the same way as [`refuses_the_click`] for every arm: only `Eligible` may
+/// still become a drag, and `NotOnBody` cannot, for the same reason it is never refused
+/// there. Spelled as its own predicate because the two call sites that matter -- GTK's `tick_long_press` and AppKit's
 /// equivalent -- were each asking "is a drag available *now*" instead, which is a
 /// different question. A press that opened during a take is `ClickOnly`, and if the take
 /// ends under the still hand the phase is Idle by the next tick, so "available now" says
@@ -3173,14 +3171,15 @@ pub trait VisibleMotion {
         0.0
     }
 
-    /// A backend's own sticky "this surface is stale" flag.
+    /// A backend's own sticky "this surface is stale" flags.
     ///
     /// Spring motion answers "is something moving"; it cannot answer "did something stop
     /// moving", and the frame that clears the last of a gesture is exactly that case. The
     /// shared ring reports the moment it stops pulsing through `ring_cleared`, and a
     /// surface that only repaints on motion has to be marked stale by hand there or the
-    /// last painted state lingers as a ghost. Only Windows has such a flag today, so the
-    /// default is `false` rather than a field every backend must carry.
+    /// last painted state lingers as a ghost. Each backend lists its flags in
+    /// `impl_visible_motion!`: GTK and macOS `stale`, Windows `dirty`. The default is
+    /// `false` for a host that has none.
     fn extra_motion(&self) -> bool {
         false
     }
@@ -3611,8 +3610,9 @@ mod tests {
     /// This is the gate side of `placement`'s jump term. The term is sticky by design --
     /// it compares the blend with what was last drawn -- so a backend that never retires
     /// it reports motion on every tick forever: the pill repaints at frame rate with a
-    /// settled selector and nothing moving, which issue #428 rules out by name. GTK and
-    /// macOS retire it at their gate; Windows did not.
+    /// settled selector and nothing moving, which issue #428 rules out by name. Each
+    /// backend retires it once the frame reaches the surface, not when the frame is
+    /// requested, so a failed paint keeps asking.
     #[test]
     fn a_selector_jump_asks_for_one_frame_and_then_stops() {
         let mut host = MotionHost {
@@ -3633,7 +3633,7 @@ mod tests {
 
     #[test]
     fn a_backend_stale_flag_asks_for_a_frame_with_every_spring_still() {
-        // Windows' `dirty` is the one term that is not motion: it is set by the frame
+        // Windows' `dirty` (like GTK's and macOS's `stale`) is not motion: it is set by the frame
         // that clears the last of a gesture, and by IPC. A gate that drops it leaves
         // that frame unpainted, so this fails a gate that only scans velocities --
         // which is exactly the regression the shared predicate was extracted through.

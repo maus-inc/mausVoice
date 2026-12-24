@@ -234,9 +234,6 @@ pub struct DragController {
     launch_vy: f64,
 }
 
-/// The geometry a settle target was mapped against. Work dimensions only decide
-/// whether edge mapping is active; bounds and exposed sides decide the map. Invalid
-/// work sizes are ignored, so a NaN does not look like a topology change each frame.
 /// Caps a settle's glide at `SETTLE_MAX_GLIDE` and maps the capped destination onto
 /// the resting gap. Shared by the release and by a retarget after a geometry change,
 /// so both paths honour the same cap. Returns the raw destination the search kept
@@ -308,6 +305,9 @@ fn capped_settle_target(
     (raw_target, clamped)
 }
 
+/// The geometry a settle target was mapped against. Work dimensions only decide
+/// whether edge mapping is active; bounds and exposed sides decide the map. Invalid
+/// work sizes are ignored, so a NaN does not look like a topology change each frame.
 fn settle_geometry(frame: &DragFrame) -> (DragBounds, Option<EdgeMask>) {
     (
         frame.bounds,
@@ -678,9 +678,6 @@ impl DragController {
         }
     }
 
-    /// One frame of the release settle: a critically damped spring toward the
-    /// glide target, integrated in substeps. Launch velocity is bounded to
-    /// approach the clamped target without overshooting it.
     /// Re-maps the unmapped glide destination after the frame's geometry changed.
     fn remap_settle_target(&mut self, frame: &DragFrame, (tx, ty): (f64, f64)) -> (f64, f64) {
         // Re-map the original unmapped glide destination, not the already
@@ -760,6 +757,9 @@ impl DragController {
         clamped
     }
 
+    /// One frame of the release settle: a critically damped spring toward the
+    /// glide target, integrated in substeps. Launch velocity is bounded to
+    /// approach the clamped target without overshooting it.
     fn track_settle(&mut self, frame: &DragFrame, dt: f64) -> DragOutput {
         let speed = (self.release_vx * self.release_vx + self.release_vy * self.release_vy).sqrt();
         let (tx, ty) = match self.settle_target {
