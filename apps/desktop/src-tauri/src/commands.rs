@@ -5853,8 +5853,7 @@ pub fn surface_main_window(app: AppHandle) -> Result<(), String> {
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
-    crate::platform::window::surface_main_window(&window)?;
-    Ok(())
+    crate::platform::surface_dashboard_window(&window)
 }
 
 #[tauri::command]
