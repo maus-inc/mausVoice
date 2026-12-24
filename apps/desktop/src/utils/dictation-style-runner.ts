@@ -15,14 +15,12 @@ import { getAppState } from "../store";
 import type { UtteranceToneSnapshotStore } from "./dictation-style.utils";
 import { snapshotLiveManualTone } from "./tone.utils";
 
-/** Seed the take's start snapshot from the live selection. */
 export const seedDictationStyleAtStart = (
   store: Pick<UtteranceToneSnapshotStore, "seed">,
 ): void => {
   store.seed(snapshotLiveManualTone(getAppState()));
 };
 
-/** Snapshot the live selection at stop, the style the take finalizes with. */
 export const captureDictationStyleAtStop = (
   store: Pick<UtteranceToneSnapshotStore, "snapshotAtStop">,
 ): void => {

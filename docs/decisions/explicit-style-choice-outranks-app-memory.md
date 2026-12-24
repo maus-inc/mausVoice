@@ -70,6 +70,8 @@ style is a preference and the recording is what the person asked for.
 
 An explicit choice now wins over an app assignment stored before it, and the
 following dictation overwrites that assignment. This matches how Manual mode
-already treated app memory, as the last style used in that app. A person who
-wants the assignment kept should assign it after choosing, or turn Automatic
-style loading off.
+already treated app memory, as the last style used in that app. Turning
+Automatic style loading off stops a start from adopting the assignment, but the
+stop-time save still writes the take's style to that app, so the switch does not
+keep an assignment. A person who wants it kept assigns it after the take that
+would overwrite it.

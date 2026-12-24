@@ -239,12 +239,11 @@ describe("a style switched while recording", () => {
 describe("a style save that fails", () => {
   it("does not block the recording it was loading for", async () => {
     setAppTone(SLACK, "chat");
+    const stored = getAppState().userById[LOCAL_USER_ID] ?? null;
     userRepo.setMyUser.mockRejectedValueOnce(new Error("database is locked"));
-    // The failed write re-reads the row; hand it the row the adoption already
-    // wrote so the test leaves no reconcile for the next write to perform.
-    userRepo.getMyUser.mockResolvedValueOnce(
-      getAppState().userById[LOCAL_USER_ID] ?? null,
-    );
+    // The failed write re-reads the row and gets what was last stored, which is
+    // the selection from before this adoption.
+    userRepo.getMyUser.mockResolvedValueOnce(stored);
 
     // Without the catch this rejects, and the caller fails the start.
     await expect(loadManualStyleForCurrentApp()).resolves.toBeUndefined();
