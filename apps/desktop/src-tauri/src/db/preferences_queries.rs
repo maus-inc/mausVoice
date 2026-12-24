@@ -788,7 +788,7 @@ mod tests {
         assert!(loaded.eleven_labs_keyterms_enabled);
     }
 
-    /// Migration 104 on a database that already holds a user's row. A row written
+    /// Migration 106 on a database that already holds a user's row. A row written
     /// before the column existed must read back with the feature on, which is the
     /// default every older client relied on, and an explicit "off" written after the
     /// upgrade must persist as written rather than being reset by the column default.
@@ -801,7 +801,7 @@ mod tests {
             .expect("connect to in-memory database");
         let (before, after): (Vec<_>, Vec<_>) = crate::db::migrations()
             .into_iter()
-            .partition(|migration| migration.version < 104);
+            .partition(|migration| migration.version < 106);
         for migration in before {
             sqlx::raw_sql(migration.sql)
                 .execute(&pool)
@@ -825,7 +825,7 @@ mod tests {
             .expect("the pre-upgrade row must still exist");
         assert!(
             existing.pill_boundary_deformation,
-            "a row written before migration 104 keeps the feature on"
+            "a row written before migration 106 keeps the feature on"
         );
 
         let off: UserPreferences = serde_json::from_value(serde_json::json!({
