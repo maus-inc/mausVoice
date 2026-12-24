@@ -167,13 +167,13 @@ export const captionButtonRestOpacity = 0.8;
  * content area deliberately does not use it; see `DESIGN.md`.
  *
  * One tier of lift at the top settling back into the canvas, so light reads as
- * falling from the top of the window. Built from the surface ladder rather than
- * from hexes, so it cannot drift off `level0`.
+ * falling from the top of the window. The two stops are scheme-driven custom
+ * properties (`--app-chrome-wash-top` and `--app-chrome-wash-bottom`, set in
+ * `theme.ts`), so the gradient crossfades with the palette instead of snapping
+ * when the scheme changes.
  */
-export const chromeWash = {
-  light: `linear-gradient(180deg, ${surfaceAlpha(surfaces.light.level1, 0.7)} 0%, ${surfaceAlpha(surfaces.light.level0, 0.35)} 100%)`,
-  dark: `linear-gradient(180deg, ${surfaceAlpha(surfaces.dark.level2, 0.55)} 0%, ${surfaceAlpha(surfaces.dark.level0, 0.2)} 100%)`,
-} as const;
+export const chromeWash =
+  "linear-gradient(180deg, var(--app-chrome-wash-top) 0%, var(--app-chrome-wash-bottom) 100%)";
 
 /** Sanctioned overlay-on-screenshot alphas (pill overlay). */
 export const overlayOnDark = {

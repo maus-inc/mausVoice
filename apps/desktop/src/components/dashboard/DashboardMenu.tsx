@@ -121,7 +121,7 @@ const railSx = (dark: boolean) => ({
   boxShadow: dark
     ? `${insetRim.dark}, ${raisedEdge.dark}`
     : `${insetRim.light}, ${raisedEdge.light}`,
-  background: dark ? chromeWash.dark : chromeWash.light,
+  background: chromeWash,
 });
 
 export type DashboardMenuProps = {

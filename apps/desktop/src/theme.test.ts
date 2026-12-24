@@ -8,8 +8,17 @@ import {
   guardedThemeStorageManager,
   theme,
 } from "./theme";
+import { chromeWash, surfaceAlpha, surfaces } from "./styles/palette";
 import { premiumSurface } from "./styles/shadows";
-import { THEME_CROSSFADE_ATTRIBUTE } from "./utils/theme-transition.utils";
+import {
+  THEME_ANIMATE_ATTRIBUTE,
+  THEME_CROSSFADE_ATTRIBUTE,
+  THEME_CROSSFADE_DURATION_MS,
+  THEME_CROSSFADE_EASING,
+  THEME_CROSSFADE_PROPERTY_LIST,
+  THEME_CROSSFADE_VARIABLES,
+  THEME_SNAP_ATTRIBUTE,
+} from "./utils/theme-transition.utils";
 
 const indexHtml = readFileSync(
   new URL("../index.html", import.meta.url),
@@ -355,31 +364,96 @@ describe("document scroll ownership", () => {
   });
 });
 
-describe("reduced motion", () => {
-  it("ends a view transition that is already running when the preference turns on", () => {
+describe("theme crossfade", () => {
+  const baselineStyles = () => {
     const overrides = theme.components?.MuiCssBaseline?.styleOverrides;
     if (typeof overrides !== "function") {
       throw new Error("Expected the baseline overrides to be a function");
     }
-    const styles = overrides(theme) as Record<string, unknown>;
-    const media = styles["@media (prefers-reduced-motion: reduce)"] as
-      Record<string, Record<string, unknown>> | undefined;
-    const snapshotRule = Object.entries(media ?? {}).find(([selector]) =>
-      selector.includes("::view-transition-group(root)"),
+    return overrides(theme) as Record<string, unknown>;
+  };
+
+  it("animates the palette variables as one inherited value on the root", () => {
+    const styles = baselineStyles();
+
+    expect(styles[`html[${THEME_ANIMATE_ATTRIBUTE}]`]).toMatchObject({
+      transitionProperty: THEME_CROSSFADE_PROPERTY_LIST,
+      transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
+      transitionTimingFunction: THEME_CROSSFADE_EASING,
+    });
+    expect(THEME_CROSSFADE_PROPERTY_LIST).toContain("--app-palette-level0");
+    expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(
+      "--app-palette-text-primary",
     );
+  });
+
+  it("transitions only the literal paint the variables cannot cover", () => {
+    const styles = baselineStyles();
 
     expect(
-      snapshotRule,
-      "view transition rule inside the media query",
-    ).toBeDefined();
-    expect(snapshotRule?.[0]).toContain("::view-transition-old(root)");
-    expect(snapshotRule?.[0]).toContain("::view-transition-new(root)");
-    expect(snapshotRule?.[1]).toMatchObject({
-      animationDuration: "0.01ms !important",
+      styles[
+        `html[${THEME_CROSSFADE_ATTRIBUTE}] *, html[${THEME_CROSSFADE_ATTRIBUTE}] *::before, html[${THEME_CROSSFADE_ATTRIBUTE}] *::after`
+      ],
+    ).toMatchObject({
+      transitionProperty: "border-color, box-shadow",
+      transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
+      transitionTimingFunction: THEME_CROSSFADE_EASING,
     });
   });
 
-  it("cancels a CSS crossfade and a running snapshot when the preference turns on", () => {
+  it("snaps the root and every descendant when the snap attribute is set", () => {
+    const styles = baselineStyles();
+
+    expect(styles[`html[${THEME_SNAP_ATTRIBUTE}]`]).toMatchObject({
+      transition: "none !important",
+    });
+    expect(
+      styles[
+        `html[${THEME_SNAP_ATTRIBUTE}] *, html[${THEME_SNAP_ATTRIBUTE}] *::before, html[${THEME_SNAP_ATTRIBUTE}] *::after`
+      ],
+    ).toMatchObject({ transition: "none !important" });
+  });
+
+  it("registers each animatable palette variable with the light scheme's value", () => {
+    const sheets = theme.generateStyleSheets() as Array<
+      Record<string, Record<string, unknown>>
+    >;
+    const lightRoot =
+      sheets.find((sheet) =>
+        Object.keys(sheet).some((selector) =>
+          selector.includes(THEME_COLOR_SCHEME_SELECTOR),
+        ),
+      )?.[`:root, [${THEME_COLOR_SCHEME_SELECTOR}="light"]`] ?? {};
+
+    for (const { name, initial } of THEME_CROSSFADE_VARIABLES) {
+      if (!name.startsWith("--app-palette-")) {
+        continue;
+      }
+      expect(lightRoot[name], name).toBe(initial);
+    }
+  });
+
+  it("keeps the chrome wash stops scheme-driven", () => {
+    const styles = baselineStyles();
+
+    expect(styles[":root"]).toMatchObject({
+      "--app-chrome-wash-top": surfaceAlpha(surfaces.light.level1, 0.7),
+      "--app-chrome-wash-bottom": surfaceAlpha(surfaces.light.level0, 0.35),
+    });
+    expect(styles[`html[${THEME_COLOR_SCHEME_SELECTOR}="dark"]`]).toMatchObject(
+      {
+        "--app-chrome-wash-top": surfaceAlpha(surfaces.dark.level2, 0.55),
+        "--app-chrome-wash-bottom": surfaceAlpha(surfaces.dark.level0, 0.2),
+      },
+    );
+    expect(chromeWash).toBe(
+      "linear-gradient(180deg, var(--app-chrome-wash-top) 0%, var(--app-chrome-wash-bottom) 100%)",
+    );
+  });
+});
+
+describe("reduced motion", () => {
+  it("cancels the root palette transition and the literal window", () => {
     const overrides = theme.components?.MuiCssBaseline?.styleOverrides;
     if (typeof overrides !== "function") {
       throw new Error("Expected the baseline overrides to be a function");
@@ -390,19 +464,19 @@ describe("reduced motion", () => {
     const crossfadeRule = Object.entries(media ?? {}).find(([selector]) =>
       selector.includes(`html[${THEME_CROSSFADE_ATTRIBUTE}] *`),
     );
-    const snapshotRule = Object.entries(media ?? {}).find(([selector]) =>
-      selector.includes("::view-transition-group(root)"),
-    );
 
     expect(
+      media?.html,
+      "root palette transition inside the media query",
+    ).toMatchObject({
+      transition: "none !important",
+    });
+    expect(
       crossfadeRule,
-      "crossfade window inside the media query",
+      "literal window inside the media query",
     ).toBeDefined();
     expect(crossfadeRule?.[1]).toMatchObject({
       transitionProperty: "none !important",
-    });
-    expect(snapshotRule?.[1]).toMatchObject({
-      animationIterationCount: "1 !important",
     });
   });
 });

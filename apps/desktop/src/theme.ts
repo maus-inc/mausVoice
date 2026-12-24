@@ -19,6 +19,7 @@ import {
   inkSolid,
   lightSecondary,
   onDark,
+  surfaceAlpha,
   surfaces,
   text,
 } from "./styles/palette";
@@ -38,10 +39,12 @@ import {
 } from "./styles/motion";
 import { THEME_MODE_STORAGE_KEY } from "./utils/local-storage.utils";
 import {
+  THEME_ANIMATE_ATTRIBUTE,
   THEME_CROSSFADE_ATTRIBUTE,
   THEME_CROSSFADE_DURATION_MS,
   THEME_CROSSFADE_EASING,
-  THEME_CROSSFADE_PROPERTIES,
+  THEME_CROSSFADE_LITERAL_PROPERTIES,
+  THEME_CROSSFADE_PROPERTY_LIST,
   THEME_SNAP_ATTRIBUTE,
 } from "./utils/theme-transition.utils";
 
@@ -158,8 +161,9 @@ export const THEME_PROVIDER_CONFIG = {
   storageManager: guardedThemeStorageManager,
   // MUI's guard suppressed every transition on every scheme change, which also
   // blocked the explicit crossfade. Scheme changes are now scoped: explicit
-  // choices crossfade through THEME_CROSSFADE_ATTRIBUTE, and every other change
-  // snaps through installThemeSchemeGuard (see theme-transition.utils.ts).
+  // choices animate the palette variables and the literal border/shadow window,
+  // and every other change snaps through installThemeSchemeGuard (see
+  // theme-transition.utils.ts).
   disableTransitionOnChange: false,
 } as const;
 
@@ -352,9 +356,9 @@ export const theme = createTheme({
           WebkitFontSmoothing: "antialiased",
           MozOsxFontSmoothing: "grayscale",
           textRendering: "optimizeLegibility",
-          // No transition here. Explicit Light/Dark/System choices crossfade
-          // through the scoped `html[data-theme-crossfade]` rule below. Every
-          // other scheme change snaps through `data-theme-snap`. See
+          // No transition here. A pointer-chosen Light, Dark, or System change
+          // crossfades the palette variables on <html> (below). Every other
+          // scheme change snaps through `data-theme-snap`. See
           // docs/decisions/theme-change-crossfades-only-on-pointer-choice.md.
         },
         // Browser-owned surfaces. Theme them from the palette so every drawing
@@ -363,27 +367,43 @@ export const theme = createTheme({
           caretColor: themeParam.vars.palette.text?.primary,
           fontVariantNumeric: "tabular-nums",
         },
-        // Explicit Light/Dark/System choices only. The window is set by
-        // changeThemeScheme and lists palette paint, never `all`, so layout,
-        // transforms, and shadows snap.
+        // The title bar and rail wash. Two stops rather than one gradient
+        // literal, so the gradient interpolates with the palette instead of
+        // snapping when the scheme flips. `chromeWash` in `styles/palette.ts`
+        // reads these.
+        ":root": {
+          "--app-chrome-wash-top": surfaceAlpha(surfaces.light.level1, 0.7),
+          "--app-chrome-wash-bottom": surfaceAlpha(surfaces.light.level0, 0.35),
+        },
+        [`html[${THEME_COLOR_SCHEME_SELECTOR}="dark"]`]: {
+          "--app-chrome-wash-top": surfaceAlpha(surfaces.dark.level2, 0.55),
+          "--app-chrome-wash-bottom": surfaceAlpha(surfaces.dark.level0, 0.2),
+        },
+        // The scheme-driven palette variables, registered as animatable
+        // <color> properties, crossfade as one inherited value. Gated on the
+        // first explicit choice so a reload never fades from the @property
+        // fallback to the persisted scheme.
+        [`html[${THEME_ANIMATE_ATTRIBUTE}]`]: {
+          transitionProperty: THEME_CROSSFADE_PROPERTY_LIST,
+          transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
+          transitionTimingFunction: THEME_CROSSFADE_EASING,
+        },
+        // Pointer-chosen changes only. The window is set by changeThemeScheme
+        // and lists the literal paint the palette variables do not cover, never
+        // `all`, so layout, transforms and the animated palette are untouched.
         [underHtmlAttribute(THEME_CROSSFADE_ATTRIBUTE)]: {
-          transitionProperty: THEME_CROSSFADE_PROPERTIES.join(", "),
+          transitionProperty: THEME_CROSSFADE_LITERAL_PROPERTIES.join(", "),
           transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
           transitionTimingFunction: THEME_CROSSFADE_EASING,
           transitionDelay: "0ms",
         },
-        // The View Transition path (changeThemeScheme) crossfades the root
-        // snapshot. Give the group and both snapshot layers the same duration
-        // and easing as the CSS path. The layers carry the visible cross-dissolve.
-        // WARNING: this rule is global. Any future view transition must set its
-        // own duration or use view transition types, or it inherits this one.
-        "::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root)":
-          {
-            animationDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
-            animationTimingFunction: THEME_CROSSFADE_EASING,
-          },
         // Every other scheme change lands without a transition. The guard
-        // forces a style flush while this applies, then removes it.
+        // forces a style flush while this applies, then removes it. Both rules
+        // are needed: the first cancels the root palette transition, the second
+        // cancels any transition an element declares for itself.
+        [`html[${THEME_SNAP_ATTRIBUTE}]`]: {
+          transition: "none !important",
+        },
         [underHtmlAttribute(THEME_SNAP_ATTRIBUTE)]: {
           transition: "none !important",
         },
@@ -433,17 +453,14 @@ export const theme = createTheme({
             transitionDuration: "0.01ms !important",
             scrollBehavior: "auto !important",
           },
-          // A snapshot that is already running when the preference turns on is
-          // not matched by `*`, so it is ended here as well.
-          "::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root)":
-            {
-              animationDuration: "0.01ms !important",
-              animationIterationCount: "1 !important",
-            },
-          // A CSS crossfade already running keeps its original duration when
-          // transition-duration changes. Emptying transition-property cancels
-          // it, and it is scoped to the crossfade window so other transitions
-          // keep their reduced-motion behavior.
+          // The root palette transition is cancelled outright. Changing only
+          // transition-duration leaves a running transition on its original
+          // clock, and `*` cannot out-specify the `html[data-theme-animate]`
+          // rule's property list.
+          html: {
+            transition: "none !important",
+          },
+          // The literal border and shadow window is cancelled the same way.
           [underHtmlAttribute(THEME_CROSSFADE_ATTRIBUTE)]: {
             transitionProperty: "none !important",
           },

@@ -11,7 +11,10 @@ import {
   THEME_PROVIDER_CONFIG,
   theme,
 } from "@desktop/theme";
-import { installThemeSchemeGuard } from "@desktop/utils/theme-transition.utils";
+import {
+  installThemeCrossfadeProperties,
+  installThemeSchemeGuard,
+} from "@desktop/utils/theme-transition.utils";
 import { installNativeBridge } from "./lib/native-bridge";
 import { ContextMenuProvider } from "@desktop/components/common/ContextMenu";
 import { App } from "./App";
@@ -22,6 +25,7 @@ import {
 } from "./lib/spec-store";
 
 // Same guard as the desktop entry: snap every non-crossfade scheme change.
+installThemeCrossfadeProperties();
 installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
 
 // The preview renders the real components, so it installs the native seam they

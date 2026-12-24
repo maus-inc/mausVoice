@@ -4,18 +4,30 @@ import { ThemeProvider } from "@mui/material/styles";
 import React, { useMemo } from "react";
 import { IntlProvider } from "react-intl";
 import { getIntlConfig } from "../i18n";
-import { THEME_PROVIDER_CONFIG, theme } from "../theme";
+import {
+  THEME_COLOR_SCHEME_SELECTOR,
+  THEME_PROVIDER_CONFIG,
+  theme,
+} from "../theme";
 import { applyDomMutationGuards } from "../utils/dom-guard.utils";
 import {
   installGlobalErrorOverlay,
   paintFatalError,
 } from "../utils/global-error-overlay.utils";
 import { getOrCreateReactRoot } from "../utils/react-root.utils";
+import {
+  installThemeCrossfadeProperties,
+  installThemeSchemeGuard,
+} from "../utils/theme-transition.utils";
 import { PreviewApp } from "./PreviewApp";
 import { applyPreviewScenario, previewScenarioFromLocation } from "./runtime";
 
 installGlobalErrorOverlay();
 applyDomMutationGuards();
+// Same theme seams as the desktop entry, so the simulated desktop animates and
+// snaps scheme changes the way the shipped app does.
+installThemeCrossfadeProperties();
+installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
 applyPreviewScenario(previewScenarioFromLocation(window.location));
 
 const rootElement = document.getElementById("root") as HTMLElement;
