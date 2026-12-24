@@ -43,7 +43,7 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/dashboard/FeatureReleaseDialog.tsx` | Dialog |
 | `apps/desktop/src/components/dashboard/PermissionsDialog.tsx` | Dialog |
 | `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | Dialog, ConfirmDialog (partial compact-preview evidence: [437-add-term-compact-evidence.md](437-add-term-compact-evidence.md); row remains open) |
-| `apps/desktop/src/components/dictionary/DictionaryRow.tsx` | ContextMenu |
+| `apps/desktop/src/components/dictionary/DictionaryRow.tsx` | ContextMenu (partial current-tree Chromium keyboard/pointer evidence: [437-dictionary-row-context-menu-evidence.md](437-dictionary-row-context-menu-evidence.md); other row states and native/AT behavior remain open) |
 | `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | StatusTooltip |
 | `apps/desktop/src/components/home/ActivityHeatmap.tsx` | Tooltip |
 | `apps/desktop/src/components/home/GettingStartedList.tsx` | Tooltip |
@@ -71,7 +71,7 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/settings/DeleteAccountDialog.tsx` | Dialog |
 | `apps/desktop/src/components/settings/DiagnosticsDialog.tsx` | Dialog |
 | `apps/desktop/src/components/settings/DictationLanguageDialog.tsx` | Dialog |
-| `apps/desktop/src/components/settings/MicrophoneDialog.tsx` | Dialog |
+| `apps/desktop/src/components/settings/MicrophoneDialog.tsx` | Dialog (partial current-tree Chromium compact preview evidence: [437-microphone-dialog-compact-evidence.md](437-microphone-dialog-compact-evidence.md); real device and native dialog behaviors remain open) |
 | `apps/desktop/src/components/settings/MultiDeviceDialog.tsx` | Dialog |
 | `apps/desktop/src/components/settings/ProfileDialog.tsx` | Dialog, ConfirmDialog |
 | `apps/desktop/src/components/settings/ProviderFormFields.tsx` | Tooltip |
