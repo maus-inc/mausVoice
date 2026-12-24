@@ -1,6 +1,36 @@
 name: Verify WebView2 password reveal
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/preview/**"
+      - "apps/desktop/src/components/settings/**"
+      - "apps/desktop/src/theme.ts"
+      - "apps/desktop/src/styles/**"
+      - "packages/shared-fonts/**"
+      - "scripts/verify/webview2/**"
+      - ".github/workflows/verify-webview2.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+  # No branches filter: this repo stacks PRs onto feature branches, so a
+  # main-targeted filter would skip exactly the changes that need checking.
+  pull_request:
+    paths:
+      - "apps/preview/**"
+      - "apps/desktop/src/components/settings/**"
+      - "apps/desktop/src/theme.ts"
+      - "apps/desktop/src/styles/**"
+      - "packages/shared-fonts/**"
+      - "scripts/verify/webview2/**"
+      - ".github/workflows/verify-webview2.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
   workflow_dispatch:
 
 permissions: {}
@@ -10,8 +40,9 @@ permissions: {}
 # Hosts the real preview app inside the Windows WebView2 runtime and checks the
 # backup password field there. The Edge renderer draws the native reveal control,
 # so this is the only run that observes the suppression on the platform the issue
-# reports. Manual only: it needs a Windows runner and the WebView2 runtime, which
-# the Linux and macOS jobs do not have.
+# reports. It runs when the preview, the backup settings components or this
+# workflow change, and on manual request. The other desktop jobs run on Linux and
+# macOS and never load the WebView2 runtime.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
