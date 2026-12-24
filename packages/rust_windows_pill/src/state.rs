@@ -387,9 +387,7 @@ impl PillState {
         )
     }
 
-    pub(crate) fn needs_redraw(&self) -> bool {
-        rust_pill_shared::needs_redraw_expr!(self, self.phase.get() != Phase::Idle)
-    }
+    rust_pill_shared::needs_redraw_method!();
 }
 
 rust_pill_shared::impl_ring_host!(

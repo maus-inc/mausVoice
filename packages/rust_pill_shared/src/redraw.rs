@@ -143,6 +143,27 @@ macro_rules! needs_redraw_expr {
     };
 }
 
+/// Expands to the `needs_redraw` method every renderer exposes, so the wrapper
+/// exists once instead of once per crate. A renderer whose frame also advances a
+/// field of its own passes that field name.
+#[macro_export]
+macro_rules! needs_redraw_method {
+    () => {
+        pub(crate) fn needs_redraw(&self) -> bool {
+            $crate::needs_redraw_expr!(self, self.phase.get() != Phase::Idle)
+        }
+    };
+    ($extra_field:ident) => {
+        pub(crate) fn needs_redraw(&self) -> bool {
+            $crate::needs_redraw_expr!(
+                self,
+                self.phase.get() != Phase::Idle,
+                self.$extra_field.get() > 0.0
+            )
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
