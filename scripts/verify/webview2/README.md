@@ -15,7 +15,7 @@ You need Windows, the WebView2 runtime, the .NET 8 SDK and a built preview app.
 ```powershell
 pnpm install --frozen-lockfile
 pnpm run build
-dotnet run --project scripts/verify/webview2/WebView2Probe.csproj
+dotnet run --project scripts/verify/webview2 -c Release
 ```
 
 The probe maps `apps/preview/dist` to `https://mausvoice.preview/`, opens the
