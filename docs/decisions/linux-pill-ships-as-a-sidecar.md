@@ -157,6 +157,39 @@ itself.
   bottom centre over the compositor background, so the surface renders rather
   than only registering.
 - The pill printed `{"type":"ready"}` and exited 0.
+- The final-head artifacts declare the same libraries on both architectures.
+  The amd64 and arm64 debs print
+  `libgtk-layer-shell0, libxdo3, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0`
+  from `dpkg-deb -f`, and the `x86_64` and `aarch64` rpm headers hold
+  `libxdo.so.3()(64bit)`. Both debs carry
+  `usr/lib/mausVoice/resources/mausvoice-gtk-pill`.
+
+### App-level overlay spawn acceptance
+
+The runs below use the binaries from the final-head deb
+(`mausVoice_0.1.6_amd64.deb`, `mausvoice-linux-x64` artifact of run 51533357602,
+head `94476d0`), extracted with `dpkg-deb -x` to `/` so the resource path is the
+installed one.
+
+The Debian 12 minbase rootfs cannot start WebKitGTK in this sandbox, so the app
+there stops after `[startup] Building Tauri application...` and never reaches
+its setup hook. These runs therefore use the Debian 13 sandbox host, which
+carries WebKitGTK 2.50 and the appindicator, GTK and layer-shell libraries the
+deb declares.
+
+- X11 under `Xvfb :111` at 1280x800x24 with `GDK_BACKEND=x11`: the app logged
+  `Spawning pill overlay from: /usr/lib/mausVoice/resources/mausvoice-gtk-pill`,
+  `Native pill overlay is active (initialized in 0.0s)` and
+  `Using native overlays via GTK layer-shell`, then `App fully initialized`.
+  `GTK pill binary not found` appears zero times in that log.
+- Wayland under headless sway (`WLR_BACKENDS=headless`, `WLR_RENDERER=pixman`)
+  with `GDK_BACKEND=wayland`: the same three lines appeared at 08:52:39,
+  followed by `App fully initialized`, and sway logged
+  `new layer surface: namespace mausvoice-pill layer 3` twice. Layer 3 is the
+  overlay layer.
+- Both runs set `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`, because the
+  sandbox denies the user namespaces WebKit's own sandbox needs: `unshare -U -r
+  true` prints `unshare failed: Operation not permitted`.
 
 ### What these runs do not cover
 
@@ -166,3 +199,10 @@ cover the XWayland fallback that the pill takes on a compositor without
 layer-shell, which needs a compositor that lacks the protocol. A real
 distribution install was only run on Debian 12 x86_64; the aarch64 packages were
 inspected, not installed.
+
+The app-level overlay spawn was not observed on Debian 12. There the packaged
+app prints `[startup] Building Tauri application...` and then stays in state
+`RNl` with no `WebKitWebProcess` child, no database and no log record, so
+`App::setup` never runs. `ptrace` is denied in the sandbox (`gdb -p` reports
+`Operation not permitted`), so the spin cannot be attributed to a frame. The
+gap is recorded as `G40` in `engineering/sandbox-coverage-gaps.md`.

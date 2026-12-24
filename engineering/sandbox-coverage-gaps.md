@@ -254,6 +254,36 @@ session that wrote this recipe.
 Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
 run.
 
+### G40 (open). A Debian 12 minbase rootfs cannot start the packaged app's WebKitGTK
+
+Measured in this Arena agent sandbox on 2026-12-24 against the Debian 12
+`minbase` rootfs the acceptance run uses, with the app installed from the
+`mausVoice_0.1.6_amd64.deb` built on head `94476d0`. The packaged
+`/usr/bin/mausVoice` prints `[startup] Building Tauri application...` and then
+stays in state `RNl` with no `WebKitWebProcess` or `WebKitNetworkProcess` child,
+creates no database and writes no log record, so `App::setup` never runs. The
+same binary reaches that setup hook on the Debian 13 sandbox host, so the cause
+is the rootfs, not the package.
+
+Two kernel facilities are denied to the sandbox, which is why the spin cannot
+be narrowed further:
+
+- `unshare -U -r true` fails with `unshare failed: Operation not permitted`, so
+  the user namespace bubblewrap needs is unavailable and WebKitGTK's own sandbox
+  cannot start.
+- `gdb -p <pid>` fails with `ptrace: Operation not permitted`, so the spin
+  cannot be attributed to a frame.
+
+`WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`, `WEBKIT_FORCE_SANDBOX=0`,
+`WEBKIT_DISABLE_COMPOSITING_MODE=1`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`,
+`LIBGL_ALWAYS_SOFTWARE=1`, `NO_AT_BRIDGE=1`, `GTK_A11Y=none`, a `dbus-run-session`
+bus, `Xvfb`, headless `sway`, and bind mounts of `/sys`, `/dev/shm` and
+`/dev/dri` each left the behaviour unchanged.
+
+Report `G40` only when a change needs the packaged app to execute its setup hook
+inside a Debian 12 rootfs. Run the packaged binaries on a host with a desktop
+session, or use the WebDriver route `G39` records, and say which one proved it.
+
 ### G39 (closed). A local WebDriver run needs a display, host paths and an embedded frontend
 
 Measured in this Arena agent sandbox on 2026-12-20 and 2026-12-21. The suite runs here end to
