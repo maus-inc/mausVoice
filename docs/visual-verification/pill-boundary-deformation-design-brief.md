@@ -15,8 +15,14 @@ Per-instruction status at the head of this PR:
 - 4 (state picture): present as `PillEdgePicture`. Not verified against the
   32px row height or on screen in both schemes.
 - 5 (the card's other four rows): not done.
-- 6 (states, focus, contrast): not verified. Focus was checked on the settings row
-  in the preview (see the pull request evidence). The contrast ratios were not computed.
+- 6 (states, focus, contrast): partly verified. Focus was checked on the settings row
+  in the preview (see the pull request evidence). Helper-text contrast was computed from
+  the palette constants (`apps/desktop/src/styles/palette.ts`) with the WCAG relative
+  luminance formula: secondary text is 4.75 to 5.42:1 on the light surfaces and 6.12 to
+  7.35:1 on the dark surfaces, all above 4.5:1. The light-scheme check is also asserted in
+  `palette.test.ts`. Disabled text is below 4.5:1 in both schemes, which is allowed for
+  disabled controls and is not used by this row. Not verified on screen: no browser is
+  available in the capture environment.
 - 7 (proof): not done. No still is committed for the Appearance page.
 
 Scope decision: issue #428's acceptance criteria cover the pill behaviour and do not
