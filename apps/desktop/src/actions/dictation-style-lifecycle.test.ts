@@ -62,6 +62,7 @@ import {
   applyInDictationStyleSwitch,
   applyWritingStyleSelection,
 } from "./tone.actions";
+import { selectManualStyleNow, setSelectedToneId } from "./user-style.actions";
 
 const SLACK = "slack";
 const GMAIL = "gmail";
@@ -232,6 +233,38 @@ describe("a style switched while recording", () => {
 
     // The next recording carries the newer choice.
     expect(await runTake()).toBe("email");
+  });
+});
+
+describe("an older selection save", () => {
+  it("does not rewind a pick made while the save was in flight", async () => {
+    // The save for "chat" is in flight. The person picks "email", which writes
+    // the row without waiting for that save. Applying the older reply wholesale
+    // would put "chat" back, and the start would then see a marker that no
+    // longer matches the row and adopt the app's remembered style over it.
+    let releaseSave!: (user: User) => void;
+    let savedPayload: User | null = null;
+    const callsBefore = userRepo.setMyUser.mock.calls.length;
+    userRepo.setMyUser.mockImplementationOnce(
+      (user) =>
+        new Promise<User>((resolve) => {
+          savedPayload = user;
+          releaseSave = resolve;
+        }),
+    );
+
+    const savingChat = setSelectedToneId("chat");
+    await vi.waitFor(() =>
+      expect(userRepo.setMyUser.mock.calls.length).toBe(callsBefore + 1),
+    );
+    selectManualStyleNow("email", "explicit");
+    releaseSave(savedPayload!);
+    await savingChat;
+
+    expect(displayedToneId()).toBe("email");
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+    const store = await startTake();
+    expect(store.read().start.id).toBe("email");
   });
 });
 

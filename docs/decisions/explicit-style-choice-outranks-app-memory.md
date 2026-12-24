@@ -41,6 +41,13 @@ erase a repeat pick of the same style made while it was queued, and reading the
 version when the save runs would erase a pick made between the stop and a
 deferred save.
 
+A save reply is not allowed to rewind a newer selection either. `updateUser`
+persists the whole user row, and a style pick writes that row without waiting
+for that queue, so a reply that lands after a newer pick would restore the
+selection the save was started for. The reply keeps the selection the row holds
+when it arrives, which is what stops an older save from putting the pill back
+and leaving the start rule looking at a marker that no longer matches the row.
+
 Rejected: comparing `updatedAt` across the user and app-target rows. The two
 writes happen in different tables and at different moments of the same
 dictation, so their timestamps do not establish which choice is newer.
@@ -50,9 +57,11 @@ bug is the precedence rule, not the feature.
 
 ## Consequences
 
-The style the pill names is the style a take opens and closes with, and the
-start snapshot and stop snapshot read it through one helper,
-`snapshotLiveManualTone`. The rule is a pure function, so the decision table is
+The style the pill names is the style a take opens and closes with. The start
+and stop snapshots read it through one helper, `snapshotLiveManualTone`, and the
+two steps themselves live in `apps/desktop/src/utils/dictation-style-runner.ts`,
+so the component and the lifecycle test run the same code rather than two
+copies of it. The rule is a pure function, so the decision table is
 tested without the store.
 
 An explicit choice now wins over an app assignment stored before it, and the
