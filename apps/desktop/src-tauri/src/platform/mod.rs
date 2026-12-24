@@ -159,6 +159,38 @@ pub fn find_pid_by_window_title(title_substring: &str) -> Option<i32> {
     }
 }
 
+/// Put the dashboard on screen, finishing the surface directly when the
+/// platform call reports that the window never got there.
+///
+/// Every caller that must end with a visible dashboard goes through here. The
+/// platform call is the path that raises the window, and it can lose a race
+/// with the window manager mapping it, so a failure is followed by the shared
+/// tail: unminimize, show, focus, then the same on-screen verdict the platform
+/// adapters use. A window the person cannot see is not a state they can act on,
+/// so an error from here means both attempts failed and carries both reasons.
+pub fn surface_dashboard_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    match window::surface_main_window(window) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            log::warn!("Platform surface failed ({err}); finishing the surface directly");
+            window_surface::finish_surface(window)
+                .map_err(|tail| format!("{err}; the direct surface also failed: {tail}"))?;
+            // Windows needs one more check, because its platform path treats a
+            // minimized window as a failed surface and `IsIconic` reads the live
+            // state that the restore above has already changed. Linux reports a
+            // flag a later window state event writes, so it cannot prove anything
+            // here, and the Linux and macOS tails judge visibility alone.
+            #[cfg(target_os = "windows")]
+            if window.is_minimized().unwrap_or(false) {
+                return Err(format!(
+                    "{err}; the direct surface left the window minimized"
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
 pub mod app_info;
 
 pub mod audio;
