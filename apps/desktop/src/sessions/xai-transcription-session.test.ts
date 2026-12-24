@@ -186,6 +186,54 @@ describe("xAI streaming transcription session", () => {
     await startup;
   });
 
+  it("does not batch-recover after a failed audio send is successfully retried", async () => {
+    const transcriptionPrefsSnapshot = {
+      mode: "api" as const,
+      provider: "xai" as const,
+      apiKeyId: "xai-key",
+      apiKeyValue: "xai-secret-key",
+      transcriptionModel: null,
+      warnings: [],
+    };
+    const options = { transcriptionPrefsSnapshot };
+    const session = new XaiTranscriptionSession("xai-secret-key");
+    const startup = session.onRecordingStart(16_000, undefined, options);
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    const socket = sockets[0] as MockSocketType | undefined;
+    if (!socket) throw new Error("Expected xAI WebSocket");
+    socket.readyState = MockSocket.OPEN;
+    socket.onopen?.({} as Event);
+    sendEvent(socket, { type: "transcript.created" });
+    await startup;
+
+    socket.send.mockImplementationOnce(() => {
+      throw new Error("temporary send failure");
+    });
+    session.writeAudioChunk(new Float32Array(1_600).fill(0.25), 0);
+    expect(socket.sent).toHaveLength(0);
+
+    session.writeAudioChunk(new Float32Array(1_600).fill(0.25), 1_600);
+    expect(socket.sent).toHaveLength(2);
+    expect(socket.sent.every((frame) => frame instanceof ArrayBuffer)).toBe(
+      true,
+    );
+
+    const finalizing = session.finalize(
+      { samples: new Float32Array(3_200), sampleRate: 16_000 },
+      options,
+    );
+    await vi.waitFor(() =>
+      expect(socket.sent).toContain(JSON.stringify({ type: "audio.done" })),
+    );
+    sendEvent(socket, { type: "transcript.done", text: "Recovered live." });
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "Recovered live.",
+      warnings: [],
+    });
+    expect(transcribeAudio).not.toHaveBeenCalled();
+  });
+
   it("streams binary PCM, forwards finalized segments, and waits for transcript.done", async () => {
     const { session, socket } = await establish();
     const interim: string[] = [];

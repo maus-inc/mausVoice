@@ -96,6 +96,7 @@ const createSpeechmaticsSession = async (args: {
   let recognitionStarted = false;
   let finalized = false;
   let sessionError: Error | null = null;
+  let audioSendFailure: Error | null = null;
   let sentAudioChunkCount = 0;
   let storedTranscriptCharacters = 0;
   const transcriptState = createTranscriptAccumulator();
@@ -106,7 +107,7 @@ const createSpeechmaticsSession = async (args: {
   const { cleanup, finalize, bookkeeper } = createStreamSessionRuntime({
     loggerPrefix: LOGGER_PREFIX,
     isFinalized: () => finalized,
-    readSessionError: () => sessionError,
+    readSessionError: () => sessionError ?? audioSendFailure,
     readSocket: () => socket,
     clearSocket: () => {
       socket = null;
@@ -153,12 +154,16 @@ const createSpeechmaticsSession = async (args: {
         );
       }
       socket.send(convertFloat32ToPCM16(chunk));
+      audioSendFailure = null;
       sentAudioChunkCount += 1;
     },
     onError: (error) => {
-      sessionError = new Error("Speechmatics could not send captured audio", {
-        cause: error,
-      });
+      audioSendFailure = new Error(
+        "Speechmatics could not send captured audio",
+        {
+          cause: error,
+        },
+      );
       getLogger().warning(`[${LOGGER_PREFIX}] Audio send failed`, error);
     },
   });

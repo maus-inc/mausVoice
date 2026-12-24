@@ -81,6 +81,7 @@ const createXaiStreamingSession = async (args: {
   let finalized = false;
   let sessionReady = false;
   let sessionError: Error | null = null;
+  let audioSendFailure: Error | null = null;
   let resampler: StreamingResampler | null = null;
   let audioPump: ReturnType<typeof createAudioChunkPump> | null = null;
   let finalTranscript = "";
@@ -98,7 +99,7 @@ const createXaiStreamingSession = async (args: {
   const { cleanup, finalize, bookkeeper } = createStreamSessionRuntime({
     loggerPrefix: LOGGER_PREFIX,
     isFinalized: () => finalized,
-    readSessionError: () => sessionError,
+    readSessionError: () => sessionError ?? audioSendFailure,
     readSocket: () => socket,
     clearSocket: () => {
       socket = null;
@@ -142,9 +143,10 @@ const createXaiStreamingSession = async (args: {
         throw new Error("xAI audio socket backpressure limit exceeded");
       }
       socket.send(convertFloat32ToPCM16(chunk));
+      audioSendFailure = null;
     },
     onError: (error) => {
-      sessionError = new Error("xAI could not send captured audio", {
+      audioSendFailure = new Error("xAI could not send captured audio", {
         cause: error,
       });
       getLogger().warning(`[${LOGGER_PREFIX}] Audio send failed`, error);

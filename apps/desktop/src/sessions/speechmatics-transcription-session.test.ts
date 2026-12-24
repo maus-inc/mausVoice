@@ -194,6 +194,55 @@ describe("Speechmatics transcription session", () => {
     expect((socket.sent[1] as ArrayBuffer).byteLength).toBe(3_200);
   });
 
+  it("does not batch-recover after a failed audio send is successfully retried", async () => {
+    const options = {
+      transcriptionPrefsSnapshot: {
+        mode: "api" as const,
+        provider: "speechmatics" as const,
+        apiKeyId: "speechmatics-key",
+        apiKeyValue: "long-lived-key",
+        transcriptionModel: null,
+        warnings: [],
+      },
+    };
+    const session = new SpeechmaticsTranscriptionSession("long-lived-key");
+    const startup = session.onRecordingStart(16_000, undefined, options);
+    await vi.waitFor(() => expect(secureFetch).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    const socket = sockets[0];
+    if (!socket) throw new Error("Expected Speechmatics WebSocket");
+    socket.readyState = MockWebSocket.OPEN;
+    socket.onopen?.({} as Event);
+    message(socket, { message: "RecognitionStarted" });
+    await startup;
+
+    socket.send.mockImplementationOnce(() => {
+      throw new Error("temporary send failure");
+    });
+    session.writeAudioChunk(new Float32Array(1_600).fill(0.25));
+    expect(socket.sent).toHaveLength(1);
+
+    session.writeAudioChunk(new Float32Array(1_600).fill(0.25));
+    expect(socket.sent).toHaveLength(3);
+    expect(
+      socket.sent.slice(1).every((frame) => frame instanceof ArrayBuffer),
+    ).toBe(true);
+
+    const finalizing = session.finalize(
+      { samples: new Float32Array(3_200), sampleRate: 16_000 },
+      options,
+    );
+    await vi.waitFor(() =>
+      expect(socket.sent).toContain(
+        JSON.stringify({ message: "EndOfStream", last_seq_no: 2 }),
+      ),
+    );
+    message(socket, { message: "EndOfTranscript" });
+
+    await expect(finalizing).resolves.toMatchObject({ warnings: [] });
+    expect(transcribeAudio).not.toHaveBeenCalled();
+  });
+
   it("keeps provider partials replaceable and appends finalized transcript segments once", async () => {
     const { session, socket } = await startSession();
     const onFinalSegment = vi.fn();
