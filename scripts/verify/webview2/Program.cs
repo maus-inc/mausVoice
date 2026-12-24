@@ -164,29 +164,14 @@ internal static class Program
 
     private static async Task TypeIntoFieldAsync(WebView2 web)
     {
-        // The control only renders for a masked, populated input, so the value
-        // has to arrive through the keyboard. SendKeys needs the window in the
-        // foreground, which the runner does not always grant on the first try.
-        var typed = $"probe-{DateTime.UtcNow.Ticks}";
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            await EvalAsync(web, FocusFieldScript);
-            web.Focus();
-            await Task.Delay(300);
-            SendKeys.SendWait(typed);
-            await Task.Delay(400);
-            if (await FieldLengthAsync(web) > 0)
-            {
-                return;
-            }
-            Console.WriteLine($"typing attempt {attempt + 1} left the field empty");
-        }
-    }
-
-    private static async Task<int> FieldLengthAsync(WebView2 web)
-    {
-        var raw = await web.CoreWebView2.ExecuteScriptAsync(FieldLengthScript);
-        return int.TryParse(raw, out var length) ? length : 0;
+        // The control only renders for a masked, populated input. The text goes
+        // in through the browser input pipeline, the same path a paste or an IME
+        // uses, so the run does not depend on the runner giving the window OS
+        // focus.
+        await EvalAsync(web, FocusFieldScript);
+        var payload = JsonSerializer.Serialize(new { text = $"probe-{DateTime.UtcNow.Ticks}" });
+        await web.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.insertText", payload);
+        await Task.Delay(300);
     }
 
     private const string StepReadyScript =
@@ -205,8 +190,6 @@ internal static class Program
     private const string FocusFieldScript =
         "document.querySelector('input[type=\"password\"]').focus(); 'focused'";
 
-    private const string FieldLengthScript =
-        "document.querySelector('input[type=\"password\"]').value.length";
 
     private sealed record RevealRuleInfo(string Selector, string Display, bool ReachesField, bool ReachesUnrelated);
 
