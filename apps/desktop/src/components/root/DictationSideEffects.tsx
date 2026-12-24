@@ -205,6 +205,7 @@ import {
 import {
   getPillVisibilitySentToNative,
   sendPillOutcome,
+  sendPillPhase,
   sendPillStageText,
   syncPillVisibility,
   type PillOutcome,
@@ -2489,7 +2490,7 @@ export const DictationSideEffects = () => {
     const bookkeeper = phaseBookkeeperRef.current;
     const seq = bookkeeper.issue(phase);
     try {
-      await invoke<void>("set_phase", { phase });
+      await sendPillPhase(phase);
       bookkeeper.markSent(seq, phase);
     } catch (error) {
       getLogger().warning(
@@ -2505,7 +2506,7 @@ export const DictationSideEffects = () => {
         return;
       }
       try {
-        await invoke<void>("set_phase", { phase });
+        await sendPillPhase(phase);
         bookkeeper.markSent(seq, phase);
       } catch (retryError) {
         // Both attempts failed. Recording that is what lets the heartbeat see

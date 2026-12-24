@@ -170,4 +170,44 @@ describe("pill stage sequencing", () => {
     sequencer.send(null);
     expect(painted).toEqual([]);
   });
+
+  it("forgets the shown label so the next one paints without waiting", () => {
+    const { sequencer, paintedAt, advance } = harness();
+    sequencer.send("Starting");
+    advance(100);
+    // The native pill clears its stored label when it leaves loading.
+    sequencer.forget();
+    advance(100);
+    sequencer.send("Finalizing audio");
+    expect(paintedAt).toEqual([
+      { at: 0, text: "Starting" },
+      { at: 200, text: "Finalizing audio" },
+    ]);
+  });
+
+  it("paints a label that was waiting for the window the pill already cleared", () => {
+    const { sequencer, paintedAt, pendingTimers } = harness();
+    sequencer.send("Starting");
+    sequencer.send("Connecting");
+    expect(pendingTimers()).toBe(1);
+    sequencer.forget();
+    expect(paintedAt).toEqual([
+      { at: 0, text: "Starting" },
+      { at: 0, text: "Connecting" },
+    ]);
+    expect(pendingTimers()).toBe(0);
+  });
+
+  it("keeps the minimum window when it forgets nothing on screen", () => {
+    const { sequencer, paintedAt } = harness();
+    sequencer.send("Starting");
+    sequencer.send(null);
+    sequencer.forget();
+    sequencer.send("Transcribing");
+    expect(paintedAt).toEqual([
+      { at: 0, text: "Starting" },
+      { at: 0, text: null },
+      { at: 0, text: "Transcribing" },
+    ]);
+  });
 });

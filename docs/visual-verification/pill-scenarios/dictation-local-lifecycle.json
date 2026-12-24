@@ -19,7 +19,7 @@
       "send": [
         {
           "type": "visibility",
-          "visibility": "persistent"
+          "visibility": "while_active"
         },
         {
           "type": "style_info",

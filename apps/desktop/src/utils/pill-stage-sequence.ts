@@ -21,6 +21,7 @@ type PillStageSequenceOptions = {
 
 type PillStageSequencer = {
   send: (text: string | null) => void;
+  forget: () => void;
 };
 
 export const createPillStageSequencer = (
@@ -80,5 +81,23 @@ export const createPillStageSequencer = (
     timer ??= setTimer(flush, remaining);
   };
 
-  return { send };
+  /**
+   * Forgets the label on screen without painting a clear.
+   *
+   * The native pill drops its stored label the moment it leaves the loading
+   * phase, so the caller that writes that phase calls this to end the minimum
+   * window. A label that was waiting for the window then takes the cleared
+   * label's place at once, and the pill redraws it if it returns to loading.
+   */
+  const forget = () => {
+    shown = null;
+    shownAt = 0;
+    if (pending === null) return;
+    const next = pending;
+    pending = null;
+    stopTimer();
+    paintNow(next);
+  };
+
+  return { send, forget };
 };

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DictationPillVisibility } from "@maus-inc/types";
+import type { OverlayPhase } from "../types/overlay.types";
 import {
   enqueuePillBannerCommand,
   runToast,
@@ -33,6 +34,22 @@ const pillStageSequence = createPillStageSequencer((text) => {
 
 export const sendPillStageText = (text: string | null): void => {
   pillStageSequence.send(text);
+};
+
+/**
+ * Writes a phase to the pill and keeps the label sequencer in step with it.
+ *
+ * The native pill clears its stored stage label when it enters `idle` or leaves
+ * `loading` for another phase, so the sequencer forgets the label it painted at
+ * that same moment instead of holding a window the pill no longer honours. Both
+ * renderer phase writers call this: the bookkept writer in the dictation side
+ * effects and the strategies' direct write.
+ */
+export const sendPillPhase = (phase: OverlayPhase): Promise<void> => {
+  if (phase !== "loading") {
+    pillStageSequence.forget();
+  }
+  return invoke("set_phase", { phase });
 };
 
 /** How a terminal outcome reads on the pill. */

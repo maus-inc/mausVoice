@@ -34,10 +34,13 @@ take, while the log said the recording was running.
 
 ## Decision
 
-**The start writes a phase before any pre-capture work.** Dictation mode sends
-`loading` with the stage label "Starting" as soon as the start is admitted, and
-the `recording` phase replaces it when `start_recording` returns and capture is
-open. Agent mode keeps its own presentation because it owns its surface.
+**The start writes a phase before any pre-capture work on the device.** Dictation
+mode resolves its dictation language, then sends `loading` with the stage label
+"Starting" before the style load, the app-target lookup, the audio-intake
+subscription and `start_recording`. The `recording` phase replaces it when
+`start_recording` returns and capture is open. Language resolution is the one
+await in front of the announcement, because the mode it publishes depends on the
+answer. Agent mode keeps its own presentation because it owns its surface.
 
 **The recording phase waits for capture to open.** It is written after
 `commitNativeStart`, not beside the start. The device-open window is the press
@@ -93,9 +96,10 @@ through `sendPhaseToPill` so the bookkeeper sees every phase the pill is told.
 
 ## Consequences
 
-The pill is non-idle from the moment a start is admitted, so a press always has
-a visible answer, and "Starting" is distinct from "Recording" and from
-"Finalizing audio".
+The pill is non-idle from the end of language resolution to the end of the take,
+so a press always has a visible answer, and "Starting" is distinct from
+"Recording" and from "Finalizing audio". A start superseded during language
+resolution publishes nothing, because no take of its own was ever admitted.
 
 "Starting" now covers the whole device open, which on a cold WASAPI device can
 be over a second, and "Recording" appears only once `start_recording` has
@@ -103,11 +107,11 @@ returned. The acknowledgement the press needs is the loading phase, which is
 already on screen from before the style load, so nothing is delayed by waiting
 for the open before painting the recording.
 
-The duration limit and the volume dim start when capture opens rather than when
-the session hook returns, so a first-run download no longer leaves the
-microphone open without either. A start superseded during that hook keeps those
-timers running only until the abort that superseded it clears them, which it
-always does.
+The duration limit and the volume dim start after the recording-phase write and
+after `onRecordingStart` returns, each behind its own ownership check, so a start
+superseded during either await starts neither effect. A first-run model download
+no longer delays them either, because the download runs detached from the hook
+rather than inside it.
 
 A detached take still lets the pill go idle while its transcript is produced.
 That is the split [dictation-finalize-after-release](dictation-finalize-after-release.md)

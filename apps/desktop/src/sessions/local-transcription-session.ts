@@ -99,6 +99,14 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   private startupBufferOverflowed = false;
   /** The take has begun finalizing, so nothing may attach to it any more. */
   private finalizeStarted = false;
+  /**
+   * A start has installed its listener but has not re-armed the scope yet.
+   *
+   * In that window `this.abortScope` still identifies the previous take, so an
+   * identity check alone would let the previous take's download touch this
+   * take's listener and buffer.
+   */
+  private startPending = false;
 
   constructor(
     private readonly getAdmission: () => AudioChunkAdmission | null,
@@ -117,6 +125,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   // microphone is open and the chunks are already buffering.
   async onBeforeRecordingStart(): Promise<void> {
     this.cleanup();
+    this.startPending = true;
     try {
       await this.startListening();
     } catch (error) {
@@ -137,6 +146,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     this.abortScope.abort();
     const scope = new SessionAbortScope();
     this.abortScope = scope;
+    this.startPending = false;
     this.startupWarnings = [];
 
     try {
@@ -187,7 +197,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       }
       void this.downloadThenAttach(state.settings.aiTranscription, attach);
     } catch (error) {
-      if (this.dropSupersededOutcome(scope, "while it started")) {
+      if (this.dropVoidOutcome(scope, "while it started")) {
         return;
       }
       // The buffered startup audio is dropped, because there is no span path
@@ -197,22 +207,27 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   }
 
   /**
-   * True once a later take re-armed the scope, so this take's outcome is void.
+   * True once this take's outcome must not touch the session any more.
    *
-   * The warning list, the stream and the log line all belong to the take that
-   * now owns the session, so a superseded outcome must touch none of them.
+   * The warning list, the stream and the log line belong to the take that owns
+   * the session now. A take stops owning them when a later start takes over,
+   * which starts as soon as its listener is installed rather than when its
+   * scope is armed, and when its own scope was aborted outside finalization.
    */
-  private dropSupersededOutcome(
-    scope: SessionAbortScope,
-    reason: string,
-  ): boolean {
-    if (scope === this.abortScope) {
-      return false;
+  private dropVoidOutcome(scope: SessionAbortScope, reason: string): boolean {
+    if (scope !== this.abortScope || this.startPending) {
+      getLogger().info(
+        `[local-session] a later take replaced this one ${reason}; ignoring the outcome`,
+      );
+      return true;
     }
-    getLogger().info(
-      `[local-session] a later take replaced this one ${reason}; ignoring the outcome`,
-    );
-    return true;
+    if (scope.isAborted && !this.finalizeStarted) {
+      getLogger().info(
+        `[local-session] this take already ended ${reason}; ignoring the outcome`,
+      );
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -238,7 +253,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       failed = true;
       failure = error;
     }
-    if (this.dropSupersededOutcome(input.scope, "while the model downloaded")) {
+    if (this.dropVoidOutcome(input.scope, "while the model downloaded")) {
       return;
     }
     if (failed) {
@@ -257,10 +272,10 @@ export class LocalTranscriptionSession implements TranscriptionSession {
    */
   private attachPretranscriber(input: PretranscriberAttach): void {
     try {
-      if (this.dropSupersededOutcome(input.scope, "while the model warmed")) {
+      if (this.dropVoidOutcome(input.scope, "while the model warmed")) {
         return;
       }
-      if (input.scope.isAborted || this.finalizeStarted) {
+      if (this.finalizeStarted) {
         // Attaching a pretranscriber now would issue spans for a take nobody
         // waits for.
         getLogger().info(
@@ -333,7 +348,11 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     audio: StopRecordingResponse,
   ): Promise<TranscriptionSessionResult> {
     this.finalizeStarted = true;
-    const warnings = [...this.startupWarnings];
+    // A live reference, not a copy: a download that fails after this point is
+    // this take's to report, and each return spreads the list as it stands
+    // then. Only a later `onRecordingStart` swaps in a new array, and a later
+    // start voids this take's outcomes before it can push another warning.
+    const warnings = this.startupWarnings;
     // A user-initiated discard must not come back looking like a failure.
     // `handleEmptyTranscriptionResult` treats a null transcript *with* warnings
     // as a transcription failure: it shows "Transcription failed. Your recording
@@ -492,7 +511,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
           transcriptionMode: "local",
           transcriptionPrompt: this.context?.prompt ?? null,
         },
-        warnings,
+        warnings: [...warnings],
       };
     }
 
