@@ -282,7 +282,7 @@ impl StageOutcome {
 
 /// Write startup diagnostics to a log file for debugging purposes.
 /// This is particularly useful for diagnosing crashes on specific hardware configurations.
-pub fn write_startup_diagnostics(app: &tauri::AppHandle) {
+pub fn write_startup_diagnostics(app: &tauri::AppHandle, autostart_launch: bool) {
     let log_path = match crate::system::paths::startup_diagnostics_path(app) {
         Ok(path) => path,
         Err(err) => {
@@ -300,6 +300,16 @@ pub fn write_startup_diagnostics(app: &tauri::AppHandle) {
     log_content.push_str(&format!("OS: {}\n", std::env::consts::OS));
     log_content.push_str(&format!("Arch: {}\n", std::env::consts::ARCH));
     log_content.push_str(&format!("Family: {}\n", std::env::consts::FAMILY));
+    // Separates an operating-system auto-launch from one the person started,
+    // the first fact a report about the wrong startup window needs.
+    log_content.push_str(&format!(
+        "Launch: {}\n",
+        if autostart_launch {
+            "auto-launch (background)"
+        } else {
+            "manual"
+        }
+    ));
     log_content.push('\n');
 
     log_content.push_str("=== GPU Detection ===\n");
