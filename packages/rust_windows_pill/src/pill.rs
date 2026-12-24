@@ -1535,9 +1535,15 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
             QUIT.with(|q| q.set(true));
         }
         InMessage::Phase { phase, seq } => {
-            state
+            // A phase that moved owes a frame even when every spring is already at rest:
+            // a Loading-to-Idle swap zeroes the offsets in place, so only this answer says
+            // the loading frame is out of date. The GTK and macOS callers already act on it.
+            if state
                 .indicator
-                .apply_phase(phase, seq, reduced_motion, || clear_flash(state));
+                .apply_phase(phase, seq, reduced_motion, || clear_flash(state))
+            {
+                state.dirty.set(true);
+            }
         }
         InMessage::AssistantState { .. } => on_assistant_state(state, msg),
         InMessage::ResetPosition { .. } => on_reset_position(state, msg),
