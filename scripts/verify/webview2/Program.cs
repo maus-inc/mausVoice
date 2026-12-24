@@ -13,7 +13,6 @@ namespace WebView2Probe;
 internal static class Program
 {
     private const string PreviewUrl = "http://localhost:5194/#/c/backup-flow";
-    private const string StepButton = "Create · password";
     private const string RevealRule = "::-ms-reveal";
     private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(60);
     private static readonly string CaptureDir = Path.Combine(AppContext.BaseDirectory, "captures");
@@ -60,14 +59,26 @@ internal static class Program
         Console.WriteLine($"webview2-runtime: {web.CoreWebView2.Environment.BrowserVersionString}");
         Console.WriteLine($"user-agent: {web.CoreWebView2.Settings.UserAgent}");
 
-        var navigated = new TaskCompletionSource();
-        void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) => navigated.TrySetResult();
+        var navigated = new TaskCompletionSource<CoreWebView2NavigationCompletedEventArgs>();
+        void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) => navigated.TrySetResult(args);
         web.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
         web.CoreWebView2.Navigate(PreviewUrl);
-        await navigated.Task.WaitAsync(StepTimeout);
+        var navigation = await navigated.Task.WaitAsync(StepTimeout);
         web.CoreWebView2.NavigationCompleted -= OnNavigationCompleted;
+        Console.WriteLine($"navigation: success={navigation.IsSuccess} status={navigation.WebErrorStatus}");
+        await Task.Delay(2000);
+        await DumpAsync(web, "startup");
 
-        await WaitForAsync(web, StepReadyScript, "ready");
+        try
+        {
+            await WaitForAsync(web, StepReadyScript, "ready");
+        }
+        catch (TimeoutException)
+        {
+            await DumpAsync(web, "no-step-button");
+            await CaptureAsync(web, "webview2-no-step-button.png");
+            throw;
+        }
         await EvalAsync(web, ClickStepScript);
         await WaitForAsync(web, PasswordReadyScript, "found");
         await Task.Delay(600);
@@ -108,11 +119,13 @@ internal static class Program
 
     private const string StepReadyScript =
         "(() => { const b = [...document.querySelectorAll('button')]" +
-        ".find((x) => x.textContent.trim() === '" + StepButton + "'); return b ? 'ready' : 'waiting'; })()";
+        ".find((x) => /create/i.test(x.textContent) && /password/i.test(x.textContent));" +
+        " return b ? 'ready' : 'waiting'; })()";
 
     private const string ClickStepScript =
         "(() => { const b = [...document.querySelectorAll('button')]" +
-        ".find((x) => x.textContent.trim() === '" + StepButton + "'); b.click(); return 'clicked'; })()";
+        ".find((x) => /create/i.test(x.textContent) && /password/i.test(x.textContent));" +
+        " b.click(); return 'clicked'; })()";
 
     private const string PasswordReadyScript =
         "document.querySelector('input[type=\"password\"]') ? 'found' : 'waiting'";
@@ -176,6 +189,15 @@ internal static class Program
             await Task.Delay(300);
         }
         throw new TimeoutException($"Timed out waiting for {expected} from {script}");
+    }
+
+    private static async Task DumpAsync(WebView2 web, string label)
+    {
+        var state = await EvalAsync(
+            web,
+            "JSON.stringify({ url: location.href, ready: document.readyState, title: document.title," +
+            " text: (document.body && document.body.innerText || '').slice(0, 300) })");
+        Console.WriteLine($"state[{label}]: {state}");
     }
 
     private static async Task CaptureAsync(WebView2 web, string name)
