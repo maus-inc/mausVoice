@@ -2017,45 +2017,7 @@ mod pill_line_log_tests {
     use super::note_unreported_pill_review_decision;
     use super::parse_pill_event;
     use super::parse_review_decision_value;
-    use std::cell::RefCell;
-    use std::sync::Once;
-
-    thread_local! {
-        /// Records emitted on the current thread. A thread-local buffer keeps
-        /// this correct under the test harness's parallelism: `log::log!` is
-        /// synchronous, so a record is always pushed on the thread that parsed
-        /// the line, never on another test's thread.
-        static CAPTURED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    }
-
-    struct Capture;
-
-    impl log::Log for Capture {
-        fn enabled(&self, _metadata: &log::Metadata) -> bool {
-            true
-        }
-        fn log(&self, record: &log::Record) {
-            CAPTURED.with(|captured| {
-                captured
-                    .borrow_mut()
-                    .push(format!("{}: {}", record.level(), record.args()))
-            });
-        }
-        fn flush(&self) {}
-    }
-
-    static INSTALL: Once = Once::new();
-
-    /// Run `f` and return the warnings it logged on this thread.
-    fn warnings_from(f: impl FnOnce()) -> Vec<String> {
-        INSTALL.call_once(|| {
-            log::set_boxed_logger(Box::new(Capture)).expect("capture logger must install");
-            log::set_max_level(log::LevelFilter::Warn);
-        });
-        CAPTURED.with(|captured| captured.borrow_mut().clear());
-        f();
-        CAPTURED.with(|captured| captured.borrow().clone())
-    }
+    use crate::test_log::capture_warnings as warnings_from;
 
     // A pill that renames a field or emits a shape this build's serde_json
     // rejects used to stop responding to clicks with nothing in the log, which

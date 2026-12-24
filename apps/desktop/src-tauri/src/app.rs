@@ -813,12 +813,14 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // auto-launch marker is the only thing that separates an operating-system
     // launch from one the person started, so both readings must agree.
     let autostart_launch = autostart_requested(std::env::args_os());
+    let timeline = crate::system::diagnostics::StartupTimeline::new();
     log::info!("Primary launch (autostart={autostart_launch})");
     crate::system::backup::cleanup_stale_staging(app.handle());
     if let Err(error) = crate::system::backup::recover_interrupted_restore(app.handle()) {
         log::error!("Could not recover an interrupted profile restore: {error}");
         return Err(error.into());
     }
+    timeline.mark("setup-backup-recovery");
 
     // A clear can be interrupted after this process has deleted some
     // local data. Restore the native barrier before opening the DB or
@@ -846,6 +848,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(err) = crate::system::paths::migrate_legacy_models(app.handle()) {
         log::error!("Failed to migrate legacy transcription models: {err}");
     }
+    timeline.mark("setup-clear-recovery");
 
     // Record the Windows elevation state once. An unelevated low-level
     // keyboard hook cannot observe input delivered to a higher-integrity
@@ -867,6 +870,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     // Write startup diagnostics for debugging
     crate::system::diagnostics::write_startup_diagnostics(app.handle(), autostart_launch);
+    timeline.mark("setup-diagnostics");
 
     // `database_path` may copy a legacy database, and `open_app_database`
     // runs data-moving SQL migrations. Hold the native write mutex across
@@ -877,6 +881,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         crate::db::local_data_write_gate::lock_startup_database_migration(clear_recovery_pending),
     )
     .map_err(|error| -> Box<dyn std::error::Error> { Box::new(error) })?;
+    timeline.mark("setup-database-gate");
 
     // Run staged Voquill migration before opening `mausvoice.db`, unless we are
     // recovering an interrupted local-data clear (which must finish wiping
@@ -922,6 +927,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         })?;
     }
 
+    timeline.mark("setup-voquill-migration");
+
     let db_path = {
         let handle = app.handle();
         crate::system::paths::database_path(handle)
@@ -942,6 +949,8 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             message.into()
         })?;
 
+    timeline.mark("setup-database-open");
+
     // History has a hard limit, and an installation that predates it can hold
     // more rows than the limit allows. This runs while the startup write guard
     // is still held, so the cleanup finishes before the renderer can read
@@ -961,6 +970,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     drop(_startup_database_write_guard);
+    timeline.mark("setup-retention");
 
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));
     // Setup runs before any command, so no recording can be writing a clip now.
@@ -969,6 +979,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(crate::state::RemoteReceiverState::new());
     app.manage(crate::state::FloatingWindowState::new());
     app.manage(crate::voice_activation::service::VoiceActivationState::default());
+    timeline.mark("setup-state");
 
     #[cfg(desktop)]
     {
@@ -1016,11 +1027,15 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
+        timeline.mark("setup-window");
+
         #[cfg(target_os = "windows")]
         crate::platform::window::start_webview_keepalive(app.handle());
 
         crate::system::tray::setup_tray(app)
             .map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
+
+        timeline.mark("setup-tray");
 
         let app_handle = app.handle();
 
@@ -1036,6 +1051,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
         // Pre-warm audio output for instant chime playback
         crate::system::audio_feedback::warm_audio_output();
+        timeline.mark("setup-audio");
 
         // The result is acted on: a pill that cannot even be attempted settles
         // the pill surface to the composer straight away, and one that fails
@@ -1043,12 +1059,11 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         // missing or unresponsive optional sidecar never blocks the dashboard.
         // The readiness wait finishes on its own thread, so the spawn takes a
         // clone of this timeline rather than borrowing the setup stack.
-        let overlay_timeline = crate::system::diagnostics::StartupTimeline::new();
-        let overlay_start =
-            crate::overlay::try_create_native_overlays(app_handle, &overlay_timeline);
+        let overlay_start = crate::overlay::try_create_native_overlays(app_handle, &timeline);
         if let crate::platform::OverlayStart::Unavailable(failure) = overlay_start {
             crate::pill_process::report_pill_unavailable(app_handle, failure);
         }
+        timeline.mark("setup-native-pill");
     }
 
     if crate::platform::get_hotkey_strategy() == "bridge" {
@@ -1056,6 +1071,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         crate::system::bridge_server::start(app.handle().clone());
         crate::platform::compositor::deploy_trigger_script(app.handle());
     }
+    timeline.mark("setup-background-services");
 
     // The capability itself is omitted from stable binaries. Keeping this
     // behind the same compile-time feature makes the environment variable
@@ -1068,6 +1084,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    timeline.mark("setup-complete");
     Ok(())
 }
 

@@ -162,6 +162,9 @@ pub struct StartupTimeline {
 
 struct TimelineInner {
     started: Instant,
+    /// When the previous `mark` was taken, so a checkpoint reports the gap
+    /// since the one before it as well as the total.
+    last_mark: Mutex<Instant>,
     /// Serialises the lines so two stages finishing together cannot interleave
     /// their fields. Not held across a stage body.
     emit: Mutex<()>,
@@ -178,6 +181,7 @@ impl StartupTimeline {
         Self {
             inner: Arc::new(TimelineInner {
                 started: Instant::now(),
+                last_mark: Mutex::new(Instant::now()),
                 emit: Mutex::new(()),
             }),
         }
@@ -211,6 +215,28 @@ impl StartupTimeline {
                 Err(error)
             }
         }
+    }
+
+    /// Record that startup reached `name`.
+    ///
+    /// A per-stage line cannot name a stage that never returns, because it is
+    /// only printed once the stage is over. A checkpoint prints as it is
+    /// reached, so the last line in a stalled log names the stage the process
+    /// is inside when it stalls, and the gap since the previous checkpoint
+    /// shows where the time went.
+    pub fn mark(&self, name: &'static str) {
+        let now = Instant::now();
+        let since_previous = {
+            let mut previous = self
+                .inner
+                .last_mark
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let since_previous = now.saturating_duration_since(*previous);
+            *previous = now;
+            since_previous
+        };
+        self.emit(name, "reached", since_previous, None);
     }
 
     /// Record a stage that finished outside a `stage` body, such as the native
@@ -342,11 +368,64 @@ pub fn write_startup_diagnostics(app: &tauri::AppHandle, autostart_launch: bool)
 
 #[cfg(test)]
 mod tests {
-    use super::{purge_old_logs_in, purge_old_logs_in_with_cap};
+    use super::{purge_old_logs_in, purge_old_logs_in_with_cap, StartupTimeline};
+    use crate::test_log::capture_at;
     use std::fs;
     use std::path::PathBuf;
     use std::thread::sleep;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    // The stall this timeline exists to diagnose is a stage that is running
+    // when the app stops answering. A per-stage line only prints once the stage
+    // is over, so the stalled stage would be missing from the log entirely.
+    // A checkpoint line has to name the stage and both durations, or the log
+    // cannot answer which stage the process is inside.
+    #[test]
+    fn a_checkpoint_names_the_stage_and_both_durations() {
+        let timeline = StartupTimeline::new();
+        let lines = capture_at(log::Level::Info, || {
+            timeline.mark("setup-database-open");
+            sleep(Duration::from_millis(5));
+            timeline.mark("setup-retention");
+        });
+        let first = lines
+            .iter()
+            .find(|line| line.contains("stage=setup-database-open"))
+            .unwrap_or_else(|| panic!("the first checkpoint must be logged, got {lines:?}"));
+        assert!(
+            first.contains("result=reached") && first.contains("elapsed_ms="),
+            "a checkpoint reports the gap since the previous one: {first}"
+        );
+        let second = lines
+            .iter()
+            .find(|line| line.contains("stage=setup-retention"))
+            .unwrap_or_else(|| panic!("the second checkpoint must be logged, got {lines:?}"));
+        assert!(
+            second.contains("total_ms="),
+            "every line carries the total from the start of the timeline: {second}"
+        );
+    }
+
+    // A stage that fails has to be attributable, because a startup that gives up
+    // inside one stage leaves the person with a log and nothing else.
+    #[test]
+    fn a_failed_stage_carries_its_reason() {
+        let timeline = StartupTimeline::new();
+        let lines = capture_at(log::Level::Info, || {
+            let outcome: Result<(), String> = timeline.try_stage("setup-database-open", || {
+                Err("disk is read only".to_string())
+            });
+            assert!(outcome.is_err());
+        });
+        let line = lines
+            .iter()
+            .find(|line| line.contains("stage=setup-database-open") && line.contains("failed"))
+            .unwrap_or_else(|| panic!("a failed stage must be logged, got {lines:?}"));
+        assert!(
+            line.contains("disk is read only"),
+            "the failure reason has to be in the line: {line}"
+        );
+    }
 
     fn unique_tmp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
