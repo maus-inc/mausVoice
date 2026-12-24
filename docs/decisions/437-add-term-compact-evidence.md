@@ -95,3 +95,11 @@ keyboard traversal and focus restoration across every exit, error and
 uncertain-save states, all relevant themes/locales, and genuine native storage
 and reload tests. The unresolved stable-identity/ambiguous-write concerns in the
 merge-blocker brief are not addressed here.
+
+## Current-tree Chromium follow-up (2026-12-05)
+
+On local HEAD `3cc0210cbb4eab6b7592dba3120d510103a2b17f`, Chromium 156 opened the production Dictionary route `/dashboard/dictionary` in the desktop browser preview and clicked its actual **Add** action. At 360×380, in both light and dark, the replacement form was exercised with a long original term and short replacement. The visible mode switch and both textboxes were exposed by their proper accessible names (`Replacement`, `Original term`, and `Replacement term`); Add became enabled only after both replacement fields had content.
+
+Escape opened the unsaved-changes confirmation with both Cancel and Discard actions. Cancel returned to the replacement form with both entered values intact and focus on Replacement term. A second Escape followed by Discard closed the form and returned focus to the Add button that opened it. No save was submitted. The two captures show the compact focused-field state after Cancel: [light](../assets/437-add-term-current-chromium/light-replacement-focus-360x380.png) and [dark](../assets/437-add-term-current-chromium/dark-replacement-focus-360x380.png).
+
+This is a current-tree browser-preview check of the production component, with the preview's state and native bridge simulated. It does not verify real dictionary writes, native WebView layout, all zoom levels/locales, screen-reader output, or the complete AddTermDialog inventory row. The dialog focus behavior was cross-checked against the [WAI-ARIA APG modal-dialog pattern](https://github.com/w3c/aria-practices/blob/main/content/patterns/dialog-modal/dialog-modal-pattern.html): focus is contained while modal, Escape closes through the confirmation path, and the final dismissal returns focus to the invoker. Existing before/after and 200%-zoom evidence above remains distinct from this added 100%-zoom, 360×380 follow-up.

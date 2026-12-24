@@ -91,3 +91,20 @@ restart durability, or native focus restoration. No settings were changed on a
 real user installation. Continue with a verified packaged native build and the
 broader individually tracked dialog/popover/menu/picker/tooltip audit before
 considering PR #454 ready. Do not merge without explicit authorization.
+
+## Independent Chromium follow-up on the current merged tree (2026-12-05)
+
+The actual preview route was reopened on current local HEAD `3cc0210cbb4eab6b7592dba3120d510103a2b17f` at `/dashboard/settings/dictation`. This mounts the production `DictationSettingsPage`, `RootDialogs`, and `AudioDialog` in Chromium 156; the preview's deterministic user/preferences and Tauri bridge are simulated, not a real account or native persistence. The audio row on the page was clicked to open the dialog (no state-forcing hook was used).
+
+With fresh browser contexts, both light and dark were inspected at 800×600 and 360×380. At 800×600, both slider labels, explanations, tracks, readouts, and Close action were visible together. At 360×380, content is intentionally scrollable; the second slider began below the viewport, and focusing it scrolled its visible heading, current value, and track into the dialog without scrolling the app window. A current short-window focused-state still is retained below.
+
+Interactive checks in the actual rendered component:
+
+- The pill slider began at 35%; `ArrowRight` changed it to 40%, and the visible value and `aria-valuetext` agreed. The dictation-dim slider began at 100%; `Home`, then `ArrowRight`, produced 0%, then 5%, with matching readout and `aria-valuetext`.
+- Turning Interaction feedback off disabled only the pill slider. The native range input's `disabled` property was true and keyboard input did not change its value; the dim slider remained enabled. Turning feedback back on re-enabled the pill slider. (An initial automation assertion incorrectly expected an explicit `aria-disabled` attribute; inspection showed the control exposes disabled state through its native input, so the oracle was corrected to inspect the actual disabled property.)
+- A pointer drag changed the pill slider from 35% to 20%; visible readout and `aria-valuetext` both became 20%. Closing and reopening retained 20% in the same preview session. This is preview-state continuity only, not native database persistence or restart durability.
+- Escape dismissed the dialog and restored focus to the actual Audio settings row button. Both controls exposed `aria-labelledby` references to their own visible headings and `aria-describedby` references to their explanatory text.
+
+Current rendered captures: [light 800×600](../assets/437-audio-current-chromium/light-800x600.png), [dark 800×600](../assets/437-audio-current-chromium/dark-800x600.png), and [light 360×380 with the dim slider focused](../assets/437-audio-current-chromium/light-focused-dim-slider-360x380.png). These screenshots are retained after opening and interacting with the current production component.
+
+This follow-up strengthens only the Audio slider browser-preview evidence. It does not establish native Tauri/WebKit behavior, real output volume, production persistence, a physical-device or screen-reader result, or completion of the per-instance overlay inventory. The WAI-ARIA Authoring Practices slider pattern calls for a focusable slider with current/min/max values, a visible label referenced by `aria-labelledby`, and the Arrow/Home/End behavior exercised here. Its modal-dialog pattern describes moving focus inside on open, keeping the tab sequence within the modal, closing on Escape, and returning focus to the invoker; the browser check confirmed those observable interactions. The slider guidance also cautions that touch screen-reader gestures may not synthesize the required key events, so the preview cannot close that device/AT gap. Sources: [WAI-ARIA APG Slider Pattern](https://github.com/w3c/aria-practices/blob/main/content/patterns/slider/slider-pattern.html) and [Dialog (Modal) Pattern](https://github.com/w3c/aria-practices/blob/main/content/patterns/dialog-modal/dialog-modal-pattern.html). Those native and AT gates remain open.
