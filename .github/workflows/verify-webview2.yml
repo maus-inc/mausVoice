@@ -77,32 +77,10 @@ jobs:
         # package, including ones the preview does not declare, so the whole
         # workspace has to be built before it can bundle.
         run: pnpm run build
-      - name: Serve preview
-        shell: pwsh
-        run: |
-          $pnpm = (Get-Command pnpm.cmd).Source
-          Start-Process -FilePath $pnpm `
-            -ArgumentList '--filter','@maus-inc/preview','preview' `
-            -NoNewWindow `
-            -RedirectStandardOutput preview.out.log `
-            -RedirectStandardError preview.err.log
-          $deadline = (Get-Date).AddMinutes(3)
-          do {
-            Start-Sleep -Seconds 3
-            try {
-              $status = (Invoke-WebRequest http://localhost:5194 -UseBasicParsing -TimeoutSec 5).StatusCode
-            } catch {
-              $status = 0
-            }
-          } while ($status -ne 200 -and (Get-Date) -lt $deadline)
-          if ($status -ne 200) {
-            Get-Content preview.out.log, preview.err.log -ErrorAction SilentlyContinue
-            throw 'preview server did not answer on port 5194'
-          }
       - name: Report .NET SDK
         run: dotnet --version
       - name: Run WebView2 probe
-        run: dotnet run --project scripts/verify/webview2/WebView2Probe.csproj -c Release
+        run: dotnet run --project scripts/verify/webview2/WebView2Probe.csproj -c Release -- "$env:GITHUB_WORKSPACE\apps\preview\dist"
       - name: Upload captures
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

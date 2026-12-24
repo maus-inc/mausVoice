@@ -12,14 +12,23 @@ namespace WebView2Probe;
 /// </summary>
 internal static class Program
 {
-    private const string PreviewUrl = "http://localhost:5194/#/c/backup-flow";
+    private const string PreviewHost = "mausvoice.preview";
+    private const string PreviewPath = "/index.html#/c/backup-flow";
     private const string RevealRule = "::-ms-reveal";
     private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(60);
     private static readonly string CaptureDir = Path.Combine(AppContext.BaseDirectory, "captures");
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        var distPath = Path.GetFullPath(
+            args.Length > 0 ? args[0] : Path.Combine("apps", "preview", "dist"));
+        if (!File.Exists(Path.Combine(distPath, "index.html")))
+        {
+            Console.Error.WriteLine($"no preview build at {distPath}");
+            return 1;
+        }
+
         Directory.CreateDirectory(CaptureDir);
         using var form = new Form
         {
@@ -35,7 +44,7 @@ internal static class Program
         {
             try
             {
-                exitCode = await RunAsync(web);
+                exitCode = await RunAsync(web, distPath);
             }
             catch (Exception error)
             {
@@ -51,18 +60,23 @@ internal static class Program
         return exitCode;
     }
 
-    private static async Task<int> RunAsync(WebView2 web)
+    private static async Task<int> RunAsync(WebView2 web, string distPath)
     {
         var userDataFolder = Path.Combine(Path.GetTempPath(), "mausvoice-webview2-probe");
         var environment = await CoreWebView2Environment.CreateAsync(null, userDataFolder, null);
         await web.EnsureCoreWebView2Async(environment);
         Console.WriteLine($"webview2-runtime: {web.CoreWebView2.Environment.BrowserVersionString}");
         Console.WriteLine($"user-agent: {web.CoreWebView2.Settings.UserAgent}");
+        web.CoreWebView2.SetVirtualHostNameToFolderMapping(
+            PreviewHost,
+            distPath,
+            CoreWebView2HostResourceAccessKind.Allow);
+        Console.WriteLine($"serving: {distPath} as https://{PreviewHost}/");
 
         var navigated = new TaskCompletionSource<CoreWebView2NavigationCompletedEventArgs>();
         void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) => navigated.TrySetResult(args);
         web.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
-        web.CoreWebView2.Navigate(PreviewUrl);
+        web.CoreWebView2.Navigate($"https://{PreviewHost}{PreviewPath}");
         var navigation = await navigated.Task.WaitAsync(StepTimeout);
         web.CoreWebView2.NavigationCompleted -= OnNavigationCompleted;
         Console.WriteLine($"navigation: success={navigation.IsSuccess} status={navigation.WebErrorStatus}");
