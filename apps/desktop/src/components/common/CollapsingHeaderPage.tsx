@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
 import { collapsingHeaderDisabledQuery } from "../../styles/motion";
+import { ScrollArea } from "./ScrollArea";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   COLLAPSE_ANIM_ATTR,
@@ -282,10 +283,11 @@ export function CollapsingHeaderPage({
 
   return (
     <Box {...rootProps} data-collapsing-header-page="" sx={rootSx}>
-      <Box
-        ref={refs.scroller}
-        data-collapsing-header-scroller=""
-        sx={{
+      <ScrollArea
+        sx={{ flex: 1 }}
+        viewportRef={refs.scroller}
+        viewportProps={{ "data-collapsing-header-scroller": "" }}
+        viewportSx={{
           "--p": 0,
           // A tall expanded header can cover every focused row in a short
           // window. In that case, let it scroll away instead of shrinking
@@ -393,7 +395,7 @@ export function CollapsingHeaderPage({
             }}
           />
         ) : null}
-      </Box>
+      </ScrollArea>
       <Box aria-hidden sx={measureRootSx}>
         <Container
           {...bandContainerProps}

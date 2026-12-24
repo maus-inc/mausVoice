@@ -8,6 +8,7 @@ import { TranscriptionDetailsDialog } from "../transcriptions/TranscriptionDetai
 import { DashboardMenu } from "./DashboardMenu";
 import { FeatureReleaseDialog } from "./FeatureReleaseDialog";
 import { PermissionsDialog } from "./PermissionsDialog";
+import { ScrollArea } from "../common/ScrollArea";
 
 /**
  * Authenticated app shell: sidebar navigation, routed content area, and the
@@ -24,7 +25,7 @@ export default function DashboardPage() {
   const { pathname, hash } = useLocation();
   const isSettingsRoute = Boolean(useMatch("/dashboard/settings/*"));
   const reduceMotion = useReducedMotion();
-  const contentRef = useRef<HTMLElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const previousPath = useRef(pathname);
 
   useLayoutEffect(() => {
@@ -59,7 +60,7 @@ export default function DashboardPage() {
             width: 232,
             minWidth: 232,
             maxWidth: 232,
-            overflowY: "auto",
+            minHeight: 0,
           }}
         >
           <DashboardMenu />
@@ -72,8 +73,14 @@ export default function DashboardPage() {
             overflow: "hidden",
             display: "flex",
             flexDirection: "column",
-            p: { xs: 1, sm: 1.5 },
+            pl: { xs: 1, sm: 1.5 },
+            pb: { xs: 1, sm: 1.5 },
             pt: { xs: 0.5, sm: 1 },
+            // The right gutter belongs to the content scroller now: its
+            // reserved scrollbar lane fills it, so the bar sits at the window
+            // edge and the content keeps the same width it had under the
+            // parent's padding.
+            pr: 0,
           }}
         >
           {/* Enter only: retaining an outgoing Outlet during an exit animation
@@ -83,7 +90,6 @@ export default function DashboardPage() {
               the shell and its focused rail mounted across section changes. */}
           <Box
             component={motion.main}
-            ref={contentRef}
             key={isSettingsRoute ? "/dashboard/settings" : pathname}
             initial={reduceMotion ? false : { opacity: 0, x: 8 }}
             animate={{ opacity: 1, x: 0 }}
@@ -94,10 +100,14 @@ export default function DashboardPage() {
             sx={{
               flexGrow: 1,
               minHeight: 0,
-              overflow: "auto",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
             }}
           >
-            <Outlet />
+            <ScrollArea sx={{ flexGrow: 1 }} viewportRef={contentRef}>
+              <Outlet />
+            </ScrollArea>
           </Box>
         </Box>
       </Stack>
