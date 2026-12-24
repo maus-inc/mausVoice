@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { ThemeProvider } from "@mui/material/styles";
 import type { Conversation } from "@maus-inc/types";
+import { generatedStyles } from "../../../test/helpers/dom";
 import { theme } from "../../theme";
 
 vi.mock("../common/MenuPopover", () => ({
@@ -235,9 +236,7 @@ describe("ConversationListItem title and timestamp", () => {
     // The crossfade ships a reduced-motion rule so the swap stays instant
     // for users who turn animations off. Emotion emits it with the caption
     // styles, so assert on the emitted CSS text.
-    const css = Array.from(document.querySelectorAll("style"))
-      .map((style) => style.textContent ?? "")
-      .join("\n");
+    const css = generatedStyles();
     const at = css.indexOf("@media (prefers-reduced-motion: reduce)");
     expect(
       at,
@@ -256,9 +255,7 @@ describe("ConversationListItem title and timestamp", () => {
     row = mountRow();
     await row.render({ selected: true, themed: true });
 
-    const css = Array.from(document.querySelectorAll("style"))
-      .map((style) => style.textContent ?? "")
-      .join("\n");
+    const css = generatedStyles();
     const rule = css.match(
       /\.Mui-selected[^{]*\.MuiListItemText-secondary\{([^}]*)\}/,
     );
