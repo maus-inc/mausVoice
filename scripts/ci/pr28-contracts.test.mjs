@@ -2980,7 +2980,8 @@ describe("the window-boundary feature is switchable", () => {
   it("pushes the preference to all three platforms", () => {
     // The pill is a child process on Windows and Linux and in-process on macOS, so
     // the two paths are separate modules and both have to carry the message.
-    // The wire message is built once in `pill_preferences`, which both the live\n    // send and the replay on pill start use. The child-process pill reads it from there.
+    // The wire message is built once in `pill_preferences`, which both the live
+    // send and the replay on pill start use. The child-process pill reads it from there.
     assert.match(
       read("apps/desktop/src-tauri/src/pill_preferences.rs"),
       /"type": "boundary_deformation"/,
@@ -5680,11 +5681,7 @@ describe("native gesture adapter contracts", () => {
         `${name}: the poll does not gate reconciliation on a change`,
       );
     }
-    for (const [name, marker] of [
-      ["windowsState", "layout_poll"],
-      ["macState", "layout_poll"],
-      ["gtkState", "layout_poll"],
-    ]) {
+    for (const name of ["windowsState", "macState", "gtkState"]) {
       assert.match(
         source[name],
         /layout_poll: RefCell<rust_pill_shared::layout::LayoutPoll>/,
@@ -5695,7 +5692,6 @@ describe("native gesture adapter contracts", () => {
         /layout_polled_at|layout_signature/,
         `${name}: a second copy of the poll state exists beside the first`,
       );
-      assert.ok(marker);
     }
   });
 
