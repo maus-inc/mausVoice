@@ -29,7 +29,7 @@ pub mod spring;
 pub mod stage_label;
 pub mod text_fit;
 
-pub use redraw::{frame_needs_paint, needs_redraw, RedrawSignals};
+pub use redraw::{frame_needs_paint, needs_redraw, RedrawLatch, RedrawSignals};
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::FRAC_PI_2;

@@ -867,7 +867,7 @@ fn perform_tick() {
 /// A message whose arm carries its own branching lives in its own function, so
 /// this match stays one arm per message and each decision is read on its own.
 fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
-    ctx.state.dirty.set(true);
+    ctx.state.redraw.dirty.set(true);
     match msg {
         InMessage::Phase { phase, seq } => {
             ctx.state
@@ -1219,7 +1219,7 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
             let _: () = msg_send![ctx.window, orderOut:nil];
         }
         if should_show && was_visible == NO {
-            ctx.state.dirty.set(true);
+            ctx.state.redraw.dirty.set(true);
         }
     }
 
@@ -1239,7 +1239,7 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
     // Request a redraw only when the frame can differ from the last painted
     // one. The frame tick still runs so springs and the pointer poll sample.
     if ctx.state.needs_redraw() {
-        ctx.state.dirty.set(false);
+        ctx.state.redraw.dirty.set(false);
         unsafe {
             let _: () = msg_send![ctx.view, setNeedsDisplay:YES];
         }
@@ -3099,8 +3099,7 @@ unsafe fn setup(
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
         press_feedback: rust_pill_shared::PressFeedback::new(),
-        dirty: Cell::new(true),
-        settle_pending: Cell::new(false),
+        redraw: rust_pill_shared::RedrawLatch::dirty(),
         visibility: Cell::new(Visibility::WhileActive),
         ui_scale,
         window_mode: Cell::new(WindowMode::Dictation),

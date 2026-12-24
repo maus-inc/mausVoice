@@ -279,10 +279,8 @@ pub(crate) struct PillState {
     pub(crate) ring: rust_pill_shared::RingState,
     /// The click's own press clock, kept beside the ring because the Win32 frame tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
-    /// One frame is owed after the last active frame, so an animation that
-    /// ends without a velocity, such as the press restore, paints its settled
-    /// state before the frame loop culls.
-    pub(crate) settle_pending: Cell<bool>,
+    /// The idle gate's dirty flag and settle latch, shared with the other renderers.
+    pub(crate) redraw: rust_pill_shared::RedrawLatch,
     /// Scratch buffer for the Direct2D ring painter's stroked path. The painter
     /// borrows it, so a fresh Vec is not allocated on every paint while the
     /// pill is held or loading.
@@ -299,9 +297,6 @@ pub(crate) struct PillState {
     pub(crate) ring_points: RefCell<Vec<(f64, f64, f64)>>,
 
     pub(crate) indicator: DictationIndicator<Phase>,
-    // Dirty flag — when false, the rendered output is identical to the previous
-    // frame so we can skip draw + UpdateLayeredWindow entirely.
-    pub(crate) dirty: Cell<bool>,
 }
 
 impl PillState {
@@ -406,7 +401,7 @@ rust_pill_shared::impl_ring_host!(
     /// that clears the ring has to be dirtied by hand or the last painted
     /// state lingers as a ghost.
     fn ring_cleared(&self) {
-        self.dirty.set(true);
+        self.redraw.dirty.set(true);
     },
     fn reduced_motion(&self) -> bool {
         crate::pill::reduced_motion()

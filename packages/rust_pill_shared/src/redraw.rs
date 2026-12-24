@@ -74,6 +74,25 @@ pub fn frame_needs_paint(signals: &RedrawSignals<'_>, settle: &Cell<bool>) -> bo
     }
 }
 
+/// The idle-gate latch every renderer embeds, so the two `Cell<bool>` fields and
+/// their lifecycle live in one place instead of three copies.
+pub struct RedrawLatch {
+    /// Set by any discrete change a spring cannot report.
+    pub dirty: Cell<bool>,
+    /// One frame owed after the last active frame.
+    pub settle_pending: Cell<bool>,
+}
+
+impl RedrawLatch {
+    /// A latch whose first frame must paint.
+    pub const fn dirty() -> Self {
+        Self {
+            dirty: Cell::new(true),
+            settle_pending: Cell::new(false),
+        }
+    }
+}
+
 /// Expands to the shared idle-redraw expression for one state value.
 ///
 /// The three renderers hold the same spring, effect and ring fields, so the
@@ -87,7 +106,7 @@ macro_rules! needs_redraw_expr {
     ($state:expr, $phase_active:expr $(, $extra_effects:expr)?) => {
         $crate::frame_needs_paint(
             &$crate::RedrawSignals {
-                dirty: $state.dirty.get(),
+                dirty: $state.redraw.dirty.get(),
                 phase_active: $phase_active,
                 press_active: $state.press_feedback.dip(0.0) > 1e-5,
                 spring_velocities: &[
@@ -118,7 +137,7 @@ macro_rules! needs_redraw_expr {
                 assistant_active: $state.assistant_active.get(),
                 review_pending: $state.assistant_review.borrow().is_some(),
             },
-            &$state.settle_pending,
+            &$state.redraw.settle_pending,
         )
     };
 }
@@ -235,5 +254,14 @@ mod tests {
         // The activity stops, but the settled frame still paints once.
         assert!(frame_needs_paint(&idle(&ring, &velocities), &settle));
         assert!(!frame_needs_paint(&idle(&ring, &velocities), &settle));
+    }
+
+    #[test]
+    fn the_redraw_latch_starts_dirty_with_no_settle_owed() {
+        let latch = RedrawLatch::dirty();
+        assert!(latch.dirty.get());
+        assert!(!latch.settle_pending.get());
+        latch.dirty.set(false);
+        assert!(!latch.dirty.get());
     }
 }

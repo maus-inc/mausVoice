@@ -327,7 +327,7 @@ fn retry_pending_surface(state: &PillState) {
     state.pending_surface.set(None);
     rebase_grab_for_scale(state, scale);
     state.content_scale.set(scale);
-    state.dirty.set(true);
+    state.redraw.dirty.set(true);
 }
 
 /// Apply a stored record the launch could not resolve because display enumeration
@@ -349,7 +349,7 @@ fn try_restore_pending(hwnd: HWND, state: &PillState) {
             state.saved_y.set(placement.origin.1);
             state.saved_work_area.set(placement.work_area);
             state.saved_display_id.set(placement.display_id);
-            state.dirty.set(true);
+            state.redraw.dirty.set(true);
             // Moving onto the record's display is also what makes Windows send the
             // DPI change that sizes the surface for that display.
             unsafe {
@@ -439,7 +439,7 @@ unsafe fn on_wm_dpichanged(hwnd: HWND, lparam: LPARAM) -> LRESULT {
                 // would ask for the frame that presents the resized surface, and
                 // the pointer would be mapped at the new scale against a bitmap
                 // still drawn at the old one.
-                state.dirty.set(true);
+                state.redraw.dirty.set(true);
             } else {
                 // The window keeps the suggested size while the surface keeps the
                 // old one, and the next frame presents the old size and resizes the
@@ -755,7 +755,7 @@ fn on_anim_tick(hwnd: HWND) {
         STATE.with(|s| {
             if let (Some(ref mut gfx), Some(ref state)) = (&mut *g.borrow_mut(), &*s.borrow()) {
                 if state.needs_redraw() {
-                    state.dirty.set(false);
+                    state.redraw.dirty.set(false);
                     draw::draw_all(gfx, state);
                     update_layered(hwnd, gfx);
                 }
@@ -967,7 +967,7 @@ fn clear_flash(state: &PillState) {
 /// A message whose arm carries its own branching lives in its own function, so
 /// this match stays one arm per message and each decision is read on its own.
 fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
-    state.dirty.set(true);
+    state.redraw.dirty.set(true);
     match msg {
         InMessage::Levels { levels } => {
             *state.pending_levels.borrow_mut() = levels;
@@ -1056,7 +1056,7 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
         }
         InMessage::Locate => {
             rust_pill_shared::RingHost::begin_locate(state);
-            state.dirty.set(true);
+            state.redraw.dirty.set(true);
         }
         InMessage::PillPlacement { placement } => {
             let code = if placement == "top" {
@@ -1065,7 +1065,7 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
                 PILL_PLACEMENT_BOTTOM
             };
             PILL_PLACEMENT.with(|c| c.set(code));
-            state.dirty.set(true);
+            state.redraw.dirty.set(true);
         }
         InMessage::Quit => {
             QUIT.with(|q| q.set(true));
@@ -1164,7 +1164,7 @@ fn on_reset_position(state: &PillState, msg: InMessage) {
         .set(rust_pill_shared::layout::Anchor::from_reset(
             strategy == ResetStrategy::Cursor,
         ));
-    state.dirty.set(true);
+    state.redraw.dirty.set(true);
     reposition_to_cursor_monitor(hwnd, state);
     check_hover(hwnd, state);
     // Record this clear before the report goes out, so the answer carries
@@ -1587,7 +1587,7 @@ fn check_hover(hwnd: HWND, state: &PillState) {
     });
     state.hovered.set(output.hovered);
     if output.entered || output.exited {
-        state.dirty.set(true);
+        state.redraw.dirty.set(true);
         ipc::send(&OutMessage::Hover {
             hovered: output.hovered,
         });
@@ -2368,7 +2368,7 @@ fn initial_state(
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
         press_feedback: rust_pill_shared::PressFeedback::new(),
-        settle_pending: Cell::new(false),
+        redraw: rust_pill_shared::RedrawLatch::dirty(),
         path_scratch: std::cell::RefCell::new(Vec::new()),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
@@ -2464,7 +2464,6 @@ fn initial_state(
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
         ring_points: RefCell::new(Vec::new()),
-        dirty: Cell::new(true),
     }
 }
 
@@ -2835,7 +2834,7 @@ fn tick_selector_placement(hwnd: HWND, state: &PillState, dt: f64) {
         },
     );
     if changed {
-        state.dirty.set(true);
+        state.redraw.dirty.set(true);
     }
 }
 
@@ -2904,7 +2903,7 @@ fn tick_crossing(hwnd: HWND, state: &PillState, dt: f64) {
         },
     );
     if changed {
-        state.dirty.set(true);
+        state.redraw.dirty.set(true);
     }
     if out.triggered && rm {
         state.flash_blue_active.set(true);
@@ -3881,7 +3880,7 @@ mod tests {
     #[test]
     fn the_press_clock_keeps_repainting_until_the_restore_rests() {
         let state = initial_state(None, None, None, None);
-        state.dirty.set(false);
+        state.redraw.dirty.set(false);
         assert!(!state.needs_redraw());
 
         // The first frame of a press compresses the body: the surface must
@@ -3920,7 +3919,7 @@ mod tests {
     #[test]
     fn the_final_uncompressed_frame_survives_a_condition_ending_on_the_crossing() {
         let state = initial_state(None, None, None, None);
-        state.dirty.set(false);
+        state.redraw.dirty.set(false);
         let frame = 1.0 / 60.0;
 
         for _ in 0..6 {

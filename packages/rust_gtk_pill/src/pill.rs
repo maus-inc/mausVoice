@@ -60,7 +60,7 @@ fn drain_messages(
 ) {
     let rx = receiver.borrow();
     while let Ok(msg) = rx.try_recv() {
-        state_tick.dirty.set(true);
+        state_tick.redraw.dirty.set(true);
         match msg {
             InMessage::Phase { phase, seq } => {
                 state_tick
@@ -645,14 +645,14 @@ fn frame_tick(
         win_tick.hide();
     }
     if should_show && !was_visible {
-        state_tick.dirty.set(true);
+        state_tick.redraw.dirty.set(true);
     }
 
     if let Some(gdk_win) = win_tick.window() {
         input::update_input_region(&gdk_win, state_tick);
     }
     if state_tick.needs_redraw() {
-        state_tick.dirty.set(false);
+        state_tick.redraw.dirty.set(false);
         da.queue_draw();
     }
     ControlFlow::Continue
@@ -1029,8 +1029,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
         press_feedback: rust_pill_shared::PressFeedback::new(),
-        dirty: Cell::new(true),
-        settle_pending: Cell::new(false),
+        redraw: rust_pill_shared::RedrawLatch::dirty(),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
         draw_width: Cell::new(DICTATION_WINDOW_WIDTH as f64),
@@ -2762,7 +2761,7 @@ mod redraw_tests {
     #[test]
     fn an_idle_pill_requests_no_redraw() {
         let state = initial_state(Backend::X11, None);
-        state.dirty.set(false);
+        state.redraw.dirty.set(false);
         assert!(!state.needs_redraw(), "an at-rest pill must not repaint");
 
         state.expand_velocity.set(0.5);
@@ -2775,7 +2774,7 @@ mod redraw_tests {
         );
         assert!(!state.needs_redraw(), "then the surface goes quiet");
 
-        state.dirty.set(true);
+        state.redraw.dirty.set(true);
         assert!(state.needs_redraw(), "a discrete change must repaint");
     }
 }
