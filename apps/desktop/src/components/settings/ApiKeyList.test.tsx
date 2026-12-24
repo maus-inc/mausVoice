@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +19,10 @@ const mocks = vi.hoisted(() => ({
   getGenerativeTextModels: vi.fn(() => Promise.resolve([] as string[])),
   onChange: vi.fn(),
   translatedModelPlaceholder: false,
+  renderRealOpenRouterPicker: false,
+  loadOpenRouterModels: vi.fn(),
+  setOpenRouterSearchQuery: vi.fn(),
+  toggleOpenRouterFavoriteModel: vi.fn(),
   holdTest: false,
   releaseTest: null as null | (() => void),
 }));
@@ -33,6 +37,13 @@ vi.mock("../../actions/api-key.actions", () => ({
 vi.mock("../../actions/app.actions", () => ({
   showSnackbar: mocks.showSnackbar,
   showErrorSnackbar: mocks.showErrorSnackbar,
+}));
+
+vi.mock("../../actions/openrouter.actions", () => ({
+  getOpenRouterConfigForKey: () => undefined,
+  loadOpenRouterModels: mocks.loadOpenRouterModels,
+  setOpenRouterSearchQuery: mocks.setOpenRouterSearchQuery,
+  toggleOpenRouterFavoriteModel: mocks.toggleOpenRouterFavoriteModel,
 }));
 
 vi.mock("../../repos", () => ({
@@ -60,13 +71,22 @@ vi.mock("react-intl", async (importOriginal) => {
   };
 });
 
-vi.mock("./OpenRouterModelPicker", () => ({
-  OpenRouterModelPicker: () =>
-    createElement("div", { "data-picker": "openrouter" }),
-}));
+vi.mock("./OpenRouterModelPicker", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./OpenRouterModelPicker")>();
+  return {
+    OpenRouterModelPicker: (
+      props: ComponentProps<typeof actual.OpenRouterModelPicker>,
+    ) =>
+      mocks.renderRealOpenRouterPicker
+        ? createElement(actual.OpenRouterModelPicker, props)
+        : createElement("div", { "data-picker": "openrouter" }),
+  };
+});
 vi.mock("./OpenRouterProviderRouting", () => ({
   OpenRouterProviderRouting: () => null,
 }));
+vi.mock("./HotkeySetting", () => ({ HotkeySetting: () => null }));
 vi.mock("./OllamaModelPicker", () => ({
   OllamaModelPicker: () => createElement("div", { "data-picker": "ollama" }),
 }));
@@ -108,6 +128,10 @@ import {
 import { produceAppState, useAppStore } from "../../store";
 import { ThemeProvider } from "@mui/material";
 import { theme } from "../../theme";
+import { AIAgentModeConfiguration } from "./AIAgentModeConfiguration";
+import { AIAgentModeDialog } from "./AIAgentModeDialog";
+import { AIPostProcessingConfiguration } from "./AIPostProcessingConfiguration";
+import { AIPostProcessingDialog } from "./AIPostProcessingDialog";
 import { ApiKeyList } from "./ApiKeyList";
 
 ensureUiHarness();
@@ -171,6 +195,7 @@ describe("ApiKeyList", () => {
     vi.clearAllMocks();
     mocks.getTranscriptionModels.mockResolvedValue([]);
     mocks.getGenerativeTextModels.mockResolvedValue([]);
+    mocks.renderRealOpenRouterPicker = false;
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -204,6 +229,203 @@ describe("ApiKeyList", () => {
     });
     await flush();
   };
+
+  it("mounts the real OpenRouter picker in API-mode post-processing configuration", async () => {
+    const usableKey: SettingsApiKey = {
+      ...openRouterKey,
+      keyFull: "sk-or-fixture-key",
+      keySuffix: "fixture",
+    };
+    seedApiKeys([usableKey]);
+    produceAppState((draft) => {
+      draft.settings.aiPostProcessing = {
+        ...draft.settings.aiPostProcessing,
+        mode: "api",
+        selectedApiKeyId: usableKey.id,
+      };
+      draft.settings.openRouterModelsStatus = "idle";
+      draft.settings.openRouterModels = [];
+    });
+    mocks.renderRealOpenRouterPicker = true;
+
+    await act(async () => {
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme },
+          createElement(AIPostProcessingConfiguration),
+        ),
+      );
+    });
+    await flush();
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-expanded="false"]',
+    );
+    expect(trigger).not.toBeNull();
+    await act(async () => trigger!.click());
+    expect(
+      container.querySelector('input[aria-label="Search models..."]'),
+    ).not.toBeNull();
+  });
+
+  it("mounts the real OpenRouter picker in API-mode agent configuration", async () => {
+    const usableKey: SettingsApiKey = {
+      ...openRouterKey,
+      keyFull: "sk-or-fixture-key",
+      keySuffix: "fixture",
+    };
+    seedApiKeys([usableKey]);
+    produceAppState((draft) => {
+      draft.settings.agentMode = {
+        ...draft.settings.agentMode,
+        mode: "api",
+        selectedApiKeyId: usableKey.id,
+      };
+      draft.settings.openRouterModelsStatus = "idle";
+      draft.settings.openRouterModels = [];
+    });
+    mocks.renderRealOpenRouterPicker = true;
+
+    await act(async () => {
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme },
+          createElement(AIAgentModeConfiguration),
+        ),
+      );
+    });
+    await flush();
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-expanded="false"]',
+    );
+    expect(trigger).not.toBeNull();
+    await act(async () => trigger!.click());
+    expect(
+      container.querySelector('input[aria-label="Search models..."]'),
+    ).not.toBeNull();
+  });
+
+  it("mounts the real OpenRouter picker only in post-processing context", async () => {
+    const usableKey: SettingsApiKey = {
+      ...openRouterKey,
+      keyFull: "sk-or-fixture-key",
+      keySuffix: "fixture",
+    };
+    seedApiKeys([usableKey]);
+    produceAppState((draft) => {
+      draft.settings.openRouterModelsStatus = "idle";
+      draft.settings.openRouterModels = [];
+    });
+    mocks.renderRealOpenRouterPicker = true;
+
+    await renderList("post-processing", usableKey.id);
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-expanded="false"]',
+    );
+    expect(trigger).not.toBeNull();
+    await act(async () => trigger!.click());
+    expect(
+      container.querySelector('input[aria-label="Search models..."]'),
+    ).not.toBeNull();
+    expect(mocks.loadOpenRouterModels).toHaveBeenCalledTimes(1);
+
+    await renderList("transcription", usableKey.id);
+    expect(
+      container.querySelector('input[aria-label="Search models..."]'),
+    ).toBeNull();
+    expect(container.querySelector('button[aria-expanded="false"]')).toBeNull();
+  });
+
+  it.each([
+    ["post-processing", "AI post processing"],
+    ["agent-mode", "Assistant mode"],
+  ] as const)(
+    "%s dialog keeps its OpenRouter picker inside the route and restores focus on Escape",
+    async (surface, title) => {
+      const usableKey: SettingsApiKey = {
+        ...openRouterKey,
+        keyFull: "sk-or-fixture-key",
+        keySuffix: "fixture",
+      };
+      seedApiKeys([usableKey]);
+      produceAppState((draft) => {
+        draft.settings.openRouterModelsStatus = "success";
+        draft.settings.openRouterModels = [
+          {
+            id: "fixture/provider-model",
+            name: "Fixture provider model",
+            context_length: 64000,
+            pricing: { prompt: "0", completion: "0" },
+          },
+        ];
+        if (surface === "post-processing") {
+          draft.settings.aiPostProcessingDialogOpen = true;
+          draft.settings.aiPostProcessing = {
+            ...draft.settings.aiPostProcessing,
+            mode: "api",
+            selectedApiKeyId: usableKey.id,
+          };
+        } else {
+          draft.settings.agentModeDialogOpen = true;
+          draft.settings.agentMode = {
+            ...draft.settings.agentMode,
+            mode: "api",
+            selectedApiKeyId: usableKey.id,
+          };
+        }
+      });
+      mocks.renderRealOpenRouterPicker = true;
+      const DialogComponent =
+        surface === "post-processing"
+          ? AIPostProcessingDialog
+          : AIAgentModeDialog;
+
+      await act(async () => {
+        root.render(
+          createElement(
+            ThemeProvider,
+            { theme },
+            createElement(DialogComponent),
+          ),
+        );
+      });
+      await flush();
+
+      const parentDialog = [
+        ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+      ].find((candidate) => candidate.textContent?.includes(title));
+      expect(parentDialog).toBeDefined();
+      const trigger = parentDialog!.querySelector<HTMLButtonElement>(
+        'button[aria-expanded="false"]',
+      );
+      expect(trigger).not.toBeNull();
+      await act(async () => trigger!.click());
+
+      const search = parentDialog!.querySelector<HTMLInputElement>(
+        'input[aria-label="Search models..."]',
+      );
+      expect(search).not.toBeNull();
+      expect(document.activeElement).toBe(search);
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => search!.dispatchEvent(escape));
+
+      expect(escape.defaultPrevented).toBe(true);
+      expect(parentDialog!.isConnected).toBe(true);
+      expect(
+        parentDialog!.querySelector('input[aria-label="Search models..."]'),
+      ).toBeNull();
+      const restoredTrigger = parentDialog!.querySelector(
+        'button[aria-expanded="false"]',
+      );
+      expect(restoredTrigger).not.toBeNull();
+      expect(document.activeElement).toBe(restoredTrigger);
+    },
+  );
 
   it.each(["Edit key", "Delete key"])(
     "keeps the %s tooltip visible when the pointer leaves its focused button",

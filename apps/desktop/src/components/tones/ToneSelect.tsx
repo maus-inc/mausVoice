@@ -1,4 +1,4 @@
-import { Add, Edit, Public } from "@mui/icons-material";
+import { Edit, Public } from "@mui/icons-material";
 import {
   Box,
   FormControl,
@@ -28,8 +28,6 @@ import {
 import { toneNeedsLlm } from "../../utils/post-processing.utils";
 import { getSortedToneIds, isToneReadOnly } from "../../utils/tone.utils";
 import { getMyUserPreferences } from "../../utils/user.utils";
-
-const ADD_TONE_MENU_VALUE = "__add_tone_option__";
 
 type ToneSelectProps = {
   value: string | null | undefined;
@@ -139,40 +137,16 @@ const ToneSelectLabel = ({
     </Box>
   );
 
-const AddToneLabel = () => (
-  <Stack
-    direction="row"
-    spacing={1}
-    sx={{
-      alignItems: "center",
-    }}
-  >
-    <Add fontSize="small" />
-    <div>
-      <FormattedMessage defaultMessage="New style" />
-    </div>
-  </Stack>
-);
-
-const useToneSelection = (
-  onToneChange: ToneSelectProps["onToneChange"],
-  addToneTargetId: string | null,
-) => {
+const useToneSelection = (onToneChange: ToneSelectProps["onToneChange"]) => {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const handleToneChange = useCallback(
     (event: SelectChangeEvent<string>) => {
-      if (event.target.value === ADD_TONE_MENU_VALUE) {
-        setMenuOpen(false);
-        openToneEditorDialog({ mode: "create", targetId: addToneTargetId });
-        return;
-      }
-
       const toneId = event.target.value === "" ? null : event.target.value;
       setLocalStorageValue("mausvoice:checklist-writing-style", true);
       onToneChange(toneId);
     },
-    [addToneTargetId, onToneChange],
+    [onToneChange],
   );
 
   const handleSelectOpen = useCallback(() => setMenuOpen(true), []);
@@ -186,20 +160,22 @@ const useToneSelection = (
   };
 };
 
-/** Edit is a separate menu, not an interactive control inside a listbox option. */
-const ToneEditMenu = ({
+/** Creation and editing commands stay outside the style-selection listbox. */
+const ToneManagementMenu = ({
   tones,
   labelId,
+  addToneTargetId,
   disabled,
 }: {
   tones: Tone[];
   labelId: string;
+  addToneTargetId: string | null;
   disabled: boolean;
 }) => {
   const intl = useIntl();
-  const editLabelId = useId();
+  const manageLabelId = useId();
   const [tooltipOpen, setTooltipOpen] = useState(false);
-  const editRef = useRef<HTMLButtonElement>(null);
+  const manageRef = useRef<HTMLButtonElement>(null);
   const editableTones = tones.filter((tone) => !isToneReadOnly(tone));
   const editItems: MenuPopoverItem[] = editableTones.map((tone) => ({
     id: tone.id,
@@ -208,23 +184,36 @@ const ToneEditMenu = ({
     onClick: ({ closeThen }) =>
       closeThen(() => openToneEditorDialog({ mode: "edit", toneId: tone.id })),
   }));
-  if (!editableTones.length) return null;
+  const manageItems: MenuPopoverItem[] = [
+    {
+      id: "create-tone",
+      kind: "listItem",
+      title: intl.formatMessage({ defaultMessage: "New style" }),
+      onClick: ({ closeThen }) =>
+        closeThen(() =>
+          openToneEditorDialog({ mode: "create", targetId: addToneTargetId }),
+        ),
+    },
+    ...(editItems.length
+      ? [{ id: "tone-divider", kind: "divider" as const }, ...editItems]
+      : []),
+  ];
   return (
     <MenuPopoverBuilder
-      items={editItems}
+      items={manageItems}
       sx={{ maxWidth: 320 }}
-      menuAriaLabelledBy={`${editLabelId} ${labelId}`}
+      menuAriaLabelledBy={`${manageLabelId} ${labelId}`}
     >
       {({ ref, open, isOpen }) => (
         <Tooltip
           disableInteractive
-          title={intl.formatMessage({ defaultMessage: "Edit style" })}
+          title={intl.formatMessage({ defaultMessage: "Manage styles" })}
           open={tooltipOpen && !isOpen}
           onOpen={() => setTooltipOpen(true)}
           onClose={(event) => {
             if (
               event.type === "mouseleave" &&
-              document.activeElement === editRef.current
+              document.activeElement === manageRef.current
             )
               return;
             setTooltipOpen(false);
@@ -233,12 +222,12 @@ const ToneEditMenu = ({
           <span>
             <IconButton
               ref={(node) => {
-                editRef.current = node;
+                manageRef.current = node;
                 ref(node);
               }}
               size="small"
               disabled={disabled}
-              aria-labelledby={`${editLabelId} ${labelId}`}
+              aria-labelledby={`${manageLabelId} ${labelId}`}
               aria-haspopup="menu"
               aria-expanded={isOpen}
               onClick={(event) => {
@@ -252,8 +241,8 @@ const ToneEditMenu = ({
                 }
               }}
             >
-              <Box component="span" id={editLabelId} sx={visuallyHidden}>
-                {intl.formatMessage({ defaultMessage: "Edit style" })}
+              <Box component="span" id={manageLabelId} sx={visuallyHidden}>
+                {intl.formatMessage({ defaultMessage: "Manage styles" })}
               </Box>
               <Edit fontSize="small" />
             </IconButton>
@@ -290,7 +279,7 @@ export const ToneSelect = ({
   );
 
   const { menuOpen, handleToneChange, handleSelectOpen, handleSelectClose } =
-    useToneSelection(onToneChange, addToneTargetId);
+    useToneSelection(onToneChange);
 
   const resolvedValue = getRec(toneById, value)?.id ?? "default";
 
@@ -321,9 +310,6 @@ export const ToneSelect = ({
             })
           }
         >
-          <MenuItem value={ADD_TONE_MENU_VALUE}>
-            <AddToneLabel />
-          </MenuItem>
           {tones.map((tone) => (
             <MenuItem key={tone.id} value={tone.id}>
               <ToneOptionLabel
@@ -334,7 +320,12 @@ export const ToneSelect = ({
           ))}
         </Select>
       </FormControl>
-      <ToneEditMenu tones={tones} labelId={labelId} disabled={disabled} />
+      <ToneManagementMenu
+        tones={tones}
+        labelId={labelId}
+        addToneTargetId={addToneTargetId}
+        disabled={disabled}
+      />
     </Stack>
   );
 };

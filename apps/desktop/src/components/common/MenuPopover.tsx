@@ -393,13 +393,11 @@ export const MenuPopoverBuilder = ({
   ...rest
 }: MenuPopoverBuilderProps) => {
   const triggerRef = useRef<HTMLElement | null>(null);
-  const [ref, setRef] = useState<HTMLElement | null>(null);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const isOpen = Boolean(anchorEl);
 
   const setRefCallback = useCallback((node: HTMLElement | null) => {
     triggerRef.current = node;
-    setRef(node);
   }, []);
 
   const handleOpen = useCallback(
@@ -416,14 +414,14 @@ export const MenuPopoverBuilder = ({
       } else if (eventOrElement instanceof HTMLElement) {
         target = eventOrElement;
       } else {
-        target = triggerRef.current ?? ref;
+        target = triggerRef.current;
       }
       setAnchorEl(target);
       if (target) {
         onOpenChange?.(true);
       }
     },
-    [ref, onOpenChange],
+    [onOpenChange],
   );
 
   const handleClose = useCallback((): void => {

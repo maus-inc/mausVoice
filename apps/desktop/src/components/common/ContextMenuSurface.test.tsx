@@ -29,6 +29,11 @@ it("focuses the context menu without scrolling its page", () => {
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
     expect(document.activeElement).toBe(menu);
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    // This menu keeps DOM focus on the container and moves its active
+    // descendant with arrows. Its rows must not also enter the page Tab order.
+    for (const item of menu.querySelectorAll('[role="menuitem"]')) {
+      expect(item.getAttribute("tabindex")).toBe("-1");
+    }
   } finally {
     act(() => root.unmount());
     focus.mockRestore();
@@ -53,6 +58,10 @@ it("keeps keyboard selection distinct from a stationary pointer and restores poi
     );
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
     const rows = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(rows.map((row) => row.getAttribute("tabindex"))).toEqual([
+      "-1",
+      "-1",
+    ]);
     act(() => {
       rows[1].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
       menu.dispatchEvent(

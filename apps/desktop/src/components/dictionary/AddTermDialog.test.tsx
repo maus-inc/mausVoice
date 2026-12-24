@@ -243,6 +243,56 @@ it("moves focus from the dialog paper to the term field after entry without stea
   }
 });
 
+it("returns focus to the draft field after cancelling the nested discard dialog", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(
+        <AddTermDialog
+          open
+          onClose={() => {}}
+          onAddGlossaryTerms={() => {}}
+          onAddReplacement={() => {}}
+        />,
+      );
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const glossary = dialog.querySelector<HTMLTextAreaElement>(
+      "textarea:not([aria-hidden])",
+    )!;
+    setFieldValue(glossary, "draft");
+    act(() => glossary.focus());
+    act(() =>
+      dialog.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+
+    const confirmation = [
+      ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
+    ].find((element) => element.textContent?.includes("Discard changes?"))!;
+    const cancel = [...confirmation.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Cancel",
+    )!;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.activeElement).toBe(cancel);
+
+    await act(async () => {
+      cancel.click();
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.activeElement).toBe(glossary);
+    expect(glossary.value).toBe("draft");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("asks before discarding drafts from either mode and keeps them when cancelled", async () => {
   const host = document.createElement("div");
   document.body.append(host);

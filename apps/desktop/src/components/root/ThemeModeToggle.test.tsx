@@ -119,7 +119,7 @@ describe("theme mode toggle", () => {
     expect(changeSpy).not.toHaveBeenCalled();
   });
 
-  it("crossfades a pointer-chosen scheme", () => {
+  it("crossfades a detail-one activation", () => {
     mounted = renderToggle();
     openMenu();
 
@@ -129,15 +129,23 @@ describe("theme mode toggle", () => {
     expect(changeSpy.mock.calls[0][1]).toEqual({ animate: true });
   });
 
-  it("snaps a keyboard-activated scheme, since keyboard actions never animate", () => {
+  it("snaps a detail-zero activation and restores focus after selecting a scheme", async () => {
     mounted = renderToggle();
+    const trigger = mounted.container.querySelector("button")!;
+    act(() => trigger.focus());
     openMenu();
 
-    // Enter or Space on a MenuItem fires click with detail 0.
+    // This jsdom test supplies the detail-zero click a browser normally
+    // synthesizes for Enter/Space. It verifies the handler mapping, not native
+    // key synthesis; the separate Chromium fixture covers simulated keyboard
+    // navigation/selection, not the packaged WebView.
     clickMenuItem("Dark", 0);
 
     expect(changeSpy).toHaveBeenCalledTimes(1);
     expect(changeSpy.mock.calls[0][1]).toEqual({ animate: false });
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
     openMenu();
     const dark = [
       ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),

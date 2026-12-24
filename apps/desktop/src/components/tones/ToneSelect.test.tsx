@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Tone } from "@maus-inc/types";
-import { ThemeProvider } from "@mui/material";
+import { Dialog, ThemeProvider } from "@mui/material";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
@@ -85,7 +85,7 @@ describe("ToneSelect off-state labels", () => {
     });
 
   const openMenu = () => {
-    const combobox = container.querySelector('[role="combobox"]');
+    const combobox = document.querySelector('[role="combobox"]');
     if (!combobox) {
       throw new Error("Expected the style select to render");
     }
@@ -94,6 +94,15 @@ describe("ToneSelect off-state labels", () => {
         new MouseEvent("mousedown", { bubbles: true, button: 0 }),
       );
     });
+  };
+
+  const openManagementMenu = () => {
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
+    );
+    if (!trigger) throw new Error("Expected the style management menu");
+    act(() => trigger.click());
+    return trigger;
   };
 
   const option = (name: string): string | undefined => {
@@ -118,6 +127,57 @@ describe("ToneSelect off-state labels", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+  });
+
+  it("closes the style list on Escape without dismissing its containing dialog", async () => {
+    const onDialogClose = vi.fn();
+    act(() => {
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme },
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(
+              Dialog,
+              { open: true, onClose: onDialogClose },
+              createElement(ToneSelect, {
+                value: "default",
+                onToneChange: mocks.onToneChange,
+                ariaLabel: "Writing style",
+              }),
+            ),
+          ),
+        ),
+      );
+    });
+
+    openMenu();
+    const combobox = document.querySelector<HTMLElement>('[role="combobox"]')!;
+    expect(combobox.getAttribute("aria-expanded")).toBe("true");
+    expect(combobox.textContent).toContain("Polished");
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]')!;
+    await act(async () => {
+      listbox.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(onDialogClose).not.toHaveBeenCalled();
+    expect(combobox.getAttribute("aria-expanded")).toBe("false");
+    expect(combobox.textContent).toContain("Polished");
+    expect(document.activeElement).toBe(
+      document.querySelector('[role="combobox"]'),
+    );
   });
 
   it("associates the visible default-style label with the picker and its list", () => {
@@ -177,14 +237,27 @@ describe("ToneSelect off-state labels", () => {
     );
   });
 
-  it("opens the new-style editor from the list without selecting a style", () => {
+  it("opens the new-style editor from the management menu, not the listbox", async () => {
     render(false);
     openMenu();
+    expect(option("New style")).toBeUndefined();
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    openManagementMenu();
     const add = [
-      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-    ].find((element) => element.textContent?.includes("New style"));
+      ...document.querySelectorAll<HTMLElement>("[role='menuitem']"),
+    ].find((item) => item.textContent?.includes("New style"));
     expect(add).toBeDefined();
-    act(() => add!.click());
+    await act(async () => {
+      add!.click();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
     expect(mocks.openEditor).toHaveBeenCalledWith({
       mode: "create",
       targetId: null,
@@ -192,13 +265,16 @@ describe("ToneSelect off-state labels", () => {
     expect(mocks.onToneChange).not.toHaveBeenCalled();
   });
 
-  it("passes the app target when creating from a per-app picker", () => {
+  it("passes the app target when creating from a per-app picker", async () => {
     render(false, undefined, "target-123");
-    openMenu();
+    openManagementMenu();
     const add = [
-      ...document.querySelectorAll<HTMLElement>('[role="option"]'),
-    ].find((element) => element.textContent?.includes("New style"))!;
-    act(() => add.click());
+      ...document.querySelectorAll<HTMLElement>("[role='menuitem']"),
+    ].find((item) => item.textContent?.includes("New style"))!;
+    await act(async () => {
+      add.click();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
     expect(mocks.openEditor).toHaveBeenCalledWith({
       mode: "create",
       targetId: "target-123",
@@ -221,7 +297,7 @@ describe("ToneSelect off-state labels", () => {
     expect(mocks.openEditor).not.toHaveBeenCalled();
   });
 
-  it("provides a separate edit menu without nested listbox controls or selection", async () => {
+  it("keeps editor actions in a separate management menu", async () => {
     render(false);
     const editMenuButton = container.querySelector<HTMLButtonElement>(
       'button[aria-haspopup="menu"]',
@@ -229,7 +305,7 @@ describe("ToneSelect off-state labels", () => {
     expect(editMenuButton).not.toBeNull();
     const ids = editMenuButton!.getAttribute("aria-labelledby")!.split(" ");
     expect(ids.map((id) => document.getElementById(id)?.textContent)).toEqual([
-      "Edit style",
+      "Manage styles",
       "Writing style",
     ]);
     openMenu();
@@ -238,6 +314,9 @@ describe("ToneSelect off-state labels", () => {
       document.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
     });
     act(() => editMenuButton!.click());
     const edit = [
@@ -276,7 +355,7 @@ describe("ToneSelect off-state labels", () => {
       });
       await act(async () => vi.advanceTimersByTimeAsync(300));
       expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-        "Edit style",
+        "Manage styles",
       );
       act(() => {
         edit.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
@@ -325,7 +404,7 @@ describe("ToneSelect off-state labels", () => {
     expect(mocks.openEditor).not.toHaveBeenCalled();
   });
 
-  it("omits the edit menu when no style is editable", () => {
+  it("keeps style creation available when no existing style is editable", () => {
     setAppState((state) => ({
       ...state,
       toneById: {
@@ -334,7 +413,10 @@ describe("ToneSelect off-state labels", () => {
       },
     }));
     render(false);
-    expect(container.querySelector('button[aria-haspopup="menu"]')).toBeNull();
+    openManagementMenu();
+    const menuItems = [...document.querySelectorAll('[role="menuitem"]')];
+    expect(menuItems).toHaveLength(1);
+    expect(menuItems[0].textContent).toContain("New style");
   });
 
   it("keeps a local-profile style selectable but out of the separate edit menu", () => {

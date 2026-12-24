@@ -147,7 +147,7 @@ export function discoverOverlaySites(file, source) {
   return sites;
 }
 
-async function sourceFiles(directory) {
+export async function sourceFiles(directory) {
   const result = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const full = path.join(directory, entry.name);

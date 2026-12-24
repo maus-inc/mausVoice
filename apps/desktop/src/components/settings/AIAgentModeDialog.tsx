@@ -72,6 +72,7 @@ export const AIAgentModeDialog = () => {
   const titleId = useDialogTitleId();
   const warningTitleId = useId();
   const warningDescriptionId = useId();
+  const warningTitleRef = useRef<HTMLHeadingElement>(null);
   const assistantModeEnabled = useAppStore(getIsAssistantModeEnabled);
   const powerModeEnabled = useAppStore(getIsPowerModeEnabled);
   const [powerModeWarningOpen, setPowerModeWarningOpen] = useState(false);
@@ -134,8 +135,17 @@ export const AIAgentModeDialog = () => {
         maxWidth="xs"
         fullWidth
         aria-labelledby={warningTitleId}
-        aria-describedby={warningDescriptionId}
         slotProps={{
+          transition: {
+            onEntered: () => {
+              if (
+                warningOpenRef.current &&
+                getAppState().settings.agentModeDialogOpen
+              ) {
+                warningTitleRef.current?.focus();
+              }
+            },
+          },
           paper: {
             sx: {
               containerType: "inline-size",
@@ -164,13 +174,67 @@ export const AIAgentModeDialog = () => {
                 width: "calc(100% - 24px)",
                 maxHeight: "calc(100% - 24px)",
               },
+              "@media (max-width: 480px) and (max-height: 240px)": {
+                m: 0,
+                width: "100%",
+                maxWidth: "100%",
+                maxHeight: "100%",
+                borderRadius: 0,
+                "& .MuiDialogTitle-root": {
+                  px: 1.5,
+                  py: 0.5,
+                  fontSize: (theme) =>
+                    theme.typography.titleSmall?.fontSize ?? 15,
+                  lineHeight: (theme) =>
+                    theme.typography.titleSmall?.lineHeight ?? 1.35,
+                },
+                // When both compact-width and short-height rules apply, keep the
+                // warning copy scrollable so its acknowledgement actions stay visible.
+                "& .MuiDialogContent-root.MuiDialogContent-root": {
+                  flex: "1 1 auto",
+                  minHeight: 0,
+                  overflowX: "hidden",
+                  overflowY: "auto",
+                  px: 1,
+                  py: 0.75,
+                },
+                "& .MuiDialogActions-root": {
+                  px: 1,
+                  py: 0.5,
+                  gap: 0.5,
+                },
+                "& .MuiDialogActions-root .MuiButton-root": {
+                  minWidth: 0,
+                  minHeight: 32,
+                  px: 0.75,
+                  py: 0.25,
+                  fontSize: (theme) =>
+                    theme.typography.labelSmall?.fontSize ?? 12,
+                  lineHeight: (theme) =>
+                    theme.typography.labelSmall?.lineHeight ?? 1.3,
+                  whiteSpace: "normal",
+                  overflowWrap: "anywhere",
+                },
+              },
             },
           },
         }}
       >
         <DialogTitle
+          ref={warningTitleRef}
           id={warningTitleId}
-          sx={{ display: "flex", alignItems: "center", gap: 1 }}
+          tabIndex={-1}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: -2,
+              borderRadius: 1,
+            },
+          }}
         >
           <TriangleAlert
             size={20}
@@ -239,8 +303,76 @@ export const AIAgentModeDialog = () => {
         maxWidth="sm"
         fullWidth
         aria-labelledby={titleId}
+        slotProps={{
+          paper: {
+            sx: {
+              containerType: "inline-size",
+              "@container (max-width: 220px)": {
+                "& .MuiDialogContent-root": { px: 1 },
+                "& [data-api-key-id]": { p: 0.5 },
+                "& .MuiStack-root": { minWidth: 0 },
+                "& .MuiTabs-root": { minWidth: 0 },
+                "& .MuiTabs-list": { width: "100%" },
+                "& .MuiTab-root": { px: 0.5 },
+              },
+              "@media (max-width: 480px) and (max-height: 500px)": {
+                m: 1.5,
+                width: "calc(100% - 24px)",
+                maxHeight: "calc(100% - 24px)",
+              },
+              "@media (max-width: 480px) and (max-height: 240px)": {
+                m: 0,
+                width: "100%",
+                maxWidth: "100%",
+                maxHeight: "100%",
+                borderRadius: 0,
+                "& .MuiDialogTitle-root": {
+                  px: 1.5,
+                  py: 0.5,
+                  fontSize: (theme) =>
+                    theme.typography.titleSmall?.fontSize ?? 15,
+                  lineHeight: (theme) =>
+                    theme.typography.titleSmall?.lineHeight ?? 1.35,
+                },
+                "& .MuiDialogContent-root": { px: 1, py: 0.75 },
+                "& .MuiDialogActions-root": { px: 1, py: 0.5 },
+                "& .MuiDialogActions-root .MuiButton-root": {
+                  minHeight: 36,
+                  py: 0.5,
+                },
+              },
+            },
+          },
+        }}
       >
-        <DialogTitleWithClose onClose={handleClose} titleId={titleId}>
+        <DialogTitleWithClose
+          onClose={handleClose}
+          titleId={titleId}
+          sx={{
+            "@media (max-width: 480px) and (max-height: 500px)": {
+              px: 2,
+              pt: 1,
+              pb: 0.5,
+              fontSize: (theme) => theme.typography.titleMedium?.fontSize ?? 17,
+              lineHeight: (theme) =>
+                theme.typography.titleMedium?.lineHeight ?? 1.35,
+              flexWrap: "wrap",
+              "& > span": {
+                flexWrap: "wrap",
+                overflowWrap: "anywhere",
+              },
+            },
+            "@media (max-width: 480px) and (max-height: 240px)": {
+              px: 1.5,
+              pt: 0.5,
+              pb: 0.5,
+              fontSize: (theme) => theme.typography.titleSmall?.fontSize ?? 15,
+              lineHeight: (theme) =>
+                theme.typography.titleSmall?.lineHeight ?? 1.35,
+              flexWrap: "nowrap",
+            },
+          }}
+        >
           <FormattedMessage defaultMessage="Assistant mode" />
           <Chip label="Beta" size="small" color="primary" />
         </DialogTitleWithClose>

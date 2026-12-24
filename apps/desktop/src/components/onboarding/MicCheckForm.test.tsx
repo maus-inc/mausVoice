@@ -8,6 +8,7 @@ import {
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
 } from "../../utils/local-data-write-gate";
 import { resetNativeRecordingSession } from "../../utils/native-recording-session";
+import { setOnboardingPreferredMicrophone } from "../../actions/onboarding.actions";
 import { MicCheckForm } from "./MicCheckForm";
 
 const { invoke, state } = vi.hoisted(() => ({
@@ -38,11 +39,30 @@ vi.mock("../../utils/log.utils", () => ({
 }));
 vi.mock("../common/AudioWaveform", () => ({ AudioWaveform: () => null }));
 vi.mock("../microphone/MicrophoneSelector", () => ({
-  MicrophoneSelector: () => null,
+  MicrophoneSelector: ({
+    value,
+    onChange,
+  }: {
+    value: string | null;
+    onChange: (value: string | null) => void;
+  }) => (
+    <button
+      data-testid="microphone-selector-fixture"
+      data-value={value ?? "automatic"}
+      onClick={() => onChange("second")}
+    >
+      Choose second microphone
+    </button>
+  ),
 }));
 vi.mock("./OnboardingCommon", () => ({
   BackButton: () => null,
-  DualPaneLayout: ({ left }: { left: ReactNode }) => left,
+  DualPaneLayout: ({ left, right }: { left: ReactNode; right: ReactNode }) => (
+    <>
+      {left}
+      {right}
+    </>
+  ),
   OnboardingFormLayout: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("react-intl", () => ({
@@ -52,6 +72,7 @@ vi.mock("react-intl", () => ({
 
 ensureUiHarness();
 let root: Root;
+let container: HTMLDivElement;
 const flush = (action: () => void) =>
   act(() => {
     action();
@@ -71,11 +92,81 @@ beforeEach(() => {
   invoke.mockReset();
   state.overlayPhase = "idle";
   state.onboarding.preferredMicrophone = "first";
-  root = createRoot(document.createElement("div"));
+  vi.mocked(setOnboardingPreferredMicrophone).mockClear();
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
 });
 
 afterEach(async () => {
   await flush(() => root.unmount());
+  container.remove();
+});
+
+describe("onboarding microphone selection", () => {
+  it("opens the selector, persists its choice, and returns to the recording prompt", async () => {
+    // Keep the capture hook blocked so this test isolates the picker handoff.
+    state.overlayPhase = "recording";
+    await render();
+
+    const tryAnother = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Try another mic",
+    );
+    expect(tryAnother).toBeDefined();
+    await flush(() => {
+      tryAnother!.focus();
+      tryAnother!.click();
+    });
+
+    expect(document.activeElement).toBe(tryAnother);
+    expect(tryAnother?.getAttribute("aria-expanded")).toBe("true");
+    expect(tryAnother?.textContent).toBe("Back");
+    const selector = container.querySelector<HTMLButtonElement>(
+      '[data-testid="microphone-selector-fixture"]',
+    );
+    expect(selector?.dataset.value).toBe("first");
+    await flush(() => tryAnother!.click());
+    expect(tryAnother?.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      container.querySelector<HTMLElement>("#onboarding-microphone-picker")
+        ?.hidden,
+    ).toBe(true);
+    expect(document.activeElement).toBe(tryAnother);
+    await flush(() => tryAnother!.click());
+    expect(tryAnother?.getAttribute("aria-expanded")).toBe("true");
+    const reopenedSelector = container.querySelector<HTMLButtonElement>(
+      '[data-testid="microphone-selector-fixture"]',
+    );
+    expect(reopenedSelector?.dataset.value).toBe("first");
+    const useThisMic = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Use this mic",
+    );
+    expect(useThisMic).toBeDefined();
+    expect(
+      tryAnother!.compareDocumentPosition(reopenedSelector!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    expect(
+      reopenedSelector!.compareDocumentPosition(useThisMic!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+
+    await flush(() => reopenedSelector!.click());
+    expect(setOnboardingPreferredMicrophone).toHaveBeenCalledWith("second");
+    await flush(() => {
+      useThisMic!.focus();
+      useThisMic!.click();
+    });
+    expect(
+      container.querySelector('[data-testid="microphone-selector-fixture"]'),
+    ).toBeNull();
+    const returnedPrompt = [...container.querySelectorAll("button")].find(
+      (button) => button.textContent === "Try another mic",
+    );
+    expect(returnedPrompt).toBe(tryAnother);
+    expect(returnedPrompt?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(returnedPrompt);
+  });
 });
 
 describe("Mic Check capture ownership", () => {

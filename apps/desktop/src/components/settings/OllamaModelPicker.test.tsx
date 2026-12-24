@@ -34,6 +34,7 @@ it("keeps checking until the available server returns its models", async () => {
       }),
   );
   const container = document.createElement("div");
+  const onModelSelect = vi.fn();
   document.body.appendChild(container);
   const root = createRoot(container);
   try {
@@ -43,7 +44,7 @@ it("keeps checking until the available server returns its models", async () => {
           <OllamaModelPicker
             baseUrl="http://127.0.0.1:11434"
             selectedModel={null}
-            onModelSelect={vi.fn()}
+            onModelSelect={onModelSelect}
           />
         </IntlProvider>,
       );
@@ -54,14 +55,60 @@ it("keeps checking until the available server returns its models", async () => {
       "Checking Ollama connection",
     );
     expect(container.querySelector('[role="combobox"]')).toBeNull();
+    const longModelId =
+      "provider/long-context-model-name-with-a-distinctive-version-suffix";
     await act(async () => {
-      resolveModels?.(["sample-model"]);
+      resolveModels?.(["sample-model", longModelId]);
       await Promise.resolve();
     });
     expect(container.querySelector('[role="status"]')).toBeNull();
+    const input =
+      container.querySelector<HTMLInputElement>('[role="combobox"]');
+    expect(input?.disabled).toBe(false);
     expect(
-      container.querySelector<HTMLInputElement>('[role="combobox"]')?.disabled,
-    ).toBe(false);
+      [...container.querySelectorAll<HTMLLabelElement>("label")].some(
+        (label) => label.htmlFor === input?.id && label.textContent === "Model",
+      ),
+    ).toBe(true);
+    await act(async () => {
+      input!.focus();
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    });
+    expect(document.querySelector('[role="option"]')?.textContent).toContain(
+      "sample-model",
+    );
+    expect(
+      [...document.querySelectorAll('[role="option"]')].some(
+        (option) => option.textContent === longModelId,
+      ),
+    ).toBe(true);
+    const activeOptionId = input?.getAttribute("aria-activedescendant");
+    expect(activeOptionId).toBeTruthy();
+    expect(document.getElementById(activeOptionId!)?.textContent).toContain(
+      "sample-model",
+    );
+    await act(async () => {
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    expect(onModelSelect).toHaveBeenCalledWith("sample-model");
+    expect(input?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+    });
+    expect(input?.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => {
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(input?.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(input);
   } finally {
     act(() => root.unmount());
     container.remove();

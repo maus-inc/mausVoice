@@ -54,6 +54,7 @@ const REQUIRED_TRANSLATION_MESSAGES = [
   "deletion_was_not_confirmed_some_local_data_may_already_have",
   "logs_that_are_not_valid_utf_8_are_omitted_from_the_bundle",
   "select_or_type_a_model",
+  "search",
   "the_support_bundle_includes_account_details_and_logs_review",
   "dismiss_notification",
   "earlier_transcript_save_result",

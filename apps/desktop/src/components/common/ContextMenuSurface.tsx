@@ -262,6 +262,10 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
             id={`context-menu-item-${index}`}
             key={itemKey}
             role="menuitem"
+            // Focus stays on the menu's active-descendant container; keeping
+            // rows out of the page Tab order avoids a second, competing focus
+            // model inside this composite menu.
+            tabIndex={-1}
             disabled={item.disabled}
             selected={isActive}
             onClick={() => {

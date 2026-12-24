@@ -119,6 +119,26 @@ it("focuses the first actual menu item and navigates without nested interactive 
   }
 });
 
+it("dismisses with Escape and restores focus to its trigger", async () => {
+  const { trigger, cleanup } = await mount([
+    { id: "action", kind: "listItem", title: "Action", onClick: vi.fn() },
+  ]);
+  try {
+    expect(document.activeElement).toBe(
+      document.querySelector('[role="menuitem"]'),
+    );
+    await key("Escape");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    cleanup();
+  }
+});
+
 it("opens a submenu with the keyboard and returns to its trigger on ArrowLeft", async () => {
   const { cleanup } = await mount([
     {

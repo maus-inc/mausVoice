@@ -212,6 +212,33 @@ with the production theme and three fixture models. The popup paper measured
 the shared component and does not exercise network-backed provider state or
 its surrounding dialog.
 
+## Shared context-menu keyboard focus model (2026-12-05)
+
+Source tracing found five row-level `useContextMenu` call sites: conversation
+rows, chat messages, dictionary rows, transcription rows, and manual-style rows.
+The app-wide `ContextMenuProvider` also owns the clipboard menu for editable
+text. These are distinct triggers and action sets that all render the shared
+`ContextMenuSurface`; row-specific labels and destructive consequences remain
+unverified in live desktop routes.
+
+A focused regression exposed a duplicated keyboard focus model in the shared
+surface: the menu paper took DOM focus and announced its active row through
+`aria-activedescendant`, but MUI `ListItemButton` left each `role="menuitem"`
+with `tabindex="0"`. The rows therefore also entered the page's sequential Tab
+order even though arrow navigation is managed from the menu container. The
+regression first observed a rendered menu item at `tabindex="0"`; its fix sets
+all action rows to `tabindex="-1"`, retaining DOM focus on the menu and its
+existing active-descendant arrow model. The six focused context-menu suites passed 29 tests on 2026-12-05; they assert
+the rendered attribute and cover arrow activation, disabled items, Escape, Tab
+dismissal/focus return, scroll reveal, and edge positioning.
+
+This is shared-component/jsdom behavior evidence, not a Chromium visual check
+of each caller, actual Tab key movement in a native WebView, pointer/right-click
+behavior on all row types, screen-reader announcement testing, or confirmation
+of each caller's conditional/disabled action set. Keep the individual runtime
+instances and their visual/task audits open; do not treat the shared keyboard
+fix as completion of the context-menu inventory.
+
 ## Shared confirmation and GPU migration dialogs
 
 A temporary Chromium component harness rendered the production theme and the

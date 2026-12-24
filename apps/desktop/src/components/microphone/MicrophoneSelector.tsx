@@ -205,6 +205,22 @@ export const MicrophoneSelector = ({
           value={selectValue}
           label={<FormattedMessage defaultMessage="Microphone" />}
           onChange={handleSelectChange}
+          MenuProps={{
+            slotProps: {
+              paper: {
+                sx: {
+                  "@media (max-width: 240px)": {
+                    maxHeight: "calc(100dvh - 16px)",
+                    overflowY: "auto",
+                    "& .MuiMenuItem-root": {
+                      alignItems: "flex-start",
+                      whiteSpace: "normal",
+                    },
+                  },
+                },
+              },
+            },
+          }}
         >
           <MenuItem value={AUTO_OPTION_VALUE}>
             <Stack
@@ -213,6 +229,12 @@ export const MicrophoneSelector = ({
               sx={{
                 justifyContent: "space-between",
                 alignItems: "center",
+                "@media (max-width: 240px)": {
+                  flexDirection: "column",
+                  alignItems: "flex-start",
+                  gap: 0.5,
+                  width: "100%",
+                },
               }}
             >
               <Typography>
@@ -240,6 +262,11 @@ export const MicrophoneSelector = ({
                   justifyContent: "space-between",
                   width: "100%",
                   minWidth: 0,
+                  "@media (max-width: 240px)": {
+                    flexDirection: "column",
+                    alignItems: "flex-start",
+                    gap: 0.5,
+                  },
                 }}
               >
                 <Box
@@ -249,7 +276,17 @@ export const MicrophoneSelector = ({
                     minWidth: 0,
                   }}
                 >
-                  <Typography noWrap>
+                  <Typography
+                    noWrap
+                    sx={{
+                      "@media (max-width: 240px)": {
+                        whiteSpace: "normal",
+                        overflow: "visible",
+                        overflowWrap: "anywhere",
+                        textOverflow: "clip",
+                      },
+                    }}
+                  >
                     {option.unavailable ? (
                       <FormattedMessage
                         defaultMessage="{microphone} (unavailable)"
@@ -285,6 +322,7 @@ export const MicrophoneSelector = ({
                   spacing={0.75}
                   sx={{
                     alignItems: "center",
+                    flexWrap: "wrap",
                   }}
                 >
                   {option.isDefault && (

@@ -150,10 +150,51 @@ describe("OpenAICompatibleModelPicker polling", () => {
     ).find((element) => element.textContent === "model-a") as
       HTMLElement | undefined;
     expect(option).toBeDefined();
-    act(() => option!.click());
-    expect(onModelSelect).toHaveBeenCalledWith("model-a");
+    expect(input?.getAttribute("aria-activedescendant")).toBeTruthy();
+    await act(async () => {
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    expect(onModelSelect).toHaveBeenCalledWith("model-b");
     renderPicker("http://127.0.0.1:8080", "en", onModelSelect, true);
     expect(container.querySelector("input")?.disabled).toBe(true);
+  });
+
+  it("keeps typed free-solo text on Enter despite an auto-highlighted option", async () => {
+    const onModelSelect = vi.fn();
+    renderPicker("http://127.0.0.1:8080", "en", onModelSelect);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const input = container.querySelector<HTMLInputElement>("input");
+    expect(input).not.toBeNull();
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      input!.focus();
+      setValue.call(input, "model");
+      input!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const activeOptionId = input?.getAttribute("aria-activedescendant");
+    expect(activeOptionId).toBeTruthy();
+    expect(document.getElementById(activeOptionId!)?.textContent).toBe(
+      "model-a",
+    );
+    await act(async () => {
+      input!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    expect(onModelSelect).toHaveBeenLastCalledWith("model");
+    await act(async () => {
+      input!.blur();
+    });
+    expect(input?.value).toBe("model");
+    expect(onModelSelect).toHaveBeenLastCalledWith("model");
   });
 
   it("does not start a second probe while one is still in flight", async () => {

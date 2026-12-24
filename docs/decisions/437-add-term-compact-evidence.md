@@ -87,6 +87,8 @@ evidence of native persistence. The captures are synthetic browser evidence.
 
 A later Chromium preview pass at 447 × 442 CSS pixels (1×, `/dashboard/dictionary?scenario=populated&previewPopup=hidden`) opened the form and inspected its rendered accessible name, mode switch and fields. The replacement switch announced its visible label and hint; keyboard activation changed to Replacement mode and focused the Original term field. Filling Original term and Replacement term enabled Add; either field alone left Add disabled. Escape opened the unsaved-changes confirmation. Escape from that confirmation returned to the form with the entered values and focus on the Replacement term field; Cancel followed by Discard closed it without submitting. This was a preview-only interaction; no glossary or replacement write was attempted. The status does not cover all keyboard paths, every theme/locale, or genuine persistence and restart recovery.
 
+A focused jsdom interaction test now also opens the nested discard confirmation while the glossary field owns focus, verifies the confirmation initially focuses Cancel, then cancels and verifies focus returns to the same field with its draft intact. This is specific to that field-to-confirmation path; it does not establish native WebView behavior, screen-reader announcements, or focus restoration for every trigger and exit.
+
 **Status: partial; keep the AddTermDialog inventory row open.** Continue with
 glossary multi-line entry, replacement mode's mode switch/hint at compact size,
 keyboard traversal and focus restoration across every exit, error and

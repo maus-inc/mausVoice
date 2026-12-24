@@ -128,6 +128,28 @@ describe("handleRemoteFinalTextReceived", () => {
     vi.useRealTimers();
   });
 
+  it("does not persist a remote transcript captured in private mode after it is disabled", async () => {
+    let resolvePaste!: (value: string) => void;
+    insertLocalTranscriptOutputViaPaste.mockReturnValue(
+      new Promise<string>((resolve) => {
+        resolvePaste = resolve;
+      }),
+    );
+    // Receipt occurs while private; the current preference changes before the
+    // awaited paste finishes and the storage effect is reached.
+    isPersistenceAllowed.mockReturnValueOnce(false).mockReturnValue(true);
+
+    const operation = handleRemoteFinalTextReceived(payload);
+    await vi.waitFor(() => {
+      expect(insertLocalTranscriptOutputViaPaste).toHaveBeenCalledOnce();
+    });
+    resolvePaste("pasted");
+
+    await expect(operation).resolves.toBe(true);
+    expect(createTranscription).not.toHaveBeenCalled();
+    expect(produceAppState).not.toHaveBeenCalled();
+  });
+
   it("uses one active lease for insertion, local storage, and store updates", async () => {
     await expect(handleRemoteFinalTextReceived(payload)).resolves.toBe(true);
 

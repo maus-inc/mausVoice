@@ -173,65 +173,105 @@ export type DualPaneLayoutProps = {
   right?: React.ReactNode;
   rightSx?: SxProps;
   flex?: [number | { xs: number; md: number }, number];
+  /** Stack the panes and let the whole surface scroll at phone widths. */
+  stackAtNarrow?: boolean;
 };
+
+const standardDualPaneSx: SxProps = {
+  display: "flex",
+  flexDirection: "row",
+  alignItems: "stretch",
+  gap: 5,
+  width: "100%",
+  height: "100%",
+  p: 5,
+  pt: 2,
+};
+
+const stackedDualPaneSx: SxProps = {
+  ...standardDualPaneSx,
+  flexDirection: { xs: "column", sm: "row" },
+  gap: { xs: 1.5, sm: 5 },
+  overflowY: { xs: "auto", sm: "hidden" },
+  overflowX: "hidden",
+  p: { xs: 1, sm: 5 },
+  pt: { xs: 1, sm: 2 },
+};
+
+const getDualPaneSx = (stackAtNarrow: boolean): SxProps =>
+  stackAtNarrow ? stackedDualPaneSx : standardDualPaneSx;
+
+const getLeftPaneSx = (
+  stackAtNarrow: boolean,
+  flex: DualPaneLayoutProps["flex"],
+): SxProps => ({
+  flex: stackAtNarrow
+    ? { xs: "0 0 auto", sm: flex?.[0] ?? 1 }
+    : (flex?.[0] ?? 1),
+  display: "flex",
+  flexDirection: "column",
+  minHeight: stackAtNarrow ? { xs: "auto", sm: 0 } : 0,
+  minWidth: 0,
+  ...(stackAtNarrow && { "& > *": { flex: { xs: "none", sm: 1 } } }),
+});
+
+const standardRightPaneSx: SxProps = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: 4,
+  bgcolor: "level1",
+  minWidth: 0,
+  minHeight: 0,
+  overflow: "hidden",
+  p: 1,
+};
+
+const stackedRightPaneSx: SxProps = {
+  ...standardRightPaneSx,
+  alignItems: { xs: "stretch", sm: "center" },
+  justifyContent: { xs: "flex-start", sm: "center" },
+  borderRadius: { xs: 0, sm: 4 },
+  minHeight: { xs: "auto", sm: 0 },
+  overflow: { xs: "visible", sm: "hidden" },
+  p: { xs: 0, sm: 1 },
+};
+
+const getRightPaneSx = (
+  stackAtNarrow: boolean,
+  flex: DualPaneLayoutProps["flex"],
+  isDarkTheme: boolean,
+  rightSx: SxProps | undefined,
+): SxProps => ({
+  ...(stackAtNarrow ? stackedRightPaneSx : standardRightPaneSx),
+  flex: stackAtNarrow
+    ? { xs: "0 0 auto", sm: flex?.[1] ?? 1 }
+    : (flex?.[1] ?? 1),
+  "& img": {
+    maxWidth: "100%",
+    maxHeight: "100%",
+    objectFit: "contain",
+    filter: isDarkTheme ? "invert(1) hue-rotate(185deg)" : "none",
+  },
+  ...rightSx,
+});
 
 export const DualPaneLayout = ({
   left,
   right,
   rightSx,
   flex = [1, 1],
+  stackAtNarrow = false,
 }: DualPaneLayoutProps) => {
   const isDarkTheme = useIsDarkMode();
-
   return (
     <Box
-      sx={{
-        display: "flex",
-        flexDirection: "row",
-        alignItems: "stretch",
-        gap: 5,
-        width: "100%",
-        height: "100%",
-        p: 5,
-        pt: 2,
-      }}
+      data-onboarding-stack-at-narrow={stackAtNarrow ? "true" : undefined}
+      sx={getDualPaneSx(stackAtNarrow)}
     >
-      {left && (
-        <Box
-          sx={{
-            flex: flex[0],
-            display: "flex",
-            flexDirection: "column",
-            minHeight: 0,
-            minWidth: 0,
-          }}
-        >
-          {left}
-        </Box>
-      )}
-
+      {left && <Box sx={getLeftPaneSx(stackAtNarrow, flex)}>{left}</Box>}
       {right && (
-        <Box
-          sx={{
-            flex: flex[1],
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: 4,
-            bgcolor: "level1",
-            minWidth: 0,
-            minHeight: 0,
-            overflow: "hidden",
-            p: 1,
-            "& img": {
-              maxWidth: "100%",
-              maxHeight: "100%",
-              objectFit: "contain",
-              filter: isDarkTheme ? "invert(1) hue-rotate(185deg)" : "none",
-            },
-            ...rightSx,
-          }}
-        >
+        <Box sx={getRightPaneSx(stackAtNarrow, flex, isDarkTheme, rightSx)}>
           {right}
         </Box>
       )}

@@ -56,16 +56,22 @@ const openWarning = () => {
   )!;
 };
 
-it("names and describes the confirmation, and Escape cancels and returns focus", () => {
+it("focuses the warning heading and Escape cancels and returns focus", async () => {
   const warning = openWarning();
   expect(warning).toBeTruthy();
   const title = document.getElementById(
     warning.getAttribute("aria-labelledby") ?? "",
   );
   expect(title?.textContent).toContain("Enable power mode?");
-  const description = document.getElementById(
-    warning.getAttribute("aria-describedby") ?? "",
-  );
+  expect(warning.getAttribute("aria-modal")).toBe("true");
+  expect(warning.getAttribute("aria-labelledby")).toBe(title?.id);
+  expect(warning.hasAttribute("aria-describedby")).toBe(false);
+  expect(title?.getAttribute("tabindex")).toBe("-1");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  expect(document.activeElement).toBe(title);
+  const description = warning.querySelector<HTMLElement>('[role="region"]');
   expect(description?.textContent).toContain("terminal commands");
   expect(description?.textContent).toContain("full user permissions");
   expect(description?.getAttribute("role")).toBe("region");
