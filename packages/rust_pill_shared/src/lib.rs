@@ -4782,6 +4782,7 @@ mod tests {
             _pill_radius: f64,
             _hold_delay: f64,
             _hold_duration: f64,
+            _body: Option<&boundary::BodyPlan>,
         ) -> Option<RingPaint> {
             // The preference's effect on the painted plan is covered by the
             // locate tests; this host only drives the frame tick.
