@@ -475,6 +475,45 @@ describe("ActivityHeatmap", () => {
     expect(openTooltipTexts()).toEqual([]);
   });
 
+  it("clears a pending long-press timer when the grid date range changes", () => {
+    vi.useFakeTimers();
+    const renderWithToday = (today: Date) => {
+      act(() => {
+        root.render(
+          <IntlProvider locale="en" messages={en}>
+            <ThemeProvider theme={createTheme()}>
+              <ActivityHeatmap
+                activity={[{ localDate: "2026-10-08", wordCount: 120 }]}
+                status="success"
+                today={today}
+              />
+            </ThemeProvider>
+          </IntlProvider>,
+        );
+      });
+    };
+
+    renderWithToday(new Date(2026, 9, 8, 12));
+    const oct8 = getActivityCell("2026-10-08");
+    expect(oct8).not.toBeNull();
+    if (oct8 === null) return;
+
+    // A finger holds the cell, starting the 700 ms long-press timer.
+    act(() => {
+      oct8.dispatchEvent(new Event("touchstart", { bubbles: true }));
+      vi.advanceTimersByTime(120);
+    });
+    expect(openTooltipTexts()).toEqual([]);
+
+    // The grid rolls to a later week before the timer fires. The pending timer
+    // must be dropped, so advancing past the open delay keeps the tooltip shut.
+    renderWithToday(new Date(2026, 9, 12, 12));
+    act(() => {
+      vi.advanceTimersByTime(700);
+    });
+    expect(openTooltipTexts()).toEqual([]);
+  });
+
   it("switches immediately between adjacent cells without overlapping tooltips and closes on leave", () => {
     vi.useFakeTimers();
     renderActivity([

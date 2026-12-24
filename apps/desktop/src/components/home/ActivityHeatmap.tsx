@@ -442,9 +442,12 @@ const useHeatmapTooltip = (
   useEffect(() => clearTouchTimers, []);
 
   // A Monday rollover re-flows the grid, so an open tooltip's captured anchor
-  // would point at the wrong cell. Close it rather than leave it mispositioned.
-  // A count-only refresh keeps the same start date and leaves the tooltip open.
+  // would point at the wrong cell. Close it and drop any pending long-press
+  // timer, since a finger still held on a dropped week would otherwise reopen
+  // the tooltip on a detached cell. A count-only refresh keeps the same start
+  // date and leaves the tooltip open.
   useEffect(() => {
+    clearTouchTimers();
     setOpen(false);
   }, [startDate]);
 

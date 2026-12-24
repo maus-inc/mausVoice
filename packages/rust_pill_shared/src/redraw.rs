@@ -11,6 +11,14 @@ use std::cell::Cell;
 
 use crate::{pulse_is_running, RingState};
 
+/// How many spring velocities `needs_redraw_expr!` wires into
+/// `RedrawSignals::spring_velocities`.
+///
+/// The macro builds a fixed-size array literal, so its length is checked
+/// against this constant at compile time. Dropping or duplicating a velocity
+/// then fails to compile instead of silently shrinking the idle gate.
+pub const SPRING_VELOCITY_COUNT: usize = 11;
+
 /// Every signal that means the next frame can differ from the last painted one.
 #[derive(Clone, Copy)]
 pub struct RedrawSignals<'a> {
@@ -21,8 +29,10 @@ pub struct RedrawSignals<'a> {
     /// The click's press clock, which decays on its own schedule with no
     /// spring velocity to report.
     pub press_active: bool,
-    /// Every spring velocity that moves a painted value.
-    pub spring_velocities: &'a [f64],
+    /// Every spring velocity that moves a painted value, in the fixed order
+    /// the macro wires. The fixed length makes a dropped or duplicated
+    /// velocity a compile error rather than a silent shrink of the idle gate.
+    pub spring_velocities: [f64; SPRING_VELOCITY_COUNT],
     pub selector_blend_velocity: f64,
     pub crossing_animating: bool,
     /// Any effect or broadcast painted over the base pill.
@@ -110,7 +120,7 @@ macro_rules! needs_redraw_expr {
                 dirty: $state.redraw.dirty.get(),
                 phase_active: $phase_active,
                 press_active: $state.press_feedback.dip(0.0) > 1e-5,
-                spring_velocities: &[
+                spring_velocities: [
                     $state.expand_velocity.get(),
                     $state.tooltip_velocity.get(),
                     $state.panel_open_velocity.get(),
@@ -169,9 +179,7 @@ mod tests {
     use super::*;
     use crate::RingState;
 
-    const VELOCITY_COUNT: usize = 12;
-
-    fn idle<'a>(ring: &'a RingState, velocities: &'a [f64]) -> RedrawSignals<'a> {
+    fn idle(ring: &RingState, velocities: [f64; SPRING_VELOCITY_COUNT]) -> RedrawSignals<'_> {
         RedrawSignals {
             dirty: false,
             phase_active: false,
@@ -191,25 +199,25 @@ mod tests {
     #[test]
     fn a_still_surface_needs_no_redraw() {
         let ring = RingState::new();
-        let velocities = [0.0; VELOCITY_COUNT];
-        assert!(!needs_redraw(&idle(&ring, &velocities)));
+        let velocities = [0.0; SPRING_VELOCITY_COUNT];
+        assert!(!needs_redraw(&idle(&ring, velocities)));
     }
 
     #[test]
     fn every_spring_velocity_keeps_the_surface_live() {
         let ring = RingState::new();
-        for index in 0..VELOCITY_COUNT {
-            let mut velocities = [0.0; VELOCITY_COUNT];
+        for index in 0..SPRING_VELOCITY_COUNT {
+            let mut velocities = [0.0; SPRING_VELOCITY_COUNT];
             velocities[index] = 0.5;
-            assert!(needs_redraw(&idle(&ring, &velocities)), "velocity {index}");
+            assert!(needs_redraw(&idle(&ring, velocities)), "velocity {index}");
         }
     }
 
     #[test]
     fn each_discrete_signal_keeps_the_surface_live() {
         let ring = RingState::new();
-        let velocities = [0.0; VELOCITY_COUNT];
-        let base = idle(&ring, &velocities);
+        let velocities = [0.0; SPRING_VELOCITY_COUNT];
+        let base = idle(&ring, velocities);
 
         assert!(needs_redraw(&RedrawSignals {
             dirty: true,
@@ -256,26 +264,26 @@ mod tests {
     #[test]
     fn an_armed_ring_keeps_the_surface_live() {
         let ring = RingState::new();
-        let velocities = [0.0; VELOCITY_COUNT];
-        assert!(!needs_redraw(&idle(&ring, &velocities)));
+        let velocities = [0.0; SPRING_VELOCITY_COUNT];
+        assert!(!needs_redraw(&idle(&ring, velocities)));
         ring.arm();
-        assert!(needs_redraw(&idle(&ring, &velocities)));
+        assert!(needs_redraw(&idle(&ring, velocities)));
     }
 
     #[test]
     fn the_settle_latch_paints_one_final_frame() {
         let ring = RingState::new();
-        let velocities = [0.0; VELOCITY_COUNT];
+        let velocities = [0.0; SPRING_VELOCITY_COUNT];
         let settle = Cell::new(false);
         let active = RedrawSignals {
             press_active: true,
-            ..idle(&ring, &velocities)
+            ..idle(&ring, velocities)
         };
 
         assert!(frame_needs_paint(&active, &settle));
         // The activity stops, but the settled frame still paints once.
-        assert!(frame_needs_paint(&idle(&ring, &velocities), &settle));
-        assert!(!frame_needs_paint(&idle(&ring, &velocities), &settle));
+        assert!(frame_needs_paint(&idle(&ring, velocities), &settle));
+        assert!(!frame_needs_paint(&idle(&ring, velocities), &settle));
     }
 
     #[test]
