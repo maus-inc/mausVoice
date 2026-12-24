@@ -43,8 +43,8 @@ pub const WINDOW_MIN_BAND: f64 = 24.0;
 /// the line over which the far edge starts to feel it, and [`WINDOW_PROXIMITY_CEIL`] is
 /// how much of a full press that approach is worth at the moment of contact.
 ///
-/// A twentieth of a press at first touch is deliberately below the threshold where the
-/// silhouette changes shape: the border and ring brighten, and the shape only begins to
+/// Six hundredths of a press at first touch ([`WINDOW_PROXIMITY_CEIL`]) is deliberately
+/// below the threshold where the silhouette changes shape: the border and ring brighten, and the shape only begins to
 /// give way as the pill actually crosses. That keeps a window boundary from behaving
 /// like a hard monitor edge, which is the line the issue draws.
 pub const WINDOW_PROXIMITY_FRACTION: f64 = 0.5;
@@ -310,9 +310,9 @@ impl WindowContact {
 /// The two halves of a window boundary answer different questions. Inside the band but
 /// outside the window the response is an *approach*: the border lifts and the contact
 /// ring draws, and nothing moves. Past the line it is a *press*: the silhouette
-/// squeezes, bulges and dents, and the pill is being pushed into something. A
-/// twentieth of a press at first touch is documented as below the threshold where the
-/// shape changes -- but the same number was handed to the scales, so the body started
+/// squeezes, bulges and dents, and the pill is being pushed into something. The old
+/// touch value, a twentieth of a press, was documented as below the threshold where the
+/// shape changes, yet the same number was handed to the scales, so the body started
 /// denting 6 px before the pill touched anything, which is the hard-mirror-edge
 /// behaviour the issue draws a line against.
 ///
