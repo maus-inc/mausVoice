@@ -17,6 +17,9 @@ internal static class Program
     private const string PreviewHost = "mausvoice.preview";
     private const string PreviewPath = "/index.html#/c/backup-flow";
     private const string RevealRule = "::-ms-reveal";
+    private const double ControlBandCssPixels = 40;
+    private const long NativeControlMinPixels = 20;
+    private const long StableControlMaxPixels = 5;
     private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(60);
     private static readonly string CaptureDir = Path.Combine(AppContext.BaseDirectory, "captures");
 
@@ -150,8 +153,8 @@ internal static class Program
             ("custom toggle is present", before.Toggle == "present", before.Toggle),
             ("field starts masked and populated", before.InputType == "password" && before.ValueLength > 0, $"{before.InputType}, {before.ValueLength} characters"),
             ("toggle reveals the value", revealed == "text", revealed),
-            ("control area is stable while the rule is on", stableCount < 5, $"{stableCount} pixels changed at {band}"),
-            ("native control returns when the rule is removed", nativeCount >= 20, $"{nativeCount} pixels changed at {band}"),
+            ("control area is stable while the rule is on", stableCount < StableControlMaxPixels, $"{stableCount} pixels changed at {band}"),
+            ("native control returns when the rule is removed", nativeCount >= NativeControlMinPixels, $"{nativeCount} pixels changed at {band}"),
         };
 
         foreach (var check in checks)
@@ -271,7 +274,7 @@ internal static class Program
     {
         using var capture = new Bitmap(capturePath);
         var scale = capture.Width / (double)state.InnerWidth;
-        var width = Math.Max(8, (int)Math.Round(40 * scale));
+        var width = Math.Max(8, (int)Math.Round(ControlBandCssPixels * scale));
         var left = (int)Math.Round(state.Rect.Right * scale) - width;
         var top = (int)Math.Round(state.Rect.Top * scale);
         var height = (int)Math.Round(state.Rect.Height * scale);
