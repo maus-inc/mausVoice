@@ -3,7 +3,7 @@ use crate::ipc::{self, OutMessage, Phase};
 use crate::constants::*;
 use crate::draw::{pill_position, tooltip_rendered_origin};
 use crate::gfx;
-use crate::state::{ClickAction, PillState};
+use crate::state::{ClickAction, ClickRegion, PillState};
 
 /// Geometry used by AppKit hit routing and click dispatch for the latest draw.
 #[derive(Debug, Clone, Copy)]
@@ -414,23 +414,22 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     // Press eligibility and click dispatch both use the published layout
     // region; boundary deformation does not change interaction geometry.
     let regions = state.click_regions.borrow();
-    let on_body = regions
+    topmost_hit_is_body(&regions, x, y)
+}
+
+/// Match click dispatch's paint order: `handle_click` answers the topmost region that
+/// contains the point, so a press may only be a body press when that same region is
+/// the body. A control painted over the body takes the press; a control painted under
+/// it does not obscure it. Asking "does any non-body region overlap" disagreed with
+/// dispatch for the under-overlap case: the release clicked the body while the press
+/// had been refused as a control, so the drag could never arm there. Windows already
+/// asks this question, and this is the same rule.
+fn topmost_hit_is_body(regions: &[ClickRegion], x: f64, y: f64) -> bool {
+    regions
         .iter()
-        .any(|region| matches!(region.action, ClickAction::Pill) && region.contains(x, y));
-    if !on_body {
-        return false;
-    }
-    // A control or banner painted on top of the body is not the body, even when the
-    // region it sits in also matched.
-    for region in regions.iter().rev() {
-        if matches!(region.action, ClickAction::Pill) {
-            continue;
-        }
-        if region.contains(x, y) {
-            return false;
-        }
-    }
-    true
+        .rev()
+        .find(|region| region.contains(x, y))
+        .is_some_and(|region| matches!(region.action, ClickAction::Pill))
 }
 
 /// Hover hit zone padding is shared (`rust_pill_shared::hover`) so the
@@ -595,6 +594,20 @@ mod presented_entry_tests {
 mod presented_hit_tests {
     use super::PresentedHitGeometry;
     use rust_pill_shared::surface::HitMapping;
+
+    #[test]
+    fn body_hit_follows_the_topmost_region_like_dispatch() {
+        use super::{topmost_hit_is_body, ClickAction, ClickRegion};
+        let body = || ClickRegion::rect(0.0, 0.0, 20.0, 20.0, ClickAction::Pill);
+        let control = || ClickRegion::rect(0.0, 0.0, 10.0, 10.0, ClickAction::SendButton);
+        // A control painted over the body takes the press, as it takes the click.
+        assert!(!topmost_hit_is_body(&[body(), control()], 5.0, 5.0));
+        // A control painted under the body does not obscure it.
+        assert!(topmost_hit_is_body(&[control(), body()], 5.0, 5.0));
+        // Outside the control the body is the body either way.
+        assert!(topmost_hit_is_body(&[body(), control()], 15.0, 15.0));
+        assert!(!topmost_hit_is_body(&[], 5.0, 5.0));
+    }
 
     #[test]
     fn drawn_mapping_and_targets_survive_later_layout_changes() {
