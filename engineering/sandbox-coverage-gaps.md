@@ -262,15 +262,15 @@ Measured in this Arena agent sandbox on 2026-12-24 against the Debian 12
 `/usr/bin/mausVoice` prints `[startup] Building Tauri application...` and then
 stays in state `RNl` with no `WebKitWebProcess` or `WebKitNetworkProcess` child,
 creates no database and writes no log record, so `App::setup` never runs. The
-same binary reaches that setup hook on the Debian 13 sandbox host, so the cause
-is the rootfs, not the package.
-
-Two kernel facilities are denied to the sandbox, which is why the spin cannot
-be narrowed further:
+same binary reaches that setup hook on the Debian 13 sandbox host, so the
+difference is the rootfs and not the package. Which part of the rootfs stops it
+is unproven, because the two facilities that would settle it are denied to the
+sandbox:
 
 - `unshare -U -r true` fails with `unshare failed: Operation not permitted`, so
-  the user namespace bubblewrap needs is unavailable and WebKitGTK's own sandbox
-  cannot start.
+  a user namespace is unavailable. WebKitGTK's own sandbox needs one, which makes
+  this the leading candidate for the stall, and the failed launch is not proof of
+  it.
 - `gdb -p <pid>` fails with `ptrace: Operation not permitted`, so the spin
   cannot be attributed to a frame.
 

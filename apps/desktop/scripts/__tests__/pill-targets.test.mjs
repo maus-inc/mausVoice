@@ -110,7 +110,7 @@ describe("installPillArtifact", () => {
   it("copies the binary the build produced", () => {
     const { sourcePath, destPath } = pillFiles("mausvoice-gtk-pill");
 
-    installPillArtifact({ sourcePath, destPath, needsExecutable: true });
+    installPillArtifact({ sourcePath, destPath, needsExecutable: posix });
 
     expect(readFileSync(destPath, "utf8")).toBe("pill");
   });

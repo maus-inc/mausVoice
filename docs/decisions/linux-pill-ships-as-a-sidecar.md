@@ -171,9 +171,9 @@ The runs below use the binaries from the final-head deb
 head `94476d0`), extracted with `dpkg-deb -x` to `/` so the resource path is the
 installed one.
 
-The Debian 12 minbase rootfs cannot start WebKitGTK in this sandbox, so the app
-there stops after `[startup] Building Tauri application...` and never reaches
-its setup hook. These runs therefore use the Debian 13 sandbox host, which
+The Debian 12 minbase rootfs does not start WebKitGTK in this sandbox, so the
+app there stops after `[startup] Building Tauri application...` and never
+reaches its setup hook. These runs therefore use the Debian 13 sandbox host, which
 carries WebKitGTK 2.50 and the appindicator, GTK and layer-shell libraries the
 deb declares.
 
@@ -204,5 +204,6 @@ The app-level overlay spawn was not observed on Debian 12. There the packaged
 app prints `[startup] Building Tauri application...` and then stays in state
 `RNl` with no `WebKitWebProcess` child, no database and no log record, so
 `App::setup` never runs. `ptrace` is denied in the sandbox (`gdb -p` reports
-`Operation not permitted`), so the spin cannot be attributed to a frame. The
-gap is recorded as `G40` in `engineering/sandbox-coverage-gaps.md`.
+`Operation not permitted`), so the spin cannot be attributed to a frame and the
+mechanism stays unproven. The gap is recorded as `G40` in
+`engineering/sandbox-coverage-gaps.md`.
