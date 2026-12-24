@@ -368,9 +368,13 @@ const record = () => {
   // The encoder scales to this width for both the GIF and the MP4, and
   // `yuv420p` needs an even width: an odd `--width` fails the encode after the
   // capture has already run.
-  const width = String(
-    Math.max(2, Math.round(Number(opt("--width", "1100")) / 2) * 2),
-  );
+  // Checked here, before the capture: a `--width` that is not a finite number
+  // would otherwise reach encode.mjs as "NaN" after the browser has already run.
+  const requestedWidth = Number(opt("--width", "1100"));
+  if (!Number.isFinite(requestedWidth) || requestedWidth < 2) {
+    fail("--width must be a number of at least 2");
+  }
+  const width = String(Math.round(requestedWidth / 2) * 2);
   // Two recordings of one flow would clear each other's frames, and capture.mjs
   // would then encode a mix of both.
   const lock = claimArtifactDir({
