@@ -939,6 +939,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     drop(_startup_database_write_guard);
 
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));
+    app.manage(crate::state::OpenAiCompatibleRequestScopes::default());
     // Setup runs before any command, so no recording can be writing a clip now.
     sweep_orphaned_voice_samples(app.handle(), pool.clone());
     app.manage(crate::state::OverlayState::new());
@@ -1328,6 +1329,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::set_pill_window_size,
             crate::commands::paste,
             crate::commands::private_http_request,
+            crate::commands::openai_compatible_create_request_scope,
             crate::commands::openai_compatible_http_request,
             crate::commands::simulate_type,
             crate::commands::cancel_private_http_request,

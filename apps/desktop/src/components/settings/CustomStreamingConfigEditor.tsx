@@ -32,6 +32,87 @@ type Props = {
 const stringify = (value: CustomWebSocketTranscriptionConfig) =>
   JSON.stringify(value, null, 2);
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const hasOptionalFieldTypes = (
+  value: unknown,
+  fields: Record<string, "string" | "number">,
+): boolean => {
+  if (!isRecord(value)) return false;
+  return Object.entries(fields).every(
+    ([field, type]) => !(field in value) || typeof value[field] === type,
+  );
+};
+
+const isStringRecord = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.values(value).every((entry) => typeof entry === "string");
+
+const hasSafeEditorShape = (value: unknown): boolean => {
+  if (!isRecord(value) || value.protocol !== "custom-websocket") return false;
+  const strings = ["displayName", "endpointUrl", "model", "language", "prompt"];
+  const numbers = ["connectionTimeoutMs", "sampleRate"];
+  if (
+    strings.some(
+      (field) => field in value && typeof value[field] !== "string",
+    ) ||
+    numbers.some(
+      (field) => field in value && typeof value[field] !== "number",
+    ) ||
+    ("keywords" in value &&
+      (!Array.isArray(value.keywords) ||
+        !value.keywords.every((entry) => typeof entry === "string"))) ||
+    ("queryParams" in value && !isStringRecord(value.queryParams)) ||
+    ("headers" in value && !isStringRecord(value.headers)) ||
+    ("auth" in value &&
+      (!isRecord(value.auth) || typeof value.auth.type !== "string")) ||
+    ("reconnect" in value &&
+      !hasOptionalFieldTypes(value.reconnect, {
+        maxAttempts: "number",
+        delayMs: "number",
+      })) ||
+    ("keepalive" in value &&
+      value.keepalive !== null &&
+      !hasOptionalFieldTypes(value.keepalive, {
+        intervalMs: "number",
+        mode: "string",
+      })) ||
+    ("audio" in value &&
+      !hasOptionalFieldTypes(value.audio, {
+        mode: "string",
+        encoding: "string",
+        chunkDurationMs: "number",
+        jsonType: "string",
+        jsonAudioPath: "string",
+      })) ||
+    ("initialization" in value && !isRecord(value.initialization)) ||
+    ("transcriptMapping" in value &&
+      !hasOptionalFieldTypes(value.transcriptMapping, {
+        eventTypePath: "string",
+        readyEventValue: "string",
+        interimEventValue: "string",
+        interimTextPath: "string",
+        finalEventValue: "string",
+        finalTextPath: "string",
+        finalMode: "string",
+        segmentIdPath: "string",
+        timestampPath: "string",
+        completionEventValue: "string",
+        errorEventValue: "string",
+        errorMessagePath: "string",
+      })) ||
+    ("finalization" in value &&
+      !hasOptionalFieldTypes(value.finalization, {
+        completionEventValue: "string",
+        timeoutMs: "number",
+      }))
+  ) {
+    return false;
+  }
+  return true;
+};
+
 const flatSelectMenuProps = {
   slotProps: {
     paper: {
@@ -67,8 +148,7 @@ const defaultAuthFor = (
 const parse = (value: string): CustomWebSocketTranscriptionConfig | null => {
   try {
     const result: unknown = JSON.parse(value);
-    if (typeof result !== "object" || result === null || Array.isArray(result))
-      return null;
+    if (!hasSafeEditorShape(result)) return null;
     const saved = result as Partial<CustomWebSocketTranscriptionConfig>;
     const defaults = DEFAULT_CUSTOM_WEBSOCKET_CONFIG();
     return {

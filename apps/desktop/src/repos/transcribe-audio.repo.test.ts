@@ -17,6 +17,7 @@ vi.mock("../utils/openai-compatible-transcribe.utils", () => ({
 }));
 import {
   AssemblyAITranscribeAudioRepo,
+  AzureTranscribeAudioRepo,
   BaseTranscribeAudioRepo,
   DeepgramTranscribeAudioRepo,
   ElevenLabsTranscribeAudioRepo,
@@ -990,6 +991,48 @@ describe("OpenRouter transcription support", () => {
     expect(
       warnings.some((warning) => warning.includes("OpenRouter transcription")),
     ).toBe(true);
+  });
+});
+
+describe("Azure transcription take-start configuration", () => {
+  it("uses the region captured with the take instead of current key settings", async () => {
+    const transcribe = vi
+      .spyOn(voiceAi, "azureTranscribeAudio")
+      .mockResolvedValue({ text: "Azure words" });
+    const prefsSnapshot = {
+      mode: "api" as const,
+      provider: "azure" as const,
+      apiKeyId: "azure-key",
+      apiKeyValue: "captured-key",
+      azureRegion: "westus2",
+      transcriptionModel: null,
+      warnings: [],
+    };
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.apiKeyById["azure-key"] = {
+      id: "azure-key",
+      name: "Updated Azure key",
+      provider: "azure",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      keyFull: "updated-key",
+      azureRegion: "eastus",
+    };
+    setAppState(state, true);
+
+    const { repo } = getTranscribeAudioRepo(prefsSnapshot);
+    expect(repo).toBeInstanceOf(AzureTranscribeAudioRepo);
+    await repo.transcribeAudio({
+      samples: new Float32Array(1_600).fill(0.5),
+      sampleRate: 16_000,
+      language: "en-US",
+    });
+
+    expect(transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subscriptionKey: "captured-key",
+        region: "westus2",
+      }),
+    );
   });
 });
 

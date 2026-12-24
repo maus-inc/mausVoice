@@ -33,6 +33,7 @@ import {
   batchRecoveryFailedWarning,
   batchRecoveryTimedOutWarning,
   realtimeBatchRecoveryAttemptWarning,
+  recoveryTranscriptConflictWarning,
   streamingStartupBatchFallbackWarning,
 } from "./finalization-contract";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
@@ -63,6 +64,7 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   private resampler: StreamingResampler | null = null;
   private startupPromise: Promise<void> | null = null;
   private interimCallback: ((segment: string) => void) | null = null;
+  private deliveredInterimTranscript = "";
   private readonly warnings: string[] = [];
   private readonly warningSet = new Set<string>();
   private generation = 0;
@@ -157,6 +159,18 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
 
   setInterimResultCallback(callback: (segment: string) => void): void {
     this.interimCallback = callback;
+    this.deliveredInterimTranscript = "";
+  }
+
+  private emitInterimResult(text: string): boolean {
+    if (!text || !this.interimCallback) return false;
+    this.interimCallback(text);
+    const needsSeparator =
+      this.deliveredInterimTranscript.length > 0 &&
+      !/\s$/u.test(this.deliveredInterimTranscript) &&
+      !/^\s/u.test(text);
+    this.deliveredInterimTranscript += `${needsSeparator ? " " : ""}${text}`;
+    return true;
   }
 
   private setupStreamingAudio(
@@ -295,7 +309,7 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
           },
           onFinalSegment: (segment) => {
             if (generation === this.generation) {
-              this.interimCallback?.(segment);
+              this.emitInterimResult(segment);
             }
           },
         });
@@ -471,7 +485,7 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   ): Promise<TranscriptionSessionResult> {
     if (
       this.generation !== finalizeGeneration ||
-      !this.shouldRecoverEmptyStream(streamed, audio, options)
+      !this.shouldRecoverIncompleteStream(streamed, audio, options)
     ) {
       return streamed;
     }
@@ -511,10 +525,15 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
       );
       if (this.generation !== finalizeGeneration) return streamed;
       if (recovery.timedOut) return this.recoveryTimeoutResult(streamed);
-      if (recovery.value.rawTranscript?.trim()) {
-        this.interimCallback?.(recovery.value.rawTranscript);
-      }
-      return this.combineRecoveryResult(streamed, recovery.value);
+      const recoveredTranscript = recovery.value.rawTranscript?.trim();
+      const deliveryWarning = recoveredTranscript
+        ? this.deliverRecoveredTranscript(recoveredTranscript)
+        : null;
+      return this.combineRecoveryResult(
+        streamed,
+        recovery.value,
+        deliveryWarning,
+      );
     } catch (error) {
       if (this.generation !== finalizeGeneration) return streamed;
       getLogger().warning("Gladia batch recovery failed", error);
@@ -584,15 +603,20 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     };
   }
 
-  private shouldRecoverEmptyStream(
+  private shouldRecoverIncompleteStream(
     streamed: TranscriptionSessionResult,
     audio: StopRecordingResponse,
     options?: RecordingSessionOptions,
   ): boolean {
     const prefs =
       options?.transcriptionPrefsSnapshot ?? this.transcriptionPrefsSnapshot;
+    const reportedIncomplete = streamed.warnings.some((warning) =>
+      /finalization timed out|only a partial transcript|ended unexpectedly|finalization failed/iu.test(
+        warning,
+      ),
+    );
     return (
-      !streamed.rawTranscript?.trim() &&
+      (!streamed.rawTranscript?.trim() || reportedIncomplete) &&
       Boolean(audio.sampleRate) &&
       Boolean(audio.samples?.length) &&
       Boolean(prefs) &&
@@ -600,9 +624,28 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     );
   }
 
+  private deliverRecoveredTranscript(
+    recoveredTranscript: string,
+  ): string | null {
+    const delivered = this.deliveredInterimTranscript.trimEnd();
+    if (!delivered) {
+      this.emitInterimResult(recoveredTranscript);
+      return null;
+    }
+    if (!recoveredTranscript.startsWith(delivered)) {
+      return recoveryTranscriptConflictWarning();
+    }
+    const suffix = recoveredTranscript
+      .slice(delivered.length)
+      .replace(/^[\t ]+/u, "");
+    if (suffix.trim()) this.emitInterimResult(suffix);
+    return null;
+  }
+
   private combineRecoveryResult(
     streamed: TranscriptionSessionResult,
     recovered: TranscriptionSessionResult,
+    deliveryWarning: string | null,
   ): TranscriptionSessionResult {
     const notice = realtimeBatchRecoveryAttemptWarning("Gladia");
     if (recovered.rawTranscript?.trim()) {
@@ -612,7 +655,11 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
           ...recovered.metadata,
           modelSize: normalizeGladiaModel(this.model),
         },
-        warnings: [notice, ...recovered.warnings],
+        warnings: [
+          notice,
+          ...(deliveryWarning ? [deliveryWarning] : []),
+          ...recovered.warnings,
+        ],
       };
     }
     return {

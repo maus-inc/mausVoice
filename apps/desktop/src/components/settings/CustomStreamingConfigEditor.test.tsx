@@ -119,6 +119,29 @@ describe("CustomStreamingConfigEditor", () => {
     expect(onInvalidJsonChange).toHaveBeenLastCalledWith(false);
   });
 
+  it("keeps structurally invalid JSON in repair mode instead of crashing the editor", () => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const onInvalidJsonChange = vi.fn();
+    const malformed = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG(),
+      keywords: null,
+    };
+
+    renderEditor(root, {
+      value: JSON.stringify(malformed),
+      onChange: vi.fn(),
+      onInvalidJsonChange,
+      required: true,
+    });
+
+    expect(onInvalidJsonChange).toHaveBeenLastCalledWith(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "must be a JSON object",
+    );
+  });
+
   it("keeps invalid JSON drafts blocking after another setting updates the config", () => {
     container = document.createElement("div");
     document.body.appendChild(container);

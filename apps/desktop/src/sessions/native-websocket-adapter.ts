@@ -58,6 +58,7 @@ export class NativeWebSocketAdapter {
   private removeListener: (() => void) | null = null;
   private sendQueue: Promise<void> = Promise.resolve();
   private closing = false;
+  private canceled = false;
   private connectionTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -89,6 +90,10 @@ export class NativeWebSocketAdapter {
         maxMessageSize: 256 * 1_024,
         maxFrameSize: 256 * 1_024,
       });
+      if (this.canceled) {
+        await nativeSocket.disconnect().catch(() => undefined);
+        return;
+      }
       this.nativeSocket = nativeSocket;
       this.clearConnectionTimer();
       this.subscribeToNativeSocket(nativeSocket);
@@ -214,16 +219,35 @@ export class NativeWebSocketAdapter {
     const socket = this.nativeSocket;
     this.sendQueue = this.sendQueue
       .then(async () => {
-        if (typeof data === "string") await socket.send(data);
-        else await socket.send(await binaryArray(data));
+        if (this.canceled || socket !== this.nativeSocket) return;
+        if (typeof data === "string") {
+          await socket.send(data);
+          return;
+        }
+        const payload = await binaryArray(data);
+        if (this.canceled || socket !== this.nativeSocket) return;
+        await socket.send(payload);
       })
       .catch(() => {
+        if (this.canceled) return;
         this.onerror?.call(this as unknown as WebSocket, new Event("error"));
         this.close();
       })
       .finally(() => {
         this.bufferedAmount = Math.max(0, this.bufferedAmount - bytes);
       });
+  }
+
+  /** Stop pending queued writes immediately when a recording is discarded. */
+  cancel(code = 1000, reason = "Recording canceled"): void {
+    if (this.readyState === WebSocket.CLOSED || this.canceled) return;
+    this.canceled = true;
+    this.closing = true;
+    this.readyState = WebSocket.CLOSING;
+    this.clearConnectionTimer();
+    const socket = this.nativeSocket;
+    if (socket) void socket.disconnect().catch(() => undefined);
+    this.finishClose(code, reason);
   }
 
   close(code = 1000, reason = "Disconnected by client"): void {

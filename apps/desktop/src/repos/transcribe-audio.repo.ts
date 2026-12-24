@@ -1205,13 +1205,14 @@ export class OpenAICompatibleTranscribeAudioRepo extends BaseTranscribeAudioRepo
     model: string,
     apiKey?: string,
     transcriptionPath?: string,
+    requestScopeId?: string | null,
   ) {
     super();
     this.baseUrl = baseUrl;
     this.model = model;
     this.apiKey = apiKey;
     this.transcriptionPath = transcriptionPath;
-    this.customFetch = createOpenAICompatibleFetch(apiKeyId);
+    this.customFetch = createOpenAICompatibleFetch(apiKeyId, requestScopeId);
   }
 
   protected async transcribeSegment(

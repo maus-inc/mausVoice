@@ -665,9 +665,17 @@ async privateHttpRequest(request: PrivateHttpRequest) : Promise<Result<PrivateHt
     else return { status: "error", error: e  as any };
 }
 },
-async openaiCompatibleHttpRequest(apiKeyId: string, request: PrivateHttpRequest) : Promise<Result<PrivateHttpResponse, string>> {
+async openaiCompatibleCreateRequestScope(apiKeyId: string) : Promise<Result<string, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("openai_compatible_http_request", { apiKeyId, request }) };
+    return { status: "ok", data: await TAURI_INVOKE("openai_compatible_create_request_scope", { apiKeyId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openaiCompatibleHttpRequest(apiKeyId: string, requestScopeId: string | null, request: PrivateHttpRequest) : Promise<Result<PrivateHttpResponse, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("openai_compatible_http_request", { apiKeyId, requestScopeId, request }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

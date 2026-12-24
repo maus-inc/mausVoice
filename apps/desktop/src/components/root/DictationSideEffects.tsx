@@ -4374,7 +4374,36 @@ export const DictationSideEffects = () => {
         );
 
         const preferredMicrophone = getMyPreferredMicrophone(state);
-        const transcriptPrefs = getTranscriptionPrefs(state);
+        let transcriptPrefs = getTranscriptionPrefs(state);
+        if (
+          transcriptPrefs.mode === "api" &&
+          transcriptPrefs.provider === "openai-compatible" &&
+          transcriptPrefs.baseUrl
+        ) {
+          try {
+            const requestScopeId = await invoke<string>(
+              "openai_compatible_create_request_scope",
+              { apiKeyId: transcriptPrefs.apiKeyId },
+            );
+            if (
+              recordingOperationRef.current !== operationId ||
+              !attemptSurvivedNoClear(clearGeneration)
+            ) {
+              return;
+            }
+            transcriptPrefs = {
+              ...transcriptPrefs,
+              openAICompatibleRequestScopeId: requestScopeId,
+            };
+          } catch (error) {
+            // Without the native-issued snapshot, recovery can use only the
+            // endpoint that remains saved at stop. Never pass a renderer URL as
+            // authority to the native HTTP command.
+            getLogger().warning(
+              `Could not capture OpenAI-compatible request scope: ${String(error).slice(0, 120)}`,
+            );
+          }
+        }
         const {
           sessionKind: takeSessionKind,
           recordingOptions,

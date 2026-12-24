@@ -1,6 +1,5 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { transcribeAudio } from "../actions/transcribe.actions";
-import type { SettingsTranscriptionState } from "../state/settings.state";
 import { getAppState } from "../store";
 import { concreteLanguageOrUndefined } from "../utils/language.utils";
 import {
@@ -105,18 +104,12 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     this.abortScope = new SessionAbortScope();
     const generation = this.lifecycleGeneration;
     try {
-      // Subscribe first, then prepare the model. The order is the whole point:
-      // the caller is still holding the microphone shut at this point, so
-      // anything awaited before the subscription is registered is time in which
-      // the user can speak and nothing can be captured. Warming first meant a
-      // first-run model download -- up to MODEL_DOWNLOAD_TIMEOUT_MS, 45 minutes
-      // -- sat in front of `start_recording`, so the hotkey looked dead for the
-      // whole of it and every word spoken was lost. Subscribing first is what
-      // makes the comment true: the download now happens while chunks are
-      // already landing in the startup buffer.
+      // Register the listener before the microphone opens, then return without
+      // waiting for model I/O. The model may take many minutes to download; it
+      // must never keep Stop behind a startup barrier. Audio is buffered until
+      // the background pretranscriber becomes ready, and Stop can fall back to
+      // the captured recording if warmup is still pending.
       await this.startListening(generation);
-      if (!this.isCurrentStart(generation)) return;
-      await this.warmModel(getAppState().settings.aiTranscription);
       if (!this.isCurrentStart(generation)) return;
     } catch (error) {
       if (!this.isCurrentStart(generation)) return;
@@ -148,83 +141,130 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         dictationLanguage,
         state,
       });
-      // Snapshot before anything below can fail, so the whole-recording
-      // fallback records the same filter choice and prompt the spans would
-      // have used rather than a preference the user may have changed since.
+      // Snapshot before starting background warmup, so a later settings change
+      // cannot alter the prompt, filter choice, or language for this recording.
       this.context = {
         prompt,
         hallucinationFilterEnabled:
           state.userPrefs?.hallucinationFilterEnabled !== false,
-        // The caller's value is what the take recorded in; the effective
-        // language read above is the fallback for a caller that has none.
         dictationLanguage: options?.dictationLanguage ?? dictationLanguage,
       };
-      const { hallucinationFilterEnabled } = this.context;
-
-      // The early hook did not run or could not subscribe. Either way the
-      // model has to be ready, and the warm is idempotent because it is
-      // awaited once per recording here and at most once in the early hook.
-      await this.warmModel(state.settings.aiTranscription);
-      if (!this.isCurrentStart(generation)) return;
       if (!this.unlisten) {
         await this.startListening(generation);
         if (!this.isCurrentStart(generation)) return;
       }
-
-      const pretranscriber = createActionPretranscriber(sampleRate, {
-        config: LOCAL_PRETRANSCRIPTION,
-        hallucinationFilterEnabled,
-        // Spans of a take that outlived the pill are still being requested after
-        // it was freed, so they carry the recording's language as well.
-        dictationLanguage: concreteLanguageOrUndefined(
-          this.context.dictationLanguage,
-        ),
-        selectText: (result) => result.sanitizedTranscript,
-      });
-      this.pretranscriber = pretranscriber;
-      // Tauri does not replay audio_chunk events, so anything captured before
-      // the pretranscriber existed is held in the startup buffer. Once the
-      // buffer has overflowed the opening words are already gone, so the
-      // spans can no longer cover the recording and the whole-recording
-      // request has to be used instead.
-      if (this.startupBufferOverflowed) {
-        throw new Error(
-          "startup audio outgrew the buffer before the pretranscriber was ready",
-        );
-      }
-      const buffered = this.startupBuffer.pendingSampleCount();
-      if (buffered > 0) {
-        getLogger().info(
-          `[local-session] flushing ${buffered} samples captured during startup`,
-        );
-      }
-      // Replays in order, each chunk with its absolute sample index, which is
-      // what the pretranscriber needs to align the live stream with the final
-      // recording.
-      this.startupBuffer.setSink((chunk, offset) =>
-        pretranscriber.push(chunk, offset),
+      // Model status/download is intentionally detached from the recording
+      // start. finalize() invalidates this generation and batch-transcribes the
+      // captured audio when the pretranscriber is not ready by Stop.
+      void this.preparePretranscriber(
+        sampleRate,
+        state,
+        generation,
+        this.context.hallucinationFilterEnabled,
       );
-      this.startupBuffer.replay();
-      this.startupBuffer.setSink(null);
-      this.startupBufferOverflowed = false;
     } catch (error) {
       if (!this.isCurrentStart(generation)) return;
-      const message = this.toErrorMessage(error);
-      this.startupWarnings.push(
-        `Local pretranscription unavailable, transcribing the whole recording (${message})`,
-      );
-      getLogger().warning(
-        `[local-session] start failed, transcribing the whole recording (${message})`,
-      );
-      // The recording is still live, it just has no pretranscriber. Release
-      // only the stream resources: the abort scope has to stay live for the
-      // whole-recording request at stop, and the start-time context has to
-      // survive so the fallback records the same filter choice and prompt
-      // rather than rereading a preference the user may have changed since.
-      // The buffered startup audio is dropped, because there is no span path
-      // left to replay it into.
-      this.releaseStream();
+      this.recordPretranscriptionStartupFailure(error);
     }
+  }
+
+  private async preparePretranscriber(
+    sampleRate: number,
+    state: ReturnType<typeof getAppState>,
+    generation: number,
+    hallucinationFilterEnabled: boolean,
+  ): Promise<void> {
+    try {
+      const settings = state.settings.aiTranscription;
+      const model = normalizeLocalWhisperModel(settings.modelSize);
+      const preferGpu = isGpuPreferredTranscriptionDevice(settings.device);
+      const manager = getLocalTranscriptionSidecarManager();
+      const status = await manager.getModelStatus({
+        model,
+        preferGpu,
+        validate: false,
+      });
+      if (!this.isCurrentStart(generation)) return;
+      if (!status.downloaded) {
+        // A first-run download can take many minutes. Do not keep the start
+        // barrier open for it: the microphone is already live and chunks are
+        // buffered. If Stop arrives first, finalize falls back to the captured
+        // recording and invalidates this generation.
+        void manager
+          .downloadModel({ model, preferGpu })
+          .then(() => {
+            if (this.isCurrentStart(generation)) {
+              this.finishPretranscriber(
+                sampleRate,
+                generation,
+                hallucinationFilterEnabled,
+              );
+            }
+          })
+          .catch((error: unknown) => {
+            if (this.isCurrentStart(generation)) {
+              this.recordPretranscriptionStartupFailure(error);
+            }
+          });
+        return;
+      }
+
+      this.finishPretranscriber(
+        sampleRate,
+        generation,
+        hallucinationFilterEnabled,
+      );
+    } catch (error) {
+      if (!this.isCurrentStart(generation)) return;
+      this.recordPretranscriptionStartupFailure(error);
+    }
+  }
+
+  private finishPretranscriber(
+    sampleRate: number,
+    generation: number,
+    hallucinationFilterEnabled: boolean,
+  ): void {
+    if (!this.isCurrentStart(generation)) return;
+    const pretranscriber = createActionPretranscriber(sampleRate, {
+      config: LOCAL_PRETRANSCRIPTION,
+      hallucinationFilterEnabled,
+      dictationLanguage: concreteLanguageOrUndefined(
+        this.context?.dictationLanguage,
+      ),
+      selectText: (result) => result.sanitizedTranscript,
+    });
+    this.pretranscriber = pretranscriber;
+    if (this.startupBufferOverflowed) {
+      throw new Error(
+        "startup audio outgrew the buffer before the pretranscriber was ready",
+      );
+    }
+    const buffered = this.startupBuffer.pendingSampleCount();
+    if (buffered > 0) {
+      getLogger().info(
+        `[local-session] flushing ${buffered} samples captured during startup`,
+      );
+    }
+    this.startupBuffer.setSink((chunk, offset) =>
+      pretranscriber.push(chunk, offset),
+    );
+    this.startupBuffer.replay();
+    this.startupBuffer.setSink(null);
+    this.startupBufferOverflowed = false;
+  }
+
+  private recordPretranscriptionStartupFailure(error: unknown): void {
+    const message = this.toErrorMessage(error);
+    this.startupWarnings.push(
+      `Local pretranscription unavailable, transcribing the whole recording (${message})`,
+    );
+    getLogger().warning(
+      `[local-session] start failed, transcribing the whole recording (${message})`,
+    );
+    // Keep the abort scope and context for the whole-recording request at
+    // finalize; only release stream resources with no usable span path.
+    this.releaseStream();
   }
 
   async finalize(
@@ -451,28 +491,6 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         return discarded();
       }
       throw error;
-    }
-  }
-
-  /**
-   * Mirrors the readiness check the sidecar performs before any request, so a
-   * missing model is downloaded while the user is still speaking. The presence
-   * check skips validation on purpose: validating loads a full whisper context,
-   * and doing that on every recording start loaded the model once to validate
-   * and again to infer. The inference path validates once and now reuses that
-   * context.
-   */
-  private async warmModel(settings: SettingsTranscriptionState): Promise<void> {
-    const manager = getLocalTranscriptionSidecarManager();
-    const model = normalizeLocalWhisperModel(settings.modelSize);
-    const preferGpu = isGpuPreferredTranscriptionDevice(settings.device);
-    const status = await manager.getModelStatus({
-      model,
-      preferGpu,
-      validate: false,
-    });
-    if (!status.downloaded) {
-      await manager.downloadModel({ model, preferGpu });
     }
   }
 

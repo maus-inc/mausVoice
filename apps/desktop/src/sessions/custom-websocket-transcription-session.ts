@@ -99,6 +99,21 @@ const isTextMessage = (
   message: NativeMessage,
 ): message is { type: "Text"; data: string } => message.type === "Text";
 
+const joinUnconfirmedTranscript = (
+  committed: string,
+  interim: string,
+): string => {
+  const stable = committed.trim();
+  const tail = interim.trim();
+  if (!stable) return tail;
+  if (!tail) return stable;
+  const stableLower = stable.toLocaleLowerCase();
+  const tailLower = tail.toLocaleLowerCase();
+  if (tailLower.startsWith(stableLower)) return tail;
+  if (stableLower.endsWith(tailLower)) return stable;
+  return `${stable} ${tail}`;
+};
+
 export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSession {
   private readonly savedConfig: SavedStreamingConfig | null;
   private readonly apiKey: string;
@@ -300,10 +315,14 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
           activeSocket === socket ? activeSocket.send(payload) : undefined,
         )
         .catch(() => {
-          setError("Custom provider could not send a WebSocket message.");
+          if (activeSocket === socket) {
+            setError("Custom provider could not send a WebSocket message.");
+          }
         })
         .finally(() => {
-          audioQueueBytes = Math.max(0, audioQueueBytes - payloadBytes);
+          if (activeSocket === socket) {
+            audioQueueBytes = Math.max(0, audioQueueBytes - payloadBytes);
+          }
         });
     };
     const waitForSendQueue = async (timeoutMs: number): Promise<boolean> => {
@@ -509,7 +528,10 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
       outcome: FinalizationOutcome,
     ): FinalizationOutcome => {
       const committedText = readCommittedText();
-      const finalText = committedText || latestInterim;
+      const finalText =
+        outcome.settlement !== "confirmed"
+          ? joinUnconfirmedTranscript(committedText, latestInterim)
+          : committedText || latestInterim;
       if (
         (config.transcriptMapping.finalMode === "replace" ||
           Boolean(config.transcriptMapping.timestampPath)) &&
@@ -622,6 +644,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         throwIfSessionFailed();
         const settlement = await waitForFinalization();
         if (!isSessionCurrent()) return canceledOutcome();
+        throwIfSessionFailed();
         const outcome = closeAfterFinalize({
           transcript: readText(),
           settlement,

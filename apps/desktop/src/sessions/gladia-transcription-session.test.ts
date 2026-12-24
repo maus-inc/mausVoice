@@ -280,6 +280,49 @@ describe("GladiaTranscriptionSession", () => {
     );
   });
 
+  it("recovers a nonempty unconfirmed stream and emits only the missing tail", async () => {
+    mocks.finalize.mockResolvedValueOnce("opening words");
+    mocks.getWarnings.mockReturnValueOnce([
+      "Gladia finalization timed out; using finalized text received so far.",
+    ]);
+    vi.mocked(transcribeAudio).mockResolvedValueOnce({
+      rawTranscript: "opening words through the end",
+      sanitizedTranscript: "opening words through the end",
+      warnings: [],
+      metadata: {},
+    });
+    const prefs = {
+      mode: "api" as const,
+      provider: "gladia" as const,
+      apiKeyId: "gladia-key",
+      apiKeyValue: "key",
+      transcriptionModel: null,
+      warnings: [],
+    };
+    const session = new GladiaTranscriptionSession("key", "solaria-1");
+    const segments: string[] = [];
+    session.setInterimResultCallback((segment) => segments.push(segment));
+    const startup = session.onRecordingStart(16_000, undefined, {
+      transcriptionPrefsSnapshot: prefs,
+    });
+    await vi.waitFor(() => expect(mocks.sessionOptions).not.toBeNull());
+    mocks.sessionOptions?.onReady?.();
+    await startup;
+    mocks.sessionOptions?.onFinalSegment?.("opening words");
+
+    const result = await session.finalize({
+      samples: new Float32Array(1_600).fill(0.2),
+      sampleRate: 16_000,
+    });
+
+    expect(result.rawTranscript).toBe("opening words through the end");
+    expect(result.warnings).toContain(
+      "Gladia Realtime did not confirm a complete transcript; the same provider's batch route was tried.",
+    );
+    expect(transcribeAudio).toHaveBeenCalledOnce();
+    expect(segments).toEqual(["opening words", "through the end"]);
+  });
+
   it("keeps empty-stream recovery inside the original stop deadline", async () => {
     vi.useFakeTimers();
     mocks.finalize.mockImplementationOnce(

@@ -185,10 +185,11 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     );
     resolveModelStatus({ downloaded: true, valid: true, checked: true });
     await starting;
-    expect(mocks.listen).not.toHaveBeenCalled();
+    expect(mocks.listen).toHaveBeenCalledTimes(1);
 
     resolveTranscription(spanResult(recording));
     const result = await finalizing;
+    expect(mocks.unlisten).toHaveBeenCalledTimes(1);
     expect(result.rawTranscript).toBe(`raw ${recording.length}`);
   });
 
@@ -205,49 +206,64 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.unlisten).toHaveBeenCalledTimes(1);
   });
 
-  it("prepares the model before it listens, so a download never waits for the stop", async () => {
+  it("subscribes before microphone start without waiting for model I/O", async () => {
     const session = makeSession();
+    await session.onBeforeRecordingStart();
+
+    expect(mocks.order).toEqual(["listen"]);
+    expect(mocks.getModelStatus).not.toHaveBeenCalled();
+    expect(mocks.downloadModel).not.toHaveBeenCalled();
+  });
+
+  it("keeps Stop independent of a stalled model download", async () => {
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    let resolveDownload!: () => void;
+    mocks.downloadModel.mockReturnValue(
+      new Promise((resolve) => {
+        resolveDownload = () =>
+          resolve({ downloaded: true, valid: true, checked: true });
+      }),
+    );
+    const session = makeSession();
+    await session.onBeforeRecordingStart();
+    await session.onRecordingStart(RATE);
+
+    expect(mocks.getModelStatus).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(mocks.downloadModel).toHaveBeenCalledOnce());
+    const result = await session.finalize({
+      samples: recording,
+      sampleRate: RATE,
+    });
+    expect(result.rawTranscript).toBe(`raw ${recording.length}`);
+    expect(mocks.transcribeAudio).toHaveBeenCalledOnce();
+
+    // A late download belongs to the invalidated start and must not create a
+    // pretranscriber or attach startup audio after finalization.
+    resolveDownload();
+    await Promise.resolve();
+    expect(mocks.unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("warms and downloads only after capture is allowed to start", async () => {
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    const session = makeSession();
+    await session.onBeforeRecordingStart();
+    expect(mocks.getModelStatus).not.toHaveBeenCalled();
+
     await session.onRecordingStart(RATE);
     const settings = INITIAL_APP_STATE.settings.aiTranscription;
-
     expect(mocks.getModelStatus).toHaveBeenCalledWith({
       model: normalizeLocalWhisperModel(settings.modelSize),
       preferGpu: isGpuPreferredTranscriptionDevice(settings.device),
       validate: false,
     });
-    expect(mocks.downloadModel).not.toHaveBeenCalled();
-    expect(mocks.order).toEqual(["getModelStatus", "listen"]);
-  });
-
-  it("downloads a missing model while the user is still speaking", async () => {
-    modelStatus = { downloaded: false, valid: false, checked: false };
-    const session = makeSession();
-    await session.onRecordingStart(RATE);
-
-    expect(mocks.downloadModel).toHaveBeenCalledTimes(1);
-    expect(mocks.order).toEqual(["getModelStatus", "downloadModel", "listen"]);
-  });
-
-  it("subscribes before it prepares the model, so a download never holds the mic shut", async () => {
-    // The caller is still holding the microphone closed across this hook, so
-    // anything awaited before the subscription is registered is time the user
-    // can speak into nothing. A first-run download is up to 45 minutes, which
-    // made the hotkey look dead for the whole of it. Subscribing first is what
-    // makes "the download happens while the user is still speaking" true.
-    const session = makeSession();
-    await session.onBeforeRecordingStart();
-
-    expect(mocks.order[0]).toBe("listen");
-    expect(mocks.order).toEqual(["listen", "getModelStatus"]);
-  });
-
-  it("downloads a missing model after subscribing, not before", async () => {
-    modelStatus = { downloaded: false, valid: false, checked: false };
-    const session = makeSession();
-    await session.onBeforeRecordingStart();
-
-    expect(mocks.downloadModel).toHaveBeenCalledTimes(1);
-    expect(mocks.order).toEqual(["listen", "getModelStatus", "downloadModel"]);
+    await vi.waitFor(() => expect(mocks.downloadModel).toHaveBeenCalledOnce());
+    expect(mocks.order.slice(0, 3)).toEqual([
+      "listen",
+      "getModelStatus",
+      "downloadModel",
+    ]);
+    session.cleanup();
   });
 
   it("drops a chunk with no offset instead of treating it as sample zero", async () => {

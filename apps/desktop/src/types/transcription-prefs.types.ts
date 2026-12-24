@@ -17,6 +17,9 @@ export type ApiTranscriptionPrefs = BaseTranscriptionPrefs & {
   apiKeyId: string;
   apiKeyValue: string;
   baseUrl?: string | null;
+  azureRegion?: string | null;
+  /** Native-issued authorization for this take's saved OpenAI-compatible URL. */
+  openAICompatibleRequestScopeId?: string | null;
   includeV1Path?: boolean | null;
   transcriptionPath?: string | null;
   transcriptionModel: string | null;

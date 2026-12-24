@@ -409,6 +409,85 @@ describe("CustomWebSocketTranscriptionSession", () => {
     }
   });
 
+  it("retains a trailing interim hypothesis after committed text when completion times out", async () => {
+    const session = new CustomWebSocketTranscriptionSession(
+      {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Partial tail provider"),
+        endpointUrl: "wss://speech.example.test/stream",
+        auth: { type: "none" },
+        finalization: {
+          ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG().finalization,
+          timeoutMs: 1_000,
+        },
+      },
+      "",
+    );
+    const segments: string[] = [];
+    session.setInterimResultCallback((segment) => segments.push(segment));
+    await session.onRecordingStart(16_000);
+    socketSend.mockImplementation(async (message: string | number[]) => {
+      if (message !== JSON.stringify({ type: "stop" })) return;
+      const listener = addListener.mock.calls[0]?.[0];
+      listener?.({
+        type: "Text",
+        data: JSON.stringify({ type: "final", text: "Hello" }),
+      });
+      listener?.({
+        type: "Text",
+        data: JSON.stringify({ type: "partial", text: "world" }),
+      });
+    });
+
+    vi.useFakeTimers();
+    try {
+      const finalizing = session.finalize(STOP_AUDIO);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(finalizing).resolves.toMatchObject({
+        rawTranscript: "Hello world",
+        warnings: [
+          expect.stringContaining("did not report the end of the recording"),
+        ],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(segments).toEqual(["Hello"]);
+  });
+
+  it("surfaces a provider error received while waiting for finalization", async () => {
+    const session = new CustomWebSocketTranscriptionSession(
+      {
+        ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Stop error provider"),
+        endpointUrl: "wss://speech.example.test/stream",
+        auth: { type: "none" },
+      },
+      "",
+    );
+    await session.onRecordingStart(16_000);
+    socketSend.mockImplementation(async (message: string | number[]) => {
+      if (message !== JSON.stringify({ type: "stop" })) return;
+      const listener = addListener.mock.calls[0]?.[0];
+      listener?.({
+        type: "Text",
+        data: JSON.stringify({ type: "final", text: "Some words" }),
+      });
+      listener?.({
+        type: "Text",
+        data: JSON.stringify({
+          type: "error",
+          message: "model is unavailable",
+        }),
+      });
+    });
+
+    await expect(session.finalize(STOP_AUDIO)).resolves.toMatchObject({
+      rawTranscript: "Some words",
+      warnings: [
+        expect.stringContaining("Custom provider error: model is unavailable"),
+      ],
+    });
+  });
+
   it("treats abnormal close frames as unconfirmed even in close-only mode", async () => {
     const config: CustomWebSocketTranscriptionConfig = {
       ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Unclean close provider"),

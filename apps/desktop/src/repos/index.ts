@@ -405,6 +405,7 @@ const buildOpenAICompatibleTranscribeRepo = (
     model,
     prefs.apiKeyValue || undefined,
     prefs.transcriptionPath ?? undefined,
+    prefs.openAICompatibleRequestScopeId,
   );
 };
 
@@ -467,8 +468,7 @@ const buildAssemblyAITranscribeRepo = (
 const buildAzureTranscribeRepo = (
   prefs: ApiTranscriptionPrefs,
 ): BaseTranscribeAudioRepo => {
-  const apiKeyRecord = getRec(getAppState().apiKeyById, prefs.apiKeyId);
-  const region = apiKeyRecord?.azureRegion || "eastus";
+  const region = prefs.azureRegion || "eastus";
   return new AzureTranscribeAudioRepo(
     prefs.apiKeyValue,
     region,

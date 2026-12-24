@@ -59,6 +59,34 @@ describe("NativeWebSocketAdapter", () => {
     expect(disconnect).not.toHaveBeenCalled();
   });
 
+  it("drops queued audio frames when cancellation interrupts a pending send", async () => {
+    let releaseFirstSend!: () => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseFirstSend = resolve;
+        }),
+    );
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN));
+
+    socket.send(new Uint8Array([1]));
+    socket.send(new Uint8Array([2]));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    socket.cancel();
+    releaseFirstSend();
+
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.CLOSED));
+    await Promise.resolve();
+    expect(send).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalledWith({
+      type: "Close",
+      data: expect.anything(),
+    });
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
   it("opens before replaying buffered protocol messages so handlers can send", async () => {
     const order: string[] = [];
     addListener.mockImplementationOnce((callback) => {

@@ -685,7 +685,7 @@ describe("detached finalize", () => {
     );
 
     const start = bodyBetween(
-      "const transcriptPrefs = getTranscriptionPrefs(state);",
+      "let transcriptPrefs = getTranscriptionPrefs(state);",
       "recordingAudioDisclosureRef.current =",
     );
     expect(start).toContain("recordingStartupContextFor(");
