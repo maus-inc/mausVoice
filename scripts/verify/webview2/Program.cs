@@ -95,23 +95,33 @@ internal static class Program
         }
         await EvalAsync(web, ClickStepScript);
         await WaitForAsync(web, PasswordReadyScript, "found");
-        await Task.Delay(600);
+        await EvalAsync(
+            web,
+            "document.querySelector('input[type=\"password\"]').scrollIntoView({ block: 'center' }); 'scrolled'");
+        web.ZoomFactor = 1.5;
+        await Task.Delay(800);
 
         var before = await ReadFieldAsync(web);
         Console.WriteLine($"shipped: {before.Raw}");
         await CaptureAsync(web, "webview2-shipped.png");
 
-        await EvalAsync(web, "document.querySelector('button[aria-label=\"Show password\"]').click(); 'clicked'");
-        await Task.Delay(400);
-        var revealed = await EvalAsync(web, "document.querySelector('input[type=\"text\"], input[type=\"password\"]').type");
-
+        // Control: put the native rule back and capture the field while it is
+        // still masked, because the native control only renders for a password
+        // input.
         await EvalAsync(
             web,
-            "const style = document.createElement('style');" +
-            "style.textContent = 'input::-ms-reveal { display: inline !important; }';" +
-            "document.head.appendChild(style); 'enabled'");
-        await Task.Delay(500);
+            "window.__revealProbe = document.createElement('style');" +
+            "window.__revealProbe.textContent = 'input::-ms-reveal { display: inline !important; }';" +
+            "document.head.appendChild(window.__revealProbe); 'enabled'");
+        await Task.Delay(600);
         await CaptureAsync(web, "webview2-native-reenabled.png");
+        await EvalAsync(web, "window.__revealProbe.remove(); 'removed'");
+        await Task.Delay(400);
+
+        await EvalAsync(web, "document.querySelector('button[aria-label=\"Show password\"]').click(); 'clicked'");
+        await Task.Delay(500);
+        var revealed = await EvalAsync(web, "document.querySelector('input[type=\"text\"], input[type=\"password\"]').type");
+        await CaptureAsync(web, "webview2-revealed.png");
 
         var checks = new (string Name, bool Passed, string Detail)[]
         {
