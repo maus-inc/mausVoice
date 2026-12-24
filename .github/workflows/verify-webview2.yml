@@ -72,8 +72,10 @@ jobs:
         env:
           CHROMEDRIVER_SKIP_DOWNLOAD: "true"
         run: pnpm install --frozen-lockfile
-      - name: Build preview
-        run: pnpm --filter @maus-inc/preview build
+      - name: Build preview and its workspace dependencies
+        # The preview imports the shared packages from their built entry points,
+        # so their build has to run first.
+        run: pnpm --filter @maus-inc/preview... run build
       - name: Serve preview
         shell: pwsh
         run: |
