@@ -2751,3 +2751,31 @@ mod gesture_tests {
         assert!(!state.long_press_active.get());
     }
 }
+
+#[cfg(test)]
+mod redraw_tests {
+    use super::*;
+
+    /// The idle gate: a still surface asks for no frames, a live spring asks,
+    /// and the settle latch paints exactly one final frame before it stops.
+    /// This is the behavior that ends the idle repaint the issue reported.
+    #[test]
+    fn an_idle_pill_requests_no_redraw() {
+        let state = initial_state(Backend::X11, None);
+        state.dirty.set(false);
+        assert!(!state.needs_redraw(), "an at-rest pill must not repaint");
+
+        state.expand_velocity.set(0.5);
+        assert!(state.needs_redraw(), "a live spring must repaint");
+
+        state.expand_velocity.set(0.0);
+        assert!(
+            state.needs_redraw(),
+            "the settle latch paints one final frame"
+        );
+        assert!(!state.needs_redraw(), "then the surface goes quiet");
+
+        state.dirty.set(true);
+        assert!(state.needs_redraw(), "a discrete change must repaint");
+    }
+}
