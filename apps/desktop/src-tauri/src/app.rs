@@ -78,6 +78,86 @@ fn startup_visibility_after_read(
     }
 }
 
+/// Whether a launch asked to start in the background.
+///
+/// The operating-system auto-launch entry passes [`AUTOSTART_HIDDEN_ARG`], so a
+/// launch that carries it must not pull the dashboard forward. Generic over the
+/// argument type because the two readers disagree: process start reads
+/// `args_os`, which cannot panic on an argument that is not valid Unicode, while
+/// the single-instance plugin hands its callback `String`s.
+fn autostart_requested<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    args.into_iter()
+        .any(|arg| arg.as_ref() == std::ffi::OsStr::new(AUTOSTART_HIDDEN_ARG))
+}
+
+/// What a secondary launch request can do when it arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Activation {
+    /// The dashboard is registered, so surface it now.
+    Now,
+    /// The dashboard is not registered yet, so startup will surface it.
+    Deferred,
+}
+
+/// Holds a secondary launch request until the dashboard can honour it.
+///
+/// The single-instance plugin starts accepting requests as soon as its own
+/// setup hook runs, and Tauri creates the dashboard window later, in
+/// `App::setup`. A request that lands in that interval used to be dropped by the
+/// `get_webview_window("main")` guard, so the click did nothing and the
+/// dashboard stayed hidden. This records the request instead and lets startup
+/// apply it once the window exists.
+///
+/// Requests that arrive before then collapse into one activation, because one
+/// visible dashboard answers all of them and running the platform surface call
+/// once per launch is redundant work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ActivationGate {
+    dashboard_ready: bool,
+    pending: bool,
+}
+
+impl ActivationGate {
+    const fn new() -> Self {
+        Self {
+            dashboard_ready: false,
+            pending: false,
+        }
+    }
+
+    /// Record a launch request and report what the caller has to do.
+    fn request(&mut self) -> Activation {
+        if self.dashboard_ready {
+            Activation::Now
+        } else {
+            self.pending = true;
+            Activation::Deferred
+        }
+    }
+
+    /// Mark the dashboard registered, reporting whether a request is waiting.
+    fn mark_dashboard_ready(&mut self) -> bool {
+        self.dashboard_ready = true;
+        std::mem::take(&mut self.pending)
+    }
+}
+
+/// The one activation gate for this process.
+static ACTIVATION_GATE: Mutex<ActivationGate> = Mutex::new(ActivationGate::new());
+
+/// Take [`ACTIVATION_GATE`]. A poisoned mutex means some other thread panicked
+/// while holding it, which says nothing about the request being recorded, so the
+/// state is recovered rather than propagated as a second failure.
+fn activation_gate() -> std::sync::MutexGuard<'static, ActivationGate> {
+    ACTIVATION_GATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Default logical dimensions for the main window (matches `tauri.conf.json`).
 const DEFAULT_MAIN_WIDTH: f64 = 1100.0;
 const DEFAULT_MAIN_HEIGHT: f64 = 700.0;
@@ -515,6 +595,80 @@ fn refresh_warm_device(app_handle: &tauri::AppHandle) {
     }
 }
 
+/// Puts the existing dashboard on screen and records the outcome.
+///
+/// Every request-driven activation goes through here, so the log separates a
+/// launch request from a dashboard activation, which is the pair a
+/// duplicate-window report has to tell apart. The startup visibility decision
+/// below keeps its own log context for the same call.
+fn activate_dashboard(app_handle: &tauri::AppHandle) {
+    let Some(window) = app_handle.get_webview_window("main") else {
+        log::error!("Dashboard activation failed: the main window is not registered");
+        return;
+    };
+    match crate::platform::surface_dashboard_window(&window) {
+        Ok(()) => log::info!("Dashboard activated"),
+        Err(err) => log::error!("Dashboard activation failed: {err}"),
+    }
+}
+
+/// What a secondary launch asked for once its arguments have been read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SecondaryLaunch {
+    /// An auto-launch, which must leave the dashboard exactly as it is.
+    StayHidden,
+    /// Surface the dashboard now.
+    Activate,
+    /// Record the request for startup to surface the dashboard.
+    Defer,
+}
+
+/// Decides what a secondary launch request does, and records it if it cannot be
+/// honoured yet.
+///
+/// Split from the window call so both the decision and its effect on the gate
+/// can be tested. An auto-launch returns `StayHidden` without touching the gate,
+/// so it cannot make a later startup surface the window either.
+fn secondary_launch_action(args: &[String], gate: &mut ActivationGate) -> SecondaryLaunch {
+    if autostart_requested(args) {
+        return SecondaryLaunch::StayHidden;
+    }
+    match gate.request() {
+        Activation::Now => SecondaryLaunch::Activate,
+        Activation::Deferred => SecondaryLaunch::Defer,
+    }
+}
+
+/// Handles a launch that reached an already running mausVoice.
+///
+/// This runs on the single-instance plugin's own thread, which is the main
+/// thread on Windows and a background thread on macOS and Linux, so it may
+/// arrive before Tauri has created the dashboard window.
+fn handle_secondary_launch(app_handle: &tauri::AppHandle, args: Vec<String>, _cwd: String) {
+    log::debug!("Secondary launch request arguments: {args:?}");
+    // Bound to a local so the guard is released before any window call: the
+    // platform surface call blocks until the main thread runs it, and the main
+    // thread is the one that marks the dashboard ready.
+    let action = secondary_launch_action(&args, &mut activation_gate());
+    match action {
+        SecondaryLaunch::StayHidden => {
+            // An auto-launch that arrives while the app is already running asked
+            // to stay in the background, so it must not pull the dashboard
+            // forward.
+            log::info!(
+                "Secondary launch request is an auto-launch, so the dashboard stays as it is"
+            );
+        }
+        SecondaryLaunch::Activate => {
+            log::info!("Secondary launch request accepted, activating the dashboard");
+            activate_dashboard(app_handle);
+        }
+        SecondaryLaunch::Defer => log::info!(
+            "Secondary launch request arrived before the dashboard was ready, so startup will activate it"
+        ),
+    }
+}
+
 /// Handles application lifecycle events.
 ///
 /// On exit the window size/position are persisted, the global keyboard listener
@@ -538,9 +692,8 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
-            if let Some(window) = app_handle.get_webview_window("main") {
-                let _ = crate::platform::window::surface_main_window(&window);
-            }
+            log::info!("Application reopen request, activating the dashboard");
+            activate_dashboard(app_handle);
         }
         _ => {}
     }
@@ -631,6 +784,12 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }));
 
     log::info!("Starting application setup...");
+    // Read once, before anything can consume it: the startup diagnostics record
+    // it, and the dashboard visibility decision below is the same value. The
+    // auto-launch marker is the only thing that separates an operating-system
+    // launch from one the person started, so both readings must agree.
+    let autostart_launch = autostart_requested(std::env::args_os());
+    log::info!("Primary launch (autostart={autostart_launch})");
     crate::system::backup::cleanup_stale_staging(app.handle());
     if let Err(error) = crate::system::backup::recover_interrupted_restore(app.handle()) {
         log::error!("Could not recover an interrupted profile restore: {error}");
@@ -683,7 +842,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     crate::system::diagnostics::purge_old_logs(app.handle());
 
     // Write startup diagnostics for debugging
-    crate::system::diagnostics::write_startup_diagnostics(app.handle());
+    crate::system::diagnostics::write_startup_diagnostics(app.handle(), autostart_launch);
 
     // `database_path` may copy a legacy database, and `open_app_database`
     // runs data-moving SQL migrations. Hold the native write mutex across
@@ -789,6 +948,9 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     #[cfg(desktop)]
     {
+        // Whether startup itself put the dashboard on screen. A launch request
+        // that arrived during startup is already answered in that case.
+        let mut dashboard_on_screen = false;
         if let Some(main_window) = app.get_webview_window("main") {
             sanitize_restored_main_window(&main_window);
             // The preferences are read here rather than from the renderer
@@ -799,31 +961,34 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 crate::db::preferences_queries::fetch_startup_surface_preferences(pool.clone()),
             )
             .map_err(|err| err.to_string());
-            // `args_os`, not `args`: `args` panics on an argument that is not
-            // valid Unicode, and on Unix an unrelated argument can be exactly
-            // that. Comparing `OsStr` keeps the marker check byte-exact.
-            let launched_by_autostart =
-                std::env::args_os().any(|arg| arg == std::ffi::OsStr::new(AUTOSTART_HIDDEN_ARG));
-            let visibility = startup_visibility_after_read(launched_by_autostart, startup);
+            let visibility = startup_visibility_after_read(autostart_launch, startup);
+            log::info!("Startup dashboard visibility: {visibility:?}");
             let applied = match visibility {
                 StartupVisibility::Dashboard => {
-                    crate::platform::window::surface_main_window(&main_window)
+                    crate::platform::surface_dashboard_window(&main_window)
                 }
                 StartupVisibility::TrayOnly => {
                     crate::platform::window::hide_main_window(&main_window)
                 }
             };
+            dashboard_on_screen = visibility == StartupVisibility::Dashboard && applied.is_ok();
             if let Err(err) = applied {
                 log::error!("Failed to apply startup window visibility {visibility:?}: {err}");
-                // A launch that decided to show the dashboard must not end
-                // hidden because the platform surface call failed: the plain
-                // show is the last thing that can still put it on screen, and
-                // a visible window is the only state the person can act on.
-                if visibility == StartupVisibility::Dashboard {
-                    if let Err(show_err) = main_window.show() {
-                        log::error!("Failed to show the main window directly: {show_err}");
-                    }
-                }
+            }
+        }
+
+        // This is the first moment a secondary launch request can be honoured:
+        // the dashboard is registered and its startup visibility is applied, so
+        // a request that arrived earlier is applied now instead of being lost.
+        // Marking readiness outside the window guard keeps a missing window from
+        // deferring every later request forever.
+        let deferred_activation = activation_gate().mark_dashboard_ready();
+        if deferred_activation {
+            if dashboard_on_screen {
+                log::info!("A launch request that arrived during startup is already on screen");
+            } else {
+                log::info!("Activating the dashboard for a request that arrived during startup");
+                activate_dashboard(app.handle());
             }
         }
 
@@ -1019,12 +1184,21 @@ mod recording_lifecycle_tests {
     }
 }
 
-/// Builds the Tauri application: plugins (logging, single instance, autostart,
+/// Builds the Tauri application: plugins (single instance, logging, autostart,
 /// updater, window state), the invoke handler, and window event wiring.
 pub fn build() -> tauri::Builder<tauri::Wry> {
     let updater_builder = tauri_plugin_updater::Builder::new();
 
-    let builder = tauri::Builder::default();
+    // Registered before every other plugin, which is the plugin's documented
+    // requirement: its setup hook is what takes the single-instance lock, so a
+    // launch that arrives before that lock exists is not recognised as a second
+    // launch at all. It then starts a complete instance of its own, and each
+    // instance creates its own dashboard window. Tauri runs plugin setup hooks
+    // in registration order, during `build`, and creates the configured
+    // windows later in `App::setup`, so this is the earliest the lock can exist.
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(handle_secondary_launch));
+
     #[cfg(target_os = "linux")]
     let builder = builder.plugin(recording_lifecycle_plugin());
 
@@ -1061,12 +1235,6 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
                 })
                 .build()
         })
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // When a second instance is launched, bring the existing window to the foreground.
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = crate::platform::window::surface_main_window(&window);
-            }
-        }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![AUTOSTART_HIDDEN_ARG]),
@@ -1307,11 +1475,15 @@ pub fn run(context: tauri::Context) -> Result<(), tauri::Error> {
 #[cfg(test)]
 mod tests {
     use super::{
-        default_main_physical_size, infer_maximized_from_work_area, is_maximized_session,
-        is_normal_window_size, is_work_area_window_size, startup_visibility,
-        startup_visibility_after_read, StartupVisibility, WINDOW_STATE_FLAGS,
+        autostart_requested, default_main_physical_size, infer_maximized_from_work_area,
+        is_maximized_session, is_normal_window_size, is_work_area_window_size,
+        secondary_launch_action, startup_visibility, startup_visibility_after_read, Activation,
+        ActivationGate, SecondaryLaunch, StartupVisibility, AUTOSTART_HIDDEN_ARG,
+        WINDOW_STATE_FLAGS,
     };
     use crate::db::preferences_queries::StartupSurfacePreferences;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use tauri::PhysicalSize;
     use tauri_plugin_window_state::StateFlags;
 
@@ -1414,6 +1586,156 @@ mod tests {
         assert_eq!(
             startup_visibility(true, false, true),
             StartupVisibility::Dashboard
+        );
+    }
+
+    #[test]
+    fn a_request_before_the_dashboard_is_ready_is_deferred() {
+        // The single-instance plugin takes the lock before Tauri creates the
+        // dashboard window, so this is the ordinary arrival order on macOS and
+        // Linux for a click during startup.
+        let mut gate = ActivationGate::new();
+        assert_eq!(gate.request(), Activation::Deferred);
+    }
+
+    #[test]
+    fn a_deferred_request_is_fulfilled_once_when_the_dashboard_is_ready() {
+        let mut gate = ActivationGate::new();
+        assert_eq!(gate.request(), Activation::Deferred);
+        assert!(gate.mark_dashboard_ready());
+        // The request is consumed here; a second readiness report must not
+        // surface the window again.
+        assert!(!gate.mark_dashboard_ready());
+    }
+
+    #[test]
+    fn a_request_after_the_dashboard_is_ready_is_applied_immediately() {
+        let mut gate = ActivationGate::new();
+        assert!(!gate.mark_dashboard_ready());
+        assert_eq!(gate.request(), Activation::Now);
+        // Repeated launches each activate the existing window. Surfacing an
+        // already registered window is the same window, so this cannot create a
+        // second dashboard.
+        assert_eq!(gate.request(), Activation::Now);
+    }
+
+    #[test]
+    fn readiness_without_a_request_does_not_activate() {
+        let mut gate = ActivationGate::new();
+        assert!(!gate.mark_dashboard_ready());
+    }
+
+    #[test]
+    fn requests_before_readiness_collapse_into_one_activation() {
+        // Several quick launches during startup are one request for a visible
+        // dashboard. Fulfilling them one by one would run the same platform
+        // surface call once per launch for one person's click, so they collapse.
+        let mut gate = ActivationGate::new();
+        for _ in 0..5 {
+            assert_eq!(gate.request(), Activation::Deferred);
+        }
+        assert!(gate.mark_dashboard_ready());
+        assert!(!gate.mark_dashboard_ready());
+    }
+
+    #[test]
+    fn a_request_that_races_readiness_is_never_lost_and_never_doubled() {
+        // The callback runs on a background thread on macOS and Linux while
+        // startup marks the dashboard ready on the main thread, so the gate is
+        // entered from both at once. Every request has to end in exactly one
+        // activation: its own, or the single one startup applies for the batch.
+        let gate = Arc::new(Mutex::new(ActivationGate::new()));
+        let immediate = Arc::new(AtomicUsize::new(0));
+        let deferred = Arc::new(AtomicUsize::new(0));
+        let requesters: Vec<_> = (0..8)
+            .map(|_| {
+                let gate = Arc::clone(&gate);
+                let immediate = Arc::clone(&immediate);
+                let deferred = Arc::clone(&deferred);
+                std::thread::spawn(move || {
+                    let outcome = gate.lock().unwrap().request();
+                    match outcome {
+                        Activation::Now => {
+                            immediate.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Activation::Deferred => {
+                            deferred.fetch_add(1, Ordering::SeqCst);
+                        }
+                    }
+                })
+            })
+            .collect();
+        let fulfilled = gate.lock().unwrap().mark_dashboard_ready();
+        for requester in requesters {
+            requester.join().unwrap();
+        }
+
+        let immediate = immediate.load(Ordering::SeqCst);
+        let deferred = deferred.load(Ordering::SeqCst);
+        // The deferred batch is answered by one activation, so the count of
+        // activations is every immediate one, plus the fulfilment, plus the
+        // requests it stood in for.
+        let activations = immediate + usize::from(fulfilled) + deferred.saturating_sub(1);
+        assert_eq!(
+            activations, 8,
+            "immediate={immediate} deferred={deferred} fulfilled={fulfilled}"
+        );
+        assert!(
+            deferred == 0 || fulfilled,
+            "a deferred request must be fulfilled by readiness"
+        );
+        assert!(!gate.lock().unwrap().mark_dashboard_ready());
+    }
+
+    #[test]
+    fn the_autostart_marker_is_recognised_on_a_secondary_launch() {
+        assert!(autostart_requested([
+            "mausVoice".to_string(),
+            AUTOSTART_HIDDEN_ARG.to_string()
+        ]));
+        assert!(!autostart_requested(["mausVoice".to_string()]));
+        // The marker is compared byte for byte, so an argument that merely
+        // starts with it is a manual launch.
+        assert!(!autostart_requested([format!("{AUTOSTART_HIDDEN_ARG}=1")]));
+        // Process start passes `OsString`s, so the same marker has to match
+        // through that item type as well.
+        assert!(autostart_requested([std::ffi::OsString::from(
+            AUTOSTART_HIDDEN_ARG
+        )]));
+    }
+
+    #[test]
+    fn an_autostart_secondary_launch_leaves_the_dashboard_alone() {
+        // The auto-launch entry passes the marker, so a second auto-launch
+        // arriving while the app runs must not surface the dashboard and must
+        // not queue an activation for startup either.
+        let mut gate = ActivationGate::new();
+        let args = vec![
+            "/usr/bin/mausVoice".to_string(),
+            AUTOSTART_HIDDEN_ARG.to_string(),
+        ];
+        assert_eq!(
+            secondary_launch_action(&args, &mut gate),
+            SecondaryLaunch::StayHidden
+        );
+        assert!(
+            !gate.mark_dashboard_ready(),
+            "an auto-launch must not leave an activation queued"
+        );
+    }
+
+    #[test]
+    fn a_manual_secondary_launch_activates_or_defers_by_readiness() {
+        let args = vec!["/usr/bin/mausVoice".to_string()];
+        let mut gate = ActivationGate::new();
+        assert_eq!(
+            secondary_launch_action(&args, &mut gate),
+            SecondaryLaunch::Defer
+        );
+        assert!(gate.mark_dashboard_ready());
+        assert_eq!(
+            secondary_launch_action(&args, &mut gate),
+            SecondaryLaunch::Activate
         );
     }
 
