@@ -1062,7 +1062,8 @@ mod tests {
         assert_ne!(pressed.inset(0.5), inner);
     }
 
-    /// An inset that would grow the shape, or is malformed, is refused.
+    /// An outset moves every vertex outward by the same distance along the deformed
+    /// contour, so the border follows a dent instead of a bounding box.
     #[test]
     fn an_outset_follows_the_deformed_contour_at_a_constant_vertex_distance() {
         for shape in [
