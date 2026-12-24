@@ -4,6 +4,7 @@ import { getRec } from "@maus-inc/utilities";
 import { getAppTargetRepo, getStorageRepo } from "../repos";
 import { AppTargetUpsertParams } from "../repos/app-target.repo";
 import { getAppState, produceAppState } from "../store";
+import type { AppState } from "../state/app.state";
 import { getIntl } from "../i18n";
 import { registerAppTargets } from "../utils/app.utils";
 import { sweepDanglingLocalAssignments } from "../utils/local-style/local-profile-tones.utils";
@@ -570,10 +571,33 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
 };
 
 /**
+ * The style a take stopped with, read once at its own stop.
+ *
+ * The three values move together because they describe one moment. A save that
+ * reads any of them later would describe a different recording.
+ */
+export type ManualStyleAtStop = {
+  toneId: string | null;
+  stylingMode: StylingMode;
+  /**
+   * The explicit-choice version at that moment, so a pick made while this take
+   * finalizes keeps its protection when the save clears.
+   */
+  choiceVersion: number;
+};
+
+/** The live values, for a save that is not deferred behind a take's finalize. */
+export const readManualStyleAtStop = (state: AppState): ManualStyleAtStop => ({
+  toneId: getManuallySelectedToneId(state),
+  stylingMode: getEffectiveStylingMode(state),
+  choiceVersion: state.local.explicitManualStyleChoiceVersion,
+});
+
+/**
  * Persist the live manual selection as the per-app tone at finalize.
  *
  * Source-of-truth contract:
- * - `getManuallySelectedToneId` reads the LIVE `user.selectedToneId`, which
+ * - `readManualStyleAtStop` reads the LIVE `user.selectedToneId`, which
  *   `applyWritingStyleSelection` updates on every switch channel. A switch
  *   made mid-dictation therefore reaches the live selection before stop
  *   fires, and `saveManualStyleForApp` writes that new tone to the app
@@ -581,23 +605,17 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
  *   ACTIVE utterance, not the saved default.
  * - Never read from any start-time snapshot here. Doing so would silently
  *   revert the user's mid-recording switch.
- * - A caller whose write is deferred past the stop passes the selection it
- *   captured at stop. Reading the live selection later would give this take's
- *   app the tone the user picked for the recording that started after it.
+ * - A caller whose write is deferred past the stop passes the snapshot it
+ *   read at stop. Reading live values later would give this take's app the
+ *   tone the user picked for the recording that started after it, and would
+ *   let the save clear the protection on that newer pick.
  *
  * Returns the persistence promise (already error-logged, never rejects)
  * so callers can await it; fire-and-forget callers are unaffected.
  */
 export const saveManualStyleForApp = async (
   appTarget: AppTarget,
-  /** The manual selection at stop; the live one when the call is not deferred. */
-  manualToneId: string | null = getManuallySelectedToneId(getAppState()),
-  /**
-   * The styling mode the utterance stopped in; the live one when the call is
-   * not deferred. A take passes its own, so a switch made while it finalizes
-   * cannot decide whether its style is saved.
-   */
-  stylingMode: StylingMode = getEffectiveStylingMode(getAppState()),
+  atStop: ManualStyleAtStop = readManualStyleAtStop(getAppState()),
   /**
    * Live cancellation of the take this save belongs to, if the save is deferred
    * behind its finalize. A cancelled take must not write its selection over the
@@ -605,14 +623,13 @@ export const saveManualStyleForApp = async (
    */
   isCancelled?: () => boolean,
 ): Promise<void> => {
-  if (stylingMode !== "manual") {
+  if (atStop.stylingMode !== "manual") {
     return;
   }
 
-  const choiceVersion = getExplicitManualStyleChoiceVersion();
   await setAppTargetToneIfChanged(
     appTarget.id,
-    manualToneId,
+    atStop.toneId,
     isCancelled,
   ).catch((error) => {
     getLogger().verbose(`Failed to save app style: ${error}`);
@@ -625,7 +642,7 @@ export const saveManualStyleForApp = async (
   // the same style.
   const stored =
     getRec(getAppState().appTargetById, appTarget.id)?.toneId ?? null;
-  if (stored === manualToneId) {
-    clearExplicitManualStyleChoiceIfVersion(choiceVersion);
+  if (stored === atStop.toneId) {
+    clearExplicitManualStyleChoiceIfVersion(atStop.choiceVersion);
   }
 };

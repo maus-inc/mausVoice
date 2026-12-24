@@ -19,6 +19,7 @@ import {
   setAppTargetTypingSpeed,
   setAppTargetInsertionMethod,
 } from "./app-target.actions";
+import type { ManualStyleAtStop } from "./app-target.actions";
 import { selectManualStyleNow } from "./user-style.actions";
 
 const { upsertAppTargetMock, listAppTargetsMock, getLoggerMock, invokeMock } =
@@ -139,6 +140,16 @@ beforeEach(() => {
   );
 });
 
+const atStop = (
+  toneId: string | null,
+  overrides: Partial<ManualStyleAtStop> = {},
+): ManualStyleAtStop => ({
+  toneId,
+  stylingMode: "manual",
+  choiceVersion: getAppState().local.explicitManualStyleChoiceVersion,
+  ...overrides,
+});
+
 const seededUser = () => {
   const user = getAppState().userById[LOCAL_USER_ID];
   if (!user) throw new Error("seedAppTarget must run first");
@@ -188,7 +199,10 @@ describe("saveManualStyleForApp", () => {
     seedAppTarget(target);
     seededUser().selectedToneId = "email";
 
-    await saveManualStyleForApp({ ...target, toneId: "default" }, "formal");
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      atStop("formal"),
+    );
 
     expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({ id: "app-1", toneId: "formal" }),
@@ -208,7 +222,7 @@ describe("saveManualStyleForApp", () => {
     upsertAppTargetMock.mockImplementationOnce(() => pending);
     const save = saveManualStyleForApp(
       { ...target, toneId: "default" },
-      "email",
+      atStop("email"),
     );
     try {
       await vi.waitFor(() =>
@@ -223,6 +237,25 @@ describe("saveManualStyleForApp", () => {
       release({ ...target, toneId: "email" });
       await Promise.allSettled([save]);
     }
+  });
+
+  it("keeps a pick made between the stop and a deferred save", async () => {
+    // The take stopped on "email", the person picked "formal" while it
+    // finalized, and only then did the deferred save run. It still writes this
+    // take's style, and it must not clear the newer pick.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+    selectManualStyleNow("email", "explicit");
+    const stop = atStop("email");
+    selectManualStyleNow("formal", "explicit");
+
+    await saveManualStyleForApp({ ...target, toneId: "default" }, stop);
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "email" }),
+    );
+    expect(getAppState().local.explicitManualStyleToneId).toBe("formal");
   });
 
   it("does not rewrite the app target when the live selection already matches", async () => {
@@ -246,7 +279,10 @@ describe("saveManualStyleForApp", () => {
     seedAppTarget(target);
     seededUser().selectedToneId = "default";
 
-    await saveManualStyleForApp({ ...target, toneId: "default" }, "default");
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      atStop("default"),
+    );
 
     expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({ id: "app-1", toneId: "default" }),
@@ -260,7 +296,10 @@ describe("saveManualStyleForApp", () => {
 
     // The snapshot says "default", which is stale; the row says "email", which
     // is what the take wants, so there is nothing to write.
-    await saveManualStyleForApp({ ...target, toneId: "default" }, "email");
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      atStop("email"),
+    );
 
     expect(upsertAppTargetMock).not.toHaveBeenCalled();
     expect(getAppState().appTargetById["app-1"]?.toneId).toBe("email");
@@ -276,8 +315,7 @@ describe("saveManualStyleForApp", () => {
 
     await saveManualStyleForApp(
       { ...target, toneId: "default" },
-      "default",
-      "manual",
+      atStop("default"),
       () => true,
     );
 
@@ -294,8 +332,7 @@ describe("saveManualStyleForApp", () => {
 
     await saveManualStyleForApp(
       { ...target, toneId: "email" },
-      "default",
-      "manual",
+      atStop("default"),
       () => false,
     );
 
@@ -315,8 +352,7 @@ describe("saveManualStyleForApp", () => {
 
     await saveManualStyleForApp(
       { ...target, toneId: "default" },
-      "email",
-      "manual",
+      atStop("email"),
     );
 
     expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(

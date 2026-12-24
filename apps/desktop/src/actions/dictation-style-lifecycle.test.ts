@@ -54,6 +54,7 @@ vi.mock("../utils/log.utils", () => ({
 
 import {
   loadManualStyleForCurrentApp,
+  readManualStyleAtStop,
   saveManualStyleForApp,
   setAppTargetTone,
 } from "./app-target.actions";
@@ -130,11 +131,7 @@ const stopTake = async (store: Awaited<ReturnType<typeof startTake>>) => {
   const finalizeTone = finalizeToneFor(store);
   const target = row(focusedAppId);
   if (target) {
-    await saveManualStyleForApp(
-      target,
-      getManuallySelectedToneId(getAppState()),
-      "manual",
-    );
+    await saveManualStyleForApp(target, readManualStyleAtStop(getAppState()));
   }
   return finalizeTone.id;
 };

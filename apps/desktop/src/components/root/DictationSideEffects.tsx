@@ -1758,6 +1758,7 @@ const readOpeningTakeState = (
   return {
     stylingModeAtStop: getEffectiveStylingMode(state),
     liveSelectedToneId,
+    explicitChoiceVersionAtStop: state.local.explicitManualStyleChoiceVersion,
     // Captured with the id it names, so a profile deleted or reused while the
     // take finalizes cannot turn a local selection into a cloud one.
     liveSelectionTone: toneSnapshot(state, liveSelectedToneId),
@@ -1944,6 +1945,11 @@ type DictationTake = CancellableDictationTake & {
   liveSelectionTone: ToneSnapshot;
   /** Styling mode at stop, for the same reason as the selection above. */
   stylingModeAtStop: StylingMode;
+  /**
+   * Explicit-choice version at stop, so a pick made while this take finalizes
+   * keeps its protection when the stop save clears it.
+   */
+  explicitChoiceVersionAtStop: number;
   /**
    * The local-data clear generation at capture. A clear while this take is
    * finalizing must stop its History write: the grant was given before it.
@@ -3204,8 +3210,11 @@ export const DictationSideEffects = () => {
         // mode it stopped in.
         await saveManualStyleForApp(
           appTarget,
-          take.liveSelectedToneId,
-          take.stylingModeAtStop,
+          {
+            toneId: take.liveSelectedToneId,
+            stylingMode: take.stylingModeAtStop,
+            choiceVersion: take.explicitChoiceVersionAtStop,
+          },
           // The save is deferred behind this take's finalize: a cancel that
           // lands while it waits must not write a selection nobody wants over
           // the one the next recording has already saved for this app.
@@ -3682,6 +3691,7 @@ export const DictationSideEffects = () => {
       const {
         stylingModeAtStop,
         liveSelectedToneId,
+        explicitChoiceVersionAtStop,
         liveSelectionTone,
         languageCode,
         isAgentMode,
@@ -3772,6 +3782,7 @@ export const DictationSideEffects = () => {
         liveSelectedToneId,
         liveSelectionTone,
         stylingModeAtStop,
+        explicitChoiceVersionAtStop,
         languageCode,
         pipelineTrace,
         lifecycle,
