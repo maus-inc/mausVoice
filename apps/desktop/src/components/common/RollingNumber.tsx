@@ -9,8 +9,8 @@ import {
 } from "react";
 import { visuallyHidden } from "../../styles/a11y";
 import {
+  easeOutCubic,
   odometer,
-  odometerBlurTransition,
   odometerRoll,
   odometerWheelEase,
   odometerWheelSeconds,
@@ -345,12 +345,14 @@ const DigitSlot = ({
               y: em(travel.targetCells * cellEm),
               // Keyframed so the blur starts with the delayed movement
               // instead of sitting blurred at rest during the stagger
-              // wait: sharp at both ends, peaking mid-roll.
+              // wait. The envelope spans the same step-scaled duration
+              // as the travel, so it peaks mid-roll and is sharp at
+              // both ends.
               filter: ["blur(0px)", `blur(${odometer.blurPx}px)`, "blur(0px)"],
             }}
             transition={{
               y: { duration, ease: odometerWheelEase, delay },
-              filter: { ...odometerBlurTransition, delay },
+              filter: { duration, ease: easeOutCubic, delay },
             }}
           >
             {travel.strip.map((glyph, index) => (

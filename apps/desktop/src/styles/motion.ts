@@ -125,11 +125,8 @@ export const odometerWheelSeconds = (steps: number) =>
 /** The Bencho overshoot curve: the digit passes its detent, then settles. */
 export const odometerWheelEase = [0.24, 1.34, 0.38, 1] as const;
 
-/** The smear a rolling strip carries, settling to sharp over `blurSeconds`. */
-export const odometerBlurTransition: Transition = {
-  duration: odometer.blurSeconds,
-  ease: easeOutCubic,
-};
+// The smear envelope reuses `easeOutCubic`; its duration is the wheel's own
+// travel time, so the blur peaks mid-roll and is sharp at both ends.
 
 /** Shared enter/exit language: fade with a small rise in, lift out. */
 export const riseVariants: Variants = {

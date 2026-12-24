@@ -71,7 +71,8 @@ a 1.5em column with a -0.25em vertical margin and a mask that fades the top
 and bottom 30% instead of clipping neighbours at a 1em edge. Travel runs on
 `odometerWheelEase` (cubic-bezier 0.24, 1.34, 0.38, 1) for 220ms on a
 one-step wheel plus 60ms per extra step, and the strip carries the
-reference 2px blur over 260ms while it rolls. `odometerWheelSpring` is gone.
+reference 2px blur envelope across the same travel time while it rolls.
+`odometerWheelSpring` is gone.
 
 The second correction aligned the static digit inside a rolling render, but
 the commit still swapped the whole number from segmented wheels to a plain

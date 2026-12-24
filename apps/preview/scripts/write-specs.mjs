@@ -1239,7 +1239,7 @@ does not flash intermediate numbers.
 - \`maxRollSeconds\` 0.9s: the longest a single wheel may take.
 - \`staggerSeconds\` 0.07s: right-to-left start offset, so the least significant changed digit leads.
 - \`commitBufferMs\` 180ms: slack between the last wheel landing and the snapshot commit, so the overshoot settles first.
-- \`blurSeconds\` 0.26s and \`blurPx\` 2: the smear a rolling strip carries while it travels, settling to sharp.
+- \`blurPx\` 2: the smear a rolling strip carries while it travels, peaking mid-roll and settling to sharp as the roll lands (the blur envelope spans the same step-scaled duration as the travel).
 - Digit width \`1ch\`: wheel viewport, matched to the tabular-nums digit advance.
 - Window height \`1.5em\` with a \`-0.25em\` vertical margin: the column reads as a 1em line, neighbours sit outside the window at rest, and a mask fades the top and bottom 30% so digits arrive and leave through a fade. Cells are 1.5em with the glyph centred.
 

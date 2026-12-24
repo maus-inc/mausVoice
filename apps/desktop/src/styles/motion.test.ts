@@ -13,7 +13,6 @@ import {
   fadeVariants,
   layoutTransition,
   odometer,
-  odometerBlurTransition,
   odometerRoll,
   odometerRollEase,
   odometerWheelEase,
@@ -117,10 +116,6 @@ describe("motion profiles", () => {
   it("overshoots the detent on the Bencho curve and smears briefly while rolling", () => {
     expect([...odometerWheelEase]).toEqual([0.24, 1.34, 0.38, 1]);
     expect(odometerWheelEase[1]).toBeGreaterThan(1);
-    expect(odometer.blurSeconds).toBe(0.26);
     expect(odometer.blurPx).toBe(2);
-    expect(odometerBlurTransition).toMatchObject({
-      duration: odometer.blurSeconds,
-    });
   });
 });
