@@ -74,3 +74,32 @@ wrapper builds the pill. `install-desktop-linux-deps.sh` already installs it and
 An AppImage user on a distribution without layer-shell still gets the Tauri
 overlay. That gap is visible in `apps/docs` and in the log line, not silent in
 the packaging step.
+
+## Verification
+
+Measured on the `mausvoice-linux-x64` artifact of `Build Desktop (Linux (x64))`
+for head `aae7a6a`, not on a local build.
+
+- `dpkg-deb -f mausVoice_0.1.6_amd64.deb Depends` prints
+  `libgtk-layer-shell0, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0`.
+  The configured entry extends the defaults, as the Context section predicts.
+- `dpkg-deb -c` lists `usr/lib/mausVoice/resources/mausvoice-gtk-pill` with mode
+  `-rwxr-xr-x` and size 1505128.
+- The rpm header holds the string `libgtk-layer-shell.so.0()(64bit)`.
+- The AppImage squashfs starts at byte 944632, uses zstd compression, and its
+  tree holds `/usr/lib/mausVoice/resources/mausvoice-gtk-pill`.
+- `readelf -d` lists `libgtk-layer-shell.so.0` among `NEEDED` in both payload
+  copies, so the declared dependency names the library the binary loads.
+- Each copy ran under `Xvfb :99` at 1280x800x24 with `GDK_BACKEND=x11`. It mapped
+  a 600x396 window at +340+430 with `Map State: IsViewable`, printed
+  `{"type":"ready"}` and a `position_changed` rect, and exited 0 after
+  `{"type":"quit"}`.
+
+The two payload copies are not byte identical (sha256 `7e20228b...` in the deb,
+`6ef0bf1e...` in the AppImage). The AppImage copy carries
+`RUNPATH: $ORIGIN`, which the deb copy lacks, because linuxdeploy patches the
+AppImage payload so it resolves libraries from the bundle. Neither copy bundles
+`libgtk-layer-shell`, which is the behaviour the Decision section records.
+
+Wayland with layer-shell support was not exercised. This sandbox has no
+compositor, so only the X11 window path ran.
