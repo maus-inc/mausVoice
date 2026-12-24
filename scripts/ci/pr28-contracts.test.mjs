@@ -272,6 +272,7 @@ const PATHS = [
   ["gtkState", "packages/rust_gtk_pill/src/state.rs"],
   ["windowsState", "packages/rust_windows_pill/src/state.rs"],
   ["sharedPill", "packages/rust_pill_shared/src/lib.rs"],
+  ["sharedRedraw", "packages/rust_pill_shared/src/redraw.rs"],
   ["sharedIndicator", "packages/rust_pill_shared/src/indicator.rs"],
   ["sharedMessages", "packages/rust_pill_shared/src/messages.rs"],
   ["sharedHover", "packages/rust_pill_shared/src/hover.rs"],
@@ -1895,8 +1896,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
       source.sharedPill,
       /if alpha <= 0\.0 && pulsing <= 0\.0 \{\s*return None;/,
     );
+    // The liveness check now lives once in the shared redraw predicate that
+    // every backend calls, and the draw paths keep their own checks.
     for (const src of [
-      source.windowsState,
+      source.sharedRedraw,
       source.windowsDraw,
       source.macDraw,
     ]) {

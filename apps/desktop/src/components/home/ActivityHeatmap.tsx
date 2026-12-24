@@ -401,25 +401,12 @@ type HoveredCell = {
 const TOOLTIP_TOUCH_OPEN_MS = 700;
 const TOOLTIP_TOUCH_CLOSE_MS = 1500;
 
-const ActivityHeatmapGrid = ({
-  grid,
-  colors,
-  accessibleSummary,
-  weekdayRows,
-  describeCell,
-  prefersReducedMotion,
-}: {
-  grid: ActivityGrid;
-  colors: HeatmapColors;
-  accessibleSummary: string;
-  weekdayRows: WeekdayRow[];
-  describeCell: CellDescription;
-  prefersReducedMotion: boolean;
-}) => {
-  const theme = useTheme();
+const useHeatmapTooltip = (
+  gridRef: React.RefObject<HTMLDivElement | null>,
+  prefersReducedMotion: boolean,
+) => {
   const [hovered, setHovered] = useState<HoveredCell | null>(null);
   const [open, setOpen] = useState(false);
-  const gridRef = useRef<HTMLDivElement | null>(null);
   const touchOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -515,6 +502,142 @@ const ActivityHeatmapGrid = ({
     }, TOOLTIP_TOUCH_CLOSE_MS);
   };
 
+  return {
+    hovered,
+    open,
+    setOpen,
+    tooltipSlotProps,
+    handlers: {
+      onMouseOver: handleMouseOver,
+      onMouseOut: handleMouseOut,
+      onTouchStart: handleTouchStart,
+      onTouchEnd: handleTouchEnd,
+      onTouchCancel: handleTouchEnd,
+    },
+  };
+};
+
+const HeatmapCells = ({
+  grid,
+  colors,
+}: {
+  grid: ActivityGrid;
+  colors: HeatmapColors;
+}) => {
+  const theme = useTheme();
+  return (
+    <>
+      {grid.weeks.flatMap((week, weekIndex) =>
+        week.map((cell, dayIndex) => (
+          <Box
+            key={cell.localDate}
+            aria-hidden="true"
+            data-date={cell.localDate}
+            data-word-count={cell.wordCount}
+            data-intensity={cell.intensity}
+            data-future={cell.isFuture ? "true" : undefined}
+            data-testid="activity-day"
+            sx={{
+              gridColumn: weekIndex + 1,
+              gridRow: dayIndex + 1,
+              width: activityHeatmapGeometry.cellSize,
+              height: activityHeatmapGeometry.cellSize,
+              borderRadius: CELL_BORDER_RADIUS,
+              bgcolor: cell.isFuture
+                ? "transparent"
+                : colors[compactIntensity(cell.intensity)],
+              outline: cell.isToday
+                ? `1px solid ${theme.palette.text.secondary}`
+                : "none",
+              outlineOffset: 1,
+              pointerEvents: cell.isFuture ? "none" : "auto",
+              transformOrigin: "center",
+              transition: cssTransition(
+                "transform",
+                duration.fast,
+                easeOutQuint,
+              ),
+              "@media (hover: hover) and (pointer: fine)": cell.isFuture
+                ? {}
+                : {
+                    "&:hover": {
+                      transform: `scale(${activityHeatmapGeometry.cellHoverScale})`,
+                      outline: `1px solid ${theme.palette.text.primary}`,
+                      zIndex: 1,
+                    },
+                  },
+              "@media (prefers-reduced-motion: reduce)": {
+                transition: "none",
+                "&:hover": { transform: "none" },
+              },
+            }}
+          />
+        )),
+      )}
+    </>
+  );
+};
+
+const HeatmapTooltip = ({
+  hovered,
+  open,
+  onClose,
+  describeCell,
+  slotProps,
+}: {
+  hovered: HoveredCell | null;
+  open: boolean;
+  onClose: () => void;
+  describeCell: CellDescription;
+  slotProps: TooltipProps["slotProps"];
+}) => (
+  <Tooltip
+    key={hovered?.date ?? "none"}
+    open={open}
+    onClose={onClose}
+    title={hovered ? describeCell(hovered.date, hovered.wordCount) : ""}
+    arrow
+    placement="top"
+    disableInteractive
+    disableHoverListener
+    enterDelay={0}
+    enterNextDelay={0}
+    leaveDelay={0}
+    slotProps={slotProps}
+  >
+    <Box
+      aria-hidden="true"
+      sx={{
+        position: "absolute",
+        left: hovered?.left ?? 0,
+        top: hovered?.top ?? 0,
+        width: hovered?.width ?? 0,
+        height: hovered?.height ?? 0,
+        pointerEvents: "none",
+      }}
+    />
+  </Tooltip>
+);
+
+const ActivityHeatmapGrid = ({
+  grid,
+  colors,
+  accessibleSummary,
+  weekdayRows,
+  describeCell,
+  prefersReducedMotion,
+}: {
+  grid: ActivityGrid;
+  colors: HeatmapColors;
+  accessibleSummary: string;
+  weekdayRows: WeekdayRow[];
+  describeCell: CellDescription;
+  prefersReducedMotion: boolean;
+}) => {
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const { hovered, open, setOpen, tooltipSlotProps, handlers } =
+    useHeatmapTooltip(gridRef, prefersReducedMotion);
+
   return (
     <ActivityHeatmapFrame
       weekdayRows={weekdayRows}
@@ -525,86 +648,17 @@ const ActivityHeatmapGrid = ({
         ref={gridRef}
         role="img"
         aria-label={accessibleSummary}
-        onMouseOver={handleMouseOver}
-        onMouseOut={handleMouseOut}
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
-        onTouchCancel={handleTouchEnd}
+        {...handlers}
         sx={heatmapGridSx(grid.weeks.length)}
       >
-        {grid.weeks.flatMap((week, weekIndex) =>
-          week.map((cell, dayIndex) => (
-            <Box
-              key={cell.localDate}
-              aria-hidden="true"
-              data-date={cell.localDate}
-              data-word-count={cell.wordCount}
-              data-intensity={cell.intensity}
-              data-future={cell.isFuture ? "true" : undefined}
-              data-testid="activity-day"
-              sx={{
-                gridColumn: weekIndex + 1,
-                gridRow: dayIndex + 1,
-                width: activityHeatmapGeometry.cellSize,
-                height: activityHeatmapGeometry.cellSize,
-                borderRadius: CELL_BORDER_RADIUS,
-                bgcolor: cell.isFuture
-                  ? "transparent"
-                  : colors[compactIntensity(cell.intensity)],
-                outline: cell.isToday
-                  ? `1px solid ${theme.palette.text.secondary}`
-                  : "none",
-                outlineOffset: 1,
-                pointerEvents: cell.isFuture ? "none" : "auto",
-                transformOrigin: "center",
-                transition: cssTransition(
-                  "transform",
-                  duration.fast,
-                  easeOutQuint,
-                ),
-                "@media (hover: hover) and (pointer: fine)": cell.isFuture
-                  ? {}
-                  : {
-                      "&:hover": {
-                        transform: `scale(${activityHeatmapGeometry.cellHoverScale})`,
-                        outline: `1px solid ${theme.palette.text.primary}`,
-                        zIndex: 1,
-                      },
-                    },
-                "@media (prefers-reduced-motion: reduce)": {
-                  transition: "none",
-                  "&:hover": { transform: "none" },
-                },
-              }}
-            />
-          )),
-        )}
-        <Tooltip
-          key={hovered?.date ?? "none"}
+        <HeatmapCells grid={grid} colors={colors} />
+        <HeatmapTooltip
+          hovered={hovered}
           open={open}
           onClose={() => setOpen(false)}
-          title={hovered ? describeCell(hovered.date, hovered.wordCount) : ""}
-          arrow
-          placement="top"
-          disableInteractive
-          disableHoverListener
-          enterDelay={0}
-          enterNextDelay={0}
-          leaveDelay={0}
+          describeCell={describeCell}
           slotProps={tooltipSlotProps}
-        >
-          <Box
-            aria-hidden="true"
-            sx={{
-              position: "absolute",
-              left: hovered?.left ?? 0,
-              top: hovered?.top ?? 0,
-              width: hovered?.width ?? 0,
-              height: hovered?.height ?? 0,
-              pointerEvents: "none",
-            }}
-          />
-        </Tooltip>
+        />
       </Box>
     </ActivityHeatmapFrame>
   );
