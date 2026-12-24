@@ -15,8 +15,8 @@ import {
   odometer,
   odometerRoll,
   odometerRollEase,
+  odometerWheelEase,
   odometerWheelSeconds,
-  odometerWheelSpring,
   pressScale,
   pressTransition,
   riseVariants,
@@ -87,17 +87,18 @@ describe("motion profiles", () => {
     expect(reduced.opacity).toBe(skeletonPulse.minOpacity);
   });
 
-  it("keeps the refined odometer timing and a wheel that settles without a bounce", () => {
+  it("keeps the Bencho odometer timing: a 220ms one-step wheel, scaled per extra step", () => {
     expect(odometer.settleMs).toBeGreaterThanOrEqual(1200);
     expect(odometer.settleMs).toBeLessThanOrEqual(1600);
     expect(odometer.staggerSeconds).toBeGreaterThanOrEqual(0.06);
     expect(odometer.staggerSeconds).toBeLessThanOrEqual(0.09);
-    expect(odometer.rollSeconds).toBeGreaterThanOrEqual(0.5);
-    expect(odometer.rollSeconds).toBeLessThanOrEqual(0.75);
+    expect(odometer.rollSeconds).toBe(0.22);
     expect(odometer.stepSeconds).toBeGreaterThanOrEqual(0.05);
-    expect(odometer.stepSeconds).toBeLessThanOrEqual(0.1);
-    expect(odometer.maxRollSeconds).toBeGreaterThanOrEqual(1.2);
-    expect(odometer.maxRollSeconds).toBeLessThanOrEqual(1.6);
+    expect(odometer.stepSeconds).toBeLessThanOrEqual(0.075);
+    expect(odometer.maxRollSeconds).toBeGreaterThanOrEqual(
+      odometer.rollSeconds + 8 * odometer.stepSeconds,
+    );
+    expect(odometer.maxRollSeconds).toBeLessThanOrEqual(1);
     expect(odometerRoll.duration).toBe(odometer.rollSeconds);
     expect(odometerRoll).not.toHaveProperty("type", "spring");
     expect(odometerRollEase[1]).toBeLessThanOrEqual(1);
@@ -112,10 +113,9 @@ describe("motion profiles", () => {
     expect(odometerWheelSeconds(40)).toBe(odometer.maxRollSeconds);
   });
 
-  it("settles the wheel on a small spring so the stop is not abrupt", () => {
-    expect(odometerWheelSpring.type).toBe("spring");
-    expect(odometerWheelSpring.visualDuration).toBe(odometer.rollSeconds);
-    expect(odometerWheelSpring.bounce).toBeGreaterThan(0);
-    expect(odometerWheelSpring.bounce).toBeLessThanOrEqual(0.3);
+  it("overshoots the detent on the Bencho curve and smears briefly while rolling", () => {
+    expect([...odometerWheelEase]).toEqual([0.24, 1.34, 0.38, 1]);
+    expect(odometerWheelEase[1]).toBeGreaterThan(1);
+    expect(odometer.blurPx).toBe(2);
   });
 });
