@@ -115,6 +115,12 @@ A toast, a dismissal, a stage label, a flame or a locate request are separate
 records and take a control slot each, so a stage label arriving after a
 snapshot cannot erase the conversation the pill has not drawn yet.
 
+The direct path needs the same check the drain makes. A write that returns
+success only says the frame reached the pipe, so a clear sent after the reader
+stopped would leave its declaration open with nothing left to answer it, and the
+position latch would stay closed for the launch. A live reader keeps the
+declaration, because its next report may describe the row the clear deleted.
+
 A pill that has not reported ready is also stopped when the app exits. The
 ordinary case needs nothing: the stdin reader starts before the ready record is
 written, and the shared reader turns end of stream into a quit, so closing the

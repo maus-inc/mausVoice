@@ -625,7 +625,18 @@ impl PillStartup {
         };
         match pill {
             Some(pill) => match send_to_pill(&pill, message, kind) {
-                Ok(()) => Routed::Delivered,
+                Ok(()) => {
+                    // A write that succeeds only says the frame reached the
+                    // pipe. A clear whose reader has already stopped can never
+                    // be answered, so the declaration it carries would keep the
+                    // position latch closed for the rest of the launch. A live
+                    // reader keeps it, because its next report may describe the
+                    // position the clear deleted.
+                    if !pill.reader_running.load(Ordering::Acquire) {
+                        withdraw_queued_erase(message);
+                    }
+                    Routed::Delivered
+                }
                 Err(err) => Routed::Failed(err),
             },
             None => Routed::NoPill,
@@ -3628,6 +3639,23 @@ mod pill_startup_state_tests {
         })
     }
 
+    // Spawns `cat`, which is not present on every platform the app ships.
+    #[cfg(unix)]
+    fn pill_with_stdin(reader_running: bool) -> Arc<super::PillProcess> {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn the child the direct write goes to");
+        let stdin = child.stdin.take().expect("piped stdin");
+        Arc::new(super::PillProcess {
+            _child: std::sync::Mutex::new(child),
+            stdin: std::sync::Mutex::new(Some(stdin)),
+            reader_running: std::sync::atomic::AtomicBool::new(reader_running),
+        })
+    }
+
     #[cfg(unix)]
     fn reap(process: &Arc<super::PillProcess>) {
         let mut child = process
@@ -3636,6 +3664,67 @@ mod pill_startup_state_tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    // Spawns `cat`, which is not present on every platform the app ships.
+    #[cfg(unix)]
+    #[test]
+    fn a_direct_clear_after_the_reader_stopped_withdraws_its_declaration() {
+        // The write succeeds because the child still holds its end of the pipe,
+        // but no report can ever answer the clear. Left declared, the latch
+        // would drop every later position save for the rest of the launch.
+        let _turn = crate::pill_position::take_latch();
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = PillStartup::new();
+        startup.settle_ready(&handle);
+        let process = pill_with_stdin(false);
+        handle.manage(process.clone());
+        let declaration = crate::pill_position::declare_erase_for_test();
+
+        assert_eq!(
+            startup.deliver(
+                &handle,
+                &format!(r#"{{"type":"forget_position","ack":{declaration}}}"#),
+                PillMessageKind::Control,
+            ),
+            Routed::Delivered
+        );
+        assert!(
+            !crate::pill_position::outstanding_erases().contains(&declaration),
+            "a clear no reader can answer must withdraw its declaration"
+        );
+        reap(&process);
+    }
+
+    // Spawns `cat`, which is not present on every platform the app ships.
+    #[cfg(unix)]
+    #[test]
+    fn a_direct_clear_with_a_live_reader_keeps_its_declaration() {
+        // The pill may already have a report buffered that describes the row the
+        // clear deleted, and the latch is what stops that report putting it back.
+        let _turn = crate::pill_position::take_latch();
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = PillStartup::new();
+        startup.settle_ready(&handle);
+        let process = pill_with_stdin(true);
+        handle.manage(process.clone());
+        let declaration = crate::pill_position::declare_erase_for_test();
+
+        assert_eq!(
+            startup.deliver(
+                &handle,
+                &format!(r#"{{"type":"forget_position","ack":{declaration}}}"#),
+                PillMessageKind::Control,
+            ),
+            Routed::Delivered
+        );
+        assert!(
+            crate::pill_position::outstanding_erases().contains(&declaration),
+            "a clear a live reader can still answer keeps its declaration"
+        );
+        reap(&process);
     }
 
     // Spawns `cat`, which is not present on every platform the app ships.
