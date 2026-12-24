@@ -51,14 +51,14 @@ describe("pillBuildTargetsFor", () => {
   });
 });
 
-describe("Linux packages ship a spawnable pill", () => {
-  const bundle = JSON.parse(
-    readFileSync(
-      join(repoRoot, "apps/desktop/src-tauri/tauri.conf.json"),
-      "utf8",
-    ),
-  ).bundle;
+const bundle = JSON.parse(
+  readFileSync(
+    join(repoRoot, "apps/desktop/src-tauri/tauri.conf.json"),
+    "utf8",
+  ),
+).bundle;
 
+describe("Linux packages ship a spawnable pill", () => {
   it("packages the resources directory the pill is copied into", () => {
     expect(bundle.resources).toContain("resources/*");
   });
@@ -71,6 +71,16 @@ describe("Linux packages ship a spawnable pill", () => {
     expect(bundle.linux.rpm.depends).toContain(
       "libgtk-layer-shell.so.0()(64bit)",
     );
+  });
+});
+
+describe("Linux packages declare every library the app binary loads", () => {
+  it("makes the deb depend on libxdo3, which enigo links against", () => {
+    expect(bundle.linux.deb.depends).toContain("libxdo3");
+  });
+
+  it("makes the rpm require the 64-bit libxdo soname", () => {
+    expect(bundle.linux.rpm.depends).toContain("libxdo.so.3()(64bit)");
   });
 });
 

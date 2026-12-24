@@ -53,10 +53,10 @@
     "resources": ["resources/*", "binaries/onnxruntime/"],
     "linux": {
       "deb": {
-        "depends": ["libgtk-layer-shell0"]
+        "depends": ["libgtk-layer-shell0", "libxdo3"]
       },
       "rpm": {
-        "depends": ["libgtk-layer-shell.so.0()(64bit)"]
+        "depends": ["libgtk-layer-shell.so.0()(64bit)", "libxdo.so.3()(64bit)"]
       }
     },
     "macOS": {

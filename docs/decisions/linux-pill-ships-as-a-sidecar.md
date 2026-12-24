@@ -1,4 +1,4 @@
-# Linux ships the GTK pill as a sidecar and declares layer-shell as a package dependency
+# Linux ships the GTK pill as a sidecar and declares the native libraries its binaries load
 
 Date: 2026-12-23
 Status: accepted
@@ -37,6 +37,13 @@ Runtime package names differ per distribution: `libgtk-layer-shell0` on Debian
 bookworm (0.8.0-1) and Ubuntu jammy (0.7.0-1), `gtk-layer-shell` on Fedora. The
 AppImage has no dependency metadata at all.
 
+The same gap hides a second library. enigo 0.1, which the app uses for X11
+input, links `libxdo.so.3` into the app binary. Tauri's deb bundler does not
+bundle it and does not derive a dependency from the ELF, so a clean Debian 12
+install of the package died at the loader with
+`libxdo.so.3: cannot open shared object file`. linuxdeploy does bundle the
+library into the AppImage, which is why only the deb and the rpm were affected.
+
 ## Decision
 
 `prepare-sidecars.mjs` selects pill binaries through
@@ -56,6 +63,12 @@ Tauri declares every other rpm dependency and staying valid on distributions
 that name the package differently. Both shipped Linux targets are 64-bit, so
 one entry covers both.
 
+The deb declares `libxdo3` and the rpm requires `libxdo.so.3()(64bit)` for the
+same reason: the app binary loads the library, and the package metadata is the
+only place that can promise it exists. Declaring it is the fix, not removing
+enigo, because enigo 0.1 is what simulates the keystrokes that insert a
+transcript on X11.
+
 The AppImage is documented, not bundled. It ships the binary and relies on the
 host for the library, so `apps/docs` names the package per distribution. Copying
 a distribution `.so` into the AppImage was rejected: it would need an rpath on
@@ -74,6 +87,10 @@ wrapper builds the pill. `install-desktop-linux-deps.sh` already installs it and
 An AppImage user on a distribution without layer-shell still gets the Tauri
 overlay. That gap is visible in `apps/docs` and in the log line, not silent in
 the packaging step.
+
+A packaged install now starts on a clean Debian 12. Before the `libxdo3` entry
+it did not: the loader refused the app binary before any of the app's own code
+ran, which no amount of pill packaging could have fixed.
 
 ## Verification
 
@@ -102,5 +119,45 @@ The two payload copies are not byte identical (sha256 `7e20228b...` in the deb,
 AppImage payload so it resolves libraries from the bundle. Neither copy bundles
 `libgtk-layer-shell`, which is the behaviour the Decision section records.
 
-Wayland with layer-shell support was not exercised. This sandbox has no
-compositor, so only the X11 window path ran.
+### Debian 12 packaged-install acceptance
+
+Run after the measurements above, on the same `mausvoice-linux-x64` artifact,
+because an X11 window from a payload copy is not a package install.
+
+- `debootstrap bookworm /tmp/d12` produced Debian 12.15. `apt-get install
+  /tmp/mausVoice.deb` resolved the declared dependencies from bookworm:
+  `libgtk-layer-shell0 0.8.0-1`, `libayatana-appindicator3-1 0.5.92-1`,
+  `libwebkit2gtk-4.1-0 2.50.6-1~deb12u2`, `libgtk-3-0`.
+- `dpkg -s maus-voice` reported `Version: 0.1.6` and `Status: install ok
+  installed`, and `dpkg -V maus-voice` reported no modified file.
+- `ldd /usr/bin/mausVoice` before the `libxdo3` entry reported
+  `libxdo.so.3 => not found`, and running the binary printed
+  `/usr/bin/mausVoice: error while loading shared libraries: libxdo.so.3:
+  cannot open shared object file`. After installing `libxdo3
+  1:3.20160805.1-5`, `ldd` reported no unresolved library for either binary.
+- The app then ran under `Xvfb :90` at 1280x800x24 and stayed alive until the
+  20 second timeout killed it, logging `=== mausVoice Startup ===`,
+  `[startup] Version: 0.1.6`, `[startup] OS: linux` and
+  `[startup] Building Tauri application...`.
+- sway 1.7 ran with `WLR_BACKENDS=headless`, `WLR_RENDERER=pixman` and
+  `LIBSEAT_BACKEND=builtin` as an unprivileged user, and the installed pill ran
+  with `GDK_BACKEND=wayland`. The compositor logged
+  `new layer surface: namespace mausvoice-pill layer 3 anchor 2 size 600x362
+  margin 0,0,8,0`, which is the overlay layer, the bottom anchor and the
+  configured margin. The surface was destroyed when the pill received `quit`,
+  and a `grim` capture of the output shows the capsule and its waveform.
+- The pill printed `{"type":"ready"}` and exited 0. Idle hides the surface and
+  a `phase` message of `recording` maps it again, which the compositor logged
+  as a second create at 8.005 seconds.
+
+The `libxdo3` entry and its rpm counterpart are therefore verified by the
+loader and by a running app, not only by the metadata.
+
+### What these runs do not cover
+
+The sway run uses the headless backend and pixman, so it exercises the
+layer-shell protocol path without a GPU or a desktop session. It also does not
+cover the XWayland fallback that the pill takes on a compositor without
+layer-shell, which needs a compositor that lacks the protocol. A real
+distribution install was only run on Debian 12 x86_64; the aarch64 packages were
+inspected, not installed.
