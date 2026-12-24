@@ -4,9 +4,9 @@ import { Box } from "@mui/material";
  * The pill at rest beside the same pill meeting a window edge.
  *
  * A sentence cannot show a squeeze, and the row's own copy can only say what
- * happens. This draws it: the left shape is the pill at rest, the right is what
- * the pill becomes against the 1px line that stands for the window edge: narrower
- * and slightly taller, which is what the renderers actually paint.
+ * happens. This draws it. The left shape is the pill at rest. The right shape is
+ * the pill pressed against a 1px line that stands for the window edge: it is
+ * narrower and slightly taller, which is what the renderers actually paint.
  *
  * The two shapes are drawn at the proportions measured from the captured paint
  * frames rather than chosen for looks, and `PillEdgePicture.test.tsx` holds them
@@ -14,7 +14,7 @@ import { Box } from "@mui/material";
  * would then turn the control off expecting a bigger change than they get.
  *
  * Geometry, not illustration: outline only, one weight, the palette's own
- * muted ink, no fill, no gradient, no shadow. It is static and responses
+ * muted ink, no fill, no gradient, no shadow. It is static and responds to
  * nothing, because the control changes a future event rather than playing one
  * now, and it is `aria-hidden` because the row's label already says the meaning
  * in words.
