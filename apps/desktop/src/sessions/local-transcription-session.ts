@@ -187,10 +187,32 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       }
       void this.downloadThenAttach(state.settings.aiTranscription, attach);
     } catch (error) {
+      if (this.dropSupersededOutcome(scope, "while it started")) {
+        return;
+      }
       // The buffered startup audio is dropped, because there is no span path
       // left to replay it into.
       this.reportStartFailure(error);
     }
+  }
+
+  /**
+   * True once a later take re-armed the scope, so this take's outcome is void.
+   *
+   * The warning list, the stream and the log line all belong to the take that
+   * now owns the session, so a superseded outcome must touch none of them.
+   */
+  private dropSupersededOutcome(
+    scope: SessionAbortScope,
+    reason: string,
+  ): boolean {
+    if (scope === this.abortScope) {
+      return false;
+    }
+    getLogger().info(
+      `[local-session] a later take replaced this one ${reason}; ignoring the outcome`,
+    );
+    return true;
   }
 
   /**
@@ -216,13 +238,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       failed = true;
       failure = error;
     }
-    if (input.scope !== this.abortScope) {
-      // A later take re-armed the scope while the download ran. Its outcome
-      // belongs to a take that ended, so it must not append a warning to the
-      // replacement's list or release the stream the replacement now owns.
-      getLogger().info(
-        "[local-session] a later take replaced this one while the model downloaded; ignoring the outcome",
-      );
+    if (this.dropSupersededOutcome(input.scope, "while the model downloaded")) {
       return;
     }
     if (failed) {
@@ -241,10 +257,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
    */
   private attachPretranscriber(input: PretranscriberAttach): void {
     try {
-      if (input.scope !== this.abortScope) {
-        getLogger().info(
-          "[local-session] a later take replaced this one while the model warmed; skipping pretranscription",
-        );
+      if (this.dropSupersededOutcome(input.scope, "while the model warmed")) {
         return;
       }
       if (input.scope.isAborted || this.finalizeStarted) {

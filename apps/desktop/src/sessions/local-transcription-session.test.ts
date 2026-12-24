@@ -269,6 +269,36 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     );
   });
 
+  it("ignores a superseded take's start failure instead of reporting it on the replacement", async () => {
+    // `readModelStatus` is awaited inside `onRecordingStart`. A later take can
+    // re-arm the scope while it is in flight, and reporting that failure then
+    // would append the warning to the replacement's list and release the
+    // stream the replacement now owns.
+    let rejectStatus: (error: Error) => void = () => {};
+    mocks.getModelStatus.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStatus = reject;
+        }),
+    );
+    const session = makeSession();
+    const first = session.onRecordingStart(RATE);
+    await vi.waitFor(() =>
+      expect(mocks.getModelStatus).toHaveBeenCalledTimes(1),
+    );
+
+    await session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.pretranscriberRates).toEqual([RATE]));
+    mocks.loggerWarning.mockClear();
+    mocks.unlisten.mockClear();
+
+    rejectStatus(new Error("status failed after replacement"));
+    await first;
+
+    expect(mocks.loggerWarning).not.toHaveBeenCalled();
+    expect(mocks.unlisten).not.toHaveBeenCalled();
+  });
+
   it("ignores a superseded take's download failure instead of tearing down its replacement", async () => {
     // The download runs detached, so it can reject after the next take armed
     // its own scope. Reporting that failure on the shared session would append
