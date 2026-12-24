@@ -443,7 +443,6 @@ impl PillState {
         )
     }
 
-    /// The transcript waiting for a review decision, if there is one.
     /// Session, mode, conversation and pending review. A change to any of these
     /// makes buttons drawn before it stale.
     pub(crate) fn panel_identity(&self) -> (bool, String, Option<String>, Option<String>) {
@@ -455,6 +454,7 @@ impl PillState {
         )
     }
 
+    /// The transcript waiting for a review decision, if there is one.
     pub(crate) fn pending_review_id(&self) -> Option<String> {
         self.assistant_review
             .borrow()
