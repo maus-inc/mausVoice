@@ -47,7 +47,8 @@ unsafe fn set_window_origin(window: id, origin: NSPoint) {
     let _: () = msg_send![window, setFrameOrigin:origin];
 }
 
-/// Converts a point from view coords to window coords.
+/// Converts a point from window coords (bottom-up, as `locationInWindow` reports) into
+/// the flipped view's coords, where y is measured down from the window top.
 unsafe fn convert_point_to_view(view: id, point: NSPoint) -> NSPoint {
     msg_send![view, convertPoint:point fromView:nil]
 }
@@ -2410,8 +2411,9 @@ fn is_boundary_window(layer: i32, owner: i32, number: i32, own_window: i32) -> b
 /// Window-owner names that belong to the desktop rather than to an application.
 ///
 /// The desktop fills the monitor exactly as a fullscreen application does, so extent
-/// cannot separate them; `kCGWindowOwnerName` can, because the desktop is owned by the
-/// window server and a fullscreen video belongs to the player.
+/// cannot separate them; `kCGWindowOwnerName` can, because the wallpaper is drawn by a
+/// system process rather than by the application in front, and a fullscreen video
+/// belongs to the player.
 ///
 /// `Finder` must not be listed, and once was. Finder owns every Finder window under
 /// the same owner name, so listing it made every folder window read as the shell and
@@ -2587,7 +2589,11 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, elapsed: f64, n
             // so the window the list reports for the pill is the one skipped -- and no
             // other window of this process is. Negative is AppKit's "not on screen",
             // which no list entry matches, so the exclusion simply does nothing then.
-            let own_window: i32 = msg_send![window, windowNumber];
+            // AppKit's `windowNumber` is an `NSInteger`; reading it as `i32` only worked
+            // because the ids are small. Read the width it is declared with, then narrow
+            // to the id type the list reports.
+            let own_window: isize = msg_send![window, windowNumber];
+            let own_window = own_window as i32;
             let contact = rust_pill_shared::boundary::window_contact(
                 pill_rect,
                 foreground_window_at(probe, pill_rect, monitor, own_window),
