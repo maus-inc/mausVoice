@@ -1,0 +1,42 @@
+# WebView2 reveal probe
+
+This probe hosts the built preview app in the real WebView2 runtime, reads the
+computed `::-ms-reveal` rule of the backup password field, and compares captures
+with the suppression on and off. It exists because jsdom cannot tell whether Edge
+draws a native reveal control.
+
+The CI path is the `Verify WebView2 password reveal` workflow, which runs on
+`windows-2022`, builds the workspace, runs the probe and uploads the captures.
+
+## Run locally
+
+You need Windows, the WebView2 runtime, the .NET 8 SDK and a built preview app.
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm run build
+dotnet run --project scripts/verify/webview2 -c Release
+```
+
+The probe maps `apps/preview/dist` to `https://mausvoice.preview/`, opens the
+backup dialog, enters text through `Input.insertText`, captures the field while
+it is masked, restores the native rule to capture the control, and clicks the
+toggle. Captures land in a `captures` folder beside the built binaries,
+which `dotnet run` reports as it starts.
+
+The exit code is `0` when every check passes and `1` otherwise. Each check is
+printed with its measurement, and the decision record
+`docs/decisions/edge-password-reveal-suppressed-per-input.md` explains what the
+numbers mean.
+
+## What the checks cover
+
+- The engine supports the selector, so a passing run is not a silent no-op on a
+  browser that ignores the rule.
+- The rule that hides the control is the scoped one, and it does not reach a
+  password input outside the field.
+- The custom toggle is present, the field starts masked with a value, and the
+  toggle changes the input to `text`.
+- Inside a band at the input's right edge, two suppressed frames match and the
+  frame with the native rule restored differs. The band excludes the text and
+  caret area, so a caret blink cannot pass for a reveal control.
