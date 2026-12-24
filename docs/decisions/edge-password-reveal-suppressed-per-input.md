@@ -49,14 +49,42 @@ preview app (`pnpm --filter @maus-inc/preview dev`, route
 - Clicking the toggle switches the input between `password` and `text` and moves
   `aria-label` between `Show password` and `Hide password`.
 
+Windows WebView2 was unverified at first, because the Arena agent sandbox has no
+Windows host and nothing in this repository drove a WebView2 UI. That gap is now
+closed by `scripts/verify/webview2/Program.cs` and the `Verify WebView2 password
+reveal` workflow. The probe hosts the built preview app in the real WebView2
+runtime on `windows-2022`, maps `apps/preview/dist` to the virtual host
+`https://mausvoice.preview/`, and measures the field with the suppression on and
+off. Run 51516744916 on head `48732ee` reported:
+
+- `webview2-runtime: 131.0.2903.86`, user agent
+  `Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0`.
+- `CSS.supports("selector(input::-ms-reveal)")` returns `true`.
+- The only `::-ms-reveal` rule is `.css-wzfkyg input::-ms-reveal`, scoped to the
+  field root, so no global rule exists.
+- The custom toggle is present, the field starts masked, and clicking the toggle
+  changes the input to `text`.
+- With the suppression in place each field shows one glyph. Re-injecting
+  `input::-ms-reveal { display: inline !important }` while the field is still
+  masked draws a second glyph inside the input beside the toggle, which is the
+  issue as reported and proves the scoped rule is what removes it.
+
+The control capture has to run before the toggle is clicked, because the native
+control only renders for a masked input. The first attempt captured it after the
+reveal and the second glyph could not appear.
+
 ## Consequences
 
 The jsdom test stays as the cheap regression guard, because it fails when the
-selector is widened or dropped. It does not replace the Edge run, so a future
-change to the field should repeat the Edge check with the commands above.
+selector is widened or dropped. It does not replace the engine runs, so a future
+change to the field should repeat the WebView2 probe with
+`gh workflow run verify-webview2.yml` and inspect the uploaded captures.
 
-Windows WebView2 is still unverified on its own runtime. The CI Windows jobs
-build the app and compile the Windows-gated Rust code, but nothing in this
-repository drives a WebView2 UI. The engine-level evidence above covers the CSS
-behaviour that the fix depends on, and the residual gap is the Windows renderer
-itself.
+The WebView2 probe needs the whole workspace built, because the preview renders
+desktop components that import shared packages the preview does not declare.
+Serving the built folder from a virtual host avoids a server process, which the
+runner kills between steps.
+
+The probe runs on pull requests that touch the preview, the settings components
+or the workflow itself, so a change that drops or widens the selector fails on
+the platform the issue reports.
