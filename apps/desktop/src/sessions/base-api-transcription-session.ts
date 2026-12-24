@@ -279,7 +279,13 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     try {
       const prefs = this.transcriptionPrefsSnapshot;
       const sampleRate = audio.sampleRate;
+      // `cleanup()` can close/discard a turn while the live provider is still
+      // settling finalization. Do not begin a new billable batch request for
+      // that invalidated finalization; recoveryGeneration must not be captured
+      // after cleanup and make the stale work appear current again.
       if (
+        this.cancellationRequested ||
+        this.lifecycleGeneration !== finalizationGeneration ||
         !prefs ||
         !sampleRate ||
         !this.canRecoverIncompleteStream(audio, settlement, prefs)

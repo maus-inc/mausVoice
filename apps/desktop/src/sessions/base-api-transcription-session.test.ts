@@ -348,6 +348,44 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     expect(onInterim).toHaveBeenCalledExactlyOnceWith("Hello world");
   });
 
+  it("does not start batch recovery when cleanup closes the turn during live finalization", async () => {
+    let resolveLiveFinalization!: (result: FinalizationOutcome) => void;
+    const liveFinalize = vi.fn(
+      () =>
+        new Promise<FinalizationOutcome>((resolve) => {
+          resolveLiveFinalization = resolve;
+        }),
+    );
+    const onRecoverySettled = vi.fn();
+    const session = new TestTranscriptionSession();
+    session.setStreamSession({
+      cleanup: vi.fn(),
+      finalize: liveFinalize,
+      onRecoverySettled,
+    });
+    await session.beginWith(async () => undefined);
+
+    const finalizing = session.finalize({
+      samples: new Float32Array(16_000),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(liveFinalize).toHaveBeenCalledOnce());
+
+    session.cleanup();
+    resolveLiveFinalization({
+      transcript: "partial transcript",
+      settlement: "timeout",
+    });
+
+    await expect(finalizing).resolves.toMatchObject({
+      rawTranscript: "partial transcript",
+    });
+    expect(mocks.batchInstances).toHaveLength(0);
+    expect(mocks.batchStartup).not.toHaveBeenCalled();
+    expect(mocks.batchFinalize).not.toHaveBeenCalled();
+    expect(onRecoverySettled).toHaveBeenCalledExactlyOnceWith("cancelled");
+  });
+
   it("does not deliver a recovered transcript after session cleanup", async () => {
     let resolveRecovery!: (result: {
       rawTranscript: string;
