@@ -691,8 +691,11 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
             save_main_window_state(app_handle);
             // Belt and braces: `ExitRequested` may never fire on a hard quit,
             // and a stream still open here would keep the device lit until the
-            // process is gone.
+            // process is gone. The same applies to a pill still starting, which
+            // dropping the child would leave running as an orphan. The kill
+            // takes the child out of its slot, so the second call is a no-op.
             release_held_microphone(app_handle);
+            crate::pill_process::kill_pending_pill(app_handle);
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {

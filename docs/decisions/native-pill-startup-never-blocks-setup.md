@@ -40,10 +40,13 @@ command that waits for the settled phase and answers `native` or `composer`. The
 composer is the documented fallback, so the answer names the surface that actually
 exists instead of a probe that could succeed on a pill about to die.
 
-Every startup stage in `setup_app` is timed through `StartupTimeline` and logged as
-`startup stage=<name> result=<ok|failed> elapsed_ms=<n> total_ms=<n>`, and the
-window layer logs both ends of its navigation with the query string stripped. A
-stalled launch now names the stage it stopped in from the log alone.
+Every startup stage in `setup_app` is timed through `StartupTimeline`. A stage that
+runs inside a `stage` or `try_stage` body logs `result=<ok|failed>` with its own
+duration, and a checkpoint logs `result=reached` with the gap since the previous
+checkpoint, so a stage that never returns still leaves its own line behind. Both
+carry `elapsed_ms=<n> total_ms=<n>`, and the window layer logs both ends of its
+navigation with the query string stripped. A stalled launch now names the stage it
+stopped in from the log alone.
 
 Rejected: hooking WebView2's `ProcessFailed` event for the renderer and browser
 processes. It needs a Windows-only `webview2-com` dependency and unsafe COM wiring
