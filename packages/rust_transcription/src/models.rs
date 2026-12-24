@@ -96,6 +96,23 @@ impl WhisperModel {
         )
     }
 
+    /// Whether the engine runs this model on the CPU whatever the sidecar mode.
+    /// The ONNX engines have no GPU path here, so the mode alone would name
+    /// hardware that never ran.
+    pub fn runs_on_cpu_only(self) -> bool {
+        self.is_onnx()
+    }
+
+    /// Device word for this model when no explicit device resolved. The
+    /// engine reports the same word in `inference_device`.
+    pub fn fallback_device_label(self, mode: crate::compute::ComputeMode) -> &'static str {
+        if self.runs_on_cpu_only() {
+            "CPU"
+        } else {
+            mode.label()
+        }
+    }
+
     /// Filename of the progress-tracked primary artifact. ONNX artifacts are
     /// stored beneath a model-specific directory by [`Self::storage_path`].
     pub fn filename(self) -> &'static str {
