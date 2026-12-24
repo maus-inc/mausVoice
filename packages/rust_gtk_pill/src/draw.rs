@@ -1226,20 +1226,20 @@ fn draw_flash_message(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
         let Some((_, label_layout)) = label_layout else {
             continue;
         };
+        // A button is painted only when it can also be clicked: its click needs the action
+        // token, and a label without one would be a control that answers nothing. Same rule
+        // as the macOS and Windows banners.
+        let token = match button {
+            BannerButton::Action => state.flash_action.borrow().clone(),
+            BannerButton::Reject => state.flash_reject_action.borrow().clone(),
+        };
+        let Some(token) = token else {
+            continue;
+        };
         let generation = state.flash_generation.get();
         let click = match button {
-            BannerButton::Action => ClickAction::FlashAction {
-                token: state.flash_action.borrow().clone().unwrap_or_default(),
-                generation,
-            },
-            BannerButton::Reject => ClickAction::FlashReject {
-                token: state
-                    .flash_reject_action
-                    .borrow()
-                    .clone()
-                    .unwrap_or_default(),
-                generation,
-            },
+            BannerButton::Action => ClickAction::FlashAction { token, generation },
+            BannerButton::Reject => ClickAction::FlashReject { token, generation },
         };
 
         // The button's surface, its glyph and its centred label are shared with
