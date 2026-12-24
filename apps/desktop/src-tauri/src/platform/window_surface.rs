@@ -1,10 +1,12 @@
 //! The verdict every platform returns from `surface_main_window`, and the calls
 //! that produce it.
 //!
-//! Two callers recover from a surface that did not land: the startup first show
-//! and the Windows elevation decline dialog. Both need an answer that means on
-//! screen rather than asked, so the rule lives here once instead of in three
-//! platform modules.
+//! A surface that did not land is followed by another attempt: the shared
+//! `surface_dashboard_window` finishes it directly for every launch, tray and
+//! command caller, and the Windows elevation decline dialog runs its own tail
+//! before it answers the renderer. Both need an answer that means on screen
+//! rather than asked, so the rule lives here once instead of in three platform
+//! modules.
 //!
 //! Deliberately not `cfg`-gated. The rule is pure data, and no CI job runs
 //! `cargo test` on Windows or macOS, so it belongs where every runner can test
