@@ -3116,7 +3116,7 @@ describe("native gesture adapter contracts", () => {
   it("measures Windows headroom from the current visible pill", () => {
     const tick = source.windowsPill
       .split("fn tick_selector_placement(")[1]
-      .split("fn advance_selector_placement(")[0];
+      .split("fn monitor_geometry_at(")[0];
     // The tick reads the footprint the renderer draws, and answers the headroom
     // from the pill's own top edge rather than the window's.
     assert.match(tick, /live_pill_footprint\(state\)/);
@@ -3292,7 +3292,10 @@ describe("native gesture adapter contracts", () => {
 
   it("invalidates Windows painting when selector placement changes without velocity", () => {
     const body = scope("windowsPill", "fn tick_selector_placement(");
-    assert.match(body, /let changed = advance_selector_placement/);
+    assert.match(
+      body,
+      /let changed = (?:rust_pill_shared::placement::)?advance_selector_placement/,
+    );
     assert.match(body, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
   });
 
