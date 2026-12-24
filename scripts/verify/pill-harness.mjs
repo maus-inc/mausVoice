@@ -236,7 +236,6 @@ const fetchRawBranchFile = (path, outFile) => {
   fail(`fetching ${path} failed after 3 attempts: ${lastError}`);
 };
 
-/** A file from the vendor branch whose digest the manifest records. */
 /**
  * Fetch a payload and check it, retrying a transfer that arrived damaged.
  *
@@ -284,8 +283,8 @@ const sha256 = (file) =>
   spawnSync("sha256sum", [file], { encoding: "utf8" }).stdout.split(/\s+/)[0] ??
   "";
 
-/** Path as the manifest names it, which is relative to the branch root. */
-/** What is wrong with this file, or an empty string when it matches. */
+/**
+ * What is wrong with this file, or an empty string when it matches. */
 const digestProblem = (file, manifestPath) => {
   const expected = manifest().get(manifestPath);
   if (!expected)
