@@ -69,6 +69,9 @@ pre-push:
       run: |
         cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
         CARGO_BUILD_JOBS=1 cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+        # The shared pill crate has its own test target, which CI runs too. Without this line the
+        # gate passes a change that breaks that target (a fake host in its test module did once).
+        cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml
 
 commit-msg:
   jobs:
