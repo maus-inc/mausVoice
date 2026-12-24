@@ -83,16 +83,14 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
     if !on_body {
         return false;
     }
-    // A control or banner painted over the body is not the body.
-    for region in regions.iter().rev() {
-        if matches!(region.action, ClickAction::Pill) {
-            continue;
-        }
-        if region.contains(x, y) {
-            return false;
-        }
-    }
-    true
+    // Decide by the topmost region, as `handle_click` does. A control painted over the body
+    // takes the press; one painted under it does not. Asking whether any other region overlaps
+    // refused the press for an under-overlap while the release still clicked the body.
+    regions
+        .iter()
+        .rev()
+        .find(|region| region.contains(x, y))
+        .is_some_and(|region| matches!(region.action, ClickAction::Pill))
 }
 
 thread_local! {
