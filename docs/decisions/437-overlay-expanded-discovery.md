@@ -3,7 +3,7 @@
 This is a reproducible **candidate list**, not a completed inventory or interaction audit.
 Run `node apps/desktop/scripts/overlay-discovery.mjs` from the repository root after
 installing the workspace dependencies. The command emits JSON; this snapshot records
-173 syntactic candidates across 85 files among 743 non-test TypeScript source files in the refreshed local scan.
+173 syntactic candidates across 85 files among 744 non-test TypeScript source files in the refreshed local scan.
 
 The scan recognizes selected component-name suffixes, named import aliases, MUI
 namespace imports, React createElement calls and literal dialog roles. It deliberately
@@ -111,4 +111,4 @@ call site is not an inspected surface.
 | `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:132` (jsx), `Tooltip:168` (jsx), `ClearLocalDataDialog:202` (jsx) |
 ## Snapshot scope and status
 
-This refreshed snapshot was generated from working tree based on local HEAD `09448fc970e1fbe1fa301a46b3771d82b3cf61e1` with `node apps/desktop/scripts/overlay-discovery.mjs`: **173 syntactic candidates across 85 files** in **743 non-test TypeScript source files**. It includes current code merged from the newer base; the former “newer base requires rediscovery” note is superseded. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. Regenerate it after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
+This refreshed snapshot was generated from working tree based on local HEAD `023133df3b115c00d34d2d10e178dedbe64160de` with `node apps/desktop/scripts/overlay-discovery.mjs`: **173 syntactic candidates across 85 files** in **744 non-test TypeScript source files**. It includes current code merged from the newer base; the former “newer base requires rediscovery” note is superseded. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. Regenerate it after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
