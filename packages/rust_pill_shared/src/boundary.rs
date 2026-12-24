@@ -2487,8 +2487,10 @@ macro_rules! impl_body_renderer {
 /// subtracted: at rest the two are the same rectangle, and pulling content inward now
 /// would change the resting look to fix a deformed one. Only a deformed frame pulls it
 /// in, and only on the axis that gave way. Never inverted: a pill too small to hold the
-/// intersection is clamped to a bare point at its own centre rather than a negative
-/// width, because a negative size is a rectangle that draws backwards on two backends.
+/// intersection is clamped to zero width at the intersection's near edge rather than a
+/// negative width, because a negative size is a rectangle that draws backwards on two backends.
+/// An empty silhouette has no bounds to intersect, so it gets a zero rectangle at the
+/// origin rather than the `inf - inf` an empty contour would otherwise produce.
 fn content_within(
     outline: &crate::contour::Contour,
     x: f64,
@@ -2499,6 +2501,14 @@ fn content_within(
     // The intersection of the body rectangle and the painted outline. The two agree at
     // rest, and where a press has pulled an edge in the outline is the smaller of them --
     // which is the whole reason this is measured from the outline and not the rectangle.
+    if outline.points().is_empty() {
+        return BodyContent {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        };
+    }
     let (min_x, min_y, max_x, max_y) = outline.bounds();
     let left = x.max(min_x);
     let top = y.max(min_y);
@@ -6712,6 +6722,34 @@ mod tests {
             !rig.needs_frame(),
             "a calmed pill is still asking for frames"
         );
+    }
+}
+
+#[cfg(test)]
+mod non_finite_layout_tests {
+    use super::*;
+
+    /// A layout that is not finite produces an empty silhouette. The content rectangle
+    /// is laid out against that silhouette's bounds, and an empty contour has infinite
+    /// bounds, so the content used to come out as `inf - inf` -- a NaN width handed to
+    /// the renderers' text and waveform layout. Content must stay finite and
+    /// non-negative whenever the outline is empty.
+    #[test]
+    fn a_non_finite_layout_gives_an_empty_body_with_finite_content() {
+        let plan = PillTransform::IDENTITY.body_plan(
+            BodyLayout {
+                x: f64::NAN,
+                y: 0.0,
+                width: 120.0,
+                height: 32.0,
+                expand_t: 0.0,
+            },
+            0.0,
+        );
+        assert!(plan.outline.points().is_empty());
+        assert!(plan.content.x.is_finite() && plan.content.y.is_finite());
+        assert!(plan.content.width.is_finite() && plan.content.width >= 0.0);
+        assert!(plan.content.height.is_finite() && plan.content.height >= 0.0);
     }
 }
 
