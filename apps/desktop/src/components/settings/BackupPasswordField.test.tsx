@@ -78,8 +78,10 @@ describe("BackupPasswordField", () => {
 
   it("hides the Edge reveal control on this input and nowhere else", () => {
     const { input } = renderField();
-    const root = input.closest<HTMLElement>(".MuiOutlinedInput-root");
-    if (!root) throw new Error("Expected the password field root");
+    const root = requireElement(
+      input.closest<HTMLElement>(".MuiOutlinedInput-root"),
+      "the password field root",
+    );
 
     expect(scopedRule(root, "input::-ms-reveal")).toContain("display:none");
     expect(generatedStyles()).not.toMatch(
