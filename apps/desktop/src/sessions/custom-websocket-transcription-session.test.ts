@@ -284,6 +284,42 @@ describe("CustomWebSocketTranscriptionSession", () => {
     session.cleanup();
   });
 
+  it("ignores a late failed write from an initialization attempt after retry", async () => {
+    let rejectFirstWrite!: (error: Error) => void;
+    const firstSend = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectFirstWrite = reject;
+        }),
+    );
+    const retrySend = vi.fn(async () => undefined);
+    connect
+      .mockResolvedValueOnce({ addListener, send: firstSend, disconnect })
+      .mockResolvedValueOnce({ addListener, send: retrySend, disconnect });
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Late initialization write"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      connectionTimeoutMs: 1_000,
+      reconnect: { maxAttempts: 1, delayMs: 100 },
+      initialization: { payload: { type: "start" } },
+    };
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+
+    await session.onRecordingStart(16_000);
+    expect(connect).toHaveBeenCalledTimes(2);
+
+    rejectFirstWrite(new Error("old socket write failed late"));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    session.writeAudioChunk(new Float32Array(1_600).fill(0.25), 0);
+    await vi.waitFor(() =>
+      expect(retrySend).toHaveBeenCalledWith(expect.any(Array)),
+    );
+    expect(retrySend).toHaveBeenCalledTimes(2);
+    session.cleanup();
+  });
+
   it("bounds a stalled audio write before starting finalization waits", async () => {
     socketSend.mockImplementation(() => new Promise<void>(() => undefined));
     const config: CustomWebSocketTranscriptionConfig = {
