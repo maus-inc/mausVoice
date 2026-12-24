@@ -3293,7 +3293,7 @@ describe("native gesture adapter contracts", () => {
   it("invalidates Windows painting when selector placement changes without velocity", () => {
     const body = scope("windowsPill", "fn tick_selector_placement(");
     assert.match(body, /let changed = advance_selector_placement/);
-    assert.match(body, /if changed \{\s*state\.dirty\.set\(true\)/);
+    assert.match(body, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
   });
 
   it("uses the created Windows height for initial placement", () => {
@@ -4320,7 +4320,7 @@ describe("native gesture adapter contracts", () => {
       .split("fn tick_crossing(")[1]
       .split("fn tick_long_press(")[0];
     assert.match(tick, /let \(out, changed\) = advance_crossing\(/);
-    assert.match(tick, /if changed \{\s*state\.dirty\.set\(true\)/);
+    assert.match(tick, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
     assert.match(tick, /before != \(output\.scale_x, output\.scale_y\)/);
   });
 
