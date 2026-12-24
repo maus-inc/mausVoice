@@ -9,24 +9,70 @@ import {
 } from "react";
 import { visuallyHidden } from "../../styles/a11y";
 import {
+  easeOutCubic,
   odometer,
   odometerRoll,
+  odometerWheelEase,
   odometerWheelSeconds,
-  odometerWheelSpring,
 } from "../../styles/motion";
 
-const digitBox: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "baseline",
-  overflow: "hidden",
-  height: "1em",
+/*
+ * Digit-window geometry adapted from the Bencho Time Scrubber `Digit`
+ * component and its `Scrub.css`: a 1.5em column with a -0.25em vertical
+ * margin, cells of 1.5em with the glyph centred, a vertical mask that fades
+ * the window edges instead of clipping them, a 220ms overshoot transition
+ * and a brief 2px blur while the strip rolls. Reworked here for directional
+ * truncated strips, locale separators and entering or leaving leading
+ * digits, which the reference does not have.
+ *
+ * Copyright (c) 2026 Lorenzo Cabra
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+const digitWindowMask =
+  "linear-gradient(transparent, #000 30%, #000 70%, transparent)";
+
+// The 1.5em column reads as a 1em line through the negative margins, so the
+// rolling strip never changes the surrounding line box. At rest the
+// neighbouring cells sit wholly outside the window; on the move a digit
+// leaves and arrives through the mask fade rather than a hard edge.
+const digitWindow: CSSProperties = {
+  display: "block",
   width: "1ch",
+  height: "1.5em",
+  margin: "-0.25em 0",
+  overflow: "hidden",
+  WebkitMaskImage: digitWindowMask,
+  maskImage: digitWindowMask,
 };
 
-const glyphBox: CSSProperties = {
+const digitStrip: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+};
+
+const digitCell: CSSProperties = {
   display: "block",
-  height: "1em",
-  lineHeight: 1,
+  height: "1.5em",
+  lineHeight: "1.5em",
+  textAlign: "center",
 };
 
 const separatorBox: CSSProperties = {
@@ -35,6 +81,9 @@ const separatorBox: CSSProperties = {
   height: "1em",
   lineHeight: 1,
 };
+
+const cellEm = 1.5;
+const em = (value: number) => `${value}em`;
 
 export type RollingNumberProps = {
   /** Value currently on screen. Null means there was no prior number. */
@@ -85,7 +134,8 @@ const splitSeparators = (text: string, isDigit: (char: string) => boolean) => {
 /**
  * One vertical digit wheel. The strip holds only the digits between the old and
  * new value, in travel order, so a rollover such as 9 to 0 keeps moving in the
- * same direction instead of snapping back.
+ * same direction instead of snapping back. Offsets are counted in cells; one
+ * cell is 1.5em, the height of the window column.
  */
 type DigitSlotProps = {
   glyphs: string[];
@@ -98,22 +148,22 @@ type DigitSlotProps = {
 
 type Travel = {
   strip: string[];
-  startY: string;
-  targetY: string;
+  startCells: number;
+  targetCells: number;
   steps: number;
 };
 
 const enterTravel = (toDigit: string, direction: Direction): Travel => ({
   strip: [toDigit],
-  startY: direction === "up" ? "100%" : "-100%",
-  targetY: "0%",
+  startCells: direction === "up" ? 1 : -1,
+  targetCells: 0,
   steps: 1,
 });
 
 const leaveTravel = (fromDigit: string, direction: Direction): Travel => ({
   strip: [fromDigit],
-  startY: "0%",
-  targetY: direction === "up" ? "-100%" : "100%",
+  startCells: 0,
+  targetCells: direction === "up" ? -1 : 1,
   steps: 1,
 });
 
@@ -128,7 +178,6 @@ const rollTravel = (
       ? (toIndex - fromIndex + 10) % 10
       : (fromIndex - toIndex + 10) % 10;
   const distance = steps === 0 ? 1 : steps;
-  const travel = (distance / (distance + 1)) * 100;
   if (direction === "down") {
     // Target first so the lower digit enters from above and the wheel turns
     // downward with the value.
@@ -137,8 +186,8 @@ const rollTravel = (
         { length: distance + 1 },
         (_, index) => glyphs[(toIndex + index) % 10],
       ),
-      startY: `-${travel}%`,
-      targetY: "0%",
+      startCells: -distance,
+      targetCells: 0,
       steps: distance,
     };
   }
@@ -146,7 +195,7 @@ const rollTravel = (
     { length: distance + 1 },
     (_, index) => glyphs[(fromIndex + index) % 10],
   );
-  return { strip, startY: "0%", targetY: `-${travel}%`, steps: distance };
+  return { strip, startCells: 0, targetCells: -distance, steps: distance };
 };
 
 const travelFor = (
@@ -171,6 +220,10 @@ const slotState = (entering: boolean, leaving: boolean) => {
   return "rolling";
 };
 
+// Width is left alone until the layout effect has measured the group, so the
+// first frame never compresses an entering or leaving digit to a guessed
+// width. The settled slot measures the same natural width, so the width
+// animation always lands on the resting width.
 const slotWidths = (
   entering: boolean,
   leaving: boolean,
@@ -179,13 +232,13 @@ const slotWidths = (
   if (entering) {
     return {
       style: { width: 0 },
-      animate: { width: contentWidth ?? "1ch" },
+      animate: contentWidth === null ? undefined : { width: contentWidth },
     };
   }
   if (leaving) {
     return {
-      style: { width: contentWidth ?? "1ch" },
-      animate: { width: 0 },
+      style: { width: contentWidth ?? undefined },
+      animate: contentWidth === null ? undefined : { width: 0 },
     };
   }
   return { style: {}, animate: undefined };
@@ -214,20 +267,26 @@ const DigitSlot = ({
     setContentWidth(width > 0 ? width : null);
   }, [entering, leaving, fromDigit, toDigit, separator]);
 
-  const staticDigit = (
+  const separatorNode = separator ? (
+    <span style={separatorBox}>{separator}</span>
+  ) : null;
+
+  const staticSlot = (
     <span
       data-odometer-digit="static"
       style={{ display: "inline-flex", alignItems: "baseline" }}
     >
-      <span style={digitBox}>
-        <span style={glyphBox}>{toDigit ?? fromDigit}</span>
+      <span data-odometer-window="true" style={digitWindow}>
+        <span style={digitStrip}>
+          <span style={digitCell}>{toDigit ?? fromDigit}</span>
+        </span>
       </span>
-      {separator ? <span style={separatorBox}>{separator}</span> : null}
+      {separatorNode}
     </span>
   );
 
   if (!entering && !leaving && !rolling) {
-    return staticDigit;
+    return staticSlot;
   }
 
   const travel = travelFor(
@@ -238,7 +297,9 @@ const DigitSlot = ({
     entering,
     leaving,
   );
-  if (!travel) return staticDigit;
+  if (!travel) {
+    return staticSlot;
+  }
 
   const widths = slotWidths(entering, leaving, contentWidth);
   const state = slotState(entering, leaving);
@@ -251,6 +312,13 @@ const DigitSlot = ({
       style={{
         display: "inline-flex",
         alignItems: "baseline",
+        // The digit window extends 0.25em above and below this box through
+        // its negative margins. The matching padding moves the overflow
+        // clip out to the window bounds, where the mask is fully
+        // transparent, and the negative margins cancel the padding in
+        // layout, so the line box and baseline stay unchanged.
+        padding: "0.25em 0",
+        margin: "-0.25em 0",
         overflow: "hidden",
         ...widths.style,
       }}
@@ -266,26 +334,35 @@ const DigitSlot = ({
           flexShrink: 0,
         }}
       >
-        <span aria-hidden="true" style={digitBox}>
+        <span data-odometer-window="true" style={digitWindow}>
           <motion.span
             key={`${fromDigit}-${toDigit}`}
-            style={{ display: "block" }}
-            initial={{ y: travel.startY }}
-            animate={{ y: travel.targetY }}
+            style={digitStrip}
+            initial={{
+              y: em(travel.startCells * cellEm),
+            }}
+            animate={{
+              y: em(travel.targetCells * cellEm),
+              // Keyframed so the blur starts with the delayed movement
+              // instead of sitting blurred at rest during the stagger
+              // wait. The envelope spans the same step-scaled duration
+              // as the travel, so it peaks mid-roll and is sharp at
+              // both ends.
+              filter: ["blur(0px)", `blur(${odometer.blurPx}px)`, "blur(0px)"],
+            }}
             transition={{
-              ...odometerWheelSpring,
-              visualDuration: duration,
-              delay,
+              y: { duration, ease: odometerWheelEase, delay },
+              filter: { duration, ease: easeOutCubic, delay },
             }}
           >
             {travel.strip.map((glyph, index) => (
-              <span key={`${glyph}-${index}`} style={glyphBox}>
+              <span key={`${glyph}-${index}`} style={digitCell}>
                 {glyph}
               </span>
             ))}
           </motion.span>
         </span>
-        {separator ? <span style={separatorBox}>{separator}</span> : null}
+        {separatorNode}
       </span>
     </motion.span>
   );
@@ -293,9 +370,11 @@ const DigitSlot = ({
 
 /**
  * Odometer-style number for the Home metrics. Each changed digit position owns
- * a vertical wheel and rolls in the direction the value moved. The visible
- * wheels are hidden from assistive technology; the settled formatted value is
- * exposed once as plain text, so no intermediate value is announced.
+ * a vertical wheel and rolls in the direction the value moved. Settled digits
+ * render in the same window boxes as rolling ones, so the commit that follows
+ * a roll changes no geometry. The visible wheels are hidden from assistive
+ * technology; the settled formatted value is exposed once as plain text, so
+ * no intermediate value is announced.
  */
 export const RollingNumber = ({
   from,
@@ -313,26 +392,24 @@ export const RollingNumber = ({
     return (char: string) => set.has(char);
   }, [digitGlyphs]);
 
-  const canRoll =
-    !reduceMotion &&
-    from !== null &&
-    to !== null &&
-    from !== to &&
-    from >= 0 &&
-    to >= 0;
-
-  if (!canRoll) {
+  if (reduceMotion || to === null || !Number.isFinite(to) || to < 0) {
     return <span>{to === null ? placeholder : format(to)}</span>;
   }
 
-  const fromDigits = splitDigits(format(from), isDigit);
   const toDigits = splitDigits(format(to), isDigit);
+  if (toDigits.length === 0) {
+    return <span>{format(to)}</span>;
+  }
+
+  const settled =
+    from === null || !Number.isFinite(from) || from < 0 || from === to;
+  const fromDigits = settled ? toDigits : splitDigits(format(from), isDigit);
   const places = Math.max(fromDigits.length, toDigits.length);
   const separators = splitSeparators(
     format(10 ** Math.max(0, places - 1)),
     isDigit,
   );
-  const direction: Direction = to > from ? "up" : "down";
+  const direction: Direction = !settled && to > from ? "up" : "down";
 
   const groups: (DigitGroup & { delay: number })[] = separators.map(
     (separator, index) => {
@@ -354,7 +431,11 @@ export const RollingNumber = ({
   return (
     <span
       data-testid="rolling-number"
-      style={{ display: "inline-flex", alignItems: "baseline" }}
+      style={{
+        display: "inline-flex",
+        alignItems: "baseline",
+        fontVariantNumeric: "tabular-nums",
+      }}
     >
       <Box
         component="span"
