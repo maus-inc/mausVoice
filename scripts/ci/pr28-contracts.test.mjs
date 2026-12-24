@@ -4753,6 +4753,17 @@ describe("native gesture adapter contracts", () => {
       codeOf("windowsPill", "fn reload_entry_for_review("),
       /set_edit_text/,
     );
+    // Closing a confirmed assistant session clears its unsent draft. An editor
+    // invalidation only hides the control and must keep the draft.
+    const assistantState = codeOf("windowsPill", "fn on_assistant_state(");
+    assert.match(
+      assistantState,
+      /if was_typing && !state\.is_typing\(\)\s*\{\s*state\.entry_text\.borrow_mut\(\)\.clear\(\);/,
+    );
+    assert.doesNotMatch(
+      codeOf("windowsPill", "fn invalidate_edit_control("),
+      /entry_text/,
+    );
     const overlay = codeOf("windowsPill", "fn update_edit_overlay(");
     assert.match(overlay, /presented_edit_layout\.get\(\)/);
     assert.match(
