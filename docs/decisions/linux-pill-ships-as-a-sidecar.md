@@ -175,7 +175,11 @@ The Debian 12 minbase rootfs does not start WebKitGTK in this sandbox, so the
 app there stops after `[startup] Building Tauri application...` and never
 reaches its setup hook. These runs therefore use the Debian 13 sandbox host, which
 carries WebKitGTK 2.50 and the appindicator, GTK and layer-shell libraries the
-deb declares.
+deb declares. The stall is WebKitGTK itself, not the package: on a second Debian
+12.15 rootfs unpacked from `debian:bookworm`, with the dependency closure and
+fonts installed, plain GTK3 maps a window while a twelve-line
+`Gtk.Window` plus `WebKit2.WebView` client from `python3-gi` spins exactly as the
+app does. `engineering/sandbox-coverage-gaps.md` G40 holds the measurements.
 
 - X11 under `Xvfb :111` at 1280x800x24 with `GDK_BACKEND=x11`: the app logged
   `Spawning pill overlay from: /usr/lib/mausVoice/resources/mausvoice-gtk-pill`,
