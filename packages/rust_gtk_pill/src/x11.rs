@@ -1147,8 +1147,8 @@ fn window_rect(
 ) -> Option<(c_int, c_int)> {
     let (mut left, mut top) = (0 as c_int, 0 as c_int);
     // `XTranslateCoordinates` reports the child under the translated point, which
-    // this query does not use; it needs somewhere to write it.
-    let (mut _child_under, mut child_of_root) = (0 as XWindow, 0 as XWindow);
+    // this query does not use; it still needs somewhere to write it.
+    let mut child_under = 0 as XWindow;
     let mut guard = ErrorGuard::new(display);
     let ok = unsafe {
         XTranslateCoordinates(
@@ -1159,7 +1159,7 @@ fn window_rect(
             0,
             &mut left,
             &mut top,
-            &mut child_of_root,
+            &mut child_under,
         )
     };
     let errors = guard.finish();
