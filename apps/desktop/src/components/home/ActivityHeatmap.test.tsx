@@ -551,6 +551,49 @@ describe("ActivityHeatmap", () => {
     expect(openTooltipTexts()).toEqual([]);
   });
 
+  it("ignores the emulated mouseover after a tap so it cannot bypass the long-press schedule", () => {
+    vi.useFakeTimers();
+    renderActivity([{ localDate: "2026-10-08", wordCount: 120 }]);
+    const oct8 = getActivityCell("2026-10-08");
+    expect(oct8).not.toBeNull();
+    if (!oct8) return;
+
+    act(() => {
+      oct8.dispatchEvent(new Event("touchstart", { bubbles: true }));
+      vi.advanceTimersByTime(120);
+      oct8.dispatchEvent(new Event("touchend", { bubbles: true }));
+      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      vi.advanceTimersByTime(0);
+    });
+    expect(openTooltipTexts()).toEqual([]);
+
+    act(() => {
+      vi.advanceTimersByTime(1500);
+      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+  });
+
+  it("updates an open tooltip count when activity refreshes", () => {
+    vi.useFakeTimers();
+    renderActivity([{ localDate: "2026-10-08", wordCount: 120 }]);
+    const oct8 = getActivityCell("2026-10-08");
+    expect(oct8).not.toBeNull();
+    if (!oct8) return;
+
+    act(() => {
+      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      vi.advanceTimersByTime(0);
+    });
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+
+    renderActivity([{ localDate: "2026-10-08", wordCount: 240 }]);
+    act(() => {
+      vi.advanceTimersByTime(0);
+    });
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 240 words"]);
+  });
+
   it.each(["idle", "loading"] as const)(
     "renders a geometry-matched skeleton instead of LinearProgress for %s status",
     (status) => {

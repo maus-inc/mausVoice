@@ -8,6 +8,7 @@ import {
 } from "@mui/material";
 import { keyframes } from "@mui/material/styles";
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -409,6 +410,7 @@ const useHeatmapTooltip = (
   const [open, setOpen] = useState(false);
   const touchOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTouchAt = useRef(0);
 
   // Heatmap cells are 10px squares, so the tooltip sits over neighboring rows.
   // Non-interactive poppers with instant exit keep pointer sweeps unobstructed.
@@ -466,6 +468,9 @@ const useHeatmapTooltip = (
   };
 
   const handleMouseOver = (event: React.MouseEvent<HTMLDivElement>) => {
+    // A tap emits an emulated mouseover after touchend; ignore it so the
+    // 700ms long-press schedule is not bypassed.
+    if (Date.now() - lastTouchAt.current < TOOLTIP_TOUCH_CLOSE_MS) return;
     const cell = cellAt(event.target);
     if (cell) showCell(cell);
   };
@@ -481,6 +486,7 @@ const useHeatmapTooltip = (
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
     const cell = cellAt(event.target);
     if (!cell) return;
+    lastTouchAt.current = Date.now();
     clearTouchTimers();
     touchOpenTimer.current = setTimeout(() => {
       touchOpenTimer.current = null;
@@ -489,6 +495,7 @@ const useHeatmapTooltip = (
   };
 
   const handleTouchEnd = () => {
+    lastTouchAt.current = Date.now();
     if (touchOpenTimer.current !== null) {
       clearTimeout(touchOpenTimer.current);
       touchOpenTimer.current = null;
@@ -517,13 +524,13 @@ const useHeatmapTooltip = (
   };
 };
 
-const HeatmapCells = ({
+const HeatmapCells = memo(function HeatmapCells({
   grid,
   colors,
 }: {
   grid: ActivityGrid;
   colors: HeatmapColors;
-}) => {
+}) {
   const theme = useTheme();
   return (
     <>
@@ -576,16 +583,18 @@ const HeatmapCells = ({
       )}
     </>
   );
-};
+});
 
 const HeatmapTooltip = ({
   hovered,
+  wordCount,
   open,
   onClose,
   describeCell,
   slotProps,
 }: {
   hovered: HoveredCell | null;
+  wordCount: number;
   open: boolean;
   onClose: () => void;
   describeCell: CellDescription;
@@ -595,7 +604,7 @@ const HeatmapTooltip = ({
     key={hovered?.date ?? "none"}
     open={open}
     onClose={onClose}
-    title={hovered ? describeCell(hovered.date, hovered.wordCount) : ""}
+    title={hovered ? describeCell(hovered.date, wordCount) : ""}
     arrow
     placement="top"
     disableInteractive
@@ -637,6 +646,18 @@ const ActivityHeatmapGrid = ({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const { hovered, open, setOpen, tooltipSlotProps, handlers } =
     useHeatmapTooltip(gridRef, prefersReducedMotion);
+  // Read the count from the current grid so an open tooltip updates when
+  // activity refreshes, instead of showing the count captured at hover time.
+  const wordCountByDate = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const week of grid.weeks) {
+      for (const cell of week) counts.set(cell.localDate, cell.wordCount);
+    }
+    return counts;
+  }, [grid]);
+  const hoveredWordCount = hovered
+    ? (wordCountByDate.get(hovered.date) ?? hovered.wordCount)
+    : 0;
 
   return (
     <ActivityHeatmapFrame
@@ -654,6 +675,7 @@ const ActivityHeatmapGrid = ({
         <HeatmapCells grid={grid} colors={colors} />
         <HeatmapTooltip
           hovered={hovered}
+          wordCount={hoveredWordCount}
           open={open}
           onClose={() => setOpen(false)}
           describeCell={describeCell}
