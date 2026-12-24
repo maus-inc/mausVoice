@@ -132,6 +132,14 @@ describe("HomePage resume lifecycle integration", () => {
     container.querySelector(`[data-home-grid-area="${area}"]`)?.textContent ??
     "";
 
+  // Settled digits render in stationary windows, so "no roll" means no digit
+  // is in an animated state.
+  const animatedDigits = () =>
+    container.querySelectorAll(
+      '[data-odometer-digit="rolling"], [data-odometer-digit="entering"], [data-odometer-digit="leaving"]',
+    ).length;
+  const expectNoRoll = () => expect(animatedDigits()).toBe(0);
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 9, 8, 12, 0, 0));
@@ -204,7 +212,7 @@ describe("HomePage resume lifecycle integration", () => {
       "one two three four five six seven eight nine ten",
     );
     expect(container.textContent).toContain("1 active day");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
 
     // Ordinary focus changes do not trigger refreshes or odometer rolls.
     mocks.refreshCurrentUser.mockClear();
@@ -261,15 +269,13 @@ describe("HomePage resume lifecycle integration", () => {
     // Metrics hold their previous settled snapshot until odometer.settleMs,
     // then roll smoothly to the refreshed values.
     expect(areaText("total")).toContain("84,120");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
 
     await act(async () => {
       vi.advanceTimersByTime(odometer.settleMs);
     });
 
-    expect(
-      container.querySelectorAll("[data-odometer-digit]").length,
-    ).toBeGreaterThan(0);
+    expect(animatedDigits()).toBeGreaterThan(0);
     expect(areaText("total")).toContain("85,000");
     expect(areaText("month")).toContain("13,220");
     expect(areaText("streak")).toContain("8");
@@ -279,7 +285,7 @@ describe("HomePage resume lifecycle integration", () => {
       vi.advanceTimersByTime(2_000);
     });
 
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
     expect(getAppState().home.metricSnapshot?.wordsTotal).toBe(85_000);
 
     // Unchanged metrics on a subsequent resume do not replay the odometer.
@@ -295,7 +301,7 @@ describe("HomePage resume lifecycle integration", () => {
       vi.advanceTimersByTime(2_000);
     });
 
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
     expect(areaText("total")).toContain("85,000");
   });
 
