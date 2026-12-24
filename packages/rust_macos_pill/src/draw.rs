@@ -843,7 +843,13 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 
     for (rect, button) in layout.buttons() {
         let label = rust_pill_shared::flash_banner::button_label(button, action_text, reject_text);
-        let Some(label) = label else {
+        // A button is painted only when it can also be clicked. Its click region needs the
+        // action token, so a label without one would be a control that answers nothing.
+        let has_token = match button {
+            BannerButton::Action => state.flash_action.borrow().is_some(),
+            BannerButton::Reject => state.flash_reject_action.borrow().is_some(),
+        };
+        let Some(label) = label.filter(|_| has_token) else {
             continue;
         };
 
