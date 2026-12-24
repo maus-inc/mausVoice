@@ -55,7 +55,7 @@ closed by `scripts/verify/webview2/Program.cs` and the `Verify WebView2 password
 reveal` workflow. The probe hosts the built preview app in the real WebView2
 runtime on `windows-2022`, maps `apps/preview/dist` to the virtual host
 `https://mausvoice.preview/`, and measures the field with the suppression on and
-off. Run 51518918238 on head `4733124` reported:
+off. Run 51525463262 on head `bd0937d` reported:
 
 - `webview2-runtime: 131.0.2903.86`, user agent
   `Mozilla/5.0 (Windows NT 10.0; Win64; x64) ... Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0`.
@@ -70,14 +70,19 @@ off. Run 51518918238 on head `4733124` reported:
   `input::-ms-reveal { display: inline !important }` while the field is still
   masked draws a second glyph inside the input beside the toggle, which is the
   issue as reported and proves the scoped rule is what removes it.
-- The probe compares the two captures itself and fails when the control frame
-  does not differ. The measured difference was 458 pixels inside
-  `{X=495,Y=590,Width=353,Height=136}`, which is the right edge of the inputs.
+- The probe compares the captures itself, inside a band of 40 CSS pixels at the
+  input's right edge rather than the whole frame, because the caret and the
+  masked text move between frames for reasons unrelated to the control. In the
+  `{X=792,Y=576,Width=60,Height=58}` band, two suppressed frames differ by 0
+  pixels and the frame with the rule removed differs by 204.
 
 The first version of the probe accepted the shared `.MuiOutlinedInput-root`
 class as proof of scope, never read the declaration, and captured the control
-after revealing the value. CodeRabbit raised all three on head `93c0dfd`, and the
-checks above are the result of addressing them.
+after revealing the value. CodeRabbit raised all three on head `93c0dfd`. A later
+review asked for the pixel comparison to exclude the text and caret area, which
+produced the band measurement above. The text reaches the field through
+`Input.insertText` over the DevTools protocol, the same pipeline a paste uses, so
+the run does not depend on the runner handing the window OS focus.
 
 The control capture has to run before the toggle is clicked, because the native
 control only renders for a masked input. The first attempt captured it after the
