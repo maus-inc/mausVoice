@@ -167,20 +167,26 @@ starved the animation, the other truncated it.
 
 ### Evidence
 
-- Production build, Chromium 153 headless, `getComputedStyle` sampled at rAF:
-  body `rgb(243,244,246)` at 172 ms, `rgb(204,...)` at 269 ms, `rgb(13,...)` at
-  382 ms, final by 480 ms. Canvas, card, border and text all interpolate.
-- Long tasks on the same switch fell from 726 ms to 119 ms, and transitions
+- Production build, Chromium 153 headless, `getComputedStyle` sampled every
+  12 ms: body `rgb(243,244,246)` at 120 ms, `rgb(234,235,237)` at 177 ms,
+  `rgb(172,173,174)` at 233 ms, `rgb(76,76,77)` at 261 ms, `rgb(18,18,19)` at
+  316 ms, final `rgb(12,12,13)` at 348 ms. Canvas, card, border and text all
+  interpolate.
+- Long tasks on the same switch fell from 726 ms to 121 ms, and transitions
   from 1928 to 261 (mostly the variable transitions and their inherited
-  values).
+  values). The remaining 121 ms is the React and Emotion re-render that the
+  MUI provider performs when the mode changes. A scheme flip that touches only
+  the CSS attribute costs 13 ms, so the fade itself is cheap and the stall is
+  the provider commit.
 - The recordings under `docs/visual-verification/storyboards/` show both
   directions, the keyboard snap, and the reduced-motion snap.
 
 ### Deliberate residuals
 
-- The activity heatmap is a data visualisation. Its cells read the semantic
-  `goldBg`/`goldFg` values and snap rather than morphing through meaningless
-  intermediate colours. A 200 ms snap of the data layer is intentional.
+- The activity heatmap reads `goldBg`/`goldFg`, which are registered palette
+  variables, so its cells fade with the rest of the palette. The intermediate
+  gold tones are not meaningful readings, but they last 200 ms and a snap in
+  the middle of a fade reads worse than a brief blend.
 - Some secondary components still set literal `ink()` text colours instead of
   `text.primary`/`text.secondary`. Those strings snap while their surface
   fades. The list is tracked in the PR; the fix is to move them onto the text
@@ -195,3 +201,8 @@ macOS WKWebView were not run for this change, so the packaged desktop app is
 unverified on those engines. The mechanism is CSS custom properties and
 `@property`, which WebView2 (Chromium) supports; WKWebView supports `@property`
 from Safari 16.4. Neither was measured here.
+
+An engine without `@property` ignores the registrations, so the variables stay
+unregistered strings and the root transition has nothing to interpolate. The
+theme then snaps, which is the behaviour before #304. Linux WebKitGTK 2.40 and
+later support `@property`, and the repository does not pin an older one.

@@ -90,6 +90,12 @@ export const chalkSolid = {
   pressed: "#FFFFFF",
 } as const;
 
+/** Highlight pair for the gold reading accents. One source for both schemes. */
+export const gold = {
+  light: { fg: "rgb(104, 48, 9)", bg: "rgba(255, 193, 7, 0.6)" },
+  dark: { fg: "#FFD700", bg: "rgba(255, 215, 0, 0.2)" },
+} as const;
+
 /** Text ramps. Neither ramp bottoms out at pure black or tops out at pure white. */
 export const text = {
   light: {

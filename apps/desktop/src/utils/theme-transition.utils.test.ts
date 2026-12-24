@@ -179,6 +179,23 @@ describe("changeThemeScheme", () => {
     addListener.mockRestore();
   });
 
+  it("leaves no snap or window attribute behind when the change throws", () => {
+    const boom = () => {
+      throw new Error("setMode failed");
+    };
+
+    expect(() => changeThemeScheme(boom, { animate: true })).toThrow(
+      "setMode failed",
+    );
+    expect(windowOpen()).toBe(false);
+    expect(root().hasAttribute(THEME_SNAP_ATTRIBUTE)).toBe(false);
+
+    expect(() => changeThemeScheme(boom, { animate: false })).toThrow(
+      "setMode failed",
+    );
+    expect(root().hasAttribute(THEME_SNAP_ATTRIBUTE)).toBe(false);
+  });
+
   it("ends an open window when a keyboard choice arrives mid-window", () => {
     changeThemeScheme(() => {}, { animate: true });
     vi.advanceTimersByTime(50);
@@ -300,6 +317,17 @@ describe("installThemeSchemeGuard", () => {
     // An OS change ends the explicit window instead of letting it run on.
     expect(windowOpen()).toBe(false);
     dispose();
+  });
+
+  it("disconnects the previous guard when a second install replaces it", () => {
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const target = document.implementation.createHTMLDocument("guard");
+
+    installThemeSchemeGuard(SCHEME_ATTRIBUTE, target.documentElement);
+    expect(disconnect).not.toHaveBeenCalled();
+
+    installThemeSchemeGuard(SCHEME_ATTRIBUTE, target.documentElement);
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 
   it("stops observing after it is disposed", async () => {

@@ -7,6 +7,7 @@ import {
 } from "../styles/motion";
 import {
   accent,
+  gold,
   ink,
   inkSolid,
   lightSecondary,
@@ -74,8 +75,8 @@ export const THEME_CROSSFADE_VARIABLES = [
   { name: "--app-palette-chromeHover", initial: inkSolid.raised },
   { name: "--app-palette-chromeActive", initial: inkSolid.pressed },
   { name: "--app-palette-onChrome", initial: surfaces.light.level1 },
-  { name: "--app-palette-goldFg", initial: "rgb(104, 48, 9)" },
-  { name: "--app-palette-goldBg", initial: "rgba(255, 193, 7, 0.6)" },
+  { name: "--app-palette-goldFg", initial: gold.light.fg },
+  { name: "--app-palette-goldBg", initial: gold.light.bg },
   { name: "--app-palette-shadow", initial: ink(0.12) },
   { name: "--app-palette-error-main", initial: "#d32f2f" },
   { name: "--app-palette-warning-main", initial: "#ed6c02" },
@@ -196,11 +197,15 @@ const openCrossfade = (): void => {
  */
 const applyWithoutTransition = (apply: () => void): void => {
   root().setAttribute(THEME_SNAP_ATTRIBUTE, "");
-  flushStyle();
-  flushSync(apply);
-  schemeObserver?.takeRecords();
-  flushStyle();
-  root().removeAttribute(THEME_SNAP_ATTRIBUTE);
+  try {
+    flushStyle();
+    flushSync(apply);
+    schemeObserver?.takeRecords();
+    flushStyle();
+  } finally {
+    // A thrown apply must not leave the global transition kill-switch on.
+    root().removeAttribute(THEME_SNAP_ATTRIBUTE);
+  }
 };
 
 /**
@@ -252,9 +257,15 @@ export function changeThemeScheme(
   // Adding the attribute and changing the scheme in the same task is enough:
   // the after-change style carries the transition.
   root().setAttribute(THEME_ANIMATE_ATTRIBUTE, "");
-  flushStyle();
-  applyExplicit(apply);
-  flushStyle();
+  try {
+    flushStyle();
+    applyExplicit(apply);
+    flushStyle();
+  } catch (error) {
+    // No scheme change landed, so there is nothing to fade.
+    closeCrossfade();
+    throw error;
+  }
   // Fallback close. A `transitionrun` for a border or shadow extends it, and
   // the cap bounds it if late re-renders keep restarting transitions.
   scheduleClose(THEME_CROSSFADE_DURATION_MS + CROSSFADE_GRACE_MS);
@@ -273,6 +284,10 @@ export function installThemeSchemeGuard(
   colorSchemeAttribute: string,
   target: HTMLElement = document.documentElement,
 ): () => void {
+  // One guard owns the document. A second install replaces the first, so the
+  // stale one cannot snap the explicit change that changeThemeScheme drops from
+  // the current observer's record.
+  schemeObserver?.disconnect();
   const observer = new MutationObserver(() => {
     // Any record left here is unrelated to an explicit choice, including an OS
     // change in System mode that lands inside a crossfade window.
