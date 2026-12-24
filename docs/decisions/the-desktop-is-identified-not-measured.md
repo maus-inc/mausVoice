@@ -23,9 +23,11 @@ Each platform names the shell from something only the shell has, and reports the
 result as a tag on the rectangle:
 
 - **Windows**: the window class is `Progman` or `WorkerW`.
-- **macOS**: the owning process name is `Window Server` -- and only that. The
-  window-list call also passes `kCGWindowListExcludeDesktopElements`, so the
-  desktop is normally gone before the name is ever read.
+- **macOS**: the owning process name is `Dock` or `Window Server`. The window-list call
+  also passes `kCGWindowListExcludeDesktopElements`, so the desktop is normally gone
+  before the name is ever read. `Dock` is listed because desktop-picture windows are
+  attributed to it on current releases; `kCGWindowOwnerName` is the process name and can
+  vary by locale, so the name is a second line of defence behind the API exclusion.
 - **X11**: `_NET_WM_WINDOW_TYPE_DESKTOP` appears in `_NET_WM_WINDOW_TYPE`.
 
 `WindowCover { rect, is_shell }` carries it, and the shared model deforms only when
