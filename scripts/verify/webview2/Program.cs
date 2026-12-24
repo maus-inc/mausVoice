@@ -108,6 +108,8 @@ internal static class Program
         var before = await ReadFieldAsync(web);
         Console.WriteLine($"shipped: {before.Raw}");
         await CaptureAsync(web, "webview2-shipped.png");
+        await Task.Delay(300);
+        await CaptureAsync(web, "webview2-shipped-repeat.png");
 
         // Control: put the native rule back and capture the field while it is
         // still masked, because the native control only renders for a password
@@ -128,10 +130,13 @@ internal static class Program
         await CaptureAsync(web, "webview2-revealed.png");
 
         var shippedPath = Path.Combine(CaptureDir, "webview2-shipped.png");
+        var repeatPath = Path.Combine(CaptureDir, "webview2-shipped-repeat.png");
         var controlPath = Path.Combine(CaptureDir, "webview2-native-reenabled.png");
-        var (diffCount, diffBounds) = DiffPixels(shippedPath, controlPath);
-        var controlsOnRight = diffCount > 50 && diffBounds.X > diffBounds.Right / 2;
-        Console.WriteLine($"capture-diff: {diffCount} pixels inside {diffBounds}");
+        var band = ControlBand(shippedPath, before);
+        var (stableCount, _) = DiffPixels(shippedPath, repeatPath, band);
+        var (nativeCount, nativeBounds) = DiffPixels(shippedPath, controlPath, band);
+        Console.WriteLine($"control-band: {band}");
+        Console.WriteLine($"capture-diff: {nativeCount} pixels inside {nativeBounds} while the rule is off, {stableCount} while it is on");
 
         var rulesHide = before.Rules.Count > 0 && before.Rules.All((rule) => rule.Display == "none");
         var scopedToField = before.Rules.Any((rule) => rule.ReachesField && !rule.ReachesUnrelated);
@@ -143,9 +148,10 @@ internal static class Program
             ("rule reaches this field", scopedToField, string.Join(" | ", before.Rules.Select((rule) => $"{rule.Selector} field={rule.ReachesField}"))),
             ("unrelated password input is untouched", otherInputsUntouched, string.Join(" | ", before.Rules.Select((rule) => $"{rule.Selector} unrelated={rule.ReachesUnrelated}"))),
             ("custom toggle is present", before.Toggle == "present", before.Toggle),
-            ("field starts masked and populated", before.InputType == "password" && before.Value.Length > 0, $"{before.InputType}, {before.Value.Length} characters"),
+            ("field starts masked and populated", before.InputType == "password" && before.ValueLength > 0, $"{before.InputType}, {before.ValueLength} characters"),
             ("toggle reveals the value", revealed == "text", revealed),
-            ("native control returns when the rule is removed", controlsOnRight, $"{diffCount} pixels at {diffBounds}"),
+            ("control area is stable while the rule is on", stableCount < 5, $"{stableCount} pixels changed at {band}"),
+            ("native control returns when the rule is removed", nativeCount >= 20, $"{nativeCount} pixels changed at {band}"),
         };
 
         foreach (var check in checks)
@@ -161,20 +167,26 @@ internal static class Program
         // The control only renders for a masked, populated input, so the value
         // has to arrive through the keyboard. SendKeys needs the window in the
         // foreground, which the runner does not always grant on the first try.
+        var typed = $"probe-{DateTime.UtcNow.Ticks}";
         for (var attempt = 0; attempt < 3; attempt++)
         {
             await EvalAsync(web, FocusFieldScript);
             web.Focus();
             await Task.Delay(300);
-            SendKeys.SendWait("correct horse battery");
+            SendKeys.SendWait(typed);
             await Task.Delay(400);
-            var value = await EvalAsync(web, "document.querySelector('input[type=\"password\"]').value");
-            if (value.Length > 0)
+            if (await FieldLengthAsync(web) > 0)
             {
                 return;
             }
             Console.WriteLine($"typing attempt {attempt + 1} left the field empty");
         }
+    }
+
+    private static async Task<int> FieldLengthAsync(WebView2 web)
+    {
+        var raw = await web.CoreWebView2.ExecuteScriptAsync(FieldLengthScript);
+        return int.TryParse(raw, out var length) ? length : 0;
     }
 
     private const string StepReadyScript =
@@ -193,14 +205,21 @@ internal static class Program
     private const string FocusFieldScript =
         "document.querySelector('input[type=\"password\"]').focus(); 'focused'";
 
+    private const string FieldLengthScript =
+        "document.querySelector('input[type=\"password\"]').value.length";
+
     private sealed record RevealRuleInfo(string Selector, string Display, bool ReachesField, bool ReachesUnrelated);
+
+    private sealed record FieldRect(double Right, double Top, double Height);
 
     private sealed record FieldState(
         bool Supports,
         List<RevealRuleInfo> Rules,
         string Toggle,
         string InputType,
-        string Value,
+        int ValueLength,
+        int InnerWidth,
+        FieldRect Rect,
         string Raw);
 
     private static async Task<FieldState> ReadFieldAsync(WebView2 web)
@@ -235,7 +254,9 @@ internal static class Program
             "    rules," +
             "    toggle: document.querySelector('button[aria-label=\"Show password\"]') ? 'present' : 'missing'," +
             "    inputType: input.type," +
-            "    value: input.value" +
+            "    valueLength: input.value.length," +
+            "    innerWidth: window.innerWidth," +
+            "    rect: { right: input.getBoundingClientRect().right, top: input.getBoundingClientRect().top, height: input.getBoundingClientRect().height }" +
             "  });" +
             "})()";
         var raw = await EvalAsync(web, script);
@@ -248,16 +269,35 @@ internal static class Program
                 item.GetProperty("reachesField").GetBoolean(),
                 item.GetProperty("reachesUnrelated").GetBoolean()))
             .ToList();
+        var rect = root.GetProperty("rect");
         return new FieldState(
             root.GetProperty("supports").GetBoolean(),
             rules,
             root.GetProperty("toggle").GetString() ?? "",
             root.GetProperty("inputType").GetString() ?? "",
-            root.GetProperty("value").GetString() ?? "",
+            root.GetProperty("valueLength").GetInt32(),
+            root.GetProperty("innerWidth").GetInt32(),
+            new FieldRect(
+                rect.GetProperty("right").GetDouble(),
+                rect.GetProperty("top").GetDouble(),
+                rect.GetProperty("height").GetDouble()),
             raw);
     }
 
-    private static (long Count, Rectangle Bounds) DiffPixels(string first, string second)
+    private static Rectangle ControlBand(string capturePath, FieldState state)
+    {
+        using var capture = new Bitmap(capturePath);
+        var scale = capture.Width / (double)state.InnerWidth;
+        var width = Math.Max(8, (int)Math.Round(40 * scale));
+        var left = (int)Math.Round(state.Rect.Right * scale) - width;
+        var top = (int)Math.Round(state.Rect.Top * scale);
+        var height = (int)Math.Round(state.Rect.Height * scale);
+        left = Math.Clamp(left, 0, Math.Max(0, capture.Width - width));
+        top = Math.Clamp(top, 0, Math.Max(0, capture.Height - height));
+        return new Rectangle(left, top, Math.Min(width, capture.Width - left), Math.Min(height, capture.Height - top));
+    }
+
+    private static (long Count, Rectangle Bounds) DiffPixels(string first, string second, Rectangle region)
     {
         using var left = new Bitmap(first);
         using var right = new Bitmap(second);
@@ -271,9 +311,9 @@ internal static class Program
         var minY = int.MaxValue;
         var maxX = -1;
         var maxY = -1;
-        for (var y = 0; y < left.Height; y++)
+        for (var y = region.Top; y < region.Bottom; y++)
         {
-            for (var x = 0; x < left.Width; x++)
+            for (var x = region.Left; x < region.Right; x++)
             {
                 var a = left.GetPixel(x, y);
                 var b = right.GetPixel(x, y);
