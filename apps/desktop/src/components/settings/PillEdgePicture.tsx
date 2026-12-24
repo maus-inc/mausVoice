@@ -9,7 +9,7 @@ import { Box } from "@mui/material";
  * narrower and slightly taller, which is what the renderers actually paint.
  *
  * The two shapes are drawn at the proportions measured from the captured paint
- * frames rather than chosen for looks, and `PillEdgePicture.test.tsx` holds them
+ * frames rather than chosen for looks, and `PillEdgePicture.test.ts` holds them
  * to those ratios. A diagram that exaggerates is worse than no diagram: someone
  * would then turn the control off expecting a bigger change than they get.
  *
