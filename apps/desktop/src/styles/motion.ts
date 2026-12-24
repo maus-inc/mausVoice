@@ -75,27 +75,36 @@ export const pressTransition: Transition = {
 };
 
 /**
- * Home metric odometer. The wheel lands on a short spring with a small bounce so
- * the stop reads as a physical detent instead of an abrupt cut. The per-wheel
- * timing stays predictable, so the displayed snapshot commits after the wheel
- * lands and the static digit uses the same box as the wheel.
+ * Home metric odometer wheels, after the Bencho Time Scrubber digit (`Digit`
+ * in `Scrub.tsx`, `Scrub.css`). A one-step wheel travels in 220ms on
+ * `cubic-bezier(0.24, 1.34, 0.38, 1)`, so the digit overshoots its detent and
+ * settles back instead of stopping dead, and the strip smears with a brief
+ * 2px blur over 260ms while it moves. Multi-step wheels add `stepSeconds` per
+ * extra step so a long jump keeps a steady speed instead of blurring past.
+ * The per-wheel timing stays predictable, so the displayed snapshot commits
+ * after the wheel lands, and settled digits render in the same window boxes
+ * as rolling ones.
  */
 export const odometer = {
   /** Quiet window before a changed metric starts rolling. */
   settleMs: 1400,
-  /** A one-step wheel's travel. */
-  rollSeconds: 0.62,
+  /** A one-step wheel's travel: the Bencho 220ms transition. */
+  rollSeconds: 0.22,
   /** Extra travel time for each further step, so a wheel keeps a steady speed. */
-  stepSeconds: 0.075,
+  stepSeconds: 0.06,
   /** Longest one wheel may take, so a large jump still lands promptly. */
-  maxRollSeconds: 1.45,
+  maxRollSeconds: 0.9,
   /** Right-to-left start offset between changed digit positions. */
   staggerSeconds: 0.07,
   /** Slack between the last wheel landing and the snapshot commit. */
   commitBufferMs: 180,
+  /** How long the strip stays smeared while it rolls. */
+  blurSeconds: 0.26,
+  /** Peak smear while a wheel rolls, in pixels. */
+  blurPx: 2,
 } as const;
 
-/** The wheel accelerates, spins, then settles into its detent. No overshoot. */
+/** Entering and leaving digit widths: accelerate, then settle. No overshoot. */
 export const odometerRollEase = [0.45, 0, 0.1, 1] as const;
 
 export const odometerRoll: Transition = {
@@ -113,17 +122,11 @@ export const odometerWheelSeconds = (steps: number) =>
     odometer.rollSeconds + Math.max(0, steps - 1) * odometer.stepSeconds,
   );
 
-/**
- * The wheel's settle. A small bounce makes the stop read as a physical detent;
- * `visualDuration` keeps the per-wheel timing predictable so the snapshot
- * commits after the wheel lands.
- */
-export const odometerWheelSpring = {
-  type: "spring",
-  visualDuration: odometer.rollSeconds,
-  bounce: 0.22,
-  restDelta: 0.001,
-} as const;
+/** The Bencho overshoot curve: the digit passes its detent, then settles. */
+export const odometerWheelEase = [0.24, 1.34, 0.38, 1] as const;
+
+// The smear envelope reuses `easeOutCubic`; its duration is the wheel's own
+// travel time, so the blur peaks mid-roll and is sharp at both ends.
 
 /** Shared enter/exit language: fade with a small rise in, lift out. */
 export const riseVariants: Variants = {
