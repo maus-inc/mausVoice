@@ -98,11 +98,7 @@ internal static class Program
 
         await EvalAsync(web, ClickStepScript);
         await WaitForAsync(web, PasswordReadyScript, "found");
-        await EvalAsync(web, FocusFieldScript);
-        web.Focus();
-        await Task.Delay(300);
-        SendKeys.SendWait("correct horse battery");
-        await Task.Delay(400);
+        await TypeIntoFieldAsync(web);
         await EvalAsync(
             web,
             "document.querySelector('input[type=\"password\"]').scrollIntoView({ block: 'center' }); 'scrolled'");
@@ -158,6 +154,27 @@ internal static class Program
         }
         Console.WriteLine($"captures: {CaptureDir}");
         return checks.All((check) => check.Passed) ? 0 : 1;
+    }
+
+    private static async Task TypeIntoFieldAsync(WebView2 web)
+    {
+        // The control only renders for a masked, populated input, so the value
+        // has to arrive through the keyboard. SendKeys needs the window in the
+        // foreground, which the runner does not always grant on the first try.
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await EvalAsync(web, FocusFieldScript);
+            web.Focus();
+            await Task.Delay(300);
+            SendKeys.SendWait("correct horse battery");
+            await Task.Delay(400);
+            var value = await EvalAsync(web, "document.querySelector('input[type=\"password\"]').value");
+            if (value.Length > 0)
+            {
+                return;
+            }
+            Console.WriteLine($"typing attempt {attempt + 1} left the field empty");
+        }
     }
 
     private const string StepReadyScript =
