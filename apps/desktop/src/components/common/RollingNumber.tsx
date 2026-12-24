@@ -340,11 +340,13 @@ const DigitSlot = ({
             style={digitStrip}
             initial={{
               y: em(travel.startCells * cellEm),
-              filter: `blur(${odometer.blurPx}px)`,
             }}
             animate={{
               y: em(travel.targetCells * cellEm),
-              filter: "blur(0px)",
+              // Keyframed so the blur starts with the delayed movement
+              // instead of sitting blurred at rest during the stagger
+              // wait: sharp at both ends, peaking mid-roll.
+              filter: ["blur(0px)", `blur(${odometer.blurPx}px)`, "blur(0px)"],
             }}
             transition={{
               y: { duration, ease: odometerWheelEase, delay },
