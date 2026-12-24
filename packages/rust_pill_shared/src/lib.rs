@@ -2034,6 +2034,9 @@ pub struct RingTick {
 #[derive(Debug, Clone, Copy)]
 pub struct RingAnim {
     pub alpha: f64,
+    /// The alpha the outline had reached when the gesture was still held, so a
+    /// release fades from that level instead of snapping up to a full ring.
+    pub release_alpha: f64,
     pub release_progress: f64,
     pub press_elapsed: f64,
     pub release_elapsed: f64,
@@ -2049,6 +2052,7 @@ impl RingAnim {
     /// all three crates instead of three hand-written blocks.
     pub fn apply_to(self, sink: &impl RingSink) {
         sink.set_alpha(self.alpha);
+        sink.set_release_alpha(self.release_alpha);
         sink.set_release_progress(self.release_progress);
         sink.set_press_elapsed(self.press_elapsed);
         sink.set_release_elapsed(self.release_elapsed);
@@ -2060,6 +2064,7 @@ impl RingAnim {
 /// Write side of a ring frame, implemented by each pill crate's state struct.
 pub trait RingSink {
     fn set_alpha(&self, value: f64);
+    fn set_release_alpha(&self, value: f64);
     fn set_release_progress(&self, value: f64);
     fn set_press_elapsed(&self, value: f64);
     fn set_release_elapsed(&self, value: f64);
@@ -2127,6 +2132,7 @@ pub struct RingFrame {
 #[derive(Debug, Clone)]
 pub struct RingState {
     alpha: Cell<f64>,
+    release_alpha: Cell<f64>,
     release_progress: Cell<f64>,
     press_elapsed: Cell<f64>,
     release_elapsed: Cell<f64>,
@@ -2146,6 +2152,7 @@ impl Default for RingState {
         let seed = RingAnim::default();
         Self {
             alpha: Cell::new(seed.alpha),
+            release_alpha: Cell::new(seed.release_alpha),
             release_progress: Cell::new(seed.release_progress),
             press_elapsed: Cell::new(seed.press_elapsed),
             release_elapsed: Cell::new(seed.release_elapsed),
@@ -2214,6 +2221,7 @@ impl RingState {
         self.release_progress.set(1.0);
         self.release_elapsed.set(0.0);
         self.alpha.set(1.0);
+        self.release_alpha.set(1.0);
     }
 
     /// Begins a locate replay from a clean ring. A second trigger restarts the
@@ -2315,6 +2323,7 @@ impl RingState {
 
         let mut anim = RingAnim {
             alpha: self.alpha.get(),
+            release_alpha: self.release_alpha.get(),
             release_progress: if crossing {
                 1.0
             } else {
@@ -2358,6 +2367,7 @@ impl RingState {
         }
         if still_replay && was_locating && !locating {
             anim.alpha = 0.0;
+            anim.release_alpha = 0.0;
             anim.release_progress = 0.0;
             anim.release_elapsed = 0.0;
         }
@@ -2374,6 +2384,9 @@ impl RingState {
 impl RingSink for RingState {
     fn set_alpha(&self, value: f64) {
         self.alpha.set(value);
+    }
+    fn set_release_alpha(&self, value: f64) {
+        self.release_alpha.set(value);
     }
     fn set_release_progress(&self, value: f64) {
         self.release_progress.set(value);
@@ -2714,6 +2727,9 @@ impl Default for RingAnim {
     fn default() -> Self {
         Self {
             alpha: 0.0,
+            // Zero, not one: a pill that has never held an outline has no
+            // release level to fade from, so an ordinary click paints nothing.
+            release_alpha: 0.0,
             release_progress: 0.0,
             press_elapsed: 0.0,
             // Seed the release timer past the end of the fade so a freshly
@@ -2859,12 +2875,31 @@ pub fn advance_ring(anim: &mut RingAnim, tick: RingTick, hold_delay: f64) {
         anim.press_elapsed = 0.0;
     }
 
-    anim.alpha = ring_alpha(
-        tick.held,
-        anim.press_elapsed + hold_delay,
-        anim.release_elapsed,
-        hold_delay,
-    );
+    if tick.held {
+        let risen = ring_alpha(
+            true,
+            anim.press_elapsed + hold_delay,
+            anim.release_elapsed,
+            hold_delay,
+        );
+        anim.release_alpha = risen;
+        anim.alpha = risen;
+    } else {
+        // Fade from the level the outline actually reached: `release_progress`
+        // remembers how far the arc filled and this remembers its opacity, so a
+        // release can never snap a barely-risen outline up to a full ring. A
+        // press that never held has a zero release alpha and paints nothing.
+        let fade = ring_alpha(
+            false,
+            anim.press_elapsed + hold_delay,
+            anim.release_elapsed,
+            hold_delay,
+        );
+        anim.alpha = anim.release_alpha * fade;
+        if fade <= 0.0 {
+            anim.release_alpha = 0.0;
+        }
+    }
 
     anim.arm_t = if tick.dragging {
         (anim.arm_t + dt / ARM_RAMP_IN).min(1.0)
@@ -3643,18 +3678,210 @@ mod tests {
         assert!(fresh.dip(0.0) > decayed);
     }
 
+    /// A host that exists to drive [`RingHost::tick_hold_and_ring`] with the
+    /// reduced-motion preference under the test's control, so the preference
+    /// is toggled through the real frame tick instead of asserted around it.
+    struct PreferenceHost {
+        ring: RingState,
+        press: PressFeedback,
+        reduced: Cell<bool>,
+        pointer_down: Cell<bool>,
+        long_press_active: Cell<bool>,
+        long_press_elapsed: Cell<f64>,
+        dragging: Cell<bool>,
+        inflate_t: Cell<f64>,
+        inflate_velocity: Cell<f64>,
+        drag_label_t: Cell<f64>,
+        drag_label_velocity: Cell<f64>,
+        phase: Cell<Phase>,
+        hovered: Cell<bool>,
+        assistant_active: Cell<bool>,
+        assistant_compact: Cell<bool>,
+        pause_t: Cell<f64>,
+        pause_velocity: Cell<f64>,
+        cancel_t: Cell<f64>,
+        cancel_velocity: Cell<f64>,
+        scroll_offset: Cell<f64>,
+        content_height: Cell<f64>,
+        viewport_height: Cell<f64>,
+        should_stick: Cell<bool>,
+        flash_visible: Cell<bool>,
+        flash_timer: Cell<f64>,
+        flash_t: Cell<f64>,
+        flash_velocity: Cell<f64>,
+        flash_action: RefCell<Option<String>>,
+        flash_action_label: RefCell<Option<String>>,
+        flash_reject_action: RefCell<Option<String>>,
+        flash_reject_action_label: RefCell<Option<String>>,
+        ring_points: RefCell<Vec<(f64, f64, f64)>>,
+    }
+
+    impl Default for PreferenceHost {
+        fn default() -> Self {
+            Self {
+                ring: RingState::new(),
+                press: PressFeedback::new(),
+                reduced: Cell::new(false),
+                pointer_down: Cell::new(false),
+                long_press_active: Cell::new(false),
+                long_press_elapsed: Cell::new(0.0),
+                dragging: Cell::new(false),
+                inflate_t: Cell::new(0.0),
+                inflate_velocity: Cell::new(0.0),
+                drag_label_t: Cell::new(0.0),
+                drag_label_velocity: Cell::new(0.0),
+                phase: Cell::new(Phase::Idle),
+                hovered: Cell::new(false),
+                assistant_active: Cell::new(false),
+                assistant_compact: Cell::new(false),
+                pause_t: Cell::new(0.0),
+                pause_velocity: Cell::new(0.0),
+                cancel_t: Cell::new(0.0),
+                cancel_velocity: Cell::new(0.0),
+                scroll_offset: Cell::new(0.0),
+                content_height: Cell::new(0.0),
+                viewport_height: Cell::new(0.0),
+                should_stick: Cell::new(false),
+                flash_visible: Cell::new(false),
+                flash_timer: Cell::new(0.0),
+                flash_t: Cell::new(0.0),
+                flash_velocity: Cell::new(0.0),
+                flash_action: RefCell::new(None),
+                flash_action_label: RefCell::new(None),
+                flash_reject_action: RefCell::new(None),
+                flash_reject_action_label: RefCell::new(None),
+                ring_points: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl RingHost for PreferenceHost {
+        fn ring(&self) -> &RingState {
+            &self.ring
+        }
+        fn ring_gesture(&self) -> RingGesture {
+            RingGesture {
+                pointer_down: self.pointer_down.get(),
+                long_press_active: self.long_press_active.get(),
+                long_press_elapsed: self.long_press_elapsed.get(),
+                dragging: self.dragging.get(),
+                reduced_motion: self.reduced.get(),
+            }
+        }
+        fn press_feedback(&self) -> &PressFeedback {
+            &self.press
+        }
+        fn reduced_motion(&self) -> bool {
+            self.reduced.get()
+        }
+        fn drag_tick(&self) -> DragTick<'_> {
+            DragTick {
+                inflate_t: &self.inflate_t,
+                inflate_velocity: &self.inflate_velocity,
+                drag_label_t: &self.drag_label_t,
+                drag_label_velocity: &self.drag_label_velocity,
+                long_press_active: self.long_press_active.get(),
+                long_press_elapsed: self.long_press_elapsed.get(),
+                dragging: self.dragging.get(),
+            }
+        }
+        fn hold_tail(&self) -> HoldTail<'_> {
+            HoldTail {
+                phase: self.phase.get(),
+                hovered: self.hovered.get(),
+                assistant_active: self.assistant_active.get(),
+                assistant_compact: self.assistant_compact.get(),
+                pause_t: &self.pause_t,
+                pause_velocity: &self.pause_velocity,
+                cancel_t: &self.cancel_t,
+                cancel_velocity: &self.cancel_velocity,
+                scroll_offset: &self.scroll_offset,
+                content_height: self.content_height.get(),
+                viewport_height: self.viewport_height.get(),
+                should_stick: self.should_stick.get(),
+                stiffness: LABEL_SPRING_STIFFNESS,
+            }
+        }
+        fn flash_tick(&self, tooltip_revealed: bool) -> FlashTick<'_> {
+            FlashTick {
+                visible: &self.flash_visible,
+                timer: &self.flash_timer,
+                t: &self.flash_t,
+                velocity: &self.flash_velocity,
+                action: &self.flash_action,
+                action_label: &self.flash_action_label,
+                reject_action: &self.flash_reject_action,
+                reject_action_label: &self.flash_reject_action_label,
+                tooltip_revealed,
+                stiffness: LABEL_SPRING_STIFFNESS,
+            }
+        }
+        fn inflate(&self) -> f64 {
+            self.inflate_t.get()
+        }
+        fn ring_points(&self) -> &RefCell<Vec<(f64, f64, f64)>> {
+            &self.ring_points
+        }
+        fn ring_paint(
+            &self,
+            _pill: PillRect,
+            _pill_radius: f64,
+            _hold_delay: f64,
+            _hold_duration: f64,
+        ) -> Option<RingPaint> {
+            // The preference's effect on the painted plan is covered by the
+            // locate tests; this host only drives the frame tick.
+            None
+        }
+    }
+
     #[test]
     fn reduced_motion_keeps_the_clicks_own_feedback() {
         // Reduced motion removes decorative travel, not the feedback that
-        // tells a click happened: the press clock does not read the
-        // preference, so the compression is identical with it on.
-        let press = PressFeedback::new();
-        press.tick(true, 1.0 / 60.0);
-        let with_motion = press.dip(0.0);
+        // tells a click happened. Toggle the preference through the shared
+        // frame tick itself: the press compression must come up with the
+        // preference off, with it on, and across a flip mid-press.
+        let dt = 1.0 / 60.0;
+        let press_with_motion = PreferenceHost::default();
+        press_with_motion.pointer_down.set(true);
+        for _ in 0..4 {
+            press_with_motion.tick_hold_and_ring(dt);
+        }
+        let with_motion = press_with_motion.press_feedback().dip(0.0);
+        assert!(
+            with_motion > 0.0,
+            "a press with reduced motion off must compress"
+        );
 
-        let still = PressFeedback::new();
-        still.tick(true, 1.0 / 60.0);
-        assert_eq!(still.dip(0.0), with_motion);
+        let press_still = PreferenceHost {
+            reduced: Cell::new(true),
+            ..PreferenceHost::default()
+        };
+        press_still.pointer_down.set(true);
+        for _ in 0..4 {
+            press_still.tick_hold_and_ring(dt);
+        }
+        let still = press_still.press_feedback().dip(0.0);
+        assert!(
+            still > 0.0,
+            "a press with reduced motion on must compress the same way"
+        );
+        assert_eq!(
+            still, with_motion,
+            "the press clock reads the pointer, not the preference"
+        );
+
+        // Flipping the preference mid-press flows through the same tick: the
+        // gesture now reports reduced motion and the compression continues.
+        press_with_motion.reduced.set(true);
+        assert!(press_with_motion.ring_gesture().reduced_motion);
+        for _ in 0..4 {
+            press_with_motion.tick_hold_and_ring(dt);
+        }
+        assert!(
+            press_with_motion.press_feedback().dip(0.0) > 0.0,
+            "flipping reduced motion mid-press must not drop the feedback"
+        );
 
         // The drag affordance still waits for the delay under reduced motion.
         assert!(!drag_affordance_active(false, true, 0.05));
@@ -4015,6 +4242,82 @@ mod tests {
         assert!(!pulse_is_running(a.arm_pulse));
         // A retired pulse reports a finished ramp, so renderers skip it.
         assert_eq!(pulse_progress(a.arm_pulse), 1.0);
+    }
+
+    #[test]
+    fn release_fades_from_the_reached_alpha_and_never_snaps_up() {
+        let mut a = RingAnim::default();
+        let hd = 0.12;
+        // A press that only just crossed the hold delay: the outline has
+        // started rising but is nowhere near full opacity.
+        advance_ring(
+            &mut a,
+            RingTick {
+                held: true,
+                dragging: false,
+                progress: 0.04,
+                delta_seconds: 0.016,
+            },
+            hd,
+        );
+        let reached = a.alpha;
+        assert!(
+            reached > 0.0 && reached < 1.0,
+            "a brief hold should stop below full alpha: {reached}"
+        );
+        // The first released frame continues from that level; snapping to a
+        // full ring here is the ordinary-click flash this guards against.
+        advance_ring(
+            &mut a,
+            RingTick {
+                held: false,
+                dragging: false,
+                progress: 0.0,
+                delta_seconds: 0.016,
+            },
+            hd,
+        );
+        assert!(
+            a.alpha <= reached + 1e-9,
+            "release must not snap the outline up: {} > {reached}",
+            a.alpha
+        );
+        // The fade still completes.
+        for _ in 0..60 {
+            advance_ring(
+                &mut a,
+                RingTick {
+                    held: false,
+                    dragging: false,
+                    progress: 0.0,
+                    delta_seconds: 0.016,
+                },
+                hd,
+            );
+        }
+        assert_eq!(a.alpha, 0.0);
+    }
+
+    #[test]
+    fn a_press_that_never_holds_paints_no_ring_on_release() {
+        let mut a = RingAnim::default();
+        let hd = 0.12;
+        // Sub-delay presses accumulate release time only; with no held frame
+        // there is no release level, so the release frame must paint nothing.
+        for _ in 0..8 {
+            advance_ring(
+                &mut a,
+                RingTick {
+                    held: false,
+                    dragging: false,
+                    progress: 0.0,
+                    delta_seconds: 0.016,
+                },
+                hd,
+            );
+        }
+        assert_eq!(a.alpha, 0.0);
+        assert_eq!(a.release_alpha, 0.0);
     }
 
     #[test]
@@ -4533,27 +4836,30 @@ mod tests {
     /// Records every ring field so `apply_to` can be checked against a frame.
     #[derive(Default)]
     struct RecordingRing {
-        values: RefCell<[f64; 6]>,
+        values: RefCell<[f64; 7]>,
     }
 
     impl RingSink for RecordingRing {
         fn set_alpha(&self, value: f64) {
             self.values.borrow_mut()[0] = value;
         }
-        fn set_release_progress(&self, value: f64) {
+        fn set_release_alpha(&self, value: f64) {
             self.values.borrow_mut()[1] = value;
         }
-        fn set_press_elapsed(&self, value: f64) {
+        fn set_release_progress(&self, value: f64) {
             self.values.borrow_mut()[2] = value;
         }
-        fn set_release_elapsed(&self, value: f64) {
+        fn set_press_elapsed(&self, value: f64) {
             self.values.borrow_mut()[3] = value;
         }
-        fn set_arm_t(&self, value: f64) {
+        fn set_release_elapsed(&self, value: f64) {
             self.values.borrow_mut()[4] = value;
         }
-        fn set_arm_pulse(&self, value: f64) {
+        fn set_arm_t(&self, value: f64) {
             self.values.borrow_mut()[5] = value;
+        }
+        fn set_arm_pulse(&self, value: f64) {
+            self.values.borrow_mut()[6] = value;
         }
     }
 
@@ -4561,6 +4867,7 @@ mod tests {
     fn ring_frame_reaches_every_sink_field() {
         let frame = RingAnim {
             alpha: 0.6,
+            release_alpha: 0.55,
             release_progress: 0.5,
             press_elapsed: 0.4,
             release_elapsed: 0.3,
@@ -4569,22 +4876,23 @@ mod tests {
         };
         let sink = RecordingRing::default();
         frame.apply_to(&sink);
-        assert_eq!(*sink.values.borrow(), [0.6, 0.5, 0.4, 0.3, 0.2, 0.1]);
+        assert_eq!(*sink.values.borrow(), [0.6, 0.55, 0.5, 0.4, 0.3, 0.2, 0.1]);
     }
 
     #[test]
     fn reset_frame_clears_every_sink_field_except_the_seeded_release_timer() {
         let sink = RecordingRing {
-            values: RefCell::new([1.0; 6]),
+            values: RefCell::new([1.0; 7]),
         };
         RingAnim::default().apply_to(&sink);
         let values = *sink.values.borrow();
         assert_eq!(values[0], 0.0);
         assert_eq!(values[1], 0.0);
         assert_eq!(values[2], 0.0);
-        assert_eq!(values[3], LONG_PRESS_RING_FADE);
-        assert_eq!(values[4], 0.0);
-        assert!(values[5] < 0.0);
+        assert_eq!(values[3], 0.0);
+        assert_eq!(values[4], LONG_PRESS_RING_FADE);
+        assert_eq!(values[5], 0.0);
+        assert!(values[6] < 0.0);
     }
 
     #[test]
