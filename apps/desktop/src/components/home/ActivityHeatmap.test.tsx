@@ -429,6 +429,52 @@ describe("ActivityHeatmap", () => {
     expect(openTooltipTexts()).toEqual([]);
   });
 
+  it("closes an open tooltip when the grid date range changes but not on a count-only refresh", () => {
+    const renderWithToday = (activity: DailyWordActivity[], today: Date) => {
+      act(() => {
+        root.render(
+          <IntlProvider locale="en" messages={en}>
+            <ThemeProvider theme={createTheme()}>
+              <ActivityHeatmap
+                activity={activity}
+                status="success"
+                today={today}
+              />
+            </ThemeProvider>
+          </IntlProvider>,
+        );
+      });
+    };
+
+    renderWithToday(
+      [{ localDate: "2026-10-08", wordCount: 120 }],
+      new Date(2026, 9, 8, 12),
+    );
+    const oct8 = getActivityCell("2026-10-08");
+    expect(oct8).not.toBeNull();
+    if (oct8 === null) return;
+    act(() => {
+      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+
+    // A count-only refresh keeps the same start date: the tooltip stays open
+    // and shows the new count instead of the one captured at hover time.
+    renderWithToday(
+      [{ localDate: "2026-10-08", wordCount: 200 }],
+      new Date(2026, 9, 8, 12),
+    );
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 200 words"]);
+
+    // A later week moves every cell, so the captured anchor would point at the
+    // wrong date. The tooltip closes instead.
+    renderWithToday(
+      [{ localDate: "2026-10-08", wordCount: 200 }],
+      new Date(2026, 9, 12, 12),
+    );
+    expect(openTooltipTexts()).toEqual([]);
+  });
+
   it("switches immediately between adjacent cells without overlapping tooltips and closes on leave", () => {
     vi.useFakeTimers();
     renderActivity([

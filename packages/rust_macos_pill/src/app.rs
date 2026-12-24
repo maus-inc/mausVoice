@@ -1667,16 +1667,19 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             None => local_top,
         }
     };
-    state
-        .selector_placement
-        .borrow_mut()
-        .advance(&rust_pill_shared::placement::PlacementFrame {
+    let changed = rust_pill_shared::placement::advance_selector_placement(
+        &mut state.selector_placement.borrow_mut(),
+        &rust_pill_shared::placement::PlacementFrame {
             space_above,
             tooltip_h: TOOLTIP_HEIGHT,
             stiffness: SPRING_STIFFNESS,
             dt,
             reduced_motion: reduced_motion(),
-        });
+        },
+    );
+    if changed {
+        state.redraw.dirty.set(true);
+    }
 }
 
 fn tick(state: &PillState, window: id, dt: f64) {

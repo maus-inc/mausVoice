@@ -405,6 +405,7 @@ const TOOLTIP_TOUCH_CLOSE_MS = 1500;
 const useHeatmapTooltip = (
   gridRef: React.RefObject<HTMLDivElement | null>,
   prefersReducedMotion: boolean,
+  startDate: string,
 ) => {
   const [hovered, setHovered] = useState<HoveredCell | null>(null);
   const [open, setOpen] = useState(false);
@@ -439,6 +440,13 @@ const useHeatmapTooltip = (
   };
 
   useEffect(() => clearTouchTimers, []);
+
+  // A Monday rollover re-flows the grid, so an open tooltip's captured anchor
+  // would point at the wrong cell. Close it rather than leave it mispositioned.
+  // A count-only refresh keeps the same start date and leaves the tooltip open.
+  useEffect(() => {
+    setOpen(false);
+  }, [startDate]);
 
   const cellAt = (target: EventTarget | null): HTMLElement | null => {
     if (!(target instanceof HTMLElement)) return null;
@@ -645,7 +653,7 @@ const ActivityHeatmapGrid = ({
 }) => {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const { hovered, open, setOpen, tooltipSlotProps, handlers } =
-    useHeatmapTooltip(gridRef, prefersReducedMotion);
+    useHeatmapTooltip(gridRef, prefersReducedMotion, grid.startDate);
   // Read the count from the current grid so an open tooltip updates when
   // activity refreshes, instead of showing the count captured at hover time.
   const wordCountByDate = useMemo(() => {

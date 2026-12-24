@@ -651,6 +651,9 @@ fn frame_tick(
     if let Some(gdk_win) = win_tick.window() {
         input::update_input_region(&gdk_win, state_tick);
     }
+    if state_tick.drag_motion.borrow().is_settling() {
+        state_tick.redraw.dirty.set(true);
+    }
     if state_tick.needs_redraw() {
         state_tick.redraw.dirty.set(false);
         da.queue_draw();
@@ -2075,16 +2078,19 @@ fn selector_headroom(window: &gtk::Window, state: &PillState) -> f64 {
 /// every frame, so both track the animation.
 fn tick_selector_placement(window: &gtk::Window, state: &PillState, dt: f64) {
     let space_above = selector_headroom(window, state);
-    state
-        .selector_placement
-        .borrow_mut()
-        .advance(&rust_pill_shared::placement::PlacementFrame {
+    let changed = rust_pill_shared::placement::advance_selector_placement(
+        &mut state.selector_placement.borrow_mut(),
+        &rust_pill_shared::placement::PlacementFrame {
             space_above,
             tooltip_h: TOOLTIP_HEIGHT,
             stiffness: SPRING_STIFFNESS,
             dt,
             reduced_motion: reduced_motion(),
-        });
+        },
+    );
+    if changed {
+        state.redraw.dirty.set(true);
+    }
 }
 
 /// Center coordinates in the supplied X11 scale space.

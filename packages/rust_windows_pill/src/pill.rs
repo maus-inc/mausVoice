@@ -2822,7 +2822,7 @@ fn tick_selector_placement(hwnd: HWND, state: &PillState, dt: f64) {
     let space_above = monitor.map_or(f64::INFINITY, |work| {
         selector_space_above(rect.y, work.y, offset.1) / scale
     });
-    let changed = advance_selector_placement(
+    let changed = rust_pill_shared::placement::advance_selector_placement(
         &mut state.selector_placement.borrow_mut(),
         &rust_pill_shared::placement::PlacementFrame {
             space_above,
@@ -2835,15 +2835,6 @@ fn tick_selector_placement(hwnd: HWND, state: &PillState, dt: f64) {
     if changed {
         state.redraw.dirty.set(true);
     }
-}
-
-fn advance_selector_placement(
-    placement: &mut rust_pill_shared::placement::SelectorPlacement,
-    frame: &rust_pill_shared::placement::PlacementFrame,
-) -> bool {
-    let before = (placement.side(), placement.blend());
-    let output = placement.advance(frame);
-    (output.side, output.blend) != before
 }
 
 /// Full bounds of the monitor containing a screen point, for crossing feedback.
@@ -3960,25 +3951,6 @@ mod tests {
         assert!(update_reduced_motion_cache(&cache, None));
         assert!(!update_reduced_motion_cache(&cache, Some(true)));
         assert!(!update_reduced_motion_cache(&cache, None));
-    }
-
-    #[test]
-    fn reduced_motion_side_changes_request_a_redraw_even_without_velocity() {
-        use rust_pill_shared::placement::{PlacementFrame, SelectorPlacement};
-        let mut placement = SelectorPlacement::new();
-        let mut frame = PlacementFrame {
-            space_above: 0.0,
-            tooltip_h: TOOLTIP_HEIGHT,
-            stiffness: SPRING_STIFFNESS,
-            dt: 0.02,
-            reduced_motion: true,
-        };
-        assert!(advance_selector_placement(&mut placement, &frame));
-        assert_eq!(placement.blend_velocity(), 0.0);
-        assert!(!advance_selector_placement(&mut placement, &frame));
-        frame.space_above = 200.0;
-        assert!(advance_selector_placement(&mut placement, &frame));
-        assert_eq!(placement.blend_velocity(), 0.0);
     }
 
     #[test]
