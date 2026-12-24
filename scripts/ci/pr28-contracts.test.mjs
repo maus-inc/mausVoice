@@ -108,7 +108,7 @@ function stripRustComments(text) {
   return out;
 }
 
-function routesPhase(raw, owner, bannerOwner) {
+function routesPhase(raw, owner, bannerOwner, flag = "stale") {
   const code = raw.replace(/\s+/gu, "");
   const arms = code.split("InMessage::Phase{phase,seq}=>");
   if (arms.length !== 2) return false;
@@ -127,7 +127,9 @@ function routesPhase(raw, owner, bannerOwner) {
   // and the banner keeps its flash -- and it used to be on this list, so the guard
   // passed on the one body it exists to reject. Negative fixture below, in
   // `rejects a phase arm that only sets the stale flag`.
-  const guarded = `if${call}{${owner}.stale.set(true);}`;
+  // `flag` is the platform's own redraw flag: `stale` on GTK and macOS, `dirty` on Windows,
+  // whose state has no `stale` field.
+  const guarded = `if${call}{${owner}.${flag}.set(true);}`;
   return body === `{${guarded}}`;
 }
 
@@ -7754,9 +7756,9 @@ describe("native pill loading animation behind stage text", () => {
       true,
       "the guarded call is the shape GTK and macOS write",
     );
-    // Windows writes the call unwrapped, and that is a real arm: it routes the phase
-    // and lets the next tick find the frame. Both are accepted, and neither is the
-    // defect this fixture is about.
+    // Windows used to write the call unwrapped. That is still a real arm that routes the
+    // phase, so it is accepted; the wrapped Windows arm is checked by the platform loop above.
+    // Neither is the defect this fixture is about.
     assert.equal(
       routesPhase(
         wire(
@@ -7807,7 +7809,12 @@ describe("native pill loading animation behind stage text", () => {
       // wire sequence, OS preference and banner callback to that model.
       const bannerOwner = label === "macos" ? `&${owner}` : owner;
       assert.ok(
-        routesPhase(text, owner, bannerOwner),
+        routesPhase(
+          text,
+          owner,
+          bannerOwner,
+          label === "windows" ? "dirty" : "stale",
+        ),
         `${label}: phase IPC must update this window's indicator and banner`,
       );
       // Scope the check to this platform's `fn tick` body. A match anywhere in
