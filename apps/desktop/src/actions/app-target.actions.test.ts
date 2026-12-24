@@ -194,6 +194,36 @@ describe("saveManualStyleForApp", () => {
       expect.objectContaining({ id: "app-1", toneId: "formal" }),
     );
   });
+  it("keeps a repeat pick of the same style made while the stop save was queued", async () => {
+    // Comparing style ids cannot tell a repeat pick from the choice the save was
+    // started for, so the newer pick must keep its protection.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+    selectManualStyleNow("email", "explicit");
+    let release!: (target: AppTarget) => void;
+    const pending = new Promise<AppTarget>((resolve) => {
+      release = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(() => pending);
+    const save = saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      "email",
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(upsertAppTargetMock).toHaveBeenCalledTimes(1),
+      );
+      selectManualStyleNow("email", "explicit");
+      release({ ...target, toneId: "email" });
+      await save;
+      expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+      expect(getAppState().local.explicitManualStyleChoiceVersion).toBe(2);
+    } finally {
+      release({ ...target, toneId: "email" });
+      await Promise.allSettled([save]);
+    }
+  });
 
   it("does not rewrite the app target when the live selection already matches", async () => {
     const target = targetWithTone("app-1", "email");
@@ -400,6 +430,31 @@ describe("concurrent app target changes", () => {
     } finally {
       release({ ...target, typingSpeedMs: 10 });
       await Promise.allSettled([first, second]);
+    }
+  });
+
+  it("keeps a style chosen while the assignment was queued", async () => {
+    // The assignment was made before the pick, so the pick is the newer
+    // decision and the next recording must keep it.
+    const target = targetWithTone("app", "default");
+    seedAppTarget(target);
+    let release!: (target: AppTarget) => void;
+    const pending = new Promise<AppTarget>((resolve) => {
+      release = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(() => pending);
+    const assignment = setAppTargetTone("app", "email");
+    try {
+      await vi.waitFor(() =>
+        expect(upsertAppTargetMock).toHaveBeenCalledTimes(1),
+      );
+      selectManualStyleNow("formal", "explicit");
+      release({ ...target, toneId: "email" });
+      expect(await assignment).toBe(true);
+      expect(getAppState().local.explicitManualStyleToneId).toBe("formal");
+    } finally {
+      release({ ...target, toneId: "email" });
+      await Promise.allSettled([assignment]);
     }
   });
 

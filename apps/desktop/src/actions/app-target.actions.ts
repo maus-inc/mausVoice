@@ -28,7 +28,8 @@ import {
 import { showErrorSnackbar } from "./app.actions";
 import {
   clearExplicitManualStyleChoice,
-  clearExplicitManualStyleChoiceIfStill,
+  clearExplicitManualStyleChoiceIfVersion,
+  getExplicitManualStyleChoiceVersion,
   setSelectedToneId,
 } from "./user-style.actions";
 
@@ -285,14 +286,17 @@ export const setAppTargetTone = async (
   toneId: string | null,
 ): Promise<boolean> => {
   try {
+    const choiceVersion = getExplicitManualStyleChoiceVersion();
     const saved = await updateAppTarget(
       id,
       { toneId },
       { canWrite: () => toneStillExists(toneId) },
     );
     // Assigning a style to an app is the newest decision for that app, so the
-    // next recording there follows it instead of a style chosen earlier.
-    if (saved) clearExplicitManualStyleChoice();
+    // next recording there follows it instead of a style chosen earlier. A
+    // choice made while this write was queued is newer than the assignment and
+    // keeps its protection.
+    if (saved) clearExplicitManualStyleChoiceIfVersion(choiceVersion);
     return saved;
   } catch (error) {
     console.error("Failed to update app target tone", error);
@@ -605,6 +609,7 @@ export const saveManualStyleForApp = async (
     return;
   }
 
+  const choiceVersion = getExplicitManualStyleChoiceVersion();
   await setAppTargetToneIfChanged(
     appTarget.id,
     manualToneId,
@@ -615,10 +620,12 @@ export const saveManualStyleForApp = async (
 
   // The app now holds the choice, so there is nothing left for the start-time
   // guard to protect. A cancelled or failed write leaves the row on its old
-  // tone, and the choice keeps its protection for the next recording.
+  // tone, and the choice keeps its protection for the next recording. A choice
+  // made while this write was queued stays protected too, even a repeat pick of
+  // the same style.
   const stored =
     getRec(getAppState().appTargetById, appTarget.id)?.toneId ?? null;
   if (stored === manualToneId) {
-    clearExplicitManualStyleChoiceIfStill(manualToneId);
+    clearExplicitManualStyleChoiceIfVersion(choiceVersion);
   }
 };

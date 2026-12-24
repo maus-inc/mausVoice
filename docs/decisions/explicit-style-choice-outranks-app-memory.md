@@ -33,6 +33,12 @@ app too. The alternative, comparing the assignment's app against the focused
 app at save time, needs a foreground lookup inside a settings write, and the
 next take re-establishes the choice anyway.
 
+Ending the protection is guarded by `local.explicitManualStyleChoiceVersion`,
+which every explicit choice bumps. A save that started before a newer choice
+reads the version at entry and clears only if the version is unchanged when it
+finishes. Comparing style ids instead would let a save erase a repeat pick of
+the same style made while it was queued.
+
 Rejected: comparing `updatedAt` across the user and app-target rows. The two
 writes happen in different tables and at different moments of the same
 dictation, so their timestamps do not establish which choice is newer.

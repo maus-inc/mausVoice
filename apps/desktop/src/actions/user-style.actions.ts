@@ -4,6 +4,7 @@ import {
 } from "../utils/local-data-write-gate";
 import { Nullable, StylingMode, User } from "@maus-inc/types";
 import { getIntl } from "../i18n";
+import type { AppState } from "../state/app.state";
 import { getAppState, produceAppState } from "../store";
 import { getMyEffectiveUserId, getMyUser } from "../utils/user.utils";
 import { getActiveManualToneIds, getSortedToneIds } from "../utils/tone.utils";
@@ -33,10 +34,25 @@ export const selectManualStyleNow = (
     const user = getMyUser(draft);
     if (!user) return;
     user.selectedToneId = toneId;
-    draft.local.explicitManualStyleToneId =
-      source === "explicit" ? toneId : null;
+    if (source === "explicit") {
+      markExplicitManualStyleChoice(draft, toneId);
+    } else {
+      draft.local.explicitManualStyleToneId = null;
+    }
   }, lease);
 };
+
+const markExplicitManualStyleChoice = (
+  draft: AppState,
+  toneId: string | null,
+): void => {
+  draft.local.explicitManualStyleToneId = toneId;
+  draft.local.explicitManualStyleChoiceVersion += 1;
+};
+
+/** The version of the current explicit choice, read before a write starts. */
+export const getExplicitManualStyleChoiceVersion = (): number =>
+  getAppState().local.explicitManualStyleChoiceVersion;
 
 /** The app's remembered style has caught up with the choice; stop protecting it. */
 export const clearExplicitManualStyleChoice = (): void => {
@@ -46,17 +62,17 @@ export const clearExplicitManualStyleChoice = (): void => {
 };
 
 /**
- * Clear the protection only while it still names `toneId`.
+ * Clear the protection only while no choice was made since `version` was read.
  *
- * A style chosen after a take stopped belongs to the next recording. Clearing
- * unconditionally would drop the protection for that newer choice when the
- * older take finalizes.
+ * A write that finishes after the person picked again must leave that newer
+ * choice protected, including a repeat pick of the same style, which comparing
+ * style ids cannot tell apart from the choice the write was started for.
  */
-export const clearExplicitManualStyleChoiceIfStill = (
-  toneId: string | null,
+export const clearExplicitManualStyleChoiceIfVersion = (
+  version: number,
 ): void => {
   produceAppState((draft) => {
-    if (draft.local.explicitManualStyleToneId === toneId) {
+    if (draft.local.explicitManualStyleChoiceVersion === version) {
       draft.local.explicitManualStyleToneId = null;
     }
   });
@@ -145,7 +161,7 @@ export const activateAndSelectTone = async (
     const user = getMyUser(draft);
     if (!user) return;
     activateToneInUser(user, toneId);
-    draft.local.explicitManualStyleToneId = toneId;
+    markExplicitManualStyleChoice(draft, toneId);
   }, lease);
   const intl = getIntl();
   await updateUser(
