@@ -77,6 +77,18 @@ describe("Home metric odometer lifecycle", () => {
   const shownTotal = () =>
     container.querySelector('[data-home-grid-area="total"]')?.textContent ?? "";
 
+  // Settled digits render in stationary windows, so "not rolling" means no
+  // digit is in an animated state, not that no digit element exists.
+  const animatedDigits = () =>
+    container.querySelectorAll(
+      '[data-odometer-digit="rolling"], [data-odometer-digit="entering"], [data-odometer-digit="leaving"]',
+    ).length;
+  const expectNoRoll = () => expect(animatedDigits()).toBe(0);
+  const accessibleTotal = () =>
+    container
+      .querySelector('[data-home-grid-area="total"]')
+      ?.querySelector('[data-testid="rolling-number-accessible"]')?.textContent;
+
   beforeEach(() => {
     vi.useFakeTimers();
     const state = structuredClone(INITIAL_APP_STATE);
@@ -108,7 +120,7 @@ describe("Home metric odometer lifecycle", () => {
     mount();
 
     expect(shownTotal()).toContain("84,120");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
     expect(getAppState().home.metricSnapshot?.wordsTotal).toBe(84_120);
   });
 
@@ -117,7 +129,7 @@ describe("Home metric odometer lifecycle", () => {
     setUser({ wordsTotal: 85_000 });
 
     expect(shownTotal()).toContain("84,120");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
 
     act(() => {
       vi.advanceTimersByTime(odometer.settleMs - 1);
@@ -127,13 +139,8 @@ describe("Home metric odometer lifecycle", () => {
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(
-      container.querySelectorAll("[data-odometer-digit]").length,
-    ).toBeGreaterThan(0);
-    expect(
-      container.querySelector('[data-testid="rolling-number-accessible"]')
-        ?.textContent,
-    ).toBe("85,000");
+    expect(animatedDigits()).toBeGreaterThan(0);
+    expect(accessibleTotal()).toBe("85,000");
   });
 
   it("coalesces updates during the settle window into one roll to the latest value", () => {
@@ -177,7 +184,7 @@ describe("Home metric odometer lifecycle", () => {
     mount();
 
     expect(shownTotal()).toContain("85,000");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
   });
 
   it("shows the last snapshot on return and then detects changes made while unmounted", () => {
@@ -199,16 +206,13 @@ describe("Home metric odometer lifecycle", () => {
     mount();
 
     expect(shownTotal()).toContain("85,000");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
 
     act(() => {
       vi.advanceTimersByTime(odometer.settleMs);
     });
 
-    expect(
-      container.querySelector('[data-testid="rolling-number-accessible"]')
-        ?.textContent,
-    ).toBe("90,000");
+    expect(accessibleTotal()).toBe("90,000");
   });
 
   it("does not commit an interrupted roll to the snapshot", () => {
@@ -217,9 +221,7 @@ describe("Home metric odometer lifecycle", () => {
     act(() => {
       vi.advanceTimersByTime(odometer.settleMs);
     });
-    expect(
-      container.querySelectorAll("[data-odometer-digit]").length,
-    ).toBeGreaterThan(0);
+    expect(animatedDigits()).toBeGreaterThan(0);
 
     act(() => root.unmount());
 
@@ -233,12 +235,12 @@ describe("Home metric odometer lifecycle", () => {
     mount();
 
     expect(shownTotal()).toContain("0");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
 
     setUser({});
 
     expect(shownTotal()).toContain("84,120");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
   });
 
   it("does not roll when an unavailable metric becomes available", () => {
@@ -268,7 +270,7 @@ describe("Home metric odometer lifecycle", () => {
     });
 
     expect(shownSpeed()).toContain("14 WPM");
-    expect(container.querySelector("[data-odometer-digit]")).toBeNull();
+    expectNoRoll();
   });
 
   it("keeps speed help visible when the pointer leaves its focused card", async () => {
