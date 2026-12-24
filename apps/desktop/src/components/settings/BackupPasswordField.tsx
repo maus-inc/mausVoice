@@ -62,6 +62,10 @@ export const BackupPasswordField = ({
       error={error}
       slotProps={{
         input: {
+          // Edge and WebView2 draw their own reveal control inside a password
+          // input. This field already has one, so the native glyph is hidden
+          // rather than shown beside it.
+          sx: { "& input::-ms-reveal": { display: "none" } },
           endAdornment: (
             <InputAdornment position="end">
               <IconButton
