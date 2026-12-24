@@ -78,7 +78,7 @@ the packaging step.
 ## Verification
 
 Measured on the `mausvoice-linux-x64` artifact of `Build Desktop (Linux (x64))`
-for head `aae7a6a`, not on a local build.
+for head `aae7a6a` and again for `2977320`, not on a local build.
 
 - `dpkg-deb -f mausVoice_0.1.6_amd64.deb Depends` prints
   `libgtk-layer-shell0, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0`.
@@ -93,7 +93,8 @@ for head `aae7a6a`, not on a local build.
 - Each copy ran under `Xvfb :99` at 1280x800x24 with `GDK_BACKEND=x11`. It mapped
   a 600x396 window at +340+430 with `Map State: IsViewable`, printed
   `{"type":"ready"}` and a `position_changed` rect, and exited 0 after
-  `{"type":"quit"}`.
+  `{"type":"quit"}`. The `2977320` payload repeated the run on `Xvfb :97` and
+  reported the same geometry and the same two messages.
 
 The two payload copies are not byte identical (sha256 `7e20228b...` in the deb,
 `6ef0bf1e...` in the AppImage). The AppImage copy carries
