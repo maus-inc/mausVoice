@@ -1439,6 +1439,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::set_pill_loading_indicator,
             crate::commands::notify_pill_style_info,
             crate::commands::sync_native_pill_assistant,
+            crate::commands::get_pill_surface_status,
             crate::commands::deliver_pill_outcome,
             crate::commands::start_key_listener,
             crate::commands::stop_key_listener,
