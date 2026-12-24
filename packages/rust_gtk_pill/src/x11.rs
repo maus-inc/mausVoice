@@ -264,11 +264,11 @@ fn is_listed_client(client: XWindow, stacking: &[XWindow]) -> bool {
 
 /// Whether a candidate stops the walk.
 ///
-/// Three answers, kept separate because "not yet a boundary" and "already the
-/// boundary" are different outcomes for the caller: `Some` ends the search with
-/// that cover, `None` means keep going. A candidate that is not at `point`, that
-/// is this process's own window, or whose attributes could not be read is not a
-/// boundary and the walk continues.
+/// Two outcomes, kept separate because "not a boundary" and "the boundary" are
+/// different answers for the caller: `Some` ends the search with that cover, `None`
+/// means keep going. A candidate that does not reach the pill's probe, that is this
+/// process's own window, or whose attributes could not be read is not a boundary,
+/// and the walk continues.
 fn cover_verdict(
     attributes: Option<&XWindowAttributes>,
     own: Option<XWindow>,
@@ -576,8 +576,15 @@ fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool 
         && point.1 < (y.saturating_add(h)) as f64
 }
 
-/// The application window under `point` in root pixels, as a root-space
-/// rectangle, or `None` when X11 cannot name one.
+/// A monitor that contains every window a unit test can place, for callers that do not
+/// exercise the monitor check.
+#[cfg(test)]
+fn unbounded_monitor() -> rust_pill_shared::edge::MonitorRect {
+    rust_pill_shared::edge::MonitorRect::without_id(-1.0e6, -1.0e6, 2.0e6, 2.0e6)
+}
+
+/// The application window the `probe` rectangle meets, in root pixels, as a
+/// root-space rectangle, or `None` when X11 cannot name one.
 ///
 /// The root window's children, queried back to front, are the top-level windows.
 /// A window that is not viewable, that is this process's own toplevel, or whose
@@ -598,13 +605,6 @@ fn rect_contains(rect: (c_int, c_int, c_int, c_int), point: (f64, f64)) -> bool 
 /// are relative to its frame and usually zero. Both rectangles are converted into
 /// root space with `XTranslateCoordinates`, which keeps the answer correct on a
 /// monitor with a negative origin.
-/// A monitor that contains every window a unit test can place, for callers that do not
-/// exercise the monitor check.
-#[cfg(test)]
-fn unbounded_monitor() -> rust_pill_shared::edge::MonitorRect {
-    rust_pill_shared::edge::MonitorRect::without_id(-1.0e6, -1.0e6, 2.0e6, 2.0e6)
-}
-
 pub(crate) fn application_window_at(
     window: &gtk::Window,
     probe: (f64, f64, f64, f64),
@@ -4317,7 +4317,7 @@ mod window_type_tests {
 /// A wrong offset here is not a compile error: the server fills the struct by
 /// offset, so a missing or misordered field silently reads another field's value
 /// and the pill deforms against the wrong rectangle. These assertions pin the
-/// layout against `X11/Xlib.h`, where `Bool` is `int` and the four mask fields
+/// layout against `X11/Xlib.h`, where `Bool` is `int` and the three event-mask fields
 /// before `override_redirect` are `long`.
 #[cfg(test)]
 mod xlib_layout_tests {

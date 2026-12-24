@@ -358,6 +358,10 @@ impl Contour {
 
     /// The bounding box of the sampled points.
     ///
+    /// An empty contour has no points, so this returns the infinite sentinels rather
+    /// than a box. Callers that can meet one check [`Self::points`] first, or use
+    /// [`Self::bounds_rect`], which turns the sentinels into a zero rectangle.
+    ///
     /// Not the laid-out rectangle, and deliberately not what drives the hit region:
     /// the contour is a paint-time shape and the clickable area stays the body
     /// rectangle, so a deformed pill never moves where the user can click.

@@ -44,9 +44,10 @@ pub const WINDOW_MIN_BAND: f64 = 24.0;
 /// how much of a full press that approach is worth at the moment of contact.
 ///
 /// Six hundredths of a press at first touch ([`WINDOW_PROXIMITY_CEIL`]) is deliberately
-/// below the threshold where the silhouette changes shape: the border and ring brighten, and the shape only begins to
-/// give way as the pill actually crosses. That keeps a window boundary from behaving
-/// like a hard monitor edge, which is the line the issue draws.
+/// below the threshold where the silhouette changes shape: the border and ring
+/// brighten, and the shape only begins to give way as the pill actually crosses.
+/// That keeps a window boundary from behaving like a hard monitor edge, which is the
+/// line the issue draws.
 pub const WINDOW_PROXIMITY_FRACTION: f64 = 0.5;
 
 /// The most a full-band approach is worth, as a fraction of a full press.
