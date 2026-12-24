@@ -2413,7 +2413,11 @@ fn is_boundary_window(layer: i32, owner: i32, number: i32, own_window: i32) -> b
 /// The desktop fills the monitor exactly as a fullscreen application does, so extent
 /// cannot separate them; `kCGWindowOwnerName` can, because the wallpaper is drawn by a
 /// system process rather than by the application in front, and a fullscreen video
-/// belongs to the player.
+/// belongs to the player. The desktop picture window is owned by `Dock`, not by
+/// `Window Server`, so the Dock is listed. Listing it cannot reject a real application
+/// window: the layer filter already requires layer 0, and the Dock's own bar and menus
+/// sit above it. The name is also matched only as a second line of defence, because
+/// `kCGWindowOwnerName` is the process name and can vary by locale.
 ///
 /// `Finder` must not be listed, and once was. Finder owns every Finder window under
 /// the same owner name, so listing it made every folder window read as the shell and
@@ -2422,7 +2426,7 @@ fn is_boundary_window(layer: i32, owner: i32, number: i32, own_window: i32) -> b
 /// [`WINDOW_LIST_EXCLUDE_DESKTOP`]; this is the second line of defence, kept narrow
 /// because a name that matches nothing here is treated as an application, and deforming
 /// once against a wallpaper is the smaller error than refusing a real window.
-const DESKTOP_OWNER_NAMES: [&str; 1] = ["Window Server"];
+const DESKTOP_OWNER_NAMES: [&str; 2] = ["Dock", "Window Server"];
 
 /// Whether an owner name belongs to the desktop.
 fn is_desktop_owner_name(name: &str) -> bool {
@@ -4696,6 +4700,15 @@ mod typing_geometry_tests {
         // Spacing and case in the owner name are not worth a broken feature.
         assert!(is_desktop_owner_name("window server"));
         assert!(is_desktop_owner_name("  Window Server  "));
+    }
+
+    /// The desktop picture window is owned by Dock; the Dock's own bar is layer 20 and
+    /// is excluded by the layer rule, not by the name.
+    #[test]
+    fn the_desktop_picture_is_owned_by_dock() {
+        assert!(is_desktop_owner_name("Dock"));
+        assert!(is_boundary_window(NORMAL_WINDOW_LAYER, 42, 7, -1));
+        assert!(!is_boundary_window(20, 42, 7, -1));
     }
 
     /// Finder owns ordinary windows, so naming it as the shell silently disabled
