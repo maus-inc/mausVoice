@@ -1,4 +1,6 @@
+using System.Drawing;
 using System.Text.Json;
+using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -93,8 +95,14 @@ internal static class Program
             await CaptureAsync(web, "webview2-no-step-button.png");
             throw;
         }
+
         await EvalAsync(web, ClickStepScript);
         await WaitForAsync(web, PasswordReadyScript, "found");
+        await EvalAsync(web, FocusFieldScript);
+        web.Focus();
+        await Task.Delay(300);
+        SendKeys.SendWait("correct horse battery");
+        await Task.Delay(400);
         await EvalAsync(
             web,
             "document.querySelector('input[type=\"password\"]').scrollIntoView({ block: 'center' }); 'scrolled'");
@@ -123,14 +131,25 @@ internal static class Program
         var revealed = await EvalAsync(web, "document.querySelector('input[type=\"text\"], input[type=\"password\"]').type");
         await CaptureAsync(web, "webview2-revealed.png");
 
+        var shippedPath = Path.Combine(CaptureDir, "webview2-shipped.png");
+        var controlPath = Path.Combine(CaptureDir, "webview2-native-reenabled.png");
+        var (diffCount, diffBounds) = DiffPixels(shippedPath, controlPath);
+        var controlsOnRight = diffCount > 50 && diffBounds.X > diffBounds.Right / 2;
+        Console.WriteLine($"capture-diff: {diffCount} pixels inside {diffBounds}");
+
+        var rulesHide = before.Rules.Count > 0 && before.Rules.All((rule) => rule.Display == "none");
+        var scopedToField = before.Rules.Any((rule) => rule.ReachesField && !rule.ReachesUnrelated);
+        var otherInputsUntouched = before.Rules.All((rule) => !rule.ReachesUnrelated);
         var checks = new (string Name, bool Passed, string Detail)[]
         {
             ("engine supports the pseudo-element", before.Supports, $"CSS.supports: {before.Supports}"),
-            ("rule is scoped to the field", before.ScopedRules.Count > 0, string.Join(" | ", before.ScopedRules)),
-            ("no global rule exists", before.AllRules.Count == before.ScopedRules.Count, string.Join(" | ", before.AllRules)),
+            ("rule hides the control", rulesHide, string.Join(" | ", before.Rules.Select((rule) => $"{rule.Selector} display:{rule.Display}"))),
+            ("rule reaches this field", scopedToField, string.Join(" | ", before.Rules.Select((rule) => $"{rule.Selector} field={rule.ReachesField}"))),
+            ("unrelated password input is untouched", otherInputsUntouched, string.Join(" | ", before.Rules.Select((rule) => $"{rule.Selector} unrelated={rule.ReachesUnrelated}"))),
             ("custom toggle is present", before.Toggle == "present", before.Toggle),
-            ("field starts masked", before.InputType == "password", before.InputType),
+            ("field starts masked and populated", before.InputType == "password" && before.Value.Length > 0, $"{before.InputType}, {before.Value.Length} characters"),
             ("toggle reveals the value", revealed == "text", revealed),
+            ("native control returns when the rule is removed", controlsOnRight, $"{diffCount} pixels at {diffBounds}"),
         };
 
         foreach (var check in checks)
@@ -154,12 +173,17 @@ internal static class Program
     private const string PasswordReadyScript =
         "document.querySelector('input[type=\"password\"]') ? 'found' : 'waiting'";
 
+    private const string FocusFieldScript =
+        "document.querySelector('input[type=\"password\"]').focus(); 'focused'";
+
+    private sealed record RevealRuleInfo(string Selector, string Display, bool ReachesField, bool ReachesUnrelated);
+
     private sealed record FieldState(
         bool Supports,
-        List<string> AllRules,
-        List<string> ScopedRules,
+        List<RevealRuleInfo> Rules,
         string Toggle,
         string InputType,
+        string Value,
         string Raw);
 
     private static async Task<FieldState> ReadFieldAsync(WebView2 web)
@@ -167,32 +191,91 @@ internal static class Program
         var script =
             "(() => {" +
             "  const input = document.querySelector('input[type=\"password\"]');" +
-            "  const root = input.closest('.MuiOutlinedInput-root');" +
+            "  const unrelated = document.createElement('input');" +
+            "  unrelated.type = 'password';" +
+            "  unrelated.id = 'probe-unrelated';" +
+            "  unrelated.style.position = 'fixed';" +
+            "  unrelated.style.left = '-9999px';" +
+            "  document.body.appendChild(unrelated);" +
             "  const rules = [];" +
             "  for (const sheet of document.styleSheets) {" +
             "    let list; try { list = sheet.cssRules; } catch { continue; }" +
-            "    for (const rule of list) if (rule.selectorText && rule.selectorText.includes('" + RevealRule + "'))" +
-            "      rules.push(rule.selectorText);" +
+            "    for (const rule of list) {" +
+            "      if (!rule.selectorText || !rule.selectorText.includes('" + RevealRule + "')) continue;" +
+            "      const scope = rule.selectorText.split(' ')[0];" +
+            "      let target = null; try { target = document.querySelector(scope); } catch { target = null; }" +
+            "      rules.push({" +
+            "        selector: rule.selectorText," +
+            "        display: rule.style.display || ''," +
+            "        reachesField: !!target && target.contains(input)," +
+            "        reachesUnrelated: !!target && target.contains(unrelated)" +
+            "      });" +
+            "    }" +
             "  }" +
-            "  const classes = [...root.classList];" +
+            "  unrelated.remove();" +
             "  return JSON.stringify({" +
             "    supports: CSS.supports('selector(input" + RevealRule + ")')," +
             "    rules," +
-            "    scoped: rules.filter((r) => classes.some((c) => r.includes('.' + c)))," +
             "    toggle: document.querySelector('button[aria-label=\"Show password\"]') ? 'present' : 'missing'," +
-            "    inputType: input.type" +
+            "    inputType: input.type," +
+            "    value: input.value" +
             "  });" +
             "})()";
         var raw = await EvalAsync(web, script);
         using var document = JsonDocument.Parse(raw);
         var root = document.RootElement;
+        var rules = root.GetProperty("rules").EnumerateArray()
+            .Select((item) => new RevealRuleInfo(
+                item.GetProperty("selector").GetString() ?? "",
+                item.GetProperty("display").GetString() ?? "",
+                item.GetProperty("reachesField").GetBoolean(),
+                item.GetProperty("reachesUnrelated").GetBoolean()))
+            .ToList();
         return new FieldState(
             root.GetProperty("supports").GetBoolean(),
-            root.GetProperty("rules").EnumerateArray().Select((item) => item.GetString() ?? "").ToList(),
-            root.GetProperty("scoped").EnumerateArray().Select((item) => item.GetString() ?? "").ToList(),
+            rules,
             root.GetProperty("toggle").GetString() ?? "",
             root.GetProperty("inputType").GetString() ?? "",
+            root.GetProperty("value").GetString() ?? "",
             raw);
+    }
+
+    private static (long Count, Rectangle Bounds) DiffPixels(string first, string second)
+    {
+        using var left = new Bitmap(first);
+        using var right = new Bitmap(second);
+        if (left.Width != right.Width || left.Height != right.Height)
+        {
+            throw new InvalidOperationException("capture sizes differ");
+        }
+
+        long count = 0;
+        var minX = int.MaxValue;
+        var minY = int.MaxValue;
+        var maxX = -1;
+        var maxY = -1;
+        for (var y = 0; y < left.Height; y++)
+        {
+            for (var x = 0; x < left.Width; x++)
+            {
+                var a = left.GetPixel(x, y);
+                var b = right.GetPixel(x, y);
+                var delta = Math.Abs(a.R - b.R) + Math.Abs(a.G - b.G) + Math.Abs(a.B - b.B);
+                if (delta <= 24)
+                {
+                    continue;
+                }
+                count++;
+                minX = Math.Min(minX, x);
+                minY = Math.Min(minY, y);
+                maxX = Math.Max(maxX, x);
+                maxY = Math.Max(maxY, y);
+            }
+        }
+
+        return count == 0
+            ? (0, Rectangle.Empty)
+            : (count, Rectangle.FromLTRB(minX, minY, maxX + 1, maxY + 1));
     }
 
     private static async Task<string> EvalAsync(WebView2 web, string script)
