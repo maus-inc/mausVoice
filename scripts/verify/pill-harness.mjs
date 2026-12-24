@@ -1273,13 +1273,19 @@ const escapeAss = (text) =>
  * white because the validator looks for luma above 225 and `#F2F2F2` lands at
  * 224, which made the caption check pass or fail by clip.
  */
-const assScript = ({ segments, width, height, bandHeight }) => {
-  const dialogue = segments
-    .filter((segment) => segment.caption)
-    .map(
-      (segment) =>
-        `Dialogue: 0,${assTimestamp(segment.startMs)},${assTimestamp(segment.endMs)},Caption,,0,0,0,,${escapeAss(segment.caption)}`,
-    );
+const assScript = ({ segments, width, height, bandHeight, totalMs }) => {
+  const captioned = segments.filter((segment) => segment.caption);
+  const dialogue = captioned.map((segment, index) => {
+    // A caption stays up until the next subtitle replaces it, and the validator
+    // reads the last one from the middle of the clip — which lands in the tail
+    // after the final step. Ending the last caption at the step instead of the
+    // clip's end left that read staring at a blank band.
+    const endMs =
+      index === captioned.length - 1
+        ? Math.max(segment.endMs, totalMs)
+        : segment.endMs;
+    return `Dialogue: 0,${assTimestamp(segment.startMs)},${assTimestamp(endMs)},Caption,,0,0,0,,${escapeAss(segment.caption)}`;
+  });
   return [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -1329,7 +1335,14 @@ const renderCaptions = ({
   );
   mkdirSync(assDir, { recursive: true });
   const assFile = join(assDir, "captions.ass");
-  writeFileSync(assFile, assScript({ segments, width, height, bandHeight }));
+  const totalMs =
+    (readdirSync(framesRaw).filter((name) => name.endsWith(".png")).length /
+      captureFps) *
+    1000;
+  writeFileSync(
+    assFile,
+    assScript({ segments, width, height, bandHeight, totalMs }),
+  );
   const result = spawnSync(
     tool("ffmpeg"),
     [
