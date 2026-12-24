@@ -570,8 +570,9 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
   try {
     await setSelectedToneId(decision.toneId, undefined, "adopted");
   } catch (error) {
-    // The take keeps the style it already holds. A preference that failed to
-    // save must not fail the recording it was being loaded for.
+    // Only the preference write failed. The adopted style stays in memory for
+    // this take, because `setSelectedToneId` applies it before it persists, and
+    // a save that fails must not fail the recording it was loading for.
     getLogger().verbose(`Failed to adopt the app style: ${error}`);
   }
 };
