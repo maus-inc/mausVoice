@@ -69,10 +69,12 @@ only place that can promise it exists. Declaring it is the fix, not removing
 enigo, because enigo 0.1 is what simulates the keystrokes that insert a
 transcript on X11.
 
-The AppImage is documented, not bundled. It ships the binary and relies on the
-host for the library, so `apps/docs` names the package per distribution. Copying
-a distribution `.so` into the AppImage was rejected: it would need an rpath on
-the pill binary and would pin one GTK build into every AppImage.
+For layer-shell the AppImage is documented, not bundled. It ships the binary and
+relies on the host for the library, so `apps/docs` names the package per
+distribution. Copying a distribution `.so` into the AppImage was rejected: it
+would need an rpath on the pill binary and would pin one GTK build into every
+AppImage. linuxdeploy already bundles `libxdo.so.3`, which is why the AppImage
+never showed the loader failure.
 
 ## Consequences
 
@@ -121,37 +123,40 @@ AppImage payload so it resolves libraries from the bundle. Neither copy bundles
 
 ### Debian 12 packaged-install acceptance
 
-Run after the measurements above, on the same `mausvoice-linux-x64` artifact,
-because an X11 window from a payload copy is not a package install.
+Run on `debootstrap bookworm --variant=minbase`, which produced Debian 12.15
+with no extra packages, so the package manager had to satisfy every dependency
+itself.
 
-- `debootstrap bookworm /tmp/d12` produced Debian 12.15. `apt-get install
-  /tmp/mausVoice.deb` resolved the declared dependencies from bookworm:
-  `libgtk-layer-shell0 0.8.0-1`, `libayatana-appindicator3-1 0.5.92-1`,
-  `libwebkit2gtk-4.1-0 2.50.6-1~deb12u2`, `libgtk-3-0`.
-- `dpkg -s maus-voice` reported `Version: 0.1.6` and `Status: install ok
-  installed`, and `dpkg -V maus-voice` reported no modified file.
-- `ldd /usr/bin/mausVoice` before the `libxdo3` entry reported
-  `libxdo.so.3 => not found`, and running the binary printed
-  `/usr/bin/mausVoice: error while loading shared libraries: libxdo.so.3:
-  cannot open shared object file`. After installing `libxdo3
-  1:3.20160805.1-5`, `ldd` reported no unresolved library for either binary.
-- The app then ran under `Xvfb :90` at 1280x800x24 and stayed alive until the
-  20 second timeout killed it, logging `=== mausVoice Startup ===`,
+- The deb from head `a8c6a31` installed with `Status: install ok installed`, and
+  `ldd /usr/bin/mausVoice` reported `libxdo.so.3` as not found. Running the
+  binary printed `/usr/bin/mausVoice: error while loading shared libraries:
+  libxdo.so.3: cannot open shared object file`. A separate bookworm rootfs that
+  already carried sway, grim and the GTK stack showed the same failure, so a
+  desktop install does not supply the library either.
+- The deb from head `429cb16` lists `libxdo3` in `Depends`, and
+  `apt-get install` pulled `libxdo3 1:3.20160805.1-5` from bookworm on its own
+  before it configured `maus-voice 0.1.6`. `ldd` then reported no unresolved
+  library for the app binary or for the pill, and `libxdo.so.3` resolved to
+  `/lib/x86_64-linux-gnu/libxdo.so.3`.
+- `dpkg -V maus-voice` reported no modified file, and `dpkg -s` reported
+  `Status: install ok installed` for version 0.1.6.
+- The app ran under `Xvfb :91` at 1280x800x24 and stayed alive until the 18
+  second timeout killed it, logging `=== mausVoice Startup ===`,
   `[startup] Version: 0.1.6`, `[startup] OS: linux` and
   `[startup] Building Tauri application...`.
-- sway 1.7 ran with `WLR_BACKENDS=headless`, `WLR_RENDERER=pixman` and
-  `LIBSEAT_BACKEND=builtin` as an unprivileged user, and the installed pill ran
-  with `GDK_BACKEND=wayland`. The compositor logged
-  `new layer surface: namespace mausvoice-pill layer 3 anchor 2 size 600x362
-  margin 0,0,8,0`, which is the overlay layer, the bottom anchor and the
-  configured margin. The surface was destroyed when the pill received `quit`,
-  and a `grim` capture of the output shows the capsule and its waveform.
-- The pill printed `{"type":"ready"}` and exited 0. Idle hides the surface and
-  a `phase` message of `recording` maps it again, which the compositor logged
-  as a second create at 8.005 seconds.
-
-The `libxdo3` entry and its rpm counterpart are therefore verified by the
-loader and by a running app, not only by the metadata.
+- sway 1.7 ran headless (`WLR_BACKENDS=headless`, `WLR_RENDERER=pixman`,
+  `LIBSEAT_BACKEND=builtin`) as uid 1000, and the installed
+  `/usr/lib/mausVoice/resources/mausvoice-gtk-pill` ran with
+  `GDK_BACKEND=wayland`.
+- The compositor logged `new layer surface: namespace mausvoice-pill layer 3
+  anchor 2 size 600x362 margin 0,0,8,0` at 6.055 s, destroyed it at 6.072 s
+  while the pill sat idle, mapped it again at 8.000 s when a `recording` phase
+  arrived, and destroyed it at 14.108 s on `quit`. Layer 3 is the overlay layer
+  and anchor 2 is the bottom edge, which is what the code sets.
+- A `grim` capture of the output shows the capsule and its waveform at the
+  bottom centre over the compositor background, so the surface renders rather
+  than only registering.
+- The pill printed `{"type":"ready"}` and exited 0.
 
 ### What these runs do not cover
 
