@@ -4760,9 +4760,9 @@ mod painted_deformation_tests {
     ///
     /// Every other recorder here drives `set_target` and nothing else, so the pill's
     /// origin never changes and `note_travel` never has a displacement to measure. The
-    /// lean is driven by travel and not by contact (§3.4 asks for response to "relative
+    /// lean is driven by travel and not by contact (#428 §3.4 asks for response to "relative
     /// movement speed"), so a timeline built only from contacts records a pill that
-    /// compresses symmetrically and never leans -- which is exactly the shape §3.2 says
+    /// compresses symmetrically and never leans -- which is exactly the shape #428 §3.2 says
     /// it replaced.
     ///
     /// That is why the published contact sheet showed no lean: the frames were real, and
@@ -5158,10 +5158,10 @@ mod painted_deformation_tests {
     }
 
     /// An idle body press that never moves and never loses its drag offer must
-    /// still click. It is `Eligible` from the moment it opens, so the teardown's
-    /// guard treats it as a refused gesture even though nothing was ever refused:
-    /// a click on an idle pill hands over the window, which is exactly what a
-    /// stationary tap is for.
+    /// still click. It is `Eligible` from the moment it opens, and the teardown's
+    /// refusal only fires when that offer is gone (`refuse_lost_drag_offer` requires
+    /// `!drag_available`). An idle pill still has its offer, so the release reads as
+    /// a click, which is what a stationary tap is for.
     #[test]
     fn a_stationary_idle_body_tap_is_a_click() {
         with_gtk(a_stationary_idle_body_tap_is_a_click_on_owner);
@@ -5813,13 +5813,12 @@ mod painted_deformation_tests {
         );
         assert!(gesture.began_on_body, "and it began on the body");
 
-        // The teardown clears both live flags; the decision is recorded from the
-        // capture, which is the order production now uses.
-        state.release_began_on_body.set(gesture.began_on_body);
-        state.release_was_dragging.set(gesture.was_dragging);
-        state.release_decided.set(true);
-        state.press_began_on_body.set(false);
-        state.dragging.set(false);
+        // The production teardown, not a hand-written copy of it. A copy stayed green
+        // when the snapshot moved below the clear, because it asserted the order it
+        // was written in. `finish_pointer_gesture` takes the snapshot first and then
+        // clears through `end_gesture_latches`; the flush is a no-op here because a
+        // dragging press flushes a window frame, which the Xvfb test covers.
+        finish_pointer_gesture(&state, || {});
 
         // What the queued release then asks. This is the half that fails if the
         // snapshot is taken after the clear: both flags read false and a travelled
@@ -6655,12 +6654,6 @@ mod painted_deformation_tests {
         assert!(full.scale_x < 1.0, "and the elastic path must still deform");
     }
 
-    /// A press must gain emphasis, not lose it.
-    ///
-    /// Each part was defensible and the sum was wrong: the body shrinks by 6% on
-    /// contact, the border brightens, and the ring was dimmer than the border it sat
-    /// inside, so full contact painted less ink than rest. Total ink is the measure
-    /// because it is what the eye integrates over the whole glyph.
     /// The contact ring has to be the brightest thing in the pill, not the dullest.
     ///
     /// It was 0.22 against a border that lifts to about 0.48 at full contact, so the
@@ -6682,6 +6675,12 @@ mod painted_deformation_tests {
         );
     }
 
+    /// A press must gain emphasis, not lose it.
+    ///
+    /// Each part was defensible and the sum was wrong: the body shrinks by 6% on
+    /// contact, the border brightens, and the ring was dimmer than the border it sat
+    /// inside, so full contact painted less ink than rest. Total ink is the measure
+    /// because it is what the eye integrates over the whole glyph.
     #[test]
     fn a_press_paints_more_ink_than_rest() {
         with_gtk(a_press_paints_more_ink_than_rest_on_owner);
@@ -7027,9 +7026,9 @@ mod painted_deformation_tests {
     }
 }
 
-/// The gesture lifecycle issue #477 pins down: a hold arms the drag only at
-/// the full duration, movement cancels it before that, and a quick click
-/// leaves no drag state behind while keeping its own press feedback.
+/// The gesture lifecycle issue #477 pins down: a hold arms the drag at the full
+/// duration, movement past the slop arms it before the hold completes, and a quick
+/// click leaves no drag state behind while keeping its own press feedback.
 #[cfg(test)]
 mod gesture_tests {
     use super::*;

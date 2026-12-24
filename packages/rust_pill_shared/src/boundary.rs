@@ -2189,7 +2189,7 @@ pub const LEAN_FULL_SPEED_PX: f64 = 1200.0;
 ///
 /// The direction comes from the velocity and the magnitude from the speed, so a slow
 /// diagonal leans the same *way* as a fast one and only less far. Both are needed:
-/// §3.4 asks the shape to respond to relative movement speed *and* to the direction of
+/// #428 §3.4 asks the shape to respond to relative movement speed *and* to the direction of
 /// travel, and either alone leaves half the question unanswered.
 ///
 /// Eased between the deadzone and saturation so the first lean and the full lean are

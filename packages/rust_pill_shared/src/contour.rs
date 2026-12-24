@@ -414,7 +414,7 @@ pub struct ContourShape {
     /// along a boundary looks like, and also what travelling right across bare desktop
     /// looks like -- so lean engages the silhouette on its own. It used to be read only
     /// while a depth was engaged, which meant a pill dragged quickly across an empty
-    /// screen did not respond at all, and that is precisely the case §3.4 asks about.
+    /// screen did not respond at all, and that is precisely the case #428 §3.4 asks about.
     ///
     /// Reduced motion still cannot leave a leaning shape behind: the rig drives the
     /// lean to zero under the preference rather than relying on the depth to hide it.
@@ -879,7 +879,7 @@ mod tests {
     /// A lean is a shear with no depth behind it, which is the bare-desktop drag.
     ///
     /// This is the case that made the "lean needs an engagement" rule wrong: a pill
-    /// dragged quickly across empty screen is moving, and §3.4 asks the shape to say so.
+    /// dragged quickly across empty screen is moving, and #428 §3.4 asks the shape to say so.
     /// It must do it without pretending a boundary was met, so the footprint stays put
     /// and only the edges slide past each other.
     #[test]
