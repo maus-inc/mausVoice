@@ -107,11 +107,16 @@ returned. The acknowledgement the press needs is the loading phase, which is
 already on screen from before the style load, so nothing is delayed by waiting
 for the open before painting the recording.
 
-The duration limit and the volume dim start after the recording-phase write and
-after `onRecordingStart` returns, each behind its own ownership check, so a start
-superseded during either await starts neither effect. A first-run model download
-no longer delays them either, because the download runs detached from the hook
-rather than inside it.
+On the non-live path the duration limit and the volume dim start after the
+recording-phase write and after `onRecordingStart` returns, each behind its own
+ownership check, so a start superseded during either await starts neither effect.
+A first-run model download no longer delays them either, because the download
+runs detached from the hook rather than inside it.
+
+The live-streaming path starts both effects as soon as it dispatches the provider
+handshake, without waiting for the hook or for the handshake to finish, because a
+provider that is slow to answer must not leave the microphone open without a
+limit or a dimmed volume.
 
 A detached take still lets the pill go idle while its transcript is produced.
 That is the split [dictation-finalize-after-release](dictation-finalize-after-release.md)
