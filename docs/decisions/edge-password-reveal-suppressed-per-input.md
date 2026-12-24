@@ -103,3 +103,24 @@ runner kills between steps.
 The probe runs on pull requests that touch the preview, the settings components
 or the workflow itself, so a change that drops or widens the selector fails on
 the platform the issue reports.
+
+## What the probe asserts
+
+The probe fails unless all of these hold on the Windows run. It reads the
+computed rules rather than a screenshot alone, because a screenshot cannot tell
+a hidden control from a control that was never drawn.
+
+- The engine supports `input::-ms-reveal`.
+- Every `::-ms-reveal` rule carries `display: none` in its declaration text, so
+  a rewrite to `display: inline` fails the run even though the selector is
+  unchanged.
+- One rule reaches this field and no rule reaches a password input injected
+  outside it.
+- The custom toggle is present, the field starts masked and populated, and
+  clicking the toggle changes the input to `text` and changes the pixels in the
+  text area.
+- The control capture is taken while the field is still a populated password
+  input, because the native control only renders for one.
+- Inside a band of 40 CSS pixels at the input's right edge, two suppressed
+  frames differ by fewer than 5 pixels and the frame with the rule restored
+  differs by at least 20.

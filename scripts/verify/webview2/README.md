@@ -14,7 +14,7 @@ You need Windows, the WebView2 runtime, the .NET 8 SDK and a built preview app.
 
 ```powershell
 pnpm install --frozen-lockfile
-pnpm exec turbo run build --filter=@maus-inc/preview
+pnpm run build
 dotnet run --project scripts/verify/webview2/WebView2Probe.csproj
 ```
 

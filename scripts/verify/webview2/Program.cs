@@ -20,6 +20,7 @@ internal static class Program
     private const double ControlBandCssPixels = 40;
     private const long NativeControlMinPixels = 20;
     private const long StableControlMaxPixels = 5;
+    private const long RevealMinPixels = 50;
     private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(60);
     private static readonly string CaptureDir = Path.Combine(AppContext.BaseDirectory, "captures");
 
@@ -123,6 +124,8 @@ internal static class Program
             "window.__revealProbe.textContent = 'input::-ms-reveal { display: inline !important; }';" +
             "document.head.appendChild(window.__revealProbe); 'enabled'");
         await Task.Delay(600);
+        var during = await ReadFieldAsync(web);
+        Console.WriteLine($"control: {during.Raw}");
         await CaptureAsync(web, "webview2-native-reenabled.png");
         await EvalAsync(web, "window.__revealProbe.remove(); 'removed'");
         await Task.Delay(400);
@@ -135,13 +138,17 @@ internal static class Program
         var shippedPath = Path.Combine(CaptureDir, "webview2-shipped.png");
         var repeatPath = Path.Combine(CaptureDir, "webview2-shipped-repeat.png");
         var controlPath = Path.Combine(CaptureDir, "webview2-native-reenabled.png");
+        var revealedPath = Path.Combine(CaptureDir, "webview2-revealed.png");
         var band = ControlBand(shippedPath, before);
+        var textArea = new Rectangle(0, band.Top, Math.Max(1, band.Left), band.Height);
         var (stableCount, _) = DiffPixels(shippedPath, repeatPath, band);
         var (nativeCount, nativeBounds) = DiffPixels(shippedPath, controlPath, band);
+        var (revealedCount, _) = DiffPixels(shippedPath, revealedPath, textArea);
         Console.WriteLine($"control-band: {band}");
         Console.WriteLine($"capture-diff: {nativeCount} pixels inside {nativeBounds} while the rule is off, {stableCount} while it is on");
 
-        var rulesHide = before.Rules.Count > 0 && before.Rules.All((rule) => rule.Display == "none");
+        var rulesHide = before.Rules.Count > 0 && before.Rules.All((rule) =>
+            rule.Display == "none" && rule.Declaration.Contains("display: none", StringComparison.Ordinal));
         var scopedToField = before.Rules.Any((rule) => rule.ReachesField && !rule.ReachesUnrelated);
         var otherInputsUntouched = before.Rules.All((rule) => !rule.ReachesUnrelated);
         var checks = new (string Name, bool Passed, string Detail)[]
@@ -153,6 +160,8 @@ internal static class Program
             ("custom toggle is present", before.Toggle == "present", before.Toggle),
             ("field starts masked and populated", before.InputType == "password" && before.ValueLength > 0, $"{before.InputType}, {before.ValueLength} characters"),
             ("toggle reveals the value", revealed == "text", revealed),
+            ("control capture is taken while the field is masked", during.InputType == "password" && during.ValueLength > 0, $"{during.InputType}, {during.ValueLength} characters"),
+            ("revealing changes the text area", revealedCount >= RevealMinPixels, $"{revealedCount} pixels changed at {textArea}"),
             ("control area is stable while the rule is on", stableCount < StableControlMaxPixels, $"{stableCount} pixels changed at {band}"),
             ("native control returns when the rule is removed", nativeCount >= NativeControlMinPixels, $"{nativeCount} pixels changed at {band}"),
         };
@@ -194,7 +203,7 @@ internal static class Program
         "document.querySelector('input[type=\"password\"]').focus(); 'focused'";
 
 
-    private sealed record RevealRuleInfo(string Selector, string Display, bool ReachesField, bool ReachesUnrelated);
+    private sealed record RevealRuleInfo(string Selector, string Display, string Declaration, bool ReachesField, bool ReachesUnrelated);
 
     private sealed record FieldRect(double Right, double Top, double Height);
 
@@ -229,6 +238,7 @@ internal static class Program
             "      rules.push({" +
             "        selector: rule.selectorText," +
             "        display: rule.style.display || ''," +
+            "        declaration: rule.style.cssText || ''," +
             "        reachesField: !!target && target.contains(input)," +
             "        reachesUnrelated: !!target && target.contains(unrelated)" +
             "      });" +
@@ -252,6 +262,7 @@ internal static class Program
             .Select((item) => new RevealRuleInfo(
                 item.GetProperty("selector").GetString() ?? "",
                 item.GetProperty("display").GetString() ?? "",
+                item.GetProperty("declaration").GetString() ?? "",
                 item.GetProperty("reachesField").GetBoolean(),
                 item.GetProperty("reachesUnrelated").GetBoolean()))
             .ToList();
