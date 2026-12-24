@@ -6088,17 +6088,22 @@ describe("native gesture adapter contracts", () => {
 
   it("uses the registered body region for press eligibility on every backend", () => {
     // Press eligibility and click dispatch must consult the same registered region.
-    // Windows uses the topmost-hit helper, checked separately below.
-    for (const [name, file] of [
-      ["gtkPill's input", source.gtkInput],
-      ["macOS input", source.macInput],
-    ]) {
-      assert.match(
-        file,
-        /ClickAction::Pill\) && region\.contains\(x, y\)/,
-        `${name}: is_on_pill_at does not ask the Pill region the frame registered`,
-      );
-    }
+    // GTK tests the region directly. macOS and Windows ask which region is topmost,
+    // because dispatch answers the topmost region and a press under an earlier-drawn
+    // control must not arm the body; those two are checked in the tests below.
+    assert.match(
+      source.gtkInput,
+      /ClickAction::Pill\) && region\.contains\(x, y\)/,
+      "gtkPill's input: is_on_pill_at does not ask the Pill region the frame registered",
+    );
+  });
+
+  it("uses the topmost macOS region for body press eligibility", () => {
+    const body = codeOf("macInput", "fn is_on_pill_at(");
+    assert.match(body, /topmost_hit_is_body\(&regions, x, y\)/);
+    const hit = codeOf("macInput", "fn topmost_hit_is_body(");
+    assert.match(hit, /\.iter\(\)\.rev\(\)\.find\(/);
+    assert.match(hit, /ClickAction::Pill/);
   });
 
   it("reads a release that the frame backstop ended first as the drag it was", () => {
