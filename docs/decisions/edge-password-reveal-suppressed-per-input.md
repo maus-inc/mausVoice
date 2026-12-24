@@ -124,3 +124,16 @@ a hidden control from a control that was never drawn.
 - Inside a band of 40 CSS pixels at the input's right edge, two suppressed
   frames differ by fewer than 5 pixels and the frame with the rule restored
   differs by at least 20.
+
+## Measured on the Windows runner
+
+Run 51548966227 on `f0e59cf`, WebView2 runtime 131.0.2903.86, 1.5x zoom, 45
+characters in the field. All twelve checks passed.
+
+- The control band sits at `{X=792,Y=576,Width=60,Height=58}`.
+- The band changes by 0 pixels while the scoped rule is applied, and by 204
+  pixels inside `{X=818,Y=595,Width=29,Height=19}` once the native rule is
+  restored, which is the reveal glyph.
+- Revealing the value changes 5269 pixels in the text area, so the probe proves
+  the custom toggle does something visible rather than only flipping the input
+  type.
