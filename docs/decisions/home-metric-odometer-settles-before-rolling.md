@@ -61,3 +61,28 @@ committed state occupies the identical box. The wheel also now lands on a short
 spring with a small bounce instead of an abrupt tween stop, and the commit buffer
 grew to 180 ms so the snapshot lands after the spring settles. Frames around the
 commit were compared before and after the change.
+
+## Correction (2026-12-23, third)
+
+Issue #531 reworked the wheel visuals against the Bencho Time Scrubber
+digit. The settle, snapshot and commit lifecycle above is unchanged; the
+wheel rendering is not. Each digit now rolls through the reference window:
+a 1.5em column with a -0.25em vertical margin and a mask that fades the top
+and bottom 30% instead of clipping neighbours at a 1em edge. Travel runs on
+`odometerWheelEase` (cubic-bezier 0.24, 1.34, 0.38, 1) for 220ms on a
+one-step wheel plus 60ms per extra step, and the strip carries the
+reference 2px blur envelope across the same travel time while it rolls.
+`odometerWheelSpring` is gone.
+
+The second correction aligned the static digit inside a rolling render, but
+the commit still swapped the whole number from segmented wheels to a plain
+text span, which compressed the run (86.53px rolling against 84.13px
+settled on the simulated desktop) and shifted its baseline. Settled digits
+now render in the same window boxes as rolling ones, so the commit changes
+no geometry at all: for a roll that keeps the same digit count, the measured
+rects are identical before, during and after the roll. Entering and leaving
+groups necessarily change the total width while they grow or shrink, but
+they animate from their measured widths and land on their exact resting
+widths, with no guessed 1ch target. The Bencho digit
+geometry is adapted under its MIT licence, with the notice kept in
+`RollingNumber.tsx`.
