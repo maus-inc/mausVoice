@@ -275,8 +275,6 @@ pub(crate) struct PillState {
     pub(crate) ring: rust_pill_shared::RingState,
     /// The click's own press clock, kept beside the ring because the AppKit frame tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
-    /// The idle gate's dirty flag and settle latch, shared with the other renderers.
-    pub(crate) redraw: rust_pill_shared::RedrawLatch,
 
     // True from press until release, regardless of whether the long press or
     // drag survived. The move threshold cancels `long_press_active` before

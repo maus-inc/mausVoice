@@ -76,6 +76,7 @@ pub fn frame_needs_paint(signals: &RedrawSignals<'_>, settle: &Cell<bool>) -> bo
 
 /// The idle-gate latch every renderer embeds, so the two `Cell<bool>` fields and
 /// their lifecycle live in one place instead of three copies.
+#[derive(Debug, Clone)]
 pub struct RedrawLatch {
     /// Set by any discrete change a spring cannot report.
     pub dirty: Cell<bool>,

@@ -279,8 +279,6 @@ pub(crate) struct PillState {
     pub(crate) ring: rust_pill_shared::RingState,
     /// The click's own press clock, kept beside the ring because the Win32 frame tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
-    /// The idle gate's dirty flag and settle latch, shared with the other renderers.
-    pub(crate) redraw: rust_pill_shared::RedrawLatch,
     /// Scratch buffer for the Direct2D ring painter's stroked path. The painter
     /// borrows it, so a fresh Vec is not allocated on every paint while the
     /// pill is held or loading.

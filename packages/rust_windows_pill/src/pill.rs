@@ -2368,7 +2368,6 @@ fn initial_state(
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
         press_feedback: rust_pill_shared::PressFeedback::new(),
-        redraw: rust_pill_shared::RedrawLatch::dirty(),
         path_scratch: std::cell::RefCell::new(Vec::new()),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),

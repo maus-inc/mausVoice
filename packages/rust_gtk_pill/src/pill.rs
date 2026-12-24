@@ -1029,7 +1029,6 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
         press_feedback: rust_pill_shared::PressFeedback::new(),
-        redraw: rust_pill_shared::RedrawLatch::dirty(),
         visibility: Cell::new(Visibility::WhileActive),
         window_mode: Cell::new(WindowMode::Dictation),
         draw_width: Cell::new(DICTATION_WINDOW_WIDTH as f64),

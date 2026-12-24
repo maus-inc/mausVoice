@@ -3099,7 +3099,6 @@ unsafe fn setup(
         indicator: crate::state::DictationIndicator::default(),
         ring: rust_pill_shared::RingState::new(),
         press_feedback: rust_pill_shared::PressFeedback::new(),
-        redraw: rust_pill_shared::RedrawLatch::dirty(),
         visibility: Cell::new(Visibility::WhileActive),
         ui_scale,
         window_mode: Cell::new(WindowMode::Dictation),
