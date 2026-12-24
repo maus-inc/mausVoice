@@ -132,6 +132,10 @@ import {
 } from "./dictation-delivery-queue";
 import { runDictationStop } from "./dictation-stop-runner";
 import {
+  captureDictationStyleAtStop,
+  seedDictationStyleAtStart,
+} from "../../utils/dictation-style-runner";
+import {
   assertDictationStartAvailable,
   attemptSurvivedNoClear,
   bindRecordingActivation,
@@ -231,7 +235,6 @@ import {
   getActiveManualToneIds,
   getManuallySelectedToneId,
   getToneById,
-  snapshotLiveManualTone,
   toneSnapshot,
 } from "../../utils/tone.utils";
 import { withTimeout } from "../../utils/timeout.utils";
@@ -3851,9 +3854,7 @@ export const DictationSideEffects = () => {
     // Capture the live tone at stop: this is the style the whole utterance is
     // finalized with, so a mid-dictation style switch restyles the entire
     // transcript (and, being persisted, starts the next recording too).
-    utteranceTonesRef.current.snapshotAtStop(
-      snapshotLiveManualTone(getAppState()),
-    );
+    captureDictationStyleAtStop(utteranceTonesRef.current);
 
     // The ordering lives in `runDictationStop` so a test can execute it: the
     // gate is held for the whole stop, a take that may detach hands off only
@@ -4300,7 +4301,7 @@ export const DictationSideEffects = () => {
         // fallback style for the utterance; the snapshot taken at stop (which
         // includes any mid-dictation switch) is the authoritative one. Both read
         // the same live selection the pill names.
-        utteranceTonesRef.current.seed(snapshotLiveManualTone(getAppState()));
+        seedDictationStyleAtStart(utteranceTonesRef.current);
 
         const preferredMicrophone = getMyPreferredMicrophone(state);
         const transcriptPrefs = getTranscriptionPrefs(state);

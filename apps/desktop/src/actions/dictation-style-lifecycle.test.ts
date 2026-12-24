@@ -10,11 +10,11 @@ import {
   type WritingStyleSwitchRequest,
 } from "../utils/dictation-style.utils";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
+import { getManuallySelectedToneId, toneSnapshot } from "../utils/tone.utils";
 import {
-  getManuallySelectedToneId,
-  snapshotLiveManualTone,
-  toneSnapshot,
-} from "../utils/tone.utils";
+  captureDictationStyleAtStop,
+  seedDictationStyleAtStart,
+} from "../utils/dictation-style-runner";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 
 const { invokeMock, appTargetRepo, userRepo } = vi.hoisted(() => ({
@@ -107,7 +107,7 @@ const displayedToneId = () => getManuallySelectedToneId(getAppState());
 const startTake = async () => {
   await loadManualStyleForCurrentApp();
   const store = createUtteranceToneSnapshots();
-  store.seed(snapshotLiveManualTone(getAppState()));
+  seedDictationStyleAtStart(store);
   return store;
 };
 
@@ -127,7 +127,7 @@ const finalizeToneFor = (store: Awaited<ReturnType<typeof startTake>>) => {
 };
 
 const stopTake = async (store: Awaited<ReturnType<typeof startTake>>) => {
-  store.snapshotAtStop(snapshotLiveManualTone(getAppState()));
+  captureDictationStyleAtStop(store);
   const finalizeTone = finalizeToneFor(store);
   const target = row(focusedAppId);
   if (target) {
@@ -224,7 +224,7 @@ describe("a style switched while recording", () => {
 
   it("does not restyle an utterance that already stopped", async () => {
     const store = await startTake();
-    store.snapshotAtStop(snapshotLiveManualTone(getAppState()));
+    captureDictationStyleAtStop(store);
 
     await applyWritingStyleSelection("email");
 
