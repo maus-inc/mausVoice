@@ -64,6 +64,10 @@ so the component and the lifecycle test run the same code rather than two
 copies of it. The rule is a pure function, so the decision table is
 tested without the store.
 
+A preference save that fails never fails the take it was loading for. The
+adoption write is best effort, the same as the focused-app lookup, because the
+style is a preference and the recording is what the person asked for.
+
 An explicit choice now wins over an app assignment stored before it, and the
 following dictation overwrites that assignment. This matches how Manual mode
 already treated app memory, as the last style used in that app. A person who

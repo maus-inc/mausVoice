@@ -567,7 +567,13 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
     if (decision.clearExplicitChoice) clearExplicitManualStyleChoice();
     return;
   }
-  await setSelectedToneId(decision.toneId, undefined, "adopted");
+  try {
+    await setSelectedToneId(decision.toneId, undefined, "adopted");
+  } catch (error) {
+    // The take keeps the style it already holds. A preference that failed to
+    // save must not fail the recording it was being loaded for.
+    getLogger().verbose(`Failed to adopt the app style: ${error}`);
+  }
 };
 
 /**

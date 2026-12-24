@@ -236,6 +236,25 @@ describe("a style switched while recording", () => {
   });
 });
 
+describe("a style save that fails", () => {
+  it("does not block the recording it was loading for", async () => {
+    setAppTone(SLACK, "chat");
+    userRepo.setMyUser.mockRejectedValueOnce(new Error("database is locked"));
+    // The failed write re-reads the row; hand it the row the adoption already
+    // wrote so the test leaves no reconcile for the next write to perform.
+    userRepo.getMyUser.mockResolvedValueOnce(
+      getAppState().userById[LOCAL_USER_ID] ?? null,
+    );
+
+    // Without the catch this rejects, and the caller fails the start.
+    await expect(loadManualStyleForCurrentApp()).resolves.toBeUndefined();
+    expect(userRepo.setMyUser).toHaveBeenCalled();
+
+    const store = await startTake();
+    expect(store.read().start.id).toBe(displayedToneId());
+  });
+});
+
 describe("an older selection save", () => {
   it("does not rewind a pick made while the save was in flight", async () => {
     // The save for "chat" is in flight. The person picks "email", which writes
