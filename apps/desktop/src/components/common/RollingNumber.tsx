@@ -312,6 +312,13 @@ const DigitSlot = ({
       style={{
         display: "inline-flex",
         alignItems: "baseline",
+        // The digit window extends 0.25em above and below this box through
+        // its negative margins. The matching padding moves the overflow
+        // clip out to the window bounds, where the mask is fully
+        // transparent, and the negative margins cancel the padding in
+        // layout, so the line box and baseline stay unchanged.
+        padding: "0.25em 0",
+        margin: "-0.25em 0",
         overflow: "hidden",
         ...widths.style,
       }}

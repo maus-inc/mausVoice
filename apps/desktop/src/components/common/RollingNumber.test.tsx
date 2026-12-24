@@ -69,6 +69,16 @@ describe("RollingNumber", () => {
       expect(window.style.maskImage).toContain("30%");
       expect(window.style.maskImage).toContain("70%");
     }
+    // The rolling wrapper clips at its padding box; the 0.25em padding
+    // puts that clip at the window bounds (where the mask is transparent)
+    // and the negative margins cancel it in layout.
+    for (const wheel of wheels("rolling")) {
+      expect(wheel.style.overflow).toBe("hidden");
+      expect(wheel.style.paddingTop).toBe("0.25em");
+      expect(wheel.style.paddingBottom).toBe("0.25em");
+      expect(wheel.style.marginTop).toBe("-0.25em");
+      expect(wheel.style.marginBottom).toBe("-0.25em");
+    }
   });
 
   it("shows a value that had no prior number in stationary windows", () => {
