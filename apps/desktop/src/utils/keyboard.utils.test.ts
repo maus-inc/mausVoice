@@ -17,6 +17,7 @@ import {
   listenerDeliversKeys,
   listenerIsProvenHealthy,
   markHotkeySyncInputsChanged,
+  orderShortcutKeysForDisplay,
   seedListenerHealth,
   DICTATE_HOTKEY,
   OPEN_CHAT_HOTKEY,
@@ -303,7 +304,7 @@ describe("getPrettyKeyName", () => {
 
 describe("getKeycapLegend", () => {
   it("uses compact bundled-font labels for Space and Meta", () => {
-    expect(getKeycapLegend("Space")).toEqual({ label: "SPC" });
+    expect(getKeycapLegend("Space")).toEqual({ label: "Space" });
     expect(getKeycapLegend("Meta")).toEqual({ label: "Win" });
   });
 
@@ -349,6 +350,74 @@ describe("getKeycapLegend", () => {
     expect(getKeycapLegend(input)).toEqual({
       label: getPrettyKeyName(input),
     });
+  });
+});
+
+describe("orderShortcutKeysForDisplay", () => {
+  type Platform = "macos" | "windows" | "linux" | "unknown";
+  const order = (keys: string[], platform: Platform) => {
+    getPlatformMock.mockReturnValueOnce(platform);
+    return orderShortcutKeysForDisplay(keys);
+  };
+
+  it("puts modifiers before ordinary keys regardless of the pressed order", () => {
+    expect(order(["KeyZ", "ShiftLeft", "AltLeft"], "windows")).toEqual([
+      "AltLeft",
+      "ShiftLeft",
+      "KeyZ",
+    ]);
+    expect(order(["ShiftLeft", "KeyZ", "AltLeft"], "windows")).toEqual([
+      "AltLeft",
+      "ShiftLeft",
+      "KeyZ",
+    ]);
+  });
+
+  it("uses the macOS order with Command last", () => {
+    expect(
+      order(["MetaLeft", "ShiftLeft", "AltLeft", "ControlLeft"], "macos"),
+    ).toEqual(["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft"]);
+  });
+
+  it("uses the Windows and Linux order with Meta first", () => {
+    for (const platform of ["windows", "linux"] as const) {
+      expect(
+        order(["ShiftLeft", "ControlLeft", "AltLeft", "MetaLeft"], platform),
+      ).toEqual(["MetaLeft", "ControlLeft", "AltLeft", "ShiftLeft"]);
+    }
+  });
+
+  it("keeps Left and Right distinct and puts Left first", () => {
+    expect(order(["ShiftRight", "ShiftLeft", "KeyA"], "windows")).toEqual([
+      "ShiftLeft",
+      "ShiftRight",
+      "KeyA",
+    ]);
+  });
+
+  it("gives ordinary keys a deterministic order", () => {
+    expect(order(["KeyB", "KeyA"], "windows")).toEqual(["KeyA", "KeyB"]);
+  });
+
+  it("does not mutate the stored combo", () => {
+    const combo = ["KeyZ", "ShiftLeft"];
+    order(combo, "windows");
+    expect(combo).toEqual(["KeyZ", "ShiftLeft"]);
+  });
+
+  it("is stable for repeated keys", () => {
+    expect(order(["KeyA", "KeyA", "ShiftLeft"], "windows")).toEqual([
+      "ShiftLeft",
+      "KeyA",
+      "KeyA",
+    ]);
+  });
+
+  it("falls back to the Windows order when the platform is unknown", () => {
+    expect(order(["ShiftLeft", "MetaLeft"], "unknown")).toEqual([
+      "MetaLeft",
+      "ShiftLeft",
+    ]);
   });
 });
 

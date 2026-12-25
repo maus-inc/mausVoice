@@ -3,8 +3,12 @@ import { motion } from "framer-motion";
 import { useAppStore } from "../../store";
 import { keycapTravel } from "../../styles/keycap";
 import { reducedMotionQuery, springSnappy } from "../../styles/motion";
-import { getKeycapLegend, getPrettyKeyName } from "../../utils/keyboard.utils";
+import {
+  getPrettyKeyName,
+  orderShortcutKeysForDisplay,
+} from "../../utils/keyboard.utils";
 import { Keycap3d } from "./Keycap3d";
+import { getKeycapFace } from "./keycap-face";
 import { keycapIdentities } from "./keycap-identities";
 
 export type KeyPressSimulatorProps = {
@@ -17,6 +21,8 @@ export const KeyPressSimulator = ({ keys }: KeyPressSimulatorProps) => {
   const allPressed =
     keys.length > 0 && keys.every((key) => heldKeys.includes(key));
   const size = keys.length === 1 ? 144 : 96;
+  // Presentation order only; the pressed state below is read per physical key.
+  const displayKeys = orderShortcutKeysForDisplay(keys);
 
   return (
     <Stack
@@ -24,11 +30,12 @@ export const KeyPressSimulator = ({ keys }: KeyPressSimulatorProps) => {
       spacing={1}
       useFlexGap
       role="group"
-      aria-label={keys.map(getPrettyKeyName).join(" + ")}
+      aria-label={displayKeys.map(getPrettyKeyName).join(" + ")}
       data-combo-state={allPressed ? "pressed" : "idle"}
       sx={{ flexWrap: "wrap", justifyContent: "center" }}
     >
-      {keycapIdentities(keys).map(({ key, identity }) => {
+      {keycapIdentities(displayKeys).map(({ key, identity }) => {
+        const face = getKeycapFace(key);
         const isPressed = heldKeys.includes(key);
         return (
           <Box
@@ -67,7 +74,8 @@ export const KeyPressSimulator = ({ keys }: KeyPressSimulatorProps) => {
               transition={reducedMotion ? { duration: 0 } : springSnappy}
             >
               <Keycap3d
-                {...getKeycapLegend(key)}
+                label={face.label}
+                sublabel={face.sublabel}
                 view="angle"
                 size={size}
                 sx={{

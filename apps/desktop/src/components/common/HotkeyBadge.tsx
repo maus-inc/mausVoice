@@ -1,10 +1,15 @@
 import { Stack } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material/styles";
 import { keycapDashboardSize } from "../../styles/keycap";
-import { getKeycapLegend, getPrettyKeyName } from "../../utils/keyboard.utils";
+import {
+  getPrettyKeyName,
+  orderShortcutKeysForDisplay,
+} from "../../utils/keyboard.utils";
 import { Keycap } from "./Keycap";
 import { Keycap3d } from "./Keycap3d";
+import { getKeycapFace } from "./keycap-face";
 import { keycapIdentities } from "./keycap-identities";
+import { SpacebarGlyph } from "./SpacebarGlyph";
 
 type HotkeyBadgeProps = {
   keys: string[];
@@ -19,8 +24,10 @@ export const HotkeyBadge = ({
   appearance = "3d",
   sx,
 }: HotkeyBadgeProps) => {
-  const comboLabel = keys.map(getPrettyKeyName).join(" + ");
-  const keycaps = keycapIdentities(keys);
+  // Draw the combo in its presentation order, never the stored order.
+  const displayKeys = orderShortcutKeysForDisplay(keys);
+  const comboLabel = displayKeys.map(getPrettyKeyName).join(" + ");
+  const keycaps = keycapIdentities(displayKeys);
 
   // Keycaps are decorative spans; the enclosing badge supplies the name and,
   // when clickable, the only interactive control.
@@ -54,26 +61,27 @@ export const HotkeyBadge = ({
         ...(Array.isArray(sx) ? sx : [sx]),
       ]}
     >
-      {keycaps.map(({ key, identity }) =>
-        // Long legends become unreadable on the fixed-size rendered face.
-        appearance === "3d" && getKeycapLegend(key).label.length <= 4 ? (
+      {keycaps.map(({ key, identity }) => {
+        const face = getKeycapFace(key);
+        return appearance === "3d" && face.use3d ? (
           <span
             key={identity}
             aria-hidden="true"
             style={{ display: "inline-flex" }}
           >
             <Keycap3d
-              {...getKeycapLegend(key)}
+              label={face.label}
+              sublabel={face.sublabel}
               view="front"
               size={keycapDashboardSize}
             />
           </span>
         ) : (
           <Keycap key={identity} aria-hidden>
-            {getPrettyKeyName(key)}
+            {key === "Space" ? <SpacebarGlyph /> : getPrettyKeyName(key)}
           </Keycap>
-        ),
-      )}
+        );
+      })}
     </Stack>
   );
 };

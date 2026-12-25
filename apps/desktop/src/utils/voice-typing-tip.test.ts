@@ -20,6 +20,7 @@ import {
   classifyHeldKeysSample,
   classifyWebviewActiveElement,
   doesElementOverlapBottomRightCorner,
+  formatShortcutComboForDisplay,
   getVoiceTypingTipExclusionReason,
   getVoiceTypingTipSnoozeRemainingMs,
   isVoiceTypingTipSnoozed,
@@ -622,5 +623,28 @@ describe("SustainedTypingDetector clock rollbacks", () => {
     // 5000ms of typing after the rollback sample plus the 40ms that already
     // elapsed before it crosses the strict 5000ms rule for the first time.
     expect(triggeredAt).toBe(rolledBackNowMs + 5_000);
+  });
+});
+
+describe("formatShortcutComboForDisplay", () => {
+  it("draws a combo in the same order whatever order its keys arrive in", () => {
+    const first = formatShortcutComboForDisplay([
+      "AltLeft",
+      "KeyZ",
+      "ShiftLeft",
+    ]);
+    const second = formatShortcutComboForDisplay([
+      "ShiftLeft",
+      "KeyZ",
+      "AltLeft",
+    ]);
+    expect(first).toBe(second);
+    // macOS order puts Option before Shift before the ordinary key.
+    expect(first?.startsWith("⌥ L")).toBe(true);
+    expect(first?.endsWith("Z")).toBe(true);
+  });
+
+  it("returns null for an empty combo", () => {
+    expect(formatShortcutComboForDisplay([])).toBeNull();
   });
 });

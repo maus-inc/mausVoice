@@ -25,6 +25,7 @@ import {
   getHotkeyCombosForAction,
   getPrettyKeyName,
   getSwitchToStyleEntries,
+  orderShortcutKeysForDisplay,
 } from "./keyboard.utils";
 import {
   LOCAL_WHISPER_MODELS,
@@ -789,7 +790,9 @@ export const formatShortcutComboForDisplay = (
   if (!combo || combo.length === 0) {
     return null;
   }
-  return combo.map((key) => getPrettyKeyName(key)).join(" + ");
+  return orderShortcutKeysForDisplay(combo)
+    .map((key) => getPrettyKeyName(key))
+    .join(" + ");
 };
 
 export const VOICE_TYPING_TIP_CARD_WIDTH_PX = 340;
