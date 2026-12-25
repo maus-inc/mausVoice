@@ -139,6 +139,23 @@ impl SelectorPlacement {
     }
 }
 
+/// Advance the selector placement and report whether the visible side or blend
+/// changed this frame.
+///
+/// A reduced-motion snap sets the blend with zero velocity, so the redraw gate
+/// cannot see it in [`SelectorPlacement::blend_velocity`]. Renderers repaint
+/// when this returns true, which keeps a snapped selector from staying painted
+/// while its hit region has already moved.
+#[must_use]
+pub fn advance_selector_placement(
+    placement: &mut SelectorPlacement,
+    frame: &PlacementFrame,
+) -> bool {
+    let before = (placement.side(), placement.blend());
+    let output = placement.advance(frame);
+    (output.side, output.blend) != before
+}
+
 /// Pick the selector side from the headroom above the pill.
 ///
 /// Above wins by default and flips below once the space drops under the
@@ -358,6 +375,25 @@ mod tests {
         });
         assert_eq!(out.side, SelectorSide::Below);
         assert_eq!(out.blend, 1.0);
+    }
+
+    #[test]
+    fn advance_selector_placement_reports_a_change_without_velocity() {
+        let mut placement = SelectorPlacement::new();
+        let mut frame = PlacementFrame {
+            reduced_motion: true,
+            ..frame(0.0, 0.02)
+        };
+        // A reduced-motion flip snaps the side with zero velocity, so the change
+        // is visible only through the helper's return value.
+        assert!(advance_selector_placement(&mut placement, &frame));
+        assert_eq!(placement.blend_velocity(), 0.0);
+        // The same frame repeats the same state and must not ask for a repaint.
+        assert!(!advance_selector_placement(&mut placement, &frame));
+        // A flip back to above changes the side again.
+        frame.space_above = 200.0;
+        assert!(advance_selector_placement(&mut placement, &frame));
+        assert_eq!(placement.blend_velocity(), 0.0);
     }
 
     #[test]
