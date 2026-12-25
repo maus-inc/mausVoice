@@ -4762,7 +4762,7 @@ describe("native gesture adapter contracts", () => {
     );
     assert.match(
       pillProcessSource,
-      /#\[cfg\(unix\)\]\s*let written = rust_pill_shared::ipc::write_complete_line_within\(\s*&mut stdin,\s*msg\.as_bytes\(\),\s*PILL_WRITE_BUDGET,\s*\);/,
+      /#\[cfg\(unix\)\]\s*let budget = if self\.stalled\.load\(Ordering::Relaxed\) \{\s*Duration::ZERO\s*\} else \{\s*PILL_WRITE_BUDGET\s*\};\s*#\[cfg\(unix\)\]\s*let written\s*=\s*rust_pill_shared::ipc::write_complete_line_within\(\s*&mut stdin,\s*msg\.as_bytes\(\),\s*budget,?\s*\);/,
     );
     // Closing a confirmed assistant session clears its unsent draft. An editor
     // invalidation only hides the control and must keep the draft.
