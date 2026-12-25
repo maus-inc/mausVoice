@@ -255,7 +255,7 @@ impl StartupTimeline {
     }
 }
 
-/// A stage's outcome when it is recorded outside a `stage` body.
+/// A stage's outcome when it is recorded outside the setup stack.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StageOutcome {
     Ok,
