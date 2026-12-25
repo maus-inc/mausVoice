@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   createDictationStopGate,
+  resolveHeartbeatPhase,
   shouldAbortPublishIdle,
-  shouldHeartbeatPublishIdle,
 } from "./dictation-stop-gate";
 
 /**
@@ -77,40 +77,72 @@ describe("dictation stop gate", () => {
   });
 });
 
-describe("shouldHeartbeatPublishIdle", () => {
+describe("resolveHeartbeatPhase", () => {
   const quiet = {
     recordingActive: false,
-    idleSettled: false,
-    idleInFlight: false,
+    intended: "idle" as const,
+    settled: false,
+    inFlight: false,
     teardownOwnsIdle: false,
   };
 
-  it("publishes when nothing else owns the phase", () => {
-    expect(shouldHeartbeatPublishIdle(quiet)).toBe(true);
+  it("re-publishes idle when nothing else owns the phase", () => {
+    expect(resolveHeartbeatPhase(quiet)).toBe("idle");
   });
 
-  it("stays out of a recording", () => {
+  it("stays out of a recording while the pill is owed an idle", () => {
     expect(
-      shouldHeartbeatPublishIdle({ ...quiet, recordingActive: true }),
-    ).toBe(false);
+      resolveHeartbeatPhase({ ...quiet, recordingActive: true }),
+    ).toBeNull();
   });
 
-  it("stays out of an idle that is already settled or in flight", () => {
-    expect(shouldHeartbeatPublishIdle({ ...quiet, idleSettled: true })).toBe(
-      false,
-    );
-    expect(shouldHeartbeatPublishIdle({ ...quiet, idleInFlight: true })).toBe(
-      false,
-    );
+  it("stays out of a phase that is already settled or in flight", () => {
+    expect(resolveHeartbeatPhase({ ...quiet, settled: true })).toBeNull();
+    expect(resolveHeartbeatPhase({ ...quiet, inFlight: true })).toBeNull();
   });
 
-  it("stays out of a teardown that owns the idle it will publish itself", () => {
+  it("stays out of a teardown that owns the phase it will publish itself", () => {
     // A standalone abort clears the recording mode before it stops the native
     // stream, so "nothing is recording" is true while the pill is still being
     // torn down. Publishing idle there invites a press the teardown refuses.
     expect(
-      shouldHeartbeatPublishIdle({ ...quiet, teardownOwnsIdle: true }),
-    ).toBe(false);
+      resolveHeartbeatPhase({ ...quiet, teardownOwnsIdle: true }),
+    ).toBeNull();
+  });
+
+  it("re-sends a recording phase that never reached the pill", () => {
+    // The class the idle-only heartbeat left open: two failed writes of the
+    // recording phase left the pill idle for the whole take, and every log line
+    // said the recording was running.
+    expect(
+      resolveHeartbeatPhase({
+        ...quiet,
+        recordingActive: true,
+        intended: "recording",
+      }),
+    ).toBe("recording");
+  });
+
+  it("re-sends a paused phase while the take still owns the pill", () => {
+    expect(
+      resolveHeartbeatPhase({
+        ...quiet,
+        recordingActive: true,
+        intended: "paused",
+      }),
+    ).toBe("paused");
+  });
+
+  it("never re-asserts a non-idle phase after the take ended", () => {
+    // The intended phase outlives the recording only when the idle write is
+    // missing, and that write is what the heartbeat re-sends instead.
+    expect(
+      resolveHeartbeatPhase({ ...quiet, intended: "recording" }),
+    ).toBeNull();
+  });
+
+  it("waits when nothing has been issued yet", () => {
+    expect(resolveHeartbeatPhase({ ...quiet, intended: null })).toBeNull();
   });
 });
 
