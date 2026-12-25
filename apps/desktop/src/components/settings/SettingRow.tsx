@@ -46,6 +46,11 @@ import { useSettingHighlight } from "./settings-highlight";
  * group is a list of rows and no row should have to know what its neighbours
  * look like to be laid out.
  *
+ * The slot takes the row's centre alignment, so a glyph centres on the label
+ * block rather than on the title's first line, and a row reads the same whether
+ * or not the label carries a description. A row whose wide control wraps takes
+ * its label with it, and the centring follows the line the two share.
+ *
  * A `span`, not a `div`: the slot is a child of a row that is sometimes a
  * button, and a button may only contain phrasing content.
  */
@@ -53,12 +58,9 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
   display: "flex",
   alignItems: "center",
   flexShrink: 0,
-  // A floor, not a fixed width, shared with the summary rows so both kinds of
-  // row start their words on one column. The one mark wider than the floor,
-  // the identity row's avatar, takes a slot of its own instead of being centred
-  // through both of its neighbours. Centred in a fixed slot a 48px picture
-  // reached 13px into the 16px gutter, leaving 3px of air against its own title
-  // and 3px from the card edge, which reads as a crammed row.
+  // A floor, not a fixed width: the identity row's 48px avatar takes a slot of
+  // its own, because centred in 24px the picture reached into the gutter and
+  // left 3px of air against its own title.
   minWidth: settingsRowLeadingSlotFloor,
   color: "text.secondary",
   // A flex item shrinks by default, so without this the wider avatar would be
@@ -69,20 +71,10 @@ const leadingSlotSx: SystemStyleObject<Theme> = {
 /** A destructive row's glyph, in the palette's destructive colour. */
 const dangerSlotSx: SystemStyleObject<Theme> = { color: "error.main" };
 
-/**
- * The leading slot for one row.
- *
- * A glyph names the row's subject, so it belongs on the title's line. Centred
- * through a label that carries a description, the mark lands between the two
- * lines and reads as belonging to neither; a single-line label has nothing to
- * choose between, so it keeps the slot centred.
- */
-const leadingSlotForRow = (
-  hasDescription: boolean,
-): SystemStyleObject<Theme> =>
-  hasDescription
-    ? { ...leadingSlotSx, alignSelf: "flex-start" }
-    : leadingSlotSx;
+const leadingSlotSxFor = (
+  iconTone: SettingIconTone | undefined,
+): SystemStyleObject<Theme>[] =>
+  iconTone === "danger" ? [leadingSlotSx, dangerSlotSx] : [leadingSlotSx];
 
 const highlightSx: SxProps<Theme> = {
   outline: "2px solid",
@@ -353,14 +345,7 @@ export const SettingRow = ({
   // label is invalid markup.
   const body = (
     <>
-      <Box
-        component="span"
-        aria-hidden
-        sx={[
-          leadingSlotForRow(Boolean(description)),
-          ...(iconTone === "danger" ? [dangerSlotSx] : []),
-        ]}
-      >
+      <Box component="span" aria-hidden sx={leadingSlotSxFor(iconTone)}>
         {icon}
       </Box>
       <SettingRowText
@@ -530,14 +515,7 @@ export const SettingToggleRow = ({
         ...(highlight ? [highlightSx] : []),
       ]}
     >
-      <Box
-        component="span"
-        aria-hidden
-        sx={[
-          leadingSlotForRow(Boolean(description)),
-          ...(iconTone === "danger" ? [dangerSlotSx] : []),
-        ]}
-      >
+      <Box component="span" aria-hidden sx={leadingSlotSxFor(iconTone)}>
         {icon}
       </Box>
       <SettingRowText
