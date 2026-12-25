@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-// Repository-wide security properties of the workflow set. These are the rules
-// that are easy to state once and easy to break one file at a time, so they are
-// asserted over every workflow rather than reviewed per pull request.
+// Repository-wide security and reliability properties of the workflow set.
+// These are the rules that are easy to state once and easy to break one file at
+// a time, so they are asserted over every workflow rather than reviewed per
+// pull request.
 
 const WORKFLOWS = new URL("../../.github/workflows/", import.meta.url);
 const ROOT = new URL("../../", import.meta.url);
@@ -45,10 +46,14 @@ const jobsOf = (source) => {
 const triggerKeys = (source) => {
   const match = /^on:\n((?:[ \t]+.*\n|\n)*)/m.exec(source);
   assert.ok(match, "workflow has no on: block");
+  // A trigger is any key at two-space indent, whatever follows its colon. An
+  // empty mapping such as `workflow_dispatch: {}` is a real trigger, and a
+  // filter that skipped it would let a dispatch-only workflow dodge the ref
+  // requirement below.
   return match[1]
     .split("\n")
-    .filter((line) => /^ {2}[A-Za-z0-9_-]+:\s*$/.test(line))
-    .map((line) => line.trim().replace(/:$/, ""));
+    .map((line) => /^ {2}([A-Za-z0-9_-]+):/.exec(line)?.[1])
+    .filter(Boolean);
 };
 
 // The permission and push-only checks are pure functions of the YAML text so
@@ -66,6 +71,61 @@ const topLevelPermissionsAreDefaultDeny = (source) => {
       blockLines.every((line) => /^ {2}contents:\s*read$/.test(line)))
   );
 };
+
+// A YAML scalar as GitHub reads it: the quotes around a quoted scalar and a
+// trailing ` #` comment are not part of the value. Without this, `name: Fallow`
+// and `name: "Fallow"` look like two identities, and a group that names
+// `github.ref` only inside a comment satisfies the checks below.
+const scalar = (value) => {
+  const quoted = /^(["'])(.*?)\1/.exec(value);
+  return quoted ? quoted[2] : value.replace(/\s+#.*$/, "").trim();
+};
+
+// The workflow-level `concurrency:` block, read as `{ group, cancelInProgress }`.
+// Only the key at column 0 counts: a job-level `concurrency:` has the same name
+// and a narrower meaning. Both values are read from the block form the workflow
+// set uses, and a missing key reads as null so the caller can say which one is
+// absent instead of failing on `undefined`.
+const concurrencyOf = (source) => {
+  const block = /^concurrency:[ \t]*\n((?: {2}.*\n)+)/m.exec(source)?.[1] ?? "";
+  const value = (key) => {
+    const raw = new RegExp(`^ {2}${key}:[ \\t]*(\\S.*)$`, "m").exec(block)?.[1];
+    return raw === undefined ? null : scalar(raw);
+  };
+  return {
+    group: value("group"),
+    cancelInProgress: value("cancel-in-progress"),
+  };
+};
+
+const workflowName = (source) => {
+  const raw = /^name:[ \t]*(\S.*)$/m.exec(source)?.[1];
+  return raw === undefined ? null : scalar(raw);
+};
+
+// The pull request number is defined only on these events, so a group built from
+// it needs `github.ref` as a fallback everywhere else.
+const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
+
+const needsRef = (triggers) =>
+  triggers.some((trigger) => !PULL_REQUEST_EVENTS.has(trigger));
+
+// A context reference counts only inside `${{ }}`. GitHub accepts literal text
+// in a group, so `${{ github.workflow }}-github.ref` satisfies a plain text
+// match while every branch shares one group.
+const expressionUses = (group, name) =>
+  new RegExp(
+    `\\$\\{\\{[^}]*\\b${name.replace(/\./g, "\\.")}\\b[^}]*\\}\\}`,
+  ).test(group);
+
+// Whole-line comments removed, so a rule about the code is judged on the code.
+// The workflow files explain themselves in prose, and a comment that names a
+// forbidden key must neither satisfy an assertion nor trip one.
+const activeLines = (source) =>
+  source
+    .split("\n")
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
 
 const isPushOnlyCondition = (condition) =>
   /(?:^|&&)\s*github\.event_name == 'push'\s*(?:&&|$)/.test(condition) &&
@@ -132,6 +192,94 @@ describe("workflow triggers", () => {
         `${file} top-level permissions must be {} or a contents: read block`,
       );
     }
+  });
+});
+
+describe("workflow concurrency", () => {
+  // Declared exceptions. A workflow that must not cancel its predecessor lists
+  // its group here with its `false`, so the exception is reviewed instead of
+  // copied. release.yml serializes publication, because a newer dispatch must
+  // not abort a publish that is already moving artifacts.
+  const SERIALIZED = new Map([["release.yml", "release-mausvoice"]]);
+
+  const assertCancelsSupersededRuns = (file) => {
+    const source = workflow(file);
+    const { group, cancelInProgress } = concurrencyOf(source);
+    assert.ok(group, `${file} declares no workflow-level concurrency group`);
+    const serialized = SERIALIZED.get(file);
+    if (serialized) {
+      assert.equal(group, serialized, `${file} serialized group changed`);
+      assert.equal(
+        cancelInProgress,
+        "false",
+        `${file} must keep cancel-in-progress: false`,
+      );
+      return;
+    }
+    // `github.workflow` is the workflow's own identity, so this keeps one
+    // workflow's run from cancelling another's. The uniqueness check below
+    // makes that hold across files.
+    assert.ok(
+      expressionUses(group, "github.workflow"),
+      `${file} group is not scoped to its own workflow`,
+    );
+    assert.ok(
+      expressionUses(group, "github.event.pull_request.number") ||
+        expressionUses(group, "github.ref"),
+      `${file} group is not scoped to a pull request or branch`,
+    );
+    // On a push, a dispatch or a schedule the pull request number is empty, so a
+    // group without `ref` would put every branch in one group and cancel
+    // unrelated branches.
+    const triggers = triggerKeys(source);
+    if (needsRef(triggers)) {
+      assert.ok(
+        expressionUses(group, "github.ref"),
+        `${file} runs on ${triggers.join(", ")} but its group omits github.ref`,
+      );
+    }
+    assert.equal(
+      cancelInProgress,
+      "true",
+      `${file} queues superseded runs instead of cancelling them`,
+    );
+  };
+
+  it("cancels superseded runs for the same pull request or branch", () => {
+    for (const file of files()) assertCancelsSupersededRuns(file);
+  });
+
+  it("keeps the Format and i18n workflow on that policy", () => {
+    // The instance the rule was written for, named so the failure points at it.
+    assertCancelsSupersededRuns("format-and-i18n.yml");
+    // Native cancellation needs no token scope, so a write scope in this file
+    // would be a permission the workflow never uses.
+    assert.doesNotMatch(
+      activeLines(workflow("format-and-i18n.yml")),
+      /actions:[ \t]*write/,
+      "format-and-i18n.yml asks for actions: write",
+    );
+  });
+
+  it("keeps each workflow in its own group", () => {
+    // The group key is built from `github.workflow`, which resolves to the
+    // workflow's name, or to its path when it has none. Two workflows sharing
+    // that identity would share a group, and a run of one would cancel a run of
+    // the other. Concurrency group names are case insensitive, so the identity
+    // is compared that way too.
+    const identities = files().map((file) =>
+      (
+        workflowName(workflow(file)) ?? `.github/workflows/${file}`
+      ).toLowerCase(),
+    );
+    const duplicates = identities.filter(
+      (identity, index) => identities.indexOf(identity) !== index,
+    );
+    assert.deepEqual(
+      duplicates,
+      [],
+      `workflow identities must be unique: ${duplicates.join(", ")}`,
+    );
   });
 });
 
@@ -307,6 +455,69 @@ describe("policy parser edge cases", () => {
 
   it("accepts a plain push condition", () => {
     assert.equal(isPushOnlyCondition("github.event_name == 'push'"), true);
+  });
+
+  it("reads a group expression whole", () => {
+    const source =
+      "concurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n";
+    assert.deepEqual(concurrencyOf(source), {
+      group: "${{ github.workflow }}-${{ github.ref }}",
+      cancelInProgress: "true",
+    });
+  });
+
+  it("reports a missing cancel-in-progress as null", () => {
+    assert.equal(
+      concurrencyOf("concurrency:\n  group: a-b\n").cancelInProgress,
+      null,
+    );
+  });
+
+  it("does not read a job-level concurrency block", () => {
+    const source =
+      "jobs:\n  build:\n    concurrency:\n      group: ${{ github.ref }}\n      cancel-in-progress: true\n";
+    assert.deepEqual(concurrencyOf(source), {
+      group: null,
+      cancelInProgress: null,
+    });
+  });
+
+  it("ignores a trailing comment on a group line", () => {
+    const source =
+      "concurrency:\n  group: ${{ github.workflow }} # -${{ github.ref }}\n  cancel-in-progress: true\n";
+    assert.equal(concurrencyOf(source).group, "${{ github.workflow }}");
+  });
+
+  it("normalizes a quoted workflow name", () => {
+    assert.equal(workflowName('name: "Fallow"\n'), "Fallow");
+    assert.equal(workflowName("name: 'Fallow'\n"), "Fallow");
+  });
+
+  it("requires a ref scope for every trigger except a pull request", () => {
+    assert.equal(needsRef(["pull_request"]), false);
+    assert.equal(needsRef(["pull_request_target"]), false);
+    assert.equal(needsRef(["pull_request", "workflow_dispatch"]), true);
+    assert.equal(needsRef(["schedule"]), true);
+  });
+
+  it("reads a trigger written as an empty mapping", () => {
+    const source = "on:\n  pull_request:\n  workflow_dispatch: {}\n";
+    assert.deepEqual(triggerKeys(source), [
+      "pull_request",
+      "workflow_dispatch",
+    ]);
+    assert.equal(needsRef(triggerKeys(source)), true);
+  });
+
+  it("counts a context reference only inside an expression", () => {
+    assert.equal(
+      expressionUses("${{ github.workflow }}-${{ github.ref }}", "github.ref"),
+      true,
+    );
+    assert.equal(
+      expressionUses("${{ github.workflow }}-github.ref", "github.ref"),
+      false,
+    );
   });
 
   it("does not borrow the next checkout's persist-credentials", () => {
