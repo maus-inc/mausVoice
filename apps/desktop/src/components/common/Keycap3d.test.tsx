@@ -18,7 +18,8 @@ vi.mock("./keycap3d.worker-client", () => ({
   releaseCapRaster: workerRelease,
 }));
 import { keycapGrain } from "../../styles/keycap";
-import { Keycap3d, keycapLabelFontSize } from "./Keycap3d";
+import { Keycap3d } from "./Keycap3d";
+import { geistPixelTextWidth } from "./keycap3d.font-metrics";
 import { capRasterOptions, getCapRaster } from "./keycap3d.raster";
 import {
   ANGLE_VIEW,
@@ -200,7 +201,7 @@ describe("Keycap3d", () => {
       expect(observed).toEqual([1]);
       expect(paint).toHaveBeenCalledWith(image, 0, 0);
       expect(styleOf(parts("cap")[0]).visibility).toBe("visible");
-      expect(styleOf(parts("label")[0]).transform).toContain("matrix3d(");
+      expect(styleOf(parts("label")[0]).transform).toContain("matrix(");
       render(null);
       render(<Page />);
       expect(observed).toEqual([1, 2]);
@@ -722,41 +723,72 @@ describe("Keycap3d", () => {
     expect(children).toEqual(["SPAN", "SPAN"]);
   });
 
-  it("sizes the stacked legend from the longest line", () => {
-    render(<Keycap3d sublabel="Left" view="front" size={84} />);
-    const label = parts("label")[0];
-    // The face is what the round-over leaves.
-    const face = 84 * (KEYCAP_RATIOS.face - 2 * KEYCAP_RATIOS.radius);
-    expect(parseFloat(styleOf(label).fontSize)).toBeCloseTo(
-      keycapLabelFontSize(face, "Left"),
-      4,
-    );
+  it("shows a legible side letter on the 34px dashboard cap", () => {
+    render(<Keycap3d label="⇧" sublabel="Left" view="front" size={34} />);
+    const sublabel = parts("sublabel")[0];
+    expect(sublabel.textContent).toBe("L");
+    expect(sublabel.getAttribute("data-keycap-compact")).toBe("true");
+    const subPx = parseFloat(styleOf(sublabel).fontSize);
+    // The whole word dropped to about 5.8px here; the letter must stay legible.
+    expect(subPx).toBeGreaterThanOrEqual(8);
+    const face = layoutKeycap({ size: 34, view: "front" }).faceSize;
+    const size = parseFloat(styleOf(parts("label")[0]).fontSize);
+    expect(size).toBeLessThanOrEqual(face);
   });
 
-  it("accounts for a longer sublabel when both lines are present", () => {
+  it("keeps a wide modifier glyph whole beside its compact side letter", () => {
+    render(<Keycap3d label="Ctrl" sublabel="Left" view="front" size={34} />);
+    const face = layoutKeycap({ size: 34, view: "front" }).faceSize;
+    const size = parseFloat(styleOf(parts("label")[0]).fontSize);
+    const glyphWidth = size * geistPixelTextWidth("Ctrl", 0.02);
+    // The four letter glyph still fits the face next to the side letter.
+    expect(glyphWidth).toBeLessThanOrEqual(face * 0.92 + 0.001);
+    expect(parts("sublabel")[0].textContent).toBe("L");
+  });
+
+  it("sizes the stacked legend from the longest line at a whole pixel", () => {
+    render(<Keycap3d sublabel="Command" view="front" size={84} />);
+    const label = parts("label")[0];
+    const size = parseFloat(styleOf(label).fontSize);
+    // The side word is the longest line, so its width sets 15px, below the
+    // 23px the 0.46 cap would give a lone glyph. A whole pixel keeps the
+    // bundled pixel face sharp.
+    expect(size).toBe(15);
+    const sublabel = parts("sublabel")[0];
+    expect(sublabel.textContent).toBe("Command");
+    expect(sublabel.getAttribute("data-keycap-compact")).toBeNull();
+    // Floor keeps the word inside the 0.92 face-width budget.
+    expect(parseFloat(styleOf(sublabel).fontSize)).toBe(9);
+  });
+
+  it("abbreviates a long side word to one letter so the compact legend stays readable", () => {
     render(
       <Keycap3d label="X" sublabel="Extraordinary" view="front" size={84} />,
     );
-    const size = parseFloat(styleOf(parts("label")[0]).fontSize);
+    const sublabel = parts("sublabel")[0];
+    // The whole word cannot reach a legible size, so the side becomes L/R.
+    expect(sublabel.textContent).toBe("E");
+    expect(sublabel.getAttribute("data-keycap-compact")).toBe("true");
     const face = layoutKeycap({ size: 84, view: "front" }).faceSize;
-    // The bundled font advances this word by 6.574em before letter spacing.
-    expect(
-      size * 0.62 * (6.574 + 0.04 * "Extraordinary".length),
-    ).toBeLessThanOrEqual(face * 0.92 + 0.001);
+    const size = parseFloat(styleOf(parts("label")[0]).fontSize);
+    const subPx = parseFloat(styleOf(sublabel).fontSize);
+    // Both lines still fit inside the face.
+    expect(size).toBeLessThanOrEqual(face);
+    expect(subPx).toBeLessThanOrEqual(size);
+    expect(Number.isInteger(subPx)).toBe(true);
   });
 
-  it("applies the face projection to the DOM legend", async () => {
+  it("applies the face matrix to the DOM legend as a 2D transform", async () => {
     const { paint, restore } = mockCanvas();
     try {
       render(<Keycap3d label="X" view="angle" size={200} />);
       await waitForPaint(paint, 1);
       const layout = layoutKeycap({ size: 200, view: "angle" });
       const [a, b, c, d] = layout.faceMatrix;
-      const [wx, wy] = layout.facePerspective;
-      const projection = [a, b, 0, wx, c, d, 0, wy, 0, 0, 1, 0, 0, 0, 0, 1];
-      expect(styleOf(parts("label")[0]).transform).toContain(
-        `matrix3d(${projection.join(", ")})`,
-      );
+      const transform = styleOf(parts("label")[0]).transform;
+      expect(transform).toContain(`matrix(${[a, b, c, d].join(", ")}, 0, 0)`);
+      // A matrix3d projection is what blurred the pixel face, so it must stay out.
+      expect(transform).not.toContain("matrix3d(");
       expect(styleOf(parts("label")[0]).transformOrigin).toBe("0 0");
     } finally {
       restore();
@@ -769,7 +801,7 @@ describe("Keycap3d", () => {
       render(<Keycap3d label="X" view="angle" size={200} />);
       await waitForPaint(paint, 1);
       const restingTransform = styleOf(parts("label")[0]).transform;
-      expect(restingTransform).toContain("matrix3d(");
+      expect(restingTransform).toContain("matrix(");
       render(<Keycap3d label="X" view="angle" size={200} pressed />);
       expect(styleOf(parts("label")[0]).transform).toBe(restingTransform);
     } finally {

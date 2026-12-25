@@ -13,10 +13,16 @@ vi.mock("../../store", () => ({
   useAppStore: (selector: (state: { keysHeld: string[] }) => unknown) =>
     selector({ keysHeld: held.keys }),
 }));
-vi.mock("../../utils/keyboard.utils", () => ({
-  getPrettyKeyName: (key: string) => key,
-  getKeycapLegend: (key: string) => ({ label: key }),
-}));
+vi.mock("../../utils/keyboard.utils", async () => {
+  const { orderShortcutKeysForDisplay } =
+    await import("../../utils/shortcut-order");
+  return {
+    getPrettyKeyName: (key: string) => key,
+    getKeycapLegend: (key: string) => ({ label: key }),
+    orderShortcutKeysForDisplay: (keys: readonly string[]) =>
+      orderShortcutKeysForDisplay(keys, "windows"),
+  };
+});
 vi.mock("./Keycap3d", () => ({ Keycap3d: () => null }));
 vi.mock("framer-motion", async () => {
   const { createElement } = await import("react");
