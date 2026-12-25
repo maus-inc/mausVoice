@@ -126,9 +126,12 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   // microphone is open and the chunks are already buffering.
   async onBeforeRecordingStart(): Promise<void> {
     this.cleanup();
+    // The hook owns the first scope, so a listener it installs belongs to an
+    // identifiable take rather than to whatever `cleanup` left behind.
+    this.abortScope = new SessionAbortScope();
     this.startPending = true;
     try {
-      await this.startListening();
+      await this.startListening(this.abortScope);
     } catch (error) {
       getLogger().warning(
         `[local-session] early audio subscription failed (${this.toErrorMessage(error)})`,
@@ -175,8 +178,12 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       // so chunks emitted while the warm runs land in the startup buffer and
       // are replayed into the pretranscriber once the warm settles. The early
       // hook normally owns this subscription; this covers a hook that failed.
-      if (!this.unlisten) {
-        await this.startListening();
+      //
+      // The language read above awaits the keyboard layout, so this take may
+      // have ended while it ran. Subscribing then would hold a listener no
+      // cleanup owns, so ownership is re-checked first.
+      if (!this.unlisten && !this.scopeRetired(scope)) {
+        await this.startListening(scope);
       }
       // One IPC round trip decides whether live spans can attach now. A
       // missing model is a download that can take minutes, and the activation
@@ -229,6 +236,20 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       return true;
     }
     return false;
+  }
+
+  /**
+   * True once this scope no longer identifies the take that owns the session.
+   *
+   * A scope is retired when a later start arms its own, and when `cleanup`
+   * aborts the take outside finalization. The start hook checks this without
+   * the replacement log line, because installing a listener after the take
+   * ended is silent work rather than a superseded outcome.
+   */
+  private scopeRetired(scope: SessionAbortScope): boolean {
+    return (
+      scope !== this.abortScope || (scope.isAborted && !this.finalizeStarted)
+    );
   }
 
   /**
@@ -399,6 +420,11 @@ export class LocalTranscriptionSession implements TranscriptionSession {
 
   cleanup(): void {
     this.abortScope.abort();
+    // Retiring the identity, not only aborting it, is what lets every later
+    // outcome tell this take from the one that replaced it: an aborted scope
+    // that is still `this.abortScope` reads as current to an identity check.
+    this.abortScope = new SessionAbortScope();
+    this.abortScope.abort();
     this.finalizeStarted = false;
     getLogger().info(
       `[local-session] cleanup (hasUnlisten=${Boolean(this.unlisten)}, hasPretranscriber=${Boolean(this.pretranscriber)})`,
@@ -454,8 +480,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     };
   }
 
-  private async startListening(): Promise<void> {
-    this.unlisten = await listenToAudioChunks((samples, offset, admission) => {
+  private async startListening(scope: SessionAbortScope): Promise<void> {
+    const unlisten = await listenToAudioChunks((samples, offset, admission) => {
       const expected = this.getAdmission();
       // Admission is published before native start; earlier chunks belong to another recording.
       if (
@@ -466,6 +492,15 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         this.handleAudioChunk(samples, offset);
       }
     });
+    // The subscription itself awaits, so the take can end while it is being
+    // made. Dropping the fresh listener keeps chunks for a take nobody waits
+    // for out of the buffer, and stops it clobbering the live listener.
+    if (this.scopeRetired(scope)) {
+      unlisten();
+      return;
+    }
+    this.unlisten?.();
+    this.unlisten = unlisten;
   }
 
   /**

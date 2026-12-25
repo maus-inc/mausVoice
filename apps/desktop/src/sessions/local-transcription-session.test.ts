@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { setAppState } from "../store";
 import { createDefaultPreferences } from "../actions/user.actions";
+import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
+
+type DictationLanguage = Awaited<
+  ReturnType<typeof loadMyEffectiveDictationLanguage>
+>;
 import {
   isGpuPreferredTranscriptionDevice,
   normalizeLocalWhisperModel,
@@ -251,6 +256,58 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.order).toEqual(["listen"]);
     expect(mocks.getModelStatus).not.toHaveBeenCalled();
     expect(mocks.downloadModel).not.toHaveBeenCalled();
+  });
+
+  it("does not subscribe for a take that ended during the language read", async () => {
+    // The language read awaits the keyboard layout. A cancel that lands in that
+    // window has already released the hook's listener, so subscribing now would
+    // hold a subscription no cleanup owns for the rest of the session.
+    const session = makeSession();
+    await session.onBeforeRecordingStart();
+    expect(mocks.listen).toHaveBeenCalledTimes(1);
+
+    let releaseLanguage: () => void = () => {};
+    vi.mocked(loadMyEffectiveDictationLanguage).mockImplementationOnce(
+      () =>
+        new Promise<DictationLanguage>((resolve) => {
+          releaseLanguage = () => resolve("en");
+        }),
+    );
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() =>
+      expect(loadMyEffectiveDictationLanguage).toHaveBeenCalled(),
+    );
+
+    session.cleanup();
+    expect(mocks.unlisten).toHaveBeenCalledTimes(1);
+
+    releaseLanguage();
+    await starting;
+
+    expect(mocks.listen).toHaveBeenCalledTimes(1);
+    expect(mocks.unlisten).toHaveBeenCalledTimes(1);
+    expect(mocks.pretranscriberRates).toEqual([]);
+  });
+
+  it("drops a subscription that finishes after the take ended", async () => {
+    const session = makeSession();
+    const dropped = vi.fn();
+    let releaseListen: (unlisten: () => void) => void = () => {};
+    mocks.listen.mockImplementationOnce(
+      () =>
+        new Promise<() => void>((resolve) => {
+          releaseListen = resolve;
+        }),
+    );
+    const hook = session.onBeforeRecordingStart();
+    await vi.waitFor(() => expect(mocks.listen).toHaveBeenCalled());
+
+    session.cleanup();
+    releaseListen(dropped);
+    await hook;
+
+    expect(dropped).toHaveBeenCalledTimes(1);
+    expect(mocks.unlisten).not.toHaveBeenCalled();
   });
 
   it("treats a falsy download rejection as a failure", async () => {
