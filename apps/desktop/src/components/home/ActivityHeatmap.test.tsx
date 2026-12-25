@@ -323,6 +323,19 @@ describe("ActivityHeatmap", () => {
     ).toHaveLength(3);
   });
 
+  it("paints live cells with the ramp on the element and leaves future cells inert", () => {
+    renderActivity([{ localDate: "2026-10-08", wordCount: 1500 }]);
+
+    const liveCell = getActivityCell("2026-10-08")!;
+    expect(liveCell.style.backgroundColor).not.toBe("");
+    expect(liveCell.style.backgroundColor).not.toBe("transparent");
+
+    const futureCell = container.querySelector<HTMLElement>(
+      '[data-testid="activity-day"][data-future="true"]',
+    )!;
+    expect(futureCell.style.pointerEvents).toBe("none");
+  });
+
   it("uses the dark activity ramp when the resolved scheme is dark", () => {
     renderHeatmap(5, "success", true);
 

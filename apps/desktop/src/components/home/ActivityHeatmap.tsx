@@ -2,6 +2,7 @@ import {
   Box,
   Stack,
   Tooltip,
+  type Theme,
   type TooltipProps,
   Typography,
   useTheme,
@@ -535,6 +536,34 @@ const useHeatmapTooltip = (
   };
 };
 
+const heatmapCellsSx = (theme: Theme) => ({
+  // One shared rule places and animates every cell, so the grid emits a single
+  // Emotion class instead of a unique one per coordinate. Placement and fill
+  // ride inline styles below, which keeps the 371-cell mount cheap.
+  "& [data-testid='activity-day']": {
+    width: activityHeatmapGeometry.cellSize,
+    height: activityHeatmapGeometry.cellSize,
+    borderRadius: CELL_BORDER_RADIUS,
+    transformOrigin: "center",
+    transition: cssTransition("transform", duration.fast, easeOutQuint),
+    "&[data-today='true']": {
+      outline: `1px solid ${theme.palette.text.secondary}`,
+      outlineOffset: 1,
+    },
+    "@media (hover: hover) and (pointer: fine)": {
+      "&:hover": {
+        transform: `scale(${activityHeatmapGeometry.cellHoverScale})`,
+        outline: `1px solid ${theme.palette.text.primary}`,
+        zIndex: 1,
+      },
+    },
+    "@media (prefers-reduced-motion: reduce)": {
+      transition: "none",
+      "&:hover": { transform: "none" },
+    },
+  },
+});
+
 const HeatmapCells = memo(function HeatmapCells({
   grid,
   colors,
@@ -542,52 +571,26 @@ const HeatmapCells = memo(function HeatmapCells({
   grid: ActivityGrid;
   colors: HeatmapColors;
 }) {
-  const theme = useTheme();
   return (
     <>
       {grid.weeks.flatMap((week, weekIndex) =>
         week.map((cell, dayIndex) => (
-          <Box
+          <div
             key={cell.localDate}
             aria-hidden="true"
             data-date={cell.localDate}
             data-word-count={cell.wordCount}
             data-intensity={cell.intensity}
+            data-today={cell.isToday ? "true" : undefined}
             data-future={cell.isFuture ? "true" : undefined}
             data-testid="activity-day"
-            sx={{
+            style={{
               gridColumn: weekIndex + 1,
               gridRow: dayIndex + 1,
-              width: activityHeatmapGeometry.cellSize,
-              height: activityHeatmapGeometry.cellSize,
-              borderRadius: CELL_BORDER_RADIUS,
-              bgcolor: cell.isFuture
+              backgroundColor: cell.isFuture
                 ? "transparent"
                 : colors[compactIntensity(cell.intensity)],
-              outline: cell.isToday
-                ? `1px solid ${theme.palette.text.secondary}`
-                : "none",
-              outlineOffset: 1,
-              pointerEvents: cell.isFuture ? "none" : "auto",
-              transformOrigin: "center",
-              transition: cssTransition(
-                "transform",
-                duration.fast,
-                easeOutQuint,
-              ),
-              "@media (hover: hover) and (pointer: fine)": cell.isFuture
-                ? {}
-                : {
-                    "&:hover": {
-                      transform: `scale(${activityHeatmapGeometry.cellHoverScale})`,
-                      outline: `1px solid ${theme.palette.text.primary}`,
-                      zIndex: 1,
-                    },
-                  },
-              "@media (prefers-reduced-motion: reduce)": {
-                transition: "none",
-                "&:hover": { transform: "none" },
-              },
+              pointerEvents: cell.isFuture ? "none" : undefined,
             }}
           />
         )),
@@ -655,6 +658,11 @@ const ActivityHeatmapGrid = ({
   prefersReducedMotion: boolean;
 }) => {
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const theme = useTheme();
+  const gridSx = useMemo(
+    () => ({ ...heatmapGridSx(grid.weeks.length), ...heatmapCellsSx(theme) }),
+    [grid.weeks.length, theme],
+  );
   const { hovered, open, setOpen, tooltipSlotProps, handlers } =
     useHeatmapTooltip(gridRef, prefersReducedMotion, grid.startDate);
   // Read the count from the current grid so an open tooltip updates when
@@ -681,7 +689,7 @@ const ActivityHeatmapGrid = ({
         role="img"
         aria-label={accessibleSummary}
         {...handlers}
-        sx={heatmapGridSx(grid.weeks.length)}
+        sx={gridSx}
       >
         <HeatmapCells grid={grid} colors={colors} />
         <HeatmapTooltip
@@ -989,7 +997,10 @@ export const ActivityHeatmap = ({
   const skeletonColor = isDark
     ? activityHeatmapSkeleton.dark
     : activityHeatmapSkeleton.light;
-  const colors: HeatmapColors = [palette[0], palette[1], palette[4]];
+  const colors: HeatmapColors = useMemo(
+    () => [palette[0], palette[1], palette[4]],
+    [palette],
+  );
   const { visibleCells, activeDays, totalWords } = useMemo(
     () => summarizeActivityGrid(grid),
     [grid],
