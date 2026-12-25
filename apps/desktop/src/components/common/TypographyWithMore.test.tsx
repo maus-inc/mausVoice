@@ -3,6 +3,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { generatedStyles } from "../../../test/helpers/dom";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { theme } from "../../theme";
 
@@ -16,15 +17,9 @@ import { TypographyWithMore } from "./TypographyWithMore";
 
 ensureUiHarness();
 
-/** All style text emotion has injected into the document. */
-const styleText = () =>
-  Array.from(document.querySelectorAll("style"))
-    .map((node) => node.textContent ?? "")
-    .join("\n");
-
 /** CSS blocks whose selector carries one of the element's classes at :hover. */
 const hoverRulesFor = (el: Element): string => {
-  const text = styleText();
+  const text = generatedStyles();
   const rules: string[] = [];
   for (const cls of el.classList) {
     for (const match of text.matchAll(
@@ -43,7 +38,7 @@ const hoverRulesFor = (el: Element): string => {
  * "@media (hover: none)" is matched as a prefix instead.
  */
 const stateRulesFor = (el: Element, state: string): string => {
-  const text = styleText();
+  const text = generatedStyles();
   const rules: string[] = [];
   for (const cls of el.classList) {
     const pattern = state.startsWith("@media")
@@ -181,7 +176,7 @@ describe("TypographyWithMore disclosure toggle", () => {
 
   it("moves the compact disclosure below text and removes reserved insets in narrow containers", async () => {
     await render("56px", "12px");
-    const styles = styleText().replace(/\s+/g, "");
+    const styles = generatedStyles().replace(/\s+/g, "");
     expect(styles).toContain("@containertypography-with-more(max-width:480px)");
     expect(styles).toContain("position:static");
 
