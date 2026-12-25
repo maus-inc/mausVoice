@@ -101,11 +101,13 @@ export const useOverlayScrollbar = ({
   thumbRef,
   hideDelay = SCROLLBAR_HIDE_DELAY_MS,
 }: OverlayScrollbarOptions): { scrollable: boolean } => {
-  const [scrollable, setScrollable] = useState(true);
+  // Start with no lane reserved. The layout effect below runs before paint, so
+  // an overflowing page gets its lane without a visible shift, while a page
+  // that fits never shows one. Starting reserved made the first measure run
+  // against content already narrowed by the lane width, which could keep the
+  // lane for content that only overflows because of it (#539).
+  const [scrollable, setScrollable] = useState(false);
 
-  // Measure before the first paint. Without this a page whose content fits
-  // paints the reserved lane for one frame and then collapses it, shifting the
-  // content sideways on every non-overflowing route.
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     const lane = laneRef.current;
