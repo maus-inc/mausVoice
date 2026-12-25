@@ -339,6 +339,18 @@ describe("storeTranscription audio retention", () => {
     },
   );
 
+  it("does not wedge the next dictation when a stored row fails", async () => {
+    setPrefs({ preserveAudioOnFailure: false });
+    createTranscriptionMock.mockRejectedValueOnce(new Error("db locked"));
+
+    const failed = await storeTranscription(buildInput());
+    expect(failed.transcription).toBeNull();
+
+    const next = await storeTranscription(buildInput());
+    expect(next.transcription).not.toBeNull();
+    expect(next.wordCount).toBe(2);
+  });
+
   it("captures duration before awaiting the snapshot write", async () => {
     setPrefs({});
     invokeMock.mockResolvedValue({ filePath: "saved.wav", durationMs: 99 });
