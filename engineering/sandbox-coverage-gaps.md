@@ -254,6 +254,77 @@ session that wrote this recipe.
 Report `G38` for an accented-speech claim only. Do not report it for a film gate or a hook
 run.
 
+### G40 (open). WebKitGTK spins at startup inside a chrooted Debian 12 rootfs
+
+Measured in this Arena agent sandbox on 2026-12-24 against the Debian 12
+`minbase` rootfs the acceptance run uses, with the app installed from the
+`mausVoice_0.1.6_amd64.deb` built on head `94476d0`. The packaged
+`/usr/bin/mausVoice` prints `[startup] Building Tauri application...` and then
+stays in state `RNl` with no `WebKitWebProcess` or `WebKitNetworkProcess` child,
+creates no database and writes no log record, so `App::setup` never runs. The
+same binary reaches that setup hook on the Debian 13 sandbox host, so something
+in this rootfs decides whether the app starts. App startup on Debian 12 is
+therefore unverified, and nothing here rules out a package defect that only
+Debian 12 triggers.
+
+Three later runs narrow where the stall sits. They use a rootfs unpacked from
+the `debian:bookworm` image (Debian 12.15), which is not `minbase` and installs
+the package's full dependency closure, with `libwebkit2gtk-4.1-0 2.50.6-1~deb12u2`,
+`libgtk-3-0 3.24.38-2~deb12u3` and `libglib2.0-0 2.74.6-2+deb12u9`.
+
+- The packaged app spins. `/proc/<pid>/status` reads `State: R (running)` with 6
+  threads at 99.9% CPU, the main thread's `/proc/<pid>/task/<tid>/wchan` reads
+  `0` and `syscall` reads `running`, which is a userspace loop rather than a
+  blocked read. No WebKit child exists. The same result appears under headless
+  sway 1.8 with seatd and under `Xvfb :91`, so the display server is not the
+  trigger.
+- Plain GTK3 works in the same rootfs. `zenity --info` maps its window
+  (`0x600008 "Information" 164x120+558+340`) at 1.3% CPU, so GTK, fontconfig and
+  the X server all start.
+- A minimal WebKitGTK client spins the same way. Twelve lines of Python using
+  `python3-gi` and `gir1.2-webkit2-4.1` create a `Gtk.Window` holding a
+  `WebKit2.WebView`, load `"<p>hi</p>"`, and quit after 15 seconds. The process
+  sits at `State: R (running)` and `timeout 60` kills it with status 124 without
+  reaching the quit. Nothing in `maus-voice` is involved.
+
+These three runs make the reproduction, not the cause, the settled fact. Plain
+GTK3, fontconfig and the X server all start in the rootfs, and a client that
+imports nothing from `maus-voice` stalls the same way the packaged app does. So
+the stall is observed without this package, which is enough to keep the
+acceptance on a host where WebKitGTK starts. It is not proof that the packaged
+app spins in the same loop, so the mechanism remains unproven. Installing
+`bubblewrap`, `xdg-dbus-proxy`, `libgl1-mesa-dri`, `fonts-dejavu-core`, `libgl1`
+and `libegl1`, then running `fc-cache -f`, changed none of it.
+
+Why WebKitGTK spins is still unproven, because the two facilities that would
+settle it are denied to the sandbox:
+
+- `unshare -U -r true` fails with `unshare failed: Operation not permitted`, so
+  a user namespace is unavailable. WebKitGTK's own sandbox needs one, which makes
+  this the leading candidate for the stall, and the failed launch is not proof of
+  it.
+- `gdb -p <pid>` fails with `ptrace: Operation not permitted`, so the spin
+  cannot be attributed to a frame.
+
+`WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`, `WEBKIT_FORCE_SANDBOX=0`,
+`WEBKIT_DISABLE_COMPOSITING_MODE=1`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`,
+`LIBGL_ALWAYS_SOFTWARE=1`, `NO_AT_BRIDGE=1`, `GTK_A11Y=none`, a `dbus-run-session`
+bus, `Xvfb`, headless `sway`, and bind mounts of `/sys`, `/dev/shm` and
+`/dev/dri` each left the behaviour unchanged.
+
+Report `G40` only when a change needs the installed package to execute its setup
+hook inside a Debian 12 rootfs, and leave that acceptance open until somebody
+runs it. A package acceptance needs the file the package installed,
+`/usr/bin/mausVoice` from the deb or the AppImage payload, in a Debian 12
+userland with a desktop session. Two routes measure less than that and must not
+be recorded as the acceptance. The WebDriver route `G39` records builds a debug
+binary from the vendored payload and relinks it, so it proves the source tree
+and not the package. The twelve-line client above proves that WebKitGTK can
+stall in this rootfs, so a stall in the app does not on its own implicate the
+package, and it does not clear the package either, because the client never
+loads the installed files. Both results leave a Debian 12-only package defect
+open.
+
 ### G39 (closed). A local WebDriver run needs a display, host paths and an embedded frontend
 
 Measured in this Arena agent sandbox on 2026-12-20 and 2026-12-21. The suite runs here end to
