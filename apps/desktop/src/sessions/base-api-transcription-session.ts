@@ -350,13 +350,17 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
         }
       }
     } finally {
-      const outcome =
+      let outcome: "cancelled" | "recovered" | "not_recovered";
+      if (
         this.cancellationRequested ||
         this.lifecycleGeneration !== finalizationGeneration
-          ? "cancelled"
-          : recoveredTranscriptDelivered
-            ? "recovered"
-            : "not_recovered";
+      ) {
+        outcome = "cancelled";
+      } else if (recoveredTranscriptDelivered) {
+        outcome = "recovered";
+      } else {
+        outcome = "not_recovered";
+      }
       try {
         onRecoverySettled?.(outcome);
       } catch (error) {

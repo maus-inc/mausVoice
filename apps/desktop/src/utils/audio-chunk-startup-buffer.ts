@@ -154,17 +154,14 @@ export const createAudioChunkStartupBuffer = (
             return;
           }
 
-          let drainPromise: Promise<void>;
-          try {
-            drainPromise = drain(chunk, offset);
-          } catch (error) {
-            settle(reject, error);
-            return;
-          }
-          drainPromise.then(
-            () => settle(resolve, undefined),
-            (error: unknown) => settle(reject, error),
-          );
+          void (async () => {
+            try {
+              await drain(chunk, offset);
+              settle(resolve, undefined);
+            } catch (error) {
+              settle(reject, error);
+            }
+          })();
         });
       };
       try {
