@@ -135,6 +135,27 @@ const computeLegendMetrics = (
   };
 };
 
+/**
+ * Whole pixel sizes for the face and the side.
+ *
+ * The pixel face is only sharp on its own grid, so both sizes are integers. The
+ * side is measured from the unrounded size so the compact letter keeps its
+ * legible floor instead of losing a pixel to the glyph's floor, then clamped to
+ * the glyph size so a very small face cannot overflow.
+ */
+const computeLegendPixels = (
+  metrics: LegendMetrics,
+): { legendSize: number; sublabelPx?: number } => {
+  const legendSize = Math.max(1, Math.floor(metrics.legendSize));
+  if (!metrics.sublabelText) return { legendSize };
+  const sideFloor = metrics.compact ? keycapLabelStack.minSidePx : 1;
+  const sidePx = Math.round(metrics.legendSize * metrics.sublabelScale);
+  return {
+    legendSize,
+    sublabelPx: Math.min(legendSize, Math.max(sideFloor, sidePx)),
+  };
+};
+
 const useCapLayout = (
   size: number,
   view: KeycapView,
@@ -473,22 +494,7 @@ export const Keycap3d = ({
     ratios,
   );
   const metrics = computeLegendMetrics(layout.faceSize, label, sublabel);
-  // Whole pixel sizes keep the bundled pixel face on its own grid. A
-  // fractional size is resampled and reads soft, which is the washed out look
-  // the compact caps showed.
-  const legendSize = Math.max(1, Math.floor(metrics.legendSize));
-  // The side is measured from the unrounded size, so the compact letter keeps
-  // its legible floor instead of losing a pixel to the glyph's floor. It is
-  // still clamped to the glyph size so a very small face cannot overflow.
-  const sublabelPx = metrics.sublabelText
-    ? Math.min(
-        legendSize,
-        Math.max(
-          metrics.compact ? keycapLabelStack.minSidePx : 1,
-          Math.round(metrics.legendSize * metrics.sublabelScale),
-        ),
-      )
-    : undefined;
+  const { legendSize, sublabelPx } = computeLegendPixels(metrics);
 
   useKeycapRaster({ canvasRef, layout, grain, setRenderState });
 
