@@ -32,6 +32,7 @@ import {
   premiumSurface,
   switchThumb,
   switchTrack,
+  shadowColorVariables,
 } from "./styles/shadows";
 import { dialogPaperSx } from "./styles/dialog-paper";
 import {
@@ -94,6 +95,13 @@ const elevatedButtonStyle = (
     },
   }),
 });
+
+/**
+ * The shadow recipes, spread into the same blocks as the palette so a scheme
+ * flip changes one inherited value per shadow instead of swapping a literal.
+ */
+const shadowColorValues = (scheme: "light" | "dark") =>
+  Object.fromEntries(shadowColorVariables.map((v) => [v.name, v[scheme]]));
 
 const uiFont = '"Satoshi", system-ui, -apple-system, sans-serif';
 /** TAN-PARADISO only via CSS var(--font-display) on logo + welcome/name. */
@@ -396,11 +404,17 @@ export const theme = createTheme({
         ":root": {
           "--app-chrome-wash-top": surfaceAlpha(surfaces.light.level1, 0.7),
           "--app-chrome-wash-bottom": surfaceAlpha(surfaces.light.level0, 0.35),
+          "--app-logo-halo": highlight(0),
+          "--app-logo-lift": darkInk(0),
+          ...shadowColorValues("light"),
           ...heatmapVariables("light"),
         },
         [`html[${THEME_COLOR_SCHEME_SELECTOR}="dark"]`]: {
           "--app-chrome-wash-top": surfaceAlpha(surfaces.dark.level2, 0.55),
           "--app-chrome-wash-bottom": surfaceAlpha(surfaces.dark.level0, 0.2),
+          "--app-logo-halo": highlight(0.22),
+          "--app-logo-lift": darkInk(0.55),
+          ...shadowColorValues("dark"),
           ...heatmapVariables("dark"),
         },
         // The scheme-driven palette variables, registered as animatable

@@ -17,6 +17,7 @@ import {
   surfaces,
   text,
 } from "../styles/palette";
+import { shadowColorVariables } from "../styles/shadows";
 
 /**
  * Set on `<html>` only while a pointer-chosen Light, Dark, or System change
@@ -109,6 +110,15 @@ export const THEME_CROSSFADE_VARIABLES = [
     name,
     initial: light,
   })),
+  // A shadow keeps its geometry in both schemes and differs only by colour, so
+  // each layer's colour is its own registered `<color>`. `<shadow>` is not a
+  // valid registration syntax, so the whole token cannot interpolate; the
+  // colours inside it can, and that is what the shadow is made of.
+  ...shadowColorVariables.map(({ name, light }) => ({ name, initial: light })),
+  // The logo halo is transparent in light and visible in dark. Painting it in
+  // both schemes from these two colours lets it fade in with the palette.
+  { name: "--app-logo-halo", initial: "rgba(255, 255, 255, 0)" },
+  { name: "--app-logo-lift", initial: "rgba(0, 0, 0, 0)" },
 ] as const;
 
 /** `transition-property` value for the root palette transition. */
