@@ -36,6 +36,7 @@ import {
 import { getIsAssistantModeEnabled } from "../../utils/assistant-mode.utils";
 import { ListTile, type ListTileProps } from "../common/ListTile";
 import { MorphNavIcon } from "../common/MorphNavIcon";
+import { ScrollArea } from "../common/ScrollArea";
 import { UpdateListTile } from "./UpdateListTile";
 
 const SidebarTile = ({
@@ -246,9 +247,9 @@ export const DashboardMenu = ({ onChoose }: DashboardMenuProps) => {
       })}
       sx={railSx(dark)}
     >
-      <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: "auto", pt: 0.5 }}>
+      <ScrollArea sx={{ flexGrow: 1 }} viewportSx={{ pt: 0.5 }}>
         {list}
-      </Box>
+      </ScrollArea>
       <Box sx={{ mt: 1, p: 1.5, pt: 0, flexShrink: 0 }}>
         {isUpdateAvailable && <UpdateListTile />}
         <List
