@@ -5,6 +5,7 @@ import {
   getEffectiveToneAtFinalize,
   isActivationComboHeld,
   resolveInDictationArrowStyleSwitch,
+  resolveManualStyleAtStart,
   resolveNewlyPressedDictationArrow,
   toWritingStyleTransition,
   type ToneSnapshot,
@@ -368,5 +369,76 @@ describe("isActivationComboHeld", () => {
     expect(
       isActivationComboHeld([["Control", "Shift"]], new Set(["control"])),
     ).toBe(false);
+  });
+});
+
+describe("resolveManualStyleAtStart", () => {
+  const decide = (args: {
+    appToneId: string | null;
+    liveToneId?: string;
+    explicitToneId?: string | null;
+    activeToneIds?: string[];
+  }) =>
+    resolveManualStyleAtStart({
+      appToneId: args.appToneId,
+      activeToneIds: args.activeToneIds ?? ["polished", "email", "formal"],
+      liveToneId: args.liveToneId ?? "email",
+      explicitToneId: args.explicitToneId ?? null,
+    });
+
+  it("adopts the app style when nothing protects the live selection", () => {
+    expect(decide({ appToneId: "formal" })).toEqual({
+      kind: "adopt",
+      toneId: "formal",
+    });
+  });
+
+  it("keeps an explicit choice the app has not caught up with", () => {
+    expect(decide({ appToneId: "formal", explicitToneId: "email" })).toEqual({
+      kind: "keep",
+      clearExplicitChoice: false,
+    });
+  });
+
+  it("stops protecting a choice the app already holds", () => {
+    expect(decide({ appToneId: "email", explicitToneId: "email" })).toEqual({
+      kind: "keep",
+      clearExplicitChoice: true,
+    });
+  });
+
+  it("drops a protection that no longer names the live selection", () => {
+    expect(
+      decide({
+        appToneId: "formal",
+        liveToneId: "polished",
+        explicitToneId: "email",
+      }),
+    ).toEqual({ kind: "adopt", toneId: "formal" });
+    expect(
+      decide({
+        appToneId: null,
+        liveToneId: "polished",
+        explicitToneId: "email",
+      }),
+    ).toEqual({ kind: "keep", clearExplicitChoice: true });
+  });
+
+  it("leaves the selection alone when the app has no usable style", () => {
+    expect(decide({ appToneId: null })).toEqual({
+      kind: "keep",
+      clearExplicitChoice: false,
+    });
+    expect(decide({ appToneId: "retired" })).toEqual({
+      kind: "keep",
+      clearExplicitChoice: false,
+    });
+  });
+
+  it("does not adopt the style the live selection already names", () => {
+    expect(decide({ appToneId: "email" })).toEqual({
+      kind: "keep",
+      clearExplicitChoice: false,
+    });
   });
 });
