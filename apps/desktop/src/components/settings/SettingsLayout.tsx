@@ -524,12 +524,14 @@ export const SettingsLayout = () => {
                 // page when there is none or the link is stale.
                 resetKey={paneKey}
               >
-                <SettingsPaneBody
-                  searching={searching}
-                  hits={hits}
-                  onSelect={openHit}
-                  onClear={clearSearchAndFocus}
-                />
+                <Box sx={{ pr: { xs: 0, sm: 4 } }}>
+                  <SettingsPaneBody
+                    searching={searching}
+                    hits={hits}
+                    onSelect={openHit}
+                    onClear={clearSearchAndFocus}
+                  />
+                </Box>
               </CollapsingHeaderPage>
             </Box>
           </Stack>
