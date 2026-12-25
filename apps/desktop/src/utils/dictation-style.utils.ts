@@ -154,3 +154,39 @@ export const isActivationComboHeld = (
   combos.some((combo) =>
     combo.every((key) => keysHeldLower.has(key.toLowerCase())),
   );
+
+/**
+ * What a recording start does with the style the focused app remembers.
+ *
+ * The app's remembered style was written by an earlier take, so adopting it
+ * over a style the person chose after that take would silently undo the newer
+ * choice. An explicit choice therefore outranks the remembered style until the
+ * app holds it too, at which point there is nothing left to protect and the
+ * next start can follow the app again.
+ *
+ * `liveToneId` is the style the pill names, not the raw stored selection: the
+ * recording has to use what the person sees.
+ */
+export type ManualStyleStartDecision =
+  | { kind: "adopt"; toneId: string }
+  | { kind: "keep"; clearExplicitChoice: boolean };
+
+export const resolveManualStyleAtStart = (args: {
+  appToneId: string | null;
+  activeToneIds: readonly string[];
+  liveToneId: string;
+  explicitToneId: string | null;
+}): ManualStyleStartDecision => {
+  const { appToneId, activeToneIds, liveToneId, explicitToneId } = args;
+  const explicitChoiceIsLive =
+    explicitToneId !== null && explicitToneId === liveToneId;
+  if (explicitChoiceIsLive) {
+    return { kind: "keep", clearExplicitChoice: appToneId === liveToneId };
+  }
+  const appToneIsUsable =
+    appToneId !== null && activeToneIds.includes(appToneId);
+  if (appToneIsUsable && appToneId !== liveToneId) {
+    return { kind: "adopt", toneId: appToneId };
+  }
+  return { kind: "keep", clearExplicitChoice: explicitToneId !== null };
+};

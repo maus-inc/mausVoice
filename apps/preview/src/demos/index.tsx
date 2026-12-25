@@ -40,6 +40,7 @@ import { ButtonDemo, FabDemo, IconButtonDemo } from "./buttons";
 import { HomeHeatmapDemo, RollingNumberDemo } from "./guides";
 import { Keycap3dDemo } from "./keycap";
 import { LayoutDemo, TitlebarDemo } from "./layout";
+import { ScrollAreaDemo } from "./scroll-area";
 import { LocalStyleDemo, SettingsRowDemo } from "./settings";
 import { DashboardMenuDemo, MorphIconDemo } from "./navigation";
 import {
@@ -89,6 +90,7 @@ export const DEMOS: Record<string, ComponentType> = {
   "dashboard-menu": DashboardMenuDemo,
   "morph-icon": MorphIconDemo,
   layout: LayoutDemo,
+  "scroll-area": ScrollAreaDemo,
   "settings-row": SettingsRowDemo,
   "local-style": LocalStyleDemo,
   titlebar: TitlebarDemo,
