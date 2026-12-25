@@ -82,6 +82,37 @@ describe("createAudioChunkStartupBuffer", () => {
     expect(buffer.pendingSampleCount()).toBe(0);
   });
 
+  it("drains startup audio in order while buffering chunks that arrive during replay", async () => {
+    const buffer = createAudioChunkStartupBuffer();
+    const seen: Array<[number, number]> = [];
+    let releaseFirst!: () => void;
+    const firstDrain = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let isFirst = true;
+
+    buffer.push(new Float32Array([1]), 0);
+    buffer.setSink((chunk, offset) => seen.push([chunk[0], offset]));
+    const replay = buffer.replayAsync(async (chunk, offset) => {
+      if (isFirst) {
+        isFirst = false;
+        await firstDrain;
+      }
+      seen.push([chunk[0], offset]);
+    });
+    buffer.push(new Float32Array([2]), 1);
+    releaseFirst();
+    await replay;
+
+    buffer.push(new Float32Array([3]), 2);
+    expect(seen).toEqual([
+      [1, 0],
+      [2, 1],
+      [3, 2],
+    ]);
+    expect(buffer.pendingSampleCount()).toBe(0);
+  });
+
   it("replays every buffered chunk with its own sample index", () => {
     const buffer = createAudioChunkStartupBuffer();
     const seen: Array<[number, number]> = [];

@@ -4589,9 +4589,20 @@ export const DictationSideEffects = () => {
             );
           }
         };
-        const replayStartupAudio = () => {
+        const replayStartupAudio = async () => {
           startupAudioBuffer.setSink(intake.forward);
-          startupAudioBuffer.replay();
+          if (startedSession.waitForAudioDrain) {
+            await startupAudioBuffer.replayAsync(async (chunk, offset) => {
+              intake.forward(chunk, offset);
+              if (!(await startedSession.waitForAudioDrain?.())) {
+                throw new Error(
+                  "Provider audio startup replay could not drain.",
+                );
+              }
+            });
+          } else {
+            startupAudioBuffer.replay();
+          }
           startupAudioBuffer.reset();
           audioForwardingReady = true;
         };
@@ -4680,7 +4691,7 @@ export const DictationSideEffects = () => {
           return;
         }
 
-        replayStartupAudio();
+        await replayStartupAudio();
         startActiveRecordingEffects();
       } catch (error) {
         handleStartFailure(error, activeSession, operationId);

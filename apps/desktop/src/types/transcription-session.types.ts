@@ -64,6 +64,8 @@ export interface TranscriptionSession {
    * Calls after finalization or cleanup are no-ops.
    */
   writeAudioChunk?: (chunk: Float32Array, offset: number) => void;
+  /** Optional startup/replay backpressure for sessions with bounded send queues. */
+  waitForAudioDrain?(): Promise<boolean>;
   /** Provider-owned hard limit, measured as wall-clock time from recording start. */
   getMaximumRecordingDurationMs?(): number;
   setInterimResultCallback(callback: InterimResultCallback): void;

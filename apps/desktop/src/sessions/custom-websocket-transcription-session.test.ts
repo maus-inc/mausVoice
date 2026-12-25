@@ -354,6 +354,49 @@ describe("CustomWebSocketTranscriptionSession", () => {
     expect(disconnect).toHaveBeenCalledOnce();
   });
 
+  it("drains long startup audio without exceeding the bounded send queue", async () => {
+    const config: CustomWebSocketTranscriptionConfig = {
+      ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Slow startup replay"),
+      endpointUrl: "wss://speech.example.test/stream",
+      auth: { type: "none" },
+      sampleRate: 16_000,
+    };
+    const session = new CustomWebSocketTranscriptionSession(config, "");
+    await session.onRecordingStart(16_000);
+
+    socketSend.mockImplementation(async (message: string | number[]) => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 1));
+      if (message !== JSON.stringify({ type: "stop" })) return;
+      addListener.mock.calls[0]?.[0]({
+        type: "Text",
+        data: JSON.stringify({ type: "final", text: "replayed words" }),
+      });
+      addListener.mock.calls[0]?.[0]({
+        type: "Text",
+        data: JSON.stringify({ type: "done" }),
+      });
+    });
+
+    // Forty seconds of 16 kHz PCM16 is 1.28 MB, well above the 512 KiB
+    // per-session send-queue limit. Replaying through bounded drains must work.
+    for (let index = 0; index < 400; index += 1) {
+      session.writeAudioChunk(
+        new Float32Array(1_600).fill(0.25),
+        index * 1_600,
+      );
+      await expect(session.waitForAudioDrain?.()).resolves.toBe(true);
+    }
+
+    const result = await session.finalize(STOP_AUDIO);
+    expect(result.rawTranscript).toBe("replayed words");
+    expect(result.warnings).toEqual([]);
+    expect(
+      socketSend.mock.calls.filter(([message]) => Array.isArray(message))
+        .length,
+    ).toBeGreaterThanOrEqual(400);
+    session.cleanup();
+  });
+
   it("waits for readiness, sends audio and retains final transcript on completion", async () => {
     const config: CustomWebSocketTranscriptionConfig = {
       ...DEFAULT_CUSTOM_WEBSOCKET_CONFIG("Test speech server"),

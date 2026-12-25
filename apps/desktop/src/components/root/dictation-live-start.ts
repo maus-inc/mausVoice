@@ -32,7 +32,7 @@ export type LiveProviderStartContext = {
   controller: AbortController;
   isCurrentStart: () => boolean;
   cleanupStartedSession: () => void;
-  replayStartupAudio: () => void;
+  replayStartupAudio: () => Promise<void> | void;
   /**
    * The provider could not start. The caller marks the take as needing
    * recovery and detaches the dead session from the audio path; the microphone
@@ -86,7 +86,7 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
         cleanupStartedSession();
         return;
       }
-      replayStartupAudio();
+      await replayStartupAudio();
       if (!isStopping()) {
         sendPillStageText(null);
       }

@@ -60,6 +60,7 @@ export type BaseApiStreamSession = {
   finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk?: (chunk: Float32Array) => void;
+  waitForAudioDrain?: () => Promise<boolean>;
   /**
    * Resolve provider-buffered text after same-provider batch recovery so a
    * recovered suffix can be inserted as a coherent segment first.

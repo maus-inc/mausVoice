@@ -13,6 +13,10 @@ export type AudioChunkStartupBuffer = {
   ) => void;
   setSampleRate: (sampleRate: number) => void;
   replay: () => void;
+  /** Replay buffered chunks in order, pausing between chunks for backpressure. */
+  replayAsync: (
+    sink: (chunk: Float32Array, offset: number) => Promise<void>,
+  ) => Promise<void>;
   reset: () => void;
   pendingSampleCount: () => number;
   overflowed: () => boolean;
@@ -34,12 +38,14 @@ export const createAudioChunkStartupBuffer = (
   let pendingSamples = 0;
   let droppedSamples = 0;
   let sink: ((chunk: Float32Array, offset: number) => void) | null = null;
+  let replaying = false;
 
   const reset = () => {
     pendingChunks = [];
     pendingSamples = 0;
     droppedSamples = 0;
     sink = null;
+    replaying = false;
   };
 
   return {
@@ -49,6 +55,10 @@ export const createAudioChunkStartupBuffer = (
         samples: Float32Array.from(samples),
         offset,
       };
+      if (sink && !replaying) {
+        sink(chunk.samples, chunk.offset);
+        return;
+      }
       const remaining = maxSamples - pendingSamples;
       if (remaining <= 0) {
         droppedSamples += chunk.samples.length;
@@ -100,10 +110,31 @@ export const createAudioChunkStartupBuffer = (
     },
     replay: () => {
       if (!sink) return;
-      const chunks = pendingChunks;
-      pendingChunks = [];
-      pendingSamples = 0;
-      for (const chunk of chunks) sink(chunk.samples, chunk.offset);
+      replaying = true;
+      try {
+        const chunks = pendingChunks;
+        pendingChunks = [];
+        pendingSamples = 0;
+        for (const chunk of chunks) sink(chunk.samples, chunk.offset);
+      } finally {
+        replaying = false;
+      }
+    },
+    replayAsync: async (drain) => {
+      if (!sink) return;
+      replaying = true;
+      try {
+        while (pendingChunks.length > 0) {
+          const chunks = pendingChunks;
+          pendingChunks = [];
+          pendingSamples = 0;
+          for (const chunk of chunks) {
+            await drain(chunk.samples, chunk.offset);
+          }
+        }
+      } finally {
+        replaying = false;
+      }
     },
     reset,
     pendingSampleCount: () => pendingSamples,

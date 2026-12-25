@@ -74,6 +74,28 @@ describe("startLiveProviderRecording", () => {
     expect(ctx.cleanupStartedSession).not.toHaveBeenCalled();
   });
 
+  it("waits for startup audio backpressure before clearing the connecting stage", async () => {
+    mocks.startLiveProviderSession.mockResolvedValue(undefined);
+    let finishReplay!: () => void;
+    const replayed = new Promise<void>((resolve) => {
+      finishReplay = resolve;
+    });
+    const ctx = buildContext({
+      replayStartupAudio: vi.fn(() => replayed),
+    });
+
+    const startup = startLiveProviderRecording(ctx);
+    await vi.waitFor(() =>
+      expect(ctx.replayStartupAudio).toHaveBeenCalledOnce(),
+    );
+    expect(ctx.sendPillStageText).not.toHaveBeenCalled();
+
+    finishReplay();
+    await startup;
+    expect(ctx.sendPillStageText).toHaveBeenCalledWith(null);
+    expect(ctx.onLiveProviderUnavailable).not.toHaveBeenCalled();
+  });
+
   it("keeps the recording alive when the provider cannot start", async () => {
     const error = new Error("handshake timed out");
     mocks.startLiveProviderSession.mockRejectedValue(error);

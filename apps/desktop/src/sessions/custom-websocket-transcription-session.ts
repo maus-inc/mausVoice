@@ -31,6 +31,7 @@ type CustomStreamingSession = {
   finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk: (chunk: Float32Array) => void;
+  waitForAudioDrain: () => Promise<boolean>;
 };
 
 const MAX_AUDIO_QUEUE_BYTES = 512 * 1_024;
@@ -135,6 +136,10 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
 
   supportsStreaming(): boolean {
     return true;
+  }
+
+  waitForAudioDrain(): Promise<boolean> {
+    return this.streamSession?.waitForAudioDrain?.() ?? Promise.resolve(false);
   }
 
   cancel(): void {
@@ -669,6 +674,12 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
         } catch {
           setError("Custom provider audio buffering failed.");
         }
+      },
+      waitForAudioDrain: async () => {
+        const drained = await waitForSendQueue(
+          FINALIZATION_BOUNDS.customWebSocketSendMs,
+        );
+        return drained && !sessionError && isSessionCurrent();
       },
     };
 
