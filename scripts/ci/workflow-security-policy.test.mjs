@@ -46,10 +46,14 @@ const jobsOf = (source) => {
 const triggerKeys = (source) => {
   const match = /^on:\n((?:[ \t]+.*\n|\n)*)/m.exec(source);
   assert.ok(match, "workflow has no on: block");
+  // A trigger is any key at two-space indent, whatever follows its colon. An
+  // empty mapping such as `workflow_dispatch: {}` is a real trigger, and a
+  // filter that skipped it would let a dispatch-only workflow dodge the ref
+  // requirement below.
   return match[1]
     .split("\n")
-    .filter((line) => /^ {2}[A-Za-z0-9_-]+:\s*$/.test(line))
-    .map((line) => line.trim().replace(/:$/, ""));
+    .map((line) => /^ {2}([A-Za-z0-9_-]+):/.exec(line)?.[1])
+    .filter(Boolean);
 };
 
 // The permission and push-only checks are pure functions of the YAML text so
@@ -485,6 +489,15 @@ describe("policy parser edge cases", () => {
     assert.equal(needsRef(["pull_request_target"]), false);
     assert.equal(needsRef(["pull_request", "workflow_dispatch"]), true);
     assert.equal(needsRef(["schedule"]), true);
+  });
+
+  it("reads a trigger written as an empty mapping", () => {
+    const source = "on:\n  pull_request:\n  workflow_dispatch: {}\n";
+    assert.deepEqual(triggerKeys(source), [
+      "pull_request",
+      "workflow_dispatch",
+    ]);
+    assert.equal(needsRef(triggerKeys(source)), true);
   });
 
   it("does not borrow the next checkout's persist-credentials", () => {
