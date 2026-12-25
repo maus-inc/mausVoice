@@ -1,4 +1,4 @@
-import { createTheme, type Shadows, type Theme } from "@mui/material/styles";
+import { createTheme, type Shadows } from "@mui/material/styles";
 
 declare module "@mui/material/styles" {
   interface ZIndex {
@@ -14,14 +14,13 @@ import {
   activityHeatmapVariables,
   chalkSolid,
   darkInk,
-  darkSwitchThumbInk,
   gold,
   solidContrast,
   highlight,
   ink,
   inkSolid,
+  inkVar,
   lightSecondary,
-  onDark,
   surfaceAlpha,
   surfaces,
   text,
@@ -62,39 +61,26 @@ type ElevatedButtonTone = {
   active: string;
 };
 
-const elevatedButtonStyle = (
-  theme: Theme,
-  light: ElevatedButtonTone,
-  dark: ElevatedButtonTone = light,
-) => ({
-  color: light.color,
-  backgroundColor: light.base,
+/**
+ * One tone, not a light/dark pair. Every paint reads a registered variable or
+ * a palette variable, so the scheme lives in the value rather than in a
+ * restated block, and a flip fades the fill and the label with the rest of the
+ * window.
+ */
+const elevatedButtonStyle = (tone: ElevatedButtonTone) => ({
+  color: tone.color,
+  backgroundColor: tone.base,
   boxShadow: premiumSurface.light.rest,
   "&:hover": {
-    backgroundColor: light.hover,
+    backgroundColor: tone.hover,
     boxShadow: premiumSurface.light.hover,
     transform: "translateY(-1px)",
   },
   "&:active": {
-    backgroundColor: light.active,
+    backgroundColor: tone.active,
     boxShadow: premiumSurface.light.active,
     transform: "scale(0.98) translateY(0)",
   },
-  ...theme.applyStyles("dark", {
-    color: dark.color,
-    backgroundColor: dark.base,
-    boxShadow: premiumSurface.dark.rest,
-    "&:hover": {
-      backgroundColor: dark.hover,
-      boxShadow: premiumSurface.dark.hover,
-      transform: "translateY(-1px)",
-    },
-    "&:active": {
-      backgroundColor: dark.active,
-      boxShadow: premiumSurface.dark.active,
-      transform: "scale(0.98) translateY(0)",
-    },
-  }),
 });
 
 /**
@@ -452,11 +438,8 @@ export const theme = createTheme({
           transition: "none !important",
         },
         "::selection": {
-          backgroundColor: `rgba(${accent.light.rgb}, 0.25)`,
+          backgroundColor: "var(--app-selection-bg)",
           color: "inherit",
-          ...themeParam.applyStyles("dark", {
-            backgroundColor: `rgba(${accent.dark.rgb}, 0.35)`,
-          }),
         },
         "*::-webkit-scrollbar": {
           width: 10,
@@ -470,16 +453,13 @@ export const theme = createTheme({
           borderRadius: 6,
           border: "2px solid transparent",
           backgroundClip: "padding-box",
-          ...themeParam.applyStyles("dark", {
-            backgroundColor: highlight(0.16),
-          }),
+          "&:hover": {
+            backgroundColor: "var(--app-scrollbar-thumb-hover)",
+          },
         },
         ":focus-visible": {
-          outline: `2px solid rgba(${accent.light.rgb}, 0.7)`,
+          outline: "2px solid var(--app-focus-ring)",
           outlineOffset: 2,
-          ...themeParam.applyStyles("dark", {
-            outline: `2px solid rgba(${accent.dark.rgb}, 0.75)`,
-          }),
         },
         "#root": {
           height: "100%",
@@ -599,7 +579,7 @@ export const theme = createTheme({
           boxShadow: switchTrack.light,
           transition: `background-color 160ms ${theme.transitions.easing.easeOut}, box-shadow 160ms ${theme.transitions.easing.easeOut}`,
           ".Mui-checked:not(.Mui-disabled) + &": {
-            backgroundColor: inkSolid.base,
+            backgroundColor: "var(--app-solid-fill)",
             opacity: 1,
             boxShadow: switchTrack.lightChecked,
           },
@@ -607,35 +587,24 @@ export const theme = createTheme({
             border: hairline.dark(0.1),
             boxShadow: switchTrack.dark,
             ".Mui-checked:not(.Mui-disabled) + &": {
-              backgroundColor: chalkSolid.base,
               boxShadow: switchTrack.darkChecked,
             },
           }),
         }),
-        switchBase: ({ theme }) => ({
+        switchBase: () => ({
           // DESIGN.md: grey track with a black thumb in light and a chalk thumb
           // in dark. MUI's default unchecked thumb is white, which reads as a
           // blank control on the pale track.
-          color: inkSolid.base,
+          color: "var(--app-solid-fill)",
           "&.Mui-checked:not(.Mui-disabled)": {
             // The thumb must contrast with the checked track so the on state
             // retains a visible position indicator in both color schemes.
-            color: chalkSolid.base,
+            color: "var(--app-switch-thumb-checked)",
             "& + .MuiSwitch-track": {
-              backgroundColor: inkSolid.base,
+              backgroundColor: "var(--app-solid-fill)",
               opacity: 1,
             },
           },
-          ...theme.applyStyles("dark", {
-            color: chalkSolid.base,
-            "&.Mui-checked:not(.Mui-disabled)": {
-              color: darkSwitchThumbInk,
-              "& + .MuiSwitch-track": {
-                backgroundColor: chalkSolid.base,
-                opacity: 1,
-              },
-            },
-          }),
         }),
       },
     },
@@ -769,22 +738,13 @@ export const theme = createTheme({
             backgroundColor: theme.vars.palette.level3,
           },
         }),
-        contained: ({ theme }) =>
-          elevatedButtonStyle(
-            theme,
-            {
-              color: surfaces.light.level1,
-              base: inkSolid.base,
-              hover: inkSolid.raised,
-              active: inkSolid.pressed,
-            },
-            {
-              color: surfaces.dark.level0,
-              base: chalkSolid.base,
-              hover: chalkSolid.raised,
-              active: chalkSolid.pressed,
-            },
-          ),
+        contained: () =>
+          elevatedButtonStyle({
+            color: "var(--app-solid-fg)",
+            base: "var(--app-solid-fill)",
+            hover: "var(--app-solid-fill-hover)",
+            active: "var(--app-solid-fill-active)",
+          }),
       },
       variants: [
         // A destructive confirmation must not wear the primary CTA's fill. The
@@ -802,26 +762,17 @@ export const theme = createTheme({
           // helper emits matching light and dark scheme blocks for the error
           // palette while keeping shadows and press transforms in one place.
           style: ({ theme }) =>
-            elevatedButtonStyle(
-              theme,
-              {
-                color: surfaces.light.level1,
-                base: theme.vars.palette.error.main,
-                hover: theme.vars.palette.error.dark,
-                active: theme.vars.palette.error.dark,
-              },
-              {
-                color: onDark(1),
-                base: theme.vars.palette.error.main,
-                hover: theme.vars.palette.error.dark,
-                active: theme.vars.palette.error.dark,
-              },
-            ),
+            elevatedButtonStyle({
+              color: "var(--app-cta-error-fg)",
+              base: theme.vars.palette.error.main,
+              hover: theme.vars.palette.error.dark,
+              active: theme.vars.palette.error.dark,
+            }),
         },
         {
           props: { variant: "flat" },
           style: ({ theme }) => ({
-            ...elevatedButtonStyle(theme, {
+            ...elevatedButtonStyle({
               color: theme.vars.palette.primary.main,
               base: theme.vars.palette.level1,
               hover: theme.vars.palette.level2,
@@ -998,52 +949,35 @@ export const theme = createTheme({
           paddingBottom: 10,
           transition: `transform 120ms ${easeOut}, background-color 180ms ${easeOut}, box-shadow 200ms ${easeOut}, color 180ms ${easeOut}`,
           "&:hover": {
-            backgroundColor: ink(0.04),
+            backgroundColor: inkVar(0.04),
           },
           "&:active": {
             transform: "scale(0.985)",
           },
           "&.Mui-selected": {
-            backgroundColor: inkSolid.base,
-            color: surfaces.light.level1,
+            backgroundColor: "var(--app-selected-row-bg)",
+            color: "var(--app-selected-row-fg)",
             boxShadow: premiumSurface.light.selected,
             "&:hover": {
-              backgroundColor: inkSolid.raised,
+              backgroundColor: "var(--app-selected-row-bg-hover)",
             },
             "& .MuiListItemText-primary": {
-              color: surfaces.light.level1,
+              color: "var(--app-selected-row-fg)",
               fontWeight: 650,
             },
             "& .MuiListItemText-secondary": {
-              color: highlight(0.72),
+              color: "var(--app-selected-row-secondary)",
             },
             "& .MuiSvgIcon-root": {
-              color: surfaces.light.level1,
+              color: "var(--app-selected-row-fg)",
             },
             "& svg.lucide": {
               color: "inherit",
             },
           },
           ...theme.applyStyles("dark", {
-            "&:hover": {
-              backgroundColor: highlight(0.04),
-            },
             "&.Mui-selected": {
-              backgroundColor: surfaces.dark.level2,
-              color: text.dark.primary,
               boxShadow: premiumSurface.dark.selected,
-              "&:hover": {
-                backgroundColor: surfaces.dark.level3,
-              },
-              "& .MuiListItemText-primary": {
-                color: text.dark.primary,
-              },
-              "& .MuiListItemText-secondary": {
-                color: text.dark.secondary,
-              },
-              "& svg.lucide": {
-                color: "inherit",
-              },
             },
           }),
         }),

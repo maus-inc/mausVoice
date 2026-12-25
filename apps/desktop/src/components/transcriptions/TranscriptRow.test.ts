@@ -375,19 +375,24 @@ describe("TranscriptionRow card composition", () => {
   });
 
   it("narrows and edge-fades the card divider across light and dark modes", () => {
-    const dividerStyles = (
-      transcriptionDividerSx(theme) as Record<string, unknown>
-    )["&.MuiDivider-root"] as Record<string, unknown>;
+    const dividerStyles = (transcriptionDividerSx() as Record<string, unknown>)[
+      "&.MuiDivider-root"
+    ] as Record<string, unknown>;
     expect(dividerStyles.width).toBe("64%");
     expect(dividerStyles.margin).toBe("4px auto");
     expect(dividerStyles.height).toBe("1px");
     expect(dividerStyles.borderWidth).toBe(0);
     expect(dividerStyles.borderBottomWidth).toBe(0);
+    // One gradient for both schemes. Its stops read the registered ink
+    // variable, which resolves to dark ink in light and white in dark, so a
+    // scheme flip fades the fade instead of swapping it.
     expect(String(dividerStyles.background)).toContain("linear-gradient(90deg");
-    const darkRules = Object.entries(dividerStyles).find(([key]) =>
-      key.includes("dark"),
-    )?.[1] as Record<string, unknown> | undefined;
-    expect(String(darkRules?.background)).toContain("linear-gradient(90deg");
+    expect(String(dividerStyles.background)).toContain(
+      "var(--app-palette-text-primary)",
+    );
+    expect(Object.keys(dividerStyles).some((key) => key.includes("dark"))).toBe(
+      false,
+    );
   });
 
   it("marks remote and sent records with chips next to the date", async () => {

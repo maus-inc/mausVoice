@@ -228,9 +228,12 @@ describe("theme mode configuration", () => {
     const darkStyleBlock = listItemButtonBlock.slice(darkStyleStart);
     const lucideInheritanceRule = /"& svg\.lucide": \{\s*color: "inherit"/g;
 
-    expect(darkStyleBlock).toContain('applyStyles("dark"');
+    // One declaration, not one per scheme. The inherited colour resolves
+    // through the registered variable, so the icon follows the scheme without
+    // a second block that would have to stay in sync.
     expect(lightStyleBlock.match(lucideInheritanceRule) ?? []).toHaveLength(1);
-    expect(darkStyleBlock.match(lucideInheritanceRule) ?? []).toHaveLength(1);
+    expect(darkStyleBlock).not.toContain("svg.lucide");
+    expect(lightStyleBlock).toContain('color: "var(--app-selected-row-fg)"');
   });
 
   it("shares elevated shadow and press geometry across contained, destructive contained, and flat buttons", () => {
@@ -291,23 +294,16 @@ describe("theme mode configuration", () => {
         boxShadow: premiumSurface.light.active,
         transform: "scale(0.98) translateY(0)",
       });
-      expect(styles[darkKey]).toMatchObject({
-        boxShadow: premiumSurface.dark.rest,
-        "&:hover": {
-          boxShadow: premiumSurface.dark.hover,
-          transform: "translateY(-1px)",
-        },
-        "&:active": {
-          boxShadow: premiumSurface.dark.active,
-          transform: "scale(0.98) translateY(0)",
-        },
-      });
+      // One tone covers both schemes. A dark block here would restate the same
+      // geometry and force the fill to swap instead of fading.
+      expect(styles[darkKey]).toBeUndefined();
+      expect(String(styles.color)).toMatch(/^var\(/);
+      expect(String(styles.backgroundColor)).toMatch(/^var\(/);
+      expect(String(styles["&:hover"].backgroundColor)).toMatch(/^var\(/);
+      expect(String(styles["&:active"].backgroundColor)).toMatch(/^var\(/);
     }
 
     expect(errorStyles.backgroundColor).toBe(theme.vars.palette.error.main);
-    expect(errorStyles[darkKey].backgroundColor).toBe(
-      theme.vars.palette.error.main,
-    );
   });
 
   it("leaves the caution confirmation on the ordinary contained face", () => {

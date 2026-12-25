@@ -1,4 +1,15 @@
-import { darkInk, highlight, ink, surfaces, text } from "./palette";
+import {
+  accent,
+  chalkSolid,
+  darkInk,
+  darkSwitchThumbInk,
+  highlight,
+  ink,
+  inkSolid,
+  onDark,
+  surfaces,
+  text,
+} from "./palette";
 
 export type SchemePaint = {
   readonly name: string;
@@ -28,6 +39,64 @@ export const schemePaintVariables: readonly SchemePaint[] = [
     name: "--app-selected-row-fg",
     light: surfaces.light.level1,
     dark: text.dark.primary,
+  },
+  // The inverted solid: ink on light, chalk on dark. The primary CTA fill, the
+  // switch thumb and the checked switch track all read it.
+  { name: "--app-solid-fill", light: inkSolid.base, dark: chalkSolid.base },
+  {
+    name: "--app-solid-fill-hover",
+    light: inkSolid.raised,
+    dark: chalkSolid.raised,
+  },
+  {
+    name: "--app-solid-fill-active",
+    light: inkSolid.pressed,
+    dark: chalkSolid.pressed,
+  },
+  {
+    name: "--app-solid-fg",
+    light: surfaces.light.level1,
+    dark: surfaces.dark.level0,
+  },
+  {
+    name: "--app-cta-error-fg",
+    light: surfaces.light.level1,
+    dark: onDark(1),
+  },
+  {
+    name: "--app-switch-thumb-checked",
+    light: chalkSolid.base,
+    dark: darkSwitchThumbInk,
+  },
+  {
+    name: "--app-selection-bg",
+    light: `rgba(${accent.light.rgb}, 0.25)`,
+    dark: `rgba(${accent.dark.rgb}, 0.35)`,
+  },
+  {
+    name: "--app-scrollbar-thumb-hover",
+    light: ink(0.16),
+    dark: highlight(0.16),
+  },
+  {
+    name: "--app-focus-ring",
+    light: `rgba(${accent.light.rgb}, 0.7)`,
+    dark: `rgba(${accent.dark.rgb}, 0.75)`,
+  },
+  {
+    name: "--app-selected-row-bg",
+    light: inkSolid.base,
+    dark: surfaces.dark.level2,
+  },
+  {
+    name: "--app-selected-row-bg-hover",
+    light: inkSolid.raised,
+    dark: surfaces.dark.level3,
+  },
+  {
+    name: "--app-selected-row-secondary",
+    light: highlight(0.72),
+    dark: text.dark.secondary,
   },
   // Unplayed waveform bars: the same ink at a different weight per scheme.
   {

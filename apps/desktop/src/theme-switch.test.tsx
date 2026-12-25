@@ -4,7 +4,21 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { ensureUiHarness } from "../test/helpers/jsdom-ui-harness";
+import { chalkSolid, darkSwitchThumbInk, inkSolid } from "./styles/palette";
+import { schemePaintVariables } from "./styles/scheme-paint";
 import { theme } from "./theme";
+
+/**
+ * jsdom does not resolve `var()`, so a switch test reads the declaration and
+ * then the registered value. The pair is the contract: the declaration must be
+ * a variable so the flip fades, and the variable must carry the colour
+ * DESIGN.md specifies for each scheme.
+ */
+const paint = (name: string) => {
+  const entry = schemePaintVariables.find((value) => value.name === name);
+  if (!entry) throw new Error(`${name} is not a registered scheme paint`);
+  return entry;
+};
 
 ensureUiHarness();
 
@@ -27,7 +41,9 @@ describe("switch theme", () => {
         ".MuiSwitch-switchBase",
       );
       if (!base) throw new Error("Switch was not rendered");
-      expect(getComputedStyle(base).color).toBe("rgb(28, 29, 32)");
+      expect(getComputedStyle(base).color).toBe("var(--app-solid-fill)");
+      expect(paint("--app-solid-fill").light).toBe(inkSolid.base);
+      expect(paint("--app-solid-fill").dark).toBe(chalkSolid.base);
     } finally {
       act(() => root.unmount());
       container.remove();
@@ -53,13 +69,14 @@ describe("switch theme", () => {
       );
       const track = container.querySelector<HTMLElement>(".MuiSwitch-track");
       if (!base || !track) throw new Error("Switch was not rendered");
-      expect(getComputedStyle(base).color).toBe("rgb(255, 255, 255)");
-      expect(getComputedStyle(track).backgroundColor).toBe("rgb(28, 29, 32)");
-      document.documentElement.dataset.muiColorScheme = "dark";
-      expect(getComputedStyle(base).color).toBe("rgb(26, 23, 18)");
-      expect(getComputedStyle(track).backgroundColor).toBe(
-        "rgb(255, 255, 255)",
+      expect(getComputedStyle(base).color).toBe(
+        "var(--app-switch-thumb-checked)",
       );
+      expect(getComputedStyle(track).backgroundColor).toBe(
+        "var(--app-solid-fill)",
+      );
+      expect(paint("--app-switch-thumb-checked").light).toBe(chalkSolid.base);
+      expect(paint("--app-switch-thumb-checked").dark).toBe(darkSwitchThumbInk);
     } finally {
       delete document.documentElement.dataset.muiColorScheme;
       act(() => root.unmount());
@@ -85,9 +102,8 @@ describe("switch theme", () => {
         ".MuiSwitch-switchBase",
       );
       if (!base) throw new Error("Switch was not rendered");
-      expect(getComputedStyle(base).color).toBe("rgb(28, 29, 32)");
-      document.documentElement.dataset.muiColorScheme = "dark";
-      expect(getComputedStyle(base).color).toBe("rgb(255, 255, 255)");
+      expect(getComputedStyle(base).color).toBe("var(--app-solid-fill)");
+      expect(paint("--app-solid-fill").dark).toBe(chalkSolid.base);
     } finally {
       delete document.documentElement.dataset.muiColorScheme;
       act(() => root.unmount());

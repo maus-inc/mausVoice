@@ -57,7 +57,11 @@ const sourceFiles = (dir: string): string[] =>
   readdirSync(dir).flatMap((entry) => {
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) return sourceFiles(full);
-    return full.endsWith(".tsx") && !full.includes(".test.") ? [full] : [];
+    const isSource =
+      (full.endsWith(".tsx") || full.endsWith(".ts")) &&
+      !full.includes(".test.") &&
+      !full.endsWith(".d.ts");
+    return isSource ? [full] : [];
   });
 
 const darkBlocks = (source: string): { line: number; body: string }[] => {
