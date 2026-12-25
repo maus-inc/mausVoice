@@ -266,21 +266,24 @@ choice below names what it rules out.
 - The magnifier inside the settings search field is the one non-row glyph:
   `settingSearchGlyphProps`, 16px at the same stroke. It is declared beside the
   row props so the two sizes are read together.
-- The glyph sits in a lane with a `minWidth` of the glyph size
-  (`leadingGlyphSx`), so every glyph row measures 22px and the titles share one
-  edge.
-  A row whose label carries a description aligns its glyph to the title's line
-  rather than to the middle of the label. Centred through a title and its
-  description the mark sits between the two and names neither; the lane keeps
-  to the first line, and a single-line row keeps the slot centred. The floor is deliberately not a fixed `width`: a fixed lane centres the
-  one mark that is wider than it — the identity avatar — through both of its
-  neighbours, which left the 48px picture reaching 13px into the 16px gutter,
-  3px of air against its own title and 3px from the card edge. Measured on the
-  account page, that read as a crammed row. A wider mark gets a lane of its own
-  and both gutters stay at 16px; the trade is that this one title starts 26px
-  right of its neighbours, which is the honest consequence of a 48px avatar
-  rather than a spacing bug. The mark's `flexShrink` is off so it is never
-  squeezed, so do not pad individual titles to fake alignment either.
+- The glyph sits in a lane with a 24px `minWidth` (`leadingGlyphSx`), one
+  slot width above the 22px glyph, so every glyph row reserves the same lane
+  and the titles share one edge. Every row centres its glyph on its label
+  block, described or not: the mark names the row, so it sits on the label's
+  axis rather than on the title's first line, and a described row and a
+  single-line row put their glyphs on the same axis. A wide control that wraps
+  beneath the label stays on its own flex line, so the glyph keeps its place
+  beside the text instead of dropping between the two lines. The floor is
+  deliberately not a fixed `width`: a
+  fixed lane centres the one mark that is wider than it, the identity avatar,
+  through both of its neighbours, which left the 48px picture reaching 13px
+  into the 16px gutter, 3px of air against its own title and 3px from the card
+  edge. Measured on the account page, that read as a crammed row. A wider mark
+  gets a lane of its own and both gutters stay at 16px; the trade is that this
+  one title starts 26px right of its neighbours, which is the honest
+  consequence of a 48px avatar rather than a spacing bug. The mark's
+  `flexShrink` is off so it is never squeezed, so do not pad individual titles
+  to fake alignment either.
 - Glyphs are `aria-hidden` decoration. A row's accessible name is its title,
   its description is the description, and neither ever includes the mark.
 - Colour is `text.secondary`, or `text.secondary` lifted to `error.main` on a
