@@ -13,6 +13,7 @@ import {
   isLocalDataClearRequested,
 } from "./local-data-write-gate";
 import { getIsDictationUnlocked } from "./user.utils";
+import { memoizeSelector } from "./selector-memo.utils";
 
 export const DICTATE_HOTKEY = "dictate";
 export const AGENT_DICTATE_HOTKEY = "agent-dictate";
@@ -147,16 +148,14 @@ export const getHotkeyCombosForAction = (
     : getDefaultHotkeyCombosForAction(actionName);
 };
 
-export type SwitchToStyleEntry = {
+type SwitchToStyleEntry = {
   actionName: string;
   toneId: string;
   toneName: string;
   hotkeyCombos: string[][];
 };
 
-export const getSwitchToStyleEntries = (
-  state: AppState,
-): SwitchToStyleEntry[] =>
+const computeSwitchToStyleEntries = (state: AppState): SwitchToStyleEntry[] =>
   Object.values(state.toneById)
     .filter((tone) => !tone.isDeprecated)
     .sort((a, b) => a.sortOrder - b.sortOrder)
@@ -169,6 +168,11 @@ export const getSwitchToStyleEntries = (
         getSwitchToStyleActionName(tone.id),
       ),
     }));
+
+export const getSwitchToStyleEntries = memoizeSelector(
+  computeSwitchToStyleEntries,
+  (state: AppState) => [state.toneById, state.hotkeyById],
+);
 
 /**
  * Action-name prefixes for style-switch hotkeys. The hotkey spam filter may
@@ -426,13 +430,13 @@ export const getKeycapLegend = (key: string): KeycapLegend => {
   };
 };
 
-export type AdditionalLanguageEntry = {
+type AdditionalLanguageEntry = {
   actionName: string;
   language: string;
   hotkeyCombos: string[][];
 };
 
-export const getAdditionalLanguageEntries = (
+const computeAdditionalLanguageEntries = (
   state: AppState,
 ): AdditionalLanguageEntry[] => {
   return Object.values(state.hotkeyById)
@@ -457,6 +461,11 @@ export const getAdditionalLanguageEntries = (
     })
     .filter((entry): entry is AdditionalLanguageEntry => Boolean(entry));
 };
+
+export const getAdditionalLanguageEntries = memoizeSelector(
+  computeAdditionalLanguageEntries,
+  (state: AppState) => [state.hotkeyById],
+);
 
 /**
  * Fire-style shortcuts (cancel/switch style) are handled on key release in TS and should not

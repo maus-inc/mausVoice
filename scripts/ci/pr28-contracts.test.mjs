@@ -272,6 +272,7 @@ const PATHS = [
   ["gtkState", "packages/rust_gtk_pill/src/state.rs"],
   ["windowsState", "packages/rust_windows_pill/src/state.rs"],
   ["sharedPill", "packages/rust_pill_shared/src/lib.rs"],
+  ["sharedRedraw", "packages/rust_pill_shared/src/redraw.rs"],
   ["sharedIndicator", "packages/rust_pill_shared/src/indicator.rs"],
   ["sharedMessages", "packages/rust_pill_shared/src/messages.rs"],
   ["sharedHover", "packages/rust_pill_shared/src/hover.rs"],
@@ -1898,8 +1899,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
       source.sharedPill,
       /if alpha <= 0\.0 && pulsing <= 0\.0 \{\s*return None;/,
     );
+    // The liveness check now lives once in the shared redraw predicate that
+    // every backend calls, and the draw paths keep their own checks.
     for (const src of [
-      source.windowsState,
+      source.sharedRedraw,
       source.windowsDraw,
       source.macDraw,
     ]) {
@@ -3116,7 +3119,7 @@ describe("native gesture adapter contracts", () => {
   it("measures Windows headroom from the current visible pill", () => {
     const tick = source.windowsPill
       .split("fn tick_selector_placement(")[1]
-      .split("fn advance_selector_placement(")[0];
+      .split("fn monitor_geometry_at(")[0];
     // The tick reads the footprint the renderer draws, and answers the headroom
     // from the pill's own top edge rather than the window's.
     assert.match(tick, /live_pill_footprint\(state\)/);
@@ -3292,8 +3295,11 @@ describe("native gesture adapter contracts", () => {
 
   it("invalidates Windows painting when selector placement changes without velocity", () => {
     const body = scope("windowsPill", "fn tick_selector_placement(");
-    assert.match(body, /let changed = advance_selector_placement/);
-    assert.match(body, /if changed \{\s*state\.dirty\.set\(true\)/);
+    assert.match(
+      body,
+      /let changed = (?:rust_pill_shared::placement::)?advance_selector_placement/,
+    );
+    assert.match(body, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
   });
 
   it("uses the created Windows height for initial placement", () => {
@@ -4320,7 +4326,7 @@ describe("native gesture adapter contracts", () => {
       .split("fn tick_crossing(")[1]
       .split("fn tick_long_press(")[0];
     assert.match(tick, /let \(out, changed\) = advance_crossing\(/);
-    assert.match(tick, /if changed \{\s*state\.dirty\.set\(true\)/);
+    assert.match(tick, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
     assert.match(tick, /before != \(output\.scale_x, output\.scale_y\)/);
   });
 

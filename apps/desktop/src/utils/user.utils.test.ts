@@ -413,6 +413,48 @@ describe("getDictationSpeed", () => {
 
     expect(getDictationSpeed(state)).toEqual({ wpm: 14, sampleCount: 1 });
   });
+
+  it("returns the cached object for unchanged inputs and recomputes on identity change", () => {
+    const record = (id: string, transcript: string): Transcription => ({
+      id,
+      transcript,
+      createdAt: "2026-11-29T00:00:00Z",
+      createdByUserId: LOCAL_USER_ID,
+      isDeleted: false,
+      recordingDurationMs: 10_000,
+    });
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.transcriptions.transcriptionIds = ["a"];
+    state.transcriptionById.a = record("a", "one two");
+
+    const first = getDictationSpeed(state);
+    // Same slice references, as an unrelated store tick leaves them: the hot
+    // path returns the cached object without walking the list again.
+    expect(getDictationSpeed(state)).toBe(first);
+
+    // A new transcriptionById reference, as an Immer content edit produces:
+    // recompute and surface the new value.
+    const edited = getDictationSpeed({
+      ...state,
+      transcriptionById: {
+        ...state.transcriptionById,
+        a: record("a", "one two three four"),
+      },
+    });
+    expect(edited).not.toBe(first);
+    expect(edited).toEqual({ wpm: 28, sampleCount: 1 });
+
+    // Prime the cache on the original map, then change only the ID list, as a
+    // remove produces. An omitted ID dependency would return the cached
+    // nonempty result here and fail the assertion.
+    void getDictationSpeed(state);
+    expect(
+      getDictationSpeed({
+        ...state,
+        transcriptions: { ...state.transcriptions, transcriptionIds: [] },
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("setUserPreferences realtime/review exclusivity", () => {
