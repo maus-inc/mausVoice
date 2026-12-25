@@ -312,12 +312,18 @@ settle it are denied to the sandbox:
 bus, `Xvfb`, headless `sway`, and bind mounts of `/sys`, `/dev/shm` and
 `/dev/dri` each left the behaviour unchanged.
 
-Report `G40` only when a change needs the packaged app to execute its setup hook
-inside a Debian 12 rootfs. Run the packaged binaries on a host with a desktop
-session, or use the WebDriver route `G39` records, and say which one proved it.
-When the host is this sandbox, the twelve-line WebKitGTK client above is the
-control that separates a package defect from a rootfs defect: if it spins too,
-the package is not implicated.
+Report `G40` only when a change needs the installed package to execute its setup
+hook inside a Debian 12 rootfs, and leave that acceptance open until somebody
+runs it. A package acceptance needs the file the package installed,
+`/usr/bin/mausVoice` from the deb or the AppImage payload, in a Debian 12
+userland with a desktop session. Two routes measure less than that and must not
+be recorded as the acceptance. The WebDriver route `G39` records builds a debug
+binary from the vendored payload and relinks it, so it proves the source tree
+and not the package. The twelve-line client above proves that WebKitGTK can
+stall in this rootfs, so a stall in the app does not on its own implicate the
+package, and it does not clear the package either, because the client never
+loads the installed files. Both results leave a Debian 12-only package defect
+open.
 
 ### G39 (closed). A local WebDriver run needs a display, host paths and an embedded frontend
 
