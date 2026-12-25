@@ -1,6 +1,6 @@
 # ScrollArea · overlay scrollbar (`scroll-area`)
 
-- Status: **reused** — renders the real `apps/desktop/src/components/common/ScrollArea.tsx` with the `useOverlayScrollbar` engine.
+- Status: **reused**. Renders the real `apps/desktop/src/components/common/ScrollArea.tsx` with the `useOverlayScrollbar` engine.
 - Source of truth: `apps/desktop/src/components/common/ScrollArea.tsx`, `apps/desktop/src/components/common/overlayScrollbar.ts`.
 - Used in: `apps/desktop/src/components/dashboard/DashboardPage.tsx`, `apps/desktop/src/components/dashboard/DashboardMenu.tsx`, `apps/desktop/src/components/onboarding/OnboardingCommon.tsx`, `apps/desktop/src/components/common/CollapsingHeaderPage.tsx`.
 
@@ -30,4 +30,4 @@ Native wheel, keys and touch scroll the viewport, so the scrollbar never removes
 
 ## Live-spec mapping
 
-The lane width (12px) and hide delay (1000ms) are the live-spec fields. To persist a change, edit `SCROLLBAR_LANE_WIDTH` or the `hideDelay` default in the two common files.
+Lane width (12px) is patch-only. Hide delay (1000ms) is a source setting. To change the lane width, edit `SCROLLBAR_LANE_WIDTH`; to change the hide delay, edit the `hideDelay` default in the two common files.

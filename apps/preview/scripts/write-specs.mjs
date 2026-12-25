@@ -1317,7 +1317,7 @@ The 600px width and 18px radius are theme-driven. Everything else is patch-only:
     "scroll-area",
     `# ScrollArea · overlay scrollbar (\`scroll-area\`)
 
-- Status: **reused** — renders the real \`${D}/components/common/ScrollArea.tsx\` with the \`useOverlayScrollbar\` engine.
+- Status: **reused**. Renders the real \`${D}/components/common/ScrollArea.tsx\` with the \`useOverlayScrollbar\` engine.
 - Source of truth: \`${D}/components/common/ScrollArea.tsx\`, \`${D}/components/common/overlayScrollbar.ts\`.
 - Used in: \`${D}/components/dashboard/DashboardPage.tsx\`, \`${D}/components/dashboard/DashboardMenu.tsx\`, \`${D}/components/onboarding/OnboardingCommon.tsx\`, \`${D}/components/common/CollapsingHeaderPage.tsx\`.
 
@@ -1341,7 +1341,7 @@ The thumb fades in on scroll, on pointer proximity to the lane, and while draggi
 Native wheel, keys and touch scroll the viewport, so the scrollbar never removes a keyboard or assistive path. The thumb is pointer-only and the lane carries the 3:1 non-text contrast floor when revealed.
 
 ## Live-spec mapping
-The lane width (12px) and hide delay (1000ms) are the live-spec fields. To persist a change, edit \`SCROLLBAR_LANE_WIDTH\` or the \`hideDelay\` default in the two common files.
+Lane width (12px) is patch-only. Hide delay (1000ms) is a source setting. To change the lane width, edit \`SCROLLBAR_LANE_WIDTH\`; to change the hide delay, edit the \`hideDelay\` default in the two common files.
 `,
   ],
 ];
