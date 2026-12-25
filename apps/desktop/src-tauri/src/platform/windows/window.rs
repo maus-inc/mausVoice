@@ -130,11 +130,14 @@ fn capture_main_hwnd(app_handle: &tauri::AppHandle) -> Option<usize> {
     }
 }
 
-fn probe_main_thread(hwnd: Option<usize>) -> Pump {
-    match hwnd {
-        Some(address) => probe_address(address, PROBE_TIMEOUT),
-        None => Pump::TargetGone,
-    }
+/// Probes the main thread, or reports that probing is unavailable.
+///
+/// A handle that was never captured is not a gone window: startup already warns
+/// that stalls will not be probed, and answering `TargetGone` here stopped the
+/// keepalive on its first probe and logged a window-gone line the state did not
+/// support.
+fn probe_main_thread(hwnd: Option<usize>) -> Option<Pump> {
+    hwnd.map(|address| probe_address(address, PROBE_TIMEOUT))
 }
 
 /// The keepalive loop. One instance per process, stopped by
@@ -144,6 +147,7 @@ fn run_keepalive(handle: tauri::AppHandle, stop: Receiver<()>, hwnd: Option<usiz
     let mut liveness = Liveness::new();
     let mut delay = KEEPALIVE_INTERVAL;
     let mut probed_at: Option<Instant> = None;
+    let mut stalled = false;
     loop {
         match stop.recv_timeout(delay) {
             Err(RecvTimeoutError::Timeout) => {}
@@ -153,34 +157,52 @@ fn run_keepalive(handle: tauri::AppHandle, stop: Receiver<()>, hwnd: Option<usiz
         if !WEBVIEW_KEEPALIVE_ACTIVE.load(Ordering::Relaxed) {
             delay = KEEPALIVE_INTERVAL;
             backoff.reset();
+            // A stall seen before the keepalive paused says nothing about the
+            // loop now, so the first attempt after it resumes is not delayed.
+            stalled = false;
             continue;
         }
-        match dispatch_keepalive(&handle, "main") {
-            Ok(()) => {
-                dispatch_health::note_success(Surface::Keepalive);
-                backoff.reset();
-                delay = KEEPALIVE_INTERVAL;
-            }
-            Err(failure) => {
-                dispatch_health::note_failure(Surface::Keepalive, failure.cause, &failure.detail);
-                if failure.cause == Cause::TargetGone {
-                    WEBVIEW_KEEPALIVE_ACTIVE.store(false, Ordering::Relaxed);
-                    return;
-                }
-                delay = backoff.delay();
-            }
-        }
-        if probed_at.is_none_or(|at| at.elapsed() >= PROBE_INTERVAL) {
-            probed_at = Some(Instant::now());
-            let pump = probe_main_thread(hwnd);
-            if let Some(report) = liveness.observe(pump) {
-                log::log!(report.level, "{}", report.line);
-            }
-            if pump == Pump::TargetGone {
+        let mut dispatch_failed = false;
+        if let Err(failure) = dispatch_keepalive(&handle, "main") {
+            dispatch_health::note_failure(Surface::Keepalive, failure.cause, &failure.detail);
+            if failure.cause == Cause::TargetGone {
                 WEBVIEW_KEEPALIVE_ACTIVE.store(false, Ordering::Relaxed);
                 return;
             }
+            dispatch_failed = true;
         }
+        if probed_at.is_none_or(|at| at.elapsed() >= PROBE_INTERVAL) {
+            probed_at = Some(Instant::now());
+            if let Some(pump) = probe_main_thread(hwnd) {
+                if let Some(report) = liveness.observe(pump) {
+                    log::log!(report.level, "{}", report.line);
+                }
+                if pump == Pump::TargetGone {
+                    WEBVIEW_KEEPALIVE_ACTIVE.store(false, Ordering::Relaxed);
+                    return;
+                }
+                stalled = pump == Pump::NotPumping;
+            }
+        }
+        if !dispatch_failed && !stalled {
+            dispatch_health::note_success(Surface::Keepalive);
+        }
+        delay = next_delay(&mut backoff, dispatch_failed, stalled);
+    }
+}
+
+/// The wait before the next attempt.
+///
+/// tao 0.38 queues the message and reports no post failure, so a dispatch that
+/// returns `Ok` says nothing about the loop. The probe is the only signal that
+/// sees a stall, so a stall has to slow the retries; otherwise a stalled loop is
+/// handed a new message every half second for the rest of the session.
+fn next_delay(backoff: &mut Backoff, dispatch_failed: bool, stalled: bool) -> Duration {
+    if dispatch_failed || stalled {
+        backoff.delay()
+    } else {
+        backoff.reset();
+        KEEPALIVE_INTERVAL
     }
 }
 
@@ -342,7 +364,15 @@ pub fn find_pid_by_window_title(title_substring: &str) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::keepalive_can_be_released;
+    use super::{
+        keepalive_can_be_released, next_delay, probe_main_thread, KEEPALIVE_INTERVAL,
+        KEEPALIVE_MAX_BACKOFF,
+    };
+    use crate::system::dispatch_health::Backoff;
+
+    fn backoff() -> Backoff {
+        Backoff::new(KEEPALIVE_INTERVAL, KEEPALIVE_MAX_BACKOFF)
+    }
 
     #[test]
     fn a_minimized_window_keeps_the_keepalive_running() {
@@ -361,5 +391,50 @@ mod tests {
     fn a_hidden_window_keeps_the_keepalive_running() {
         assert!(!keepalive_can_be_released(false, false));
         assert!(!keepalive_can_be_released(false, true));
+    }
+
+    #[test]
+    fn a_stalled_loop_slows_the_keepalive() {
+        // The regression: `run_on_main_thread` returns Ok on a stalled loop, so
+        // resetting the delay on a dispatch success handed the stalled loop a
+        // new message every half second for the rest of the session.
+        let mut backoff = backoff();
+        assert_eq!(next_delay(&mut backoff, false, true), KEEPALIVE_INTERVAL);
+        assert_eq!(next_delay(&mut backoff, false, true), KEEPALIVE_INTERVAL * 2);
+        assert_eq!(next_delay(&mut backoff, false, true), KEEPALIVE_INTERVAL * 4);
+    }
+
+    #[test]
+    fn the_stall_backoff_stops_at_the_cap() {
+        let mut backoff = backoff();
+        let mut delay = KEEPALIVE_INTERVAL;
+        for _ in 0..12 {
+            delay = next_delay(&mut backoff, false, true);
+        }
+        assert_eq!(delay, KEEPALIVE_MAX_BACKOFF);
+    }
+
+    #[test]
+    fn a_pumping_loop_restores_the_ordinary_interval() {
+        let mut backoff = backoff();
+        next_delay(&mut backoff, false, true);
+        next_delay(&mut backoff, false, true);
+        assert_eq!(next_delay(&mut backoff, false, false), KEEPALIVE_INTERVAL);
+        // The reset lasts, so the pass after recovery is ordinary again.
+        assert_eq!(next_delay(&mut backoff, false, false), KEEPALIVE_INTERVAL);
+    }
+
+    #[test]
+    fn a_failed_dispatch_slows_the_keepalive() {
+        let mut backoff = backoff();
+        assert_eq!(next_delay(&mut backoff, true, false), KEEPALIVE_INTERVAL);
+        assert_eq!(next_delay(&mut backoff, true, false), KEEPALIVE_INTERVAL * 2);
+    }
+
+    #[test]
+    fn a_missing_handle_is_not_a_gone_window() {
+        // Startup warns once when the handle cannot be captured. Answering
+        // `TargetGone` here stopped the keepalive on its first probe instead.
+        assert!(probe_main_thread(None).is_none());
     }
 }
