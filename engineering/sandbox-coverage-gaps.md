@@ -262,8 +262,10 @@ Measured in this Arena agent sandbox on 2026-12-24 against the Debian 12
 `/usr/bin/mausVoice` prints `[startup] Building Tauri application...` and then
 stays in state `RNl` with no `WebKitWebProcess` or `WebKitNetworkProcess` child,
 creates no database and writes no log record, so `App::setup` never runs. The
-same binary reaches that setup hook on the Debian 13 sandbox host, so the
-difference is the rootfs and not the package.
+same binary reaches that setup hook on the Debian 13 sandbox host, so something
+in this rootfs decides whether the app starts. App startup on Debian 12 is
+therefore unverified, and nothing here rules out a package defect that only
+Debian 12 triggers.
 
 Three later runs narrow where the stall sits. They use a rootfs unpacked from
 the `debian:bookworm` image (Debian 12.15), which is not `minbase` and installs
