@@ -24,6 +24,16 @@ not a valid custom property registration syntax: `CSS.registerProperty` throws
 registered properties with none of the shadow ones, which is why the first
 attempt changed nothing measurable.
 
+## The same trap, twice
+
+`@property` also drops a rule whose `initial-value` is not computationally
+independent. A `color-mix()` or `var()` expression is not, so a semantic paint
+declared that way registers nothing and snaps in silence, exactly like
+`<shadow>`. `--app-waveform-bar` was written that way on the first attempt and
+was absent from the 82 rules that survived. Every value in
+`styles/scheme-paint.ts` is therefore a literal colour, and a test holds the
+list to that shape.
+
 ## What works
 
 A shadow keeps identical geometry in both schemes and differs only by colour, so
@@ -51,6 +61,19 @@ production, because the per-element `transition: box-shadow` retargets the
 animating variable each frame. That is inside one 60 Hz frame and was left in
 place rather than removed, because removing it would also remove the hover
 transition on the same property.
+
+## The class, not the instance
+
+Fixing the tokens left six components painting a scheme-conditional shadow,
+filter or colour from a literal. An audit of every `applyStyles("dark")` block
+in `apps/desktop/src` found them, and they now read either a token from
+`styles/shadows.ts` or a variable from `styles/scheme-paint.ts`. A test fails the
+build when any dark block paints a literal, and it was verified to fail on a
+deliberately reintroduced one.
+
+The general rule this leaves behind: a scheme difference belongs in a registered
+variable, never in a restated literal at the call site. Any new surface that
+needs one adds a recipe or a paint, not an `applyStyles("dark")` override.
 
 ## Reuse
 
