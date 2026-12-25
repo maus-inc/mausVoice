@@ -1,9 +1,9 @@
 import { produce } from "immer";
 import { isEqual } from "lodash-es";
 import {
-  createJSONStorage,
   persist,
-  type StateStorage,
+  type PersistStorage,
+  type StorageValue,
 } from "zustand/middleware";
 import { createWithEqualityFn } from "zustand/traditional";
 import { INITIAL_APP_STATE, type AppState } from "../state/app.state";
@@ -29,25 +29,28 @@ const CURRENT_STORAGE_KEY = IS_BROWSER_PREVIEW
   ? PREVIEW_LOCAL_STATE_STORAGE_KEY
   : LOCAL_STATE_STORAGE_KEY;
 
-const guardedStateStorage: StateStorage = {
-  getItem(name) {
+const guardedStateStorage = {
+  getItem(name: string): string | null {
     try {
       return localStorage.getItem(name);
     } catch {
       return null;
     }
   },
-  setItem(name, value) {
+  setItem(name: string, value: string): boolean {
     const lease = getSynchronousLocalDataWriteLease() ?? undefined;
+    let written = false;
     try {
       withLocalDataWriteSync(() => {
         localStorage.setItem(name, value);
+        written = true;
       }, lease);
     } catch (error) {
       console.error(`Unable to persist app state key "${name}":`, error);
     }
+    return written;
   },
-  removeItem(name) {
+  removeItem(name: string): void {
     const lease = getSynchronousLocalDataWriteLease() ?? undefined;
     try {
       withLocalDataWriteSync(() => {
@@ -61,9 +64,37 @@ const guardedStateStorage: StateStorage = {
 
 type PersistedAppState = Pick<AppState, "local">;
 
-const appStateStorage = createJSONStorage<PersistedAppState>(
-  () => guardedStateStorage,
-);
+// persist runs setItem on every state change, and audio levels update the store
+// at recording rate. Only `local` is persisted, so skip the JSON.stringify plus
+// localStorage write when that slice is unchanged.
+let lastPersistedLocal: PersistedAppState["local"] | null = null;
+
+const appStateStorage: PersistStorage<PersistedAppState> = {
+  getItem(name) {
+    const raw = guardedStateStorage.getItem(name);
+    if (typeof raw !== "string") return null;
+    try {
+      return JSON.parse(raw) as StorageValue<PersistedAppState>;
+    } catch {
+      return null;
+    }
+  },
+  setItem(name, value) {
+    if (
+      lastPersistedLocal !== null &&
+      value.state.local === lastPersistedLocal
+    ) {
+      return;
+    }
+    if (guardedStateStorage.setItem(name, JSON.stringify(value))) {
+      lastPersistedLocal = value.state.local;
+    }
+  },
+  removeItem(name) {
+    lastPersistedLocal = null;
+    guardedStateStorage.removeItem(name);
+  },
+};
 
 // Migrate legacy Voquill client-side localStorage keys once before Zustand
 // hydration, validating each payload and never overwriting existing mausVoice

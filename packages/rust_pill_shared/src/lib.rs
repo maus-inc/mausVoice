@@ -22,11 +22,14 @@ pub mod level;
 pub mod loading_arc;
 pub mod messages;
 pub mod placement;
+pub mod redraw;
 pub mod restore;
 pub mod review_key;
 pub mod spring;
 pub mod stage_label;
 pub mod text_fit;
+
+pub use redraw::{frame_needs_paint, needs_redraw, RedrawLatch, RedrawSignals};
 
 use std::cell::{Cell, RefCell};
 use std::f64::consts::FRAC_PI_2;

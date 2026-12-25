@@ -1,7 +1,10 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { THEME_CROSSFADE_VARIABLES } from "../utils/theme-transition.utils";
+import { activityHeatmapVariables } from "./palette";
 import { schemePaintVariables } from "./scheme-paint";
+import { shadowColorVariables } from "./shadows";
 
 /**
  * A scheme-conditional block may only paint through a registered variable.
@@ -127,5 +130,20 @@ describe("scheme paint", () => {
     // would pass vacuously on a rename of the helper.
     expect(scanned).toBeGreaterThan(15);
     expect(offenders).toEqual([]);
+  });
+
+  it("registers every per-scheme variable family for interpolation", () => {
+    const registered = new Set(
+      THEME_CROSSFADE_VARIABLES.map((variable) => variable.name),
+    );
+    for (const family of [
+      activityHeatmapVariables,
+      shadowColorVariables,
+      schemePaintVariables,
+    ]) {
+      for (const { name } of family) {
+        expect(registered.has(name), `unregistered ${name}`).toBe(true);
+      }
+    }
   });
 });

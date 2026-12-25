@@ -867,6 +867,7 @@ fn perform_tick() {
 /// A message whose arm carries its own branching lives in its own function, so
 /// this match stays one arm per message and each decision is read on its own.
 fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
+    ctx.state.redraw.dirty.set(true);
     match msg {
         InMessage::Phase { phase, seq } => {
             ctx.state
@@ -1211,10 +1212,14 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
         ctx.state.flash_visible.get(),
     );
     unsafe {
+        let was_visible: BOOL = msg_send![ctx.window, isVisible];
         if should_show {
             let _: () = msg_send![ctx.window, orderFront:nil];
         } else {
             let _: () = msg_send![ctx.window, orderOut:nil];
+        }
+        if should_show && was_visible == NO {
+            ctx.state.redraw.dirty.set(true);
         }
     }
 
@@ -1231,9 +1236,13 @@ fn finish_frame(ctx: &AppContext, dt: f64, now: f64) {
     // Reset/rehome must finish before the detector seeds its next sample.
     tick_spatial_feedback(ctx.window, &ctx.state, dt, now);
 
-    // Request redraw
-    unsafe {
-        let _: () = msg_send![ctx.view, setNeedsDisplay:YES];
+    // Request a redraw only when the frame can differ from the last painted
+    // one. The frame tick still runs so springs and the pointer poll sample.
+    if ctx.state.needs_redraw() {
+        ctx.state.redraw.dirty.set(false);
+        unsafe {
+            let _: () = msg_send![ctx.view, setNeedsDisplay:YES];
+        }
     }
 }
 
@@ -1658,16 +1667,19 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, now: f64) {
             None => local_top,
         }
     };
-    state
-        .selector_placement
-        .borrow_mut()
-        .advance(&rust_pill_shared::placement::PlacementFrame {
+    let changed = rust_pill_shared::placement::advance_selector_placement(
+        &mut state.selector_placement.borrow_mut(),
+        &rust_pill_shared::placement::PlacementFrame {
             space_above,
             tooltip_h: TOOLTIP_HEIGHT,
             stiffness: SPRING_STIFFNESS,
             dt,
             reduced_motion: reduced_motion(),
-        });
+        },
+    );
+    if changed {
+        state.redraw.dirty.set(true);
+    }
 }
 
 fn tick(state: &PillState, window: id, dt: f64) {
