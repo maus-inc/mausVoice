@@ -8,6 +8,8 @@ export const SCROLLBAR_THUMB_WIDTH = 6;
 export const SCROLLBAR_MIN_THUMB_HEIGHT = 28;
 /** Idle time before a revealed scrollbar fades out again. */
 const SCROLLBAR_HIDE_DELAY_MS = 1000;
+/** Delay before content mutations are re-measured, so streaming does not thrash layout. */
+const CONTENT_RECHECK_MS = 120;
 
 export type ThumbGeometry = {
   height: number;
@@ -286,6 +288,27 @@ export const useOverlayScrollbar = ({
       if (content) resizeObserver.observe(content);
     }
 
+    // Content that grows inside a later child does not resize the observed
+    // first child, so re-measure on DOM changes, debounced so a streaming pane
+    // does not force a layout read on every token.
+    let mutationTimer: number | undefined;
+    let mutationObserver: MutationObserver | undefined;
+    if (typeof MutationObserver !== "undefined") {
+      mutationObserver = new MutationObserver(() => {
+        if (mutationTimer !== undefined) return;
+        mutationTimer = window.setTimeout(() => {
+          mutationTimer = undefined;
+          if (!measure()) return;
+          if (now() - lastScrollAt < hideDelay) setVisible(true);
+        }, CONTENT_RECHECK_MS);
+      });
+      mutationObserver.observe(viewport, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    }
+
     const initialFrame = scheduleFrame(() => {
       measure();
     });
@@ -294,12 +317,14 @@ export const useOverlayScrollbar = ({
       cancelFrame(initialFrame);
       if (frame !== undefined) cancelFrame(frame);
       if (hideTimer !== undefined) window.clearTimeout(hideTimer);
+      if (mutationTimer !== undefined) window.clearTimeout(mutationTimer);
       viewport.removeEventListener("scroll", onScroll);
       lane.removeEventListener("pointerenter", onLaneEnter);
       lane.removeEventListener("pointerleave", onLaneLeave);
       lane.removeEventListener("pointerdown", onLanePointerDown);
       thumb.removeEventListener("pointerdown", onThumbPointerDown);
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
     };
   }, [hideDelay, laneRef, rootRef, thumbRef, viewportRef]);
 

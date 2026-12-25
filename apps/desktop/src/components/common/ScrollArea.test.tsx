@@ -225,6 +225,25 @@ describe("ScrollArea", () => {
     expect(layout.getTop()).toBe(100);
   });
 
+  it("re-measures when content grows inside a later child", async () => {
+    const { root, viewport, lane } = mount();
+    stubLayout(viewport, lane, { scrollHeight: 400, clientHeight: 500 });
+    flush();
+    expect(root.dataset.scrollbarScrollable).toBe("false");
+
+    // A later child growing does not resize the first child the observer watches.
+    await act(async () => {
+      stubLayout(viewport, lane, { scrollHeight: 1000, clientHeight: 500 });
+      viewport.firstElementChild?.appendChild(document.createElement("div"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(root.dataset.scrollbarScrollable).toBe("true");
+  });
+
   it("measures before paint so a short page never paints then collapses the lane", () => {
     const { root } = mount();
     // The layout effect reads the viewport before the browser paints. In jsdom

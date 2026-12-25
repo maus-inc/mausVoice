@@ -142,30 +142,37 @@ export const ScrollArea = ({
         <Box
           ref={thumbRef}
           data-maus-scroll-thumb=""
-          sx={(theme) => ({
-            position: "absolute",
-            top: 0,
-            left: (laneWidth - SCROLLBAR_THUMB_WIDTH) / 2,
-            width: SCROLLBAR_THUMB_WIDTH,
-            borderRadius: SCROLLBAR_THUMB_WIDTH / 2,
-            backgroundColor: thumbTone(theme, 22),
-            opacity: 0,
-            pointerEvents: "auto",
-            touchAction: "none",
-            willChange: "opacity, transform",
-            transition: reduceMotion
-              ? "none"
-              : `${cssTransition("opacity")}, ${cssTransition("background-color")}`,
-            '[data-maus-scroll-area][data-scrollbar-visible="true"] &': {
-              opacity: 1,
-            },
-            '[data-maus-scroll-area][data-scrollbar-hover="true"] &': {
-              backgroundColor: thumbTone(theme, 34),
-            },
-            "&:hover": {
-              backgroundColor: thumbTone(theme, 42),
-            },
-          })}
+          sx={(theme) => {
+            // The revealed thumb carries the scroll position, so it meets the
+            // 3:1 non-text contrast floor. A single mix clears it in both
+            // schemes because the panel behind the lane is near-black in dark
+            // and near-white in light (measured 4.85:1 and 3.20:1).
+            const visible = 50;
+            return {
+              position: "absolute",
+              top: 0,
+              left: (laneWidth - SCROLLBAR_THUMB_WIDTH) / 2,
+              width: SCROLLBAR_THUMB_WIDTH,
+              borderRadius: SCROLLBAR_THUMB_WIDTH / 2,
+              backgroundColor: thumbTone(theme, visible),
+              opacity: 0,
+              pointerEvents: "auto",
+              touchAction: "none",
+              willChange: "opacity, transform",
+              transition: reduceMotion
+                ? "none"
+                : `${cssTransition("opacity")}, ${cssTransition("background-color")}`,
+              '[data-maus-scroll-area][data-scrollbar-visible="true"] &': {
+                opacity: 1,
+              },
+              '[data-maus-scroll-area][data-scrollbar-hover="true"] &': {
+                backgroundColor: thumbTone(theme, visible + 12),
+              },
+              "&:hover": {
+                backgroundColor: thumbTone(theme, visible + 18),
+              },
+            };
+          }}
         />
       </Box>
     </Box>

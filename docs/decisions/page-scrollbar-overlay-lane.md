@@ -33,8 +33,11 @@ scrollbar never covers content and the content never reflows when the thumb
 fades.
 
 The thumb colour is `color-mix(in srgb, var(--mui-palette-text-primary) N%,
-transparent)`, which flips with the colour scheme without branching on the
-frozen `palette.mode`. `color-mix` is already used across the app.
+transparent)`, which flips with the colour scheme because the variable flips.
+The revealed thumb carries the scroll position, so it meets the WCAG 1.4.11 3:1
+non-text contrast floor with a 50% mix in both schemes, measured at 4.85:1 on
+the dark panel and 3.20:1 on the light panel, with a higher mix on hover. A
+single mix is used because `theme.palette.mode` does not track the CSS scheme.
 
 To place the bar at the window edge without shrinking content, the dashboard
 content box gives up its 12px right padding and the scrollport's lane fills it,
