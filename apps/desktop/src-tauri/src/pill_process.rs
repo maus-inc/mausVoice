@@ -24,6 +24,11 @@ pub struct PillProcess {
     // nothing removes it -- so this flag, not the presence of the state, is what
     // tells a caller whether a report can still arrive.
     reader_running: std::sync::atomic::AtomicBool,
+    // Set when a control write timed out before any byte reached the pipe. The pill is
+    // still alive and its frame is intact, but it is not reading, so each further send
+    // would otherwise wait the full budget under the delivery lock. While this is set a
+    // send tries once and returns at once; the first send that succeeds clears it.
+    stalled: std::sync::atomic::AtomicBool,
 }
 
 /// Monotonic sequence number for phase messages. A rapid loading -> idle
@@ -57,11 +62,22 @@ impl PillProcess {
             .map_err(|err| format!("failed to lock pill stdin: {err}"))?;
         // Windows has no poll() on a pipe here, so its write stays unbounded for now.
         #[cfg(unix)]
-        let written = rust_pill_shared::ipc::write_complete_line_within(
-            &mut stdin,
-            msg.as_bytes(),
-            PILL_WRITE_BUDGET,
-        );
+        let budget = if self.stalled.load(Ordering::Relaxed) {
+            Duration::ZERO
+        } else {
+            PILL_WRITE_BUDGET
+        };
+        #[cfg(unix)]
+        let written =
+            rust_pill_shared::ipc::write_complete_line_within(&mut stdin, msg.as_bytes(), budget);
+        #[cfg(unix)]
+        match &written {
+            Ok(()) => self.stalled.store(false, Ordering::Relaxed),
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                self.stalled.store(true, Ordering::Relaxed)
+            }
+            Err(_) => {}
+        }
         #[cfg(not(unix))]
         let written = write_control_frame(&mut stdin, msg);
         written.map_err(|err| format!("failed to write to pill process: {err}"))
@@ -293,6 +309,7 @@ pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bo
         _child: Mutex::new(child),
         stdin: Mutex::new(Some(stdin)),
         reader_running: std::sync::atomic::AtomicBool::new(true),
+        stalled: std::sync::atomic::AtomicBool::new(false),
     });
 
     // Replay and publish share one delivery section. A choice made after the snapshot
@@ -1978,6 +1995,7 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            stalled: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -2110,6 +2128,54 @@ mod pill_publish_tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_pill_that_stops_reading_fails_one_send_then_fails_fast_until_it_reads_again() {
+        // The child reads nothing for two seconds, then drains its stdin. Records are
+        // 1001 bytes, under PIPE_BUF, so each write is all or nothing: a full pipe leaves
+        // no partial frame, and the channel must still be open afterwards.
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 2; exec cat >/dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let process = ReapOnDrop(Arc::new(PillProcess {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            reader_running: std::sync::atomic::AtomicBool::new(true),
+            stalled: std::sync::atomic::AtomicBool::new(false),
+        }));
+        let record = format!("{{\"type\":\"pad\",\"data\":\"{}\"}}", "x".repeat(980));
+        let mut first_failure = None;
+        for _ in 0..200 {
+            if process.0.send(&record).is_err() {
+                first_failure = Some(Instant::now());
+                break;
+            }
+        }
+        let first_failure = first_failure.expect("a pipe nobody reads must fill and time out");
+        assert!(
+            process.0.stalled.load(std::sync::atomic::Ordering::Relaxed),
+            "a timed-out send with no bytes written marks the pill as stalled"
+        );
+        let started = Instant::now();
+        assert!(process.0.send(&record).is_err());
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "while stalled a send must not wait the full budget again, took {:?}",
+            started.elapsed()
+        );
+        // Once the child drains the pipe, delivery resumes without a respawn.
+        let deadline = first_failure + Duration::from_secs(10);
+        while process.0.send(&record).is_err() {
+            assert!(Instant::now() < deadline, "delivery never resumed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!process.0.stalled.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn levels_and_control_frames_remain_separate_lines() {
         use std::io::{BufRead, BufReader};
         let mut child = Command::new("cat")
@@ -2123,6 +2189,7 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            stalled: std::sync::atomic::AtomicBool::new(false),
         }));
         let level = r#"{"type":"levels","levels":[0.5]}"#;
         let phase = r#"{"type":"phase","phase":"idle"}"#;
@@ -2239,6 +2306,7 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            stalled: std::sync::atomic::AtomicBool::new(false),
         }));
         assert!(handle.manage(process.0.clone()));
         assert!(notify_pill_loading_indicator(handle, "text-only").is_ok());
