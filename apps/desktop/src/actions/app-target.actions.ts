@@ -4,10 +4,12 @@ import { getRec } from "@maus-inc/utilities";
 import { getAppTargetRepo, getStorageRepo } from "../repos";
 import { AppTargetUpsertParams } from "../repos/app-target.repo";
 import { getAppState, produceAppState } from "../store";
+import type { AppState } from "../state/app.state";
 import { getIntl } from "../i18n";
 import { registerAppTargets } from "../utils/app.utils";
 import { sweepDanglingLocalAssignments } from "../utils/local-style/local-profile-tones.utils";
 import { normalizeAppTargetId } from "../utils/apptarget.utils";
+import { resolveManualStyleAtStart } from "../utils/dictation-style.utils";
 import { createMutationQueue } from "../utils/mutation-queue";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
 import { getLogger } from "../utils/log.utils";
@@ -25,7 +27,12 @@ import {
   withLocalDataWrite,
 } from "../utils/local-data-write-gate";
 import { showErrorSnackbar } from "./app.actions";
-import { setSelectedToneId } from "./user-style.actions";
+import {
+  clearExplicitManualStyleChoice,
+  clearExplicitManualStyleChoiceIfVersion,
+  getExplicitManualStyleChoiceVersion,
+  setSelectedToneId,
+} from "./user-style.actions";
 
 // Reads and whole-row mutations share a queue so a late refresh cannot restore
 // a snapshot taken before a save. This is scoped to this renderer only.
@@ -280,11 +287,18 @@ export const setAppTargetTone = async (
   toneId: string | null,
 ): Promise<boolean> => {
   try {
-    return await updateAppTarget(
+    const choiceVersion = getExplicitManualStyleChoiceVersion();
+    const saved = await updateAppTarget(
       id,
       { toneId },
       { canWrite: () => toneStillExists(toneId) },
     );
+    // Assigning a style to an app is the newest decision for that app, so the
+    // next recording there follows it instead of a style chosen earlier. A
+    // choice made while this write was queued is newer than the assignment and
+    // keeps its protection.
+    if (saved) clearExplicitManualStyleChoiceIfVersion(choiceVersion);
+    return saved;
   } catch (error) {
     console.error("Failed to update app target tone", error);
     showAppTargetSaveError();
@@ -520,29 +534,77 @@ export const tryRegisterCurrentAppTarget = async (): Promise<
   return getRec(getAppState().appTargetById, appTargetId) ?? null;
 };
 
+/**
+ * Load the manual style the focused app remembers, when that is allowed to
+ * decide the recording's style. The remembered style is written by a finished
+ * take, so it is at least one choice behind; `resolveManualStyleAtStart`
+ * decides whether it may replace the live selection.
+ *
+ * The lookup awaits the focused app, and a style can be chosen while it is in
+ * flight. Everything after that await reads and writes the store in one turn,
+ * so the newer choice is seen and kept.
+ */
 export const loadManualStyleForCurrentApp = async (): Promise<void> => {
   if (getEffectiveStylingMode(getAppState()) !== "manual") return;
 
+  let appTargetId: string;
   try {
     const appInfo = await invoke<{ appName: string }>("get_current_app_info");
-    const appTargetId = normalizeAppTargetId(appInfo.appName?.trim() ?? "");
-    const appTarget = getRec(getAppState().appTargetById, appTargetId);
-    if (appTarget?.toneId) {
-      const activeIds = getActiveManualToneIds(getAppState());
-      if (activeIds.includes(appTarget.toneId)) {
-        await setSelectedToneId(appTarget.toneId);
-      }
-    }
+    appTargetId = normalizeAppTargetId(appInfo.appName?.trim() ?? "");
   } catch (error) {
     getLogger().verbose(`Failed to load app style: ${error}`);
+    return;
+  }
+
+  const state = getAppState();
+  const decision = resolveManualStyleAtStart({
+    appToneId: getRec(state.appTargetById, appTargetId)?.toneId ?? null,
+    activeToneIds: getActiveManualToneIds(state),
+    liveToneId: getManuallySelectedToneId(state),
+    explicitToneId: state.local.explicitManualStyleToneId ?? null,
+  });
+  if (decision.kind === "keep") {
+    if (decision.clearExplicitChoice) clearExplicitManualStyleChoice();
+    return;
+  }
+  try {
+    await setSelectedToneId(decision.toneId, undefined, "adopted");
+  } catch (error) {
+    // Only the preference write failed, so the take still starts. The failed
+    // write re-reads the row, which can put the stored selection back; either
+    // way a preference that did not save is not a reason to fail a recording.
+    getLogger().verbose(`Failed to adopt the app style: ${error}`);
   }
 };
+
+/**
+ * The style a take stopped with, read once at its own stop.
+ *
+ * The three values move together because they describe one moment. A save that
+ * reads any of them later would describe a different recording.
+ */
+export type ManualStyleAtStop = {
+  toneId: string | null;
+  stylingMode: StylingMode;
+  /**
+   * The explicit-choice version at that moment, so a pick made while this take
+   * finalizes keeps its protection when the save clears.
+   */
+  choiceVersion: number;
+};
+
+/** The live values, for a save that is not deferred behind a take's finalize. */
+export const readManualStyleAtStop = (state: AppState): ManualStyleAtStop => ({
+  toneId: getManuallySelectedToneId(state),
+  stylingMode: getEffectiveStylingMode(state),
+  choiceVersion: state.local.explicitManualStyleChoiceVersion,
+});
 
 /**
  * Persist the live manual selection as the per-app tone at finalize.
  *
  * Source-of-truth contract:
- * - `getManuallySelectedToneId` reads the LIVE `user.selectedToneId`, which
+ * - `readManualStyleAtStop` reads the LIVE `user.selectedToneId`, which
  *   `applyWritingStyleSelection` updates on every switch channel. A switch
  *   made mid-dictation therefore reaches the live selection before stop
  *   fires, and `saveManualStyleForApp` writes that new tone to the app
@@ -550,23 +612,17 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
  *   ACTIVE utterance, not the saved default.
  * - Never read from any start-time snapshot here. Doing so would silently
  *   revert the user's mid-recording switch.
- * - A caller whose write is deferred past the stop passes the selection it
- *   captured at stop. Reading the live selection later would give this take's
- *   app the tone the user picked for the recording that started after it.
+ * - A caller whose write is deferred past the stop passes the snapshot it
+ *   read at stop. Reading live values later would give this take's app the
+ *   tone the user picked for the recording that started after it, and would
+ *   let the save clear the protection on that newer pick.
  *
  * Returns the persistence promise (already error-logged, never rejects)
  * so callers can await it; fire-and-forget callers are unaffected.
  */
 export const saveManualStyleForApp = async (
   appTarget: AppTarget,
-  /** The manual selection at stop; the live one when the call is not deferred. */
-  manualToneId: string | null = getManuallySelectedToneId(getAppState()),
-  /**
-   * The styling mode the utterance stopped in; the live one when the call is
-   * not deferred. A take passes its own, so a switch made while it finalizes
-   * cannot decide whether its style is saved.
-   */
-  stylingMode: StylingMode = getEffectiveStylingMode(getAppState()),
+  atStop: ManualStyleAtStop = readManualStyleAtStop(getAppState()),
   /**
    * Live cancellation of the take this save belongs to, if the save is deferred
    * behind its finalize. A cancelled take must not write its selection over the
@@ -574,15 +630,26 @@ export const saveManualStyleForApp = async (
    */
   isCancelled?: () => boolean,
 ): Promise<void> => {
-  if (stylingMode !== "manual") {
+  if (atStop.stylingMode !== "manual") {
     return;
   }
 
   await setAppTargetToneIfChanged(
     appTarget.id,
-    manualToneId,
+    atStop.toneId,
     isCancelled,
   ).catch((error) => {
     getLogger().verbose(`Failed to save app style: ${error}`);
   });
+
+  // The app now holds the choice, so there is nothing left for the start-time
+  // guard to protect. A cancelled or failed write leaves the row on its old
+  // tone, and the choice keeps its protection for the next recording. A choice
+  // made while this write was queued stays protected too, even a repeat pick of
+  // the same style.
+  const stored =
+    getRec(getAppState().appTargetById, appTarget.id)?.toneId ?? null;
+  if (stored === atStop.toneId) {
+    clearExplicitManualStyleChoiceIfVersion(atStop.choiceVersion);
+  }
 };
