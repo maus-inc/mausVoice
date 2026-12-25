@@ -181,6 +181,14 @@ const appRoutes = (root: ReactNode) => [
 export const createAppRouter = (root: ReactNode = <Root />) =>
   createBrowserRouter(appRoutes(root));
 
+/**
+ * Router state updates run as React transitions, so a route change can be
+ * interrupted and the main thread yields between components. Rapid navigation
+ * therefore drops stale renders instead of queueing a full mount for every
+ * click. This is the documented opt-in ahead of React Router v7.
+ */
+export const appRouterFuture = { v7_startTransition: true } as const;
+
 // Shared deliberately with native Tauri navigation handlers, even if they
 // fire before Router mounts. Do not make this eager: the browser preview also
 // imports this route factory and must not create an unused history listener.
@@ -192,5 +200,7 @@ export const getBrowserRouter = () => (desktopRouter ??= createAppRouter());
 registerAppNavigation((path) => getBrowserRouter().navigate(path));
 
 export default function Router() {
-  return <RouterProvider router={getBrowserRouter()} />;
+  return (
+    <RouterProvider router={getBrowserRouter()} future={appRouterFuture} />
+  );
 }

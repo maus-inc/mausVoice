@@ -6,6 +6,7 @@ import { goBackOnboardingPage } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { getAppState } from "../../store";
 import { trackButtonClick } from "../../utils/analytics.utils";
+import { ScrollArea } from "../common/ScrollArea";
 
 export const BackButton = () => {
   const navigate = useNavigate();
@@ -129,19 +130,16 @@ export const OnboardingFormLayout = ({
       >
         {back}
       </Box>
-      <Box
-        sx={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: "auto",
-          scrollbarGutter: "stable",
+      <ScrollArea
+        sx={{ flex: 1 }}
+        viewportSx={{
           display: "flex",
           flexDirection: "column",
           py: 2,
         }}
       >
         <Box sx={{ my: "auto" }}>{children}</Box>
-      </Box>
+      </ScrollArea>
       <Box
         sx={{
           flexShrink: 0,

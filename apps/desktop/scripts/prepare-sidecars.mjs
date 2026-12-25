@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { installPillArtifact, pillBuildTargetsFor } from "./pill-targets.mjs";
 import { validateSherpaRuntimeDlls } from "./sidecar-runtime-dlls.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -460,10 +461,10 @@ function resolveGpuBuildState(target) {
 }
 
 // --- Native pill overlays (platform-specific) ---
-// macOS pill is linked directly as a Rust library dependency (no sidecar needed).
-// Windows pill is built as a separate binary.
-if (isWindowsTarget(targetTriple)) {
-  buildNativePill("rust_windows_pill", "mausvoice-windows-pill");
+// macOS links its pill into the app, so only Windows and Linux produce a
+// sidecar binary. Each one lands in `src-tauri/resources` for the bundle.
+for (const { packageDir, binaryName } of pillBuildTargetsFor(targetTriple)) {
+  buildNativePill(packageDir, binaryName);
 }
 
 /// Decide what a failed pill build means.
@@ -507,8 +508,10 @@ function buildNativePill(packageDir, binaryName) {
   const pillManifestPath = join(repoRoot, "packages", packageDir, "Cargo.toml");
 
   if (!existsSync(pillManifestPath)) {
-    console.warn(`[sidecar] ${binaryName} manifest not found, skipping`);
-    return;
+    fail(
+      `[sidecar] ${binaryName} manifest not found at ${pillManifestPath}. ` +
+        `A target that spawns a pill cannot package without its crate.`,
+    );
   }
 
   const pillTargetDir = cargoTargetDirOverride
@@ -555,17 +558,16 @@ function buildNativePill(packageDir, binaryName) {
   mkdirSync(resourcesDir, { recursive: true });
   const pillDestPath = join(resourcesDir, `${binaryName}${executableSuffix}`);
 
-  if (existsSync(pillSourcePath)) {
-    copyFileSync(pillSourcePath, pillDestPath);
-    if (!isWindowsTarget(targetTriple)) {
-      chmodSync(pillDestPath, 0o755);
-    }
-    console.log(`[sidecar] Prepared ${binaryName}: ${pillDestPath}`);
-  } else {
-    console.warn(
-      `[sidecar] Expected pill binary not produced: ${pillSourcePath}`,
-    );
+  try {
+    installPillArtifact({
+      sourcePath: pillSourcePath,
+      destPath: pillDestPath,
+      needsExecutable: !isWindowsTarget(targetTriple),
+    });
+  } catch (error) {
+    fail(`[sidecar] ${binaryName}: ${error.message}`);
   }
+  console.log(`[sidecar] Prepared ${binaryName}: ${pillDestPath}`);
 }
 
 function fail(message) {
