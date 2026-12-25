@@ -715,6 +715,35 @@ const recordingStartupContextFor = (
   };
 };
 
+const captureOpenAICompatibleRequestScope = async (
+  prefs: TranscriptionPrefs,
+  isCurrent: () => boolean,
+): Promise<TranscriptionPrefs | null> => {
+  if (
+    prefs.mode !== "api" ||
+    prefs.provider !== "openai-compatible" ||
+    !prefs.baseUrl
+  ) {
+    return prefs;
+  }
+  try {
+    const requestScopeId = await invoke<string>(
+      "openai_compatible_create_request_scope",
+      { apiKeyId: prefs.apiKeyId },
+    );
+    if (!isCurrent()) return null;
+    return { ...prefs, openAICompatibleRequestScopeId: requestScopeId };
+  } catch (error) {
+    // Without the native-issued snapshot, recovery can use only the endpoint
+    // that remains saved at stop. Never pass a renderer URL as authority to
+    // the native HTTP command.
+    getLogger().warning(
+      `Could not capture OpenAI-compatible request scope: ${String(error).slice(0, 120)}`,
+    );
+    return prefs;
+  }
+};
+
 type RawStopResp = {
   shouldContinue: boolean;
   abortMessage?: string;
@@ -4375,35 +4404,14 @@ export const DictationSideEffects = () => {
 
         const preferredMicrophone = getMyPreferredMicrophone(state);
         let transcriptPrefs = getTranscriptionPrefs(state);
-        if (
-          transcriptPrefs.mode === "api" &&
-          transcriptPrefs.provider === "openai-compatible" &&
-          transcriptPrefs.baseUrl
-        ) {
-          try {
-            const requestScopeId = await invoke<string>(
-              "openai_compatible_create_request_scope",
-              { apiKeyId: transcriptPrefs.apiKeyId },
-            );
-            if (
-              recordingOperationRef.current !== operationId ||
-              !attemptSurvivedNoClear(clearGeneration)
-            ) {
-              return;
-            }
-            transcriptPrefs = {
-              ...transcriptPrefs,
-              openAICompatibleRequestScopeId: requestScopeId,
-            };
-          } catch (error) {
-            // Without the native-issued snapshot, recovery can use only the
-            // endpoint that remains saved at stop. Never pass a renderer URL as
-            // authority to the native HTTP command.
-            getLogger().warning(
-              `Could not capture OpenAI-compatible request scope: ${String(error).slice(0, 120)}`,
-            );
-          }
-        }
+        const scopedPrefs = await captureOpenAICompatibleRequestScope(
+          transcriptPrefs,
+          () =>
+            recordingOperationRef.current === operationId &&
+            attemptSurvivedNoClear(clearGeneration),
+        );
+        if (!scopedPrefs) return;
+        transcriptPrefs = scopedPrefs;
         const {
           sessionKind: takeSessionKind,
           recordingOptions,
