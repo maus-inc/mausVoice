@@ -560,7 +560,7 @@ describe("transcription sidecar CPU baseline", () => {
       "      - name: Cache verify",
       "        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2",
       "        with:",
-      "          key: verify-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}",
+      "          key: verify-${{ hashFiles('packages/rust_transcription/cmake/*.cmake') }}",
       "      - name: Cache build",
       "        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2",
       "        with:",
@@ -571,6 +571,13 @@ describe("transcription sidecar CPU baseline", () => {
     const keys = rustCacheKeys(source);
 
     assert.equal(keys.length, 2);
+    // The tracked key satisfies the glob and the untracked one does not, so a
+    // `some` that stops at the first step is caught: only reading every step
+    // reaches the key that fails.
+    assert.ok(
+      TOOLCHAIN_HASH.test(keys[0]),
+      "the tracked sample key has to carry the toolchain glob",
+    );
     assert.ok(
       keys.some((key) => key && !TOOLCHAIN_HASH.test(key)),
       "a single `some` over the file would accept the untracked build cache",
