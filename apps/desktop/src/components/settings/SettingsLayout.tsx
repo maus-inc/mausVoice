@@ -463,13 +463,15 @@ export const SettingsLayout = () => {
             useFlexGap
             sx={{
               alignItems: "flex-start",
-              // The window's own content pane already insets this surface a
-              // little. A settings page spends the whole width it is given, so
-              // without its own inset the cards run almost to the window frame
-              // and the page reads as a document someone printed to the edge.
-              // The inset belongs here rather than to the shell, because the
-              // shell is shared with every other route.
-              p: { xs: 0, sm: 1.5 },
+              // Left and vertical insets keep the surface off the window
+              // frame. The right inset is zero so the page's own scroll lane
+              // fills it: the overlay bar then reaches the window edge exactly
+              // as the dashboard's does, and while the page scrolls that lane
+              // is the cards' right gap (a page that fits carries none, the
+              // ScrollArea contract). #539.
+              pt: { xs: 0, sm: 1.5 },
+              pb: { xs: 0, sm: 1.5 },
+              pl: { xs: 0, sm: 1.5 },
               height: "100%",
               [settingsWideLayoutQuery]: {
                 flexDirection: "row",
