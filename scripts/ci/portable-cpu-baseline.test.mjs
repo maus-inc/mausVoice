@@ -60,6 +60,13 @@ export const isOffForm = (line, option) =>
 const optionIsOff = (lines, option) =>
   optionAssignments(lines, option).some((line) => isOffForm(line, option));
 
+/** The one form a baseline option may ever be set to when it is enabled. */
+const onForm = (option) => `set(${option} ON CACHE BOOL "" FORCE)`;
+
+/** True when this assignment sets `option` to exactly the ON form. */
+export const isOnForm = (line, option) =>
+  canonical(line).toUpperCase() === onForm(option).toUpperCase();
+
 /**
  * Every active CMAKE_TOOLCHAIN_FILE assignment in a workflow, with the line it
  * sits on. Comments are excluded because prose about the variable is not an
@@ -146,6 +153,8 @@ const owningContext = (lines, index) => {
 // Every toolchain file the release, desktop-build and sidecar-test workflows
 // feed to CMake. The transcription sidecar ships as a compiled binary, so the
 // baseline these files select is the baseline every user's CPU must meet.
+const MSVC_F16C_FILE = "packages/rust_transcription/cmake/msvc-f16c.cmake";
+
 const TOOLCHAINS = {
   linux: "packages/rust_transcription/cmake/linux-ci-toolchain.cmake",
   macos: "packages/rust_transcription/cmake/macos-ci-toolchain.cmake",
@@ -167,12 +176,14 @@ const ARM_TOOLCHAINS = { windowsArm64: TOOLCHAINS.windowsArm64 };
 
 // ggml has no runtime dispatch between instruction-set variants in this static
 // build, so anything in this list becomes a hard requirement of the binary.
+// F16C is deliberately absent: it is part of the baseline, because whisper's
+// weights are f16 and converting them without it costs roughly seven times the
+// decode time. It is asserted as enabled below instead.
 const WIDER_THAN_BASELINE = [
   "GGML_AVX2",
   "GGML_AVX_VNNI",
   "GGML_BMI2",
   "GGML_FMA",
-  "GGML_F16C",
   "GGML_AVX512",
   "GGML_AVX512_VBMI",
   "GGML_AVX512_VNNI",
@@ -183,8 +194,10 @@ const WIDER_THAN_BASELINE = [
 ];
 
 // The expression every cargo cache key must carry.
+// Every .cmake file under that directory is a build input: the four toolchain
+// files and the MSVC definition hook the Windows toolchain includes.
 const TOOLCHAIN_HASH =
-  /hashFiles\('packages\/rust_transcription\/cmake\/\*-ci-toolchain\.cmake'\)/;
+  /hashFiles\('packages\/rust_transcription\/cmake\/\*\.cmake'\)/;
 
 const WORKFLOWS = [
   ".github/workflows/build-desktop.yml",
@@ -257,11 +270,11 @@ describe("transcription sidecar CPU baseline", () => {
       }
     });
 
-    it(`keeps AVX enabled as the shipped ${platform} baseline`, () => {
+    it(`keeps AVX and F16C enabled as the shipped ${platform} baseline`, () => {
       const lines = activeLines(read(path));
 
-      // The startup guard in src/cpu_requirements.rs names AVX, so the build
-      // and the check have to agree on the same floor.
+      // The startup guard in src/cpu_requirements.rs names AVX and F16C, so the
+      // build and the check have to agree on the same floor.
       assert.ok(
         !optionIsOff(lines, "GGML_AVX"),
         "the shipped baseline cannot be below AVX, which the startup guard requires",
@@ -270,6 +283,45 @@ describe("transcription sidecar CPU baseline", () => {
         !optionIsOff(lines, "GGML_SSE42"),
         "SSE4.2 is part of the AVX baseline and must not be turned off",
       );
+
+      // F16C is the one extension the baseline adds. GGML_NATIVE=OFF leaves it
+      // to ggml's default otherwise, and ggml's default is not a decision this
+      // repository made.
+      const f16c = optionAssignments(lines, "GGML_F16C");
+
+      assert.ok(
+        f16c.length > 0,
+        "GGML_F16C must be forced on outside a comment, or ggml's default decides the baseline",
+      );
+      for (const line of f16c) {
+        assert.ok(
+          isOnForm(line, "GGML_F16C"),
+          `GGML_F16C must only ever be set ON, got: ${line}`,
+        );
+      }
+
+      // MSVC has no F16C switch and ggml only declares GGML_F16C for compilers
+      // that are not MSVC, so the option above is inert there. Without the
+      // macro the Windows binary compiles no F16C kernel and the shipped
+      // artifact keeps the scalar conversion path the issue measured. The
+      // Visual Studio generator also ignores CMAKE_C_FLAGS, so the definition
+      // has to arrive through the project hook.
+      if (platform === "windows") {
+        assert.ok(
+          lines.some((line) =>
+            line.includes(
+              'CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/msvc-f16c.cmake"',
+            ),
+          ),
+          "the MSVC build must inject the F16C definition from msvc-f16c.cmake through CMAKE_PROJECT_INCLUDE, because the Visual Studio generator ignores CMAKE_C_FLAGS",
+        );
+        assert.ok(
+          activeLines(read(MSVC_F16C_FILE)).some((line) =>
+            line.includes("add_compile_definitions(__F16C__)"),
+          ),
+          `${MSVC_F16C_FILE} must define __F16C__, or GGML_F16C compiles nothing on MSVC`,
+        );
+      }
     });
   }
 
@@ -508,7 +560,7 @@ describe("transcription sidecar CPU baseline", () => {
       "      - name: Cache verify",
       "        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2",
       "        with:",
-      "          key: verify-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}",
+      "          key: verify-${{ hashFiles('packages/rust_transcription/cmake/*.cmake') }}",
       "      - name: Cache build",
       "        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2",
       "        with:",
@@ -519,17 +571,31 @@ describe("transcription sidecar CPU baseline", () => {
     const keys = rustCacheKeys(source);
 
     assert.equal(keys.length, 2);
+    // The tracked key satisfies the glob and the untracked one does not, so a
+    // `some` that stops at the first step is caught: only reading every step
+    // reaches the key that fails.
+    assert.ok(
+      TOOLCHAIN_HASH.test(keys[0]),
+      "the tracked sample key has to carry the toolchain glob",
+    );
     assert.ok(
       keys.some((key) => key && !TOOLCHAIN_HASH.test(key)),
       "a single `some` over the file would accept the untracked build cache",
     );
   });
 
-  it("documents the AVX requirement next to the startup guard", () => {
-    assert.match(
-      read("packages/rust_transcription/src/cpu_requirements.rs"),
-      /REQUIRED_X86_FEATURE: &str = "AVX"/,
-    );
+  it("documents the AVX plus F16C requirement next to the startup guard", () => {
+    const guard = read("packages/rust_transcription/src/cpu_requirements.rs");
+
+    assert.match(guard, /REQUIRED_X86_FEATURE: &str = "AVX and F16C"/);
+    // The message and the detection have to name the same extensions as the
+    // toolchain files, or the guard passes a CPU the binary faults on.
+    assert.match(guard, /is_x86_feature_detected!\("f16c"\)/);
+    // The startup message has to name the instruction the CPU lacks, not the
+    // whole build baseline, or a Sandy Bridge owner is told to replace a CPU
+    // that only misses F16C.
+    assert.match(guard, /\(true, false\) => Some\("F16C"\)/);
+    assert.match(guard, /\(false, true\) => Some\("AVX"\)/);
     assert.match(
       read("packages/rust_transcription/src/lib.rs"),
       /cpu_requirements::check\(\)\?;/,
