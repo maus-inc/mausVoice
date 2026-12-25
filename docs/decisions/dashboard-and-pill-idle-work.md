@@ -71,9 +71,7 @@ The frame timer still runs so the springs and the pointer poll keep sampling.
 Known gaps:
 
 - The remaining Home mount cost (about 131 ms) is the rest of the page. The
-  heatmap still generates one Emotion class per cell because the tests assert
-  the intensity colors in the Emotion sheet; hoisting those into one parent rule
-  is the next candidate.
+  heatmap now uses one shared Emotion rule, with placement and fill set inline.
 - The native runtime, audio device, and pill pixels were not exercised in this
   sandbox (no display server, GTK development libraries, or macOS and Windows
   hosts). The GTK, macOS and Windows crates are compiled and tested by CI; only

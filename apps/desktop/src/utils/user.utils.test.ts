@@ -444,7 +444,10 @@ describe("getDictationSpeed", () => {
     expect(edited).not.toBe(first);
     expect(edited).toEqual({ wpm: 28, sampleCount: 1 });
 
-    // A new transcriptionIds reference, as a remove produces: recompute.
+    // Prime the cache on the original map, then change only the ID list, as a
+    // remove produces. An omitted ID dependency would return the cached
+    // nonempty result here and fail the assertion.
+    void getDictationSpeed(state);
     expect(
       getDictationSpeed({
         ...state,

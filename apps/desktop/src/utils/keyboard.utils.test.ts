@@ -675,7 +675,7 @@ describe("style and language selector memoization", () => {
     keys: ["ctrl", "alt", "s"],
   };
 
-  it("reuses switch entries until a tone or hotkey map changes", () => {
+  it("reuses switch entries while the tone and hotkey maps are unchanged", () => {
     const toneById = { t1: tone };
     const hotkeyById = { h1: switchHotkey };
     const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
@@ -683,9 +683,30 @@ describe("style and language selector memoization", () => {
     const first = getSwitchToStyleEntries(state);
     expect(first).toHaveLength(1);
     expect(getSwitchToStyleEntries({ ...state })).toBe(first);
+  });
+
+  it("recomputes switch entries when only the tone map changes", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
     expect(
       getSwitchToStyleEntries({ ...state, toneById: { ...toneById } }),
     ).not.toBe(first);
+  });
+
+  it("recomputes switch entries when only the hotkey map changes", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
+    // Prime for this exact state, then change only the hotkey map, so a missing
+    // hotkey dependency would return this cached array and fail the assertion.
+    expect(getSwitchToStyleEntries(state)).toBe(first);
     expect(
       getSwitchToStyleEntries({ ...state, hotkeyById: { ...hotkeyById } }),
     ).not.toBe(first);
