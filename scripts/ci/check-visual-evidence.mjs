@@ -61,10 +61,10 @@ const NOT_A_SURFACE = [
   /^apps\/desktop\/src\/i18n\/locales\/.+\.json$/,
   /\.(test|spec|stories)\.[tj]sx?$/,
   /^apps\/desktop\/src\/.?test/i,
-  // The installer's manifest pins the Tauri crates its window is built from. It
-  // carries no markup, so a version bump there changes no pixels; the installer
+  // The installer's manifests pin the crates and packages its window is built
+  // from. They carry no markup, so a version bump there changes no pixels; the
   // window itself lives under `apps/windows-installer/src` and still counts.
-  /^apps\/windows-installer\/src-tauri\/Cargo\.toml$/,
+  /^apps\/windows-installer\/(package\.json|src-tauri\/Cargo\.(toml|lock))$/,
 ];
 
 /**

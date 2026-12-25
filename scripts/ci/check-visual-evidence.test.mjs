@@ -133,7 +133,9 @@ test("test files and locale JSON do not count as a surface on their own", () => 
   );
   assert.equal(isUiPath("apps/preview/src/pages/SettingsDemo.tsx"), true);
   assert.equal(isUiPath("docs/visual-verification/README.md"), false);
+  assert.equal(isUiPath("apps/windows-installer/package.json"), false);
   assert.equal(isUiPath("apps/windows-installer/src-tauri/Cargo.toml"), false);
+  assert.equal(isUiPath("apps/windows-installer/src-tauri/Cargo.lock"), false);
   assert.equal(isUiPath("apps/windows-installer/src/main.ts"), true);
 });
 
