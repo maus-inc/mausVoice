@@ -33,10 +33,12 @@ Measured on the dashboard, 1100x704, Chromium, preview build:
    `button { color: inherit }` so those controls take the themed ink.
 3. MUI's `mainChannel` triplets are not colours and cannot be registered.
    Use `paletteMixVar` over the colour variable instead.
-4. The four remaining card shadows stay. Light casts a tight ink shadow and dark
-   casts a deeper black one, with different alphas per layer. Interpolating them
-   means giving both schemes one shadow recipe, which is a design change, not a
-   bug fix.
+4. ~~The four remaining card shadows stay.~~ Superseded on 2026-12-24 by
+   `docs/decisions/theme-crossfade-shadow-layers.md`. The reasoning above holds
+   only while a shadow is a single literal. Each layer's colour is now its own
+   registered property and the geometry is shared across schemes, so the recipe
+   can stay distinct per scheme and still fade. The measurements in this record
+   are kept as the evidence that the earlier state snapped.
 
 ## Not fixed: metal-fx measuring during the fade
 
