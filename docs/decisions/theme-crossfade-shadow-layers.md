@@ -75,6 +75,32 @@ The general rule this leaves behind: a scheme difference belongs in a registered
 variable, never in a restated literal at the call site. Any new surface that
 needs one adds a recipe or a paint, not an `applyStyles("dark")` override.
 
+## Geometry is not paint, and a dark block can hold either
+
+Collapsing the primary button to one tone removed its `applyStyles("dark")`
+block along with the fill pair it restated. That also removed a difference that
+was never a colour. Measured on 2026-12-25:
+
+```
+rest, hover, selected  identical strings in both schemes
+active                 light inset 0 2px 3px, dark inset 0 2px 4px
+```
+
+`premiumSurface.active` deepens its inset blur in dark by design, so deleting
+the block quietly flattened the pressed state in one scheme. A unit test caught
+it only because it asserted the dark block was gone, which is the wrong
+assertion to write: it encoded the regression as the expected shape.
+
+The rule this leaves: before removing a scheme block, diff the two recipe
+strings. A difference in colour belongs in a registered variable. A difference
+in geometry has to survive, because a variable can hold a `<color>` but not an
+offset, so it stays in its own block carrying nothing else. The button test now
+asserts that the dark block has exactly one key, `&:active`, whose only
+declaration is `boxShadow`, which permits the geometry and forbids a fill.
+
+The mirror case is the selected list row. Its shadow recipe is byte-identical in
+both schemes, so the block there was dead and was deleted.
+
 ## Reuse
 
 - Measure the property, not the screen. A still cannot show a 200 ms curve.
