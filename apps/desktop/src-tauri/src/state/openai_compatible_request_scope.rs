@@ -75,14 +75,8 @@ mod tests {
     #[test]
     fn scopes_are_random_and_bound_to_the_issuing_key_and_endpoint() {
         let scopes = OpenAiCompatibleRequestScopes::default();
-        let original = scopes.issue(
-            "key-a".to_string(),
-            "https://speech.example/v1".to_string(),
-        );
-        let second = scopes.issue(
-            "key-a".to_string(),
-            "https://other.example/v1".to_string(),
-        );
+        let original = scopes.issue("key-a".to_string(), "https://speech.example/v1".to_string());
+        let second = scopes.issue("key-a".to_string(), "https://other.example/v1".to_string());
 
         assert_ne!(original, second);
         assert_eq!(
