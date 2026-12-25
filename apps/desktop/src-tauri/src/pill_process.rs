@@ -31,8 +31,17 @@ pub struct PillProcess {
 /// duplicate/late write must not regress the rendered phase.
 static PHASE_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// How long one control record may wait for a pill that is not reading its pipe.
+///
+/// Sends run under the delivery lock, so an unbounded wait would stop every other
+/// choice from reaching any pill. A pill that cannot take one short record in this
+/// time is treated as broken: its writer is dropped and the next start replays.
+#[cfg(unix)]
+const PILL_WRITE_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// A failed `write_all` can have written a prefix. Closing the channel on
 /// failure prevents either a retry or another sender from appending to it.
+#[cfg_attr(all(unix, not(test)), allow(dead_code))]
 fn write_control_frame<W: Write>(writer: &mut Option<W>, msg: &str) -> std::io::Result<()> {
     rust_pill_shared::ipc::write_complete_line(writer, msg.as_bytes())
 }
@@ -45,8 +54,16 @@ impl PillProcess {
             .stdin
             .lock()
             .map_err(|err| format!("failed to lock pill stdin: {err}"))?;
-        write_control_frame(&mut stdin, msg)
-            .map_err(|err| format!("failed to write to pill process: {err}"))
+        // Windows has no poll() on a pipe here, so its write stays unbounded for now.
+        #[cfg(unix)]
+        let written = rust_pill_shared::ipc::write_complete_line_within(
+            &mut stdin,
+            msg.as_bytes(),
+            PILL_WRITE_BUDGET,
+        );
+        #[cfg(not(unix))]
+        let written = write_control_frame(&mut stdin, msg);
+        written.map_err(|err| format!("failed to write to pill process: {err}"))
     }
 
     /// Levels are replaceable visualization data. Never wait for a busy or

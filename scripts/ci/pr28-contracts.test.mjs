@@ -4753,6 +4753,17 @@ describe("native gesture adapter contracts", () => {
       codeOf("windowsPill", "fn reload_entry_for_review("),
       /set_edit_text/,
     );
+    // Pill choices are sent while the delivery lock is held. On Unix a stalled pill
+    // must fail within a budget instead of holding that lock for ever.
+    const pillProcessSource = readRaw("apps/desktop/src-tauri/src/pill_process.rs");
+    assert.match(
+      pillProcessSource,
+      /const PILL_WRITE_BUDGET: std::time::Duration = std::time::Duration::from_secs\(1\);/,
+    );
+    assert.match(
+      pillProcessSource,
+      /#\[cfg\(unix\)\]\s*let written = rust_pill_shared::ipc::write_complete_line_within\(\s*&mut stdin,\s*msg\.as_bytes\(\),\s*PILL_WRITE_BUDGET,\s*\);/,
+    );
     // Closing a confirmed assistant session clears its unsent draft. An editor
     // invalidation only hides the control and must keep the draft.
     const assistantState = codeOf("windowsPill", "fn on_assistant_state(");
