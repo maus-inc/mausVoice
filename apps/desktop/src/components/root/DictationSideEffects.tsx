@@ -134,6 +134,10 @@ import {
 } from "./dictation-delivery-queue";
 import { runDictationStop } from "./dictation-stop-runner";
 import {
+  captureDictationStyleAtStop,
+  seedDictationStyleAtStart,
+} from "../../utils/dictation-style-runner";
+import {
   assertDictationStartAvailable,
   attemptSurvivedNoClear,
   bindRecordingActivation,
@@ -234,7 +238,6 @@ import {
   getActiveManualToneIds,
   getManuallySelectedToneId,
   getToneById,
-  getToneIdToUse,
   toneSnapshot,
 } from "../../utils/tone.utils";
 import { withTimeout } from "../../utils/timeout.utils";
@@ -1846,6 +1849,7 @@ const readOpeningTakeState = (
   return {
     stylingModeAtStop: getEffectiveStylingMode(state),
     liveSelectedToneId,
+    explicitChoiceVersionAtStop: state.local.explicitManualStyleChoiceVersion,
     // Captured with the id it names, so a profile deleted or reused while the
     // take finalizes cannot turn a local selection into a cloud one.
     liveSelectionTone: toneSnapshot(state, liveSelectedToneId),
@@ -2036,6 +2040,11 @@ type DictationTake = CancellableDictationTake & {
   /** Styling mode at stop, for the same reason as the selection above. */
   stylingModeAtStop: StylingMode;
   /**
+   * Explicit-choice version at stop, so a pick made while this take finalizes
+   * keeps its protection when the stop save clears it.
+   */
+  explicitChoiceVersionAtStop: number;
+  /**
    * The local-data clear generation at capture. A clear while this take is
    * finalizing must stop its History write: the grant was given before it.
    */
@@ -2106,8 +2115,11 @@ const saveTakeStyleForApp = async (
   if (!appTarget) return;
   await saveManualStyleForApp(
     appTarget,
-    take.liveSelectedToneId,
-    take.stylingModeAtStop,
+    {
+      toneId: take.liveSelectedToneId,
+      stylingMode: take.stylingModeAtStop,
+      choiceVersion: take.explicitChoiceVersionAtStop,
+    },
     () => take.cancelled,
   );
 };
@@ -3781,6 +3793,7 @@ export const DictationSideEffects = () => {
       const {
         stylingModeAtStop,
         liveSelectedToneId,
+        explicitChoiceVersionAtStop,
         liveSelectionTone,
         languageCode,
         isAgentMode,
@@ -3882,6 +3895,7 @@ export const DictationSideEffects = () => {
         liveSelectedToneId,
         liveSelectionTone,
         stylingModeAtStop,
+        explicitChoiceVersionAtStop,
         languageCode,
         pipelineTrace,
         lifecycle,
@@ -3950,15 +3964,7 @@ export const DictationSideEffects = () => {
     // Capture the live tone at stop: this is the style the whole utterance is
     // finalized with, so a mid-dictation style switch restyles the entire
     // transcript (and, being persisted, starts the next recording too).
-    const stopState = getAppState();
-    utteranceTonesRef.current.snapshotAtStop(
-      toneSnapshot(
-        stopState,
-        getToneIdToUse(stopState, {
-          currentAppToneId: null,
-        }),
-      ),
-    );
+    captureDictationStyleAtStop(utteranceTonesRef.current);
 
     // The ordering lives in `runDictationStop` so a test can execute it: the
     // gate is held for the whole stop, a take that may detach hands off only
@@ -4391,16 +4397,9 @@ export const DictationSideEffects = () => {
 
         // Seed the start snapshot after app-based style load. It is the
         // fallback style for the utterance; the snapshot taken at stop (which
-        // includes any mid-dictation switch) is the authoritative one.
-        const seedState = getAppState();
-        utteranceTonesRef.current.seed(
-          toneSnapshot(
-            seedState,
-            getToneIdToUse(seedState, {
-              currentAppToneId: null,
-            }),
-          ),
-        );
+        // includes any mid-dictation switch) is the authoritative one. Both read
+        // the same live selection the pill names.
+        seedDictationStyleAtStart(utteranceTonesRef.current);
 
         const preferredMicrophone = getMyPreferredMicrophone(state);
         let transcriptPrefs = getTranscriptionPrefs(state);
