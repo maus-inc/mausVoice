@@ -18,40 +18,112 @@ This repository has seven Rust workspaces:
 | `packages/rust_windows_pill`       | yes        | Windows pill overlay, fmt only on Linux     |
 | `packages/rust_pill_shared`        | yes        | shared pill logic                           |
 
-`rust-toolchain.toml` pins `channel = "1.88.0"` with the `clippy` and `rustfmt` components. Newer stable toolchains fail `cargo clippy -- -D warnings` and `cargo test --lib` on the desktop crate. No `Cargo.toml` in the tree declares a `rust-version` floor above 1.88.0, so never pass `--ignore-rust-version` or bump the pin for sandbox convenience.
+`rust-toolchain.toml` is the single source of truth for the compiler channel, and the
+vendored payload must carry that same channel. `setup-toolchain.sh` reads the channel from
+the payload's `rust/toolchain/rustc-<version>-*.tar.xz` and compares it with the pin before
+it installs anything. A mismatch stops the script with both versions named and the rebuild
+instruction, because the alternative is a host that installs an older compiler and then
+fails every crate with `requires rustc 1.NN`, or an offline host where rustup cannot fetch
+the pinned channel at all. That guard lands with #546. Until it merges, a payload that
+lags the pin fails on the first crate whose `rust-version` exceeds the payload's compiler
+instead of at the first line of setup.
+
+`rust-toolchain.toml` pins `channel = "1.97.0"` with the `clippy` and `rustfmt` components.
+The pin is a floor, not a preference. The Tauri 2.13 line carries the tao 0.38 Windows
+event-loop fix, and its crates declare `rust-version` floors that Cargo enforces:
+`tao` 0.38.0, `wry` 0.58.2, `tauri` 2.13.1, `tauri-build` 2.8.1, `tauri-runtime-wry`
+2.13.0, `rfd` 0.18.0, `gtk` 0.19.0 and `webkit2gtk` 3.0.0 declare 1.92,
+`tauri-plugin-dialog` 2.9.0 and `tauri-plugin-fs` 2.8.0 declare 1.94, and
+`cargo-platform` 0.3.5, reached through `cargo_metadata` 0.23, declares 1.97. That last
+one sets the floor. Never pass `--ignore-rust-version` here, because Cargo would then
+build crates that do not compile on the chosen compiler, and the failure arrives hundreds
+of lines into the build instead of at resolve time.
+
+Before the Tauri 2.13 migration the pin was 1.88.0, chosen because newer stable toolchains
+failed `cargo clippy -- -D warnings` on the desktop crate. That is no longer the reason for
+a pin and no longer a valid choice, because the migrated graph cannot build below 1.97.0.
+The migration and its evidence are in `docs/decisions/windows-dispatch-stall-tauri-2-13.md`.
 
 ## Source 1, the vendor branch
 
-The orphan branch `vendor/sandbox-toolchain` on `maus-inc/mausVoice` carries the Rust 1.88.0 components, cross-target `rust-std` archives (`x86_64-pc-windows-msvc` and `aarch64-apple-darwin`), the vendored Cargo crate tree for all seven workspaces, a Debian 12 development sysroot for Tauri and GTK, required CLI tools (`pkg-config`, `cmake`, `patchelf`, `file`), native `build.rs` archives, and non-Rust sandbox tooling. See `engineering/sandbox-vendored-toolchain.md` for the full lookup table and safe `/tmp` fetch commands.
+The orphan branch `vendor/sandbox-toolchain` on `maus-inc/mausVoice` carries a Rust toolchain, cross-target `rust-std` archives (`x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`), the vendored Cargo crate tree for all seven workspaces, a Debian 12 development sysroot for Tauri and GTK, required CLI tools (`pkg-config`, `cmake`, `patchelf`, `file`), native `build.rs` archives, and non-Rust sandbox tooling. See `engineering/sandbox-vendored-toolchain.md` for the full lookup table and safe `/tmp` fetch commands.
+
+The payload carries Rust 1.88.0 and its vendor tree was resolved against the pre-2.13
+lockfiles, so it no longer matches this repository. `setup-toolchain.sh` stops with the
+mismatch until the branch is rebuilt at the pinned channel, which is the state recorded as
+an open gap in `engineering/sandbox-coverage-gaps.md`. A host with direct network access
+uses rustup and the crates.io registry instead and does not need the payload.
 
 Download the tarball via `codeload.github.com` into `/tmp`, reassemble `.part-*` files preserving executable bits, verify `sha256sum -c MANIFEST.sha256`, and follow `FETCH.md` on the branch. Exact versions, digests, and gate verification records live in `README.md` and `FETCH.md` on `vendor/sandbox-toolchain`.
 
 Standard Rust gates supported by the vendored payload:
 
-| Gate                | Command                                                                                                 |
-| ------------------- | ------------------------------------------------------------------------------------------------------- |
-| Toolchain           | `rustc --version`, `cargo --version`, `cargo clippy --version`, `cargo fmt --version`                   |
-| Offline resolve     | `CARGO_NET_OFFLINE=true cargo metadata --locked` across all seven manifests                             |
-| Path patches        | `cargo tree -i block`, `-i sherpa-onnx-sys`, `-i rdev` resolve from `patches/`                          |
-| Format              | `cargo fmt --check` in the six Linux-formatted crates                                                   |
-| Clippy              | `cargo clippy --locked -- -D warnings` in `apps/desktop/src-tauri` and `packages/rust_pill_shared`      |
-| Desktop tests       | `CARGO_BUILD_JOBS=1 cargo test --locked --lib` in `apps/desktop/src-tauri`                              |
-| Transcription tests | `CARGO_BUILD_JOBS=1 cargo test --locked --manifest-path packages/rust_transcription/Cargo.toml --lib`   |
-| Pill shared tests   | `cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml`                              |
-| GTK pill tests      | `xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml`                     |
-| Sidecar integration | `cargo test --locked --manifest-path packages/rust_transcription/Cargo.toml --test sidecar_integration` |
-| Cross-target check  | `cargo check --locked --target x86_64-pc-windows-msvc` and `--target aarch64-apple-darwin`              |
+| Gate                | Command                                                                                                                      |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Toolchain           | `rustc --version`, `cargo --version`, `cargo clippy --version`, `cargo fmt --version`                                        |
+| Offline resolve     | `CARGO_NET_OFFLINE=true cargo metadata --locked` across all seven manifests                                                  |
+| Path patches        | `cargo tree -i block`, `-i sherpa-onnx-sys`, `-i rdev` resolve from `patches/`                                               |
+| Format              | `cargo fmt --check` in the six Linux-formatted crates                                                                        |
+| Clippy              | `cargo clippy --locked -- -D warnings` in `apps/desktop/src-tauri` and `packages/rust_pill_shared`                           |
+| Desktop tests       | `CARGO_BUILD_JOBS=1 cargo test --locked --lib` in `apps/desktop/src-tauri`                                                   |
+| Transcription tests | `CARGO_BUILD_JOBS=1 cargo test --locked --manifest-path packages/rust_transcription/Cargo.toml --lib`                        |
+| Pill shared tests   | `cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml`                                                   |
+| GTK pill tests      | `xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml`                                          |
+| Sidecar integration | `cargo test --locked --manifest-path packages/rust_transcription/Cargo.toml --test sidecar_integration`                      |
+| Cross-target check  | `cargo check --locked --target x86_64-pc-windows-gnu`, `--target x86_64-pc-windows-msvc` and `--target aarch64-apple-darwin` |
 
 The six formatted crates are `apps/desktop/src-tauri`, `packages/rust_pill_shared`, `packages/rust_gtk_pill`, `packages/rust_macos_pill`, `packages/rust_windows_pill`, and `packages/rust_transcription`. `apps/windows-installer/src-tauri` is excluded from that loop. `cargo fmt --check` does not resolve dependencies, so it can run with only a `rustfmt` binary.
+
+## Windows-gated code on a restricted host
+
+`cargo clippy` on Linux never compiles `#[cfg(windows)]`, so a Windows change needs a
+cross-target check before it ships. The gnu target is the one that runs here, because the
+payload carries everything it needs except the C headers:
+
+```bash
+SV=/tmp/sandbox-vendor            # wherever setup-toolchain.sh unpacked the payload
+M=$SV/rust/targets/x86_64-pc-windows-gnu/mingw
+# The payload ships the compiler, linker, import libraries and windres under
+# mingw/usr/bin, but no headers. Debian's gcc 12 packages restore the ones the
+# payload's compiler expects.
+curl -fsSLO http://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-x86-64-dev_12.0.0-5_all.deb
+curl -fsSLO http://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-common_14.0.0-1_all.deb
+dpkg-deb -x mingw-w64-x86-64-dev_12.0.0-5_all.deb /tmp/mingw-hdr
+dpkg-deb -x mingw-w64-common_14.0.0-1_all.deb /tmp/mingw-hdr
+mkdir -p "$M/usr/share" && cp -r /tmp/mingw-hdr/usr/share/mingw-w64 "$M/usr/share/"
+cp -rf /tmp/mingw-hdr/usr/share/mingw-w64/include/. "$M/usr/x86_64-w64-mingw32/include/"
+
+export CARGO_TARGET_DIR=/tmp/target-win CARGO_BUILD_JOBS=1
+export PATH="$M/usr/bin:$M/bin:$PATH"
+export CC_x86_64_pc_windows_gnu="$M/usr/bin/x86_64-w64-mingw32-gcc"
+export AR_x86_64_pc_windows_gnu="$M/usr/bin/x86_64-w64-mingw32-ar"
+export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$M/usr/bin/x86_64-w64-mingw32-gcc"
+cargo check --target x86_64-pc-windows-gnu
+```
+
+The header copy is not optional. Without it the first C dependency (`ring`) fails on
+`stddef.h`, and `mingw/usr/x86_64-w64-mingw32/include` is a symlink farm whose targets
+live in `mingw/usr/share/mingw-w64/include`, so copying only one of the two leaves
+`corecrt_wctype.h` unreachable. `windres` has to be on `PATH` under its prefixed name
+because `tauri-build` looks it up there to compile the Windows resource file.
+
+`cargo check --target x86_64-pc-windows-msvc` needs the MSVC CRT and Windows SDK headers
+and import libraries, which the payload does not carry. Either run it through
+`cargo-xwin`, which downloads them, or treat `rust-windows-gated` on `windows-2022` as the
+msvc proof and say so in the PR body. The gnu check above type-checks the same
+`cfg(windows)` modules under the same compiler version, so it catches version-mismatch and
+missing-feature errors before CI sees them, and it is what found the duplicate `windows`
+crate that the Tauri 2.13 upgrade left behind.
 
 ## Source 2, npm, format only
 
 `registry.npmjs.org` is reachable and the `@rustbin/*` packages publish rustc, cargo,
-rustfmt and clippy. They top out at 1.88.0, which is exactly this repo's pin, so the
-version is sufficient here. Resolution is still the blocker: cargo cannot reach
-`crates.io`, so `cargo clippy` and `cargo test` cannot run from this source no matter
-which toolchain version it provides. Use it to run `cargo fmt --check` when the vendor
-branch is not available, and say so in the PR body.
+rustfmt and clippy. They stop at 1.88.0, which is now below this repo's 1.97.0 pin, so the
+version is not sufficient for anything that resolves dependencies. Resolution is also
+blocked on its own: cargo cannot reach `crates.io` from a restricted sandbox, so
+`cargo clippy` and `cargo test` cannot run from this source no matter which toolchain
+version it provides. Use it for `cargo fmt --check` only, which does not resolve
+dependencies, and say in the PR body that this is what it proved.
 
 Install into a prefix under `/tmp` and never into the repo:
 

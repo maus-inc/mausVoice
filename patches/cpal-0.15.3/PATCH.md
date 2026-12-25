@@ -4,7 +4,7 @@ This directory contains the CPAL 0.15.3 crate and its original license. The
 crate archive has SHA-256
 `873dab07c8f743075e57f524c583985fbaf745602acbe916a01539364369a779`.
 The local fork declares Rust 1.77 because its checked CoreAudio buffer parsing
-uses `std::mem::offset_of!`; the desktop pins Rust 1.88.
+uses `std::mem::offset_of!`; the desktop pins Rust 1.97.
 
 The CoreAudio change backports upstream commit
 [02b454c02cc42910192739db03de7b384f50b9cf](https://github.com/RustAudio/cpal/commit/02b454c02cc42910192739db03de7b384f50b9cf),

@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
-use std::sync::OnceLock;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{Manager, WebviewWindow};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -10,24 +10,55 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
 };
 
+use crate::platform::windows::dispatch_probe::probe_window;
+use crate::system::dispatch_health::{self, Backoff, Cause, Liveness, Pump, Surface};
+use crate::utils::sync::lock;
+
+/// How often the keepalive re-asserts visibility while the window needs it.
+const KEEPALIVE_INTERVAL: Duration = Duration::from_millis(500);
+/// The longest wait between attempts once dispatch keeps failing. Doubling to
+/// a cap is what stops a stalled event loop being handed a new message every
+/// half second for the rest of the session.
+const KEEPALIVE_MAX_BACKOFF: Duration = Duration::from_secs(30);
+/// How often the main thread is probed while the keepalive runs. tao 0.38
+/// queues the event before posting the wake-up and reports no post failure, so
+/// a stalled loop is silent without this.
+const PROBE_INTERVAL: Duration = Duration::from_secs(2);
+/// How long a probe waits before the owning thread counts as not pumping.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
+
 static WEBVIEW_KEEPALIVE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
-/// Starts a background thread that periodically re-asserts WebView visibility
-/// while the hosting window is unfocused or hidden. This counters WebView2's
-/// automatic occlusion detection which would otherwise freeze JS execution and
-/// IPC event delivery when the window is covered by another window—breaking
-/// global hotkey detection.
+/// The worker's stop signal. Dropping the sender makes its `recv_timeout`
+/// return at once, so shutdown does not wait out a backoff delay.
+fn stop_channel() -> &'static Mutex<Option<Sender<()>>> {
+    static STOP: OnceLock<Mutex<Option<Sender<()>>>> = OnceLock::new();
+    STOP.get_or_init(|| Mutex::new(None))
+}
+
+/// Starts the worker that periodically re-asserts WebView visibility while the
+/// hosting window is unfocused or hidden. This counters WebView2's automatic
+/// occlusion detection, which would otherwise freeze JS execution and IPC
+/// event delivery when the window is covered, breaking global hotkey detection.
 pub fn start_webview_keepalive(app_handle: &tauri::AppHandle) {
     static STARTED: OnceLock<()> = OnceLock::new();
     let handle = app_handle.clone();
     STARTED.get_or_init(|| {
-        thread::spawn(move || loop {
-            thread::sleep(Duration::from_millis(500));
-            if WEBVIEW_KEEPALIVE_ACTIVE.load(Ordering::Relaxed) {
-                keep_webview_active(&handle, "main");
-            }
-        });
+        let (stop, stopped) = mpsc::channel();
+        *lock(stop_channel()) = Some(stop);
+        let spawned = thread::Builder::new()
+            .name("webview-keepalive".into())
+            .spawn(move || run_keepalive(handle, stopped));
+        if let Err(err) = spawned {
+            log::error!("Failed to start the WebView keepalive worker: {err}");
+        }
     });
+}
+
+/// Stops the keepalive worker, so nothing keeps scheduling work against a
+/// window that is going away.
+pub fn stop_webview_keepalive() {
+    *lock(stop_channel()) = None;
 }
 
 pub fn set_webview_keepalive(active: bool) {
@@ -46,9 +77,30 @@ pub fn set_webview_keepalive(active: bool) {
 /// Using `run_on_main_thread` ensures the `SetIsVisible` call actually takes
 /// effect instead of silently failing from a background thread.
 pub fn keep_webview_active(app_handle: &tauri::AppHandle, label: &str) {
-    if let Some(ww) = app_handle.get_webview_window(label) {
-        let window_for_main_thread = ww.clone();
-        if let Err(err) = ww.run_on_main_thread(move || {
+    match dispatch_keepalive(app_handle, label) {
+        Ok(()) => dispatch_health::note_success(Surface::Keepalive),
+        Err(failure) => {
+            dispatch_health::note_failure(Surface::Keepalive, failure.cause, &failure.detail)
+        }
+    }
+}
+
+/// Why one keepalive dispatch did not reach the event loop.
+struct DispatchFailure {
+    cause: Cause,
+    detail: String,
+}
+
+fn dispatch_keepalive(app_handle: &tauri::AppHandle, label: &str) -> Result<(), DispatchFailure> {
+    let Some(window) = app_handle.get_webview_window(label) else {
+        return Err(DispatchFailure {
+            cause: Cause::TargetGone,
+            detail: format!("no webview window labelled {label}"),
+        });
+    };
+    let window_for_main_thread = window.clone();
+    window
+        .run_on_main_thread(move || {
             if let Err(err) = window_for_main_thread.with_webview(|webview| unsafe {
                 if let Err(err) = webview.controller().SetIsVisible(true) {
                     log::error!("Failed to keep WebView active: {err}");
@@ -56,8 +108,66 @@ pub fn keep_webview_active(app_handle: &tauri::AppHandle, label: &str) {
             }) {
                 log::error!("Failed to access WebView for keepalive: {err}");
             }
-        }) {
-            log::error!("Failed to schedule WebView keepalive: {err}");
+        })
+        .map_err(|err| DispatchFailure {
+            cause: Cause::Dispatch,
+            detail: err.to_string(),
+        })
+}
+
+fn probe_main_thread(app_handle: &tauri::AppHandle) -> Pump {
+    match app_handle
+        .get_webview_window("main")
+        .map(|window| window.hwnd())
+    {
+        Some(Ok(hwnd)) => probe_window(hwnd, PROBE_TIMEOUT),
+        _ => Pump::TargetGone,
+    }
+}
+
+/// The keepalive loop. One instance per process, stopped by
+/// [`stop_webview_keepalive`] or by the window going away.
+fn run_keepalive(handle: tauri::AppHandle, stop: Receiver<()>) {
+    let mut backoff = Backoff::new(KEEPALIVE_INTERVAL, KEEPALIVE_MAX_BACKOFF);
+    let mut liveness = Liveness::new();
+    let mut delay = KEEPALIVE_INTERVAL;
+    let mut probed_at: Option<Instant> = None;
+    loop {
+        match stop.recv_timeout(delay) {
+            Err(RecvTimeoutError::Timeout) => {}
+            // A stop request, or the sender was dropped by shutdown.
+            _ => return,
+        }
+        if !WEBVIEW_KEEPALIVE_ACTIVE.load(Ordering::Relaxed) {
+            delay = KEEPALIVE_INTERVAL;
+            backoff.reset();
+            continue;
+        }
+        match dispatch_keepalive(&handle, "main") {
+            Ok(()) => {
+                dispatch_health::note_success(Surface::Keepalive);
+                backoff.reset();
+                delay = KEEPALIVE_INTERVAL;
+            }
+            Err(failure) => {
+                dispatch_health::note_failure(Surface::Keepalive, failure.cause, &failure.detail);
+                if failure.cause == Cause::TargetGone {
+                    WEBVIEW_KEEPALIVE_ACTIVE.store(false, Ordering::Relaxed);
+                    return;
+                }
+                delay = backoff.delay();
+            }
+        }
+        if probed_at.is_none_or(|at| at.elapsed() >= PROBE_INTERVAL) {
+            probed_at = Some(Instant::now());
+            let pump = probe_main_thread(&handle);
+            if let Some(report) = liveness.observe(pump) {
+                log::log!(report.level, "{}", report.line);
+            }
+            if pump == Pump::TargetGone {
+                WEBVIEW_KEEPALIVE_ACTIVE.store(false, Ordering::Relaxed);
+                return;
+            }
         }
     }
 }

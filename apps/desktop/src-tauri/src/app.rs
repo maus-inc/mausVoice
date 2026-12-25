@@ -679,12 +679,16 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         RunEvent::ExitRequested { .. } => {
             save_main_window_state(app_handle);
             release_held_microphone(app_handle);
+            #[cfg(target_os = "windows")]
+            crate::platform::window::stop_webview_keepalive();
             if let Err(err) = crate::platform::keyboard::stop_key_listener() {
                 log::error!("Failed to stop keyboard listener on exit: {err}");
             }
         }
         RunEvent::Exit => {
             save_main_window_state(app_handle);
+            #[cfg(target_os = "windows")]
+            crate::platform::window::stop_webview_keepalive();
             // Belt and braces: `ExitRequested` may never fire on a hard quit,
             // and a stream still open here would keep the device lit until the
             // process is gone.

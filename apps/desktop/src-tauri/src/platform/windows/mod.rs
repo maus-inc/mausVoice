@@ -1,5 +1,6 @@
 pub mod accessibility;
 pub mod compositor;
+pub(crate) mod dispatch_probe;
 pub mod init;
 pub mod input;
 pub mod jab;

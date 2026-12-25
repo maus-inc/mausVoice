@@ -394,6 +394,26 @@ Closing the gap in the payload means adding `libunistring2` to the sysroot and
 placing `libpulsecommon-16.1.so` beside `libpulse.so.0`, so the linker resolves
 the `DT_NEEDED` chain without the symlink.
 
+### G40 (open). The payload carries Rust 1.88.0, and the repository pins 1.97.0
+
+`rust-toolchain.toml` pins `channel = "1.97.0"`, the floor the Tauri 2.13 line enforces
+through `cargo-platform` 0.3.5. `vendor/sandbox-toolchain` still ships the 1.88.0
+components and a crate vendor tree resolved against the pre-2.13 lockfiles, so it cannot
+build this tree at all: 1.88.0 refuses every crate that declares a `rust-version` above
+it, and the vendor tree does not contain `tauri` 2.13.1, `tao` 0.38 or the other crates the
+migrated lockfiles resolve.
+
+`setup-toolchain.sh` compares the payload's channel with the pin and stops with both
+versions named, which is the intended behaviour rather than a defect. Until the branch is
+rebuilt at 1.97.0, a restricted Linux sandbox cannot run `cargo fmt`, `cargo clippy`,
+`cargo test` or `cargo check --target` for any of the seven workspaces, and must report
+those gates as not run with this gap number.
+
+Closing the gap means rebuilding the branch per `docs/sandbox-toolchain-vendor-spec.md`
+at the pinned channel, re-resolving the crate vendor tree against the migrated lockfiles,
+and adding the `x86_64-pc-windows-gnu` standard library at the same channel. A host with
+direct network access runs rustup and the crates.io registry instead and is not affected.
+
 ## Accepted environment limits
 
 These constraints belong to the sandbox runtime itself and cannot be closed by vendoring files. Report them explicitly when a change depends on them, and verify them on CI or a developer machine.

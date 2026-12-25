@@ -91,10 +91,12 @@ Two things make this a *recreation*, not a copy:
    Releases at build time** (`sherpa-onnx-sys` and `packages/rust_transcription`).
    Those downloads are the reason the reference branch's contents are necessary but
    **not sufficient** here.
-2. The reference branch pins **Rust 1.89.0**. mausVoice pins **Rust 1.88.0** in
-   `rust-toolchain.toml`, deliberately, with a comment explaining that current stable
-   fails `cargo clippy -- -D warnings` and `cargo test --lib` on this crate. Ship
-   1.88.0. See §3.1 for the one risk that creates and how to detect it.
+2. The reference branch pins **Rust 1.89.0**. mausVoice pins the channel in
+   `rust-toolchain.toml`, currently **Rust 1.97.0**, because the Tauri 2.13 line it
+   depends on declares `rust-version` floors up to 1.97 through `cargo-platform` 0.3.5.
+   Read the channel from that file and ship exactly it. See §3.1 for the risk a mismatch
+   creates, and `docs/decisions/windows-dispatch-stall-tauri-2-13.md` for why the pin
+   moved off 1.88.0.
 
 Section 12 is a decision list. Read it before you start; three of the decisions change
 what you build.
@@ -232,20 +234,28 @@ toolchain (CARGO_HOME/RUSTUP_HOME for local gates). Never committed") and `/temp
 `rust-toolchain.toml` (repo root):
 
 ```toml
-# Pin the desktop clippy/test toolchain. Latest stable started failing
-# `cargo clippy -- -D warnings` and `cargo test --lib` on this crate
-# (exit 101) across Linux/macOS/Windows. 1.88 is new enough for Tauri 2
-# and old enough to avoid the current stable lint/API churn.
+# Pin the desktop clippy/test toolchain. The Tauri 2.13 line raises the floor:
+# cargo-platform 0.3.5 declares 1.97, tao 0.38 and tauri 2.13 declare 1.92, and
+# tauri-plugin-dialog 2.9 declares 1.94.
 [toolchain]
-channel = "1.88.0"
+channel = "1.97.0"
 components = ["clippy", "rustfmt"]
 ```
 
-→ **Ship Rust 1.88.0**, components `rustc`, `rust-std`, `cargo`, `rustfmt`, `clippy`.
+→ **Ship the channel `rust-toolchain.toml` names, 1.97.0 today**, components `rustc`,
+`rust-std`, `cargo`, `rustfmt`, `clippy`. Read the channel from the file rather than
+copying the number, because `setup-toolchain.sh` compares the payload's channel with that
+pin and stops when they differ.
+
+Correction, 2026-12-25. This section used to say "Ship Rust 1.88.0", and every `1.88.0`
+below is that older value. The Tauri 2.13 migration moved the pin to 1.97.0 and the reason
+is recorded in `docs/decisions/windows-dispatch-stall-tauri-2-13.md`. Substitute the pin
+wherever the recipes below show a version, and note that the crate vendor tree must be
+re-resolved against the migrated lockfiles, not copied from the previous payload.
 
 Every CI job installs with `dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable`,
-but rustup honours the in-repo `rust-toolchain.toml`, so CI effectively runs 1.88.0.
-Matching the pin is what keeps `cargo clippy -- -D warnings` green.
+but rustup honours the in-repo `rust-toolchain.toml`, so CI effectively runs the pinned
+channel. Matching the pin is what keeps `cargo clippy -- -D warnings` green.
 
 **The risk, and how to detect it.** None of the seven `Cargo.lock` files carry
 `rust-version` fields (measured: zero matches — the resolver here is not MSRV-aware, so
@@ -253,13 +263,14 @@ the lockfile records nothing). That means you **cannot** read the MSRV floor out
 lock the way the reference branch could (its README names `notify-rust@4.18.0` as the
 only crate demanding 1.89). mausVoice has no `notify-rust` at all. So:
 
-- Build the 1.88.0 payload.
-- **Then** run gate G-1 (§10). If any crate fails with
-  `package X requires rustc 1.NN or newer`, that is your MSRV floor: rebuild the branch
-  with that channel, record the crate name and required version in `README.md` under
-  "Things the consumer must know", and note whether `--ignore-rust-version` is needed
-  instead. Do not silently ship a newer toolchain than `rust-toolchain.toml` names —
-  it changes clippy results, which is the whole reason the pin exists.
+- Build the payload at the channel `rust-toolchain.toml` names.
+- **Then** run gate G-1 (§10). A crate that fails with
+  `package X requires rustc 1.NN or newer` means the pin is below the graph's floor, so
+  the pin moves and the payload is rebuilt at the new channel. Record the crate name and
+  the required version in `README.md` under "Things the consumer must know". Do not pass
+  `--ignore-rust-version`, and do not ship a channel other than the one
+  `rust-toolchain.toml` names, because `setup-toolchain.sh` compares the two and stops on
+  a mismatch.
 
 ### 3.2 The seven Cargo workspaces
 
@@ -448,7 +459,7 @@ Two **defects in the reference branch to not copy**:
 
 | Group | Reference (packed) | mausVoice estimate (packed) | Why it moves |
 | --- | --- | --- | --- |
-| G1 Rust toolchain | 123 MB (1.33 GB on disk) | ~123 MB | Same five components, 1.88.0 instead of 1.89.0 |
+| G1 Rust toolchain | 123 MB (1.33 GB on disk) | ~123 MB | Same five components, at the channel `rust-toolchain.toml` pins instead of 1.89.0 |
 | G2 cargo vendor | 99 MB / 759 crates (344 MB on disk) | **~170–230 MB / 1124 packages** | 1.48× the packages; `windows` 0.58 **and** 0.61.3 metadata, `wgpu`, `sqlx`, `ort`, `whisper-rs-sys` (bundles whisper.cpp C++ source), two `bindgen` |
 | G3 sysroot | 304 MB / 496 pkgs (1.30 GB on disk) | **~450–600 MB / ~600–700 pkgs** | adds `clang`+`libclang-dev`+`libllvm*` (~250 MB on disk), `libpulse-dev`, `libasound2-dev`, `libgtk-layer-shell-dev`, `libxdo-dev`, `xvfb`+`xauth`, `imagemagick` |
 | G4 CLI tools | 86 MB | ~86 MB | Same four tools + closure |
@@ -472,26 +483,27 @@ tarball/clone after extraction and to reuse one `CARGO_TARGET_DIR`.
 Build everything inside a **clean `debian:12` container** (bookworm, amd64) so versions
 match the consumer exactly. Do not build on Ubuntu and do not build on the host.
 
-### G1 — Rust 1.88.0 components
+### G1 — Rust toolchain components, at the pinned channel
 
 **Layout**
 
 ```
-rust/toolchain/rustc-1.88.0-x86_64-unknown-linux-gnu.tar.xz
-rust/toolchain/rust-std-1.88.0-x86_64-unknown-linux-gnu.tar.xz
-rust/toolchain/cargo-1.88.0-x86_64-unknown-linux-gnu.tar.xz
-rust/toolchain/rustfmt-1.88.0-x86_64-unknown-linux-gnu.tar.xz
-rust/toolchain/clippy-1.88.0-x86_64-unknown-linux-gnu.tar.xz
-rust/toolchain/channel-rust-1.88.0.toml
+rust/toolchain/rustc-<V>-x86_64-unknown-linux-gnu.tar.xz
+rust/toolchain/rust-std-<V>-x86_64-unknown-linux-gnu.tar.xz
+rust/toolchain/cargo-<V>-x86_64-unknown-linux-gnu.tar.xz
+rust/toolchain/rustfmt-<V>-x86_64-unknown-linux-gnu.tar.xz
+rust/toolchain/clippy-<V>-x86_64-unknown-linux-gnu.tar.xz
+rust/toolchain/channel-rust-<V>.toml
 ```
 
-**Source.** `https://static.rust-lang.org/dist/<component>-1.88.0-x86_64-unknown-linux-gnu.tar.xz`
-and `https://static.rust-lang.org/dist/channel-rust-1.88.0.toml`.
+**Source.** `https://static.rust-lang.org/dist/<component>-<V>-x86_64-unknown-linux-gnu.tar.xz`
+and `https://static.rust-lang.org/dist/channel-rust-<V>.toml`, where `<V>` is the channel
+`rust-toolchain.toml` pins.
 
 **Recipe**
 
 ```bash
-V=1.88.0; T=x86_64-unknown-linux-gnu
+V=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml); T=x86_64-unknown-linux-gnu
 mkdir -p out/rust/toolchain
 for c in rustc rust-std cargo rustfmt clippy; do
   curl -fSL --retry 3 -o "out/rust/toolchain/$c-$V-$T.tar.xz" \
@@ -501,18 +513,19 @@ curl -fSL --retry 3 -o "out/rust/toolchain/channel-rust-$V.toml" \
   "https://static.rust-lang.org/dist/channel-rust-$V.toml"
 ```
 
-**Provenance you must record in `README.md`.** `channel-rust-1.88.0.toml` publishes an
+**Provenance you must record in `README.md`.** `channel-rust-$V.toml` publishes an
 `xz_hash` per component. Verify each downloaded file against it and print the table,
 exactly as the reference README does:
 
 ```bash
 python3 - <<'PY'
 import tomllib, hashlib, pathlib
-d = tomllib.load(open("out/rust/toolchain/channel-rust-1.88.0.toml","rb"))
+import sys; V = sys.argv[1] if len(sys.argv) > 1 else "1.97.0"
+d = tomllib.load(open(f"out/rust/toolchain/channel-rust-{V}.toml","rb"))
 for pkg in ("rustc","rust-std","cargo","rustfmt","clippy"):
     want = d["pkg"][pkg]["target"]["x86_64-unknown-linux-gnu"]["available"]
     xz   = d["pkg"][pkg]["target"]["x86_64-unknown-linux-gnu"]["xz_hash"]
-    p = pathlib.Path(f"out/rust/toolchain/{pkg}-1.88.0-x86_64-unknown-linux-gnu.tar.xz")
+    p = pathlib.Path(f"out/rust/toolchain/{pkg}-{V}-x86_64-unknown-linux-gnu.tar.xz")
     got = hashlib.sha256(p.read_bytes()).hexdigest()
     print(f"{pkg:10s} available={want} {'MATCH' if got==xz else 'MISMATCH'}")
     print(f"           upstream xz_hash {xz}")
@@ -520,22 +533,22 @@ for pkg in ("rustc","rust-std","cargo","rustfmt","clippy"):
 PY
 ```
 
-**Verification.** Each tarball contains `<component>-1.88.0-x86_64-unknown-linux-gnu/install.sh`.
+**Verification.** Each tarball contains `<component>-<V>-x86_64-unknown-linux-gnu/install.sh`.
 Install into a scratch prefix and confirm:
 
 ```bash
-P=$(mktemp -d); for t in out/rust/toolchain/*-1.88.0-*.tar.xz; do
+P=$(mktemp -d); for t in out/rust/toolchain/*-$V-*.tar.xz; do
   d=$(mktemp -d); tar xJf "$t" -C "$d"; "$d"/*/install.sh --prefix="$P" --disable-ldconfig; rm -rf "$d"
 done
 PATH="$P/bin:$PATH" LD_LIBRARY_PATH="$P/lib" bash -c 'rustc --version; cargo --version; cargo clippy --version; cargo fmt --version'
-# expect: rustc 1.88.0 / cargo 1.88.0 / clippy 0.1.88 / rustfmt 1.8.0-stable
+# expect: rustc, cargo and clippy all print the pinned channel
 ```
 
 `--disable-ldconfig` matters: the consumer has no root and no writable
 `/etc/ld.so.conf.d`. `LD_LIBRARY_PATH="$PREFIX/lib"` is required at run time — the
 reference `FETCH.md` sets it and so must yours.
 
-Note `rustc-1.88.0-…tar.xz` is ~82 MB, under the cap; **no component needs splitting**.
+Note `rustc-<V>-…tar.xz` is ~82 MB, under the cap; **no component needs splitting**.
 Verify with `stat -c %s` anyway.
 
 ### G2 — Cargo vendor tree (the union of seven workspaces)
@@ -1360,8 +1373,9 @@ drivers/DRIVERS.txt                     version, build command, sha256
 drivers/chromedriver-152.0.0/           only for the macOS path in wdio.conf.js
 ```
 
-2.1.0 is the current release and needs rustc 1.90, above this repository's 1.88.0 pin, so
-build 2.0.6. Measured on the branch: 24 MB for the group.
+2.1.0 is the current release and needs rustc 1.90, which the 1.97.0 pin satisfies, so a
+rebuild may take 2.1.0 once the WebDriver suite passes against it. The branch carries
+2.0.6 until then. Measured on the branch: 24 MB for the group.
 
 `FETCH.md` step 7c must print the `WebKitWebDriver` path from the extracted sysroot, and the
 branch `README.md` must say whether the end to end suite was run, not only that the binary
@@ -1374,9 +1388,10 @@ Blocks a local type check of code behind `#[cfg(windows)]` and `#[cfg(target_os 
 code.
 
 ```text
-rust/targets/x86_64-pc-windows-msvc/rust-std-1.88.0.tar.xz
-rust/targets/aarch64-apple-darwin/rust-std-1.88.0.tar.xz
-rust/targets/TARGETS.txt                component sha256 from channel-rust-1.88.0.toml
+rust/targets/x86_64-pc-windows-msvc/rust-std-<V>.tar.xz
+rust/targets/x86_64-pc-windows-gnu/rust-std-<V>.tar.xz
+rust/targets/aarch64-apple-darwin/rust-std-<V>.tar.xz
+rust/targets/TARGETS.txt                component sha256 from channel-rust-<V>.toml
 ```
 
 Cargo does not read a standard library out of `rust/targets/`. Install the component into
@@ -1384,8 +1399,8 @@ the toolchain the payload ships, with `rustup target add` from the vendored chan
 direct `--sysroot` whose `lib/rustlib/<target>/` holds the unpacked `rust-std`, and say in
 `FETCH.md` which of the two the consumer gets. `cargo check --target` does not link, so no
 Windows SDK and no macOS SDK is needed. Both
-components come from the same 1.88.0 channel the toolchain already pins, and their hashes are
-listed in `channel-rust-1.88.0.toml`, so the manifest check extends without a new trust
+components come from the same channel the toolchain already pins, and their hashes are
+listed in `channel-rust-<V>.toml`, so the manifest check extends without a new trust
 assumption. Gate it with `cargo check --locked --target x86_64-pc-windows-msvc` in
 `apps/desktop/src-tauri` and in `packages/rust_windows_pill`, and with
 `cargo check --locked --target aarch64-apple-darwin` in `apps/desktop/src-tauri` and
@@ -1500,14 +1515,14 @@ The §6.8.1 one-liner, then `sha256sum -c MANIFEST.sha256`. Zero failures requir
 
 ```bash
 RUST_PREFIX=/tmp/rust-tools; mkdir -p "$RUST_PREFIX"
-for t in /tmp/sandbox-vendor/rust/toolchain/*-1.88.0-*.tar.xz; do
+for t in /tmp/sandbox-vendor/rust/toolchain/*-<V>-*.tar.xz; do
   d=$(mktemp -d); tar xJf "$t" -C "$d"
   "$d"/*/install.sh --prefix="$RUST_PREFIX" --disable-ldconfig; rm -rf "$d"
 done
 export PATH="$RUST_PREFIX/bin:$PATH"
 export LD_LIBRARY_PATH="$RUST_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-rustc --version    # rustc 1.88.0
-cargo --version    # cargo 1.88.0
+rustc --version    # the channel rust-toolchain.toml pins
+cargo --version    # the same channel
 cargo clippy --version
 cargo fmt --version
 ```
@@ -1710,7 +1725,7 @@ Each row cites the workflow that makes it a real gate.
 | G-0d | Tools | `pkg-config`, `cmake`, `patchelf`, `file` run in a clean container with none of them installed, and under `env -i` | §6.4 |
 | G-0e | Sysroot | `pkg-config --modversion` for the ~35 modules in §6.3.5(1) → every one prints a version; record the table | §6.3.5 |
 | G-0f | Sysroot links | the `find -xtype l` / `-lname '/*'` checks and the `gcc` link check | §6.3.5 |
-| **G-1** | Toolchain versions | `rustc/cargo --version` → 1.88.0; `cargo clippy --version`; `cargo fmt --version` | §6.1 |
+| **G-1** | Toolchain versions | `rustc/cargo --version` → the channel `rust-toolchain.toml` pins, 1.97.0 today; `cargo clippy --version`; `cargo fmt --version` | §6.1 |
 | **G-2** | Offline resolve | `CARGO_NET_OFFLINE=true cargo metadata --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --format-version 1 >/dev/null` for **all seven** manifests → exit 0. This is the test that the vendor tree, the git stanza and the path patches all resolve. (`cargo metadata` **is** a built-in, so it honours offline mode — unlike `clippy`.) | §6.2 |
 | **G-3** | fmt (6 crates) | `cd <crate> && cargo fmt --check` for `apps/desktop/src-tauri`, `packages/rust_pill_shared`, `packages/rust_gtk_pill`, `packages/rust_macos_pill`, `packages/rust_windows_pill`, `packages/rust_transcription` | `test-desktop-unit.yml` "Check Rust formatting" — *"Every crate, not just the one the tests below run"* |
 | **G-4** | clippy desktop | `cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo clippy --locked -- -D warnings` | `lint-desktop.yml` "Lint Rust" |
@@ -1761,7 +1776,7 @@ the earlier one.
 | Stage | Work | Depends on | Rough effort |
 | --- | --- | --- | --- |
 | 0 | Clean `debian:12` container; clone mausVoice at the reference commit; record the commit sha | — | 10 min |
-| 1 | **G1** Rust 1.88.0 (5 downloads + hash table) | 0 | 20 min |
+| 1 | **G1** Rust toolchain at the pin (5 downloads + hash table) | 0 | 20 min |
 | 2 | **G4** tools tree | 0 | 45 min |
 | 3 | **G3** sysroot + `fix-sysroot-links.py` + `PKGS.txt` | 2 (needs `patchelf`? no — but needs the same container discipline) | 2–4 h (the symlink fixer is the work) |
 | 4 | **G2** cargo vendor union + config + lockfile hashes | 1 | 45 min |
@@ -1780,10 +1795,12 @@ G-5b fails, everything else is cosmetics.
 
 ## 12. Decisions to settle before you build
 
-**D-1 — Rust channel: 1.88.0 (recommended) vs current stable.**
-`rust-toolchain.toml` pins 1.88.0 and explains why. Ship 1.88.0. If gate G-4 then fails
-on an MSRV error, escalate the channel and document it (§3.1). *Shipping stable would
-silently change clippy output and is exactly what the pin exists to prevent.*
+**D-1 — Rust channel: the pin (settled).** `rust-toolchain.toml` names the channel,
+currently 1.97.0, and the migrated dependency graph cannot build below it because
+`cargo-platform` 0.3.5 declares `rust-version = "1.97"`. Ship the pin, not "current
+stable" and not an older channel. If gate G-4 then fails on an MSRV error, the pin moves
+and the payload is rebuilt at the new channel (§3.1). *Shipping a channel other than the
+pin silently changes clippy output and breaks the comparison `setup-toolchain.sh` makes.*
 
 **D-2 — Build the browser/driver group (G6)?** Recommended **no**. Measured: no
 Playwright; `test:webdriver` is wired into zero workflows; Linux wdio uses
