@@ -224,4 +224,12 @@ describe("ScrollArea", () => {
 
     expect(layout.getTop()).toBe(100);
   });
+
+  it("measures before paint so a short page never paints then collapses the lane", () => {
+    const { root } = mount();
+    // The layout effect reads the viewport before the browser paints. In jsdom
+    // there is no layout, so it reports the lane as not needed straight away
+    // rather than defaulting to a reserved lane and collapsing on the next frame.
+    expect(root.dataset.scrollbarScrollable).toBe("false");
+  });
 });

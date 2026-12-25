@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 
 /** Width of the reserved scrollbar lane, matching the old 10px webkit scrollbar. */
 export const SCROLLBAR_LANE_WIDTH = 12;
@@ -101,6 +101,19 @@ export const useOverlayScrollbar = ({
   hideDelay = SCROLLBAR_HIDE_DELAY_MS,
 }: OverlayScrollbarOptions): { scrollable: boolean } => {
   const [scrollable, setScrollable] = useState(true);
+
+  // Measure before the first paint. Without this a page whose content fits
+  // paints the reserved lane for one frame and then collapses it, shifting the
+  // content sideways on every non-overflowing route.
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const lane = laneRef.current;
+    if (!viewport || !lane) return;
+    setScrollable(
+      viewport.scrollHeight > viewport.clientHeight + 1 &&
+        lane.clientHeight > 0,
+    );
+  }, [laneRef, viewportRef]);
 
   useEffect(() => {
     const root = rootRef.current;
