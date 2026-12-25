@@ -20,6 +20,7 @@ import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
 import { SettingsHighlightContext } from "./settings-highlight";
 import {
   settingsCardContentInset,
+  settingsRowLeadingSlotFloor,
   SettingRowText,
 } from "./setting-row-chassis";
 import { SegmentedControl } from "../common/SegmentedControl";
@@ -34,6 +35,9 @@ const click = (element: Element) =>
   act(() => {
     (element as HTMLElement).click();
   });
+
+// Emotion drops the fallback colour that MUI appends to a theme variable.
+const withoutFallback = (token: string) => token.replace(/,.*\)$/, ")");
 
 describe("SettingRow", () => {
   let container: HTMLDivElement;
@@ -162,7 +166,7 @@ describe("SettingRow", () => {
     expect(getComputedStyle(card).borderTopStyle).toBe("solid");
   });
 
-  it("keeps a described row's glyph on the title line", () => {
+  it("centres the leading slot on the label block for every row kind", () => {
     render(
       <ThemeProvider theme={theme}>
         <SettingGroup title="Rows">
@@ -177,6 +181,13 @@ describe("SettingRow", () => {
             title="Plain"
             icon={<span data-testid="plain-glyph" />}
           />
+          <SettingRow
+            settingKey="controlled"
+            title="Controlled"
+            description="A wide control can wrap beneath this label"
+            icon={<span data-testid="controlled-glyph" />}
+            control={<button type="button">Open</button>}
+          />
           <SettingToggleRow
             settingKey="toggle"
             title="Toggle"
@@ -185,17 +196,42 @@ describe("SettingRow", () => {
             checked
             onChange={() => undefined}
           />
+          <SettingRow
+            settingKey="danger"
+            title="Danger"
+            description="Why it exists"
+            iconTone="danger"
+            icon={<span data-testid="danger-glyph" />}
+          />
         </SettingGroup>
       </ThemeProvider>,
     );
+    const rowOf = (key: string) =>
+      requireElement(container.querySelector(`#setting-${key}`), `${key} row`);
     const slotOf = (key: string) =>
-      requireElement(
-        container.querySelector(`#setting-${key}`)?.firstElementChild,
-        `${key} leading slot`,
+      requireElement(rowOf(key).firstElementChild, `${key} leading slot`);
+    for (const key of [
+      "described",
+      "plain",
+      "controlled",
+      "toggle",
+      "danger",
+    ]) {
+      // The row centres its flex items and the slot carries no per-row
+      // override, so every glyph sits on its label block's vertical axis,
+      // whether the row can wrap a control beneath it or not.
+      expect(getComputedStyle(rowOf(key)).alignItems).toBe("center");
+      expect(getComputedStyle(slotOf(key)).alignSelf).toBe("auto");
+      expect(getComputedStyle(slotOf(key)).minWidth).toBe(
+        `${settingsRowLeadingSlotFloor}px`,
       );
-    expect(getComputedStyle(slotOf("described")).alignSelf).toBe("flex-start");
-    expect(getComputedStyle(slotOf("toggle")).alignSelf).toBe("flex-start");
-    expect(getComputedStyle(slotOf("plain")).alignSelf).toBe("auto");
+    }
+    expect(getComputedStyle(slotOf("danger")).color).toBe(
+      withoutFallback(theme.vars.palette.error.main),
+    );
+    expect(getComputedStyle(slotOf("described")).color).toBe(
+      withoutFallback(theme.vars.palette.text.secondary),
+    );
   });
 
   it("insets and rounds a highlighted search target inside its group", () => {
