@@ -280,6 +280,25 @@ export const recordDisplayPress = ({ lock, display }) => {
 };
 
 /**
+ * Replace this run's press record with its PID once the release is confirmed. The
+ * run still owns the display until it stops, so the lock goes back to the PID it
+ * holds; a removed lock would let another run take a display that is still in use.
+ * `releaseArtifactDir` then removes it at the end, as it does for any other run.
+ * Throws when the record cannot be replaced, and the caller keeps the quarantine.
+ */
+export const clearDisplayPress = ({ lock }) => {
+  const staged = `${lock}.${process.pid}.tmp`;
+  try {
+    writeFileSync(staged, String(process.pid));
+    renameSync(staged, lock);
+  } catch (error) {
+    rmSync(staged, { force: true });
+    throw error;
+  }
+  return { lock, quarantinedHere: false };
+};
+
+/**
  * Whether a failed button release on this display can be ignored, because nothing
  * is left on the display to hold the button. The display's own answer decides it:
  *  - `owned` is false for a display another owner started, which is not ours to clear;

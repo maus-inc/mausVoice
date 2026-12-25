@@ -4755,7 +4755,9 @@ describe("native gesture adapter contracts", () => {
     );
     // Pill choices are sent while the delivery lock is held. On Unix a stalled pill
     // must fail within a budget instead of holding that lock for ever.
-    const pillProcessSource = readRaw("apps/desktop/src-tauri/src/pill_process.rs");
+    const pillProcessSource = readRaw(
+      "apps/desktop/src-tauri/src/pill_process.rs",
+    );
     assert.match(
       pillProcessSource,
       /const PILL_WRITE_BUDGET: std::time::Duration = std::time::Duration::from_secs\(1\);/,

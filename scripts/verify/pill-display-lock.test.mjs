@@ -15,7 +15,9 @@ import { test } from "node:test";
 import {
   displayStoppedForRelease,
   finishDisplayLock,
+  clearDisplayPress,
   recordDisplayPress,
+  releaseArtifactDir,
 } from "./lib/harness.mjs";
 
 const DISPLAY = ":99";
@@ -186,4 +188,26 @@ test("a press is refused when its record cannot be written", () => {
   const lock = join(dir, "missing", "display.lock");
   assert.throws(() => recordDisplayPress({ lock, display: DISPLAY }));
   assert.equal(existsSync(lock), false);
+});
+
+test("a completed drag hands its lock back to this run, so the normal cleanup removes it", () => {
+  const lock = ownLock();
+  const recorded = recordDisplayPress({ lock, display: DISPLAY });
+  // The release was confirmed, so the press record is replaced by this run's PID.
+  const cleared = clearDisplayPress({ lock: recorded.lock });
+  assert.equal(cleared.quarantinedHere, false);
+  assert.equal(readFileSync(lock, "utf8"), String(process.pid));
+  // The end-of-recording cleanup removes a lock that holds this run's PID.
+  releaseArtifactDir(lock);
+  assert.equal(existsSync(lock), false);
+});
+
+test("without the clear, the end-of-recording cleanup leaves the press record behind", () => {
+  // The defect the clear prevents: a record left by a completed drag is not removed
+  // by the cleanup, and the next run refuses the display.
+  const lock = ownLock();
+  recordDisplayPress({ lock, display: DISPLAY });
+  releaseArtifactDir(lock);
+  assert.equal(existsSync(lock), true);
+  assert.match(readFileSync(lock, "utf8"), /^QUARANTINED:/);
 });

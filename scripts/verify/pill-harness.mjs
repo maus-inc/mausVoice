@@ -41,6 +41,7 @@ import {
   claimArtifactDir,
   lockRootFor,
   claimLock,
+  clearDisplayPress,
   recordDisplayPress,
   finishDisplayLock,
   listBundled,
@@ -1370,6 +1371,22 @@ const runDrag = async (drag) => {
     // Only now is nothing pressed: the tracker has to outlive the `try` so a signal
     // arriving mid-gesture can still release it.
     heldButton = null;
+  }
+  // Reaching this line means the release was confirmed, because a failed release
+  // raises inside the `finally`. The press record is replaced by this run's PID, so
+  // the normal cleanup at the end of the recording removes the lock. Left as it is,
+  // the record would stay after the run forgot the lock path, and the next
+  // recording on this display would refuse to start.
+  if (displayLock && displayQuarantinedHere) {
+    try {
+      displayQuarantinedHere = clearDisplayPress({
+        lock: displayLock,
+      }).quarantinedHere;
+    } catch (error) {
+      say(
+        `could not clear the press record on display ${DISPLAY}: ${error.message}. The display stays locked until it is reset.`,
+      );
+    }
   }
   const heldMs = performance.now() - pressedAt;
   if (gestureError) fail(gestureError.message);

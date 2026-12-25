@@ -123,6 +123,10 @@ it("brackets the real button commands and stores the measured hold in the timeli
   // The press is recorded on the display lock before the button goes down.
   const record = found(drag, "recordDisplayPress({");
   assert.ok(press < record && record < down);
+  // A confirmed release hands the lock back to this run before the gesture is judged.
+  const clear = found(drag, "clearDisplayPress({");
+  const heldAt = found(drag, "const heldMs = performance.now() - pressedAt");
+  assert.ok(up < clear && clear < heldAt);
   const reap = source.slice(
     source.indexOf("const reap ="),
     source.indexOf("// The button this process pressed"),
