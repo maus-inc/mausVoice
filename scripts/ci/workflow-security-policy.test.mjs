@@ -68,6 +68,15 @@ const topLevelPermissionsAreDefaultDeny = (source) => {
   );
 };
 
+// A YAML scalar as GitHub reads it: the quotes around a quoted scalar and a
+// trailing ` #` comment are not part of the value. Without this, `name: Fallow`
+// and `name: "Fallow"` look like two identities, and a group that names
+// `github.ref` only inside a comment satisfies the checks below.
+const scalar = (value) => {
+  const quoted = /^(["'])(.*?)\1/.exec(value);
+  return quoted ? quoted[2] : value.replace(/\s+#.*$/, "").trim();
+};
+
 // The workflow-level `concurrency:` block, read as `{ group, cancelInProgress }`.
 // Only the key at column 0 counts: a job-level `concurrency:` has the same name
 // and a narrower meaning. Both values are read from the block form the workflow
@@ -75,17 +84,27 @@ const topLevelPermissionsAreDefaultDeny = (source) => {
 // absent instead of failing on `undefined`.
 const concurrencyOf = (source) => {
   const block = /^concurrency:[ \t]*\n((?: {2}.*\n)+)/m.exec(source)?.[1] ?? "";
-  const value = (key) =>
-    new RegExp(`^ {2}${key}:[ \\t]*(\\S.*)$`, "m").exec(block)?.[1]?.trim() ??
-    null;
+  const value = (key) => {
+    const raw = new RegExp(`^ {2}${key}:[ \\t]*(\\S.*)$`, "m").exec(block)?.[1];
+    return raw === undefined ? null : scalar(raw);
+  };
   return {
     group: value("group"),
     cancelInProgress: value("cancel-in-progress"),
   };
 };
 
-const workflowName = (source) =>
-  /^name:[ \t]*(\S.*)$/m.exec(source)?.[1]?.trim();
+const workflowName = (source) => {
+  const raw = /^name:[ \t]*(\S.*)$/m.exec(source)?.[1];
+  return raw === undefined ? null : scalar(raw);
+};
+
+// The pull request number is defined only on these events, so a group built from
+// it needs `github.ref` as a fallback everywhere else.
+const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
+
+const needsRef = (triggers) =>
+  triggers.some((trigger) => !PULL_REQUEST_EVENTS.has(trigger));
 
 // Whole-line comments removed, so a rule about the code is judged on the code.
 // The workflow files explain themselves in prose, and a comment that names a
@@ -198,13 +217,15 @@ describe("workflow concurrency", () => {
       /github\.event\.pull_request\.number|github\.ref/,
       `${file} group is not scoped to a pull request or branch`,
     );
-    // On a push the pull request number is empty, so a group without `ref`
-    // would put every branch in one group and cancel unrelated branches.
-    if (triggerKeys(source).includes("push")) {
+    // On a push, a dispatch or a schedule the pull request number is empty, so a
+    // group without `ref` would put every branch in one group and cancel
+    // unrelated branches.
+    const triggers = triggerKeys(source);
+    if (needsRef(triggers)) {
       assert.match(
         group,
         /github\.ref/,
-        `${file} runs on push but its group omits github.ref`,
+        `${file} runs on ${triggers.join(", ")} but its group omits github.ref`,
       );
     }
     assert.equal(
@@ -446,6 +467,24 @@ describe("policy parser edge cases", () => {
       group: null,
       cancelInProgress: null,
     });
+  });
+
+  it("ignores a trailing comment on a group line", () => {
+    const source =
+      "concurrency:\n  group: ${{ github.workflow }} # -${{ github.ref }}\n  cancel-in-progress: true\n";
+    assert.equal(concurrencyOf(source).group, "${{ github.workflow }}");
+  });
+
+  it("normalizes a quoted workflow name", () => {
+    assert.equal(workflowName('name: "Fallow"\n'), "Fallow");
+    assert.equal(workflowName("name: 'Fallow'\n"), "Fallow");
+  });
+
+  it("requires a ref scope for every trigger except a pull request", () => {
+    assert.equal(needsRef(["pull_request"]), false);
+    assert.equal(needsRef(["pull_request_target"]), false);
+    assert.equal(needsRef(["pull_request", "workflow_dispatch"]), true);
+    assert.equal(needsRef(["schedule"]), true);
   });
 
   it("does not borrow the next checkout's persist-credentials", () => {
