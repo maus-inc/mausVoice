@@ -88,11 +88,15 @@ vi.mock("../utils/log.utils", () => ({
   }),
 }));
 
-vi.mock("./user.actions", () => ({
-  activateAndSelectTone: vi.fn(),
-  setSelectedToneId: (toneId: string, lease?: LocalDataWriteLease) =>
-    setSelectedToneIdMock(toneId, lease),
-}));
+vi.mock("./user.actions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./user.actions")>();
+  return {
+    ...actual,
+    activateAndSelectTone: vi.fn(),
+    setSelectedToneId: (toneId: string, lease?: LocalDataWriteLease) =>
+      setSelectedToneIdMock(toneId, lease),
+  };
+});
 
 import { activateAndSelectTone } from "./user.actions";
 
