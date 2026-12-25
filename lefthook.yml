@@ -33,6 +33,9 @@ pre-commit:
       env:
         TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
       run: |
+        # Without -e a failed generator is masked: the diff below passes when the
+        # committed file is unchanged, so the hook would report success.
+        set -e
         pnpm gen:bindings
         git diff --exit-code -- packages/desktop-native-apis/src/bindings.ts \
           || { echo "bindings.ts is stale. Commit the output of pnpm gen:bindings."; exit 1; }
