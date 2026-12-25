@@ -32,7 +32,7 @@ export type ScrollAreaProps = {
   sx?: SxProps<Theme>;
   /** Padding and flex rules for the scrolling viewport itself. */
   viewportSx?: SxProps<Theme>;
-  /** Receives the scrolling element, which is the element that scrolls. */
+  /** The scrolling element, so callers can read or set scroll position. */
   viewportRef?: Ref<HTMLDivElement>;
   onScroll?: UIEventHandler<HTMLDivElement>;
   /** Extra string data attributes for the viewport (tests, markers). */
@@ -158,7 +158,6 @@ export const ScrollArea = ({
               opacity: 0,
               pointerEvents: "auto",
               touchAction: "none",
-              willChange: "opacity, transform",
               transition: reduceMotion
                 ? "none"
                 : `${cssTransition("opacity")}, ${cssTransition("background-color")}`,

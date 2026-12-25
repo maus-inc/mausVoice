@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 
-/** Width of the reserved scrollbar lane, matching the old 10px webkit scrollbar. */
+/** Width of the reserved scrollbar lane; wider than the old 10px webkit bar so the thumb has room. */
 export const SCROLLBAR_LANE_WIDTH = 12;
-/** Visible thumb width inside the lane. */
 export const SCROLLBAR_THUMB_WIDTH = 6;
 /** A thumb shorter than this is hard to grab, so it never shrinks past it. */
 export const SCROLLBAR_MIN_THUMB_HEIGHT = 28;
@@ -202,6 +201,7 @@ export const useOverlayScrollbar = ({
     };
 
     const onLanePointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
       if (!measure()) return;
       setVisible(true);
       // A press on the thumb itself is handled by the thumb's own handler.
@@ -236,19 +236,20 @@ export const useOverlayScrollbar = ({
 
       const startY = event.clientY;
       const startScroll = viewport.scrollTop;
-      const trackHeight = lane.clientHeight;
-      const { height } = computeThumbGeometry({
-        scrollTop: viewport.scrollTop,
-        scrollHeight: viewport.scrollHeight,
-        clientHeight: viewport.clientHeight,
-        trackHeight,
-      });
-      const maxOffset = trackHeight - height;
-      const maxScroll = viewport.scrollHeight - viewport.clientHeight;
 
       const onMove = (moveEvent: PointerEvent) => {
         if (moveEvent.pointerId !== event.pointerId) return;
         const delta = moveEvent.clientY - startY;
+        // Re-read the range each move so content that grows mid-drag stays
+        // reachable; with a stable range this is the same mapping as at start.
+        const { height } = computeThumbGeometry({
+          scrollTop: viewport.scrollTop,
+          scrollHeight: viewport.scrollHeight,
+          clientHeight: viewport.clientHeight,
+          trackHeight: lane.clientHeight,
+        });
+        const maxOffset = lane.clientHeight - height;
+        const maxScroll = viewport.scrollHeight - viewport.clientHeight;
         const ratio = maxOffset > 0 ? delta / maxOffset : 0;
         const next = startScroll + ratio * maxScroll;
         viewport.scrollTop = Math.min(maxScroll, Math.max(0, next));
@@ -271,7 +272,21 @@ export const useOverlayScrollbar = ({
       thumb.addEventListener("pointercancel", finish);
     };
 
+    const onLaneWheel = (event: WheelEvent) => {
+      const page = viewport.clientHeight;
+      const delta =
+        event.deltaMode === 1
+          ? event.deltaY * 16
+          : event.deltaMode === 2
+            ? event.deltaY * page
+            : event.deltaY;
+      if (delta === 0) return;
+      event.preventDefault();
+      viewport.scrollTop += delta;
+    };
+
     viewport.addEventListener("scroll", onScroll, { passive: true });
+    lane.addEventListener("wheel", onLaneWheel, { passive: false });
     lane.addEventListener("pointerenter", onLaneEnter);
     lane.addEventListener("pointerleave", onLaneLeave);
     lane.addEventListener("pointerdown", onLanePointerDown);
@@ -281,7 +296,10 @@ export const useOverlayScrollbar = ({
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => {
         if (!measure()) return;
-        if (now() - lastScrollAt < hideDelay) setVisible(true);
+        if (lastScrollAt > 0 && now() - lastScrollAt < hideDelay) {
+          setVisible(true);
+          armHide();
+        }
       });
       resizeObserver.observe(viewport);
       const content = viewport.firstElementChild;
@@ -299,7 +317,10 @@ export const useOverlayScrollbar = ({
         mutationTimer = window.setTimeout(() => {
           mutationTimer = undefined;
           if (!measure()) return;
-          if (now() - lastScrollAt < hideDelay) setVisible(true);
+          if (lastScrollAt > 0 && now() - lastScrollAt < hideDelay) {
+            setVisible(true);
+            armHide();
+          }
         }, CONTENT_RECHECK_MS);
       });
       mutationObserver.observe(viewport, {
@@ -322,6 +343,7 @@ export const useOverlayScrollbar = ({
       lane.removeEventListener("pointerenter", onLaneEnter);
       lane.removeEventListener("pointerleave", onLaneLeave);
       lane.removeEventListener("pointerdown", onLanePointerDown);
+      lane.removeEventListener("wheel", onLaneWheel);
       thumb.removeEventListener("pointerdown", onThumbPointerDown);
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();

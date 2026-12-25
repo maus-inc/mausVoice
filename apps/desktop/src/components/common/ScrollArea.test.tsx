@@ -193,6 +193,42 @@ describe("ScrollArea", () => {
     expect(layout.getTop()).toBe(500);
   });
 
+  it("ignores a non-primary press on the track", () => {
+    const { viewport, lane } = mount();
+    const layout = stubLayout(viewport, lane, {
+      scrollHeight: 1000,
+      clientHeight: 500,
+    });
+    flush();
+
+    act(() => {
+      lane.dispatchEvent(
+        pointerEvent("pointerdown", { button: 2, clientY: 480 }),
+      );
+    });
+    expect(layout.getTop()).toBe(0);
+  });
+
+  it("forwards wheel input over the lane to the viewport", () => {
+    const { viewport, lane } = mount();
+    const layout = stubLayout(viewport, lane, {
+      scrollHeight: 1000,
+      clientHeight: 500,
+    });
+    flush();
+
+    act(() => {
+      lane.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaY: 120,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(layout.getTop()).toBe(120);
+  });
+
   it("drags the thumb to move the viewport proportionally", () => {
     const { viewport, lane, thumb } = mount();
     const layout = stubLayout(viewport, lane, {
