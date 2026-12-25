@@ -20,8 +20,8 @@ On Windows and Linux, the row's overflow menu also exposes a per-app paste bindi
 
 ## Manual mode and Automatic style loading
 
-Manual mode normally uses the currently selected style. When **Settings → AI and processing → Automatic style loading** is on, starting an ordinary dictation makes a best-effort, non-blocking attempt to load the style previously stored for the focused app. When dictation ends, the current manual style is saved back to that app target. Turn the switch off if one manual choice should remain fixed as you move between apps.
+Manual mode normally uses the currently selected style. When **Settings → AI and processing → Automatic style loading** is on, starting an ordinary dictation makes a best-effort attempt to load the style previously stored for the focused app. When dictation ends, the current manual style is saved back to that app target. Turn the switch off if one manual choice should remain fixed as you move between apps.
 
-Automatic loading applies only in Manual mode and ordinary dictation, not Assistant recording or the onboarding override. Because lookup is asynchronous, focus changes during startup can make the current selection the safer source of truth.
+The app's remembered style does not replace a style you choose. An earlier dictation stored it, so loading it at the next start would undo your newer choice. mausVoice keeps your choice, and the dictation that follows saves it as that app's style. The remembered style applies again once it matches your choice, or after you assign a style in Writing Styles. Automatic loading applies only in Manual mode and ordinary dictation, not Assistant recording or the onboarding override.
 
 Foreground-app detection is best-effort. Elevated windows, remote desktops, sandboxes, unusual window managers, and fast focus changes can produce an unknown or different app name. If output uses the wrong style, inspect the app row, keep focus on the destination through release, or use Manual mode with automatic loading off.

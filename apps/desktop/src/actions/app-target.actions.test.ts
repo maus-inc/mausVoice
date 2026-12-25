@@ -12,16 +12,20 @@ import {
 import { createDefaultPreferences } from "./user-actions-core";
 import {
   clearDeletedToneAssignments,
+  loadManualStyleForCurrentApp,
   saveManualStyleForApp,
   loadAppTargets,
   setAppTargetTone,
   setAppTargetTypingSpeed,
   setAppTargetInsertionMethod,
 } from "./app-target.actions";
+import type { ManualStyleAtStop } from "./app-target.actions";
+import { selectManualStyleNow } from "./user-style.actions";
 
-const { upsertAppTargetMock, listAppTargetsMock, getLoggerMock } = vi.hoisted(
-  () => ({
+const { upsertAppTargetMock, listAppTargetsMock, getLoggerMock, invokeMock } =
+  vi.hoisted(() => ({
     listAppTargetsMock: vi.fn<() => Promise<AppTarget[]>>(),
+    invokeMock: vi.fn<(command: string) => Promise<unknown>>(),
     upsertAppTargetMock: vi.fn(
       (
         params: {
@@ -53,13 +57,21 @@ const { upsertAppTargetMock, listAppTargetsMock, getLoggerMock } = vi.hoisted(
       warning: vi.fn(),
       error: vi.fn(),
     },
-  }),
-);
+  }));
+
+vi.mock("@tauri-apps/api/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/core")>();
+  return { ...actual, invoke: invokeMock };
+});
 
 vi.mock("../repos", () => ({
   getAppTargetRepo: () => ({
     upsertAppTarget: upsertAppTargetMock,
     listAppTargets: listAppTargetsMock,
+  }),
+  getUserRepo: () => ({
+    setMyUser: vi.fn((user: unknown) => Promise.resolve(user)),
+    getMyUser: vi.fn(() => Promise.resolve(null)),
   }),
   getStorageRepo: () => ({ getString: vi.fn(), setString: vi.fn() }),
 }));
@@ -128,6 +140,16 @@ beforeEach(() => {
   );
 });
 
+const atStop = (
+  toneId: string | null,
+  overrides: Partial<ManualStyleAtStop> = {},
+): ManualStyleAtStop => ({
+  toneId,
+  stylingMode: "manual",
+  choiceVersion: getAppState().local.explicitManualStyleChoiceVersion,
+  ...overrides,
+});
+
 const seededUser = () => {
   const user = getAppState().userById[LOCAL_USER_ID];
   if (!user) throw new Error("seedAppTarget must run first");
@@ -177,11 +199,63 @@ describe("saveManualStyleForApp", () => {
     seedAppTarget(target);
     seededUser().selectedToneId = "email";
 
-    await saveManualStyleForApp({ ...target, toneId: "default" }, "formal");
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      atStop("formal"),
+    );
 
     expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({ id: "app-1", toneId: "formal" }),
     );
+  });
+  it("keeps a repeat pick of the same style made while the stop save was queued", async () => {
+    // Comparing style ids cannot tell a repeat pick from the choice the save was
+    // started for, so the newer pick must keep its protection.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+    selectManualStyleNow("email", "explicit");
+    let release!: (target: AppTarget) => void;
+    const pending = new Promise<AppTarget>((resolve) => {
+      release = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(() => pending);
+    const save = saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      atStop("email"),
+    );
+    try {
+      await vi.waitFor(() =>
+        expect(upsertAppTargetMock).toHaveBeenCalledTimes(1),
+      );
+      selectManualStyleNow("email", "explicit");
+      release({ ...target, toneId: "email" });
+      await save;
+      expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+      expect(getAppState().local.explicitManualStyleChoiceVersion).toBe(2);
+    } finally {
+      release({ ...target, toneId: "email" });
+      await Promise.allSettled([save]);
+    }
+  });
+
+  it("keeps a pick made between the stop and a deferred save", async () => {
+    // The take stopped on "email", the person picked "formal" while it
+    // finalized, and only then did the deferred save run. It still writes this
+    // take's style, and it must not clear the newer pick.
+    const target = targetWithTone("app-1", "default");
+    seedAppTarget(target);
+    seededUser().selectedToneId = "email";
+    selectManualStyleNow("email", "explicit");
+    const stop = atStop("email");
+    selectManualStyleNow("formal", "explicit");
+
+    await saveManualStyleForApp({ ...target, toneId: "default" }, stop);
+
+    expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
+      expect.objectContaining({ id: "app-1", toneId: "email" }),
+    );
+    expect(getAppState().local.explicitManualStyleToneId).toBe("formal");
   });
 
   it("does not rewrite the app target when the live selection already matches", async () => {
@@ -205,7 +279,10 @@ describe("saveManualStyleForApp", () => {
     seedAppTarget(target);
     seededUser().selectedToneId = "default";
 
-    await saveManualStyleForApp({ ...target, toneId: "default" }, "default");
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      atStop("default"),
+    );
 
     expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
       expect.objectContaining({ id: "app-1", toneId: "default" }),
@@ -219,7 +296,10 @@ describe("saveManualStyleForApp", () => {
 
     // The snapshot says "default", which is stale; the row says "email", which
     // is what the take wants, so there is nothing to write.
-    await saveManualStyleForApp({ ...target, toneId: "default" }, "email");
+    await saveManualStyleForApp(
+      { ...target, toneId: "default" },
+      atStop("email"),
+    );
 
     expect(upsertAppTargetMock).not.toHaveBeenCalled();
     expect(getAppState().appTargetById["app-1"]?.toneId).toBe("email");
@@ -235,8 +315,7 @@ describe("saveManualStyleForApp", () => {
 
     await saveManualStyleForApp(
       { ...target, toneId: "default" },
-      "default",
-      "manual",
+      atStop("default"),
       () => true,
     );
 
@@ -253,8 +332,7 @@ describe("saveManualStyleForApp", () => {
 
     await saveManualStyleForApp(
       { ...target, toneId: "email" },
-      "default",
-      "manual",
+      atStop("default"),
       () => false,
     );
 
@@ -274,8 +352,7 @@ describe("saveManualStyleForApp", () => {
 
     await saveManualStyleForApp(
       { ...target, toneId: "default" },
-      "email",
-      "manual",
+      atStop("email"),
     );
 
     expect(upsertAppTargetMock.mock.calls[0]?.[0]).toEqual(
@@ -389,6 +466,31 @@ describe("concurrent app target changes", () => {
     } finally {
       release({ ...target, typingSpeedMs: 10 });
       await Promise.allSettled([first, second]);
+    }
+  });
+
+  it("keeps a style chosen while the assignment was queued", async () => {
+    // The assignment was made before the pick, so the pick is the newer
+    // decision and the next recording must keep it.
+    const target = targetWithTone("app", "default");
+    seedAppTarget(target);
+    let release!: (target: AppTarget) => void;
+    const pending = new Promise<AppTarget>((resolve) => {
+      release = resolve;
+    });
+    upsertAppTargetMock.mockImplementationOnce(() => pending);
+    const assignment = setAppTargetTone("app", "email");
+    try {
+      await vi.waitFor(() =>
+        expect(upsertAppTargetMock).toHaveBeenCalledTimes(1),
+      );
+      selectManualStyleNow("formal", "explicit");
+      release({ ...target, toneId: "email" });
+      expect(await assignment).toBe(true);
+      expect(getAppState().local.explicitManualStyleToneId).toBe("formal");
+    } finally {
+      release({ ...target, toneId: "email" });
+      await Promise.allSettled([assignment]);
     }
   });
 
@@ -681,5 +783,96 @@ describe("loadAppTargets dangling local style", () => {
     await loadAppTargets();
 
     expect(getAppState().appTargetById["target-1"]?.toneId).toBe(id);
+  });
+});
+
+describe("loadManualStyleForCurrentApp", () => {
+  const seedTestApp = (toneId: string | null) =>
+    seedAppTarget(targetWithTone("testapp", toneId));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    invokeMock.mockResolvedValue({ appName: "TestApp" });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  });
+
+  it("adopts the app's style when no newer choice protects the selection", async () => {
+    seedTestApp("email");
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("email");
+    expect(getAppState().local.explicitManualStyleToneId).toBeNull();
+  });
+
+  it("keeps a newer choice instead of restoring the app's older style", async () => {
+    seedTestApp("default");
+    selectManualStyleNow("email", "explicit");
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("email");
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+  });
+
+  it("stops protecting a choice the app already holds", async () => {
+    seedTestApp("email");
+    selectManualStyleNow("email", "explicit");
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("email");
+    expect(getAppState().local.explicitManualStyleToneId).toBeNull();
+  });
+
+  it("drops a protection whose style is no longer the selection", async () => {
+    seedTestApp("email");
+    produceAppState((draft) => {
+      draft.local.explicitManualStyleToneId = "chat";
+    });
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("email");
+    expect(getAppState().local.explicitManualStyleToneId).toBeNull();
+  });
+
+  it("keeps the selection when the app's style is not one of the active styles", async () => {
+    seedTestApp("formal");
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("default");
+  });
+
+  it("keeps the selection when the app has no style", async () => {
+    seedTestApp(null);
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("default");
+  });
+
+  it("does nothing in automatic styling mode", async () => {
+    seedTestApp("email");
+    seededUser().stylingMode = "app";
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("default");
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selection when the focused app cannot be read", async () => {
+    seedTestApp("email");
+    invokeMock.mockRejectedValue(new Error("no foreground app"));
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("default");
   });
 });
