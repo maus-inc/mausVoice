@@ -28,6 +28,9 @@ pub struct PillProcess {
     // still alive and its frame is intact, but it is not reading, so each further send
     // would otherwise wait the full budget under the delivery lock. While this is set a
     // send tries once and returns at once; the first send that succeeds clears it.
+    // Only the unix send path reads it, so it exists only there: on Windows nothing
+    // would read it, and `dead_code` under -D warnings fails the Windows lint.
+    #[cfg(unix)]
     stalled: std::sync::atomic::AtomicBool,
 }
 
@@ -309,6 +312,7 @@ pub fn try_spawn_pill(app: &tauri::AppHandle, pill_path: &std::path::Path) -> bo
         _child: Mutex::new(child),
         stdin: Mutex::new(Some(stdin)),
         reader_running: std::sync::atomic::AtomicBool::new(true),
+        #[cfg(unix)]
         stalled: std::sync::atomic::AtomicBool::new(false),
     });
 
@@ -1995,6 +1999,7 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
             stalled: std::sync::atomic::AtomicBool::new(false),
         }))
     }
@@ -2143,6 +2148,7 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
             stalled: std::sync::atomic::AtomicBool::new(false),
         }));
         let record = format!("{{\"type\":\"pad\",\"data\":\"{}\"}}", "x".repeat(980));
@@ -2189,6 +2195,7 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
             stalled: std::sync::atomic::AtomicBool::new(false),
         }));
         let level = r#"{"type":"levels","levels":[0.5]}"#;
@@ -2306,6 +2313,7 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
             stalled: std::sync::atomic::AtomicBool::new(false),
         }));
         assert!(handle.manage(process.0.clone()));
