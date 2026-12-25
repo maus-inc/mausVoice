@@ -53,6 +53,8 @@ mod tests {
     use std::sync::Arc;
     use std::thread;
 
+    use std::ffi::c_void;
+
     use windows::core::w;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, DispatchMessageW, PeekMessageW, TranslateMessage,
@@ -75,16 +77,18 @@ mod tests {
 
     impl TestWindow {
         fn open() -> Self {
-            let (ready, hwnd) = mpsc::channel();
+            let (ready, raw) = mpsc::channel();
             let (stop, stopped) = mpsc::channel();
             let pumping = Arc::new(AtomicBool::new(true));
             let thread_pumping = Arc::clone(&pumping);
             let thread = thread::spawn(move || run_window_thread(thread_pumping, ready, stopped));
-            let hwnd = hwnd
+            // `HWND` wraps a raw pointer and is not `Send`, so the handle crosses
+            // the channel as its address and is rebuilt on this side.
+            let raw = raw
                 .recv_timeout(Duration::from_secs(10))
                 .expect("the window thread must report its handle");
             Self {
-                hwnd,
+                hwnd: HWND(raw as *mut c_void),
                 pumping,
                 stop,
                 thread: Some(thread),
@@ -103,7 +107,7 @@ mod tests {
         }
     }
 
-    fn run_window_thread(pumping: Arc<AtomicBool>, ready: Sender<HWND>, stop: Receiver<()>) {
+    fn run_window_thread(pumping: Arc<AtomicBool>, ready: Sender<usize>, stop: Receiver<()>) {
         let created = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -121,10 +125,10 @@ mod tests {
             )
         };
         let Ok(hwnd) = created else {
-            let _ = ready.send(HWND::default());
+            let _ = ready.send(0);
             return;
         };
-        let _ = ready.send(hwnd);
+        let _ = ready.send(hwnd.0 as usize);
 
         let mut message = MSG::default();
         loop {

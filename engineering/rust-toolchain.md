@@ -98,7 +98,7 @@ export PATH="$M/usr/bin:$M/bin:$PATH"
 export CC_x86_64_pc_windows_gnu="$M/usr/bin/x86_64-w64-mingw32-gcc"
 export AR_x86_64_pc_windows_gnu="$M/usr/bin/x86_64-w64-mingw32-ar"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$M/usr/bin/x86_64-w64-mingw32-gcc"
-cargo check --target x86_64-pc-windows-gnu
+cargo check --all-targets --target x86_64-pc-windows-gnu
 ```
 
 The header copy is not optional. Without it the first C dependency (`ring`) fails on
@@ -106,6 +106,13 @@ The header copy is not optional. Without it the first C dependency (`ring`) fail
 live in `mingw/usr/share/mingw-w64/include`, so copying only one of the two leaves
 `corecrt_wctype.h` unreachable. `windres` has to be on `PATH` under its prefixed name
 because `tauri-build` looks it up there to compile the Windows resource file.
+
+`--all-targets` is not optional either. A plain `cargo check` skips the test and bench
+targets, so a `#[cfg(windows)]` test that only fails to compile in a test harness passes
+locally and fails `rust-windows-gated`, which runs `clippy --all-targets`. That is how
+`dispatch_probe.rs` reached CI: `windows` 0.62 wraps the window handle in a raw pointer,
+so `HWND` is not `Send`, and only the test scaffolding sends it across a thread. The
+handle now crosses as its address and is rebuilt with `HWND(raw as *mut c_void)`.
 
 `cargo check --target x86_64-pc-windows-msvc` needs the MSVC CRT and Windows SDK headers
 and import libraries, which the payload does not carry. Either run it through

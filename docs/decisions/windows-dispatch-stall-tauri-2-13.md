@@ -82,6 +82,25 @@ it, and the tree would then carry two version stories for one dependency line.
   disappeared with it. One version in the graph and the features we use declared in
   `Cargo.toml` is the fix for both, and it is why the cross-target check, not Linux
   clippy, has to run before a Windows change ships.
+- The JavaScript side of the same line has to move with the crates. `tauri build`
+  refuses a tree where `@tauri-apps/api` and the `tauri` crate disagree on the minor
+  version, so the 2.13.1 crate needs `@tauri-apps/api` 2.13 and `tauri-plugin-dialog`
+  2.9.0 needs `@tauri-apps/plugin-dialog` 2.9. The first `Build Desktop` run on the
+  upgrade failed on exactly that check for Linux ARM64, after the sidecar had already
+  built, so the fix is in the manifests, not the build script. `apps/preview`,
+  `packages/desktop-native-apis` and `packages/desktop-utils` carry the same pin and
+  moved with it, which keeps one `@tauri-apps/api` in the lockfile instead of two.
+- `HWND` is not `Send` in `windows` 0.62, because the type wraps a raw pointer. The
+  probe's test scaffolding spawned a thread that sent the handle back over an
+  `mpsc` channel, which compiles on gnu only when test targets are built. It reached
+  `rust-windows-gated` and failed there. The handle now crosses as its address and is
+  rebuilt with `HWND(raw as *mut c_void)`, and the cross-target command in
+  `engineering/rust-toolchain.md` carries `--all-targets` so the same gap cannot pass
+  locally again.
+- `apps/windows-installer/src-tauri` pinned `windows` 0.58 for three features that no
+  file in that crate imports. Removing the unused dependency and regenerating its
+  lockfile leaves one `windows` 0.62 in that graph too, which is the same duplicate
+  handle class this record exists to close.
 - A later dependency bump that moves `tao` again should be checked against this record
   first. The probe, the backoff and the reporter stay valuable even with the upstream
   fix in place, because they are what makes the next stall diagnosable instead of a
