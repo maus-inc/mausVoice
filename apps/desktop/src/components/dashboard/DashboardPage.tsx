@@ -76,11 +76,14 @@ export default function DashboardPage() {
             pl: { xs: 1, sm: 1.5 },
             pb: { xs: 1, sm: 1.5 },
             pt: { xs: 0.5, sm: 1 },
-            // The right gutter belongs to the content scroller now: its
-            // reserved scrollbar lane fills it, so the bar sits at the window
-            // edge and the content keeps the same width it had under the
-            // parent's padding.
+            // The reserved lane fills the right gutter while the content
+            // overflows. When it fits the lane collapses, so restore the gutter
+            // so the content keeps the same inset either way.
             pr: 0,
+            "&:has([data-maus-scroll-area][data-scrollbar-scrollable='false'])":
+              {
+                pr: { xs: 1, sm: 1.5 },
+              },
           }}
         >
           {/* Enter only: retaining an outgoing Outlet during an exit animation

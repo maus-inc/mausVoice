@@ -84,10 +84,13 @@ const measureRootSx: SxProps<Theme> = {
   position: "absolute",
   top: 0,
   left: 0,
-  // Match the scrolling viewport, which is narrower than the page by the
-  // reserved lane while the content overflows, so a title near a wrap boundary
-  // measures the same number of lines the visible header shows.
-  width: `calc(100% - ${SCROLLBAR_LANE_WIDTH}px)`,
+  // Match the scrolling viewport: full width while the content fits, and
+  // narrower by the reserved lane only while it overflows, so a title near a
+  // wrap boundary measures the same number of lines the visible header shows.
+  width: "100%",
+  [`[data-maus-scroll-area][data-scrollbar-scrollable="true"] ~ &`]: {
+    width: `calc(100% - ${SCROLLBAR_LANE_WIDTH}px)`,
+  },
   // Visibility keeps the clones out of the tab order and hit testing, but a
   // descendant may set itself visible again, as the 3D keycap legend does.
   // Opacity groups the whole subtree at nothing, so nothing in here paints.
