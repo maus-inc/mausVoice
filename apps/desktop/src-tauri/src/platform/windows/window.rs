@@ -400,8 +400,14 @@ mod tests {
         // new message every half second for the rest of the session.
         let mut backoff = backoff();
         assert_eq!(next_delay(&mut backoff, false, true), KEEPALIVE_INTERVAL);
-        assert_eq!(next_delay(&mut backoff, false, true), KEEPALIVE_INTERVAL * 2);
-        assert_eq!(next_delay(&mut backoff, false, true), KEEPALIVE_INTERVAL * 4);
+        assert_eq!(
+            next_delay(&mut backoff, false, true),
+            KEEPALIVE_INTERVAL * 2
+        );
+        assert_eq!(
+            next_delay(&mut backoff, false, true),
+            KEEPALIVE_INTERVAL * 4
+        );
     }
 
     #[test]
@@ -428,7 +434,10 @@ mod tests {
     fn a_failed_dispatch_slows_the_keepalive() {
         let mut backoff = backoff();
         assert_eq!(next_delay(&mut backoff, true, false), KEEPALIVE_INTERVAL);
-        assert_eq!(next_delay(&mut backoff, true, false), KEEPALIVE_INTERVAL * 2);
+        assert_eq!(
+            next_delay(&mut backoff, true, false),
+            KEEPALIVE_INTERVAL * 2
+        );
     }
 
     #[test]
