@@ -599,6 +599,8 @@ const HeatmapCells = memo(function HeatmapCells({
   );
 });
 
+const HEATMAP_ANCHOR_NONE = { left: 0, top: 0, width: 0, height: 0 };
+
 const HeatmapTooltip = ({
   hovered,
   wordCount,
@@ -613,34 +615,37 @@ const HeatmapTooltip = ({
   onClose: () => void;
   describeCell: CellDescription;
   slotProps: TooltipProps["slotProps"];
-}) => (
-  <Tooltip
-    key={hovered?.date ?? "none"}
-    open={open}
-    onClose={onClose}
-    title={hovered ? describeCell(hovered.date, wordCount) : ""}
-    arrow
-    placement="top"
-    disableInteractive
-    disableHoverListener
-    enterDelay={0}
-    enterNextDelay={0}
-    leaveDelay={0}
-    slotProps={slotProps}
-  >
-    <Box
-      aria-hidden="true"
-      sx={{
-        position: "absolute",
-        left: hovered?.left ?? 0,
-        top: hovered?.top ?? 0,
-        width: hovered?.width ?? 0,
-        height: hovered?.height ?? 0,
-        pointerEvents: "none",
-      }}
-    />
-  </Tooltip>
-);
+}) => {
+  const anchor = hovered ?? HEATMAP_ANCHOR_NONE;
+  return (
+    <Tooltip
+      key={hovered ? hovered.date : "none"}
+      open={open}
+      onClose={onClose}
+      title={hovered ? describeCell(hovered.date, wordCount) : ""}
+      arrow
+      placement="top"
+      disableInteractive
+      disableHoverListener
+      enterDelay={0}
+      enterNextDelay={0}
+      leaveDelay={0}
+      slotProps={slotProps}
+    >
+      <Box
+        aria-hidden="true"
+        sx={{
+          position: "absolute",
+          left: anchor.left,
+          top: anchor.top,
+          width: anchor.width,
+          height: anchor.height,
+          pointerEvents: "none",
+        }}
+      />
+    </Tooltip>
+  );
+};
 
 const ActivityHeatmapGrid = ({
   grid,

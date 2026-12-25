@@ -148,7 +148,7 @@ export const getHotkeyCombosForAction = (
     : getDefaultHotkeyCombosForAction(actionName);
 };
 
-export type SwitchToStyleEntry = {
+type SwitchToStyleEntry = {
   actionName: string;
   toneId: string;
   toneName: string;
@@ -430,7 +430,7 @@ export const getKeycapLegend = (key: string): KeycapLegend => {
   };
 };
 
-export type AdditionalLanguageEntry = {
+type AdditionalLanguageEntry = {
   actionName: string;
   language: string;
   hotkeyCombos: string[][];
