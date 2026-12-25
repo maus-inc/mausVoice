@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, Mutex};
 use uuid::Uuid;
 
+use crate::errors::ApiError;
 use crate::models::WhisperModel;
 use crate::transcription::{InferenceCancel, TranscriptionSegment};
 
@@ -68,20 +69,22 @@ pub struct FinalizeResult {
     pub duration_ms: u128,
 }
 
+/// The outcome of one inference, kept typed so a replay returns the status,
+/// code and message the first request produced instead of re-deciding them
+/// from rendered text.
+pub type InferenceOutcome = Result<FinalizeResult, ApiError>;
+
 /// What a finalize request found for its session id.
 pub enum FinalizeClaim {
     /// This request owns the session and must run inference.
     Run(BufferedTranscriptionSession, InferenceCancel),
     /// Another request is already running inference. Wait for its result
     /// instead of starting a second native run.
-    Wait(
-        oneshot::Receiver<Result<FinalizeResult, String>>,
-        WhisperModel,
-    ),
+    Wait(oneshot::Receiver<InferenceOutcome>),
     /// The inference finished and its outcome is still replayable. A failure
-    /// is replayed too, so a retry after a deadline returns the same 504
-    /// instead of a misleading 404 for a session that did finish.
-    Complete(Result<FinalizeResult, String>, WhisperModel),
+    /// is replayed too, so a retry after a deadline returns the same status and
+    /// code instead of a misleading 404 for a session that did finish.
+    Complete(InferenceOutcome),
 }
 
 #[derive(Default)]
@@ -103,15 +106,13 @@ struct SessionStore {
 }
 
 struct InFlightInference {
-    model: WhisperModel,
     cancel: InferenceCancel,
     started: Instant,
-    waiters: Vec<oneshot::Sender<Result<FinalizeResult, String>>>,
+    waiters: Vec<oneshot::Sender<InferenceOutcome>>,
 }
 
 struct CompletedInference {
-    result: Result<FinalizeResult, String>,
-    model: WhisperModel,
+    result: InferenceOutcome,
     completed_at: Instant,
 }
 
@@ -188,23 +189,18 @@ impl TranscriptionSessionRegistry {
     pub async fn take_for_finalize(&self, session_id: Uuid) -> Option<FinalizeClaim> {
         let mut store = self.inner.lock().await;
         if let Some(completed) = store.completed.get(&session_id) {
-            return Some(FinalizeClaim::Complete(
-                completed.result.clone(),
-                completed.model,
-            ));
+            return Some(FinalizeClaim::Complete(completed.result.clone()));
         }
         if let Some(in_flight) = store.in_flight.get_mut(&session_id) {
             let (sender, receiver) = oneshot::channel();
             in_flight.waiters.push(sender);
-            return Some(FinalizeClaim::Wait(receiver, in_flight.model));
+            return Some(FinalizeClaim::Wait(receiver));
         }
         let session = store.sessions.remove(&session_id)?;
-        let model = session.model;
         let cancel = InferenceCancel::default();
         store.in_flight.insert(
             session_id,
             InFlightInference {
-                model,
                 cancel: cancel.clone(),
                 started: Instant::now(),
                 waiters: Vec::new(),
@@ -215,7 +211,7 @@ impl TranscriptionSessionRegistry {
 
     /// Stores the result for replay and wakes any request that joined while
     /// this one was running.
-    pub async fn complete(&self, session_id: Uuid, model: WhisperModel, result: FinalizeResult) {
+    pub async fn complete(&self, session_id: Uuid, result: FinalizeResult) {
         let mut store = self.inner.lock().await;
         // A `DELETE` removes the in-flight entry first. If it is gone, the
         // client cancelled this session, so do not resurrect a result it
@@ -230,7 +226,6 @@ impl TranscriptionSessionRegistry {
             session_id,
             CompletedInference {
                 result: Ok(result),
-                model,
                 completed_at: Instant::now(),
             },
         );
@@ -240,7 +235,7 @@ impl TranscriptionSessionRegistry {
     /// Removes the in-flight entry, reports the failure to joined requests and
     /// caches the failure so a retry inside the replay window returns the same
     /// error instead of `session_not_found`.
-    pub async fn fail(&self, session_id: Uuid, model: WhisperModel, error: String) {
+    pub async fn fail(&self, session_id: Uuid, error: ApiError) {
         let mut store = self.inner.lock().await;
         // Only a still-running session caches a failure. The handler's drop
         // guard runs after `complete`, and a late failure must not overwrite a
@@ -255,7 +250,6 @@ impl TranscriptionSessionRegistry {
             session_id,
             CompletedInference {
                 result: Err(error),
-                model,
                 completed_at: Instant::now(),
             },
         );
@@ -320,6 +314,8 @@ impl TranscriptionSessionRegistry {
 
 #[cfg(test)]
 mod tests {
+    use axum::response::IntoResponse;
+
     use super::*;
 
     fn dummy_input() -> BufferedTranscriptionSessionInput {
@@ -423,12 +419,10 @@ mod tests {
             registry.take_for_finalize(session_id).await,
             Some(FinalizeClaim::Run(..))
         ));
-        registry
-            .complete(session_id, WhisperModel::Tiny, dummy_result())
-            .await;
+        registry.complete(session_id, dummy_result()).await;
 
         match registry.take_for_finalize(session_id).await {
-            Some(FinalizeClaim::Complete(Ok(result), _)) => assert_eq!(result.text, "hello"),
+            Some(FinalizeClaim::Complete(Ok(result))) => assert_eq!(result.text, "hello"),
             _ => panic!("expected a completed claim"),
         }
     }
@@ -442,13 +436,11 @@ mod tests {
             Some(FinalizeClaim::Run(..))
         ));
 
-        let Some(FinalizeClaim::Wait(receiver, _)) = registry.take_for_finalize(session_id).await
+        let Some(FinalizeClaim::Wait(receiver)) = registry.take_for_finalize(session_id).await
         else {
             panic!("expected a wait claim");
         };
-        registry
-            .complete(session_id, WhisperModel::Tiny, dummy_result())
-            .await;
+        registry.complete(session_id, dummy_result()).await;
 
         let result = receiver.await.expect("waiter must receive a result");
         assert_eq!(result.expect("result must be Ok").text, "hello");
@@ -463,16 +455,23 @@ mod tests {
             Some(FinalizeClaim::Run(..))
         ));
 
-        let Some(FinalizeClaim::Wait(receiver, _)) = registry.take_for_finalize(session_id).await
+        let Some(FinalizeClaim::Wait(receiver)) = registry.take_for_finalize(session_id).await
         else {
             panic!("expected a wait claim");
         };
         registry
-            .fail(session_id, WhisperModel::Tiny, "boom".to_string())
+            .fail(
+                session_id,
+                ApiError::internal("transcription_failed", "boom"),
+            )
             .await;
 
         let result = receiver.await.expect("waiter must receive a result");
-        assert_eq!(result.expect_err("result must be Err"), "boom");
+        assert_eq!(
+            result.expect_err("result must be Err").message(),
+            "boom",
+            "a joined request reads the failure its owner recorded"
+        );
     }
 
     #[tokio::test]
@@ -486,15 +485,18 @@ mod tests {
         registry
             .fail(
                 session_id,
-                WhisperModel::Tiny,
-                "inference timed out".to_string(),
+                ApiError::gateway_timeout("inference_timeout", "inference timed out"),
             )
             .await;
 
         match registry.take_for_finalize(session_id).await {
-            Some(FinalizeClaim::Complete(Err(error), model)) => {
-                assert_eq!(error, "inference timed out");
-                assert_eq!(model, WhisperModel::Tiny);
+            Some(FinalizeClaim::Complete(Err(error))) => {
+                assert_eq!(error.message(), "inference timed out");
+                assert_eq!(
+                    error.into_response().status(),
+                    axum::http::StatusCode::GATEWAY_TIMEOUT,
+                    "the replay keeps the status the first request answered with"
+                );
             }
             _ => panic!("expected a replayed failure"),
         }
@@ -508,9 +510,7 @@ mod tests {
             registry.take_for_finalize(session_id).await,
             Some(FinalizeClaim::Run(..))
         ));
-        registry
-            .complete(session_id, WhisperModel::Tiny, dummy_result())
-            .await;
+        registry.complete(session_id, dummy_result()).await;
 
         assert!(registry.remove(session_id).await);
         assert!(registry.take_for_finalize(session_id).await.is_none());
@@ -526,9 +526,7 @@ mod tests {
         ));
         assert!(registry.remove(session_id).await);
 
-        registry
-            .complete(session_id, WhisperModel::Tiny, dummy_result())
-            .await;
+        registry.complete(session_id, dummy_result()).await;
         assert!(registry.take_for_finalize(session_id).await.is_none());
     }
 
@@ -540,15 +538,16 @@ mod tests {
             registry.take_for_finalize(session_id).await,
             Some(FinalizeClaim::Run(..))
         ));
+        registry.complete(session_id, dummy_result()).await;
         registry
-            .complete(session_id, WhisperModel::Tiny, dummy_result())
-            .await;
-        registry
-            .fail(session_id, WhisperModel::Tiny, "late".to_string())
+            .fail(
+                session_id,
+                ApiError::internal("transcription_failed", "late"),
+            )
             .await;
 
         match registry.take_for_finalize(session_id).await {
-            Some(FinalizeClaim::Complete(Ok(result), _)) => assert_eq!(result.text, "hello"),
+            Some(FinalizeClaim::Complete(Ok(result))) => assert_eq!(result.text, "hello"),
             _ => panic!("a late failure replaced the result"),
         }
     }
