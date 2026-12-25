@@ -25,7 +25,7 @@ export type Keycap3dProps = {
   /** Legend displayed over the cap face. */
   label?: React.ReactNode;
   /** Side label stacked above the legend, like "Left" over the shift glyph. */
-  sublabel?: React.ReactNode;
+  sublabel?: string;
   /** Base edge length in px. Everything else is a ratio of this. */
   size?: number;
   view?: KeycapView;
@@ -43,8 +43,12 @@ export type Keycap3dProps = {
   sx?: SxProps<Theme>;
 };
 
+const MAX_LEGEND_WIDTH = 0.92;
+const MAX_LEGEND_HEIGHT = 0.94;
+const MAX_LEGEND_SIZE = 0.46;
+
 const fontSizeForWidth = (faceSize: number, width: number): number =>
-  faceSize * Math.min(0.46, 0.92 / Math.max(width, 1));
+  faceSize * Math.min(MAX_LEGEND_SIZE, MAX_LEGEND_WIDTH / Math.max(width, 1));
 
 export const keycapLabelFontSize = (faceSize: number, label: string): number =>
   fontSizeForWidth(
@@ -59,10 +63,6 @@ const legendWidth = (legend: React.ReactNode, spacing: number): number => {
     spacing,
   );
 };
-
-const MAX_LEGEND_WIDTH = 0.92;
-const MAX_LEGEND_HEIGHT = 0.94;
-const MAX_LEGEND_SIZE = 0.46;
 
 type LegendMetrics = {
   legendSize: number;
@@ -83,10 +83,10 @@ type LegendMetrics = {
 const computeLegendMetrics = (
   faceSize: number,
   label: React.ReactNode,
-  sublabel: React.ReactNode,
+  sublabel: string | undefined,
 ): LegendMetrics => {
   const glyphEm = legendWidth(label, keycapLabel.letterSpacing);
-  if (typeof sublabel !== "string" || sublabel.length === 0) {
+  if (!sublabel) {
     return {
       legendSize: fontSizeForWidth(faceSize, glyphEm),
       sublabelScale: keycapLabelStack.scale,
