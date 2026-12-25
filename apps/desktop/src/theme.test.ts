@@ -11,9 +11,12 @@ import {
 import {
   activityHeatmapVariables,
   chromeWash,
+  highlight,
+  ink,
   surfaceAlpha,
   surfaces,
 } from "./styles/palette";
+import { schemePaintVariables } from "./styles/scheme-paint";
 import { premiumSurface } from "./styles/shadows";
 import {
   THEME_ANIMATE_ATTRIBUTE,
@@ -473,6 +476,29 @@ describe("theme crossfade", () => {
     expect(chromeWash).toBe(
       "linear-gradient(180deg, var(--app-chrome-wash-top) 0%, var(--app-chrome-wash-bottom) 100%)",
     );
+  });
+});
+
+describe("scrollbar", () => {
+  it("paints the resting thumb from a scheme paint, not a light literal", () => {
+    const overrides = theme.components?.MuiCssBaseline?.styleOverrides;
+    if (typeof overrides !== "function") {
+      throw new Error("Expected the baseline overrides to be a function");
+    }
+    const styles = overrides(theme) as Record<string, unknown>;
+    const thumb = styles["*::-webkit-scrollbar-thumb"] as Record<
+      string,
+      unknown
+    >;
+
+    expect(thumb.backgroundColor).toBe("var(--app-scrollbar-thumb)");
+    // A light literal leaves the resting thumb near-black on a dark page, so
+    // the two schemes must draw from different palette roles.
+    const paint = schemePaintVariables.find(
+      (entry) => entry.name === "--app-scrollbar-thumb",
+    );
+    expect(paint?.light).toBe(ink(0.16));
+    expect(paint?.dark).toBe(highlight(0.16));
   });
 });
 

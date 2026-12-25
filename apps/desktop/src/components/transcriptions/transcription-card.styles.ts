@@ -1,10 +1,10 @@
 import type { Theme } from "@mui/material/styles";
 import type { SystemStyleObject } from "@mui/system";
 import { cssTransition } from "../../styles/motion";
-import { inkVar, surfaceAlpha } from "../../styles/palette";
+import { inkVar, surfaceAlphaVar } from "../../styles/palette";
 
-const hoverGradient = (surfaceHex: string) =>
-  `linear-gradient(180deg, ${surfaceAlpha(surfaceHex, 0)} 0%, ${surfaceAlpha(surfaceHex, 1)} 62%, ${surfaceHex} 100%)`;
+const hoverGradient = (surfaceVariable: string) =>
+  `linear-gradient(180deg, ${surfaceAlphaVar(surfaceVariable, 0)} 0%, ${surfaceAlphaVar(surfaceVariable, 1)} 62%, var(${surfaceVariable}) 100%)`;
 
 const dividerFadeGradient = (solidColor: string, fadeColor: string) =>
   `linear-gradient(90deg, ${fadeColor} 0%, ${solidColor} 22%, ${solidColor} 78%, ${fadeColor} 100%)`;
@@ -38,7 +38,7 @@ export const transcriptionCardSx = (
     pointerEvents: "none",
     opacity: 0,
     transition: cssTransition("opacity"),
-    background: hoverGradient("var(--app-palette-level1)"),
+    background: hoverGradient("--app-palette-level1"),
   },
   "&:hover::before, &[data-menu-open='true']::before": {
     opacity: 1,

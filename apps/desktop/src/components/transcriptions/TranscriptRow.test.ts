@@ -337,7 +337,14 @@ describe("TranscriptionRow card composition", () => {
     expect(styles.border).toBeUndefined();
     const before = styles["&::before"] as Record<string, unknown>;
     expect(before.opacity).toBe(0);
-    expect(String(before.background)).toContain("linear-gradient(180deg");
+    const background = String(before.background);
+    expect(background).toContain("linear-gradient(180deg");
+    // The stops must resolve through the variable. A gradient handed to the hex
+    // parser as `var(...)` parses to zero channels and paints an opaque black
+    // band over the card, so no `rgba()` stop may appear here.
+    expect(background).toContain("var(--app-palette-level1)");
+    expect(background).toContain("color-mix(in srgb");
+    expect(background).not.toContain("rgba(");
     expect(styles["&:hover::before, &[data-menu-open='true']::before"]).toEqual(
       {
         opacity: 1,

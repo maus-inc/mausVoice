@@ -458,7 +458,7 @@ export const theme = createTheme({
           background: "transparent",
         },
         "*::-webkit-scrollbar-thumb": {
-          backgroundColor: ink(0.16),
+          backgroundColor: "var(--app-scrollbar-thumb)",
           borderRadius: 6,
           border: "2px solid transparent",
           backgroundClip: "padding-box",

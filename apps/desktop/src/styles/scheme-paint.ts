@@ -74,6 +74,11 @@ export const schemePaintVariables: readonly SchemePaint[] = [
     dark: `rgba(${accent.dark.rgb}, 0.35)`,
   },
   {
+    name: "--app-scrollbar-thumb",
+    light: ink(0.16),
+    dark: highlight(0.16),
+  },
+  {
     name: "--app-scrollbar-thumb-hover",
     light: ink(0.16),
     dark: highlight(0.16),
