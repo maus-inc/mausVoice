@@ -116,6 +116,16 @@ describe("Home metric odometer lifecycle", () => {
     vi.useRealTimers();
   });
 
+  it("renders the dictation speed help as a named focusable group", () => {
+    mount();
+
+    const speed = container.querySelector(
+      '[data-home-grid-area="speed"] > div[tabindex="0"]',
+    );
+    expect(speed?.getAttribute("role")).toBe("group");
+    expect(speed?.getAttribute("aria-label")).toBe("Dictation speed");
+  });
+
   it("renders the first visit without an entrance roll and seeds the snapshot", () => {
     mount();
 

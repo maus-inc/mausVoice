@@ -42,6 +42,7 @@ describe("ContextMenuProvider", () => {
 
     const menu = queryRequired(document, '[role="menu"]');
     expect(menu).not.toBeNull();
+    expect(menu.getAttribute("aria-label")).toBe("Context menu");
     expect(menu.textContent).toContain("Copy");
     expect(menu.textContent).toContain("Paste");
     expect(menu.textContent).toContain("Select All");

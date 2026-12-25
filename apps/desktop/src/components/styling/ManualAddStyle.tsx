@@ -2,7 +2,7 @@ import { Edit, PublicOutlined } from "@mui/icons-material";
 import Add from "@mui/icons-material/Add";
 import CheckBoxIcon from "@mui/icons-material/CheckBox";
 import CheckBoxOutlineBlankIcon from "@mui/icons-material/CheckBoxOutlineBlank";
-import { Button, IconButton, Tooltip, Typography } from "@mui/material";
+import { Button, IconButton, Typography } from "@mui/material";
 import type { Tone } from "@maus-inc/types";
 import { useCallback, useId, useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
@@ -29,14 +29,11 @@ const StyleSelectionIcon = ({
 }) => {
   if (lastActive) {
     return (
-      <Tooltip
-        disableInteractive
-        title={
-          <FormattedMessage defaultMessage="At least one style must be selected." />
-        }
-      >
-        <CheckBoxIcon fontSize="small" sx={{ color: "text.disabled" }} />
-      </Tooltip>
+      <CheckBoxIcon
+        fontSize="small"
+        aria-hidden="true"
+        sx={{ color: "text.disabled" }}
+      />
     );
   }
   if (active) return <CheckBoxIcon fontSize="small" color="primary" />;
@@ -116,18 +113,11 @@ export function ManualAddStyle() {
             ) : undefined,
           checked: isActive,
           trailing: isGlobal ? (
-            <Tooltip
-              disableInteractive
-              title={
-                <FormattedMessage defaultMessage="This style is managed by your organization." />
-              }
-            >
-              <span>
-                <IconButton size="small" disabled>
-                  <PublicOutlined fontSize="small" />
-                </IconButton>
-              </span>
-            </Tooltip>
+            <PublicOutlined
+              fontSize="small"
+              aria-hidden="true"
+              sx={{ color: "text.secondary" }}
+            />
           ) : undefined,
           endAction: canEdit
             ? ({ closeThen }) => (

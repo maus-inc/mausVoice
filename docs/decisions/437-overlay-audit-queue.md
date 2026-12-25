@@ -5,8 +5,10 @@ table was captured at local head `91b71bd`; it may include imports, type mention
 and shared implementations rather than separate runtime surfaces. It omits
 other extensions and conditional routes hidden behind abstractions. The separate
 [expanded TypeScript candidate snapshot](437-overlay-expanded-discovery.md) was
-refreshed from the current working tree based on local HEAD `023133df3b115c00d34d2d10e178dedbe64160de` and reports 173 syntactic candidates in
-85 files across 744 non-test TS/TSX files. Reconcile both sources with the issue,
+regenerated from the current working tree based on local HEAD
+`4871b5c27b9699c1fa80030d8ca6ddcf64468dc4` (including uncommitted source edits)
+and reports 169 syntactic candidates in 84 files across 744 non-test TS/TSX
+files. Reconcile both sources with the issue,
 shared selects, custom overlays and actual routes before claiming completeness.
 A row can contain several instances; create per-instance evidence before closing it.
 
@@ -31,7 +33,7 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/common/ConfirmDialog.tsx` | Dialog, ConfirmDialog |
 | `apps/desktop/src/components/common/ContextMenu.tsx` | ContextMenu |
 | `apps/desktop/src/components/common/ContextMenuSurface.tsx` | ContextMenu |
-| `apps/desktop/src/components/common/MenuPopover.tsx` | Popover, MenuPopoverBuilder |
+| `apps/desktop/src/components/common/MenuPopover.tsx` | Popover, MenuPopoverBuilder (shared fix supplies a generated trigger id and default menu `aria-labelledby` when callers omit an explicit label, preserves explicit labels, and labels nested submenus from their parent item; keyboard, focus, naming and handoff coverage in `MenuPopover.keyboard.test.tsx` / `MenuPopover.handoff.test.tsx`, plus native History Options validation in [437-native-webdriver-smoke.md](437-native-webdriver-smoke.md); individual consumer content and remaining open/close/edge states are not all audited) |
 | `apps/desktop/src/components/common/OverflowTypography.tsx` | Tooltip |
 | `apps/desktop/src/components/common/PromptLeave.tsx` | Dialog |
 | `apps/desktop/src/components/common/Section.tsx` | Tooltip |
@@ -42,7 +44,7 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/composer/ComposerPage.tsx` | ContextMenu |
 | `apps/desktop/src/components/dashboard/FeatureReleaseDialog.tsx` | Dialog |
 | `apps/desktop/src/components/dashboard/PermissionsDialog.tsx` | Dialog |
-| `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | Dialog, ConfirmDialog (partial compact-preview evidence: [437-add-term-compact-evidence.md](437-add-term-compact-evidence.md); row remains open) |
+| `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | Dialog, ConfirmDialog (partial compact-preview evidence: [437-add-term-compact-evidence.md](437-add-term-compact-evidence.md); added exploratory native WebKit replacement-mode, field entry, unsaved-discard cancel/confirm, and focus-return smoke in [437-native-webdriver-smoke.md](437-native-webdriver-smoke.md); row remains open) |
 | `apps/desktop/src/components/dictionary/DictionaryRow.tsx` | ContextMenu (partial current-tree Chromium keyboard/pointer evidence: [437-dictionary-row-context-menu-evidence.md](437-dictionary-row-context-menu-evidence.md); other row states and native/AT behavior remain open) |
 | `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | StatusTooltip |
 | `apps/desktop/src/components/home/ActivityHeatmap.tsx` | Tooltip |
@@ -65,7 +67,7 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | Dialog |
 | `apps/desktop/src/components/settings/ApiKeyList.tsx` | Tooltip, Dialog |
 | `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | Dialog |
-| `apps/desktop/src/components/settings/AudioDialog.tsx` | Dialog |
+| `apps/desktop/src/components/settings/AudioDialog.tsx` | Dialog (partial Chromium preview checks for the actual dialog in light/dark and 360×380/800×600 cover keyboard decimal-step commits, distinct setting callbacks, and matching readout/`aria-valuetext`; a separate exploratory native WebKit smoke now covers both slider key commits, readout/`aria-valuetext`, Escape dismissal and focus return. Evidence and limits: [437-audio-short-window-evidence.md](437-audio-short-window-evidence.md) and [437-native-webdriver-smoke.md](437-native-webdriver-smoke.md). Slider behavior is not fully audited; production-package native persistence, real audio output and AT remain open.) |
 | `apps/desktop/src/components/settings/ChangePasswordDialog.tsx` | Dialog |
 | `apps/desktop/src/components/settings/ClearLocalDataDialog.tsx` | Dialog, ContextMenu |
 | `apps/desktop/src/components/settings/DeleteAccountDialog.tsx` | Dialog |
@@ -82,7 +84,7 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/settings/pages/PrivacyDataSettingsPage.tsx` | ConfirmDialog |
 | `apps/desktop/src/components/settings/pages/SystemSettingsPage.tsx` | ConfirmDialog |
 | `apps/desktop/src/components/styling/AppStylingRow.tsx` | MenuPopoverBuilder |
-| `apps/desktop/src/components/styling/ManualAddStyle.tsx` | Tooltip, MenuPopoverBuilder |
+| `apps/desktop/src/components/styling/ManualAddStyle.tsx` | MenuPopoverBuilder |
 | `apps/desktop/src/components/styling/ManualStylingRow.tsx` | ContextMenu, ConfirmDialog, StatusTooltip, MenuPopoverBuilder |
 | `apps/desktop/src/components/styling/StylingDialog.tsx` | Dialog, Tooltip, StatusTooltip |
 | `apps/desktop/src/components/tones/ToneBasicsFields.tsx` | ContextMenu |
@@ -94,14 +96,14 @@ evidence to an individual complete result.
 | `apps/desktop/src/components/transcriptions/RetranscribeDialog.tsx` | Dialog |
 | `apps/desktop/src/components/transcriptions/TranscriptRow.tsx` | ContextMenu |
 | `apps/desktop/src/components/transcriptions/TranscriptionDetailsDialog.tsx` | Dialog |
-| `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | Tooltip, ContextMenu, MenuPopoverBuilder (partial History Options-menu evidence: [437-history-menu-compact-evidence.md](437-history-menu-compact-evidence.md); row remains open) |
+| `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | Tooltip, ContextMenu, MenuPopoverBuilder (partial History Options-menu evidence: [437-history-menu-compact-evidence.md](437-history-menu-compact-evidence.md); native WebKit smoke covers the trigger-labeled menu, initial action focus, End-to-Delete navigation, Escape dismissal and focus return in [437-native-webdriver-smoke.md](437-native-webdriver-smoke.md); row remains open) |
 | `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | Dialog (partial compact Import audio evidence: [437-import-audio-compact-evidence.md](437-import-audio-compact-evidence.md); row remains open) |
 | `apps/desktop/src/preview/PreviewRoot.tsx` | Tooltip, ContextMenu |
 
 ## Reconciliation between the two discovery snapshots
 
 The historical textual queue above has 74 file rows. The refreshed TypeScript
-parser has candidates in 85 files. A path-set comparison is useful only as a
+parser has candidates in 84 files. A path-set comparison is useful only as a
 source-discovery reconciliation; it is not a runtime audit because the two scans
 recognize different syntactic patterns and both include false positives. Keep
 all of these rows open until the current source is tied to an actual instance,
@@ -132,7 +134,7 @@ Expanded-scan paths not represented in the historical queue (22):
 - `apps/desktop/src/components/styling/StylingPage.tsx`
 - `apps/desktop/src/components/tones/ToneEditorDialog.tsx`
 
-Historical-queue paths not found in the expanded scan (11):
+Historical-queue paths not found in the expanded scan (12):
 
 - `apps/desktop/src/components/chats/ChatMessageBubble.tsx`
 - `apps/desktop/src/components/chats/ChatMessageContent.tsx`
@@ -141,10 +143,16 @@ Historical-queue paths not found in the expanded scan (11):
 - `apps/desktop/src/components/common/ContextMenuSurface.tsx`
 - `apps/desktop/src/components/composer/ComposerPage.tsx`
 - `apps/desktop/src/components/dictionary/DictionaryRow.tsx`
+- `apps/desktop/src/components/home/ActivityHeatmap.tsx`
 - `apps/desktop/src/components/onboarding/SignInNameStep.tsx`
 - `apps/desktop/src/components/root/Root.tsx`
 - `apps/desktop/src/components/settings/ClearLocalDataDialog.tsx`
 - `apps/desktop/src/components/tones/ToneBasicsFields.tsx`
+
+`ActivityHeatmap.tsx` remains in the historical textual queue above, but its
+expanded-scan tooltip candidate was removed after the overlapping popup was
+replaced by an inline persistent detail surface. Keep the historical row visible
+for provenance; do not treat it as a current tooltip candidate.
 
 These lists need inspection: absence from one scan is not evidence that a
 runtime surface was removed, and presence in the other is not evidence that the
@@ -152,6 +160,14 @@ candidate is a popup. The Header profile-menu candidate is specifically
 reconciled in its row above; it was removed when the single-item menu became a
 direct profile-dialog trigger. Do not silently mark any of the other unmatched
 paths passed or deleted.
+
+The issue starter also names `PersonalApiKeyDialog`; no source symbol with that
+name exists in the current tree. `ApiKeyList` has an embedded API-key delete-confirm `Dialog`; its create/edit
+forms are inline cards, not dialogs. Onboarding's `PersonalCredentialsForm` is a
+page that accepts Deepgram/Groq credentials and separately opens a skip
+`ConfirmDialog`. These are candidate-related workflows, not an assumed one-to-one
+replacement for the missing issue name. Confirm their product/route relationship during the live
+inventory; do not count the onboarding form page as a dialog.
 
 ### Microphone selector runtime instances
 
@@ -193,9 +209,11 @@ for `context="post-processing"`, including the API-mode branches in both
 | OpenRouter model picker in either provider dialog | `OpenRouterModelPicker.test.tsx` mounts the actual component with mocked store/actions and a bounded virtual-window fixture. Its eight tests cover collapsed/expanded activation and the stable disclosure region relationship, loading skeleton, retryable error, selected state, native model-button selection, row-specific add/remove favorite names with model identity, disabled transitions for model selection/favorites/retry, the translated search accessible name and semantic `h3` category headings (catalog entries in all ten locales), an announced no-results state, Escape from search or a model row, focus return to the persistent trigger after dismissal/selection, Escape containment in a real MUI `Dialog` shell, and forward/backward Tab focus handoff across model rows recycled outside the current virtual window. The installed `react-virtuoso` 4.18.11 exposes `VirtuosoHandle.scrollIntoView` with a `done` callback, and its [official keyboard-navigation example](https://virtuoso.dev/react-virtuoso/virtuoso/keyboard-navigation/) uses that callback to update active-item state after scrolling; this is application-managed focus, not automatic Virtuoso focus management. The picker intercepts Tab at the last mounted model/favorite control and Shift+Tab at the first mounted control, uses `scrollIntoView` with `behavior: "auto"`, and focuses the next model button or previous row's favorite action from `done`. A request token cancels stale delayed handoffs after search changes or collapse; the delayed-completion test simulates a deferred callback after collapse and confirms focus stays on the restored trigger. The bounded test mock invokes the callback after advancing its virtual window (or deliberately defers it), so it verifies callback wiring and cancellation intent only—not real Virtuoso scroll timing or recycling. Model rows remain native `type="button"` elements rather than hand-rolled button roles. `ApiKeyList.test.tsx` integration tests mount the actual picker through both configurations, confirm it appears in post-processing context but not transcription context, and mount it inside both complete `AIPostProcessingDialog` and `AIAgentModeDialog` shells with synthetic OpenRouter data. The route-shell checks confirm picker Escape dismisses only the picker, leaves its containing dialog mounted, and restores focus to the persistent collapsed trigger. Provider/store operations remain mocked; these tests do not prove native persistence, screenshot geometry, or browser focus-trap behavior. The surface expands inline rather than as a popper. | The dated Chromium evidence below verifies both shells at a narrow CSS viewport, but not genuine browser zoom. The window fixture verifies focus handoff logic, not the full remote catalogue, recycling under rapid movement, or provider persistence; packaged WebView and assistive-technology behavior remain open. Confirm the individual-button model/favorite interaction remains efficient with the full catalogue and redesign the documented mutually exclusive selection semantics. |
 
 The Ollama and OpenAI-compatible model pickers are MUI `Autocomplete`
-listbox poppers, not `Select` menus. The Ollama test asserts model-label
-association against the rendered input's label element; neither test claims
-native keyboard or screen-reader conformance.
+listbox poppers, not `Select` menus. Both provider tests now assert the popup's
+`aria-labelledby` resolves to the rendered “Model” label; the generic picker
+asserts the same for both transcription and post-processing contexts. Their
+component tests simulate keyboard events but do not establish actual keyboard
+hardware, native WebView, or screen-reader conformance.
 
 #### Dated runtime extension — 2026-12-23
 
@@ -501,10 +519,156 @@ jsdom regression checks rendered row attributes, and six focused suites passed
 Escape/Tab dismissal and focus return, scroll reveal, and edge positioning.
 See [dated interaction evidence](overlay-interaction-evidence.md#shared-context-menu-keyboard-focus-model-2026-12-05).
 
-This closes only that shared focus-model defect. It is not actual browser Tab
-movement, native WebView or assistive-technology evidence, nor a per-caller
-visual/task audit. Verify each row context's trigger, available actions, long
-labels, errors, and pointer/keyboard dismissal before closing the inventory.
+A follow-up source pass found a separate shared semantics defect: these surfaces
+render `role="menu"` without an accessible name. Unlike the `MenuPopoverBuilder`
+menus, a right-click context menu has no menu-button trigger to reference. The
+hook now accepts an optional localized purpose label and defaults to localized
+“Context menu”; every production row and editable-text provider passes that
+name to the surface. The fallback also names direct shared-component uses.
+Component tests verify the default/custom labels, the provider path, and each
+row-family render. The label follows the WAI-ARIA menu examples' requirement to
+name the menu even when focus is managed with `aria-activedescendant` ([APG
+example](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/examples/menu-button-actions-active-descendant/)).
+
+The focused context-menu suites plus the chat, dictionary, transcript, and
+styling row tests passed **154/154** after the naming change. A subsequent
+focused rerun after adding explicit accessible-name assertions to ChatMessageBubble
+and DictionaryRow passed **81/81** across seven component suites; a second
+seven-suite pass covering the row families plus MenuPopover naming/keyboard/handoff
+and ConversationListItem's accessible relationship passed **72/72**. Desktop
+TypeScript and WebDriver TypeScript checks passed, as did formatting, whitespace,
+and catalog completeness checks. The localized `context_menu` value is present
+in all ten supported catalogs. Native WDIO `contracts.spec.ts` passed **9/9**,
+including a real WebKit right-click on one History row context menu, its
+accessible name, End-to-Delete navigation, viewport-bounded menu geometry,
+Escape, and focus return; it also verifies W3C Space opens the History Options
+menu and Escape returns to its trigger. This geometry check used the
+current/default viewport, not a compact-size matrix. The exploratory binary is
+still preview/debug, and no screen reader was used. These checks close two shared
+defects in the component contract, not actual browser Tab movement,
+production-package or AT evidence, nor a per-caller visual/task audit. Verify
+each row context's trigger, available actions, long labels, errors, and
+pointer/keyboard dismissal before closing the inventory.
+
+### Current caller/action map — discovery reconciliation, not completion
+
+| Runtime caller family | Purpose and conditional actions | Existing tested states | Still open |
+| --- | --- | --- | --- |
+| `ContextMenuProvider` editable-text menu | Cut, Copy, Paste, Select All; Cut/Copy depend on a captured selection; non-editable targets keep the platform menu. | Input with/without selection; contenteditable target classification; provider beats a row's Delete action on an editable field. | Real clipboard permissions/operations, every supported text host, localized accelerator labels, native menu presentation and AT. |
+| `ConversationListItem` per conversation row | One destructive “Delete conversation” action; right-click inside editable descendants yields to the clipboard menu. | Menu content and delete callback; actual named More-options button is separately checked as a button control. | Deletion confirmation/undo policy, repeated row instances, compact geometry, selected/hovered/long-title states, native context invocation and AT. |
+| `ChatMessageBubble` per rendered message | Copy message when non-empty; Edit and resend only for user messages; no menu for a filtered empty assistant bubble or editable descendant. | Non-empty user menu and its accessible name, empty-user menu omits Copy, copy operation, edit/resend including its confirmation and failure recovery. | Assistant/tool/streaming combinations, repeated messages, native layout/theme/localization, and pointer/focus feedback for every row type. |
+| `DictionaryRow` per local term | Delete for local terms only; organization-managed terms have no row menu; editable fields defer to the provider. | Local Delete, managed-term omission, editable-field clipboard precedence, delete callback. | Long terms, error/undo presentation, all text-entry selection variants, native WebView, compact geometry, theme and AT. |
+| `TranscriptionRow` per History record | Copy text, Copy ID, Details, Retranscribe, Delete; Retranscribe is disabled in-flight and omitted without stored audio. | Full verb ordering, pending and no-audio variants, Delete callback, plus one native History row right-click including label/focus/End/Escape/bounds. | Other records/states, remote-transfer variants, localized and long transcript geometry, theme/compact-size matrix, destructive error/undo, native persistence and AT. |
+| `ManualStylingRow` per style | Shared action descriptors drive context and More-options menus; Edit/Delete depend on writability, prompt view on profile origin, Deselect on active-style count. | Delete confirmation/cancel/pending/failure; More-options menu name, initial focus, End and Escape; context-menu label. | Exact context-menu action matrix across read-only/global/one-vs-many active styles, edit/view outcomes, long names, compact/theme/native/AT behavior. |
+
+Rows describe component families, not the number of rendered instances. The
+checks in the fourth column are component/browser test results, not evidence
+that every route's individual live instance has been opened and visually
+inspected. Use them to avoid redundant regressions, then do the remaining
+instance-by-instance layout and state audit.
+
+## MUI Select popup-name audit — partial caller reconciliation (2026-12-05)
+
+A pass through all 18 direct MUI `<Select>` JSX sites found an important
+combobox-versus-popup distinction. In the installed MUI 9.3.1 `SelectInput`,
+`aria-label` is put on the trigger `role="combobox"`, while the popup `role="listbox"`
+gets `aria-labelledby={labelId}`. Therefore a correctly named trigger using
+`inputProps={{ "aria-label": ... }}` still does not name that popup listbox.
+MUI's [Select documentation](https://mui.com/material-ui/react-select/#accessibility)
+requires an accessible name for the Select input and demonstrates visible-label
+association through `InputLabel` + `labelId`; the WAI-ARIA
+[Listbox pattern](https://www.w3.org/WAI/ARIA/apg/patterns/listbox/) describes
+the opened popup as a separate listbox widget. This is a source/DOM contract
+finding; no screen reader was available to assess actual announcement phrasing.
+
+Added `withSelectListboxLabel`, a small MUI `MenuProps` adapter that preserves
+existing menu paper settings and adds the same localized purpose label to
+`slotProps.list`. Applied it to the shared `SettingSelect` wrapper (13 call sites)
+and the direct Select families whose triggers relied on `aria-label`:
+`AppKeybindingsDialog` (four default/per-app insertion and paste controls),
+`DictationLanguageDialog` (one dynamically numbered selector per row), and
+`MultiDeviceDialog` (role, platform and active-receiver selectors). Direct
+`Select`s already using `labelId` retain MUI's built-in listbox association.
+The regression scanner parses every imported MUI Select in component TSX,
+checks trigger and popup names separately, handles aliases, and includes empty
+and missing-name fixtures. It is not a browser accessibility-tree scanner and
+does not establish that dynamic `labelId` targets or translated strings render
+correctly in every route. Re-running the broader discovery parser found **19**
+syntactic MUI `Select` sites, of which **18** are in product component sources
+and one is the development-only scenario selector in `preview/PreviewRoot.tsx`;
+the focused static audit intentionally scans the 18 component sites, not that
+preview harness control. The two counts are source candidates, not runtime
+instance totals.
+
+### Direct MUI Select caller reconciliation
+
+These 18 source tags represent more runtime instances where rows repeat. The
+ones with `labelId` use MUI's built-in input/listbox relationship; controls
+without it use the shared popup-name helper. This table records source-to-route
+mapping, not a claim that every dropdown instance has been visually driven.
+
+| Source site | Runtime context(s) and number of source callsites | Existing coverage / remaining instance work |
+| --- | --- | --- |
+| `TranscriptionsPage.tsx` | Two selects in the Import audio dialog: style and language. | Trigger labels are visible `InputLabel`/`labelId`; dialog route, option set, repeated imports, compact view and native popup behavior remain part of the Import audio row. |
+| `RetranscribeDialog.tsx` | Style (conditional on available styles) and language selects. | Both use visible label associations; inspect the no-style and populated states, selection outcomes, dialog focus, compact geometry and native behavior per route. |
+| `ToneSelect.tsx` | One style listbox; instantiated by `AppStylingLayout` for the default style and `AppStylingRow` for app-specific styles. | Existing tests cover label/list association, Escape containment, style selection and separate management menu. Each caller context and its read-only/disabled/AI-off states still require individual geometry and localization review. |
+| `SettingRowControls.tsx` → `SettingSelect` | One shared MUI Select implementation with **13** caller JSX sites: 9 in `LocalStyleProfilesSettings`, plus `VoiceActivationSettingsSection`, `DictationSettingsPage`, `PillLocateModifierSetting` and `PillLoadingIndicatorSetting`. | Type-required trigger label and the new same-name popup helper apply to every caller. Existing `LocalStyleProfilesSettings` profile option test and `PillLoadingIndicatorSetting` options test now assert that the opened listbox name matches the trigger name. The other eleven callsites' actual values/long options, validation/disabled state and route placement remain unsampled; tests of the shared wrapper alone do not reconcile all thirteen. |
+| `OpenRouterProviderRouting.tsx` | One “Add provider” select, shown when providers are available to add; can repeat per API-key card. | Visible InputLabel and `labelId`; loading/error/empty, per-card configuration, and selection/write result remain open. |
+| `MultiDeviceDialog.tsx` | Device role and platform in Pair device; Active receiver in sender settings. | A single real route test opens Role and Platform in the Pair device dialog, asserts their individual popup names and Escape containment, then separately opens Active receiver and checks its popup name/long option. Device-form persistence boundaries are covered separately. Pair/invite route combinations, short-window menu positioning, write failures, native UI and AT remain open. |
+| `DictationLanguageDialog.tsx` | One language Select for each configured language row; rows can be added/removed. | The numbered names are unique; current test opens Language 2, confirms listbox label, Escape and focus-safe row removal. Exercise more than two rows, available-language option geometry, reordering/conflict/deletion and compact/native cases. |
+| `AppKeybindingsDialog.tsx` | Four controls: default insertion/paste and per-app insertion/paste; the per-app pair repeats per target. | Current test opens all four control variants (default insertion/paste and per-app insertion/paste) and checks a second app's insertion popup too; every popup name is asserted, and Escape leaves the dialog open. It checks responsive row CSS. Exercise option/action outcomes, typing/paste branches, additional targets and actual compact/theme layouts. |
+| `AITranscriptionConfiguration.tsx` | Processing device and transcription model when local processing is active. | Both use visible labels/`labelId`; exercise missing/loading devices, model changes, API/local switch, large option names, keyboard selection and per-dialog shell. |
+| `MicrophoneSelector.tsx` | One shared selector mounted in `MicrophoneDialog` and onboarding `MicCheckForm`. | Existing tests cover distinct mount paths and real MUI popup selection; synthetic browser evidence records narrow menus. Real device hotplug, native route parity and AT remain open. |
+
+The two MUI Autocomplete source sites are separate from those Select tags:
+`ApiKeyList`'s generic provider model picker, mounted in transcription or
+post-processing context, and `FreeSoloModelAutocomplete`, shared by Ollama and
+OpenAI-compatible post-processing branches. The OpenRouter model picker is a
+third custom list surface, not an MUI Autocomplete. See the per-instance
+follow-up below and existing OpenRouter evidence rather than conflating their
+keyboard, listbox, async-loading or error behavior.
+
+The real `AppKeybindingsDialog` component test opens all four default/per-app
+insertion and paste selector variants (including a second app target), verifies
+each popup listbox's accessible name matches its distinct combobox purpose,
+dismisses with Escape, and confirms the containing dialog stays open. The
+repeatable LocalStyleProfiles and PillLoadingIndicator Select tests also assert
+that each open popup listbox name matches its combobox name. The expanded combined focused run covering Select-name,
+dialog-name, keybindings, dictionary-language, multi-device, ToneSelect,
+microphone selectors, ApiKeyList and both free-solo provider pickers passed
+**198/198** tests across sixteen files; desktop and WebDriver TypeScript passed.
+The source search counts 18 direct MUI Select tags, 13 `SettingSelect`
+callsites and two `ToneSelect` callsites; callsites can repeat per row/app
+target and are not a count of live runtime instances. For the full
+caller inventory and remaining geometry, locales, theme, option behavior,
+native WebView and AT checks, keep these rows open and use the expanded scanner
+snapshot plus the actual wrappers/route contexts. The static guard currently
+covers direct MUI Select imports under `components/`; it does not follow custom
+wrappers, dynamic imports or preview-only controls.
+
+### MUI Autocomplete popup-label follow-up — GenericModelPicker
+
+The same pass reconciled the two direct MUI Autocomplete sites. MUI's
+`useAutocomplete` supplies the listbox with `aria-labelledby="${id}-label"`.
+`FreeSoloModelAutocomplete` renders a real “Model” TextField label, so that
+reference has a target. `ApiKeyList`'s `GenericModelPicker` intentionally has
+no second visible TextField label because `ModelSetupSection` already renders
+the visible “Transcription model”/“Post-processing model” heading, but its
+listbox still pointed at the nonexistent generated `id-label`. Its trigger had
+an `aria-label`, which did not repair that stale popup reference.
+
+The generic picker now gives the visible section caption a per-instance id and
+uses that same caption for both the input's `aria-labelledby` and the popup
+listbox's `aria-labelledby`, overriding the invalid generated reference. A
+component regression opens the actual generic picker with ArrowDown, verifies
+the listbox name resolves to the rendered caption, and ensures the listbox no
+longer points at the nonexistent id. The real Ollama and OpenAI-compatible autocomplete tests also check that the
+shared free-solo listbox's generated label reference resolves to its “Model”
+field label. The focused `ApiKeyList`, Ollama and OpenAI-compatible model-picker
+suites passed **61/61**; desktop and WDIO TypeScript passed. These are rendered DOM relationship checks, not AT
+announcement, live provider or persisted-choice validation; API provider
+instances and remaining desktop overlays still need their own route/state
+checks.
 
 ## First candidate reconciliation: `common/Section.tsx`
 
@@ -623,10 +787,188 @@ The reproducible TypeScript parser at `apps/desktop/scripts/overlay-discovery.mj
 now scans `.ts` and `.tsx`, recognizes named import aliases and MUI namespaces,
 recognizes React `createElement` and literal dialog roles, and includes selected
 custom wrapper names. The [expanded snapshot](437-overlay-expanded-discovery.md)
-now contains 173 syntactic candidates in 85 files across 744 non-test TS/TSX source files. It
+now contains 169 syntactic candidates in 84 files across 744 non-test TS/TSX source files. It
 includes false positives and multiple layers of some surfaces, and still misses
 dynamic or differently named overlays. It is a triage aid, not the complete
 inventory required by the issue or proof of individual inspection. The desktop scripts suite passed 92 tests in
 11 files, including the scanner's fixtures; targeted oxlint and the Fallow
 new-only gate passed. A subsequent full Turbo run included the scanner; the
 exact tested tree and skips are recorded in `437-merge-blockers-and-next-cycle.md`.
+
+#### Shared MenuPopover: direct caller discovery and name follow-up
+
+A current-tree search found six direct `MenuPopoverBuilder` callsites; these are
+component callsites, not a count of rendered instances (rows and app targets can
+repeat them). Source inspection found:
+
+| Caller / instance family | Trigger-name path and separate overlay scope |
+| --- | --- |
+| `ConversationListItem` | Localized “More options for {title}”; actual component test now opens its menu and verifies the menu label reference resolves to the trigger. Existing tests also inspect Delete behavior. This still is not a layout/theme/native/AT audit. |
+| `AppStylingRow` | Localized “More options for {app}” (falls back to “Paste Keybind”); rendered only outside macOS and disabled without a target. The menu is separate from its adjacent `ToneSelect` listbox. |
+| `ManualAddStyle` | Visible “Add Style” button, explicit label id and compact viewport fallback. |
+| `ManualStylingRow` | Localized “More options for {style}”; each row also has a distinct pointer context menu, so these are two surfaces to enumerate rather than one. Its rendered action menu now has a component test for generated trigger naming, action presence, initial focus and Escape/focus return; separate delete-confirm/context-menu tests do not complete the per-state audit. |
+| `ToneSelect` | The manage icon button and its menu use the composed hidden “Manage styles” and field-label reference; the select's own listbox is a separate popup instance. |
+| `TranscriptionOptionsMenu` | Named Options icon trigger; native History row test covers its actual menu name, focus entry, End navigation, Escape and focus restoration. |
+
+The shared builder now generates a trigger id only when one is missing and
+labels its menu from that trigger by default; an explicit `menuAriaLabelledBy`
+still wins. Nested submenus are labelled by their parent menu item. Shared tests
+cover generated/explicit/nested label relationships, keyboard movement, Escape
+and handoff. `ConversationListItem.accessibility.test.tsx` verifies the first
+real caller's rendered relationship, and `ConversationListItem.test.ts` covers
+its delete action. Other listed families and their variable rendered rows remain
+open for individual state, geometry, theme, localization, native and AT checks.
+Do not count the shared fix as completion of any callsite or the issue-wide
+inventory.
+
+## Tooltip semantics and hoverability — partial source reconciliation (2026-12-05)
+
+Primary-source review found that the APG tooltip pattern is explicitly marked
+work in progress with no task-force consensus. Treat its Escape, focus and
+`aria-describedby` advice as draft guidance, not a settled pattern. MUI's
+[Tooltip documentation](https://mui.com/material-ui/react-tooltip/) is the
+applicable implementation guidance: with default `describeChild={false}`, a
+string title labels an otherwise unnamed child; use `describeChild` when a
+trigger already has visible text or its own accessible name so the title is a
+description. Inspection of the installed MUI 9.3.1 implementation confirms that
+it puts the title in `aria-label` by default and sets `aria-describedby` only
+while open in describe-child mode. The same MUI docs explicitly warn that
+`disableInteractive` fails WCAG 2.2 SC 1.4.13's hoverable condition. The WCAG
+[Understanding SC 1.4.13](https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus.html)
+requires content shown on hover to remain available as the pointer moves onto
+that content, unless an applicable exception holds.
+
+A source audit removed `disableInteractive` from seven MUI Tooltip paths:
+`OverflowTypography`, `StatusTooltip`, the blocked `Section` wrapper, the two
+StylingDialog/ManualAddStyle action/help tooltips, and ToneSelect's Manage
+styles trigger. This is an implementation correction, not proof of WCAG
+conformance or full pointer behavior. It also removed three redundant tooltip
+surfaces: ToneSelect's global-style icon repeated the same reason already
+visible beneath the option label; ManualAddStyle's last-selected icon repeated
+its visible menu subtitle; and its organization icon repeated the other visible
+subtitle; the tooltip/button lived in `ListTile.trailing`, which current
+MenuPopover list-item rendering omits. The two icons remain decorative source
+values, while the explanatory text stays in the menu row. A focused menu test verifies both reasons remain visible and no
+nested button is exposed. This reduces the refreshed candidate parser from 173
+to **170** source sites; source counts are not runtime instances.
+
+`ActivityHeatmap` used to place a tooltip over neighboring 10px days and had to
+retain `disableInteractive` because the popper intercepted pointer sweeps. To
+remove that known hoverability conflict, the popper was replaced by a persistent
+inline day-detail readout outside the grid. Pointer hover, touch start/click,
+and keyboard navigation update the same visible text; it remains after pointer
+leave, updates when another day is entered, and Escape clears it. The existing
+and revised tests verify adjacent-day changes, no tooltip overlay, persistent
+readout, touch selection, keyboard announcement and Escape. This addresses the
+specific overlapping-popper design, but JSDOM events do not verify real pointer
+geometry; full browser positioning, all themes/locales, packaged WebView and
+assistive technology remain open. Do not claim conformance from this component
+test alone.
+
+Current source-to-runtime map (candidate sites may render repeatedly):
+
+| Source implementation | Current caller/instance family | Coverage / still open |
+| --- | --- | --- |
+| `ConditionalTooltip` | `SettingSummaryRow` summary rows when their explanation is enabled. | Wrapper passes MUI props through; verify each condition, route, focus and compact rendering. |
+| `OverflowTypography` | `ListTile` rows and chat message parts; repeated list/message instances and only when content is clipped. | Component test checks standalone focusability and prevents a nested tab stop in rows. Long/localized text, `describeChild` name/description behavior, edge anchoring and repeated live contexts remain open. |
+| `StatusTooltip` | `DictionaryRowActions`, `ManualStylingRow`, and `StylingDialog`; one icon-button trigger per visible status. | Button name, focus-persistent pointer behavior, blur and hover reopening tested in `StatusTooltip`/caller suites; a new MUI-interactive regression moves the pointer from the trigger onto the tooltip and confirms it stays mounted. Click/Escape, theme, geometry and each caller's long status remain open. |
+| `ActivityHeatmap` | One chart with hundreds of 10px day cells; hover, touch and keyboard selection update a persistent inline detail below the grid (no popup per cell). | Component tests cover adjacent-day updates, persistence after pointer leave, no tooltip overlay, touch selection, keyboard-day announcements and Escape dismissal. Real browser pointer geometry, narrow/zoomed layouts, themes, native WebView and AT remain open. It is no longer a MUI Tooltip candidate in the refreshed syntax scan. |
+| `GettingStartedList` | Each checklist item's optional information button. | Test covers keyboard focus, accessible name and explanation. Verify all item content, narrow layout and pointer-hover handoff. |
+| `HomeAnalyticsGrid` | Speed metric help on its focusable metric card. | `describeChild` keeps the help supplementary. The focusable metric wrapper now has `role="group"` and the name “Dictation speed”; the HomePage odometer component test asserts those rendered attributes. Native WebKit exercised the existing speed tooltip text, live `aria-describedby`, pointer transfer and Escape from focused trigger, but the app embeds the pre-change frontend, so browser-computed semantics for the new group/name remain unverified. Compact widths/themes and other metric states remain open. |
+| `SenderReceiverChip` | Zero, one or two sender/receiver status chips depending on remote-device state. | `describeChild` preserves the chip's visible name; component test checks focus announcements. Verify both simultaneous statuses, state changes and narrow header geometry. |
+| `ApiKeyList` | Shared key-card Edit/Delete action tooltip, repeated per API-key card. | Child button has the same purpose-specific `aria-label`; focused action remains open across pointer leave and dismissal. Verify disabled/pending, all provider card variants and compact/action-row geometry. |
+| `ProviderFormFields` | Optional “Include /v1 path” help button. | `describeChild`, association with the visible setting, focus and activation explanation covered by component tests. Long localized popup geometry and route-level conditions remain open. |
+| `StylingDialog` | Managed-style status icon and Edit action in the title area. | Status and focused Edit-label behavior covered. Verify hoverable tooltip pointer crossing, read-only mode, small dialog geometry and both themes. |
+| `ToneSelect` | One Manage styles icon-button tooltip shared by default and per-app style pickers; former global-style hint removed as redundant. | Style list/manage-menu tests cover selection and Escape containment. Verify tooltip/menu handoff, disabled states, per-app labels and narrow placement. |
+| `TranscriptionOptionsMenu` | `HistoryActionTooltip` wraps Copy, Retranscribe (when available), and Options actions per History row. | History native smoke covers the distinct Options menu, not each adjacent action tooltip. Verify all action labels, pending/no-audio state, pointer crossing and row geometry. |
+| `Section` source component | No current application import or callsite found under `apps/desktop/src`; source-only blocked-tooltip candidate. | Treat as currently unreachable, not as an inspected runtime instance. Remove or retain only with a concrete caller. |
+| `PreviewRoot` | Development-only preview scenario selector/help. | Harness controls are outside the product-component runtime inventory. |
+
+This map is a starting reconciliation, not a complete tooltip audit: it does not
+cover every route, content variant, interaction or rendered repetition. The
+focused eleven-file tooltip/consumer plus SignIn email-dialog set passed
+**93/93** after replacing the ActivityHeatmap tooltip with a persistent inline
+detail and adding pointer handoff coverage. Desktop and WebDriver TypeScript, targeted Oxlint,
+Prettier and whitespace checks must be read from the latest verification log,
+not inferred from this source mapping. No actual screen reader was used.
+
+## Shared `DialogTitleWithClose` runtime reconciliation
+
+Issue #437 names `DialogTitleWithClose` explicitly. Current source search finds
+seven JSX uses in seven files, with the shared backup shell mounted by two dialog
+families (eight known runtime families total). The helper supplies a localized
+Close button, preserves a caller-provided title ID, and uses Lucide X. Its
+`closeDisabled` prop has no current callsite; that source branch is not a live
+runtime state. Do not count the helper definition itself as another dialog.
+
+| Caller/runtime family | Existing evidence | Still open |
+| --- | --- | --- |
+| `AddTermDialog` — add terms and replacement modes | Real dialog title/name contracts, form state, unsaved-discard path and native replacement workflow have tests/evidence. | Individual title/close-button spacing with both modes, long translations, themes and compact sizes. |
+| `AudioDialog` | Dialog name and close behavior; slider behavior, browser and native smoke are documented separately. | Header sizing with long locale text across compact window/theme combinations. |
+| `AIPostProcessingDialog` | Provider picker is mounted inside the complete shell; Escape containment and accessible dialog title are covered. | Close-action placement with every provider/loading/error state and localized long header. |
+| `AIAgentModeDialog` | Provider picker is mounted inside the real shell; nested warning dialog and Escape boundaries have synthetic browser evidence. | Main header fit with power-mode/provider states and localized long title at compact dimensions. |
+| `BackupDialogShell` → Create backup | Real component tests cover dialog workflow and creation states. | Header close disabled/pending behavior is not a live state today; inspect compact geometry and long filenames. |
+| `BackupDialogShell` → Restore backup | Real component tests cover restore selection and confirmation. | Repeated list/error/confirmation states and header sizing across themes/window sizes. |
+| `TranscriptionsPage` → Import audio | Runtime dialog-name check and compact Import audio evidence. | Title/close alignment in drop, loading, validation and selection states at narrow widths/locales. |
+| `SignInAccountStep` → email sign-up | New component test mounts the real Dialog and shared title row, resolves `aria-labelledby` to “Create your account”, then checks Close and Escape notify the owner, remove the dialog after rerender, and return focus to its opener. Login form and surrounding onboarding layout are mocked. | Verify submit/loading/error with the real LoginForm, unsaved-input close policy, narrow layout and localization. |
+
+This reconciles helper callsites and distinct use families, not every dialog
+state or visual composition. The shared title row must not imply that dialogs
+with different task content should have identical bodies; follow the issue's
+per-task hierarchy requirement.
+
+## Direct MUI Dialog accessible-name source pass (2026-12-05)
+
+The WAI-ARIA APG [modal dialog pattern](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/)
+requires each dialog to be named by `aria-labelledby` referencing a visible
+title or by `aria-label`. Reviewing installed MUI **9.3.1** clarified an
+important implementation detail: `Dialog` calls its `useId` helper with any
+explicit `aria-labelledby` value, puts the resulting id on the dialog paper,
+and provides that id through `DialogContext`; a descendant `DialogTitle`
+consumes it as its default `id`. Thus a normal `<Dialog><DialogTitle>…</DialogTitle>`
+gets a programmatic name in this installed version without a handwritten
+`aria-labelledby`. The helper can also be overridden explicitly when a dialog
+uses a custom title surface.
+
+The initial source-only review looked for literal `aria-labelledby` attributes
+and incorrectly treated the MUI-generated title relationship as missing. No
+such implementation gap was found. Extra explicit IDs briefly added during that
+review were removed; the existing shared and direct MUI title patterns remain
+unchanged. Preserving that correction matters because a source grep for literal
+ARIA props is not a valid runtime name audit.
+
+The existing [`dialog-accessible-name.test.ts`](../../apps/desktop/src/components/common/dialog-accessible-name.test.ts)
+parses component TSX and checks each dialog's title/label strategy separately,
+including empty labels, sibling/nested dialogs and dangling explicit references.
+It is still source-contract coverage, not rendered accessibility-tree proof.
+Runtime assertions cover MUI's emitted `aria-labelledby`/title-id relationship
+in AppKeybindings, MultiDevice's main, pair and invite dialogs, AI transcription,
+Changelog across locale changes, Change password, Profile and Transcription
+details. The MemoryRouter test for `PromptLeave` checks its generated name,
+`aria-modal`, Escape-as-Stay behavior, unchanged route and focus return.
+
+Added the shared test helper `apps/desktop/test/helpers/dialog-accessibility.ts`.
+It requires every `aria-labelledby` reference to resolve to non-empty text inside
+the dialog. API-key deletion now checks its visible "Delete API key" title.
+The Tone editor checks both "Create style" and "Edit style". Retranscribe checks
+its "Retranscribe" title on the existing configuration workflows. The three
+component suites passed **91/91** after these additions. These DOM tests do not
+compute the browser's accessible name or replace an accessibility-tree or
+assistive-technology test. As a stronger browser-level cross-check, an exploratory
+WebDriver run against the actual preview app queried the computed WAI-ARIA role
+and label: the History row menu resolved to `menu` / `Context menu`, and Audio's
+modal resolved to `dialog` / `Audio`. This used Chromium 156 with ChromeDriver
+152 and `--disable-build-check`, so keep it as exploratory evidence rather than
+a version-matched regression result. The native WebKit contract now also calls
+`getComputedRole()` and `getComputedLabel()` for those same two overlays; those
+new assertions have TypeScript/lint validation but the native contract has not
+yet been rerun with them. Neither check establishes screen-reader output. The
+source contract passed **8/8**. After restoring that test and removing redundant
+literal IDs, the earlier 12-file component/title set passed **167/167**; the
+post-restore subset passed **27/27** across the source test, AppKeybindings,
+MultiDevice and PromptLeave.
+
+No real screen-reader run occurred. Per-instance content/state, nested
+confirmation surfaces, close/focus policy, title length, compact layout,
+locales, themes, native WebView and AT remain in the queue. Do not treat source
+name wiring or DOM assertions as runtime accessibility sign-off.

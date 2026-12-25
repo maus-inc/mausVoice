@@ -11,7 +11,7 @@ import {
   Stack,
   type SxProps,
 } from "@mui/material";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { chromeMenuPaperSx } from "./chromeMenu";
 import { ListTile } from "./ListTile";
 import { keyboardMenuSx, useMenuNavigation } from "./use-menu-navigation";
@@ -85,6 +85,7 @@ function MenuPopoverSubMenuItem({
 }: Readonly<MenuPopoverSubMenuItemProps>) {
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const submenuTriggerId = useId();
   const buttonRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
 
@@ -130,6 +131,7 @@ function MenuPopoverSubMenuItem({
         onMouseLeave={closeSubmenu}
       >
         <ListItemButton
+          id={submenuTriggerId}
           role="menuitem"
           tabIndex={-1}
           aria-haspopup="menu"
@@ -174,6 +176,7 @@ function MenuPopoverSubMenuItem({
       >
         <Stack
           role="menu"
+          aria-labelledby={submenuTriggerId}
           ref={menuNavigation.ref}
           data-keyboard-navigation={menuNavigation.keyboardNavigation}
           onKeyDown={menuNavigation.onKeyDown}
@@ -390,10 +393,13 @@ export const MenuPopoverBuilder = ({
   children,
   items,
   onOpenChange,
+  menuAriaLabelledBy,
   ...rest
 }: MenuPopoverBuilderProps) => {
   const triggerRef = useRef<HTMLElement | null>(null);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  const menuTriggerLabelId = useRef<string | null>(null);
+  const generatedTriggerId = useId();
   const isOpen = Boolean(anchorEl);
 
   const setRefCallback = useCallback((node: HTMLElement | null) => {
@@ -416,12 +422,17 @@ export const MenuPopoverBuilder = ({
       } else {
         target = triggerRef.current;
       }
-      setAnchorEl(target);
       if (target) {
+        // A menu needs its own accessible name. Reuse an explicit trigger id,
+        // or mint one for this trigger so `aria-labelledby` can always point
+        // back to the control that opened it.
+        if (!target.id) target.id = generatedTriggerId;
+        menuTriggerLabelId.current = target.id;
+        setAnchorEl(target);
         onOpenChange?.(true);
       }
     },
-    [onOpenChange],
+    [generatedTriggerId, onOpenChange],
   );
 
   const handleClose = useCallback((): void => {
@@ -442,6 +453,10 @@ export const MenuPopoverBuilder = ({
         anchorEl={anchorEl}
         onClose={handleClose}
         items={items}
+        menuAriaLabelledBy={
+          menuAriaLabelledBy ??
+          (isOpen ? (menuTriggerLabelId.current ?? undefined) : undefined)
+        }
         {...rest}
       />
     </>

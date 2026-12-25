@@ -73,7 +73,6 @@ export const OverflowTypography = forwardRef<
   return (
     <Tooltip
       title={isOverflow ? rest.children : undefined}
-      disableInteractive={true}
       open={open && isOverflow}
       onOpen={() => setOpen(true)}
       onClose={(event) => {

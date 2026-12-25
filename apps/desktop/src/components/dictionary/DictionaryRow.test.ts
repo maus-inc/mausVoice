@@ -93,6 +93,7 @@ describe("DictionaryRow context menu", () => {
   it("opens a context menu with only Delete (inline editing has no modal edit entry point)", async () => {
     const menu = await openMenu();
     expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("aria-label")).toBe("Context menu");
     // Dictionary rows are inline-editable, so there is no separate "Edit"
     // context-menu action; only the destructive Delete is surfaced.
     expect(menuLabels(menu)).toEqual(["Delete"]);
@@ -137,7 +138,9 @@ describe("DictionaryRow context menu", () => {
       input.dispatchEvent(event);
     });
 
-    const labels = menuLabels(document.querySelector('[role="menu"]'));
+    const clipboardMenu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(clipboardMenu?.getAttribute("aria-label")).toBe("Context menu");
+    const labels = menuLabels(clipboardMenu);
     expect(event.defaultPrevented).toBe(true);
     expect(labels.some((label) => label.startsWith("Copy"))).toBe(true);
     expect(labels.some((label) => label.startsWith("Paste"))).toBe(true);

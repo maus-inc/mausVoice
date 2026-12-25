@@ -97,6 +97,12 @@ const renderDialog = (locale = "en", messages: Record<string, string> = {}) => {
       ),
     );
   });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const titleId = dialog.getAttribute("aria-labelledby");
+  expect(titleId).toBeTruthy();
+  expect(document.getElementById(titleId!)?.textContent).toBe(
+    dialog.querySelector(".MuiDialogTitle-root")?.textContent,
+  );
 };
 
 const flush = async () => {

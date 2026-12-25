@@ -61,7 +61,7 @@ describe("ProfileDialog", () => {
   let dialogOpener: HTMLButtonElement | null = null;
   let root: Root;
 
-  const render = () =>
+  const render = () => {
     act(() => {
       root.render(
         createElement(
@@ -71,6 +71,16 @@ describe("ProfileDialog", () => {
         ),
       );
     });
+    assertDialogName();
+  };
+  const assertDialogName = () => {
+    const currentDialog =
+      document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!currentDialog) return;
+    const titleId = currentDialog.getAttribute("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe("Edit profile");
+  };
 
   const dialog = () =>
     document.querySelector<HTMLElement>('[role="dialog"]') ?? null;

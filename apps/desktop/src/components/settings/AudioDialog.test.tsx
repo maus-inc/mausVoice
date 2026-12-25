@@ -3,10 +3,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as userActions from "../../actions/user.actions";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import en from "../../i18n/locales/en.json";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
+import { createDefaultPreferences } from "../../actions/user-actions-core";
 import * as userUtils from "../../utils/user.utils";
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
@@ -147,6 +149,111 @@ describe("AudioDialog", () => {
     } finally {
       act(() => root.unmount());
       container.remove();
+    }
+  });
+
+  it("commits keyboard adjustments to the matching audio preference", async () => {
+    let currentUser = {
+      playInteractionChime: true,
+      interactionFeedbackVolume: 0.35,
+    } as NonNullable<ReturnType<typeof userUtils.getMyUser>>;
+    const getUser = vi
+      .spyOn(userUtils, "getMyUser")
+      .mockImplementation(() => currentUser);
+    const feedbackCommit = vi
+      .spyOn(userActions, "setInteractionFeedbackVolume")
+      .mockImplementation(async (volume) => {
+        currentUser = { ...currentUser, interactionFeedbackVolume: volume };
+        // Notify the subscribed dialog that its user value changed.
+        setAppState((state) => ({ ...state }));
+      });
+    const dimCommit = vi
+      .spyOn(userActions, "setDictationAudioDim")
+      .mockImplementation(async (volume) => {
+        setAppState((state) => ({
+          ...state,
+          userPrefs: {
+            ...(state.userPrefs ?? createDefaultPreferences()),
+            dictationAudioDim: volume,
+          },
+        }));
+      });
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    setAppState((state) => ({
+      ...state,
+      userPrefs: {
+        ...createDefaultPreferences(),
+        dictationAudioDim: 1,
+      },
+    }));
+    produceAppState((draft) => {
+      draft.settings.audioDialogOpen = true;
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(AudioDialog),
+          ),
+        ),
+      );
+      const sliderFor = (title: string): HTMLInputElement => {
+        const slider = [
+          ...document.querySelectorAll<HTMLInputElement>(
+            '[role="dialog"] .MuiSlider-root input[type="range"]',
+          ),
+        ].find(
+          (candidate) =>
+            document.getElementById(
+              candidate.getAttribute("aria-labelledby") ?? "",
+            )?.textContent === title,
+        );
+        expect(slider, `missing slider labelled ${title}`).toBeDefined();
+        return slider!;
+      };
+      const press = async (slider: HTMLInputElement, key: string) => {
+        await act(async () => {
+          slider.focus();
+          slider.dispatchEvent(
+            new KeyboardEvent("keydown", { key, bubbles: true }),
+          );
+          await Promise.resolve();
+        });
+      };
+
+      const clickVolume = sliderFor("Pill click volume");
+      const audioDim = sliderFor("Dim audio while dictating");
+      expect(clickVolume.value).toBe("0.35");
+      expect(audioDim.value).toBe("1");
+
+      await press(clickVolume, "ArrowRight");
+      await press(audioDim, "ArrowLeft");
+
+      expect(feedbackCommit).toHaveBeenCalledExactlyOnceWith(0.4);
+      expect(dimCommit).toHaveBeenCalledExactlyOnceWith(0.95);
+      expect(clickVolume.value).toBe("0.4");
+      expect(clickVolume.getAttribute("aria-valuetext")).toBe("40%");
+      expect(audioDim.value).toBe("0.95");
+      expect(audioDim.getAttribute("aria-valuetext")).toBe("95%");
+      expect(
+        document.getElementById(clickVolume.getAttribute("aria-labelledby")!)
+          ?.nextElementSibling?.textContent,
+      ).toBe("40%");
+      expect(
+        document.getElementById(audioDim.getAttribute("aria-labelledby")!)
+          ?.nextElementSibling?.textContent,
+      ).toBe("95%");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+      feedbackCommit.mockRestore();
+      dimCommit.mockRestore();
+      getUser.mockRestore();
     }
   });
 });

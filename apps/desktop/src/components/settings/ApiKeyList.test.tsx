@@ -7,6 +7,7 @@ import {
   ensureUiHarness,
   setMatchMedia,
 } from "../../../test/helpers/jsdom-ui-harness";
+import { dialogAccessibleTitle } from "../../../test/helpers/dialog-accessibility";
 
 const mocks = vi.hoisted(() => ({
   createApiKey: vi.fn(() => Promise.resolve({ id: "new-key" })),
@@ -229,6 +230,22 @@ describe("ApiKeyList", () => {
     });
     await flush();
   };
+
+  it("names the API-key deletion confirmation from its rendered title", async () => {
+    seedApiKeys([groqKey]);
+    await renderList();
+
+    const deleteTrigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete key"]',
+    );
+    expect(deleteTrigger).not.toBeNull();
+    await act(async () => deleteTrigger?.click());
+
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialogAccessibleTitle(dialog!)).toBe("Delete API key");
+    expect(mocks.deleteApiKey).not.toHaveBeenCalled();
+  });
 
   it("mounts the real OpenRouter picker in API-mode post-processing configuration", async () => {
     const usableKey: SettingsApiKey = {
@@ -1263,6 +1280,40 @@ describe("ApiKeyList", () => {
     );
     expect(input).not.toBeNull();
   });
+
+  it.each([
+    { context: "transcription" as const, label: "Transcription model" },
+    { context: "post-processing" as const, label: "Post-processing model" },
+  ])(
+    "names the generic model suggestion list in $context",
+    async ({ context, label }) => {
+      mocks.getTranscriptionModels.mockResolvedValue(["whisper-large-v3"]);
+      mocks.getGenerativeTextModels.mockResolvedValue(["fixture-model"]);
+      seedApiKeys([groqKey]);
+      await renderList(context, "key-groq");
+
+      const input = document.querySelector<HTMLInputElement>(
+        `input[aria-label="${label}"]`,
+      )!;
+      act(() => {
+        input.focus();
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "ArrowDown",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
+      expect(listbox).not.toBeNull();
+      const sectionLabelId = input.getAttribute("aria-labelledby");
+      expect(sectionLabelId).toBeTruthy();
+      expect(document.getElementById(sectionLabelId!)?.textContent).toBe(label);
+      expect(listbox?.getAttribute("aria-labelledby")).toBe(sectionLabelId);
+      expect(listbox?.getAttribute("aria-label")).toBeNull();
+    },
+  );
 
   it("uses the translated generic model input placeholder", async () => {
     mocks.translatedModelPlaceholder = true;

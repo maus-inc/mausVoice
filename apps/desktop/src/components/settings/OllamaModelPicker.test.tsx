@@ -76,6 +76,11 @@ it("keeps checking until the available server returns its models", async () => {
         new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
       );
     });
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
+    const listboxLabelId = listbox?.getAttribute("aria-labelledby");
+    expect(document.getElementById(listboxLabelId ?? "")?.textContent).toBe(
+      "Model",
+    );
     expect(document.querySelector('[role="option"]')?.textContent).toContain(
       "sample-model",
     );

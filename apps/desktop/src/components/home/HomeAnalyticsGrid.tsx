@@ -182,7 +182,14 @@ export const HomeAnalyticsGrid = ({
             setSpeedHelpOpen(false);
           }}
         >
-          <Box ref={speedRef} tabIndex={0}>
+          <Box
+            ref={speedRef}
+            role="group"
+            aria-label={intl.formatMessage({
+              defaultMessage: "Dictation speed",
+            })}
+            tabIndex={0}
+          >
             <HomeMetricCard
               value={
                 <FormattedMessage

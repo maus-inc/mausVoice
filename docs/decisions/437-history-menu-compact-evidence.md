@@ -53,3 +53,18 @@ serial root run (`pnpm exec turbo run build check-types lint test --concurrency=
 passed / 54 skipped**). This is code/test validation, not native UI validation.
 Inspect sibling consumers of the shared menu and continue the full History
 audit before closing this row.
+
+## Native keyboard and naming follow-up (2026-12-05)
+
+The exploratory WebKitGTK contract now loads the populated History fixture and
+opens the actual row Options menu. It verified that focus enters Export, End
+moves to Delete, Escape closes, and focus returns to Options. That check also
+found the menu had no accessible name even though its trigger was named.
+`MenuPopoverBuilder` now gives triggers without an id a generated id and uses
+it as the menu's default `aria-labelledby`; explicit labels remain supported.
+The native contract verifies the History relationship resolves to “Options.”
+The WAI-ARIA APG menu-button example
+labels the menu by its trigger ([pattern](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/examples/menu-button-actions-active-descendant/)).
+No screen reader was used. This is only the History Options-menu instance's
+keyboard/name follow-up; export, details, delete, row context-menu, scaling,
+localization, theme, native package and AT states remain open.

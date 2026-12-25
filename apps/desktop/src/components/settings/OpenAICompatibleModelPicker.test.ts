@@ -150,6 +150,11 @@ describe("OpenAICompatibleModelPicker polling", () => {
     ).find((element) => element.textContent === "model-a") as
       HTMLElement | undefined;
     expect(option).toBeDefined();
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
+    const listboxLabelId = listbox?.getAttribute("aria-labelledby");
+    expect(document.getElementById(listboxLabelId ?? "")?.textContent).toBe(
+      "Model",
+    );
     expect(input?.getAttribute("aria-activedescendant")).toBeTruthy();
     await act(async () => {
       input!.dispatchEvent(

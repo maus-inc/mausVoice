@@ -23,7 +23,7 @@ const key = async (value: string) =>
     );
     await frame();
   });
-const mount = async (items: MenuPopoverItem[]) => {
+const mount = async (items: MenuPopoverItem[], menuAriaLabelledBy?: string) => {
   setMatchMedia(false);
   const host = document.createElement("div");
   document.body.append(host);
@@ -31,7 +31,10 @@ const mount = async (items: MenuPopoverItem[]) => {
   await act(async () =>
     root.render(
       <MemoryRouter>
-        <MenuPopoverBuilder items={items}>
+        <MenuPopoverBuilder
+          items={items}
+          menuAriaLabelledBy={menuAriaLabelledBy}
+        >
           {({ ref, open, isOpen }) => (
             <button
               ref={ref}
@@ -83,6 +86,10 @@ it("focuses the first actual menu item and navigates without nested interactive 
     const actions = [
       ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ];
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(trigger.id).toBeTruthy();
+    expect(menu.getAttribute("aria-labelledby")).toBe(trigger.id);
+    expect(document.getElementById(trigger.id)).toBe(trigger);
     expect(actions.map((a) => a.textContent?.slice(0, 5))).toEqual([
       "Alpha",
       "BetaB",
@@ -98,7 +105,6 @@ it("focuses the first actual menu item and navigates without nested interactive 
     expect(document.activeElement).toBe(actions[0]);
     await key("End");
     expect(document.activeElement).toBe(actions[2]);
-    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
     expect(menu.dataset.keyboardNavigation).toBe("true");
     await act(async () => {
       const move = new MouseEvent("mousemove", { bubbles: true });
@@ -114,6 +120,29 @@ it("focuses the first actual menu item and navigates without nested interactive 
     expect(choose).toHaveBeenCalledTimes(1);
     await key("Tab");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  } finally {
+    cleanup();
+  }
+});
+
+it("preserves an explicitly supplied accessible name for the menu", async () => {
+  const { trigger, cleanup } = await mount(
+    [
+      {
+        id: "action",
+        kind: "listItem",
+        title: "Action",
+        onClick: vi.fn(),
+      },
+    ],
+    "caller-provided-menu-label",
+  );
+  try {
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.getAttribute("aria-labelledby")).toBe(
+      "caller-provided-menu-label",
+    );
+    expect(menu.getAttribute("aria-labelledby")).not.toBe(trigger.id);
   } finally {
     cleanup();
   }
@@ -156,6 +185,7 @@ it("opens a submenu with the keyboard and returns to its trigger on ArrowLeft", 
     await key("ArrowRight");
     const menus = [...document.querySelectorAll<HTMLElement>('[role="menu"]')];
     const action = menus[1].querySelector<HTMLElement>('[role="menuitem"]')!;
+    expect(menus[1].getAttribute("aria-labelledby")).toBe(parent.id);
     expect(document.activeElement).toBe(action);
     await key("ArrowLeft");
     expect(document.activeElement).toBe(parent);

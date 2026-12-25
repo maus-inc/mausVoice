@@ -85,12 +85,77 @@ const openRowContextMenu = () => {
   return event;
 };
 
+describe("ManualStylingRow action menu", () => {
+  it("names the rendered menu from its trigger and returns focus after Escape", async () => {
+    act(() => {
+      root.render(createElement(ManualStylingRow, { id: "tone1" }));
+    });
+    const trigger = container.querySelector<HTMLButtonElement>(
+      "button[data-manual-style-more]",
+    )!;
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      trigger.focus();
+      trigger.click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(trigger.id).toBeTruthy();
+    expect(menu.getAttribute("aria-labelledby")).toBe(trigger.id);
+    expect(document.getElementById(trigger.id)).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(
+      menu.querySelector('[role="menuitem"]'),
+    );
+    const items = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")];
+    expect(items).toHaveLength(3);
+    expect(items[0].textContent).toContain("Edit");
+    expect(items[1].textContent).toContain("View full prompt");
+    expect(items[2].textContent).toContain("Delete");
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "End",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+    expect(document.activeElement).toBe(items[2]);
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
 describe("ManualStylingRow destructive delete", () => {
   it("asks for confirmation instead of deleting directly", async () => {
     act(() => {
       root.render(createElement(ManualStylingRow, { id: "tone1" }));
     });
     openRowContextMenu();
+    expect(
+      document.querySelector('[role="menu"]')?.getAttribute("aria-label"),
+    ).toBe("Context menu");
 
     const deleteItem = Array.from(
       document.querySelectorAll('[role="menuitem"]'),

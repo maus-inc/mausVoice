@@ -16,7 +16,47 @@ yet. This decision is based on the incomplete acceptance criteria and stale
 verification below, not a conclusion that every change is defective. Do not
 merge without my explicit authorization, even after the gates pass.
 
-Latest continuation checkpoint (2026-12-05 UTC; local HEAD `4c7d1d77b55be3b1dac872a7b84d1fc5e0d84037`; verification includes the current-target merge, full test/lint/type checks, and current-tree Chromium checks for AudioDialog and AddTermDialog):
+### Latest continuation checkpoint — 2026-12-05 UTC
+
+The current committed HEAD is `4871b5c27b9699c1fa80030d8ca6ddcf64468dc4`,
+including the merge of fetched target `c270e68c64c34ce2bfed014473bbaaf17ac29aa8`.
+The following are **uncommitted working-tree changes**, not hosted PR content:
+
+- `ElasticSlider` now normalizes keyboard commit values to configured decimal
+  precision. A new `AudioDialog` regression test reproduced MUI's `0.35 + 0.05`
+  callback artifact (`0.39999999999999997`) before the fix, then verified that
+  ArrowRight/ArrowLeft commit `0.4` and `0.95` to their respective actions.
+  Targeted AudioDialog, ElasticSlider commit-queue and SettingSlider tests pass
+  (14 tests). The full `pnpm --filter desktop test` rerun then passed 565 files
+  and 7,249 tests, with 2 files and 54 tests skipped. Desktop lint/typecheck,
+  WDIO TypeScript check, root lint and Prettier checks pass.
+- The current preview production-component browser flow was repeated against a
+  fresh `build:preview` of this source: Chromium 156, light/dark, 360×380 and
+  800×600, with the two exact values and matching `40%`/`95%` accessible value
+  text and no page errors. This is still preview-bridge evidence, not native
+  audio effect or durable persistence evidence.
+- The History native contract's failed precondition is now diagnosed: its
+  preview runtime starts as `populated`; the contract had asserted an empty
+  state without selecting the `empty` fixture. The WDIO contract now explicitly
+  selects that scenario. A Chromium preview run using the same toolbar flow then
+  rendered the empty History title and supporting sentence at
+  `/dashboard/transcriptions` with no page errors. The updated contract has
+  passed its WDIO TypeScript check but **has not been rerun in native WebDriver**
+  because the exploratory native binary was removed to recover disk space.
+  See `437-native-webdriver-smoke.md` for the boundary and source of this
+  diagnosis.
+- Current-tree verification is not final-head verification: the assigned-base
+  Fallow new-only gate exits 0 but reports repository diagnostics, 14 dead-code
+  items, 110 complexity findings and 15 clone groups; 20 complexity measures
+  worsened against the base. It flags the touched `ElasticSlider` function size
+  as warn-only (122 to 133 lines). This
+  needs exact-head standards disposition, not suppression by label. The CS01–CS08
+  receipt remains unfilled; the individually reconciled overlay audit remains
+  incomplete; packaged production-flavor/WebView acceptance is unverified; and
+  PR #454 is still open on its old hosted head. Do not push, merge, or call this
+  issue complete on the basis of this checkpoint.
+
+Earlier continuation checkpoint (2026-12-05 UTC; local HEAD `4c7d1d77b55be3b1dac872a7b84d1fc5e0d84037`; verification includes the current-target merge, full test/lint/type checks, and current-tree Chromium checks for AudioDialog and AddTermDialog):
 
 - **Fresh working-tree checkpoint, 2026-12-05 UTC (uncommitted):** local HEAD is `4c7d1d77b55be3b1dac872a7b84d1fc5e0d84037`; current fetched target `767443442415b2157a6007176d4327ed985187dd` is an ancestor of local HEAD after a clean three-commit merge from prior target `c16fa1bcb97818b173bb7743d35676da5fed8e88`. Local is 302 commits ahead of that target and 2,944 commits ahead of hosted PR head `e69cb5a4f3947249a7d16fb7dfea2728e0f50f03`; the hosted head is an ancestor of local HEAD. The live PR API still reports OPEN, APPROVED on that old head, and `DIRTY`/`CONFLICTING`; it also reports base SHA `5efdb22f68567368fba7ff389efd6caf716ac79d` even though the base branch currently resolves to `767443442415b2157a6007176d4327ed985187dd`. Hosted PR stats remain 94 files (+3,782/−505) at the old head/base, while the intended current-target local diff is 910 files (+39,183/−2,741). Reconcile this base/head scope discrepancy with the live PR before any push; do not imply the old hosted diff represents the current candidate. The source-count correction and inventory refresh are committed. Full Turbo tests pass 7,244 tests with 54 skipped; `pnpm run lint` and serial all-workspace typecheck under Node 24 pass. Current-tree Chromium 156 checks now exercise the actual preview-route AudioDialog sliders and AddTermDialog replacement/discard/focus paths; exact limitations are recorded in their evidence notes. The exact-head full-diff standards receipt remains unreviewed placeholders; do not push or bypass the pre-push gate.
 - On the product-code tree before the latest documentation/evidence-only commits, desktop `check-types` passed in a serial all-workspace `pnpm run check-types` using Node 24 (Astro requires Node `>=22.23.4`; system Node 22.22.3 initially refused). Desktop `lint` and `pnpm run lint` passed (Prettier, Oxlint zero warnings/errors on 1,314 desktop files, preview lint, docs prose/figure lint, and UI lint); scoped Prettier/diff checks and `build:preview` also pass. The current evidence-note changes separately passed Prettier, docs prose/figure lint, and `git diff --check`. The preview build completed after 18,261 modules transformed, with existing browser-externalization, Zod annotation, mixed dynamic/static import, and large-chunk warnings. Focused UI verification passed: picker/API-key/agent-dialog suites, 56 tests; AddTermDialog/DictionaryPage-create/term-repository suites, 36 tests; onboarding/settings microphone selector integration and OpenRouter picker tests, 10 tests. These runs are working-tree verification, not a commit- or hosted-head attestation and not packaged-Tauri/native/assistive-technology evidence. The first all-workspace typecheck attempt under Node 22.22.3 failed because Astro requires Node `>=22.23.4`; a concurrent Node 24 attempt was killed with exit 137 under memory pressure. A serial all-workspace rerun with Node 24 passed. The full test suite also passed serially after the source-count correction. **New 2026-12-05 context-menu follow-up:** a regression first observed MUI menu rows at `tabindex="0"` while the menu container owns focus and `aria-activedescendant`; rows now use `tabIndex={-1}`. Six focused ContextMenu suites passed 29 tests; desktop typecheck, targeted Prettier/Oxlint, diff checks, and preview build passed. The preview build completed 18,261 transforms with the existing large-chunk and bundler warnings. This remains jsdom/shared-component evidence, not per-caller Chromium, native WebView, screen-reader, or full-suite verification.
@@ -1333,3 +1373,36 @@ The forced serial uncached Turbo run on staged tree
 base `a58f914` and conflicting PR head `e69cb5a`. This documentation-only
 addition does not resolve the remaining audit, native verification, full-diff
 review, or hosted check blockers.
+
+### Audio readout fixture correction and current verification (2026-12-05)
+
+The temporary post-keyboard readout assertion was not a valid reproduction of a
+stale Audio dialog: both mocked preference actions resolved without changing
+the controlled parent/store value, so the slider correctly synchronized back
+to the old value after its save queue settled. The AudioDialog test now models
+the successful action's store update and checks action payload, range value,
+visible percentage and `aria-valuetext` together. Focused Vitest passed 3 files
+and 14 tests; desktop lint, desktop TypeScript, WDIO TypeScript, targeted
+Prettier and `git diff --check` passed afterward. The Node 24 preview build also
+passed on the current source, with the existing Rollup externalization and
+large-chunk warnings. An earlier mis-forwarded test command accidentally began
+the full suite and timed out at the tool limit; it is not counted as a result.
+
+This remains renderer/action simulation and preview-build evidence, not native
+persistence. The corrected empty-History and Audio-dialog keyboard/focus
+contracts passed in native WebKit WDIO; a subsequent exploratory native Add
+term contract exercised replacement mode, labeled field entry, canceling and
+confirming the unsaved-draft confirmation, and focus return to the Add trigger.
+A further History Options-menu contract checked initial action focus,
+End-to-Delete navigation, Escape dismissal, and focus return. The latest
+complete run passed **8/8** contracts. This reused a recovered
+exploratory debug Tauri executable with the current preview frontend; it did
+not exercise a production package, real native preference persistence or audio
+output. The separate continuation checkpoint and
+`437-native-webdriver-smoke.md` record environment, individual interactions,
+and limits. A current GitHub query reports PR #454 `OPEN`, hosted head
+`e69cb5a4f3947249a7d16fb7dfea2728e0f50f03`, `DIRTY`, and an approval attached
+to that old head. The exact-head standards receipt is still a placeholder; the
+Fallow complexity warning and incomplete per-instance overlay audit remain.
+No commit, push, or merge was made. Continue with evidence, not a receipt
+substitution; retain the explicit authorization requirement for merging.

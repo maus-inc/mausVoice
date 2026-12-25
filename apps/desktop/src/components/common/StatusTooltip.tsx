@@ -15,7 +15,6 @@ export const StatusTooltip = ({
   return (
     <Tooltip
       title={label}
-      disableInteractive
       open={open}
       onOpen={() => setOpen(true)}
       onClose={(event) => {

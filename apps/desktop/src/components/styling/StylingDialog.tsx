@@ -83,7 +83,6 @@ export const StylingDialog = () => {
             )}
             {!readOnly && (
               <Tooltip
-                disableInteractive
                 title={<FormattedMessage defaultMessage="Edit style" />}
                 open={editTooltipOpen}
                 onOpen={() => setEditTooltipOpen(true)}

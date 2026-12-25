@@ -12,6 +12,7 @@ import {
   chromeSelectMenuItemSx,
   chromeSelectMenuProps,
   chromeMenuPaperSx,
+  withSelectListboxLabel,
 } from "../common/chromeMenu";
 import { settingAnchorId } from "./settings-routes";
 
@@ -84,7 +85,7 @@ export const SettingSelect = <Value extends string>({
     // clips option labels wider than the trigger. With a floor, the menu sizes
     // from its content and never drops below the floor.
     autoWidth={menuMinWidth !== undefined}
-    MenuProps={
+    MenuProps={withSelectListboxLabel(
       menuMinWidth === undefined
         ? chromeSelectMenuProps
         : {
@@ -96,8 +97,9 @@ export const SettingSelect = <Value extends string>({
                 ] as SxProps<Theme>,
               },
             },
-          }
-    }
+          },
+      ariaLabel,
+    )}
   >
     {options.map((option) => (
       <MenuItem

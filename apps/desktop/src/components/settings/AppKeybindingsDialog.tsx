@@ -26,6 +26,7 @@ import { produceAppState, useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import { ElasticSlider } from "../common/ElasticSlider";
 import { StorageImage } from "../common/StorageImage";
+import { withSelectListboxLabel } from "../common/chromeMenu";
 
 export const AppKeybindingsDialog = () => {
   const intl = useIntl();
@@ -40,6 +41,12 @@ export const AppKeybindingsDialog = () => {
   const defaultTypingSpeedMs = useAppStore(
     (state) => getMyUserPreferences(state)?.typingSpeedMs ?? 5,
   );
+  const defaultInsertionMethodLabel = intl.formatMessage({
+    defaultMessage: "Default insertion method",
+  });
+  const defaultPasteBindingLabel = intl.formatMessage({
+    defaultMessage: "Default paste binding",
+  });
 
   const sortedTargets = useMemo(
     () =>
@@ -120,11 +127,8 @@ export const AppKeybindingsDialog = () => {
           </Stack>
           <Select
             value={defaultInsertionMethod}
-            inputProps={{
-              "aria-label": intl.formatMessage({
-                defaultMessage: "Default insertion method",
-              }),
-            }}
+            inputProps={{ "aria-label": defaultInsertionMethodLabel }}
+            MenuProps={withSelectListboxLabel({}, defaultInsertionMethodLabel)}
             onChange={handleDefaultInsertionMethodChange}
             size="small"
             variant="outlined"
@@ -205,11 +209,8 @@ export const AppKeybindingsDialog = () => {
             </Stack>
             <Select
               value={defaultPasteKeybind}
-              inputProps={{
-                "aria-label": intl.formatMessage({
-                  defaultMessage: "Default paste binding",
-                }),
-              }}
+              inputProps={{ "aria-label": defaultPasteBindingLabel }}
+              MenuProps={withSelectListboxLabel({}, defaultPasteBindingLabel)}
               onChange={handleDefaultChange}
               size="small"
               variant="outlined"
@@ -312,6 +313,14 @@ const AppKeybindingRow = ({
 }: AppKeybindingRowProps) => {
   const intl = useIntl();
   const appName = target.name ?? target.id;
+  const insertionMethodLabel = intl.formatMessage(
+    { defaultMessage: "Insertion method for {app}" },
+    { app: appName },
+  );
+  const pasteBindingLabel = intl.formatMessage(
+    { defaultMessage: "Paste binding for {app}" },
+    { app: appName },
+  );
   const pasteKeybindValue = target.pasteKeybind ?? "default";
   const insertionMethodValue = target.insertionMethod ?? "default";
   const effectiveInsertionMethod =
@@ -422,12 +431,8 @@ const AppKeybindingRow = ({
           </Typography>
           <Select
             value={insertionMethodValue}
-            inputProps={{
-              "aria-label": intl.formatMessage(
-                { defaultMessage: "Insertion method for {app}" },
-                { app: appName },
-              ),
-            }}
+            inputProps={{ "aria-label": insertionMethodLabel }}
+            MenuProps={withSelectListboxLabel({}, insertionMethodLabel)}
             onChange={handleInsertionMethodChange}
             size="small"
             variant="outlined"
@@ -469,12 +474,8 @@ const AppKeybindingRow = ({
           </Typography>
           <Select
             value={pasteKeybindValue}
-            inputProps={{
-              "aria-label": intl.formatMessage(
-                { defaultMessage: "Paste binding for {app}" },
-                { app: appName },
-              ),
-            }}
+            inputProps={{ "aria-label": pasteBindingLabel }}
+            MenuProps={withSelectListboxLabel({}, pasteBindingLabel)}
             onChange={handlePasteKeybindChange}
             size="small"
             variant="outlined"

@@ -203,6 +203,7 @@ const useMessageEditor = ({
 };
 
 export const ChatMessageBubble = ({ id }: ChatMessageBubbleProps) => {
+  const intl = useIntl();
   const ctxMenu = useContextMenu();
   const { message, parts, permissions, canRetry } = useMessageParts(id);
   const isStreaming = useAppStore((s) => Boolean(s.streamingMessageById[id]));
@@ -267,7 +268,11 @@ export const ChatMessageBubble = ({ id }: ChatMessageBubbleProps) => {
         // Yield right-clicks on editable text to the provider's clipboard menu.
         if (isEditableTarget(e.target)) return;
         if (contextMenuItems.length === 0) return;
-        ctxMenu.handleContextMenu(e.nativeEvent, contextMenuItems);
+        ctxMenu.handleContextMenu(
+          e.nativeEvent,
+          contextMenuItems,
+          intl.formatMessage({ defaultMessage: "Context menu" }),
+        );
       }}
     >
       <ChatMessageContent

@@ -47,6 +47,7 @@ import { SHORTCUT_COPY } from "./shortcut-copy";
 import {
   chromeSelectMenuItemSx,
   chromeSelectMenuProps,
+  withSelectListboxLabel,
 } from "../common/chromeMenu";
 import { getDetectedSystemLocale, getMyUser } from "../../utils/user.utils";
 import { HotKey } from "../common/HotKey";
@@ -77,6 +78,10 @@ const DictationLanguageRow = ({
   disabled,
 }: DictationLanguageRowProps) => {
   const intl = useIntl();
+  const languageAccessibleName = intl.formatMessage(
+    { defaultMessage: "Language {number}" },
+    { number: index + 1 },
+  );
   const handleLanguageChange = (event: SelectChangeEvent<string>) => {
     onLanguageChange(event.target.value);
   };
@@ -98,16 +103,14 @@ const DictationLanguageRow = ({
             value={language}
             disabled={disabled}
             onChange={handleLanguageChange}
-            inputProps={{
-              "aria-label": intl.formatMessage(
-                { defaultMessage: "Language {number}" },
-                { number: index + 1 },
-              ),
-            }}
+            inputProps={{ "aria-label": languageAccessibleName }}
             size="small"
             variant="outlined"
             fullWidth
-            MenuProps={chromeSelectMenuProps}
+            MenuProps={withSelectListboxLabel(
+              chromeSelectMenuProps,
+              languageAccessibleName,
+            )}
           >
             {DICTATION_LANGUAGE_OPTIONS.map(([value, label]) => (
               <MenuItem key={value} value={value} sx={chromeSelectMenuItemSx}>

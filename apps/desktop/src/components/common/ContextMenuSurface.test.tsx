@@ -27,6 +27,7 @@ it("focuses the context menu without scrolling its page", () => {
       ),
     );
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.getAttribute("aria-label")).toBe("Context menu");
     expect(document.activeElement).toBe(menu);
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     // This menu keeps DOM focus on the container and moves its active
@@ -37,6 +38,30 @@ it("focuses the context menu without scrolling its page", () => {
   } finally {
     act(() => root.unmount());
     focus.mockRestore();
+    host.remove();
+  }
+});
+
+it("allows contextual surfaces to provide a localized menu name", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <ContextMenu
+          ariaLabel="Localized message actions"
+          items={[{ label: "Copy", onClick: vi.fn() }]}
+        />,
+      ),
+    );
+    expect(
+      document
+        .querySelector<HTMLElement>('[role="menu"]')
+        ?.getAttribute("aria-label"),
+    ).toBe("Localized message actions");
+  } finally {
+    act(() => root.unmount());
     host.remove();
   }
 });

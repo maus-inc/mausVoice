@@ -183,59 +183,63 @@ export const ContextMenuProvider = ({
           .catch(() => undefined);
       };
 
-      ctxMenu.handleContextMenu(e, [
-        {
-          label: intl.formatMessage({ defaultMessage: "Cut" }),
-          icon: <Scissors size={16} strokeWidth={1.9} />,
-          disabled: !hasSelection,
-          onClick: () => {
-            // Restore focus + selection to the editable so the native cut
-            // operates on it, not on the (auto-focused) menu.
-            focusEditable(editable);
-            document.execCommand("cut"); // NOSONAR: no non-deprecated API for Cut
-            copySelection();
+      ctxMenu.handleContextMenu(
+        e,
+        [
+          {
+            label: intl.formatMessage({ defaultMessage: "Cut" }),
+            icon: <Scissors size={16} strokeWidth={1.9} />,
+            disabled: !hasSelection,
+            onClick: () => {
+              // Restore focus + selection to the editable so the native cut
+              // operates on it, not on the (auto-focused) menu.
+              focusEditable(editable);
+              document.execCommand("cut"); // NOSONAR: no non-deprecated API for Cut
+              copySelection();
+            },
+            accelerator: modKey + "+X",
           },
-          accelerator: modKey + "+X",
-        },
-        {
-          label: intl.formatMessage({ defaultMessage: "Copy" }),
-          icon: <ClipboardCopy size={16} strokeWidth={1.9} />,
-          disabled: !hasSelection,
-          onClick: copySelection,
-          accelerator: modKey + "+C",
-        },
-        { kind: "divider" },
-        {
-          label: intl.formatMessage({ defaultMessage: "Paste" }),
-          icon: <ClipboardPaste size={16} strokeWidth={1.9} />,
-          onClick: () => {
-            // `readText` can reject (permission denied / no clipboard access);
-            // swallow it rather than surface an unhandled rejection.
-            void navigator.clipboard
-              .readText()
-              .then((text) => {
-                focusEditable(editable);
-                document.execCommand("insertText", false, text); // NOSONAR: no non-deprecated paste API
-              })
-              .catch(() => undefined);
+          {
+            label: intl.formatMessage({ defaultMessage: "Copy" }),
+            icon: <ClipboardCopy size={16} strokeWidth={1.9} />,
+            disabled: !hasSelection,
+            onClick: copySelection,
+            accelerator: modKey + "+C",
           },
-          accelerator: modKey + "+V",
-        },
-        { kind: "divider" },
-        {
-          label: intl.formatMessage({ defaultMessage: "Select All" }),
-          icon: <SquareDashedMousePointer size={16} strokeWidth={1.9} />,
-          onClick: () => {
-            focusEditable(editable);
-            if (isTextInput(editable.el)) {
-              editable.el.select();
-            } else {
-              document.execCommand("selectAll"); // NOSONAR: no non-deprecated API for Select All
-            }
+          { kind: "divider" },
+          {
+            label: intl.formatMessage({ defaultMessage: "Paste" }),
+            icon: <ClipboardPaste size={16} strokeWidth={1.9} />,
+            onClick: () => {
+              // `readText` can reject (permission denied / no clipboard access);
+              // swallow it rather than surface an unhandled rejection.
+              void navigator.clipboard
+                .readText()
+                .then((text) => {
+                  focusEditable(editable);
+                  document.execCommand("insertText", false, text); // NOSONAR: no non-deprecated paste API
+                })
+                .catch(() => undefined);
+            },
+            accelerator: modKey + "+V",
           },
-          accelerator: modKey + "+A",
-        },
-      ]);
+          { kind: "divider" },
+          {
+            label: intl.formatMessage({ defaultMessage: "Select All" }),
+            icon: <SquareDashedMousePointer size={16} strokeWidth={1.9} />,
+            onClick: () => {
+              focusEditable(editable);
+              if (isTextInput(editable.el)) {
+                editable.el.select();
+              } else {
+                document.execCommand("selectAll"); // NOSONAR: no non-deprecated API for Select All
+              }
+            },
+            accelerator: modKey + "+A",
+          },
+        ],
+        intl.formatMessage({ defaultMessage: "Context menu" }),
+      );
     };
 
     document.addEventListener("contextmenu", handleGlobalContextMenu);

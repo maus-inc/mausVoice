@@ -693,6 +693,7 @@ describe("TranscriptionRow context menu", () => {
   it("opens a context menu with common verbs first and Delete last", async () => {
     const menu = await openMenu();
     expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("aria-label")).toBe("Context menu");
     expect(menuLabels(menu)).toEqual([
       "Copy text",
       "Copy ID",

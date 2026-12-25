@@ -18,7 +18,7 @@ vi.mock("react-intl", async (importOriginal) => {
 ensureUiHarness();
 afterEach(() => setAppState(structuredClone(INITIAL_APP_STATE), true));
 
-it("names default and per-app insertion controls, including the typing branches", () => {
+it("names default and per-app insertion controls, including the typing branches", async () => {
   const state = structuredClone(INITIAL_APP_STATE);
   state.settings.appKeybindingsDialogOpen = true;
   state.appTargetById = {
@@ -55,7 +55,12 @@ it("names default and per-app insertion controls, including the typing branches"
         </IntlProvider>,
       ),
     );
-    const dialog = document.querySelector('[role="dialog"]')!;
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const titleId = dialog.getAttribute("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe(
+      "Text insertion options",
+    );
     const names = [...dialog.querySelectorAll('[role="combobox"]')].map((e) =>
       e.getAttribute("aria-label"),
     );
@@ -110,6 +115,41 @@ it("names default and per-app insertion controls, including the typing branches"
       "Paste binding for Notion",
       "Insertion method for Slack",
     ]);
+
+    const openAndCheckListboxName = async (accessibleName: string) => {
+      const select = dialog.querySelector<HTMLElement>(
+        `[role="combobox"][aria-label="${accessibleName}"]`,
+      )!;
+      act(() => {
+        select.dispatchEvent(
+          new MouseEvent("mousedown", {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+          }),
+        );
+      });
+      const listbox = document.querySelector<HTMLElement>("[role='listbox']")!;
+      expect(listbox.getAttribute("aria-label")).toBe(accessibleName);
+      await act(async () => {
+        listbox.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      });
+      expect(document.querySelector("[role='listbox']")).toBeNull();
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    };
+    await openAndCheckListboxName("Default insertion method");
+    await openAndCheckListboxName("Default paste binding");
+    await openAndCheckListboxName("Insertion method for Notion");
+    await openAndCheckListboxName("Paste binding for Notion");
+    await openAndCheckListboxName("Insertion method for Slack");
+
     const slider = dialog.querySelector<HTMLInputElement>(
       'input[type="range"]',
     )!;

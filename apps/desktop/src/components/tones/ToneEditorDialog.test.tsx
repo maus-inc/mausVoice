@@ -63,6 +63,7 @@ import {
   ensureUiHarness,
   setMatchMedia,
 } from "../../../test/helpers/jsdom-ui-harness";
+import { dialogAccessibleTitle } from "../../../test/helpers/dialog-accessibility";
 
 ensureUiHarness();
 
@@ -127,6 +128,11 @@ const renderDialog = () => {
   act(() => {
     root.render(createElement(ToneEditorDialog));
   });
+  const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+  if (!dialog) throw new Error("Tone editor dialog was not rendered");
+  expect(dialogAccessibleTitle(dialog)).toBe(
+    getAppState().toneEditor.mode === "create" ? "Create style" : "Edit style",
+  );
 };
 
 const typeInto = (el: HTMLInputElement | HTMLTextAreaElement, text: string) => {

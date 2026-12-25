@@ -354,6 +354,36 @@ const inputAccessibilityProps = ({
 const sliderValueOf = (next: number | number[], fallback: number): number =>
   typeof next === "number" ? next : (next[0] ?? fallback);
 
+/** Decimal places needed to represent a finite step/min/max value. */
+const decimalPlaces = (value: number): number => {
+  const [, fraction = "", exponent = "0"] =
+    value.toString().match(/^-?(?:\d+)?(?:\.(\d+))?(?:e([+-]?\d+))?$/i) ?? [];
+  return Math.max(0, fraction.length - Number(exponent));
+};
+
+/**
+ * MUI's keyboard handler adds `step` directly, so decimal steps can commit a
+ * binary floating-point artifact (0.35 + 0.05 becomes 0.39999999999999997).
+ * Clean only the representational tail at the commit boundary; keep enough
+ * decimal places for the configured step and both endpoints.
+ */
+const normalizeCommittedValue = (
+  value: number,
+  min: number,
+  max: number,
+  step: number,
+): number => {
+  const precision = Math.max(
+    decimalPlaces(min),
+    decimalPlaces(max),
+    decimalPlaces(step),
+  );
+  // Number#toFixed only accepts 0–100 digits; leave exotic sub-10^-100
+  // configurations untouched rather than throwing during a user interaction.
+  if (precision > 100) return value;
+  return Number(value.toFixed(precision));
+};
+
 type SliderQueueState = {
   mountedRef: React.RefObject<boolean>;
   draggingRef: React.RefObject<boolean>;
@@ -362,6 +392,46 @@ type SliderQueueState = {
   onChangeDisplayRef: React.RefObject<((value: number) => void) | undefined>;
   setDragValue: (value: number) => void;
   setSettled: React.Dispatch<React.SetStateAction<number>>;
+};
+
+type SliderCommitState = Pick<
+  SliderQueueState,
+  "draggingRef" | "onChangeDisplayRef" | "setDragValue"
+> & {
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  getCommitQueue: () => SliderCommitQueue;
+  interactionRef: React.RefObject<number>;
+};
+
+const commitSliderValue = (
+  next: number | number[],
+  {
+    value,
+    min,
+    max,
+    step,
+    draggingRef,
+    onChangeDisplayRef,
+    setDragValue,
+    getCommitQueue,
+    interactionRef,
+  }: SliderCommitState,
+): void => {
+  const reportedValue = sliderValueOf(next, value);
+  const nextValue = normalizeCommittedValue(reportedValue, min, max, step);
+  draggingRef.current = false;
+  setDragValue(nextValue);
+  if (nextValue !== reportedValue) {
+    onChangeDisplayRef.current?.(nextValue);
+  }
+  const commitQueue = getCommitQueue();
+  // A return to the old value still needs saving if an earlier change is
+  // in flight; otherwise that earlier change would win after it completes.
+  if (nextValue === value && commitQueue.getPendingCount() === 0) return;
+  commitQueue.submit(nextValue, interactionRef.current);
 };
 
 /**
@@ -517,16 +587,18 @@ export const ElasticSlider = ({
     onChangeDisplay?.(nextValue);
   };
 
-  const handleCommit: SliderProps["onChangeCommitted"] = (_event, next) => {
-    const nextValue = sliderValueOf(next, value);
-    draggingRef.current = false;
-    setDragValue(nextValue);
-    const commitQueue = getCommitQueue();
-    // A return to the old value still needs saving if an earlier change is
-    // in flight; otherwise that earlier change would win after it completes.
-    if (nextValue === value && commitQueue.getPendingCount() === 0) return;
-    commitQueue.submit(nextValue, interactionRef.current);
-  };
+  const handleCommit: SliderProps["onChangeCommitted"] = (_event, next) =>
+    commitSliderValue(next, {
+      value,
+      min,
+      max,
+      step,
+      draggingRef,
+      onChangeDisplayRef,
+      setDragValue,
+      getCommitQueue,
+      interactionRef,
+    });
 
   return (
     <Box

@@ -24,6 +24,7 @@ import { API_KEY_PROVIDERS, type ApiKeyProvider } from "@maus-inc/types";
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -633,16 +634,18 @@ const modelSetupLabel = (intl: IntlShape, context: ApiKeyListContext): string =>
 const ModelSetupSection = ({
   context,
   children,
+  titleId,
 }: {
   context: ApiKeyListContext;
   children: React.ReactNode;
+  titleId?: string;
 }) => {
   const intl = useIntl();
   return (
     <>
       <Divider sx={{ mx: -2 }} />
       <Stack spacing={1} sx={{ width: "100%", pt: 0.25 }}>
-        <Typography variant="subtitle2">
+        <Typography id={titleId} variant="subtitle2">
           {modelSetupLabel(intl, context)}
         </Typography>
         {children}
@@ -740,6 +743,8 @@ const GenericModelPicker = ({
   disabled: boolean;
 }) => {
   const intl = useIntl();
+  const modelSetupLabelId = useId();
+  const modelLabel = modelSetupLabel(intl, context);
   const [models, setModels] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -790,10 +795,15 @@ const GenericModelPicker = ({
   if (models.length === 0 && !isLoading) return null;
 
   return (
-    <ModelSetupSection context={context}>
+    <ModelSetupSection context={context} titleId={modelSetupLabelId}>
       <Autocomplete
         freeSolo
         options={models}
+        slotProps={{
+          listbox: {
+            "aria-labelledby": modelSetupLabelId,
+          },
+        }}
         loading={isLoading}
         value={currentModel ?? ""}
         onChange={(_event, newValue) => {
@@ -821,7 +831,8 @@ const GenericModelPicker = ({
                 // input itself is announced with the same wording. Both read
                 // from modelSetupLabel so a rewording in one locale cannot
                 // leave the accessible name behind.
-                "aria-label": modelSetupLabel(intl, context),
+                "aria-label": modelLabel,
+                "aria-labelledby": modelSetupLabelId,
               },
               input: {
                 ...params.slotProps.input,

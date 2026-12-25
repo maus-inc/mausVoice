@@ -146,6 +146,9 @@ const profileOptionLabels = () => {
       new MouseEvent("mousedown", { bubbles: true, button: 0 }),
     );
   });
+  expect(
+    document.querySelector('[role="listbox"]')?.getAttribute("aria-label"),
+  ).toBe(combobox.getAttribute("aria-label"));
   return Array.from(
     document.querySelectorAll<HTMLElement>('[role="option"]'),
   ).map((option) => option.textContent?.trim() ?? "");

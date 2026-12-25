@@ -55,6 +55,11 @@ describe("ChangePasswordDialog", () => {
         ),
       );
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const titleId = dialog.getAttribute("aria-labelledby");
+      expect(titleId).toBeTruthy();
+      expect(document.getElementById(titleId!)?.textContent).toBe(
+        "Change password",
+      );
       expect(dialog.textContent).toContain(email);
       expect(
         getComputedStyle(dialog.querySelector(".MuiDialogContent-root")!)

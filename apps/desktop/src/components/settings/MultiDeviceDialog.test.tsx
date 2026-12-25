@@ -23,6 +23,12 @@ vi.mock("../../actions/remote-receiver.actions", () => ({
 }));
 ensureUiHarness();
 
+const expectDialogName = (dialog: HTMLElement, title: string) => {
+  const titleId = dialog.getAttribute("aria-labelledby");
+  expect(titleId).toBeTruthy();
+  expect(document.getElementById(titleId!)?.textContent).toBe(title);
+};
+
 it("names switches, bounds its width and preserves composing device names", async () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
@@ -42,6 +48,7 @@ it("names switches, bounds its width and preserves composing device names", asyn
       ),
     );
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expectDialogName(dialog, "Multi-device");
     const content = dialog.querySelector<HTMLElement>(
       ".MuiDialogContent-root",
     )!;
@@ -61,6 +68,31 @@ it("names switches, bounds its width and preserves composing device names", asyn
     act(() => add.click());
     const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
     const pair = dialogs[dialogs.length - 1];
+    expectDialogName(pair, "Add trusted device");
+    for (const accessibleName of ["Device role", "Device platform"]) {
+      const select = pair.querySelector<HTMLElement>(
+        `[role="combobox"][aria-label="${accessibleName}"]`,
+      )!;
+      act(() =>
+        select.dispatchEvent(
+          new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+        ),
+      );
+      const listbox = document.querySelector<HTMLElement>("[role='listbox']")!;
+      expect(listbox.getAttribute("aria-label")).toBe(accessibleName);
+      await act(async () => {
+        listbox.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      });
+      expect(document.querySelector("[role='listbox']")).toBeNull();
+      expect(pair.isConnected).toBe(true);
+    }
     const save = [...pair.querySelectorAll("button")].find(
       (button) => button.textContent?.trim() === "Save",
     )!;
@@ -130,12 +162,16 @@ it("names the active receiver selector and preserves a long receiver name", asyn
       ),
     );
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expectDialogName(dialog, "Multi-device");
     const select = dialog.querySelector<HTMLElement>('[role="combobox"]')!;
     expect(select.getAttribute("aria-label")).toBe("Active receiver");
     expect(select.textContent).toBe(receiverName);
     act(() =>
       select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
     );
+    expect(
+      document.querySelector('[role="listbox"]')?.getAttribute("aria-label"),
+    ).toBe("Active receiver");
     const option = [
       ...document.querySelectorAll<HTMLElement>('[role="option"]'),
     ].find((item) => item.textContent === receiverName);
@@ -293,6 +329,7 @@ it("guards invite pairing against duplicate submission and permits retry", async
       ),
     );
     const main = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expectDialogName(main, "Multi-device");
     act(() =>
       [...main.querySelectorAll("button")]
         .find((button) => button.textContent?.trim() === "Import invite")!
@@ -301,6 +338,7 @@ it("guards invite pairing against duplicate submission and permits retry", async
     const dialog = [
       ...document.querySelectorAll<HTMLElement>('[role="dialog"]'),
     ].at(-1)!;
+    expectDialogName(dialog, "Import pairing invite");
     const input = dialog.querySelector<HTMLTextAreaElement>("textarea")!;
     const setter = Object.getOwnPropertyDescriptor(
       HTMLTextAreaElement.prototype,

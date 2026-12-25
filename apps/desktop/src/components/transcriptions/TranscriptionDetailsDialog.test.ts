@@ -69,6 +69,14 @@ const render = async (container: HTMLElement) => {
   await act(async () => {
     root.render(createElement(TranscriptionDetailsDialog));
   });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (dialog) {
+    const titleId = dialog.getAttribute("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe(
+      "Transcription Details",
+    );
+  }
   return root;
 };
 

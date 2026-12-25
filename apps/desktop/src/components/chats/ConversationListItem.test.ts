@@ -148,6 +148,7 @@ describe("ConversationListItem context menu", () => {
   it("opens a context menu with only Delete conversation (no rename entry point exists)", async () => {
     const menu = await openMenu();
     expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("aria-label")).toBe("Context menu");
     const labels = Array.from(
       menu?.querySelectorAll('[role="menuitem"]') ?? [],
     ).map((el) => el.textContent ?? "");

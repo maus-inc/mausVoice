@@ -52,8 +52,6 @@ type ToneOptionLabelProps = {
 };
 
 const ToneOptionLabel = ({ tone, postProcessingOff }: ToneOptionLabelProps) => {
-  const intl = useIntl();
-
   return (
     <Stack
       direction="row"
@@ -81,13 +79,11 @@ const ToneOptionLabel = ({ tone, postProcessingOff }: ToneOptionLabelProps) => {
         )}
       </Stack>
       {tone.isGlobal ? (
-        <Tooltip
-          title={intl.formatMessage({
-            defaultMessage: "This is a global style and cannot be edited",
-          })}
-        >
-          <Public fontSize="small" sx={{ color: "text.secondary" }} />
-        </Tooltip>
+        <Public
+          fontSize="small"
+          aria-hidden="true"
+          sx={{ color: "text.secondary" }}
+        />
       ) : null}
     </Stack>
   );
@@ -206,7 +202,6 @@ const ToneManagementMenu = ({
     >
       {({ ref, open, isOpen }) => (
         <Tooltip
-          disableInteractive
           title={intl.formatMessage({ defaultMessage: "Manage styles" })}
           open={tooltipOpen && !isOpen}
           onOpen={() => setTooltipOpen(true)}

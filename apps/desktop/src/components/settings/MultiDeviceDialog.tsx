@@ -58,6 +58,7 @@ import { logOnRejection } from "../../utils/promise.utils";
 import { isLocalDataClearRequested } from "../../utils/local-data-write-gate";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import { SettingSection } from "../common/SettingSection";
+import { withSelectListboxLabel } from "../common/chromeMenu";
 import { revealFeedback } from "./reveal-feedback";
 
 const ReceiverStatusDetails = ({
@@ -372,6 +373,10 @@ const PairDeviceDialog = ({
             size="small"
             value={form.role}
             aria-label={intl.formatMessage({ defaultMessage: "Device role" })}
+            MenuProps={withSelectListboxLabel(
+              {},
+              intl.formatMessage({ defaultMessage: "Device role" }),
+            )}
             onChange={(event) =>
               onChange({ role: event.target.value as RemoteDeviceRole })
             }
@@ -391,6 +396,12 @@ const PairDeviceDialog = ({
             aria-label={intl.formatMessage({
               defaultMessage: "Device platform",
             })}
+            MenuProps={withSelectListboxLabel(
+              {},
+              intl.formatMessage({
+                defaultMessage: "Device platform",
+              }),
+            )}
             onChange={(event) =>
               onChange({
                 platform: event.target.value as RemoteDevicePlatform,
@@ -1383,6 +1394,12 @@ const SenderSettingsSection = ({
                 aria-label={intl.formatMessage({
                   defaultMessage: "Active receiver",
                 })}
+                MenuProps={withSelectListboxLabel(
+                  {},
+                  intl.formatMessage({
+                    defaultMessage: "Active receiver",
+                  }),
+                )}
                 value={remoteTargetDeviceId ?? ""}
                 onChange={onTargetChange}
                 sx={{ width: { xs: "100%", sm: 180 } }}

@@ -16,6 +16,7 @@ import {
   CHROME_MENU_Z_INDEX,
 } from "./chromeMenu";
 import {
+  DEFAULT_CONTEXT_MENU_LABEL,
   ITEM_HEIGHT,
   MENU_MAX_HEIGHT,
   MENU_MIN_WIDTH,
@@ -39,6 +40,8 @@ export type ContextMenuItem = ContextMenuActionItem | ContextMenuDivider;
 
 interface ContextMenuProps {
   items: ContextMenuItem[];
+  /** Purpose name announced when focus enters this menu. */
+  ariaLabel?: string;
   /** Pass through for adding styling */
   sx?: SxProps<Theme>;
 }
@@ -153,7 +156,11 @@ export const buildContextMenuPaperSx = (): SxProps<Theme> => (theme) => ({
   }),
 });
 
-export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
+export const ContextMenu = ({
+  items,
+  ariaLabel = DEFAULT_CONTEXT_MENU_LABEL,
+  sx,
+}: ContextMenuProps) => {
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [keyboardNavigation, setKeyboardNavigation] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -222,6 +229,7 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
     <Paper
       ref={menuRef}
       role="menu"
+      aria-label={ariaLabel}
       data-keyboard-navigation={keyboardNavigation}
       tabIndex={-1}
       aria-activedescendant={

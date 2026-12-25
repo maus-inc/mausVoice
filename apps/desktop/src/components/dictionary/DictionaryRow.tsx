@@ -69,7 +69,11 @@ export const DictionaryRow = ({ id }: DictionaryRowProps) => {
           if (isEditableTarget(e.target) || contextMenuItems.length === 0) {
             return;
           }
-          ctxMenu.handleContextMenu(e.nativeEvent, contextMenuItems);
+          ctxMenu.handleContextMenu(
+            e.nativeEvent,
+            contextMenuItems,
+            intl.formatMessage({ defaultMessage: "Context menu" }),
+          );
         }}
         sx={{ alignItems: "flex-start", py: 1 }}
       >

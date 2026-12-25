@@ -199,10 +199,11 @@ const openContextMenu = (
   event: React.MouseEvent,
   ctxMenu: ReturnType<typeof useContextMenu>,
   items: ContextMenuItem[],
+  ariaLabel: string,
 ): void => {
   // Yield right-clicks on editable text to the provider's clipboard menu.
   if (isEditableTarget(event.target)) return;
-  ctxMenu.handleContextMenu(event.nativeEvent, items);
+  ctxMenu.handleContextMenu(event.nativeEvent, items, ariaLabel);
 };
 
 const ToneDeleteDialog = ({
@@ -364,7 +365,14 @@ export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
     <Box
       component="div"
       data-manual-style-row={id}
-      onContextMenu={(e) => openContextMenu(e, ctxMenu, contextMenuItems)}
+      onContextMenu={(e) =>
+        openContextMenu(
+          e,
+          ctxMenu,
+          contextMenuItems,
+          intl.formatMessage({ defaultMessage: "Context menu" }),
+        )
+      }
     >
       <ListTile
         onClick={handleSelect}

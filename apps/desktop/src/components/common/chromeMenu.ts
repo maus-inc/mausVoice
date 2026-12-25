@@ -1,4 +1,5 @@
 import type { SxProps, Theme } from "@mui/material";
+import type { MenuProps as MuiMenuProps } from "@mui/material/Menu";
 import type { SystemStyleObject } from "@mui/system";
 import { OVERLAY_RADIUS } from "../../styles/overlay";
 import { activeRowSx } from "../../styles/selection";
@@ -113,6 +114,35 @@ export const chromeSelectMenuProps = {
     },
   },
 } as const;
+
+/**
+ * MUI Select applies `labelId` to both its combobox and popup listbox, but an
+ * `aria-label` on the Select names only the combobox. Mirror that same
+ * localized purpose on the listbox, preserving the caller's paper and other
+ * menu settings.
+ */
+export const withSelectListboxLabel = (
+  menuProps: Partial<MuiMenuProps>,
+  accessibleName: string,
+): Partial<MuiMenuProps> => {
+  const listSlotProps = menuProps.slotProps?.list;
+  return {
+    ...menuProps,
+    slotProps: {
+      ...menuProps.slotProps,
+      list:
+        typeof listSlotProps === "function"
+          ? (ownerState) => ({
+              ...listSlotProps(ownerState),
+              "aria-label": accessibleName,
+            })
+          : {
+              ...listSlotProps,
+              "aria-label": accessibleName,
+            },
+    },
+  };
+};
 
 export const chromeStyleSelectMenuProps = {
   slotProps: {
