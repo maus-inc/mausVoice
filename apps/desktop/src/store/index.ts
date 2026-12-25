@@ -1,9 +1,10 @@
 import { produce } from "immer";
 import { isEqual } from "lodash-es";
 import {
-  createJSONStorage,
   persist,
+  type PersistStorage,
   type StateStorage,
+  type StorageValue,
 } from "zustand/middleware";
 import { createWithEqualityFn } from "zustand/traditional";
 import { INITIAL_APP_STATE, type AppState } from "../state/app.state";
@@ -61,9 +62,36 @@ const guardedStateStorage: StateStorage = {
 
 type PersistedAppState = Pick<AppState, "local">;
 
-const appStateStorage = createJSONStorage<PersistedAppState>(
-  () => guardedStateStorage,
-);
+// persist runs setItem on every state change, and audio levels update the store
+// at recording rate. Only `local` is persisted, so skip the JSON.stringify plus
+// localStorage write when that slice is unchanged.
+let lastPersistedLocal: PersistedAppState["local"] | null = null;
+
+const appStateStorage: PersistStorage<PersistedAppState> = {
+  getItem(name) {
+    const raw = guardedStateStorage.getItem(name);
+    if (typeof raw !== "string") return null;
+    try {
+      return JSON.parse(raw) as StorageValue<PersistedAppState>;
+    } catch {
+      return null;
+    }
+  },
+  setItem(name, value) {
+    if (
+      lastPersistedLocal !== null &&
+      value.state.local === lastPersistedLocal
+    ) {
+      return;
+    }
+    lastPersistedLocal = value.state.local;
+    guardedStateStorage.setItem(name, JSON.stringify(value));
+  },
+  removeItem(name) {
+    lastPersistedLocal = null;
+    guardedStateStorage.removeItem(name);
+  },
+};
 
 // Migrate legacy Voquill client-side localStorage keys once before Zustand
 // hydration, validating each payload and never overwriting existing mausVoice

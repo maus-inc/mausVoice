@@ -165,3 +165,54 @@ describe("app store rehydration", () => {
     expect(local.powerModeEnabled).toBe(false);
   });
 });
+
+describe("persist write skipping", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    storageListeners.length = 0;
+    vi.resetModules();
+  });
+
+  it("skips the storage write when only non-persisted state changes", async () => {
+    const { getAppState, setAppState } = await import("./index");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    // Establish the persisted baseline so the skip cache holds a reference.
+    setAppState((state) => ({
+      ...state,
+      local: { ...state.local, lastDictatedAt: 5 },
+    }));
+    const localRef = getAppState().local;
+
+    const setItem = vi.spyOn(localStorage, "setItem");
+    setItem.mockClear();
+
+    for (let i = 0; i < 25; i++) {
+      setAppState((state) => ({ ...state, initialized: i % 2 === 0 }));
+    }
+
+    const writes = setItem.mock.calls.filter(([key]) => key === STORAGE_KEY);
+    expect(getAppState().local).toBe(localRef);
+    expect(writes).toHaveLength(0);
+    setItem.mockRestore();
+  });
+
+  it("writes to storage when the local slice changes", async () => {
+    const { getAppState, setAppState } = await import("./index");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const setItem = vi.spyOn(localStorage, "setItem");
+    setItem.mockClear();
+
+    const before = getAppState().local;
+    setAppState((state) => ({
+      ...state,
+      local: { ...state.local, lastDictatedAt: 9 },
+    }));
+
+    const writes = setItem.mock.calls.filter(([key]) => key === STORAGE_KEY);
+    expect(getAppState().local).not.toBe(before);
+    expect(writes).toHaveLength(1);
+    setItem.mockRestore();
+  });
+});

@@ -8,6 +8,8 @@ import {
   getHotkeySyncRevision,
   getKeycapLegend,
   getPrettyKeyName,
+  getSwitchToStyleEntries,
+  getAdditionalLanguageEntries,
   getStyleSwitchActionNamesForKey,
   globalKeyStreamIsLive,
   listenerDeliversKeys,
@@ -648,5 +650,38 @@ describe("seedListenerHealth", () => {
       ),
     ).rejects.toThrow("listener not running");
     expect(applied).toEqual([]);
+  });
+});
+
+describe("style and language selector memoization", () => {
+  const hotkey = {
+    id: "h1",
+    actionName: "additional-language-es",
+    keys: ["ctrl", "alt", "e"],
+  };
+
+  it("reuses switch entries while tone and hotkey maps are unchanged", () => {
+    const hotkeyById = { h1: hotkey };
+    const state = { ...INITIAL_APP_STATE, toneById: {}, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(getSwitchToStyleEntries({ ...state })).toBe(first);
+    expect(
+      getSwitchToStyleEntries({ ...state, hotkeyById: { ...hotkeyById } }),
+    ).not.toBe(first);
+  });
+
+  it("reuses additional-language entries while the hotkey map is unchanged", () => {
+    const hotkeyById = { h1: hotkey };
+    const state = { ...INITIAL_APP_STATE, hotkeyById };
+
+    const first = getAdditionalLanguageEntries(state);
+    expect(getAdditionalLanguageEntries({ ...state })).toBe(first);
+    expect(
+      getAdditionalLanguageEntries({
+        ...state,
+        hotkeyById: { ...hotkeyById },
+      }),
+    ).not.toBe(first);
   });
 });

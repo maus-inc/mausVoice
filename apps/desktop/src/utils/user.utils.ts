@@ -8,6 +8,7 @@ import {
 } from "@maus-inc/types";
 import { countWords, getRec } from "@maus-inc/utilities";
 import { getFirstAndLastName } from "./string.utils";
+import { memoizeSelector } from "./selector-memo.utils";
 import type {
   AgentMode,
   PostProcessingMode,
@@ -592,55 +593,40 @@ export type DictationSpeed = {
   sampleCount: number;
 };
 
-// Zustand re-runs every selector on every store update, so this O(N) word sweep
-// would otherwise run on each keystroke and audio tick. Its inputs change
-// identity only through Immer writes, so keying on those two references makes a
-// tick two comparisons and returns a stable object for the equality gate.
-let dictationSpeedCache: {
-  transcriptionIds: AppState["transcriptions"]["transcriptionIds"];
-  transcriptionById: AppState["transcriptionById"];
-  speed: DictationSpeed | null;
-} | null = null;
-
-export const getDictationSpeed = (state: AppState): DictationSpeed | null => {
-  const ids = state.transcriptions.transcriptionIds;
-  const transcriptionById = state.transcriptionById;
-  if (
-    dictationSpeedCache !== null &&
-    dictationSpeedCache.transcriptionIds === ids &&
-    dictationSpeedCache.transcriptionById === transcriptionById
-  ) {
-    return dictationSpeedCache.speed;
-  }
-
-  let totalWpm = 0;
-  let count = 0;
-  for (const id of ids) {
-    const t = getRec(transcriptionById, id);
-    if (!t || t.transcript === "[Transcription Failed]" || !t.transcript) {
-      continue;
+export const getDictationSpeed = memoizeSelector(
+  (state: AppState): DictationSpeed | null => {
+    const ids = state.transcriptions.transcriptionIds;
+    const transcriptionById = state.transcriptionById;
+    let totalWpm = 0;
+    let count = 0;
+    for (const id of ids) {
+      const t = getRec(transcriptionById, id);
+      if (!t || t.transcript === "[Transcription Failed]" || !t.transcript) {
+        continue;
+      }
+      const words = countWords(t.transcript);
+      if (words <= 0) continue;
+      let durationMs = t.recordingDurationMs ?? t.audio?.durationMs;
+      if (
+        durationMs == null ||
+        !Number.isSafeInteger(durationMs) ||
+        durationMs <= 0
+      ) {
+        continue;
+      }
+      if (durationMs >= MIN_DURATION_FOR_PADDING_MS) {
+        durationMs -= SILENCE_PADDING_MS;
+      }
+      totalWpm += words / (durationMs / 60000);
+      count++;
     }
-    const words = countWords(t.transcript);
-    if (words <= 0) continue;
-    let durationMs = t.recordingDurationMs ?? t.audio?.durationMs;
-    if (
-      durationMs == null ||
-      !Number.isSafeInteger(durationMs) ||
-      durationMs <= 0
-    ) {
-      continue;
-    }
-    if (durationMs >= MIN_DURATION_FOR_PADDING_MS) {
-      durationMs -= SILENCE_PADDING_MS;
-    }
-    totalWpm += words / (durationMs / 60000);
-    count++;
-  }
 
-  const speed =
-    count === 0
+    return count === 0
       ? null
       : { wpm: Math.round(totalWpm / count), sampleCount: count };
-  dictationSpeedCache = { transcriptionIds: ids, transcriptionById, speed };
-  return speed;
-};
+  },
+  (state: AppState) => [
+    state.transcriptions.transcriptionIds,
+    state.transcriptionById,
+  ],
+);
