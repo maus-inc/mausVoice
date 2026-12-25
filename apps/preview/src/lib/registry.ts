@@ -1689,6 +1689,42 @@ export const REGISTRY: RegistryEntry[] = [
     ],
   },
 
+  {
+    id: "scroll-area",
+    name: "ScrollArea (overlay scrollbar)",
+    category: "layout",
+    status: "reused",
+    sources: [
+      `${D}components/common/ScrollArea.tsx`,
+      `${D}components/common/overlayScrollbar.ts`,
+    ],
+    usedIn: [
+      `${D}components/dashboard/DashboardPage.tsx`,
+      `${D}components/dashboard/DashboardMenu.tsx`,
+      `${D}components/onboarding/OnboardingCommon.tsx`,
+    ],
+    demo: "scroll-area",
+    spec: [
+      {
+        key: "lane",
+        label: "Reserved lane width",
+        type: "number",
+        default: 12,
+        min: 0,
+        max: 32,
+        step: 1,
+        unit: "px",
+        target: {
+          kind: "source",
+          file: `${D}components/common/overlayScrollbar.ts`,
+          line: "SCROLLBAR_LANE_WIDTH",
+        },
+        mapsTo: `${D}components/common/overlayScrollbar.ts → SCROLLBAR_LANE_WIDTH (px) reserved beside native scroll — patch-only`,
+        patch: "export const SCROLLBAR_LANE_WIDTH = 12;",
+      },
+    ],
+  },
+
   // ─── Chrome ─────────────────────────────────────────────────────
   {
     id: "settings-row",
