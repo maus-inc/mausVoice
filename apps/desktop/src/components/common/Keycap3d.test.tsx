@@ -18,7 +18,7 @@ vi.mock("./keycap3d.worker-client", () => ({
   releaseCapRaster: workerRelease,
 }));
 import { keycapGrain } from "../../styles/keycap";
-import { Keycap3d, keycapLabelFontSize } from "./Keycap3d";
+import { Keycap3d } from "./Keycap3d";
 import { geistPixelTextWidth } from "./keycap3d.font-metrics";
 import { capRasterOptions, getCapRaster } from "./keycap3d.raster";
 import {
@@ -747,13 +747,17 @@ describe("Keycap3d", () => {
   });
 
   it("sizes the stacked legend from the longest line at a whole pixel", () => {
-    render(<Keycap3d sublabel="Left" view="front" size={84} />);
+    render(<Keycap3d sublabel="Command" view="front" size={84} />);
     const label = parts("label")[0];
-    // The face is what the round-over leaves.
-    const face = 84 * (KEYCAP_RATIOS.face - 2 * KEYCAP_RATIOS.radius);
     const size = parseFloat(styleOf(label).fontSize);
-    // A whole pixel size keeps the bundled pixel face sharp.
-    expect(size).toBe(Math.floor(keycapLabelFontSize(face, "Left")));
+    // The side word is the longest line, so its width sets 15px, below the
+    // 23px the 0.46 cap would give a lone glyph. A whole pixel keeps the
+    // bundled pixel face sharp.
+    expect(size).toBe(15);
+    const sublabel = parts("sublabel")[0];
+    expect(sublabel.textContent).toBe("Command");
+    expect(sublabel.getAttribute("data-keycap-compact")).toBeNull();
+    expect(parseFloat(styleOf(sublabel).fontSize)).toBe(10);
   });
 
   it("abbreviates a long side word to one letter so the compact legend stays readable", () => {

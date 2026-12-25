@@ -50,12 +50,6 @@ const MAX_LEGEND_SIZE = 0.46;
 const fontSizeForWidth = (faceSize: number, width: number): number =>
   faceSize * Math.min(MAX_LEGEND_SIZE, MAX_LEGEND_WIDTH / Math.max(width, 1));
 
-export const keycapLabelFontSize = (faceSize: number, label: string): number =>
-  fontSizeForWidth(
-    faceSize,
-    geistPixelTextWidth(label, keycapLabel.letterSpacing),
-  );
-
 const legendWidth = (legend: React.ReactNode, spacing: number): number => {
   if (legend == null) return 0;
   return geistPixelTextWidth(
@@ -101,10 +95,7 @@ const computeLegendMetrics = (
   const stackedWidthEm = Math.max(glyphEm, sideWordEm * keycapLabelStack.scale);
   const stackedSize = fontSizeForWidth(faceSize, stackedWidthEm);
   const stackedSidePx = stackedSize * keycapLabelStack.scale;
-  const wordOverflows =
-    sideWordEm * keycapLabelStack.scale * stackedSize >
-    faceSize * MAX_LEGEND_WIDTH;
-  const compact = stackedSidePx < keycapLabelStack.minSidePx || wordOverflows;
+  const compact = stackedSidePx < keycapLabelStack.minSidePx;
   if (!compact) {
     return {
       legendSize: stackedSize,

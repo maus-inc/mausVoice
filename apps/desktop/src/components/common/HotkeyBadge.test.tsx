@@ -152,7 +152,9 @@ it("draws the spacebar as a graphic while keeping its name Space", () => {
   render(["Space"]);
   const group = container.querySelector('[role="group"]');
   expect(group?.getAttribute("aria-label")).toBe("Space");
-  expect(group?.querySelector("svg")).not.toBeNull();
+  expect(group?.querySelector("svg path")?.getAttribute("d")).toMatch(
+    /^M16\.5 1H25/,
+  );
   expect(group?.textContent ?? "").not.toContain("SPC");
 });
 
@@ -166,7 +168,9 @@ it("keeps the spacebar graphic in the classic presentation", () => {
   });
   const group = container.querySelector('[role="group"]');
   expect(group?.getAttribute("aria-label")).toBe("Space");
-  expect(group?.querySelector("svg")).not.toBeNull();
+  expect(group?.querySelector("svg path")?.getAttribute("d")).toMatch(
+    /^M16\.5 1H25/,
+  );
   expect(group?.textContent ?? "").not.toContain("SPC");
 });
 
