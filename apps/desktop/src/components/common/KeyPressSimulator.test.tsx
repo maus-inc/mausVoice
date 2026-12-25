@@ -13,11 +13,17 @@ vi.mock("../../store", () => ({
   useAppStore: (selector: (state: { keysHeld: string[] }) => unknown) =>
     selector({ keysHeld: held.keys }),
 }));
-vi.mock("../../utils/keyboard.utils", () => ({
-  getPrettyKeyName: (key: string) => key,
-  getKeycapLegend: (key: string) =>
-    key === "ShiftLeft" ? { label: "⇧", sublabel: "Left" } : { label: key },
-}));
+vi.mock("../../utils/keyboard.utils", async () => {
+  const { orderShortcutKeysForDisplay } =
+    await import("../../utils/shortcut-order");
+  return {
+    getPrettyKeyName: (key: string) => key,
+    getKeycapLegend: (key: string) =>
+      key === "ShiftLeft" ? { label: "⇧", sublabel: "Left" } : { label: key },
+    orderShortcutKeysForDisplay: (keys: readonly string[]) =>
+      orderShortcutKeysForDisplay(keys, "windows"),
+  };
+});
 import { KeyPressSimulator } from "./KeyPressSimulator";
 
 ensureUiHarness();
@@ -93,19 +99,21 @@ it("tracks individual and complete shortcut presses", () => {
   ).toBe("idle");
 });
 
-it("retains each key's motion element across partial presses and reordering", () => {
+it("keeps each key's motion element and its order across reordering", () => {
   render(["ShiftLeft", "KeyK"]);
   const [shift, letter] = container.querySelectorAll("[data-key-motion]");
   held.keys = ["KeyK"];
+  // The same combo in a different captured order draws in the same order, so
+  // the motion elements stay attached to their physical keys.
   render(["KeyK", "ShiftLeft"]);
   const reordered = container.querySelectorAll("[data-key-motion]");
-  expect(reordered[0]).toBe(letter);
-  expect(reordered[1]).toBe(shift);
+  expect(reordered[0]).toBe(shift);
+  expect(reordered[1]).toBe(letter);
   expect(
     Array.from(container.querySelectorAll("[data-key-state]")).map((el) =>
       el.getAttribute("data-key-state"),
     ),
-  ).toEqual(["pressed", "idle"]);
+  ).toEqual(["idle", "pressed"]);
 });
 
 it("does not mark an empty shortcut as pressed", () => {

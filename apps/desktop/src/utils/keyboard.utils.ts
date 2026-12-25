@@ -8,6 +8,7 @@ import {
 import { useAppStore } from "../store";
 import { getEffectiveStylingMode } from "./feature.utils";
 import { getPlatform } from "./platform.utils";
+import { orderShortcutKeysForDisplay as orderKeysForPlatform } from "./shortcut-order";
 import {
   getLocalDataClearGeneration,
   isLocalDataClearRequested,
@@ -241,6 +242,16 @@ export const isModifierOnlyCombo = (combo: string[]): boolean => {
   return combo.length > 0 && combo.every((key) => isModifierLikeKey(key));
 };
 
+/**
+ * Keys of one combo in the order every shortcut surface should draw them.
+ *
+ * Reads the platform here so a caller cannot forget it, and so the component
+ * tests can mock this module and still exercise the real ordering helper.
+ */
+export const orderShortcutKeysForDisplay = (
+  keys: readonly string[],
+): string[] => orderKeysForPlatform(keys, getPlatform());
+
 const MODIFIER_SIDE_RE = /(Left|Right)$/i;
 
 const appendSideLabel = (base: string, key: string): string => {
@@ -301,7 +312,6 @@ export type KeycapLegend = {
  * the inline form reads like two separate keys.
  */
 const KEYCAP_LABELS: Readonly<Record<string, string>> = {
-  Space: "SPC",
   Escape: "Esc",
   "⌘": "Cmd",
   "⊞": "Win",
