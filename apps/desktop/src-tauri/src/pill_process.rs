@@ -35,7 +35,8 @@ static PHASE_SEQ: AtomicU64 = AtomicU64::new(0);
 ///
 /// Sends run under the delivery lock, so an unbounded wait would stop every other
 /// choice from reaching any pill. A pill that cannot take one short record in this
-/// time is treated as broken: its writer is dropped and the next start replays.
+/// time fails that send. The writer is kept only when no byte of the record was
+/// written; after a partial frame it is dropped and the next start replays.
 #[cfg(unix)]
 const PILL_WRITE_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 

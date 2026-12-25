@@ -6466,9 +6466,11 @@ describe("native gesture adapter contracts", () => {
     );
   });
 
-  it("compares the macOS poll and live origin at the same pill centre", () => {
-    // A corner-to-centre comparison calls a stationary 120 x 32 pill stale:
-    // its x coordinates differ by 60, exceeding the 12 px re-home threshold.
+  it("compares the macOS poll and live origin at the host window origin", () => {
+    // The re-home test asks whether the window moved. The pill's centre moves
+    // inside an unmoved window when hover expansion changes its size, so a
+    // centre comparison cleared a stationary contact on every expansion.
+    // Travel still uses the centre, because lean is about the pill's own motion.
     // This checks adapter wiring; it is not a native CoreGraphics runtime test.
     const tick = codeOf("macApp", "fn tick_spatial_feedback(");
     assert.match(
@@ -6478,14 +6480,37 @@ describe("native gesture adapter contracts", () => {
     );
     assert.match(
       tick,
-      /measured_at = \(pill\.x \+ pill\.width \/ 2\.0, pill\.y \+ pill\.height \/ 2\.0\);/,
-      "the contact measurement must be stamped at the same point as the live origin",
+      /measured_at = \(frame\.origin\.x, frame\.origin\.y\);/,
+      "the contact measurement must be stamped at the host window origin",
     );
     assert.match(
       tick,
       /note_measured_origin\(measured_at\.0, measured_at\.1\)/,
     );
-    assert.match(tick, /note_origin\(origin_x, origin_y\)/);
+    assert.match(
+      tick,
+      /let host_origin = unsafe \{\s*let frame = window_frame\(window\);\s*\(frame\.origin\.x, frame\.origin\.y\)\s*\};\s*state\s*\.boundary\s*\.borrow\(\)\s*\.note_origin\(host_origin\.0, host_origin\.1\);/,
+      "the live origin must be the host window origin, not the pill centre",
+    );
+  });
+
+  it("compares the GTK poll and live origin at the applied host window origin", () => {
+    const tick = codeOf("gtkPill", "fn tick_crossing_frame(");
+    assert.match(
+      tick,
+      /let \(ox, oy\) = host_window_origin\(state\);\s*state\.boundary\.borrow\(\)\.note_origin\(ox, oy\);/,
+      "the contact origin must be the applied host window origin",
+    );
+    assert.match(
+      tick,
+      /note_measured_origin\(ox, oy\)/,
+      "the contact measurement must be stamped at the same host origin",
+    );
+    assert.doesNotMatch(
+      tick,
+      /note_origin\(cx, cy\)|note_measured_origin\(cx, cy\)/,
+      "the pill centre must not drive the re-home check",
+    );
   });
 
   it("treats a live zero-pressure edge sample as a sample on native adapters", () => {

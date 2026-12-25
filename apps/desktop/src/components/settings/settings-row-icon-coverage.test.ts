@@ -228,6 +228,10 @@ const leadsWithGlyphProps = (block: string): boolean => {
 const LEADING_MARK_HELPERS = ["leadingGlyph(", "leadingMark("];
 
 /** The element a row passes as its leading mark, when it passes one. */
+// Identity marks are the provider or the account, not a setting's glyph, so a
+// provider may lead more than one row.
+const IDENTITY_MARKS = new Set(["ProviderLogo", "UserAvatar"]);
+
 const glyphOf = (block: string): string | null =>
   /icon=\{\s*<([A-Za-z0-9]+)/.exec(block)?.[1] ?? null;
 
@@ -329,7 +333,7 @@ describe("settings row icon coverage", () => {
     for (const { path, source } of sources) {
       for (const block of rowBlocks(source)) {
         const glyph = glyphOf(block);
-        if (glyph === null) continue;
+        if (glyph === null || IDENTITY_MARKS.has(glyph)) continue;
         const key = `${path}: ${settingKeyOf(block) ?? "unnamed row"}`;
         marks.set(glyph, [...(marks.get(glyph) ?? []), key]);
       }

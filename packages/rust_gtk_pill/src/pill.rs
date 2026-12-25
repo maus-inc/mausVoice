@@ -2439,6 +2439,25 @@ fn is_unapplied(x: f64, y: f64) -> bool {
     x == UNAPPLIED_ORIGIN as f64 && y == UNAPPLIED_ORIGIN as f64
 }
 
+/// The host window's applied root origin, in physical pixels, for the re-home check.
+///
+/// The re-home test asks whether the window was moved by something other than the
+/// pill itself. The pill's centre is not that: hover expansion changes its draw size,
+/// which shifts the centre inside an unmoved window. The applied origin moves only when
+/// the window does. NaN when no position is applied, or off X11, so the check reads
+/// "not stale" exactly as it did for a missing centre.
+fn host_window_origin(state: &PillState) -> (f64, f64) {
+    let unknown = (f64::NAN, f64::NAN);
+    if state.backend.get() != Backend::X11 {
+        return unknown;
+    }
+    let (x, y) = state.x11_drag_applied.get();
+    if is_unapplied(x as f64, y as f64) {
+        return unknown;
+    }
+    (x as f64, y as f64)
+}
+
 /// Publish this window as the saved position.
 ///
 /// Two callers reach it and they must not drift: the drop, and the reconcile that
@@ -2848,17 +2867,19 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, elapsed
         state.boundary.borrow().note_poll(now);
         if let Some(contact) = application_window_contact(window, state, (mx, my, mw, mh)) {
             state.boundary_window.set(contact);
-            // This measurement belongs to where the pill is now, and the re-home
+            // This measurement belongs to where the window is now, and the re-home
             // check is what compares that against where it later drifts to.
-            state.boundary.borrow().note_origin(cx, cy);
+            let (ox, oy) = host_window_origin(state);
+            state.boundary.borrow().note_origin(ox, oy);
             // The origin this contact was measured at, passed rather than snapshotted
             // from the live one: same value here, because GTK records the origin on the
             // same frame it measures, but the two are different questions and the
             // signature is what stops the next caller assuming they coincide.
-            state.boundary.borrow().note_measured_origin(cx, cy);
+            state.boundary.borrow().note_measured_origin(ox, oy);
         }
     }
-    state.boundary.borrow().note_origin(cx, cy);
+    let (ox, oy) = host_window_origin(state);
+    state.boundary.borrow().note_origin(ox, oy);
     // A pill that has been re-homed refuses the old window's shape: the boundary
     // belonged to the place it used to be, and keeping it painted something the
     // user is no longer touching.

@@ -194,13 +194,25 @@ mod tests {
     }
 }
 
+/// A failed bounded write, with the number of bytes that reached the pipe before it.
+#[cfg(unix)]
+struct FrameFailure {
+    sent: usize,
+    error: io::Error,
+}
+
 /// Writes one record and its delimiter to a pipe, waiting at most `budget` in total.
 ///
 /// [`write_complete_line`] blocks until the reader drains the pipe. The desktop sends
 /// pill choices while holding its delivery lock, so a pill that stops reading would hold
 /// that lock forever and stop every other choice from reaching any pill. This bounds the
-/// wait. A timeout is a failed write: the writer is dropped, the same as after any other
-/// I/O failure, so the pill is treated as gone and the next start replays the choices.
+/// wait.
+///
+/// A timeout that wrote no bytes leaves the pipe framed, so the writer is kept and a
+/// later record can go through once the pill reads again. Any other failure, and a
+/// timeout after a partial frame, drops the writer: appending after a partial frame
+/// would corrupt the next record, so the pill is treated as gone and the next start
+/// replays the choices.
 #[cfg(unix)]
 pub fn write_complete_line_within<W: Write + std::os::fd::AsRawFd>(
     writer: &mut Option<W>,
@@ -210,17 +222,23 @@ pub fn write_complete_line_within<W: Write + std::os::fd::AsRawFd>(
     let mut frame = Vec::with_capacity(record.len() + 1);
     frame.extend_from_slice(record);
     frame.push(b'\n');
-    let result = match writer.as_ref() {
-        Some(writer) => write_frame_within(writer.as_raw_fd(), &frame, budget),
+    match writer.as_ref() {
+        Some(open) => match write_frame_within(open.as_raw_fd(), &frame, budget) {
+            Ok(()) => Ok(()),
+            Err(failure) => {
+                let untouched =
+                    failure.sent == 0 && failure.error.kind() == io::ErrorKind::TimedOut;
+                if !untouched {
+                    *writer = None;
+                }
+                Err(failure.error)
+            }
+        },
         None => Err(io::Error::new(
             io::ErrorKind::BrokenPipe,
             "pill IPC writer is unavailable",
         )),
-    };
-    if result.is_err() {
-        *writer = None;
     }
-    result
 }
 
 #[cfg(unix)]
@@ -228,23 +246,32 @@ fn write_frame_within(
     fd: std::os::fd::RawFd,
     frame: &[u8],
     budget: std::time::Duration,
-) -> io::Result<()> {
+) -> Result<(), FrameFailure> {
     let deadline = std::time::Instant::now() + budget;
     // The descriptor is only ever written through this path, so toggling its mode for
     // the duration of one record is safe. The original mode is restored on every path.
     let previous = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if previous == -1 {
-        return Err(io::Error::last_os_error());
+        return Err(FrameFailure {
+            sent: 0,
+            error: io::Error::last_os_error(),
+        });
     }
     if unsafe { libc::fcntl(fd, libc::F_SETFL, previous | libc::O_NONBLOCK) } == -1 {
-        return Err(io::Error::last_os_error());
+        return Err(FrameFailure {
+            sent: 0,
+            error: io::Error::last_os_error(),
+        });
     }
     let outcome = write_all_before(fd, frame, deadline);
     let restored = unsafe { libc::fcntl(fd, libc::F_SETFL, previous) } != -1;
     let restore_error = (!restored).then(io::Error::last_os_error);
     match (outcome, restore_error) {
-        (Err(error), _) => Err(error),
-        (Ok(()), Some(error)) => Err(error),
+        (Err(failure), _) => Err(failure),
+        (Ok(()), Some(error)) => Err(FrameFailure {
+            sent: frame.len(),
+            error,
+        }),
         (Ok(()), None) => Ok(()),
     }
 }
@@ -254,7 +281,7 @@ fn write_all_before(
     fd: std::os::fd::RawFd,
     frame: &[u8],
     deadline: std::time::Instant,
-) -> io::Result<()> {
+) -> Result<(), FrameFailure> {
     let mut sent = 0;
     while sent < frame.len() {
         let rest = &frame[sent..];
@@ -270,10 +297,13 @@ fn write_all_before(
             io::ErrorKind::WouldBlock => {
                 let now = std::time::Instant::now();
                 if now >= deadline {
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "pill did not accept the record in time",
-                    ));
+                    return Err(FrameFailure {
+                        sent,
+                        error: io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "pill did not accept the record in time",
+                        ),
+                    });
                 }
                 let remaining = (deadline - now).as_millis().clamp(1, i32::MAX as u128) as i32;
                 let mut pollfd = libc::pollfd {
@@ -286,11 +316,14 @@ fn write_all_before(
                 if ready < 0 {
                     let poll_error = io::Error::last_os_error();
                     if poll_error.kind() != io::ErrorKind::Interrupted {
-                        return Err(poll_error);
+                        return Err(FrameFailure {
+                            sent,
+                            error: poll_error,
+                        });
                     }
                 }
             }
-            _ => return Err(error),
+            _ => return Err(FrameFailure { sent, error }),
         }
     }
     Ok(())
@@ -373,6 +406,49 @@ mod bounded_write_tests {
             started.elapsed()
         );
         assert!(writer.is_none(), "a timed-out pipe is never written again");
+    }
+
+    #[test]
+    fn a_timeout_before_any_byte_keeps_the_writer_and_the_next_record_goes_through() {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let (mut reader, writer) = pipe();
+        // Fill the pipe with nobody reading, so the next write cannot put any byte in.
+        let fd = writer.as_raw_fd();
+        assert_eq!(
+            unsafe { libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK) },
+            0
+        );
+        let filler = [b'f'; 4096];
+        let mut filled = 0usize;
+        loop {
+            let n = unsafe { libc::write(fd, filler.as_ptr().cast(), filler.len()) };
+            if n < 0 {
+                break;
+            }
+            filled += n as usize;
+        }
+        assert!(filled > 0, "the pipe must take some filler first");
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, 0) }, 0);
+
+        let mut writer = Some(writer);
+        let record = br#"{"type":"stop"}"#;
+        let error = write_complete_line_within(&mut writer, record, Duration::from_millis(50))
+            .expect_err("a full pipe must time out");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(
+            writer.is_some(),
+            "no byte reached the pipe, so the frame is intact and the writer is kept"
+        );
+
+        // The pill reads again: drain the filler, then the record must arrive whole.
+        let mut drained = vec![0u8; filled];
+        reader.read_exact(&mut drained).unwrap();
+        write_complete_line_within(&mut writer, record, Duration::from_secs(1)).unwrap();
+        let mut got = vec![0u8; record.len() + 1];
+        reader.read_exact(&mut got).unwrap();
+        assert_eq!(&got[..record.len()], record);
+        assert_eq!(got[record.len()], b'\n');
     }
 
     #[test]

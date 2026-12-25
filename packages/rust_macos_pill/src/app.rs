@@ -2603,14 +2603,13 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, elapsed: f64, n
                 foreground_window_at(probe, pill_rect, monitor, own_window),
                 monitor,
             );
-            // Recorded from the rect the walk actually measured against, not read from
-            // `origin` by the stamp below. A frame that moved the pill more than
-            // `REHOME_SLOP_PX` is exactly the frame the poll exists for, and it is also
-            // the frame those two values disagree on.
-            // The live origin below is the pill centre, not its top-left corner.
-            // Comparing the two different points made an unmoved 120px-wide pill
-            // look 60px stale, clearing its freshly sampled contact every frame.
-            measured_at = (pill.x + pill.width / 2.0, pill.y + pill.height / 2.0);
+            // The host window's origin, the same quantity the live origin below records.
+            // The pill's own rectangle is not that: hover expansion grows it about a point
+            // that moves, so a pill that has not moved was read as a re-home every time it
+            // grew, and the contact was cleared. The window is fixed-size and only moves
+            // when the system or a drag moves it, so its origin answers the question the
+            // re-home check asks.
+            measured_at = (frame.origin.x, frame.origin.y);
             contact
         };
         state.boundary_window.set(window_contact);
@@ -2644,9 +2643,14 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, elapsed: f64, n
     // inside the gate, so its contact keeps deforming the pill, at the old place's depth
     // and side, for up to half a second after the pill has left. GTK re-homes on the
     // same rule at `tick_crossing_frame`.
-    if let Some((origin_x, origin_y)) = travelled_from {
-        state.boundary.borrow().note_origin(origin_x, origin_y);
-    }
+    let host_origin = unsafe {
+        let frame = window_frame(window);
+        (frame.origin.x, frame.origin.y)
+    };
+    state
+        .boundary
+        .borrow()
+        .note_origin(host_origin.0, host_origin.1);
     // Release settling also moves the pill deliberately after `dragging` clears.
     // Do not reset its contact or force a window walk on every settle frame.
     if !state.dragging.get()

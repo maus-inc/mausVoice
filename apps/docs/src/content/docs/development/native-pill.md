@@ -92,7 +92,7 @@ The fallback is a `NONE` contact, not an error: dragging, monitor-edge behaviour
 
 For a reparented X11 client, a valid `_NET_FRAME_EXTENTS` CARDINAL hint can expand the client rectangle to include its window-manager decorations. The result is accepted only when it fits inside the observed root-child frame; the frame itself can include shadows and is not used as the contact rectangle. Missing, malformed or out-of-frame hints fall back to client bounds. The hint is not proof of visible pixels, and this conservative approach does not recover decorations drawn outside a root child or provided by a non-reparenting compositor. The window-type query still treats a failed read as unknown rather than as an ordinary application.
 
-Nothing here reads a window's title or contents, and nothing captures the screen. Geometry and visibility are the whole input, with one exception worth naming: the macOS query reads `kCGWindowOwnerName` to exclude `Window Server` entries while retaining ordinary Finder windows. It reads the owner *name*, never the window title, and it uses it only to exclude the desktop from consideration.
+Nothing here reads a window's title or contents, and nothing captures the screen. Geometry and visibility are the main input. Each adapter also reads some window metadata to classify windows, never their contents: the macOS query reads the window number, owner process ID, layer and owner name; the Windows walk reads the owner process ID and the window class name; the X11 walk reads window-type atoms. The macOS owner name is worth naming on its own: it is used only to exclude `Window Server` entries while retaining ordinary Finder windows. It is the owner *name*, never the window title.
 
 ### Reduced motion
 
