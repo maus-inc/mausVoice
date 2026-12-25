@@ -1515,7 +1515,8 @@ The §6.8.1 one-liner, then `sha256sum -c MANIFEST.sha256`. Zero failures requir
 
 ```bash
 RUST_PREFIX=/tmp/rust-tools; mkdir -p "$RUST_PREFIX"
-for t in /tmp/sandbox-vendor/rust/toolchain/*-<V>-*.tar.xz; do
+V=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+for t in /tmp/sandbox-vendor/rust/toolchain/*-"$V"-*.tar.xz; do
   d=$(mktemp -d); tar xJf "$t" -C "$d"
   "$d"/*/install.sh --prefix="$RUST_PREFIX" --disable-ldconfig; rm -rf "$d"
 done

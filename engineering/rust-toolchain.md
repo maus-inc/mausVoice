@@ -85,9 +85,12 @@ SV=/tmp/sandbox-vendor            # wherever setup-toolchain.sh unpacked the pay
 M=$SV/rust/targets/x86_64-pc-windows-gnu/mingw
 # The payload ships the compiler, linker, import libraries and windres under
 # mingw/usr/bin, but no headers. Debian's gcc 12 packages restore the ones the
-# payload's compiler expects.
-curl -fsSLO http://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-x86-64-dev_12.0.0-5_all.deb
-curl -fsSLO http://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-common_14.0.0-1_all.deb
+# payload's compiler expects. These headers are build inputs for a local check,
+# so the fetch stays on https and refuses an http redirect.
+curl -fsSLO --proto '=https' --proto-redir '=https' \
+  https://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-x86-64-dev_12.0.0-5_all.deb
+curl -fsSLO --proto '=https' --proto-redir '=https' \
+  https://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-common_14.0.0-1_all.deb
 dpkg-deb -x mingw-w64-x86-64-dev_12.0.0-5_all.deb /tmp/mingw-hdr
 dpkg-deb -x mingw-w64-common_14.0.0-1_all.deb /tmp/mingw-hdr
 mkdir -p "$M/usr/share" && cp -r /tmp/mingw-hdr/usr/share/mingw-w64 "$M/usr/share/"
