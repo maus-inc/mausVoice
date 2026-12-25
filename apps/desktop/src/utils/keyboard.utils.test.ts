@@ -8,6 +8,10 @@ import {
   getHotkeySyncRevision,
   getKeycapLegend,
   getPrettyKeyName,
+  getSwitchToStyleEntries,
+  getAdditionalLanguageEntries,
+  getSwitchToStyleActionName,
+  getAdditionalLanguageActionName,
   getStyleSwitchActionNamesForKey,
   globalKeyStreamIsLive,
   listenerDeliversKeys,
@@ -648,5 +652,76 @@ describe("seedListenerHealth", () => {
       ),
     ).rejects.toThrow("listener not running");
     expect(applied).toEqual([]);
+  });
+});
+
+describe("style and language selector memoization", () => {
+  const tone = {
+    id: "t1",
+    name: "Coach",
+    promptTemplate: "",
+    isSystem: false,
+    createdAt: 0,
+    sortOrder: 0,
+  };
+  const switchHotkey = {
+    id: "h1",
+    actionName: getSwitchToStyleActionName("t1"),
+    keys: ["ctrl", "alt", "e"],
+  };
+  const spanishHotkey = {
+    id: "h2",
+    actionName: getAdditionalLanguageActionName("es"),
+    keys: ["ctrl", "alt", "s"],
+  };
+
+  it("reuses switch entries while the tone and hotkey maps are unchanged", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
+    expect(getSwitchToStyleEntries({ ...state })).toBe(first);
+  });
+
+  it("recomputes switch entries when only the tone map changes", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
+    expect(
+      getSwitchToStyleEntries({ ...state, toneById: { ...toneById } }),
+    ).not.toBe(first);
+  });
+
+  it("recomputes switch entries when only the hotkey map changes", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
+    // Prime for this exact state, then change only the hotkey map, so a missing
+    // hotkey dependency would return this cached array and fail the assertion.
+    expect(getSwitchToStyleEntries(state)).toBe(first);
+    expect(
+      getSwitchToStyleEntries({ ...state, hotkeyById: { ...hotkeyById } }),
+    ).not.toBe(first);
+  });
+
+  it("reuses additional-language entries until the hotkey map changes", () => {
+    const hotkeyById = { h2: spanishHotkey };
+    const state = { ...INITIAL_APP_STATE, hotkeyById };
+
+    const first = getAdditionalLanguageEntries(state);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.language).toBe("es");
+    expect(getAdditionalLanguageEntries({ ...state })).toBe(first);
+    expect(
+      getAdditionalLanguageEntries({ ...state, hotkeyById: { ...hotkeyById } }),
+    ).not.toBe(first);
   });
 });

@@ -151,6 +151,41 @@ internal static class Program
             rule.Display == "none" && rule.Declaration.Contains("display: none", StringComparison.Ordinal));
         var scopedToField = before.Rules.Any((rule) => rule.ReachesField && !rule.ReachesUnrelated);
         var otherInputsUntouched = before.Rules.All((rule) => !rule.ReachesUnrelated);
+        // Overlay scrollbar (ScrollArea) on the preview demo route.
+        web.ZoomFactor = 1;
+        await EvalAsync(web, "location.hash = '#/c/scroll-area'; 'set'");
+        await WaitForAsync(
+            web,
+            "document.querySelector('[data-maus-scroll-area]') ? 'found' : 'waiting'",
+            "found");
+        await Task.Delay(500);
+        var laneWidth = await EvalAsync(
+            web,
+            "getComputedStyle(document.querySelector('[data-maus-scroll-lane]')).width");
+        var scrollable = await EvalAsync(
+            web,
+            "document.querySelector('[data-maus-scroll-area]').getAttribute('data-scrollbar-scrollable')");
+        var thumbAtRest = await EvalAsync(
+            web,
+            "getComputedStyle(document.querySelector('[data-maus-scroll-thumb]')).opacity");
+        await EvalAsync(
+            web,
+            "const vp=document.querySelector('[data-maus-scroll-viewport]');" +
+            "vp.scrollTop=120; vp.dispatchEvent(new Event('scroll')); 'scrolled'");
+        await Task.Delay(500);
+        var visibleAfter = await EvalAsync(
+            web,
+            "document.querySelector('[data-maus-scroll-area]').getAttribute('data-scrollbar-visible')");
+        var thumbAfter = await EvalAsync(
+            web,
+            "getComputedStyle(document.querySelector('[data-maus-scroll-thumb]')).opacity");
+        var thumbColor = await EvalAsync(
+            web,
+            "getComputedStyle(document.querySelector('[data-maus-scroll-thumb]')).backgroundColor");
+        await CaptureAsync(web, "webview2-scroll-area.png");
+        Console.WriteLine(
+            $"scroll-area: lane={laneWidth} scrollable={scrollable} atRest={thumbAtRest} after={visibleAfter}/{thumbAfter} colour={thumbColor}");
+
         var checks = new (string Name, bool Passed, string Detail)[]
         {
             ("engine supports the pseudo-element", before.Supports, $"CSS.supports: {before.Supports}"),
@@ -164,6 +199,11 @@ internal static class Program
             ("revealing changes the text area", revealedCount >= RevealMinPixels, $"{revealedCount} pixels changed at {textArea}"),
             ("control area is stable while the rule is on", stableCount < StableControlMaxPixels, $"{stableCount} pixels changed at {band}"),
             ("native control returns when the rule is removed", nativeCount >= NativeControlMinPixels, $"{nativeCount} pixels changed at {band}"),
+            ("scrollbar reserves a 12px lane", laneWidth == "12px", laneWidth),
+            ("scrollbar demo overflows", scrollable == "true", scrollable),
+            ("scrollbar thumb hidden at rest", thumbAtRest == "0", thumbAtRest),
+            ("scrollbar thumb reveals on scroll", visibleAfter == "true" && thumbAfter == "1", $"visible={visibleAfter} opacity={thumbAfter}"),
+            ("scrollbar thumb colour resolves", thumbColor.StartsWith("rgb", StringComparison.Ordinal) || thumbColor.StartsWith("color(", StringComparison.Ordinal), thumbColor),
         };
 
         foreach (var check in checks)
