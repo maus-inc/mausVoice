@@ -72,11 +72,45 @@ impl WhisperModel {
         }
     }
 
+    /// The next rung down the Whisper ladder, so advice to pick a smaller
+    /// model is only offered when one exists. The ONNX engines have no sibling
+    /// in this ladder.
+    pub fn smaller_whisper_sibling(self) -> Option<&'static str> {
+        match self {
+            Self::Turbo | Self::Large => Some("medium"),
+            Self::Medium => Some("small"),
+            Self::Small => Some("base"),
+            Self::Base => Some("tiny"),
+            Self::Tiny
+            | Self::ParakeetCtc06B
+            | Self::ParakeetTdt06B
+            | Self::Canary1B
+            | Self::SenseVoice => None,
+        }
+    }
+
     pub fn is_onnx(self) -> bool {
         matches!(
             self,
             Self::ParakeetCtc06B | Self::ParakeetTdt06B | Self::Canary1B | Self::SenseVoice
         )
+    }
+
+    /// Whether the engine runs this model on the CPU whatever the sidecar mode.
+    /// The ONNX engines have no GPU path here, so the mode alone would name
+    /// hardware that never ran.
+    pub fn runs_on_cpu_only(self) -> bool {
+        self.is_onnx()
+    }
+
+    /// Device word for this model when no explicit device resolved. The
+    /// engine reports the same word in `inference_device`.
+    pub fn fallback_device_label(self, mode: crate::compute::ComputeMode) -> &'static str {
+        if self.runs_on_cpu_only() {
+            "CPU"
+        } else {
+            mode.label()
+        }
     }
 
     /// Filename of the progress-tracked primary artifact. ONNX artifacts are
