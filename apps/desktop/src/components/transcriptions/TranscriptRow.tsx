@@ -1,5 +1,6 @@
 import { Box, Button, Chip, Divider, Stack, Typography } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
+import type { SystemStyleObject } from "@mui/system";
 import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
@@ -10,16 +11,20 @@ import {
   selectIsRetranscribing,
   selectTranscription,
 } from "./transcription-selectors";
+import { openTranscriptionDetailsDialog } from "../../actions/transcriptions.actions";
 import { formatShortTime } from "../../utils/date.utils";
 import { TypographyWithMore } from "../common/TypographyWithMore";
 import { AudioPlayerPill } from "./AudioPlayerPill";
+import { useTranscriptClickForward } from "./useTranscriptClickForward";
 import {
   TranscriptionOptionsMenu,
   useTranscriptionMenuItems,
 } from "./TranscriptionOptionsMenu";
 import {
   transcriptionCardSx,
+  transcriptionDetailsTriggerSx,
   transcriptionDividerSx,
+  transcriptClickLayerSx,
 } from "./transcription-card.styles";
 
 export type TranscriptionRowProps = {
@@ -91,10 +96,12 @@ const StatusChips = ({
   );
 };
 
-const footerExpandSx = (theme: Theme) => ({
+const footerExpandSx = (theme: Theme): SystemStyleObject<Theme> => ({
+  position: "relative",
+  zIndex: 3,
   textTransform: "none",
   minWidth: 0,
-  minHeight: 20,
+  minHeight: 24,
   py: 0,
   px: 0.5,
   fontSize: 12,
@@ -240,11 +247,23 @@ const TranscriptHeader = ({
       </Typography>
     </Box>
     {hasAudio ? (
-      <AudioPlayerPill
-        transcriptionId={id}
-        durationMs={durationMs}
-        disabled={isRetranscribing}
-      />
+      <Box
+        sx={{
+          position: "relative",
+          zIndex: 3,
+          display: "flex",
+          alignItems: "center",
+          flex: "0 1 236px",
+          maxWidth: 236,
+          minWidth: 0,
+        }}
+      >
+        <AudioPlayerPill
+          transcriptionId={id}
+          durationMs={durationMs}
+          disabled={isRetranscribing}
+        />
+      </Box>
     ) : null}
     <Box
       sx={{
@@ -255,14 +274,53 @@ const TranscriptHeader = ({
         justifyContent: "flex-end",
       }}
     >
-      <TranscriptionOptionsMenu
-        items={optionsItems}
-        quickActions={quickActions}
-        onOpenChange={onOpenChange}
-      />
+      <Box sx={{ position: "relative", zIndex: 3, display: "inline-flex" }}>
+        <TranscriptionOptionsMenu
+          items={optionsItems}
+          quickActions={quickActions}
+          onOpenChange={onOpenChange}
+        />
+      </Box>
     </Box>
   </Stack>
 );
+
+/**
+ * One focusable, native activation target for opening a row's details.
+ *
+ * Positioned over the card's non-action area as a sibling of every control
+ * inside the card. Focusing itself on click makes sure MUI Dialog's focus trap
+ * returns focus to this row's control when the dialog closes. `contextLabel`
+ * appends the row's own date and time so assistive tech can tell rows apart.
+ */
+const CardDetailsTrigger = ({
+  id,
+  contextLabel,
+}: {
+  id: string;
+  contextLabel?: string;
+}) => {
+  const intl = useIntl();
+  const handleOpenDetails = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.currentTarget.focus({ preventScroll: true });
+      openTranscriptionDetailsDialog(id);
+    },
+    [id],
+  );
+  const label = intl.formatMessage({ defaultMessage: "Transcription Details" });
+
+  return (
+    <Box
+      component="button"
+      type="button"
+      data-details-trigger="true"
+      aria-label={contextLabel ? `${label}: ${contextLabel}` : label}
+      onClick={handleOpenDetails}
+      sx={transcriptionDetailsTriggerSx}
+    />
+  );
+};
 
 export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
   const intl = useIntl();
@@ -299,6 +357,10 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     setTranscriptExpanded((value) => !value);
   }, []);
 
+  const handleTranscriptClick = useTranscriptClickForward();
+
+  const detailsContext = [dateLabel, timeLabel].filter(Boolean).join(" ");
+
   return (
     <Box
       component="div"
@@ -319,18 +381,20 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           quickActions={quickActions}
           onOpenChange={setMenuOpen}
         />
-        <TypographyWithMore
-          variant="body2"
-          color="text.primary"
-          maxLines={3}
-          expanded={transcriptExpanded}
-          onExpandedChange={setTranscriptExpanded}
-          onOverflowChange={setTranscriptOverflowing}
-          hideToggle
-          sx={{ mt: 0.75, lineHeight: 1.36 }}
-        >
-          {transcription?.transcript}
-        </TypographyWithMore>
+        <Box sx={transcriptClickLayerSx} onClick={handleTranscriptClick}>
+          <TypographyWithMore
+            variant="body2"
+            color="text.primary"
+            maxLines={3}
+            expanded={transcriptExpanded}
+            onExpandedChange={setTranscriptExpanded}
+            onOverflowChange={setTranscriptOverflowing}
+            hideToggle
+            sx={{ mt: 0.75, lineHeight: 1.36 }}
+          >
+            {transcription?.transcript}
+          </TypographyWithMore>
+        </Box>
         <TranscriptFooter
           dateLabel={dateLabel}
           isRemoteTranscript={isRemoteTranscript}
@@ -339,6 +403,10 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           transcriptExpanded={transcriptExpanded}
           onToggleExpanded={handleToggleExpanded}
           intl={intl}
+        />
+        <CardDetailsTrigger
+          id={id}
+          contextLabel={detailsContext || undefined}
         />
       </Box>
       <Divider sx={transcriptionDividerSx} />
