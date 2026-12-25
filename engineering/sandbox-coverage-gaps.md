@@ -285,8 +285,12 @@ the package's full dependency closure, with `libwebkit2gtk-4.1-0 2.50.6-1~deb12u
   sits at `State: R (running)` and `timeout 60` kills it with status 124 without
   reaching the quit. Nothing in `maus-voice` is involved.
 
-So the stall belongs to WebKitGTK's own startup inside the chroot, not to the
-package, GTK, fonts, the display server or a missing recommends set. Installing
+These three runs make the reproduction, not the cause, the settled fact. Plain
+GTK3, fontconfig and the X server all start in the rootfs, and a client that
+imports nothing from `maus-voice` stalls the same way the packaged app does. So
+the stall is observed without this package, which is enough to keep the
+acceptance on a host where WebKitGTK starts. It is not proof that the packaged
+app spins in the same loop, so the mechanism remains unproven. Installing
 `bubblewrap`, `xdg-dbus-proxy`, `libgl1-mesa-dri`, `fonts-dejavu-core`, `libgl1`
 and `libegl1`, then running `fc-cache -f`, changed none of it.
 

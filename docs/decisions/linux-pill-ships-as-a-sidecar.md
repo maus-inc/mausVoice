@@ -53,9 +53,14 @@ because it links its pill into the app.
 
 The step fails closed. A missing manifest, a build that reports success without
 producing the binary, or a copied file without an execute bit ends the packaging
-run instead of leaving the bundle short a file. `MAUSVOICE_ALLOW_PILL_BUILD_FAILURE`
-still allows a debug run to continue with a previously built binary, which is
-the existing Windows behaviour.
+run instead of leaving the bundle short a file. A failed pill build is fatal for
+release and CI builds, which are the two cases a shipped installer comes from.
+Two ways out exist. A debug build outside CI continues with the previously built
+binary, which is what a developer without the platform toolchain needs. Setting
+`MAUSVOICE_ALLOW_PILL_BUILD_FAILURE=true` lets any build, release or CI
+included, continue the same way. Both paths still fail when no previous binary
+exists, and a successful build that produces no binary always fails. The rule
+covers every pill binary the target builds, the Windows one and the GTK one.
 
 The deb declares `libgtk-layer-shell0`. The rpm requires
 `libgtk-layer-shell.so.0()(64bit)` rather than a package name, matching how
@@ -90,9 +95,11 @@ An AppImage user on a distribution without layer-shell still gets the Tauri
 overlay. That gap is visible in `apps/docs` and in the log line, not silent in
 the packaging step.
 
-A packaged install now starts on a clean Debian 12. Before the `libxdo3` entry
-it did not: the loader refused the app binary before any of the app's own code
-ran, which no amount of pill packaging could have fixed.
+A packaged install now installs and resolves its libraries on a clean Debian 12.
+Before the `libxdo3` entry it did not: the loader refused the app binary before
+any of the app's own code ran, which no amount of pill packaging could have
+fixed. That run stopped at WebKitGTK startup, as the acceptance section records,
+so this claims the loader, not a completed app start.
 
 ## Verification
 
@@ -175,11 +182,14 @@ The Debian 12 minbase rootfs does not start WebKitGTK in this sandbox, so the
 app there stops after `[startup] Building Tauri application...` and never
 reaches its setup hook. These runs therefore use the Debian 13 sandbox host, which
 carries WebKitGTK 2.50 and the appindicator, GTK and layer-shell libraries the
-deb declares. The stall is WebKitGTK itself, not the package: on a second Debian
-12.15 rootfs unpacked from `debian:bookworm`, with the dependency closure and
-fonts installed, plain GTK3 maps a window while a twelve-line
-`Gtk.Window` plus `WebKit2.WebView` client from `python3-gi` spins exactly as the
-app does. `engineering/sandbox-coverage-gaps.md` G40 holds the measurements.
+deb declares. A second Debian 12.15 rootfs, unpacked from `debian:bookworm` with
+the dependency closure and fonts installed, reproduces a WebKitGTK stall without
+this package: plain GTK3 maps a window there while a twelve-line `Gtk.Window`
+plus `WebKit2.WebView` client from `python3-gi` spins the way the app does. That
+reproduction is the reason the acceptance runs elsewhere. It does not prove the
+queue the packaged app spins in is the same one, so the mechanism stays unproven
+and `engineering/sandbox-coverage-gaps.md` G40 holds both the measurements and
+that limit.
 
 - X11 under `Xvfb :111` at 1280x800x24 with `GDK_BACKEND=x11`: the app logged
   `Spawning pill overlay from: /usr/lib/mausVoice/resources/mausvoice-gtk-pill`,
