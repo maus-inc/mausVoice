@@ -7,7 +7,7 @@ export const SCROLLBAR_THUMB_WIDTH = 6;
 /** A thumb shorter than this is hard to grab, so it never shrinks past it. */
 export const SCROLLBAR_MIN_THUMB_HEIGHT = 28;
 /** Idle time before a revealed scrollbar fades out again. */
-export const SCROLLBAR_HIDE_DELAY_MS = 1000;
+const SCROLLBAR_HIDE_DELAY_MS = 1000;
 
 export type ThumbGeometry = {
   height: number;
