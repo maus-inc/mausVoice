@@ -41,6 +41,7 @@ import {
   claimArtifactDir,
   lockRootFor,
   claimLock,
+  recordDisplayPress,
   finishDisplayLock,
   listBundled,
   positional,
@@ -1323,6 +1324,20 @@ const runDrag = async (drag) => {
   // A timed-out command may have delivered the press before it failed. Retain
   // cleanup ownership before issuing it, not only after a successful exit.
   heldButton = { display: DISPLAY, xdo };
+  // The press is recorded on the display lock first. If the record cannot be
+  // written, the button is not pressed: a press no run can find on the lock is the
+  // state this guards against. The record is cleared by the normal settle once a
+  // release is confirmed, and kept as a quarantine when it is not.
+  if (displayLock) {
+    try {
+      displayQuarantinedHere = recordDisplayPress({
+        lock: displayLock,
+        display: DISPLAY,
+      }).quarantinedHere;
+    } catch (error) {
+      fail(`cannot record the press on display ${DISPLAY}: ${error.message}`);
+    }
+  }
   run("mousedown", "1");
   buttonDown = true;
   let gestureError = null;

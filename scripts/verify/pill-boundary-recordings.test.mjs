@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,6 +14,7 @@ import {
   lzwDecompress,
   PAPER,
   plate,
+  readFrameFile,
 } from "./pill-boundary-recordings.mjs";
 
 /**
@@ -78,14 +80,19 @@ describe("pill boundary recordings", () => {
     const bytes = Buffer.alloc(Math.ceil((codes.length * 9) / 8));
     codes.forEach((code, index) => {
       for (let bit = 0; bit < 9; bit += 1) {
-        if (code & (1 << bit)) bytes[Math.floor((index * 9 + bit) / 8)] |= 1 << ((index * 9 + bit) % 8);
+        if (code & (1 << bit))
+          bytes[Math.floor((index * 9 + bit) / 8)] |=
+            1 << ((index * 9 + bit) % 8);
       }
     });
     const stream = [];
     const decoded = lzwDecompress(bytes, 8, (item) => stream.push(item));
     assert.equal(decoded.length, 2000);
     assert.equal(Math.max(...stream.map(({ width }) => width)), 9);
-    assert.equal(stream.filter(({ code, next }) => code === 256 && next >= 4095).length, 0);
+    assert.equal(
+      stream.filter(({ code, next }) => code === 256 && next >= 4095).length,
+      0,
+    );
   });
 
   it("round trips through the code-width growth the format requires", () => {
@@ -119,9 +126,10 @@ describe("pill boundary recordings", () => {
     // Inspect codes actually read from the encoded byte stream, not a second
     // simulation of what the encoder ought to have emitted.
     assert.equal(Math.max(...stream.map(({ width }) => width)), 12);
-    const fullTableClears = stream.filter(({ code, next }) => code === 256 && next >= 4095);
+    const fullTableClears = stream.filter(
+      ({ code, next }) => code === 256 && next >= 4095,
+    );
     assert.equal(fullTableClears.length, 4);
-
   });
 
   it("rejects missing and stale numbered frames instead of mixing captures", () => {
@@ -236,5 +244,39 @@ describe("pill boundary recordings", () => {
     // The size is checked where a frame is plated, so a wrong capture
     // directory fails loudly instead of producing a short, wrong image.
     assert.throws(() => plate(Buffer.alloc(10)), /expected 68800/);
+  });
+});
+
+describe("frame reads are bounded before any bytes are taken", () => {
+  const frameBytes = CAPTURE_WIDTH * CAPTURE_HEIGHT * 4;
+  const tempDir = () => mkdtempSync(join(tmpdir(), "frame-read-"));
+
+  it("accepts a frame of exactly the capture size", () => {
+    const file = join(tempDir(), "000.bgra");
+    writeFileSync(file, Buffer.alloc(frameBytes, 7));
+    assert.equal(readFrameFile(file).length, frameBytes);
+  });
+
+  it("rejects an oversized frame without loading it", () => {
+    const file = join(tempDir(), "000.bgra");
+    writeFileSync(file, Buffer.alloc(frameBytes * 4, 0));
+    assert.throws(() => readFrameFile(file), /regular file of/);
+  });
+
+  it("rejects a symlink under a frame name", () => {
+    const dir = tempDir();
+    const target = join(dir, "real.bgra");
+    writeFileSync(target, Buffer.alloc(frameBytes, 0));
+    const link = join(dir, "000.bgra");
+    symlinkSync(target, link);
+    assert.throws(() => readFrameFile(link));
+  });
+
+  it("rejects a FIFO under a frame name instead of blocking", () => {
+    const dir = tempDir();
+    const fifo = join(dir, "000.bgra");
+    const made = spawnSync("mkfifo", [fifo]);
+    if (made.status !== 0) return; // mkfifo not available here
+    assert.throws(() => readFrameFile(fifo), /regular file of/);
   });
 });

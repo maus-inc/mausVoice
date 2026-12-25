@@ -120,6 +120,9 @@ it("brackets the real button commands and stores the measured hold in the timeli
   const press = found(drag, "heldButton = { display: DISPLAY, xdo }");
   const segments = found(drag, "dragSegments(drag.steps)");
   assert.ok(press < down && segments < down);
+  // The press is recorded on the display lock before the button goes down.
+  const record = found(drag, "recordDisplayPress({");
+  assert.ok(press < record && record < down);
   const reap = source.slice(
     source.indexOf("const reap ="),
     source.indexOf("// The button this process pressed"),

@@ -257,6 +257,29 @@ export const claimArtifactDir = ({ dir, lockRoot, fail }) => {
 };
 
 /**
+ * Record on the display lock that a button press is about to start. The record is
+ * written before `mousedown`, in the quarantine form, so a run that ends with the
+ * button down leaves a quarantine that the next run refuses. A PID left in its place
+ * would be taken as stale, and a display of the same size could then start with the
+ * button still held. Throws when the record cannot be written; the caller must not
+ * press, because a press with no record is the state this guards against.
+ */
+export const recordDisplayPress = ({ lock, display }) => {
+  const staged = `${lock}.${process.pid}.tmp`;
+  try {
+    writeFileSync(
+      staged,
+      `QUARANTINED: mouse button press began on ${display}`,
+    );
+    renameSync(staged, lock);
+  } catch (error) {
+    rmSync(staged, { force: true });
+    throw error;
+  }
+  return { lock, quarantinedHere: true };
+};
+
+/**
  * Whether a failed button release on this display can be ignored, because nothing
  * is left on the display to hold the button. The display's own answer decides it:
  *  - `owned` is false for a display another owner started, which is not ours to clear;

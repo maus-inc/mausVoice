@@ -2,11 +2,21 @@
 // display whose mouse button a failed release left down. These tests replay the run
 // cleanup sequence `reap()` goes through, using the same helper it calls.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { displayStoppedForRelease, finishDisplayLock } from "./lib/harness.mjs";
+import {
+  displayStoppedForRelease,
+  finishDisplayLock,
+  recordDisplayPress,
+} from "./lib/harness.mjs";
 
 const DISPLAY = ":99";
 
@@ -126,4 +136,54 @@ test("a display counts as stopped only when this run owns it, can be probed and 
   );
   // A display another owner started is never this run's to clear.
   assert.equal(displayStoppedForRelease({ ...stopped, owned: false }), false);
+});
+
+test("a press is recorded on the lock before the button goes down", () => {
+  const lock = ownLock();
+  const state = recordDisplayPress({ lock, display: DISPLAY });
+  assert.equal(state.quarantinedHere, true);
+  // The record replaces the PID, so a later run refuses the display instead of
+  // taking the lock as stale and starting with the button possibly still held.
+  assert.match(readFileSync(lock, "utf8"), /^QUARANTINED: mouse button press/);
+});
+
+test("a confirmed release after a recorded press clears the record", () => {
+  const lock = ownLock();
+  const recorded = recordDisplayPress({ lock, display: DISPLAY });
+  const state = finishDisplayLock({
+    lock: recorded.lock,
+    keep: false,
+    quarantinedHere: recorded.quarantinedHere,
+    display: DISPLAY,
+  });
+  assert.equal(state.lock, null);
+  assert.equal(existsSync(lock), false);
+});
+
+test("a press whose release cannot be confirmed keeps the record even when the write fails", () => {
+  const lock = ownLock();
+  const recorded = recordDisplayPress({ lock, display: DISPLAY });
+  const dir = join(lock, "..");
+  // A directory that cannot take the staged write: the quarantine write fails.
+  chmodSync(dir, 0o500);
+  try {
+    const state = finishDisplayLock({
+      lock: recorded.lock,
+      keep: true,
+      quarantinedHere: recorded.quarantinedHere,
+      display: DISPLAY,
+    });
+    assert.equal(state.quarantinedHere, true);
+    // The record written before the press is still there, not a bare PID.
+    assert.match(readFileSync(lock, "utf8"), /^QUARANTINED:/);
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+});
+
+test("a press is refused when its record cannot be written", () => {
+  const dir = mkdtempSync(join(tmpdir(), "display-lock-"));
+  const lock = join(dir, "missing", "display.lock");
+  assert.throws(() => recordDisplayPress({ lock, display: DISPLAY }));
+  assert.equal(existsSync(lock), false);
 });
