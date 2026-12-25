@@ -11,6 +11,7 @@ import {
 import type { SystemStyleObject } from "@mui/system";
 import { collapsingHeaderDisabledQuery } from "../../styles/motion";
 import { ScrollArea } from "./ScrollArea";
+import { SCROLLBAR_LANE_WIDTH } from "./overlayScrollbar";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   COLLAPSE_ANIM_ATTR,
@@ -83,7 +84,10 @@ const measureRootSx: SxProps<Theme> = {
   position: "absolute",
   top: 0,
   left: 0,
-  width: "100%",
+  // Match the scrolling viewport, which is narrower than the page by the
+  // reserved lane while the content overflows, so a title near a wrap boundary
+  // measures the same number of lines the visible header shows.
+  width: `calc(100% - ${SCROLLBAR_LANE_WIDTH}px)`,
   // Visibility keeps the clones out of the tab order and hit testing, but a
   // descendant may set itself visible again, as the 3D keycap legend does.
   // Opacity groups the whole subtree at nothing, so nothing in here paints.

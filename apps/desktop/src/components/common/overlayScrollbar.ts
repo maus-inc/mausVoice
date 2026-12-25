@@ -327,6 +327,8 @@ export const useOverlayScrollbar = ({
         childList: true,
         subtree: true,
         characterData: true,
+        attributes: true,
+        attributeFilter: ["class", "style"],
       });
     }
 
