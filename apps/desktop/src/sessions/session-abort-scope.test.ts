@@ -31,6 +31,15 @@ describe("SessionAbortScope", () => {
     expect(scope.isAborted).toBe(true);
   });
 
+  it("retires itself so a held scope never reads as current again", () => {
+    const scope = new SessionAbortScope();
+    const signal = scope.signal;
+    const successor = scope.retire();
+    expect(signal.aborted).toBe(true);
+    expect(successor).not.toBe(scope);
+    expect(successor.isAborted).toBe(true);
+  });
+
   it("aborts with a reason a caller can read back", () => {
     const scope = new SessionAbortScope();
     const signal = scope.signal;

@@ -106,6 +106,24 @@ const finishOpening = (owner: StartOwner): void => {
 export const currentNativeRecording = (): NativeRecordingHandle | null =>
   session?.isLive() ? session : null;
 
+/**
+ * Whether native capture has claimed the recorder right now.
+ *
+ * False until the start reserves its generation, and again once a stop or
+ * discard begins. The stop path reads it to tell a take from a press that
+ * landed while the start was still preparing, where no stop command exists and
+ * there is no audio to finalize.
+ *
+ * A stop that lands after this becomes true but before `start_recording`
+ * returns is not cancelled on purpose. The admission is real, the stop
+ * addresses that generation, and the recorder seals whatever the device
+ * captured. Cancelling there would throw away audio from a device that may
+ * already be open, which is worse than a take whose audio turns out to be
+ * short.
+ */
+export const hasLiveNativeRecording = (): boolean =>
+  currentNativeRecording() !== null;
+
 /** Test seam: forget the tracked recording without touching native. */
 export const resetNativeRecordingSession = (): void => {
   session = null;
