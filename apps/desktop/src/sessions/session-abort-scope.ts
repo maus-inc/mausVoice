@@ -22,4 +22,20 @@ export class SessionAbortScope {
   abort(): void {
     this.controller.abort();
   }
+
+  /**
+   * Aborts this scope and hands back a successor that is already aborted.
+   *
+   * Callers hold the scope they started with and compare identity against the
+   * session's current one, so a scope that is only aborted still reads as
+   * current and lets an outcome for a dead take touch the session. Retiring it
+   * keeps that identity check meaningful without leaving a live scope behind
+   * for a take that does not exist.
+   */
+  retire(): SessionAbortScope {
+    this.abort();
+    const successor = new SessionAbortScope();
+    successor.abort();
+    return successor;
+  }
 }

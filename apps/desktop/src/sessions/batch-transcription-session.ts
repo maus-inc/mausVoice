@@ -162,7 +162,7 @@ export class BatchTranscriptionSession implements TranscriptionSession {
   }
 
   cleanup(): void {
-    this.abortScope.abort();
+    this.abortScope = this.abortScope.retire();
     this.pretranscriber?.dispose();
     this.pretranscriber = null;
   }

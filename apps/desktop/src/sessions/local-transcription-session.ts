@@ -419,12 +419,7 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   }
 
   cleanup(): void {
-    this.abortScope.abort();
-    // Retiring the identity, not only aborting it, is what lets every later
-    // outcome tell this take from the one that replaced it: an aborted scope
-    // that is still `this.abortScope` reads as current to an identity check.
-    this.abortScope = new SessionAbortScope();
-    this.abortScope.abort();
+    this.abortScope = this.abortScope.retire();
     this.finalizeStarted = false;
     getLogger().info(
       `[local-session] cleanup (hasUnlisten=${Boolean(this.unlisten)}, hasPretranscriber=${Boolean(this.pretranscriber)})`,
