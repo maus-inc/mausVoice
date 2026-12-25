@@ -757,7 +757,8 @@ describe("Keycap3d", () => {
     const sublabel = parts("sublabel")[0];
     expect(sublabel.textContent).toBe("Command");
     expect(sublabel.getAttribute("data-keycap-compact")).toBeNull();
-    expect(parseFloat(styleOf(sublabel).fontSize)).toBe(10);
+    // Floor keeps the word inside the 0.92 face-width budget.
+    expect(parseFloat(styleOf(sublabel).fontSize)).toBe(9);
   });
 
   it("abbreviates a long side word to one letter so the compact legend stays readable", () => {

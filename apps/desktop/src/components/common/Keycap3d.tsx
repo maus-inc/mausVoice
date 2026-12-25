@@ -140,7 +140,7 @@ const computeLegendPixels = (
   const legendSize = Math.max(1, Math.floor(metrics.legendSize));
   if (!metrics.sublabelText) return { legendSize };
   const sideFloor = metrics.compact ? keycapLabelStack.minSidePx : 1;
-  const sidePx = Math.round(metrics.legendSize * metrics.sublabelScale);
+  const sidePx = Math.floor(metrics.legendSize * metrics.sublabelScale);
   return {
     legendSize,
     sublabelPx: Math.min(legendSize, Math.max(sideFloor, sidePx)),
