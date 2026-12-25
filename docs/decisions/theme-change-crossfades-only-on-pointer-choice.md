@@ -183,10 +183,27 @@ starved the animation, the other truncated it.
 
 ### Deliberate residuals
 
-- The activity heatmap reads `goldBg`/`goldFg`, which are registered palette
-  variables, so its cells fade with the rest of the palette. The intermediate
-  gold tones are not meaningful readings, but they last 200 ms and a snap in
-  the middle of a fade reads worse than a brief blend.
+- The activity heatmap still snaps. It picks `activityHeatmap.light` or
+  `activityHeatmap.dark` from `useIsDarkMode()` at render time, so its cells are
+  literal fills rather than registered variables, and they change in one frame
+  while the surface around them fades. Moving them onto registered variables
+  would let them fade too, and is the next step if the snap reads badly in use.
+  The `goldFg`/`goldBg` palette tokens have no consumer today, so they are
+  registered but unused.
+- Filled surfaces that read the palette through `sx` now fade fill and label
+  together: `AppFab`, the filled chat bubble, `AppStepper`, `ProfilePhotoWell`
+  and the pro form. `primary.contrastText` and `secondary.contrastText` are
+  `#fff` in light and `rgba(0, 0, 0, 0.87)` in dark, both are registered, and
+  both are pinned in `solidContrast` rather than left to MUI's derivation,
+  because a derived value has no name to register.
+- MUI's `Button variant="contained"` still snaps its fill and label.
+  `elevatedButtonStyle` paints literal per-scheme tones and emits a dark block
+  through `applyStyles`, so neither the fill nor the label reads a variable.
+  Fixing it means a `containedButton` tone table in `palette.ts`, four
+  registered variables (fg, bg, hover, active) and a variable prefix argument
+  on `elevatedButtonStyle`, which also serves the error, flat and chrome
+  variants. That is a wider change to the most used control than this issue
+  scopes, so it is left as the next step and named in the pull request.
 - Some secondary components still set literal `ink()` text colours instead of
   `text.primary`/`text.secondary`. Those strings snap while their surface
   fades. The list is tracked in the PR; the fix is to move them onto the text

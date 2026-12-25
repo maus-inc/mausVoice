@@ -90,6 +90,17 @@ export const chalkSolid = {
   pressed: "#FFFFFF",
 } as const;
 
+/**
+ * Label colour on the filled primary and secondary surfaces. MUI would derive
+ * these from `main`, and they differ per scheme, so they must be named to be
+ * registered as animatable properties. Without that a filled control's label
+ * snaps to the new colour while its fill is still fading.
+ */
+export const solidContrast = {
+  light: "#fff",
+  dark: "rgba(0, 0, 0, 0.87)",
+} as const;
+
 /** Highlight pair for the gold reading accents. One source for both schemes. */
 export const gold = {
   light: { fg: "rgb(104, 48, 9)", bg: "rgba(255, 193, 7, 0.6)" },

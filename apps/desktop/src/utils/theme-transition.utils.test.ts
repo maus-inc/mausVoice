@@ -189,6 +189,7 @@ describe("changeThemeScheme", () => {
     );
     expect(windowOpen()).toBe(false);
     expect(root().hasAttribute(THEME_SNAP_ATTRIBUTE)).toBe(false);
+    expect(root().hasAttribute(THEME_ANIMATE_ATTRIBUTE)).toBe(false);
 
     expect(() => changeThemeScheme(boom, { animate: false })).toThrow(
       "setMode failed",
@@ -226,6 +227,12 @@ describe("changeThemeScheme", () => {
     expect(THEME_CROSSFADE_PROPERTY_LIST).toContain("--app-palette-level0");
     expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(
       "--app-palette-text-primary",
+    );
+    expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(
+      "--app-palette-primary-contrastText",
+    );
+    expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(
+      "--app-palette-secondary-contrastText",
     );
     expect(THEME_CROSSFADE_PROPERTY_LIST).not.toContain("background-color");
     expect(THEME_CROSSFADE_PROPERTY_LIST).not.toContain("all");

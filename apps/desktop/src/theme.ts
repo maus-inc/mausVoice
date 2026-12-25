@@ -15,6 +15,7 @@ import {
   darkInk,
   darkSwitchThumbInk,
   gold,
+  solidContrast,
   highlight,
   ink,
   inkSolid,
@@ -186,8 +187,8 @@ export const theme = createTheme({
   colorSchemes: {
     light: {
       palette: {
-        primary: { main: inkSolid.base },
-        secondary: { main: lightSecondary },
+        primary: { main: inkSolid.base, contrastText: solidContrast.light },
+        secondary: { main: lightSecondary, contrastText: solidContrast.light },
         text: text.light,
         divider: ink(0.08),
 
@@ -214,8 +215,12 @@ export const theme = createTheme({
     },
     dark: {
       palette: {
-        primary: { main: chalkSolid.base, light: "#E8E7E4" },
-        secondary: { main: "#B0AEAA" },
+        primary: {
+          main: chalkSolid.base,
+          light: "#E8E7E4",
+          contrastText: solidContrast.dark,
+        },
+        secondary: { main: "#B0AEAA", contrastText: solidContrast.dark },
         text: text.dark,
         divider: highlight(0.08),
 

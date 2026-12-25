@@ -8,6 +8,7 @@ import {
 import {
   accent,
   gold,
+  solidContrast,
   ink,
   inkSolid,
   lightSecondary,
@@ -62,6 +63,14 @@ export const THEME_CROSSFADE_VARIABLES = [
   { name: "--app-palette-divider", initial: ink(0.08) },
   { name: "--app-palette-primary-main", initial: inkSolid.base },
   { name: "--app-palette-secondary-main", initial: lightSecondary },
+  {
+    name: "--app-palette-primary-contrastText",
+    initial: solidContrast.light,
+  },
+  {
+    name: "--app-palette-secondary-contrastText",
+    initial: solidContrast.light,
+  },
   { name: "--app-palette-action-hover", initial: "rgba(0, 0, 0, 0.04)" },
   { name: "--app-palette-action-selected", initial: "rgba(0, 0, 0, 0.08)" },
   { name: "--app-palette-action-active", initial: "rgba(0, 0, 0, 0.54)" },
@@ -262,8 +271,10 @@ export function changeThemeScheme(
     applyExplicit(apply);
     flushStyle();
   } catch (error) {
-    // No scheme change landed, so there is nothing to fade.
+    // No scheme change landed, so there is nothing to fade and no reason to
+    // leave the palette transition armed for whatever the retry does.
     closeCrossfade();
+    root().removeAttribute(THEME_ANIMATE_ATTRIBUTE);
     throw error;
   }
   // Fallback close. A `transitionrun` for a border or shadow extends it, and
