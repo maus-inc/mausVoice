@@ -279,10 +279,6 @@ pub(crate) struct PillState {
     pub(crate) ring: rust_pill_shared::RingState,
     /// The click's own press clock, kept beside the ring because the Win32 frame tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
-    /// One frame is owed after the press clock crosses below the readable
-    /// threshold, so the surface paints the uncompressed state before the
-    /// frame loop culls.
-    pub(crate) press_paint_pending: Cell<bool>,
     /// Scratch buffer for the Direct2D ring painter's stroked path. The painter
     /// borrows it, so a fresh Vec is not allocated on every paint while the
     /// pill is held or loading.
@@ -299,9 +295,6 @@ pub(crate) struct PillState {
     pub(crate) ring_points: RefCell<Vec<(f64, f64, f64)>>,
 
     pub(crate) indicator: DictationIndicator<Phase>,
-    // Dirty flag — when false, the rendered output is identical to the previous
-    // frame so we can skip draw + UpdateLayeredWindow entirely.
-    pub(crate) dirty: Cell<bool>,
 }
 
 impl PillState {
@@ -394,126 +387,7 @@ impl PillState {
         )
     }
 
-    pub(crate) fn needs_redraw(&self) -> bool {
-        // The click's press clock decays on its own schedule with no spring
-        // velocity to report here, so without this check the restore after
-        // release would freeze at the last painted frame. The threshold is
-        // below anything the eye can read: 1e-5 of scale, reached well before
-        // the curve's tail would otherwise keep an idle pill repainting. The
-        // frame that crosses the threshold draws once more so the last
-        // painted state is the uncompressed one. This check runs first so
-        // every frame painted while the dip is still readable arms that final
-        // paint, even when an earlier condition below ends on the crossing
-        // tick and would otherwise return before the clock was seen.
-        if self.press_feedback.dip(0.0) > 1e-5 {
-            self.press_paint_pending.set(true);
-            return true;
-        }
-        if self.press_paint_pending.replace(false) {
-            return true;
-        }
-
-        if self.dirty.get() {
-            return true;
-        }
-
-        // Continuous animations driven by phase
-        if self.phase.get() != Phase::Idle {
-            return true;
-        }
-
-        // Spring animations still in motion
-        if self.expand_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.tooltip_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.selector_placement.borrow().blend_velocity() != 0.0 {
-            return true;
-        }
-        if self.crossing.borrow().animating() {
-            return true;
-        }
-        if self.panel_open_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.kb_button_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.draw_w_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.draw_h_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.flash_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.cancel_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.pause_velocity.get() != 0.0 {
-            return true;
-        }
-        if self.inflate_velocity.get() != 0.0 {
-            return true;
-        }
-        // Active visual effects
-        if self.fireworks_active.get() {
-            return true;
-        }
-        if self.flame_active.get() {
-            return true;
-        }
-        if self.flash_visible.get() {
-            return true;
-        }
-        if self.flash_blue_active.get() {
-            return true;
-        }
-        if self.transcript_has_message.get() {
-            return true;
-        }
-        if self.transcript_opacity.get() > 0.001 {
-            return true;
-        }
-
-        // Long-press balloon pop + drag (the ring keeps drawing while the
-        // release fade is in flight).
-        if self.long_press_active.get() {
-            return true;
-        }
-        if self.ring.locate_active() {
-            return true;
-        }
-        if self.dragging.get() {
-            return true;
-        }
-        if self.ring.alpha() > 0.0 {
-            return true;
-        }
-        // The arm-confirmation halo outlives the ring's own alpha, so it needs
-        // its own liveness check or the pulse would be culled mid-flight.
-        if rust_pill_shared::pulse_is_running(self.ring.arm_pulse()) {
-            return true;
-        }
-        if self.ring.arm_t() > 0.0 {
-            return true;
-        }
-
-        // Assistant panel has shimmer and streaming content
-        if self.assistant_active.get() {
-            return true;
-        }
-
-        // A pending review keeps the panel on screen until it is answered.
-        if self.assistant_review.borrow().is_some() {
-            return true;
-        }
-
-        false
-    }
+    rust_pill_shared::needs_redraw_method!();
 }
 
 rust_pill_shared::impl_ring_host!(
@@ -523,7 +397,7 @@ rust_pill_shared::impl_ring_host!(
     /// that clears the ring has to be dirtied by hand or the last painted
     /// state lingers as a ghost.
     fn ring_cleared(&self) {
-        self.dirty.set(true);
+        self.redraw.dirty.set(true);
     },
     fn reduced_motion(&self) -> bool {
         crate::pill::reduced_motion()

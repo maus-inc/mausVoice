@@ -8,6 +8,7 @@ import {
 } from "@maus-inc/types";
 import { countWords, getRec } from "@maus-inc/utilities";
 import { getFirstAndLastName } from "./string.utils";
+import { memoizeSelector } from "./selector-memo.utils";
 import type {
   AgentMode,
   PostProcessingMode,
@@ -592,33 +593,40 @@ export type DictationSpeed = {
   sampleCount: number;
 };
 
-export const getDictationSpeed = (state: AppState): DictationSpeed | null => {
-  const ids = state.transcriptions.transcriptionIds;
-  let totalWpm = 0;
-  let count = 0;
+export const getDictationSpeed = memoizeSelector(
+  (state: AppState): DictationSpeed | null => {
+    const ids = state.transcriptions.transcriptionIds;
+    const transcriptionById = state.transcriptionById;
+    let totalWpm = 0;
+    let count = 0;
+    for (const id of ids) {
+      const t = getRec(transcriptionById, id);
+      if (!t || t.transcript === "[Transcription Failed]" || !t.transcript) {
+        continue;
+      }
+      const words = countWords(t.transcript);
+      if (words <= 0) continue;
+      let durationMs = t.recordingDurationMs ?? t.audio?.durationMs;
+      if (
+        durationMs == null ||
+        !Number.isSafeInteger(durationMs) ||
+        durationMs <= 0
+      ) {
+        continue;
+      }
+      if (durationMs >= MIN_DURATION_FOR_PADDING_MS) {
+        durationMs -= SILENCE_PADDING_MS;
+      }
+      totalWpm += words / (durationMs / 60000);
+      count++;
+    }
 
-  for (const id of ids) {
-    const t = getRec(state.transcriptionById, id);
-    if (!t || t.transcript === "[Transcription Failed]" || !t.transcript) {
-      continue;
-    }
-    const words = countWords(t.transcript);
-    if (words <= 0) continue;
-    let durationMs = t.recordingDurationMs ?? t.audio?.durationMs;
-    if (
-      durationMs == null ||
-      !Number.isSafeInteger(durationMs) ||
-      durationMs <= 0
-    ) {
-      continue;
-    }
-    if (durationMs >= MIN_DURATION_FOR_PADDING_MS) {
-      durationMs -= SILENCE_PADDING_MS;
-    }
-    totalWpm += words / (durationMs / 60000);
-    count++;
-  }
-
-  if (count === 0) return null;
-  return { wpm: Math.round(totalWpm / count), sampleCount: count };
-};
+    return count === 0
+      ? null
+      : { wpm: Math.round(totalWpm / count), sampleCount: count };
+  },
+  (state: AppState) => [
+    state.transcriptions.transcriptionIds,
+    state.transcriptionById,
+  ],
+);
