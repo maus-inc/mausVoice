@@ -56,6 +56,20 @@ const ANIMATED = [
 const isAnimated = (value: string): boolean =>
   value.trim() === '"none"' || ANIMATED.some((pattern) => pattern.test(value));
 
+/**
+ * A `var(--x)` in a paint value is only proof of animation when `--x` is
+ * registered. Without this, a misspelled or unregistered name passes the
+ * syntax check and paints nothing, so the surface snaps in silence.
+ */
+const unregisteredReferences = (value: string): string[] => {
+  const registered = new Set(
+    THEME_CROSSFADE_VARIABLES.map((variable) => variable.name),
+  );
+  return [...value.matchAll(/var\((--[a-z0-9-]+)\)/g)]
+    .map((match) => match[1])
+    .filter((name) => !registered.has(name));
+};
+
 const SOURCE_ROOT = resolve(import.meta.dirname, "../..");
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "target", "dist"]);
 
@@ -121,6 +135,12 @@ describe("scheme paint", () => {
           if (!isAnimated(value)) {
             offenders.push(
               `${file}:${block.line} ${property}: ${value.trim()}`,
+            );
+            continue;
+          }
+          for (const name of unregisteredReferences(value)) {
+            offenders.push(
+              `${file}:${block.line} ${property}: unregistered ${name}`,
             );
           }
         }
