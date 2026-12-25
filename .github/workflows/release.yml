@@ -190,7 +190,7 @@ jobs:
           # restored build would keep the instruction set of the run that
           # populated the cache. Hashing the toolchain files retires the cache
           # whenever the baseline changes.
-          key: ubuntu-release-verify-rust-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}
+          key: ubuntu-release-verify-rust-${{ hashFiles('packages/rust_transcription/cmake/*.cmake') }}
       - name: Install system dependencies
         shell: bash
         run: |
@@ -370,7 +370,7 @@ jobs:
         with:
           workspaces: |
             apps/desktop/src-tauri -> ${{ matrix.tauri_platform == 'windows' && env.CARGO_TARGET_DIR || 'target' }}
-          key: ${{ matrix.os }}-release-${{ hashFiles('packages/rust_transcription/cmake/*-ci-toolchain.cmake') }}
+          key: ${{ matrix.os }}-release-${{ hashFiles('packages/rust_transcription/cmake/*.cmake') }}
 
       - name: Set sidecar build environment (macOS)
         if: matrix.tauri_platform == 'macos'
