@@ -119,7 +119,22 @@ export const updateUser = (
         getLogger().verbose(`Saving user (id=${payload.id})`);
         const saved = await repo.setMyUser(payload, lease);
         produceAppState((draft) => {
-          setCurrentUser(draft, saved);
+          // A style pick writes the row synchronously and does not wait for this
+          // queue, so the row can hold a newer selection than the payload this
+          // save sent. Applying the reply wholesale would rewind the pick.
+          const live = getMyUser(draft);
+          const selectionMoved =
+            live?.selectedToneId !== payload.selectedToneId;
+          setCurrentUser(
+            draft,
+            live && selectionMoved
+              ? {
+                  ...saved,
+                  selectedToneId: live.selectedToneId,
+                  activeToneIds: live.activeToneIds ?? saved.activeToneIds,
+                }
+              : saved,
+          );
         }, lease);
         getLogger().verbose("User saved successfully");
       } catch (error) {
