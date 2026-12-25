@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { schemePaintVariables } from "./scheme-paint";
 
@@ -53,8 +53,12 @@ const ANIMATED = [
 const isAnimated = (value: string): boolean =>
   value.trim() === '"none"' || ANIMATED.some((pattern) => pattern.test(value));
 
+const SOURCE_ROOT = resolve(import.meta.dirname, "../..");
+const SKIPPED_DIRECTORIES = new Set(["node_modules", "target", "dist"]);
+
 const sourceFiles = (dir: string): string[] =>
   readdirSync(dir).flatMap((entry) => {
+    if (SKIPPED_DIRECTORIES.has(entry)) return [];
     const full = join(dir, entry);
     if (statSync(full).isDirectory()) return sourceFiles(full);
     const isSource =
@@ -102,7 +106,7 @@ describe("scheme paint", () => {
   it("paints only through registered variables inside a dark block", () => {
     const offenders: string[] = [];
     let scanned = 0;
-    for (const file of sourceFiles(".")) {
+    for (const file of sourceFiles(SOURCE_ROOT)) {
       const source = readFileSync(file, "utf8");
       for (const block of darkBlocks(source)) {
         scanned += 1;
