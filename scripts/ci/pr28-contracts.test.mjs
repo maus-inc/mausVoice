@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
@@ -1735,6 +1746,93 @@ describe("PR28 ring-alpha render-loop policy", () => {
       script,
       /export SHERPA_ONNX_ARCHIVE_DIR="\$SV\/native\/sherpa-onnx"/,
       "SHERPA_ONNX_ARCHIVE_DIR is not pointed at the payload archive directory",
+    );
+  });
+
+  it("reads the payload's Rust channel instead of hardcoding one", () => {
+    // The install loop ran over three hardcoded `1.88.0` globs and nothing
+    // compared them with rust-toolchain.toml. Moving the pin therefore moved
+    // every cargo command onto a compiler the payload does not carry, and the
+    // first symptom was either "package X requires rustc 1.NN" hundreds of
+    // lines into a build, or rustup trying to download the pinned channel on the
+    // host whose reason for using the payload is that it cannot reach it.
+    const script = read("setup-toolchain.sh");
+    assert.doesNotMatch(
+      script,
+      /\d+\.\d+\.\d+/,
+      "setup-toolchain.sh hardcodes a toolchain version again, so a payload rebuild at a new channel would install the old one",
+    );
+
+    // The behaviour, not the shape: a payload at the pin passes, a payload that
+    // lags the pin stops with both versions named. Slicing the three functions
+    // out keeps the test from fetching or installing anything.
+    const start = script.indexOf("payload_rust_version() {");
+    assert.ok(start >= 0, "the channel reader is gone");
+    const assertStart = script.indexOf("assert_payload_matches_pin() {");
+    const end = script.indexOf("\n}\n", assertStart);
+    assert.ok(
+      assertStart > start && end > assertStart,
+      "the pin guard is gone",
+    );
+    const functions = script.slice(start, end + 3);
+
+    const run = (payloadVersion, pinVersion) => {
+      const root = mkdtempSync(join(tmpdir(), "toolchain-pin-"));
+      mkdirSync(join(root, "payload", "rust", "toolchain"), {
+        recursive: true,
+      });
+      writeFileSync(
+        join(
+          root,
+          "payload",
+          "rust",
+          "toolchain",
+          `rustc-${payloadVersion}-x86_64-unknown-linux-gnu.tar.xz`,
+        ),
+        "",
+      );
+      writeFileSync(
+        join(root, "rust-toolchain.toml"),
+        `[toolchain]\nchannel = "${pinVersion}"\ncomponents = ["clippy"]\n`,
+      );
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -eu
+SV="$1/payload"
+REPO="$1"
+_fail() { echo "$1" >&2; }
+${functions}
+PAYLOAD_RUST=$(payload_rust_version || true)
+assert_payload_matches_pin
+`,
+          "bash",
+          root,
+        ],
+        { encoding: "utf8" },
+      );
+      rmSync(root, { recursive: true, force: true });
+      return result;
+    };
+
+    const match = run("1.97.0", "1.97.0");
+    assert.equal(
+      match.status,
+      0,
+      `a payload at the pin was refused: ${match.stderr}`,
+    );
+
+    const mismatch = run("1.88.0", "1.97.0");
+    assert.notEqual(
+      mismatch.status,
+      0,
+      "a payload older than the pin was installed anyway",
+    );
+    assert.match(
+      mismatch.stderr,
+      /ships rust 1\.88\.0 but rust-toolchain\.toml pins 1\.97\.0/,
+      "the refusal does not name both versions, so it cannot be acted on",
     );
   });
 
