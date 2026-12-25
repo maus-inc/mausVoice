@@ -15,6 +15,13 @@ impl ComputeMode {
         }
     }
 
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Cpu => "CPU",
+            Self::Gpu => "GPU",
+        }
+    }
+
     pub fn default_port(self) -> u16 {
         match self {
             Self::Cpu => 7771,
