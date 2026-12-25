@@ -395,7 +395,8 @@ describe("theme crossfade", () => {
         `html[${THEME_CROSSFADE_ATTRIBUTE}] *, html[${THEME_CROSSFADE_ATTRIBUTE}] *::before, html[${THEME_CROSSFADE_ATTRIBUTE}] *::after`
       ],
     ).toMatchObject({
-      transitionProperty: "border-color, box-shadow",
+      transitionProperty:
+        "border-top-color, border-right-color, border-bottom-color, border-left-color, box-shadow",
       transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
       transitionTimingFunction: THEME_CROSSFADE_EASING,
     });

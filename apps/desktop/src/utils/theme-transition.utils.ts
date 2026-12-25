@@ -115,11 +115,22 @@ export const THEME_CROSSFADE_PROPERTY_LIST = THEME_CROSSFADE_VARIABLES.map(
  * a light-scheme and a dark-scheme value rather than a variable. They are cheap
  * to transition per element because only elements that paint a border or a
  * shadow start one, and the window that enables them closes when they finish.
+ *
+ * The border colours are named as longhands because `transitionrun` reports the
+ * longhand that started, never the `border-color` shorthand, so this same list
+ * is what the listener can match against.
  */
 export const THEME_CROSSFADE_LITERAL_PROPERTIES = [
-  "border-color",
+  "border-top-color",
+  "border-right-color",
+  "border-bottom-color",
+  "border-left-color",
   "box-shadow",
 ] as const;
+
+const LATE_START_PROPERTIES: ReadonlySet<string> = new Set(
+  THEME_CROSSFADE_LITERAL_PROPERTIES,
+);
 
 // 200 ms, the `base` token. DESIGN.md's 120-180 ms band is for settings
 // controls; repainting the whole window is not one. In-out keeps the change
@@ -180,8 +191,7 @@ const onTransitionRun = (event: TransitionEvent): void => {
   if (!crossfadeOpen) {
     return;
   }
-  const property = event.propertyName;
-  if (property !== "border-color" && property !== "box-shadow") {
+  if (!LATE_START_PROPERTIES.has(event.propertyName)) {
     return;
   }
   scheduleClose(THEME_CROSSFADE_DURATION_MS + CROSSFADE_GRACE_MS);

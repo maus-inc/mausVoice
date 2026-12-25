@@ -104,20 +104,31 @@ describe("changeThemeScheme", () => {
     expect(windowOpen()).toBe(false);
   });
 
-  it("keeps the window open while a border or shadow transition is still starting", () => {
+  it("keeps the window open while a border transition is still starting", () => {
     changeThemeScheme(() => {}, { animate: true });
 
     // The scheme re-render can delay the style pass that starts the border
     // transitions. The window must follow them, not the call that caused them.
+    // `transitionrun` names the longhand that started, not the shorthand, so a
+    // shorthand here would pass against a listener that never fires.
     vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS - 10);
-    runTransition("border-color");
-    runTransition("box-shadow");
+    runTransition("border-bottom-color");
 
     vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS);
     expect(windowOpen()).toBe(true);
 
     vi.advanceTimersByTime(60);
     expect(windowOpen()).toBe(false);
+  });
+
+  it("keeps the window open while a shadow transition is still starting", () => {
+    changeThemeScheme(() => {}, { animate: true });
+
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS - 10);
+    runTransition("box-shadow");
+
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS);
+    expect(windowOpen()).toBe(true);
   });
 
   it("ignores transitions the palette variables already drive", () => {
@@ -136,7 +147,7 @@ describe("changeThemeScheme", () => {
 
     for (let elapsed = 0; elapsed < 1900; elapsed += 100) {
       vi.advanceTimersByTime(100);
-      runTransition("border-color");
+      runTransition("border-top-color");
     }
 
     vi.advanceTimersByTime(100);
@@ -221,7 +232,10 @@ describe("changeThemeScheme", () => {
 
   it("keeps the literal window off the animated palette paint", () => {
     expect([...THEME_CROSSFADE_LITERAL_PROPERTIES]).toEqual([
-      "border-color",
+      "border-top-color",
+      "border-right-color",
+      "border-bottom-color",
+      "border-left-color",
       "box-shadow",
     ]);
     expect(THEME_CROSSFADE_PROPERTY_LIST).toContain("--app-palette-level0");
