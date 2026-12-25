@@ -8,6 +8,7 @@
 //! having no effect) and is answered by the owning thread only while that
 //! thread retrieves messages.
 
+use std::ffi::c_void;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -16,6 +17,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::system::dispatch_health::Pump;
+
+/// Probes the thread that owns the window at `address`, which is an `HWND`
+/// carried as a number because the handle is not `Send`.
+pub(crate) fn probe_address(address: usize, timeout: Duration) -> Pump {
+    probe_window(HWND(address as *mut c_void), timeout)
+}
 
 /// Probes the thread that owns `hwnd`, waiting at most `timeout` for it.
 pub(crate) fn probe_window(hwnd: HWND, timeout: Duration) -> Pump {
@@ -52,8 +59,7 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
     use std::thread;
-
-    use std::ffi::c_void;
+    use std::time::Instant;
 
     use windows::core::w;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -71,6 +77,7 @@ mod tests {
     struct TestWindow {
         hwnd: HWND,
         pumping: Arc<AtomicBool>,
+        idle: Arc<AtomicBool>,
         stop: Sender<()>,
         thread: Option<thread::JoinHandle<()>>,
     }
@@ -80,8 +87,11 @@ mod tests {
             let (ready, raw) = mpsc::channel();
             let (stop, stopped) = mpsc::channel();
             let pumping = Arc::new(AtomicBool::new(true));
+            let idle = Arc::new(AtomicBool::new(false));
             let thread_pumping = Arc::clone(&pumping);
-            let thread = thread::spawn(move || run_window_thread(thread_pumping, ready, stopped));
+            let thread_idle = Arc::clone(&idle);
+            let thread =
+                thread::spawn(move || run_window_thread(thread_pumping, thread_idle, ready, stopped));
             // `HWND` wraps a raw pointer and is not `Send`, so the handle crosses
             // the channel as its address and is rebuilt on this side.
             let raw = raw
@@ -90,13 +100,29 @@ mod tests {
             Self {
                 hwnd: HWND(raw as *mut c_void),
                 pumping,
+                idle,
                 stop,
                 thread: Some(thread),
             }
         }
 
+        /// Switches the thread, and on a stop waits until it has left the
+        /// drain loop. A stored flag alone would let a drain already in flight
+        /// answer the next probe, which is the state this test must rule out.
         fn set_pumping(&self, pumping: bool) {
+            self.idle.store(false, Ordering::SeqCst);
             self.pumping.store(pumping, Ordering::SeqCst);
+            if pumping {
+                return;
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !self.idle.load(Ordering::SeqCst) {
+                assert!(
+                    Instant::now() < deadline,
+                    "the window thread must stop draining messages"
+                );
+                thread::sleep(Duration::from_millis(2));
+            }
         }
 
         fn close(mut self) {
@@ -107,7 +133,12 @@ mod tests {
         }
     }
 
-    fn run_window_thread(pumping: Arc<AtomicBool>, ready: Sender<usize>, stop: Receiver<()>) {
+    fn run_window_thread(
+        pumping: Arc<AtomicBool>,
+        idle: Arc<AtomicBool>,
+        ready: Sender<usize>,
+        stop: Receiver<()>,
+    ) {
         let created = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -142,6 +173,8 @@ mod tests {
                         DispatchMessageW(&message);
                     }
                 }
+            } else {
+                idle.store(true, Ordering::SeqCst);
             }
             thread::sleep(Duration::from_millis(5));
         }

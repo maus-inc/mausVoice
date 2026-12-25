@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
 };
 
-use crate::platform::windows::dispatch_probe::probe_window;
+use crate::platform::windows::dispatch_probe::probe_address;
 use crate::system::dispatch_health::{self, Backoff, Cause, Liveness, Pump, Surface};
 use crate::utils::sync::lock;
 
@@ -44,11 +44,19 @@ pub fn start_webview_keepalive(app_handle: &tauri::AppHandle) {
     static STARTED: OnceLock<()> = OnceLock::new();
     let handle = app_handle.clone();
     STARTED.get_or_init(|| {
+        // `hwnd()` asks the event loop for the handle and waits for the reply, so
+        // it hangs once the loop stalls and cannot be called from the probe. Take
+        // the handle here, on the main thread during setup, and hand the worker
+        // its address because `HWND` is not `Send`.
+        let hwnd = capture_main_hwnd(app_handle);
+        if hwnd.is_none() {
+            log::warn!("No window handle for the WebView keepalive, so stalls are not probed");
+        }
         let (stop, stopped) = mpsc::channel();
         *lock(stop_channel()) = Some(stop);
         let spawned = thread::Builder::new()
             .name("webview-keepalive".into())
-            .spawn(move || run_keepalive(handle, stopped));
+            .spawn(move || run_keepalive(handle, stopped, hwnd));
         if let Err(err) = spawned {
             log::error!("Failed to start the WebView keepalive worker: {err}");
         }
@@ -115,19 +123,23 @@ fn dispatch_keepalive(app_handle: &tauri::AppHandle, label: &str) -> Result<(), 
         })
 }
 
-fn probe_main_thread(app_handle: &tauri::AppHandle) -> Pump {
-    match app_handle
-        .get_webview_window("main")
-        .map(|window| window.hwnd())
-    {
-        Some(Ok(hwnd)) => probe_window(hwnd, PROBE_TIMEOUT),
-        _ => Pump::TargetGone,
+fn capture_main_hwnd(app_handle: &tauri::AppHandle) -> Option<usize> {
+    match app_handle.get_webview_window("main").map(|w| w.hwnd()) {
+        Some(Ok(hwnd)) => Some(hwnd.0 as usize),
+        _ => None,
+    }
+}
+
+fn probe_main_thread(hwnd: Option<usize>) -> Pump {
+    match hwnd {
+        Some(address) => probe_address(address, PROBE_TIMEOUT),
+        None => Pump::TargetGone,
     }
 }
 
 /// The keepalive loop. One instance per process, stopped by
 /// [`stop_webview_keepalive`] or by the window going away.
-fn run_keepalive(handle: tauri::AppHandle, stop: Receiver<()>) {
+fn run_keepalive(handle: tauri::AppHandle, stop: Receiver<()>, hwnd: Option<usize>) {
     let mut backoff = Backoff::new(KEEPALIVE_INTERVAL, KEEPALIVE_MAX_BACKOFF);
     let mut liveness = Liveness::new();
     let mut delay = KEEPALIVE_INTERVAL;
@@ -160,7 +172,7 @@ fn run_keepalive(handle: tauri::AppHandle, stop: Receiver<()>) {
         }
         if probed_at.is_none_or(|at| at.elapsed() >= PROBE_INTERVAL) {
             probed_at = Some(Instant::now());
-            let pump = probe_main_thread(&handle);
+            let pump = probe_main_thread(hwnd);
             if let Some(report) = liveness.observe(pump) {
                 log::log!(report.level, "{}", report.line);
             }

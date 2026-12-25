@@ -101,6 +101,15 @@ it, and the tree would then carry two version stories for one dependency line.
   file in that crate imports. Removing the unused dependency and regenerating its
   lockfile leaves one `windows` 0.62 in that graph too, which is the same duplicate
   handle class this record exists to close.
+- The probe cannot ask the event loop for the window handle. On the 2.13 line
+  `Window::hwnd()` sends a request to the loop and waits on `recv()` with no timeout,
+  so a probe that resolved the handle per attempt would block inside its own first
+  call on exactly the stall it exists to report. The handle is captured once during
+  setup, on the main thread while the loop still answers, and the worker receives its
+  address because `HWND` is not `Send`. `IsWindow` stays ahead of every timed probe so
+  a closed window still reports `TargetGone`. No local Rust toolchain was available in
+  this sandbox after a restart, so the compile proof for this change is the
+  `rust-windows-gated` job and the Windows `Lint Desktop` job on the PR head.
 - A later dependency bump that moves `tao` again should be checked against this record
   first. The probe, the backoff and the reporter stay valuable even with the upstream
   fix in place, because they are what makes the next stall diagnosable instead of a
