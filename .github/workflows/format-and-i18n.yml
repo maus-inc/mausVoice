@@ -58,10 +58,15 @@ on:
 # one scope it needs. Nothing here writes to the repository or publishes.
 permissions: {}
 
-# Group every run for the same PR or branch so they queue instead of running in
-# parallel, without cancelling earlier runs (which would need actions: write).
+# Group runs by workflow and by pull request or branch, and cancel the
+# superseded run so a new commit is not stuck behind an obsolete one. GitHub
+# Actions cancels the older run natively from this key, so cancellation needs no
+# `actions: write` and the `permissions: {}` above stays empty. `release.yml` is
+# the deliberate exception and keeps `cancel-in-progress: false`, because a
+# publication must not be interrupted.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   prettier:
