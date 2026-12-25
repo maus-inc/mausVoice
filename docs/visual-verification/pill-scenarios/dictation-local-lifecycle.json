@@ -1,0 +1,78 @@
+{
+  "name": "pill-dictation-local-lifecycle",
+  "description": "The order a local-mode take puts the pill through for #516: the press raises it on the loading phase with the Starting label while the device opens, capture opening names the recording, the stop returns it to loading with the Finalizing label, and the inserted take dismisses it. Each frame is the shipped GTK pill driven over the host's own stdin protocol.",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 320,
+    "height": 200,
+    "scale": 2
+  },
+  "fps": 30,
+  "tailMs": 700,
+  "steps": [
+    {
+      "caption": "Press: loading phase with the Starting label while the device opens",
+      "label": "01-starting",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "while_active"
+        },
+        {
+          "type": "style_info",
+          "count": 3,
+          "name": "Professional"
+        },
+        {
+          "type": "stage_text",
+          "text": "Starting"
+        },
+        {
+          "type": "phase",
+          "phase": "loading"
+        }
+      ],
+      "holdMs": 1600
+    },
+    {
+      "caption": "Capture open: the recording phase, named only once the microphone is live",
+      "label": "02-recording",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "recording"
+        }
+      ],
+      "levelsMs": 2400
+    },
+    {
+      "caption": "Stop: loading again with the Finalizing label, never idle mid-take",
+      "label": "03-finalizing",
+      "send": [
+        {
+          "type": "stage_text",
+          "text": "Finalizing audio"
+        },
+        {
+          "type": "phase",
+          "phase": "loading"
+        }
+      ],
+      "holdMs": 1800
+    },
+    {
+      "caption": "Inserted: idle dismisses the pill",
+      "label": "04-idle",
+      "send": [
+        {
+          "type": "phase",
+          "phase": "idle"
+        }
+      ],
+      "holdMs": 1000
+    }
+  ]
+}
