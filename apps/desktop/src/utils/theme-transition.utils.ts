@@ -13,6 +13,7 @@ import {
   ink,
   inkSolid,
   lightSecondary,
+  muiStatusColors,
   surfaceAlpha,
   surfaces,
   text,
@@ -90,10 +91,10 @@ export const THEME_CROSSFADE_VARIABLES = [
   { name: "--app-palette-goldFg", initial: gold.light.fg },
   { name: "--app-palette-goldBg", initial: gold.light.bg },
   { name: "--app-palette-shadow", initial: ink(0.12) },
-  { name: "--app-palette-error-main", initial: "#d32f2f" },
-  { name: "--app-palette-warning-main", initial: "#ed6c02" },
-  { name: "--app-palette-info-main", initial: "#0288d1" },
-  { name: "--app-palette-success-main", initial: "#2e7d32" },
+  { name: "--app-palette-error-main", initial: muiStatusColors.error },
+  { name: "--app-palette-warning-main", initial: muiStatusColors.warning },
+  { name: "--app-palette-info-main", initial: muiStatusColors.info },
+  { name: "--app-palette-success-main", initial: muiStatusColors.success },
   // The title bar and navigation rail share one gradient. It reads a custom
   // property rather than a gradient literal so its two stops interpolate with
   // the rest of the palette instead of snapping when the scheme flips.

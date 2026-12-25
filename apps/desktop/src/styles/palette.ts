@@ -107,6 +107,18 @@ export const darkInk = (alpha: number) => `rgba(${DARK_INK}, ${alpha})`;
 export const highlight = (alpha: number) => `rgba(255, 255, 255, ${alpha})`;
 
 /** Dark-scheme hairlines and inverted text at a given alpha. */
+/**
+ * MUI's default status colours. They are not ours to change, but the
+ * registration list needs a literal for each so the property exists before the
+ * first paint, and a second copy in that file would drift from this one.
+ */
+export const muiStatusColors = {
+  error: "#d32f2f",
+  warning: "#ed6c02",
+  info: "#0288d1",
+  success: "#2e7d32",
+} as const;
+
 export const onDark = (alpha: number) => `rgba(${LIGHT_TEXT}, ${alpha})`;
 
 /**
