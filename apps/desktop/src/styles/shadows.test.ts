@@ -404,7 +404,9 @@ describe("theme.ts consumers", () => {
         expect(dark[index].inset).toBe(layer.inset);
         expect(dark[index].offsetX).toBe(layer.offsetX);
         expect(dark[index].offsetY).toBe(layer.offsetY);
-        expect(dark[index].spread).toBe(layer.spread);
+        expect(dark[index].spread, `${key} layer ${index} spread`).toBe(
+          layer.spread,
+        );
       });
     }
   });

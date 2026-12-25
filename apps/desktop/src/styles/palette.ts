@@ -76,6 +76,16 @@ export const surfaceAlpha = (hex: string, alpha: number) =>
 export const ink = (alpha: number) => `rgba(${LIGHT_INK}, ${alpha})`;
 
 /**
+ * {@link surfaceAlpha} over a registered colour variable. A gradient built from
+ * a literal surface swaps in one frame when the scheme changes; one built from
+ * this follows the variable.
+ */
+export const surfaceAlphaVar = (variable: string, alpha: number): string =>
+  `color-mix(in srgb, var(${variable}) ${Number(
+    (alpha * 100).toFixed(2),
+  )}%, transparent)`;
+
+/**
  * The scheme ink at partial alpha, resolved through the registered
  * `--app-palette-text-primary` variable. Painting with this fades with the
  * palette; a static `ink()` or `onDark()` string snaps when the scheme flips.

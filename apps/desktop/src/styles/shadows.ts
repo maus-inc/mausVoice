@@ -148,6 +148,32 @@ export const shadowRecipes = {
     light: `inset 0 1px 2px ${ink(0.28)}`,
     dark: `inset 0 1px 2px ${darkInk(0.35)}`,
   },
+  /**
+   * The keycap emboss: a bright top rim, an ink riser along the bottom, and a
+   * contact line under the cap. Dark drops the contact line, so it is declared
+   * transparent there to keep both lists the same length.
+   */
+  keycap: {
+    light: `inset 0 1px 0 ${highlight(0.7)}, inset 0 -2px 0 ${ink(0.1)}, 0 1px 0 ${ink(0.06)}`,
+    dark: `inset 0 1px 0 ${highlight(0.08)}, inset 0 -2px 0 ${darkInk(0.45)}, 0 1px 0 ${darkInk(0)}`,
+  },
+  /**
+   * The keycap while pressed. The riser collapses from 2px to 1px, and dark
+   * uses the same 1px so both schemes share a layer count and offsets.
+   */
+  keycapPressed: {
+    light: `inset 0 1px 0 ${highlight(0.7)}, inset 0 -1px 0 ${ink(0.1)}, 0 1px 0 ${ink(0)}`,
+    dark: `inset 0 1px 0 ${highlight(0.08)}, inset 0 -1px 0 ${darkInk(0.45)}, 0 1px 0 ${darkInk(0)}`,
+  },
+  /**
+   * The onboarding tooltip bubble: a hairline ring plus a two-stop drop. Light
+   * rings with neutral ink, dark with a white hairline, which is the one place
+   * the ring reads as a highlight rather than an edge.
+   */
+  tooltipSurface: {
+    light: `inset 0 0 0 1px ${ink(0.08)}, 0 1px 2px ${ink(0.08)}, 0 8px 20px ${ink(0.1)}`,
+    dark: `inset 0 0 0 1px ${highlight(0.1)}, 0 1px 2px ${darkInk(0.35)}, 0 8px 20px ${darkInk(0.3)}`,
+  },
 } as const;
 
 export type ThemeShadowVariable = {
@@ -208,6 +234,9 @@ const shadows = (
     ["--app-shadow-switch-thumb", "switchThumb"],
     ["--app-shadow-switch-track", "switchTrack"],
     ["--app-shadow-switch-track-checked", "switchTrackChecked"],
+    ["--app-shadow-keycap", "keycap"],
+    ["--app-shadow-keycap-pressed", "keycapPressed"],
+    ["--app-shadow-tooltip-surface", "tooltipSurface"],
   ] as const
 ).map(([name, key]) => buildShadow(name, key));
 
@@ -225,15 +254,15 @@ const shadowCss = Object.fromEntries(
 
 /** The registered `<color>` per layer, one pair per scheme. */
 export const shadowColorVariables: readonly ThemeShadowVariable[] =
-  shadows.flatMap((shadow) => [
-    ...shadow.lightColors.map((entry) => ({
+  shadows.flatMap((shadow) =>
+    shadow.lightColors.map((entry) => ({
       name: entry.name,
       light: entry.color,
       dark:
         shadow.darkColors.find((d) => d.name === entry.name)?.color ??
         entry.color,
     })),
-  ]);
+  );
 
 const shadowVar = (name: string, scheme: "light" | "dark"): string =>
   shadowCss[name]?.[scheme] ?? `var(${name})`;
@@ -276,6 +305,21 @@ export const titleBarShadow = {
 export const switchThumb = {
   light: shadowVar("--app-shadow-switch-thumb", "light"),
   dark: shadowVar("--app-shadow-switch-thumb", "dark"),
+} as const;
+
+export const keycap = {
+  light: shadowVar("--app-shadow-keycap", "light"),
+  dark: shadowVar("--app-shadow-keycap", "dark"),
+} as const;
+
+export const keycapPressed = {
+  light: shadowVar("--app-shadow-keycap-pressed", "light"),
+  dark: shadowVar("--app-shadow-keycap-pressed", "dark"),
+} as const;
+
+export const tooltipSurface = {
+  light: shadowVar("--app-shadow-tooltip-surface", "light"),
+  dark: shadowVar("--app-shadow-tooltip-surface", "dark"),
 } as const;
 
 export const switchTrack = {

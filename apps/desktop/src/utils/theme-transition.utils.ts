@@ -17,6 +17,7 @@ import {
   surfaces,
   text,
 } from "../styles/palette";
+import { schemePaintVariables } from "../styles/scheme-paint";
 import { shadowColorVariables } from "../styles/shadows";
 
 /**
@@ -115,6 +116,7 @@ export const THEME_CROSSFADE_VARIABLES = [
   // valid registration syntax, so the whole token cannot interpolate; the
   // colours inside it can, and that is what the shadow is made of.
   ...shadowColorVariables.map(({ name, light }) => ({ name, initial: light })),
+  ...schemePaintVariables.map(({ name, light }) => ({ name, initial: light })),
   // The logo halo is transparent in light and visible in dark. Painting it in
   // both schemes from these two colours lets it fade in with the palette.
   { name: "--app-logo-halo", initial: "rgba(255, 255, 255, 0)" },

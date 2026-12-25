@@ -1,6 +1,6 @@
 import { Box, keyframes, useMediaQuery } from "@mui/material";
 import { ReactNode, useEffect, useRef } from "react";
-import { darkInk, inkVar } from "../../styles/palette";
+import { tooltipSurface } from "../../styles/shadows";
 
 const fadeInUp = keyframes`
   from {
@@ -131,10 +131,7 @@ export const BouncyTooltip = ({
             borderBottom: `8px solid ${
               theme.vars?.palette.level1 ?? theme.palette.background.paper
             }`,
-            filter: `drop-shadow(0 -1px 1px ${inkVar(0.06)})`,
-            ...theme.applyStyles("dark", {
-              filter: `drop-shadow(0 -1px 1px ${darkInk(0.35)})`,
-            }),
+            filter: "drop-shadow(0 -1px 1px var(--app-tooltip-arrow-shadow))",
           })}
         />
         <Box
@@ -152,14 +149,7 @@ export const BouncyTooltip = ({
             px: 2,
             py: 1,
             borderRadius: 1,
-            boxShadow: `inset 0 0 0 1px ${inkVar(0.08)}, 0 1px 2px ${inkVar(
-              0.08,
-            )}, 0 8px 20px ${inkVar(0.1)}`,
-            ...theme.applyStyles("dark", {
-              boxShadow: `inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 1px 2px ${darkInk(
-                0.35,
-              )}, 0 8px 20px ${darkInk(0.3)}`,
-            }),
+            boxShadow: tooltipSurface.light,
           })}
         >
           {children}

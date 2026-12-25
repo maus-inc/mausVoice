@@ -26,7 +26,7 @@ import {
   easeOutQuint,
   pressScale,
 } from "../../styles/motion";
-import { surfaceAlpha, surfaces } from "../../styles/palette";
+import { surfaceAlphaVar } from "../../styles/palette";
 import { hairline, premiumSurface } from "../../styles/shadows";
 import type { OnboardingTipId } from "../../utils/tips";
 import tipToastPattern from "../../assets/tip-toast-pattern.png";
@@ -139,8 +139,11 @@ const PATTERN_HEIGHT = 96;
  * the translucent top of the gradient and the opaque body below it can
  * never drift apart.
  */
-const patternFade = (tier: string) =>
-  `linear-gradient(to top, ${surfaceAlpha(tier, 1)} 0%, ${surfaceAlpha(tier, 0)} 65%)`;
+const patternFade = (variable: string) =>
+  `linear-gradient(to top, ${surfaceAlphaVar(variable, 1)} 0%, ${surfaceAlphaVar(
+    variable,
+    0,
+  )} 65%)`;
 
 /**
  * One dark-scrim recipe over the shared pattern image, for the dismiss
@@ -501,14 +504,11 @@ export const TipCard = ({ id }: { id: OnboardingTipId }) => {
               />
               <Box
                 aria-hidden
-                sx={(fadeTheme) => ({
+                sx={{
                   position: "absolute",
                   inset: 0,
-                  background: patternFade(surfaces.light.level1),
-                  ...fadeTheme.applyStyles("dark", {
-                    background: patternFade(surfaces.dark.level1),
-                  }),
-                })}
+                  background: patternFade("--app-palette-level1"),
+                }}
               />
               <IconButton
                 size="small"

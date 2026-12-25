@@ -34,6 +34,7 @@ import {
   switchTrack,
   shadowColorVariables,
 } from "./styles/shadows";
+import { schemePaintVariables } from "./styles/scheme-paint";
 import { dialogPaperSx } from "./styles/dialog-paper";
 import {
   cssEase,
@@ -102,6 +103,9 @@ const elevatedButtonStyle = (
  */
 const shadowColorValues = (scheme: "light" | "dark") =>
   Object.fromEntries(shadowColorVariables.map((v) => [v.name, v[scheme]]));
+
+const schemePaintValues = (scheme: "light" | "dark") =>
+  Object.fromEntries(schemePaintVariables.map((v) => [v.name, v[scheme]]));
 
 const uiFont = '"Satoshi", system-ui, -apple-system, sans-serif';
 /** TAN-PARADISO only via CSS var(--font-display) on logo + welcome/name. */
@@ -407,6 +411,7 @@ export const theme = createTheme({
           "--app-logo-halo": highlight(0),
           "--app-logo-lift": darkInk(0),
           ...shadowColorValues("light"),
+          ...schemePaintValues("light"),
           ...heatmapVariables("light"),
         },
         [`html[${THEME_COLOR_SCHEME_SELECTOR}="dark"]`]: {
@@ -415,6 +420,7 @@ export const theme = createTheme({
           "--app-logo-halo": highlight(0.22),
           "--app-logo-lift": darkInk(0.55),
           ...shadowColorValues("dark"),
+          ...schemePaintValues("dark"),
           ...heatmapVariables("dark"),
         },
         // The scheme-driven palette variables, registered as animatable

@@ -1,0 +1,123 @@
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { schemePaintVariables } from "./scheme-paint";
+
+/**
+ * A scheme-conditional block may only paint through a registered variable.
+ *
+ * A literal inside `applyStyles("dark")` or a `mode === "dark"` ternary swaps in
+ * one frame while the palette fades, which is exactly what makes a theme change
+ * read as abrupt on a surface the variables do not reach. The fix is always the
+ * same: name the paint, emit it per scheme, register it as a `<color>`.
+ */
+const PAINT_PROPERTIES = new Set([
+  "backgroundColor",
+  "background",
+  "bgcolor",
+  "color",
+  "boxShadow",
+  "filter",
+  "borderColor",
+  "borderTopColor",
+  "borderRightColor",
+  "borderBottomColor",
+  "borderLeftColor",
+  "border",
+  "outline",
+  "fill",
+  "stroke",
+  "textShadow",
+  "backdropFilter",
+]);
+
+/** Values that animate because they resolve to a registered custom property. */
+const ANIMATED = [
+  /var\(--/,
+  /theme\.vars/,
+  /inkVar\(/,
+  /paletteMixVar\(/,
+  /surfaceAlphaVar\(/,
+  /hairline\./,
+  /premiumSurface\./,
+  /accentSurface\./,
+  /raisedEdge\./,
+  /insetRim\./,
+  /titleBarShadow\./,
+  /switchThumb\./,
+  /switchTrack\./,
+  /keycap(Pressed)?\./,
+  /tooltipSurface\./,
+];
+
+const isAnimated = (value: string): boolean =>
+  value.trim() === '"none"' || ANIMATED.some((pattern) => pattern.test(value));
+
+const sourceFiles = (dir: string): string[] =>
+  readdirSync(dir).flatMap((entry) => {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) return sourceFiles(full);
+    return full.endsWith(".tsx") && !full.includes(".test.") ? [full] : [];
+  });
+
+const darkBlocks = (source: string): { line: number; body: string }[] => {
+  const blocks: { line: number; body: string }[] = [];
+  const opener = /applyStyles\("dark",\s*\{/g;
+  for (const match of source.matchAll(opener)) {
+    const start = (match.index ?? 0) + match[0].length - 1;
+    let depth = 0;
+    let index = start;
+    while (index < source.length) {
+      if (source[index] === "{") depth += 1;
+      if (source[index] === "}") {
+        depth -= 1;
+        if (depth === 0) break;
+      }
+      index += 1;
+    }
+    blocks.push({
+      line: source.slice(0, match.index).split("\n").length,
+      body: source.slice(start + 1, index),
+    });
+  }
+  return blocks;
+};
+
+describe("scheme paint", () => {
+  it("declares literal colours, so the registration is not dropped", () => {
+    const expression = /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\()/i;
+    const offenders = schemePaintVariables
+      .flatMap(({ name, light, dark }) => [
+        [name, "light", light],
+        [name, "dark", dark],
+      ])
+      .filter(([, , value]) => !expression.test(String(value)));
+    expect(offenders).toEqual([]);
+  });
+
+  it("paints only through registered variables inside a dark block", () => {
+    const offenders: string[] = [];
+    let scanned = 0;
+    for (const file of sourceFiles(".")) {
+      const source = readFileSync(file, "utf8");
+      for (const block of darkBlocks(source)) {
+        scanned += 1;
+        for (const line of block.body.split("\n")) {
+          const match = line.match(/^\s*([A-Za-z]+):\s*(.+?),?$/);
+          if (!match) continue;
+          const [, property, value] = match;
+          if (!PAINT_PROPERTIES.has(property)) continue;
+          if (!isAnimated(value)) {
+            offenders.push(
+              `${file}:${block.line} ${property}: ${value.trim()}`,
+            );
+          }
+        }
+      }
+    }
+    // Guard that the walk actually parsed the blocks, otherwise the test
+    // would pass vacuously on a rename of the helper.
+    expect(scanned).toBeGreaterThan(15);
+    expect(offenders).toEqual([]);
+  });
+});
