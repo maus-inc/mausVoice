@@ -60,3 +60,17 @@ from the row chassis, and the row container, the label block and the
 voice-activation note all read that one gap, so the note's caption and every
 title stay on one column when the spacing changes. The mark stays `aria-hidden`, so the accessible name
 is still the title.
+
+## Correction, 2026-12-25: #527 landed the opposite rule first
+
+PR #527 merged into `arena/0.1.6-consolidation` while this change was in review
+and re-added the `flex-start` override for described rows, with the argument that
+a glyph names the row's subject and so belongs on the title's line. Issue #510
+states the opposite requirement in its own words: remove the override, centre
+every row's leading icon against the full row, apply the same alignment to rows
+with and without descriptions, and delete the obsolete assertion that described
+row icons belong at the title's first line. The issue is the newer requirement,
+so this branch removes the override again, keeps #527's lane-floor work and its
+`minWidth` reasoning, and rewrites the two design documents to the centring rule.
+The 24px floor, the exported inner gap and the avatar widening its own lane are
+unchanged, so #527's layout fix survives.
