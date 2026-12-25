@@ -60,6 +60,7 @@ fn drain_messages(
 ) {
     let rx = receiver.borrow();
     while let Ok(msg) = rx.try_recv() {
+        state_tick.redraw.dirty.set(true);
         match msg {
             InMessage::Phase { phase, seq } => {
                 state_tick
@@ -637,16 +638,26 @@ fn frame_tick(
         state_tick.ring.locate_active(),
         state_tick.flash_visible.get(),
     );
+    let was_visible = gtk::prelude::WidgetExt::is_visible(win_tick);
     if should_show {
         win_tick.show();
     } else {
         win_tick.hide();
     }
+    if should_show && !was_visible {
+        state_tick.redraw.dirty.set(true);
+    }
 
     if let Some(gdk_win) = win_tick.window() {
         input::update_input_region(&gdk_win, state_tick);
     }
-    da.queue_draw();
+    if state_tick.drag_motion.borrow().is_settling() {
+        state_tick.redraw.dirty.set(true);
+    }
+    if state_tick.needs_redraw() {
+        state_tick.redraw.dirty.set(false);
+        da.queue_draw();
+    }
     ControlFlow::Continue
 }
 
@@ -2067,16 +2078,19 @@ fn selector_headroom(window: &gtk::Window, state: &PillState) -> f64 {
 /// every frame, so both track the animation.
 fn tick_selector_placement(window: &gtk::Window, state: &PillState, dt: f64) {
     let space_above = selector_headroom(window, state);
-    state
-        .selector_placement
-        .borrow_mut()
-        .advance(&rust_pill_shared::placement::PlacementFrame {
+    let changed = rust_pill_shared::placement::advance_selector_placement(
+        &mut state.selector_placement.borrow_mut(),
+        &rust_pill_shared::placement::PlacementFrame {
             space_above,
             tooltip_h: TOOLTIP_HEIGHT,
             stiffness: SPRING_STIFFNESS,
             dt,
             reduced_motion: reduced_motion(),
-        });
+        },
+    );
+    if changed {
+        state.redraw.dirty.set(true);
+    }
 }
 
 /// Center coordinates in the supplied X11 scale space.
@@ -2739,5 +2753,33 @@ mod gesture_tests {
         assert!(state.press_feedback.dip(0.0) < 1e-6);
         assert!(!state.dragging.get());
         assert!(!state.long_press_active.get());
+    }
+}
+
+#[cfg(test)]
+mod redraw_tests {
+    use super::*;
+
+    /// The idle gate: a still surface asks for no frames, a live spring asks,
+    /// and the settle latch paints exactly one final frame before it stops.
+    /// This is the behavior that ends the idle repaint the issue reported.
+    #[test]
+    fn an_idle_pill_requests_no_redraw() {
+        let state = initial_state(Backend::X11, None);
+        state.redraw.dirty.set(false);
+        assert!(!state.needs_redraw(), "an at-rest pill must not repaint");
+
+        state.expand_velocity.set(0.5);
+        assert!(state.needs_redraw(), "a live spring must repaint");
+
+        state.expand_velocity.set(0.0);
+        assert!(
+            state.needs_redraw(),
+            "the settle latch paints one final frame"
+        );
+        assert!(!state.needs_redraw(), "then the surface goes quiet");
+
+        state.redraw.dirty.set(true);
+        assert!(state.needs_redraw(), "a discrete change must repaint");
     }
 }

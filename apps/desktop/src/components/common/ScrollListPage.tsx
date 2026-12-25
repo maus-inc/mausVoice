@@ -11,6 +11,7 @@ import {
 import type { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
 import { CollapsingHeaderPage } from "./CollapsingHeaderPage";
+import { ScrollArea } from "./ScrollArea";
 
 export type ScrollListPageProps<Item> = {
   title: ReactNode;
@@ -124,9 +125,9 @@ const EmptyScrollListView = ({
           </Stack>
         </Container>
       </Box>
-      <Box
-        sx={{
-          flex: 1,
+      <ScrollArea
+        sx={{ flex: 1 }}
+        viewportSx={{
           display: "flex",
           // Rows, their skeleton, and the settled message share one start line
           // under the header. Centering the settled message moved it a few
@@ -134,13 +135,12 @@ const EmptyScrollListView = ({
           // and the copy slid under the bottom-anchored tips and toasts.
           alignItems: "flex-start",
           justifyContent: "center",
-          overflow: "auto",
         }}
       >
         <Container maxWidth={contentMaxWidth} sx={{ pt: 3, pb: 8 }}>
           {body}
         </Container>
-      </Box>
+      </ScrollArea>
     </>
   );
 };

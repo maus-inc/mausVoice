@@ -316,6 +316,8 @@ pub(crate) struct PillState {
 }
 
 impl PillState {
+    rust_pill_shared::needs_redraw_method!(cancel_flash);
+
     /// Shared paint/input visibility during a selector side transition.
     pub(crate) fn tooltip_opacity(&self) -> f64 {
         rust_pill_shared::placement::tooltip_opacity(
