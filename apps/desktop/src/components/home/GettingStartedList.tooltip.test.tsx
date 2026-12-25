@@ -45,6 +45,14 @@ it("makes checklist guidance available to keyboard and assistive technology", as
     )!;
     expect(info).not.toBeNull();
     expect(info.tabIndex).toBe(0);
+    const progress = host.querySelector<HTMLElement>('[role="progressbar"]');
+    expect(progress).not.toBeNull();
+    const progressNameReferences = progress
+      ?.getAttribute("aria-labelledby")
+      ?.split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent?.trim());
+    expect(progressNameReferences).toEqual(["Getting started", "0 of 3"]);
+    expect(progress?.getAttribute("aria-valuenow")).toBe("0");
     expect(interactionFeedback(info, ":hover")?.backgroundColor).toBeTruthy();
     expect(interactionFeedback(info, ":active")?.backgroundColor).toBeTruthy();
     expect(interactionFeedback(info, ":active")?.transform).toBe("scale(0.94)");

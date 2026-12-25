@@ -84,6 +84,7 @@ export const HomeRecentTranscriptions = () => {
     >
       <Typography
         id="home-recent-transcriptions-heading"
+        component="h2"
         variant="h6"
         sx={{ fontWeight: 600, mb: 1 }}
       >

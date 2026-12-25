@@ -203,7 +203,18 @@ describe("ActivityHeatmap", () => {
 
       expect(viewport?.scrollLeft).toBe(490);
       expect(viewport?.getAttribute("role")).toBe("region");
-      expect(viewport?.getAttribute("aria-labelledby")).toBe(
+      expect(viewport?.getAttribute("aria-label")).toBe(
+        "Scroll through daily activity",
+      );
+      expect(viewport?.getAttribute("aria-labelledby")).toBeNull();
+      const section = container.querySelector<HTMLElement>(
+        'section[data-testid="home-activity-heatmap"]',
+      );
+      expect(
+        document.getElementById(section?.getAttribute("aria-labelledby") ?? "")
+          ?.textContent,
+      ).toBe("Daily activity");
+      expect(section?.getAttribute("aria-labelledby")).toBe(
         "home-activity-heading",
       );
       expect(viewport?.tabIndex).toBe(0);

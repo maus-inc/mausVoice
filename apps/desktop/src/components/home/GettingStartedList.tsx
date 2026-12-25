@@ -1,7 +1,7 @@
 import { Circle, CircleCheck, Info } from "lucide-react";
 import { Box, LinearProgress, Stack, Tooltip, Typography } from "@mui/material";
 import dayjs from "dayjs";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
@@ -141,6 +141,8 @@ function AppIconBoxes({ iconPaths }: { iconPaths: (string | null)[] }) {
 
 export function GettingStartedList() {
   const intl = useIntl();
+  const progressNameId = useId();
+  const progressValueId = useId();
   const onboardedAt = useAppStore((state) => getMyUser(state)?.onboardedAt);
   const [isDismissed, setDismissed] = useLocalStorage(
     "mausvoice:checklist-dismissed",
@@ -241,6 +243,8 @@ export function GettingStartedList() {
           }}
         >
           <Typography
+            id={progressNameId}
+            component="h2"
             variant="h6"
             sx={{
               fontWeight: 600,
@@ -272,6 +276,7 @@ export function GettingStartedList() {
           </Typography>
         </Stack>
         <Typography
+          id={progressValueId}
           variant="body2"
           sx={{
             color: "text.secondary",
@@ -285,6 +290,7 @@ export function GettingStartedList() {
         </Typography>
       </Stack>
       <LinearProgress
+        aria-labelledby={`${progressNameId} ${progressValueId}`}
         variant="determinate"
         value={progress}
         sx={{

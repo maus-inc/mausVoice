@@ -260,13 +260,12 @@ describe("CollapsingHeaderPage", () => {
     ).toBe(true);
   });
 
-  it("takes the subtitle out of the pointer once it has faded", () => {
+  it("keeps subtitle contrast until it is hidden and removes it from pointer reach", () => {
     render();
 
-    // Clipped and transparent leaves a control in the subtitle clickable, so
-    // the scroller carries one rule keyed on the engine's hidden attribute.
-    // Its selector targets the subtitle alone: the title and the action stay
-    // live at every collapse state.
+    // The subtitle stays opaque until the engine marks it hidden. At that
+    // threshold the scroller hides it and removes it from pointer reach; the
+    // title and action stay live at every collapse state.
     // A descendant combinator written as a space in one sx key is dropped on
     // the way through emotion, which would leave a compound match on the
     // scroller that never fires. The rule is checked in its serialised form.
@@ -288,6 +287,14 @@ describe("CollapsingHeaderPage", () => {
     expect(parts[0]).toMatch(/\[data-subtitle-hidden\] \*\[data-subtitle\]$/);
     expect(parts[1]).toMatch(
       /\[data-subtitle-hidden\] \*\[data-subtitle\] \*$/,
+    );
+
+    const hiddenRule = emittedRules(container).find(
+      (text) => text.includes("opacity:0") && text.includes("[data-subtitle]"),
+    );
+    expect(hiddenRule).toBeDefined();
+    expect(hiddenRule?.split("{")[0]).toMatch(
+      /\[data-subtitle-hidden\] \*\[data-subtitle\]\s*$/,
     );
   });
 

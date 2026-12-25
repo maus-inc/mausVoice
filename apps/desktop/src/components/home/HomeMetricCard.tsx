@@ -38,6 +38,7 @@ export const HomeMetricCard = ({
         >
           {icon}
           <Typography
+            component="p"
             variant="h5"
             sx={{
               fontWeight: 700,

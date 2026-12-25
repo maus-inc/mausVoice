@@ -337,6 +337,9 @@ export function CollapsingHeaderPage({
           // of the pointer, so nothing invisible can be clicked. The
           // descendant combinator survives only in the universal form here.
           [`&[${SUBTITLE_HIDDEN_ATTR}] *`]: {
+            "&[data-subtitle]": {
+              opacity: 0,
+            },
             "&[data-subtitle], &[data-subtitle] *": {
               pointerEvents: "none",
             },
@@ -403,7 +406,6 @@ export function CollapsingHeaderPage({
                   sx={{
                     color: "text.secondary",
                     ...subtitleSx,
-                    opacity: "clamp(0, calc(1 - var(--p, 0) * 2), 1)",
                     transformOrigin: "top left",
                     transform:
                       "scale(calc(1 - 0.1 * var(--p, 0))) translateY(calc(-4px * var(--p, 0)))",

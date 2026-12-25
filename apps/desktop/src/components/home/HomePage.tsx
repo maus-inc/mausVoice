@@ -62,7 +62,11 @@ export default function HomePage() {
       >
         <Stack sx={{ minWidth: 0 }}>
           <Box sx={{ px: 3.5, mb: 3.5 }}>
-            <Typography variant="h4" sx={{ fontWeight: 500, mb: 0.5 }}>
+            <Typography
+              component="h1"
+              variant="h4"
+              sx={{ fontWeight: 500, mb: 0.5 }}
+            >
               <FormattedMessage
                 defaultMessage="Welcome back, {name}"
                 values={{

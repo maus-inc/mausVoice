@@ -244,6 +244,7 @@ const ActivityHeatmapFrame = ({
   onBlur,
   onKeyDown,
   activeDate,
+  accessibleLabel,
 }: {
   weekdayRows: WeekdayRow[];
   endDate: string;
@@ -253,6 +254,7 @@ const ActivityHeatmapFrame = ({
   onBlur?: () => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   activeDate?: string;
+  accessibleLabel?: string;
 }) => {
   const { viewportRef, handleScroll } = useLatestWeekScroll(endDate);
 
@@ -287,7 +289,7 @@ const ActivityHeatmapFrame = ({
       <Box
         ref={viewportRef}
         role={interactive ? "region" : undefined}
-        aria-labelledby={interactive ? "home-activity-heading" : undefined}
+        aria-label={interactive ? accessibleLabel : undefined}
         tabIndex={interactive ? 0 : undefined}
         data-testid="activity-heatmap-viewport"
         onScroll={handleScroll}
@@ -330,7 +332,7 @@ const ActivityHeatmapHeader = ({
   activeDaysLabel: string;
 }) => (
   <Box sx={visuallyHidden}>
-    <Typography id="home-activity-heading">
+    <Typography component="h2" id="home-activity-heading">
       <FormattedMessage defaultMessage="Daily activity" />
     </Typography>
     <Typography>
@@ -420,6 +422,10 @@ const ActivityHeatmapGrid = ({
   describeCell: CellDescription;
 }) => {
   const theme = useTheme();
+  const intl = useIntl();
+  const scrollRegionLabel = intl.formatMessage({
+    defaultMessage: "Scroll through daily activity",
+  });
   const cells = useMemo(
     () => grid.weeks.flat().filter((cell) => !cell.isFuture),
     [grid],
@@ -466,6 +472,7 @@ const ActivityHeatmapGrid = ({
         endDate={grid.endDate}
         interactive
         activeDate={keyboardDate ?? undefined}
+        accessibleLabel={scrollRegionLabel}
         onFocus={() => {
           setPointerDate(null);
           setKeyboardDate(cells.at(-1)?.localDate ?? null);
