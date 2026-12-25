@@ -8,7 +8,12 @@ import {
   guardedThemeStorageManager,
   theme,
 } from "./theme";
-import { chromeWash, surfaceAlpha, surfaces } from "./styles/palette";
+import {
+  activityHeatmapVariables,
+  chromeWash,
+  surfaceAlpha,
+  surfaces,
+} from "./styles/palette";
 import { premiumSurface } from "./styles/shadows";
 import {
   THEME_ANIMATE_ATTRIBUTE,
@@ -385,6 +390,24 @@ describe("theme crossfade", () => {
     expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(
       "--app-palette-text-primary",
     );
+  });
+
+  it("defines the activity ramp per scheme as registered variables", () => {
+    const styles = baselineStyles();
+
+    expect(styles[":root"]).toMatchObject(
+      Object.fromEntries(
+        activityHeatmapVariables.map(({ name, light }) => [name, light]),
+      ),
+    );
+    expect(styles[`html[${THEME_COLOR_SCHEME_SELECTOR}="dark"]`]).toMatchObject(
+      Object.fromEntries(
+        activityHeatmapVariables.map(({ name, dark }) => [name, dark]),
+      ),
+    );
+    for (const { name } of activityHeatmapVariables) {
+      expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(name);
+    }
   });
 
   it("transitions only the literal paint the variables cannot cover", () => {

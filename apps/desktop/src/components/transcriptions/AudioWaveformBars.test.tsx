@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { ink } from "../../styles/palette";
+import { inkVar } from "../../styles/palette";
 
 const styles = vi.hoisted(() => [] as unknown[]);
 vi.mock("@mui/material", () => ({
@@ -52,8 +52,8 @@ it("colours the played prefix with the theme primary and the rest with quiet ink
     "blue",
   ]);
   expect(resolved.slice(3).map((sx) => sx.backgroundColor)).toEqual([
-    ink(0.5),
-    ink(0.5),
+    inkVar(0.5),
+    inkVar(0.5),
   ]);
 });
 
@@ -68,6 +68,6 @@ it("keeps unplayed bars quiet in the dark scheme", () => {
   );
   const resolved = resolvedSx(darkTheme);
   for (const sx of resolved) {
-    expect(sx.backgroundColor).toBe("rgba(242, 241, 238, 0.38)");
+    expect(sx.backgroundColor).toBe(inkVar(0.38));
   }
 });

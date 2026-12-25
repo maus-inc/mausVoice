@@ -42,6 +42,23 @@ export const activityHeatmapSkeleton = {
   dark: surfaces.dark.level3,
 } as const;
 
+/**
+ * The heatmap ramp as scheme variables, so the grid crossfades with the rest of
+ * the palette instead of flipping in one frame. The literals stay here as the
+ * single source for both the variables and their `@property` fallbacks.
+ */
+export const activityHeatmapVariables = activityHeatmap.light.map(
+  (light, index) => ({
+    name: `--app-heat-${index}`,
+    light,
+    dark: activityHeatmap.dark[index],
+  }),
+);
+
+/** A heatmap intensity step, resolved through its registered scheme variable. */
+export const activityHeatmapVar = (index: number): string =>
+  `var(--app-heat-${index})`;
+
 const hexToRgb = (hex: string) => {
   const value = Number.parseInt(hex.replace("#", ""), 16);
   return `${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}`;
@@ -57,6 +74,21 @@ export const surfaceAlpha = (hex: string, alpha: number) =>
 
 /** Light-scheme ink at a given alpha — hairlines, shadows, scrollbars. */
 export const ink = (alpha: number) => `rgba(${LIGHT_INK}, ${alpha})`;
+
+/**
+ * The scheme ink at partial alpha, resolved through the registered
+ * `--app-palette-text-primary` variable. Painting with this fades with the
+ * palette; a static `ink()` or `onDark()` string snaps when the scheme flips.
+ * Keep those two for theme tokens MUI parses itself.
+ */
+export const paletteMixVar = (variable: string, alpha: number): string =>
+  `color-mix(in srgb, var(${variable}) ${Number(
+    (alpha * 100).toFixed(2),
+  )}%, transparent)`;
+
+/** {@link paletteMixVar} over the scheme ink. */
+export const inkVar = (alpha: number): string =>
+  paletteMixVar("--app-palette-text-primary", alpha);
 
 /** Dark-scheme shadow ink at a given alpha. */
 export const darkInk = (alpha: number) => `rgba(${DARK_INK}, ${alpha})`;

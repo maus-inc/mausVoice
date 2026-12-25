@@ -4,7 +4,7 @@ import type { SystemStyleObject } from "@mui/system";
 import { useCallback, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { isEditableTarget, useContextMenu } from "../common/ContextMenu";
-import { ink, onDark } from "../../styles/palette";
+import { inkVar } from "../../styles/palette";
 import { cssTransition, duration } from "../../styles/motion";
 import { useAppStore } from "../../store";
 import {
@@ -106,13 +106,13 @@ const footerExpandSx = (theme: Theme): SystemStyleObject<Theme> => ({
   px: 0.5,
   fontSize: 12,
   fontWeight: theme.typography.fontWeightMedium,
-  color: ink(0.62),
+  color: inkVar(0.62),
   textDecoration: "underline",
   textDecorationColor: "transparent",
   textUnderlineOffset: 3,
   transition: `${cssTransition("color")}, ${cssTransition("text-decoration-color")}, ${cssTransition("transform", duration.instant)}`,
   "&:hover": {
-    color: ink(0.9),
+    color: inkVar(0.9),
     textDecorationColor: "currentColor",
   },
   "&:active": {
@@ -124,9 +124,9 @@ const footerExpandSx = (theme: Theme): SystemStyleObject<Theme> => ({
     outlineOffset: "2px",
   },
   ...theme.applyStyles("dark", {
-    color: onDark(0.6),
+    color: inkVar(0.6),
     "&:hover": {
-      color: onDark(0.95),
+      color: inkVar(0.95),
     },
   }),
 });
@@ -165,9 +165,9 @@ const TranscriptFooter = ({
           fontSize: 12,
           lineHeight: 1.4,
           whiteSpace: "nowrap",
-          color: ink(0.62),
+          color: inkVar(0.62),
           ...theme.applyStyles("dark", {
-            color: onDark(0.54),
+            color: inkVar(0.54),
           }),
         })}
       >
@@ -237,9 +237,9 @@ const TranscriptHeader = ({
           fontFeatureSettings: '"tnum"',
           whiteSpace: "nowrap",
           flexShrink: 0,
-          color: ink(0.62),
+          color: inkVar(0.62),
           ...theme.applyStyles("dark", {
-            color: onDark(0.66),
+            color: inkVar(0.66),
           }),
         })}
       >

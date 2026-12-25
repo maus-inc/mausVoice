@@ -1,6 +1,6 @@
 import { Box, keyframes, useMediaQuery } from "@mui/material";
 import { ReactNode, useEffect, useRef } from "react";
-import { darkInk, ink } from "../../styles/palette";
+import { darkInk, inkVar } from "../../styles/palette";
 
 const fadeInUp = keyframes`
   from {
@@ -131,7 +131,7 @@ export const BouncyTooltip = ({
             borderBottom: `8px solid ${
               theme.vars?.palette.level1 ?? theme.palette.background.paper
             }`,
-            filter: `drop-shadow(0 -1px 1px ${ink(0.06)})`,
+            filter: `drop-shadow(0 -1px 1px ${inkVar(0.06)})`,
             ...theme.applyStyles("dark", {
               filter: `drop-shadow(0 -1px 1px ${darkInk(0.35)})`,
             }),
@@ -152,9 +152,9 @@ export const BouncyTooltip = ({
             px: 2,
             py: 1,
             borderRadius: 1,
-            boxShadow: `inset 0 0 0 1px ${ink(0.08)}, 0 1px 2px ${ink(
+            boxShadow: `inset 0 0 0 1px ${inkVar(0.08)}, 0 1px 2px ${inkVar(
               0.08,
-            )}, 0 8px 20px ${ink(0.1)}`,
+            )}, 0 8px 20px ${inkVar(0.1)}`,
             ...theme.applyStyles("dark", {
               boxShadow: `inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 1px 2px ${darkInk(
                 0.35,

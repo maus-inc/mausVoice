@@ -11,6 +11,7 @@ import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
 import {
   accent,
+  activityHeatmapVariables,
   chalkSolid,
   darkInk,
   darkSwitchThumbInk,
@@ -173,6 +174,15 @@ export const THEME_PROVIDER_CONFIG = {
 // and reduced-motion windows all name the same tree through this helper.
 const underHtmlAttribute = (attribute: string): string =>
   `html[${attribute}] *, html[${attribute}] *::before, html[${attribute}] *::after`;
+
+/** The activity ramp for one scheme, keyed by its registered variable name. */
+const heatmapVariables = (scheme: "light" | "dark") =>
+  Object.fromEntries(
+    activityHeatmapVariables.map((variable) => [
+      variable.name,
+      variable[scheme],
+    ]),
+  );
 
 export const theme = createTheme({
   cssVariables: {
@@ -367,6 +377,12 @@ export const theme = createTheme({
           // scheme change snaps through `data-theme-snap`. See
           // docs/decisions/theme-change-crossfades-only-on-pointer-choice.md.
         },
+        // A native button without an explicit colour takes the OS `buttontext`
+        // system colour, which flips in one frame and cannot transition. The
+        // palette ink is the themed equivalent and crossfades with the rest.
+        button: {
+          color: "inherit",
+        },
         // Browser-owned surfaces. Theme them from the palette so every drawing
         // plane shares the design instead of shipping platform defaults.
         "*": {
@@ -380,10 +396,12 @@ export const theme = createTheme({
         ":root": {
           "--app-chrome-wash-top": surfaceAlpha(surfaces.light.level1, 0.7),
           "--app-chrome-wash-bottom": surfaceAlpha(surfaces.light.level0, 0.35),
+          ...heatmapVariables("light"),
         },
         [`html[${THEME_COLOR_SCHEME_SELECTOR}="dark"]`]: {
           "--app-chrome-wash-top": surfaceAlpha(surfaces.dark.level2, 0.55),
           "--app-chrome-wash-bottom": surfaceAlpha(surfaces.dark.level0, 0.2),
+          ...heatmapVariables("dark"),
         },
         // The scheme-driven palette variables, registered as animatable
         // <color> properties, crossfade as one inherited value. Gated on the

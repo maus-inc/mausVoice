@@ -7,6 +7,7 @@ import {
 } from "../styles/motion";
 import {
   accent,
+  activityHeatmapVariables,
   gold,
   solidContrast,
   ink,
@@ -102,6 +103,12 @@ export const THEME_CROSSFADE_VARIABLES = [
     name: "--app-chrome-wash-bottom",
     initial: surfaceAlpha(surfaces.light.level0, 0.35),
   },
+  // The daily-activity ramp. A year of cells repaints as one variable set, so
+  // the grid fades with the surface behind it instead of flipping cell by cell.
+  ...activityHeatmapVariables.map(({ name, light }) => ({
+    name,
+    initial: light,
+  })),
 ] as const;
 
 /** `transition-property` value for the root palette transition. */

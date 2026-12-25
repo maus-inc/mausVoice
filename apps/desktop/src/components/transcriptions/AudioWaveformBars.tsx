@@ -1,6 +1,6 @@
 import { Box } from "@mui/material";
 import { useMemo } from "react";
-import { ink, onDark } from "../../styles/palette";
+import { inkVar } from "../../styles/palette";
 
 type AudioWaveformBarsProps = {
   values: number[];
@@ -42,11 +42,11 @@ export const AudioWaveformBars = ({
               height: `${Math.round(28 + value * 56)}%`,
               backgroundColor: played
                 ? theme.vars?.palette.primary.main
-                : ink(0.5),
+                : inkVar(0.5),
               ...theme.applyStyles("dark", {
                 backgroundColor: played
                   ? theme.vars?.palette.primary.main
-                  : onDark(0.38),
+                  : inkVar(0.38),
               }),
             })}
           />

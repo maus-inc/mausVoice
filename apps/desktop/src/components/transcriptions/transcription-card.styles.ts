@@ -1,7 +1,12 @@
 import type { Theme } from "@mui/material/styles";
 import type { SystemStyleObject } from "@mui/system";
 import { cssTransition } from "../../styles/motion";
-import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
+import {
+  highlight,
+  inkVar,
+  surfaceAlpha,
+  surfaces,
+} from "../../styles/palette";
 
 const hoverGradient = (surfaceHex: string) =>
   `linear-gradient(180deg, ${surfaceAlpha(surfaceHex, 0)} 0%, ${surfaceAlpha(surfaceHex, 1)} 62%, ${surfaceHex} 100%)`;
@@ -121,7 +126,7 @@ export const transcriptionDividerSx = (
     height: "1px",
     borderWidth: 0,
     borderBottomWidth: 0,
-    background: dividerFadeGradient(ink(0.1), ink(0)),
+    background: dividerFadeGradient(inkVar(0.1), inkVar(0)),
     ...theme.applyStyles("dark", {
       background: dividerFadeGradient(highlight(0.1), highlight(0)),
     }),
