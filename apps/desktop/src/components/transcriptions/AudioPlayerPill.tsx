@@ -107,13 +107,15 @@ export const AudioPlayerPill = ({
         aria-label={intl.formatMessage({ defaultMessage: "Playback position" })}
         onPointerDown={handlePointerDown}
         onKeyDown={handleScrubKeyDown}
+        // 24px keeps the hit box at the WCAG 2.5.8 minimum even though the
+        // card-wide details trigger sits beneath the pill.
         sx={{
           display: "flex",
           alignItems: "center",
           gap: `${WAVEFORM_BAR_GAP}px`,
           flex: 1,
           minWidth: 0,
-          height: 22,
+          height: 24,
           mx: 0.5,
           position: "relative",
           overflow: "hidden",
