@@ -203,6 +203,39 @@ describe("idle phase publication", () => {
     expect(take).toBeGreaterThan(refusal);
   });
 
+  it("routes unavailable live startup through captured-audio retry preservation", () => {
+    const begin = beginDictationTakeBody();
+    const startupWait = begin.indexOf("await startupCancelledTake(");
+    const unavailableRead = begin.indexOf(
+      "const liveProviderUnavailable = liveProviderUnavailableRef.current;",
+    );
+    const take = begin.indexOf("const take: DictationTake = {");
+    expect(unavailableRead).toBeGreaterThan(startupWait);
+    expect(take).toBeGreaterThan(unavailableRead);
+    expect(begin.slice(take)).toContain("liveProviderUnavailable,");
+
+    const finalize = finalizeCapturedTakeBody();
+    const unavailableBranch = finalize.indexOf(
+      'if (\n        recordingSessionKind === "live-streaming" &&\n        take.liveProviderUnavailable\n      ) {',
+    );
+    const preserve = finalize.indexOf(
+      "await preserveFailedRecording(undefined)",
+      unavailableBranch,
+    );
+    const providerFinalize = finalize.indexOf(
+      "finalizeTakeTranscription(take)",
+      unavailableBranch,
+    );
+    expect(unavailableBranch).toBeGreaterThanOrEqual(0);
+    expect(finalize).toContain("audio,");
+    expect(finalize).toContain(
+      "liveProviderUnavailable: take.liveProviderUnavailable",
+    );
+    expect(preserve).toBeGreaterThan(unavailableBranch);
+    expect(providerFinalize).toBeGreaterThan(preserve);
+    expect(source).toContain("liveProviderUnavailableRef.current = true;");
+  });
+
   it("keeps the stop gate as the only stopping flag", () => {
     // Two flags is how the pill's phase and the start guard drifted apart.
     expect(source).not.toContain("isStoppingRef");

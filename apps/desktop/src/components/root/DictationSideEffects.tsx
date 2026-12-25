@@ -4589,7 +4589,7 @@ export const DictationSideEffects = () => {
             );
           }
         };
-        const replayStartupAudio = async () => {
+        const replayStartupAudio = async (signal?: AbortSignal) => {
           startupAudioBuffer.setSink(intake.forward);
           if (startedSession.waitForAudioDrain) {
             await startupAudioBuffer.replayAsync(async (chunk, offset) => {
@@ -4599,7 +4599,7 @@ export const DictationSideEffects = () => {
                   "Provider audio startup replay could not drain.",
                 );
               }
-            });
+            }, signal);
           } else {
             startupAudioBuffer.replay();
           }

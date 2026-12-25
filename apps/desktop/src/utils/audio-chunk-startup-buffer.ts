@@ -16,6 +16,7 @@ export type AudioChunkStartupBuffer = {
   /** Replay buffered chunks in order, pausing between chunks for backpressure. */
   replayAsync: (
     sink: (chunk: Float32Array, offset: number) => Promise<void>,
+    signal?: AbortSignal,
   ) => Promise<void>;
   reset: () => void;
   pendingSampleCount: () => number;
@@ -120,16 +121,60 @@ export const createAudioChunkStartupBuffer = (
         replaying = false;
       }
     },
-    replayAsync: async (drain) => {
+    replayAsync: async (drain, signal) => {
       if (!sink) return;
       replaying = true;
+      const throwIfAborted = () => {
+        if (signal?.aborted) {
+          throw signal.reason ?? new Error("Startup audio replay was aborted.");
+        }
+      };
+      const drainOrAbort = (
+        chunk: Float32Array,
+        offset: number,
+      ): Promise<void> => {
+        throwIfAborted();
+        if (!signal) return drain(chunk, offset);
+        return new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const settle = <T>(callback: (value: T) => void, value: T): void => {
+            if (settled) return;
+            settled = true;
+            signal.removeEventListener("abort", onAbort);
+            callback(value);
+          };
+          const onAbort = () =>
+            settle(
+              reject,
+              signal.reason ?? new Error("Startup audio replay was aborted."),
+            );
+          signal.addEventListener("abort", onAbort, { once: true });
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+
+          let drainPromise: Promise<void>;
+          try {
+            drainPromise = drain(chunk, offset);
+          } catch (error) {
+            settle(reject, error);
+            return;
+          }
+          drainPromise.then(
+            () => settle(resolve, undefined),
+            (error: unknown) => settle(reject, error),
+          );
+        });
+      };
       try {
         while (pendingChunks.length > 0) {
+          throwIfAborted();
           const chunks = pendingChunks;
           pendingChunks = [];
           pendingSamples = 0;
           for (const chunk of chunks) {
-            await drain(chunk.samples, chunk.offset);
+            await drainOrAbort(chunk.samples, chunk.offset);
           }
         }
       } finally {

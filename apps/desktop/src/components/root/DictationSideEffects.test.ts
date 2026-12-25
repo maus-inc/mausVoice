@@ -392,6 +392,14 @@ describe("handleEmptyTranscriptionResult (#418)", () => {
     expect(asStoreCall(storeTranscriptionFn).warnings).toContain(
       LIVE_PROVIDER_UNAVAILABLE_WARNING,
     );
+    expect(storeTranscriptionFn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        audio: {
+          samples: new Float32Array([0.1]),
+          sampleRate: 16_000,
+        },
+      }),
+    );
     expect(showOutcome).toHaveBeenCalledWith({
       text: "Saved for retry",
       tone: "success",

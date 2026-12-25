@@ -24,6 +24,31 @@ export type PendingProviderStartup = {
 export const LIVE_PROVIDER_UNAVAILABLE_WARNING =
   "The transcription provider was unavailable when the recording started; the recording was kept for retry.";
 
+/** A single budget for draining startup audio; per-chunk waits must not extend it. */
+export const STARTUP_AUDIO_REPLAY_TIMEOUT_MS = 30_000;
+
+const replayStartupAudioWithDeadline = async (
+  replay: (signal: AbortSignal) => Promise<void> | void,
+  controller: AbortController,
+): Promise<void> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(
+        `Provider startup audio replay exceeded ${STARTUP_AUDIO_REPLAY_TIMEOUT_MS}ms.`,
+      );
+      controller.abort(error);
+      reject(error);
+    }, STARTUP_AUDIO_REPLAY_TIMEOUT_MS);
+  });
+
+  try {
+    await Promise.race([replay(controller.signal), timedOut]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+};
+
 export type LiveProviderStartContext = {
   operationId: number;
   session: TranscriptionSession;
@@ -32,7 +57,7 @@ export type LiveProviderStartContext = {
   controller: AbortController;
   isCurrentStart: () => boolean;
   cleanupStartedSession: () => void;
-  replayStartupAudio: () => Promise<void> | void;
+  replayStartupAudio: (signal: AbortSignal) => Promise<void> | void;
   /**
    * The provider could not start. The caller marks the take as needing
    * recovery and detaches the dead session from the audio path; the microphone
@@ -86,7 +111,7 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
         cleanupStartedSession();
         return;
       }
-      await replayStartupAudio();
+      await replayStartupAudioWithDeadline(replayStartupAudio, controller);
       if (!isStopping()) {
         sendPillStageText(null);
       }
