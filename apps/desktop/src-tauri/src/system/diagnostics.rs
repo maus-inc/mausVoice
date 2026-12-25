@@ -146,12 +146,12 @@ fn purge_old_logs_in_with_cap(logs_dir: &Path, cap: u64) {
 
 /// Structured timing for the startup stages `setup_app` runs.
 ///
-/// Every stage logs one line with its name, outcome, its own duration and the
-/// total since the timeline began, so a log can answer "which stage was last
-/// and how long did it take" without a profiler. The lines are machine
-/// readable on purpose: the startup stall this exists to diagnose is a stage
-/// that is slow or never returns, and that is only visible when the stages are
-/// named and timed.
+/// Each checkpoint logs one line before its stage body starts, carrying the
+/// stage name, the total since the timeline began, and the gap since the
+/// previous checkpoint, which is how long the previous stage took. The lines
+/// are machine readable on purpose: the startup stall this exists to diagnose
+/// is a stage that is slow or never returns, so the last line in a stalled log
+/// names the stage the process is inside.
 ///
 /// Cloning shares one timeline, so the native pill, which finishes on its own
 /// thread after setup returns, reports into the same total.
@@ -162,11 +162,11 @@ pub struct StartupTimeline {
 
 struct TimelineInner {
     started: Instant,
-    /// When the previous `mark` was taken, so a checkpoint reports the gap
-    /// since the one before it as well as the total.
-    last_mark: Mutex<Instant>,
-    /// Serialises the lines so two stages finishing together cannot interleave
-    /// their fields. Not held across a stage body.
+    /// The previous checkpoint and when it was taken, so a line can name the
+    /// stage before it and how long that stage ran.
+    last: Mutex<Option<(&'static str, Instant)>>,
+    /// Serialises the lines so a checkpoint and a pill record cannot interleave
+    /// their fields. Never held across a stage body.
     emit: Mutex<()>,
 }
 
@@ -181,100 +181,65 @@ impl StartupTimeline {
         Self {
             inner: Arc::new(TimelineInner {
                 started: Instant::now(),
-                last_mark: Mutex::new(Instant::now()),
+                last: Mutex::new(None),
                 emit: Mutex::new(()),
             }),
         }
     }
 
-    /// Time a stage that cannot fail.
-    pub fn stage<T>(&self, name: &'static str, body: impl FnOnce() -> T) -> T {
-        self.emit_start(name);
-        let began = Instant::now();
-        let value = body();
-        self.emit(name, "ok", began.elapsed(), None);
-        value
-    }
-
-    /// Time a stage that can fail. The error is logged with the stage and then
-    /// returned unchanged, so the caller's own handling stays in one place.
-    pub fn try_stage<T, E: std::fmt::Display>(
-        &self,
-        name: &'static str,
-        body: impl FnOnce() -> Result<T, E>,
-    ) -> Result<T, E> {
-        self.emit_start(name);
-        let began = Instant::now();
-        match body() {
-            Ok(value) => {
-                self.emit(name, "ok", began.elapsed(), None);
-                Ok(value)
-            }
-            Err(error) => {
-                self.emit(name, "failed", began.elapsed(), Some(&error.to_string()));
-                Err(error)
-            }
+    /// Record that startup is about to run `name`.
+    ///
+    /// Printed before the stage body, because a stage that never returns cannot
+    /// print its own completion line. The last `result=start` line in a stalled
+    /// log is the stage the process is inside.
+    pub fn begin(&self, name: &'static str) {
+        let now = Instant::now();
+        let previous = {
+            let mut last = self
+                .inner
+                .last
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let previous =
+                last.map(|(prev_name, at)| (prev_name, now.saturating_duration_since(at)));
+            *last = Some((name, now));
+            previous
+        };
+        let _guard = self
+            .inner
+            .emit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Read inside the guard so the totals of two lines that land together
+        // cannot appear out of order in the log.
+        let total = self.inner.started.elapsed();
+        match previous {
+            Some((prev_name, gap)) => log::info!(
+                "startup stage={name} result=start total_ms={} previous={prev_name} since_previous_ms={}",
+                total.as_millis(),
+                gap.as_millis()
+            ),
+            None => log::info!(
+                "startup stage={name} result=start total_ms={} previous=none",
+                total.as_millis()
+            ),
         }
     }
 
-    /// Record that startup reached `name`.
-    ///
-    /// A per-stage line cannot name a stage that never returns, because it is
-    /// only printed once the stage is over. A checkpoint prints as it is
-    /// reached, so the last line in a stalled log names the stage the process
-    /// is inside when it stalls, and the gap since the previous checkpoint
-    /// shows where the time went.
-    pub fn mark(&self, name: &'static str) {
-        let now = Instant::now();
-        let since_previous = {
-            let mut previous = self
-                .inner
-                .last_mark
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let since_previous = now.saturating_duration_since(*previous);
-            *previous = now;
-            since_previous
-        };
-        self.emit(name, "reached", since_previous, None);
-    }
-
-    /// Record a stage that finished outside a `stage` body, such as the native
+    /// Record a stage that finished outside the setup stack, such as the native
     /// pill reporting readiness on its own thread.
     pub fn record(&self, name: &'static str, outcome: &StageOutcome, elapsed: Duration) {
         let detail = match outcome {
             StageOutcome::Ok => None,
             StageOutcome::Failed(reason) => Some(reason.as_str()),
         };
-        self.emit(name, outcome.label(), elapsed, detail);
-    }
-
-    /// Record that a stage began.
-    ///
-    /// A stage that never returns is the case this timeline exists to diagnose,
-    /// and without this record the last line would name the stage before it.
-    fn emit_start(&self, name: &'static str) {
         let _guard = self
             .inner
             .emit
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let total = self.inner.started.elapsed();
-        log::info!(
-            "startup stage={name} result=start total_ms={}",
-            total.as_millis()
-        );
-    }
-
-    fn emit(&self, name: &'static str, result: &str, elapsed: Duration, detail: Option<&str>) {
-        let _guard = self
-            .inner
-            .emit
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Read inside the guard so the totals of two stages that finish
-        // together cannot appear out of order in the log.
-        let total = self.inner.started.elapsed();
+        let result = outcome.label();
         match detail {
             Some(detail) => log::info!(
                 "startup stage={name} result={result} elapsed_ms={} total_ms={} detail={detail}",
@@ -376,54 +341,41 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     // The stall this timeline exists to diagnose is a stage that is running
-    // when the app stops answering. A per-stage line only prints once the stage
-    // is over, so the stalled stage would be missing from the log entirely.
-    // A checkpoint line has to name the stage and both durations, or the log
-    // cannot answer which stage the process is inside.
+    // when the app stops answering. A line printed after the stage body would
+    // name a stage that had already finished, so the checkpoint prints before
+    // the body and the next line reports how long that stage ran.
     #[test]
-    fn a_checkpoint_names_the_stage_and_both_durations() {
+    fn a_checkpoint_names_the_stage_in_flight_and_the_previous_gap() {
         let timeline = StartupTimeline::new();
         let lines = capture_at(log::Level::Info, || {
-            timeline.mark("setup-database-open");
+            timeline.begin("setup-database-open");
             sleep(Duration::from_millis(5));
-            timeline.mark("setup-retention");
+            timeline.begin("setup-retention");
         });
         let first = lines
             .iter()
             .find(|line| line.contains("stage=setup-database-open"))
             .unwrap_or_else(|| panic!("the first checkpoint must be logged, got {lines:?}"));
         assert!(
-            first.contains("result=reached") && first.contains("elapsed_ms="),
-            "a checkpoint reports the gap since the previous one: {first}"
+            first.contains("result=start") && first.contains("total_ms="),
+            "a checkpoint names the stage it is about to run and the total so far: {first}"
+        );
+        assert!(
+            first.contains("previous=none"),
+            "the first checkpoint has no stage before it: {first}"
         );
         let second = lines
             .iter()
             .find(|line| line.contains("stage=setup-retention"))
             .unwrap_or_else(|| panic!("the second checkpoint must be logged, got {lines:?}"));
         assert!(
+            second.contains("previous=setup-database-open")
+                && second.contains("since_previous_ms="),
+            "a checkpoint reports the stage before it and the gap since: {second}"
+        );
+        assert!(
             second.contains("total_ms="),
             "every line carries the total from the start of the timeline: {second}"
-        );
-    }
-
-    // A stage that fails has to be attributable, because a startup that gives up
-    // inside one stage leaves the person with a log and nothing else.
-    #[test]
-    fn a_failed_stage_carries_its_reason() {
-        let timeline = StartupTimeline::new();
-        let lines = capture_at(log::Level::Info, || {
-            let outcome: Result<(), String> = timeline.try_stage("setup-database-open", || {
-                Err("disk is read only".to_string())
-            });
-            assert!(outcome.is_err());
-        });
-        let line = lines
-            .iter()
-            .find(|line| line.contains("stage=setup-database-open") && line.contains("failed"))
-            .unwrap_or_else(|| panic!("a failed stage must be logged, got {lines:?}"));
-        assert!(
-            line.contains("disk is read only"),
-            "the failure reason has to be in the line: {line}"
         );
     }
 
@@ -699,26 +651,6 @@ mod tests {
             );
             fs::remove_dir_all(&dir).expect("failed to clean up");
         }
-    }
-
-    // A single oversized file that is also the newest is left alone: it is
-    // the active log the rotating writer holds open (deletion fails with a
-    // sharing violation on Windows), and it ages out through normal
-    // rotation.
-    #[test]
-    fn a_timed_stage_returns_its_value() {
-        let timeline = super::StartupTimeline::new();
-        let value = timeline.stage("work", || 7u8);
-        assert_eq!(value, 7);
-    }
-
-    #[test]
-    fn a_failed_stage_returns_the_error_unchanged() {
-        // The caller's own handling must stay the only place that decides what
-        // a failure means, so the error crosses the timeline untouched.
-        let timeline = super::StartupTimeline::new();
-        let result: Result<(), &str> = timeline.try_stage("work", || Err("no database"));
-        assert_eq!(result, Err("no database"));
     }
 
     #[test]

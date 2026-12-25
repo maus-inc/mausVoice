@@ -818,13 +818,14 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let autostart_launch = autostart_requested(std::env::args_os());
     let timeline = crate::system::diagnostics::StartupTimeline::new();
     log::info!("Primary launch (autostart={autostart_launch})");
+    timeline.begin("setup-backup-recovery");
     crate::system::backup::cleanup_stale_staging(app.handle());
     if let Err(error) = crate::system::backup::recover_interrupted_restore(app.handle()) {
         log::error!("Could not recover an interrupted profile restore: {error}");
         return Err(error.into());
     }
-    timeline.mark("setup-backup-recovery");
 
+    timeline.begin("setup-clear-recovery");
     // A clear can be interrupted after this process has deleted some
     // local data. Restore the native barrier before opening the DB or
     // accepting renderer commands; the clear dialog will retry and
@@ -851,7 +852,6 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(err) = crate::system::paths::migrate_legacy_models(app.handle()) {
         log::error!("Failed to migrate legacy transcription models: {err}");
     }
-    timeline.mark("setup-clear-recovery");
 
     // Record the Windows elevation state once. An unelevated low-level
     // keyboard hook cannot observe input delivered to a higher-integrity
@@ -868,13 +868,14 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         crate::platform::windows::lifecycle::start_watcher(app.handle());
     }
 
+    timeline.begin("setup-diagnostics");
     // Purge old log files, keeping the latest 10
     crate::system::diagnostics::purge_old_logs(app.handle());
 
     // Write startup diagnostics for debugging
     crate::system::diagnostics::write_startup_diagnostics(app.handle(), autostart_launch);
-    timeline.mark("setup-diagnostics");
 
+    timeline.begin("setup-database-gate");
     // `database_path` may copy a legacy database, and `open_app_database`
     // runs data-moving SQL migrations. Hold the native write mutex across
     // both. During clear recovery, this special startup lease does not open
@@ -884,13 +885,13 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         crate::db::local_data_write_gate::lock_startup_database_migration(clear_recovery_pending),
     )
     .map_err(|error| -> Box<dyn std::error::Error> { Box::new(error) })?;
-    timeline.mark("setup-database-gate");
 
     // Run staged Voquill migration before opening `mausvoice.db`, unless we are
     // recovering an interrupted local-data clear (which must finish wiping
     // before any new data is admitted). Fail closed if migration directories
     // cannot be resolved so we never initialize a fresh DB that would mask a
     // legacy profile or bypass unrestored pre-retry backup checks.
+    timeline.begin("setup-voquill-migration");
     if !clear_recovery_pending {
         let migration_dirs = crate::system::voquill_migration::MigrationDirs::from_app(
             app.handle(),
@@ -930,8 +931,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         })?;
     }
 
-    timeline.mark("setup-voquill-migration");
-
+    timeline.begin("setup-database-open");
     let db_path = {
         let handle = app.handle();
         crate::system::paths::database_path(handle)
@@ -952,8 +952,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             message.into()
         })?;
 
-    timeline.mark("setup-database-open");
-
+    timeline.begin("setup-retention");
     // History has a hard limit, and an installation that predates it can hold
     // more rows than the limit allows. This runs while the startup write guard
     // is still held, so the cleanup finishes before the renderer can read
@@ -973,8 +972,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     drop(_startup_database_write_guard);
-    timeline.mark("setup-retention");
-
+    timeline.begin("setup-state");
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));
     // Setup runs before any command, so no recording can be writing a clip now.
     sweep_orphaned_voice_samples(app.handle(), pool.clone());
@@ -982,13 +980,12 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(crate::state::RemoteReceiverState::new());
     app.manage(crate::state::FloatingWindowState::new());
     app.manage(crate::voice_activation::service::VoiceActivationState::default());
-    timeline.mark("setup-state");
-
     #[cfg(desktop)]
     {
         // Whether startup itself put the dashboard on screen. A launch request
         // that arrived during startup is already answered in that case.
         let mut dashboard_on_screen = false;
+        timeline.begin("setup-window");
         if let Some(main_window) = app.get_webview_window("main") {
             sanitize_restored_main_window(&main_window);
             // The preferences are read here rather than from the renderer
@@ -1030,21 +1027,19 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        timeline.mark("setup-window");
-
         #[cfg(target_os = "windows")]
         crate::platform::window::start_webview_keepalive(app.handle());
 
+        timeline.begin("setup-tray");
         crate::system::tray::setup_tray(app)
             .map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
-
-        timeline.mark("setup-tray");
 
         let app_handle = app.handle();
 
         // One manager, registered under two capabilities. The press adopts the
         // held stream inside the recorder's start path, so a second manager
         // would open a second device and defeat the hold entirely.
+        timeline.begin("setup-audio");
         let (recorder, warm) = crate::platform::audio::new_audio_backends();
         app.manage(recorder);
         app.manage(warm);
@@ -1054,8 +1049,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
         // Pre-warm audio output for instant chime playback
         crate::system::audio_feedback::warm_audio_output();
-        timeline.mark("setup-audio");
-
+        timeline.begin("setup-native-pill");
         // The result is acted on: a pill that cannot even be attempted settles
         // the pill surface to the composer straight away, and one that fails
         // later reports through `PillStartup`. Either way setup continues, so a
@@ -1066,16 +1060,14 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         if let crate::platform::OverlayStart::Unavailable(failure) = overlay_start {
             crate::pill_process::report_pill_unavailable(app_handle, failure);
         }
-        timeline.mark("setup-native-pill");
     }
 
+    timeline.begin("setup-background-services");
     if crate::platform::get_hotkey_strategy() == "bridge" {
         crate::platform::init::ensure_background_services();
         crate::system::bridge_server::start(app.handle().clone());
         crate::platform::compositor::deploy_trigger_script(app.handle());
     }
-    timeline.mark("setup-background-services");
-
     // The capability itself is omitted from stable binaries. Keeping this
     // behind the same compile-time feature makes the environment variable
     // intentionally ineffective if it is set for a release build.
@@ -1087,7 +1079,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    timeline.mark("setup-complete");
+    timeline.begin("setup-complete");
     Ok(())
 }
 
