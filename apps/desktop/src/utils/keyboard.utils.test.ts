@@ -10,6 +10,8 @@ import {
   getPrettyKeyName,
   getSwitchToStyleEntries,
   getAdditionalLanguageEntries,
+  getSwitchToStyleActionName,
+  getAdditionalLanguageActionName,
   getStyleSwitchActionNamesForKey,
   globalKeyStreamIsLive,
   listenerDeliversKeys,
@@ -654,34 +656,51 @@ describe("seedListenerHealth", () => {
 });
 
 describe("style and language selector memoization", () => {
-  const hotkey = {
+  const tone = {
+    id: "t1",
+    name: "Coach",
+    promptTemplate: "",
+    isSystem: false,
+    createdAt: 0,
+    sortOrder: 0,
+  };
+  const switchHotkey = {
     id: "h1",
-    actionName: "additional-language-es",
+    actionName: getSwitchToStyleActionName("t1"),
     keys: ["ctrl", "alt", "e"],
   };
+  const spanishHotkey = {
+    id: "h2",
+    actionName: getAdditionalLanguageActionName("es"),
+    keys: ["ctrl", "alt", "s"],
+  };
 
-  it("reuses switch entries while tone and hotkey maps are unchanged", () => {
-    const hotkeyById = { h1: hotkey };
-    const state = { ...INITIAL_APP_STATE, toneById: {}, hotkeyById };
+  it("reuses switch entries until a tone or hotkey map changes", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
 
     const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
     expect(getSwitchToStyleEntries({ ...state })).toBe(first);
+    expect(
+      getSwitchToStyleEntries({ ...state, toneById: { ...toneById } }),
+    ).not.toBe(first);
     expect(
       getSwitchToStyleEntries({ ...state, hotkeyById: { ...hotkeyById } }),
     ).not.toBe(first);
   });
 
-  it("reuses additional-language entries while the hotkey map is unchanged", () => {
-    const hotkeyById = { h1: hotkey };
+  it("reuses additional-language entries until the hotkey map changes", () => {
+    const hotkeyById = { h2: spanishHotkey };
     const state = { ...INITIAL_APP_STATE, hotkeyById };
 
     const first = getAdditionalLanguageEntries(state);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.language).toBe("es");
     expect(getAdditionalLanguageEntries({ ...state })).toBe(first);
     expect(
-      getAdditionalLanguageEntries({
-        ...state,
-        hotkeyById: { ...hotkeyById },
-      }),
+      getAdditionalLanguageEntries({ ...state, hotkeyById: { ...hotkeyById } }),
     ).not.toBe(first);
   });
 });

@@ -3,7 +3,6 @@ import { isEqual } from "lodash-es";
 import {
   persist,
   type PersistStorage,
-  type StateStorage,
   type StorageValue,
 } from "zustand/middleware";
 import { createWithEqualityFn } from "zustand/traditional";
@@ -30,25 +29,28 @@ const CURRENT_STORAGE_KEY = IS_BROWSER_PREVIEW
   ? PREVIEW_LOCAL_STATE_STORAGE_KEY
   : LOCAL_STATE_STORAGE_KEY;
 
-const guardedStateStorage: StateStorage = {
-  getItem(name) {
+const guardedStateStorage = {
+  getItem(name: string): string | null {
     try {
       return localStorage.getItem(name);
     } catch {
       return null;
     }
   },
-  setItem(name, value) {
+  setItem(name: string, value: string): boolean {
     const lease = getSynchronousLocalDataWriteLease() ?? undefined;
+    let written = false;
     try {
       withLocalDataWriteSync(() => {
         localStorage.setItem(name, value);
+        written = true;
       }, lease);
     } catch (error) {
       console.error(`Unable to persist app state key "${name}":`, error);
     }
+    return written;
   },
-  removeItem(name) {
+  removeItem(name: string): void {
     const lease = getSynchronousLocalDataWriteLease() ?? undefined;
     try {
       withLocalDataWriteSync(() => {
@@ -84,8 +86,9 @@ const appStateStorage: PersistStorage<PersistedAppState> = {
     ) {
       return;
     }
-    lastPersistedLocal = value.state.local;
-    guardedStateStorage.setItem(name, JSON.stringify(value));
+    if (guardedStateStorage.setItem(name, JSON.stringify(value))) {
+      lastPersistedLocal = value.state.local;
+    }
   },
   removeItem(name) {
     lastPersistedLocal = null;
