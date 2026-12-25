@@ -41,14 +41,17 @@ two never drift apart.
   even when its size is right, and `settings-row-icon-coverage.test.ts` reads
   every imported lucide element in the folder to catch one.
 - **Settings rows all lead with a glyph**, on `SettingRow` and
-  `SettingToggleRow` alike, in one lane whose width has a floor of the glyph
-  size, so titles align. Two marks are identity rather than icon and are the
-  standing exceptions: a provider's own artwork via `ProviderLogo`, and the
-  person's avatar. A wider mark widens its own lane rather than being centred
-  through its neighbours; centring it in a fixed 22px lane left a 48px avatar
-  3px from the card edge and 3px from its title. Glyphs are `aria-hidden`, and
-  so is a mark inside an action pill; the accessible name is the title plus,
-  for a pill, its verb. Colour is `text.secondary`, lifted to `error.main` only
+  `SettingToggleRow` alike, in one lane whose width has a 24px floor, so titles
+  align and every glyph centres vertically on its label block. The label block
+  is the full row height unless a wide control wraps beneath it, and then the
+  glyph stays on the text's flex line. One mark is identity rather than icon
+  and is the standing exception: the person's avatar. It widens its own lane
+  rather than being centred through its neighbours; centring it in a fixed 24px
+  lane left a 48px avatar 3px from the card edge and 3px from its title.
+  Provider marks use `ProviderLogo` at the same 22px glyph box, so they sit on
+  the shared axis. Glyphs are `aria-hidden`, and so
+  is a mark inside an action pill; the accessible name is the title plus, for
+  a pill, its verb. Colour is `text.secondary`, lifted to `error.main` only
   for a destructive row.
 - **No icon tiles.** A neutral glyph never sits on a filled square, and no
   glyph is tinted to carry emphasis that belongs to the title or the control.
