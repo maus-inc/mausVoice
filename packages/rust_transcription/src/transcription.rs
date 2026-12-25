@@ -563,12 +563,12 @@ impl TranscriptionEngine {
             // unresolvable device_id must not turn a should-be-empty result
             // into a hard error. The non-silent paths below still resolve the
             // device strictly and reject invalid IDs before real inference.
-            let inference_device = if input.model.is_onnx() {
+            let inference_device = if input.model.runs_on_cpu_only() {
                 "CPU".to_string()
             } else {
                 self.resolve_device_blocking(input.device_id.as_deref())
                     .map(|device| device.name)
-                    .unwrap_or_else(|_| self.mode.as_str().to_ascii_uppercase())
+                    .unwrap_or_else(|_| self.mode.label().to_string())
             };
             // Device resolution can block. A DELETE or a deadline that lands
             // while it runs must not turn into a successful empty transcript.
@@ -623,7 +623,7 @@ impl TranscriptionEngine {
             }
             return Ok(TranscriptionOutput {
                 text,
-                inference_device: "CPU".to_string(),
+                inference_device: input.model.fallback_device_label(self.mode).to_string(),
                 segments: Vec::new(),
             });
         }

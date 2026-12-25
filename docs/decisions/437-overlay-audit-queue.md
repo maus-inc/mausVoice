@@ -5,9 +5,9 @@ table was captured at local head `91b71bd`; it may include imports, type mention
 and shared implementations rather than separate runtime surfaces. It omits
 other extensions and conditional routes hidden behind abstractions. The separate
 [expanded TypeScript candidate snapshot](437-overlay-expanded-discovery.md) was
-regenerated from the current working tree based on local HEAD
-`4871b5c27b9699c1fa80030d8ca6ddcf64468dc4` (including uncommitted source edits)
-and reports 169 syntactic candidates in 84 files across 744 non-test TS/TSX
+regenerated from the current working tree including the resolved merge of base
+`50fd3ae8efb7c316a8f9104eda6ae5a5b53c5a55`
+and reports 169 syntactic candidates in 84 files across 745 non-test TS/TSX
 files. Reconcile both sources with the issue,
 shared selects, custom overlays and actual routes before claiming completeness.
 A row can contain several instances; create per-instance evidence before closing it.
@@ -787,7 +787,7 @@ The reproducible TypeScript parser at `apps/desktop/scripts/overlay-discovery.mj
 now scans `.ts` and `.tsx`, recognizes named import aliases and MUI namespaces,
 recognizes React `createElement` and literal dialog roles, and includes selected
 custom wrapper names. The [expanded snapshot](437-overlay-expanded-discovery.md)
-now contains 169 syntactic candidates in 84 files across 744 non-test TS/TSX source files. It
+now contains 169 syntactic candidates in 84 files across 745 non-test TS/TSX source files. It
 includes false positives and multiple layers of some surfaces, and still misses
 dynamic or differently named overlays. It is a triage aid, not the complete
 inventory required by the issue or proof of individual inspection. The desktop scripts suite passed 92 tests in

@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::streaming_sessions::{FinalizeClaim, FinalizeResult, TranscriptionSessionRegistry};
 
+use crate::compute::ComputeMode;
 use crate::downloads::DownloadArtifact;
 use crate::errors::ApiError;
 use crate::models::WhisperModel;
@@ -531,7 +532,7 @@ struct CancelOnDrop {
     /// Set for a finalize that owns an in-flight session. A dropped handler
     /// must also release that entry and wake any request that joined it,
     /// otherwise a retry would wait for a result nobody will produce.
-    session: Option<(TranscriptionSessionRegistry, Uuid, WhisperModel)>,
+    session: Option<(TranscriptionSessionRegistry, Uuid)>,
 }
 
 impl CancelOnDrop {
@@ -546,11 +547,10 @@ impl CancelOnDrop {
         cancel: InferenceCancel,
         registry: TranscriptionSessionRegistry,
         session_id: Uuid,
-        model: WhisperModel,
     ) -> Self {
         Self {
             cancel,
-            session: Some((registry, session_id, model)),
+            session: Some((registry, session_id)),
         }
     }
 }
@@ -558,15 +558,17 @@ impl CancelOnDrop {
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         self.cancel.cancel();
-        if let Some((registry, session_id, model)) = self.session.take() {
+        if let Some((registry, session_id)) = self.session.take() {
             match tokio::runtime::Handle::try_current() {
                 Ok(handle) => {
                     handle.spawn(async move {
                         registry
                             .fail(
                                 session_id,
-                                model,
-                                "request was cancelled before inference finished".to_string(),
+                                ApiError::client_closed(
+                                    "inference_cancelled",
+                                    "request was cancelled before inference finished",
+                                ),
                             )
                             .await;
                     });
@@ -696,17 +698,17 @@ async fn finalize_transcription_session(
         })?;
 
     match claim {
-        // The first request finished; a retry replays its result, or the same
-        // failure, instead of starting a second inference.
-        FinalizeClaim::Complete(Ok(result), _) => Ok(Json(finalize_result_response(result))),
-        FinalizeClaim::Complete(Err(error), model) => Err(map_transcription_error(model, error)),
+        // The first request finished, so a retry replays its outcome, failure
+        // included, instead of starting a second inference.
+        FinalizeClaim::Complete(Ok(result)) => Ok(Json(finalize_result_response(result))),
+        FinalizeClaim::Complete(Err(error)) => Err(error),
         // The first request is still running. Join it rather than starting a
         // second native run, which is how retries used to double the work.
-        FinalizeClaim::Wait(receiver, model) => {
+        FinalizeClaim::Wait(receiver) => {
             let wait = state.transcriber.inference_timeout() + Duration::from_secs(5);
             match tokio::time::timeout(wait, receiver).await {
                 Ok(Ok(Ok(result))) => Ok(Json(finalize_result_response(result))),
-                Ok(Ok(Err(error))) => Err(map_transcription_error(model, error)),
+                Ok(Ok(Err(error))) => Err(error),
                 Ok(Err(_)) => Err(ApiError::internal(
                     "transcription_failed",
                     "finalize result channel closed",
@@ -723,14 +725,13 @@ async fn finalize_transcription_session(
                 cancel.clone(),
                 state.transcription_sessions.clone(),
                 session_id,
-                model,
             );
             let model_path = match ensure_model_downloaded(&state, model).await {
                 Ok(path) => path,
                 Err(error) => {
                     state
                         .transcription_sessions
-                        .fail(session_id, model, "model is not available".to_string())
+                        .fail(session_id, error.clone())
                         .await;
                     return Err(error);
                 }
@@ -763,14 +764,14 @@ async fn finalize_transcription_session(
                     };
                     state
                         .transcription_sessions
-                        .complete(session_id, model, result.clone())
+                        .complete(session_id, result.clone())
                         .await;
                     Ok(Json(finalize_result_response(result)))
                 }
                 Err(error) => {
                     state
                         .transcription_sessions
-                        .fail(session_id, model, error.message().to_string())
+                        .fail(session_id, error.clone())
                         .await;
                     Err(error)
                 }
@@ -1107,7 +1108,7 @@ async fn run_transcription_request(
             cancel,
         )
         .await
-        .map_err(|error| map_transcription_error(model, error))
+        .map_err(|error| map_transcription_error(model, state.config.mode, error))
 }
 
 async fn read_model_status(
@@ -1289,13 +1290,37 @@ async fn remove_partial_model_downloads(
     Ok(())
 }
 
-fn map_transcription_error(model: WhisperModel, error: String) -> ApiError {
+fn map_transcription_error(model: WhisperModel, mode: ComputeMode, error: String) -> ApiError {
     let lower = error.to_ascii_lowercase();
 
     // Match the engine's exact abort messages, not a substring: a device id or
     // model path that happens to contain "timed out" must stay a 400.
     if lower.starts_with("inference timed out") {
-        return ApiError::gateway_timeout("inference_timeout", error);
+        // The engine's message carries the bound. What it cannot say is which
+        // model ran out of it or what the person can do about it, and a bare
+        // "timed out" sends them to support instead of to the settings that fix
+        // it. The prefix stays because the desktop matches on it and the error
+        // code stays `inference_timeout`; the 504 status comes from the
+        // constructor, not from the text.
+        let device = model.fallback_device_label(mode);
+        let on_cpu = model.runs_on_cpu_only() || mode == ComputeMode::Cpu;
+        let advice = match model.smaller_whisper_sibling() {
+            Some(smaller) => format!(
+                "run the smaller '{smaller}' model, or switch transcription to a cloud provider"
+            ),
+            None if on_cpu => {
+                "switch transcription to a cloud provider, or use a machine with a faster CPU"
+                    .to_string()
+            }
+            None => "switch transcription to a cloud provider".to_string(),
+        };
+        return ApiError::gateway_timeout(
+            "inference_timeout",
+            format!(
+                "{error} on model '{}'. Local inference on the {device} did not finish within the limit: {advice}.",
+                model.as_slug()
+            ),
+        );
     }
     if lower.starts_with("inference cancelled") {
         return ApiError::client_closed("inference_cancelled", error);
@@ -1329,10 +1354,149 @@ mod tests {
     use axum::http::{Request, StatusCode};
     use tower::util::ServiceExt;
 
-    use crate::compute::ComputeMode;
     use crate::config::SidecarConfig;
 
     use super::*;
+
+    #[tokio::test]
+    async fn a_timeout_names_the_model_and_the_two_ways_out() {
+        use axum::response::IntoResponse;
+
+        let response = map_transcription_error(
+            WhisperModel::Tiny,
+            ComputeMode::Cpu,
+            "inference timed out after 75000ms".to_string(),
+        )
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("timeout body");
+        let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+        assert!(body.contains("inference_timeout"), "{body}");
+        // The bound alone leaves the reader with nothing to change.
+        assert!(body.contains("75000ms"), "{body}");
+        assert!(body.contains("'tiny'"), "{body}");
+        assert!(body.contains("on the CPU"), "{body}");
+        assert!(body.contains("faster CPU"), "{body}");
+        // Tiny is the smallest local model, so a smaller one is impossible
+        // advice and the message must not offer it.
+        assert!(!body.contains("smaller"), "{body}");
+        assert!(body.contains("cloud provider"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_timeout_on_a_larger_model_names_the_one_below_it() {
+        use axum::response::IntoResponse;
+
+        let response = map_transcription_error(
+            WhisperModel::Base,
+            ComputeMode::Cpu,
+            "inference timed out after 75000ms".to_string(),
+        )
+        .into_response();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("timeout body");
+        let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+        assert!(body.contains("'tiny'"), "{body}");
+        assert!(body.contains("cloud provider"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_gpu_timeout_names_the_gpu_and_no_cpu() {
+        use axum::response::IntoResponse;
+
+        let response = map_transcription_error(
+            WhisperModel::Tiny,
+            ComputeMode::Gpu,
+            "inference timed out after 75000ms".to_string(),
+        )
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("timeout body");
+        let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+        // The GPU engine reports the same text, so a CPU sentence here would
+        // name hardware that never ran and send the reader to the wrong fix.
+        assert!(body.contains("on the GPU"), "{body}");
+        assert!(!body.contains("CPU"), "{body}");
+        assert!(body.contains("cloud provider"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn an_onnx_timeout_in_a_gpu_sidecar_names_the_cpu() {
+        use axum::response::IntoResponse;
+
+        // The ONNX engines run on the CPU even in the GPU sidecar, so `mode`
+        // alone would blame a GPU that never ran and drop the faster-CPU fix.
+        let response = map_transcription_error(
+            WhisperModel::ParakeetTdt06B,
+            ComputeMode::Gpu,
+            "inference timed out after 75000ms".to_string(),
+        )
+        .into_response();
+
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("timeout body");
+        let body = String::from_utf8(body.to_vec()).expect("utf8 body");
+        assert!(body.contains("on the CPU"), "{body}");
+        assert!(body.contains("faster CPU"), "{body}");
+        assert!(!body.contains("GPU"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_replayed_timeout_is_not_expanded_twice() {
+        let registry = TranscriptionSessionRegistry::default();
+        let session_id = registry
+            .create(
+                crate::streaming_sessions::BufferedTranscriptionSessionInput {
+                    model: WhisperModel::Tiny,
+                    sample_rate: 16_000,
+                    language: None,
+                    initial_prompt: None,
+                    device_id: None,
+                    hallucination_filter_enabled: false,
+                },
+            )
+            .await;
+        assert!(matches!(
+            registry.take_for_finalize(session_id).await,
+            Some(FinalizeClaim::Run(..))
+        ));
+
+        // What the first request answers and records is one mapping of the
+        // engine's message.
+        let first = map_transcription_error(
+            WhisperModel::Tiny,
+            ComputeMode::Cpu,
+            "inference timed out after 75000ms".to_string(),
+        );
+        let answer = first.message().to_string();
+        registry.fail(session_id, first).await;
+
+        let Some(FinalizeClaim::Complete(Err(replayed))) =
+            registry.take_for_finalize(session_id).await
+        else {
+            panic!("expected the recorded failure to replay");
+        };
+        assert_eq!(
+            replayed.message(),
+            answer,
+            "a replay returns the recorded message, not a second expansion of it"
+        );
+        assert_eq!(
+            replayed.message().matches("Local inference on the").count(),
+            1,
+            "the advice appears once: {}",
+            replayed.message()
+        );
+    }
 
     #[tokio::test]
     async fn dropping_the_cancel_guard_cancels_the_inference() {
@@ -1345,6 +1509,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_dropped_finalize_releases_its_session_and_wakes_waiters() {
+        use axum::response::IntoResponse;
+
         use crate::streaming_sessions::BufferedTranscriptionSessionInput;
 
         let registry = TranscriptionSessionRegistry::default();
@@ -1362,26 +1528,26 @@ mod tests {
         else {
             panic!("expected a run claim");
         };
-        let Some(FinalizeClaim::Wait(receiver, _)) = registry.take_for_finalize(session_id).await
+        let Some(FinalizeClaim::Wait(receiver)) = registry.take_for_finalize(session_id).await
         else {
             panic!("expected a wait claim");
         };
 
         {
-            let _guard = CancelOnDrop::for_session(
-                cancel.clone(),
-                registry.clone(),
-                session_id,
-                WhisperModel::Tiny,
-            );
+            let _guard = CancelOnDrop::for_session(cancel.clone(), registry.clone(), session_id);
         }
 
         let result = receiver.await.expect("waiter must be notified");
         assert!(result.is_err());
         assert!(cancel.is_cancelled());
         match registry.take_for_finalize(session_id).await {
-            Some(FinalizeClaim::Complete(Err(error), WhisperModel::Tiny)) => {
-                assert!(error.contains("cancelled"));
+            Some(FinalizeClaim::Complete(Err(error))) => {
+                assert!(error.message().contains("cancelled"));
+                assert_eq!(
+                    error.into_response().status().as_u16(),
+                    499,
+                    "a replayed cancellation keeps the client-closed status instead of becoming a 500"
+                );
             }
             _ => panic!("expected the cancelled outcome to be replayable"),
         }
