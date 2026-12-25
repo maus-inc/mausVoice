@@ -26,6 +26,7 @@ import {
   easeOutQuint,
   pressScale,
 } from "../../styles/motion";
+import type { ColorVariable } from "../../styles/palette";
 import { surfaceAlphaVar } from "../../styles/palette";
 import { hairline, premiumSurface } from "../../styles/shadows";
 import type { OnboardingTipId } from "../../utils/tips";
@@ -139,7 +140,7 @@ const PATTERN_HEIGHT = 96;
  * the translucent top of the gradient and the opaque body below it can
  * never drift apart.
  */
-const patternFade = (variable: string) =>
+const patternFade = (variable: ColorVariable) =>
   `linear-gradient(to top, ${surfaceAlphaVar(variable, 1)} 0%, ${surfaceAlphaVar(
     variable,
     0,

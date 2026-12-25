@@ -1,9 +1,10 @@
 import type { Theme } from "@mui/material/styles";
 import type { SystemStyleObject } from "@mui/system";
 import { cssTransition } from "../../styles/motion";
+import type { ColorVariable } from "../../styles/palette";
 import { inkVar, surfaceAlphaVar } from "../../styles/palette";
 
-const hoverGradient = (surfaceVariable: string) =>
+const hoverGradient = (surfaceVariable: ColorVariable) =>
   `linear-gradient(180deg, ${surfaceAlphaVar(surfaceVariable, 0)} 0%, ${surfaceAlphaVar(surfaceVariable, 1)} 62%, var(${surfaceVariable}) 100%)`;
 
 const dividerFadeGradient = (solidColor: string, fadeColor: string) =>

@@ -59,7 +59,13 @@ export const activityHeatmapVariables = activityHeatmap.light.map(
 export const activityHeatmapVar = (index: number): string =>
   `var(--app-heat-${index})`;
 
-const hexToRgb = (hex: string) => {
+/** A literal colour. `parseInt` reads anything else as zero channels, so the
+ * type keeps a `var(...)` from reaching the parser as silent black. */
+type HexColor = `#${string}`;
+/** A registered custom property name, with its leading dashes. */
+export type ColorVariable = `--${string}`;
+
+const hexToRgb = (hex: HexColor) => {
   const value = Number.parseInt(hex.replace("#", ""), 16);
   return `${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}`;
 };
@@ -69,7 +75,7 @@ const hexToRgb = (hex: string) => {
  * let the desktop through. Built from the same hex as the opaque tier so the
  * translucent and solid faces can never drift apart.
  */
-export const surfaceAlpha = (hex: string, alpha: number) =>
+export const surfaceAlpha = (hex: HexColor, alpha: number) =>
   `rgba(${hexToRgb(hex)}, ${alpha})`;
 
 /** Light-scheme ink at a given alpha — hairlines, shadows, scrollbars. */
@@ -80,7 +86,10 @@ export const ink = (alpha: number) => `rgba(${LIGHT_INK}, ${alpha})`;
  * a literal surface swaps in one frame when the scheme changes; one built from
  * this follows the variable.
  */
-export const surfaceAlphaVar = (variable: string, alpha: number): string =>
+export const surfaceAlphaVar = (
+  variable: ColorVariable,
+  alpha: number,
+): string =>
   `color-mix(in srgb, var(${variable}) ${Number(
     (alpha * 100).toFixed(2),
   )}%, transparent)`;
