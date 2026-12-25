@@ -1,15 +1,20 @@
 //! Startup guard for the x86-64 instruction set the shipped sidecar needs.
 //!
-//! The release builds pin ggml to an AVX baseline, set by
+//! The release builds pin ggml to an AVX plus F16C baseline, set by
 //! `packages/rust_transcription/cmake/*-ci-toolchain.cmake`, because this
 //! static ggml build has no runtime dispatch between instruction-set variants.
-//! On a CPU without AVX the first quantized kernel faults with an illegal
-//! instruction, the process disappears mid-request, and the desktop only sees
-//! a dropped loopback connection. Checking before the socket is bound turns
-//! that into one explicit stderr line that names the requirement.
+//! On a CPU without those extensions the first kernel that uses them faults
+//! with an illegal instruction, the process disappears mid-request, and the
+//! desktop only sees a dropped loopback connection. Checking before the socket
+//! is bound turns that into one explicit stderr line that names the requirement.
+//!
+//! F16C is the extension that matters for speed, not just for correctness.
+//! Whisper's weights are f16, and without it ggml converts every element with a
+//! scalar bit-twiddle. Measured against an otherwise identical release build,
+//! disabling F16C cost 6.9x on Tiny and 7.9x on Base.
 
-/// Lowest x86-64 extension the shipped sidecar is compiled against.
-pub(crate) const REQUIRED_X86_FEATURE: &str = "AVX";
+/// Lowest x86-64 extensions the shipped sidecar is compiled against.
+pub(crate) const REQUIRED_X86_FEATURE: &str = "AVX and F16C";
 
 /// Escape hatch for a local build that targets the machine it runs on.
 ///
@@ -19,19 +24,31 @@ pub(crate) const REQUIRED_X86_FEATURE: &str = "AVX";
 /// has to ask for by name.
 pub(crate) const ALLOW_UNSUPPORTED_CPU_ENV: &str = "RUST_TRANSCRIPTION_ALLOW_UNSUPPORTED_CPU";
 
-/// Maps the detected CPU capability onto the startup error, if any.
+/// Names the extensions the detected CPU lacks.
+///
+/// A Sandy Bridge CPU has AVX and no F16C, so reporting the whole build
+/// baseline would tell its owner to replace a CPU that only misses one
+/// instruction. The gap is reported instead.
+pub(crate) fn missing_features(has_avx: bool, has_f16c: bool) -> Option<&'static str> {
+    match (has_avx, has_f16c) {
+        (true, true) => None,
+        (false, false) => Some(REQUIRED_X86_FEATURE),
+        (false, true) => Some("AVX"),
+        (true, false) => Some("F16C"),
+    }
+}
+
+/// Maps the missing extensions onto the startup error, if any.
 ///
 /// Kept separate from the detection call so both branches stay unit-testable
 /// without a machine that lacks AVX.
-pub(crate) fn requirement_error(has_required_feature: bool) -> Option<String> {
-    if has_required_feature {
-        return None;
-    }
+pub(crate) fn requirement_error(missing: Option<&str>) -> Option<String> {
+    let missing = missing?;
 
     Some(format!(
-        "this CPU does not support {REQUIRED_X86_FEATURE}, which the local transcription engine requires. \
-The engine is built for an AVX baseline, the instruction set Intel shipped from Sandy Bridge and AMD from \
-Bulldozer in 2011, and a few entry-level parts from those lines shipped with AVX disabled. \
+        "this CPU does not support {missing}, which the local transcription engine requires. \
+The engine is built for an AVX plus F16C baseline, the instruction set Intel shipped from Ivy Bridge and AMD \
+from Piledriver in 2012, and the F16C conversion is what keeps whisper's f16 weights fast on a CPU. \
 Set {ALLOW_UNSUPPORTED_CPU_ENV}=1 to start anyway, which only makes sense for a build compiled on this machine."
     ))
 }
@@ -47,10 +64,10 @@ pub(crate) fn override_requested(value: Option<&str>) -> bool {
 /// that has the attribute: a regression that makes `check` always succeed would
 /// otherwise be invisible on every machine the tests run on.
 pub(crate) fn evaluate(
-    has_required_feature: bool,
+    missing: Option<&str>,
     override_value: Option<&str>,
 ) -> Result<Option<String>, String> {
-    let Some(message) = requirement_error(has_required_feature) else {
+    let Some(message) = requirement_error(missing) else {
         return Ok(None);
     };
 
@@ -66,10 +83,12 @@ pub(crate) fn evaluate(
 pub(crate) fn check() -> Result<(), String> {
     let override_value = std::env::var(ALLOW_UNSUPPORTED_CPU_ENV).ok();
 
-    match evaluate(
+    let missing = missing_features(
         std::arch::is_x86_feature_detected!("avx"),
-        override_value.as_deref(),
-    )? {
+        std::arch::is_x86_feature_detected!("f16c"),
+    );
+
+    match evaluate(missing, override_value.as_deref())? {
         Some(message) => {
             eprintln!("warning: {message}");
             Ok(())
@@ -87,43 +106,67 @@ pub(crate) fn check() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{evaluate, override_requested, requirement_error, ALLOW_UNSUPPORTED_CPU_ENV};
+    use super::{
+        evaluate, missing_features, override_requested, requirement_error,
+        ALLOW_UNSUPPORTED_CPU_ENV, REQUIRED_X86_FEATURE,
+    };
+
+    #[test]
+    fn the_baseline_needs_f16c_as_well_as_avx() {
+        // Sandy Bridge and Bulldozer have AVX and no F16C. They must be refused
+        // rather than run the 6.9x slower scalar conversion path or fault.
+        assert_eq!(missing_features(true, true), None);
+        assert_eq!(missing_features(true, false), Some("F16C"));
+        assert_eq!(missing_features(false, true), Some("AVX"));
+        assert_eq!(missing_features(false, false), Some(REQUIRED_X86_FEATURE));
+    }
+
+    #[test]
+    fn a_sandy_bridge_cpu_is_told_only_f16c_is_missing() {
+        let message = requirement_error(missing_features(true, false))
+            .expect("a CPU without F16C must fail startup");
+
+        assert!(message.starts_with("this CPU does not support F16C"));
+        assert!(!message.starts_with("this CPU does not support AVX"));
+    }
 
     #[test]
     fn supported_cpu_reports_no_error() {
-        assert!(requirement_error(true).is_none());
+        assert!(requirement_error(missing_features(true, true)).is_none());
     }
 
     #[test]
     fn unsupported_cpu_reports_an_actionable_error() {
-        let message = requirement_error(false).expect("missing AVX must fail startup");
+        let message = requirement_error(missing_features(false, false))
+            .expect("missing AVX must fail startup");
 
         assert!(message.contains("AVX"));
+        assert!(message.contains("F16C"));
         assert!(message.contains("CPU"));
         // The operator reading the log needs the baseline, not just the
         // failure name: it is what separates a bad machine from a bad build.
-        assert!(message.contains("AVX baseline"));
+        assert!(message.contains("AVX plus F16C baseline"));
         assert!(message.contains(ALLOW_UNSUPPORTED_CPU_ENV));
     }
 
     #[test]
     fn supported_cpu_starts_without_an_override() {
-        assert_eq!(evaluate(true, None), Ok(None));
-        assert_eq!(evaluate(true, Some("1")), Ok(None));
+        assert_eq!(evaluate(None, None), Ok(None));
+        assert_eq!(evaluate(None, Some("1")), Ok(None));
     }
 
     #[test]
     fn unsupported_cpu_fails_without_an_override() {
         assert_eq!(
-            evaluate(false, None),
-            Err(requirement_error(false).expect("missing AVX must have a message"))
+            evaluate(Some("F16C"), None),
+            Err(requirement_error(Some("F16C")).expect("missing F16C must have a message"))
         );
-        assert!(evaluate(false, Some("0")).is_err());
+        assert!(evaluate(Some("F16C"), Some("0")).is_err());
     }
 
     #[test]
     fn override_lets_an_unsupported_cpu_start_with_a_warning() {
-        let warning = evaluate(false, Some("1"))
+        let warning = evaluate(Some("F16C"), Some("1"))
             .expect("the override must not fail startup")
             .expect("the override still has to warn");
 
