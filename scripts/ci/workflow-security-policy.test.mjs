@@ -110,6 +110,14 @@ const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
 const needsRef = (triggers) =>
   triggers.some((trigger) => !PULL_REQUEST_EVENTS.has(trigger));
 
+// A context reference counts only inside `${{ }}`. GitHub accepts literal text
+// in a group, so `${{ github.workflow }}-github.ref` satisfies a plain text
+// match while every branch shares one group.
+const expressionUses = (group, name) =>
+  new RegExp(
+    `\\$\\{\\{[^}]*\\b${name.replace(/\./g, "\\.")}\\b[^}]*\\}\\}`,
+  ).test(group);
+
 // Whole-line comments removed, so a rule about the code is judged on the code.
 // The workflow files explain themselves in prose, and a comment that names a
 // forbidden key must neither satisfy an assertion nor trip one.
@@ -211,14 +219,13 @@ describe("workflow concurrency", () => {
     // `github.workflow` is the workflow's own identity, so this keeps one
     // workflow's run from cancelling another's. The uniqueness check below
     // makes that hold across files.
-    assert.match(
-      group,
-      /\$\{\{\s*github\.workflow\s*\}\}/,
+    assert.ok(
+      expressionUses(group, "github.workflow"),
       `${file} group is not scoped to its own workflow`,
     );
-    assert.match(
-      group,
-      /github\.event\.pull_request\.number|github\.ref/,
+    assert.ok(
+      expressionUses(group, "github.event.pull_request.number") ||
+        expressionUses(group, "github.ref"),
       `${file} group is not scoped to a pull request or branch`,
     );
     // On a push, a dispatch or a schedule the pull request number is empty, so a
@@ -226,9 +233,8 @@ describe("workflow concurrency", () => {
     // unrelated branches.
     const triggers = triggerKeys(source);
     if (needsRef(triggers)) {
-      assert.match(
-        group,
-        /github\.ref/,
+      assert.ok(
+        expressionUses(group, "github.ref"),
         `${file} runs on ${triggers.join(", ")} but its group omits github.ref`,
       );
     }
@@ -259,9 +265,12 @@ describe("workflow concurrency", () => {
     // The group key is built from `github.workflow`, which resolves to the
     // workflow's name, or to its path when it has none. Two workflows sharing
     // that identity would share a group, and a run of one would cancel a run of
-    // the other.
-    const identities = files().map(
-      (file) => workflowName(workflow(file)) ?? `.github/workflows/${file}`,
+    // the other. Concurrency group names are case insensitive, so the identity
+    // is compared that way too.
+    const identities = files().map((file) =>
+      (
+        workflowName(workflow(file)) ?? `.github/workflows/${file}`
+      ).toLowerCase(),
     );
     const duplicates = identities.filter(
       (identity, index) => identities.indexOf(identity) !== index,
@@ -498,6 +507,17 @@ describe("policy parser edge cases", () => {
       "workflow_dispatch",
     ]);
     assert.equal(needsRef(triggerKeys(source)), true);
+  });
+
+  it("counts a context reference only inside an expression", () => {
+    assert.equal(
+      expressionUses("${{ github.workflow }}-${{ github.ref }}", "github.ref"),
+      true,
+    );
+    assert.equal(
+      expressionUses("${{ github.workflow }}-github.ref", "github.ref"),
+      false,
+    );
   });
 
   it("does not borrow the next checkout's persist-credentials", () => {
