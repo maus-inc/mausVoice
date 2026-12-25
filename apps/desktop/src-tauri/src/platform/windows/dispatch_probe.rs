@@ -90,8 +90,9 @@ mod tests {
             let idle = Arc::new(AtomicBool::new(false));
             let thread_pumping = Arc::clone(&pumping);
             let thread_idle = Arc::clone(&idle);
-            let thread =
-                thread::spawn(move || run_window_thread(thread_pumping, thread_idle, ready, stopped));
+            let thread = thread::spawn(move || {
+                run_window_thread(thread_pumping, thread_idle, ready, stopped)
+            });
             // `HWND` wraps a raw pointer and is not `Send`, so the handle crosses
             // the channel as its address and is rebuilt on this side.
             let raw = raw
