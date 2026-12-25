@@ -1,4 +1,4 @@
-import { createTheme, type Shadows } from "@mui/material/styles";
+import { createTheme, type Shadows, type Theme } from "@mui/material/styles";
 
 declare module "@mui/material/styles" {
   interface ZIndex {
@@ -66,8 +66,12 @@ type ElevatedButtonTone = {
  * a palette variable, so the scheme lives in the value rather than in a
  * restated block, and a flip fades the fill and the label with the rest of the
  * window.
+ *
+ * The one scheme difference left is the pressed inset blur, which dark deepens
+ * by design. It rides in its own block because it is geometry, not paint, and
+ * it is only visible while the button is held.
  */
-const elevatedButtonStyle = (tone: ElevatedButtonTone) => ({
+const elevatedButtonStyle = (theme: Theme, tone: ElevatedButtonTone) => ({
   color: tone.color,
   backgroundColor: tone.base,
   boxShadow: premiumSurface.light.rest,
@@ -81,6 +85,11 @@ const elevatedButtonStyle = (tone: ElevatedButtonTone) => ({
     boxShadow: premiumSurface.light.active,
     transform: "scale(0.98) translateY(0)",
   },
+  ...theme.applyStyles("dark", {
+    "&:active": {
+      boxShadow: premiumSurface.dark.active,
+    },
+  }),
 });
 
 /**
@@ -738,8 +747,8 @@ export const theme = createTheme({
             backgroundColor: theme.vars.palette.level3,
           },
         }),
-        contained: () =>
-          elevatedButtonStyle({
+        contained: ({ theme }) =>
+          elevatedButtonStyle(theme, {
             color: "var(--app-solid-fg)",
             base: "var(--app-solid-fill)",
             hover: "var(--app-solid-fill-hover)",
@@ -762,7 +771,7 @@ export const theme = createTheme({
           // helper emits matching light and dark scheme blocks for the error
           // palette while keeping shadows and press transforms in one place.
           style: ({ theme }) =>
-            elevatedButtonStyle({
+            elevatedButtonStyle(theme, {
               color: "var(--app-cta-error-fg)",
               base: theme.vars.palette.error.main,
               hover: theme.vars.palette.error.dark,
@@ -772,7 +781,7 @@ export const theme = createTheme({
         {
           props: { variant: "flat" },
           style: ({ theme }) => ({
-            ...elevatedButtonStyle({
+            ...elevatedButtonStyle(theme, {
               color: theme.vars.palette.primary.main,
               base: theme.vars.palette.level1,
               hover: theme.vars.palette.level2,
@@ -941,7 +950,7 @@ export const theme = createTheme({
     MuiListItemButton: {
       defaultProps: { disableRipple: true },
       styleOverrides: {
-        root: ({ theme }) => ({
+        root: () => ({
           borderRadius: 14,
           marginBottom: 4,
           minHeight: 44,
@@ -975,11 +984,6 @@ export const theme = createTheme({
               color: "inherit",
             },
           },
-          ...theme.applyStyles("dark", {
-            "&.Mui-selected": {
-              boxShadow: premiumSurface.dark.selected,
-            },
-          }),
         }),
       },
     },

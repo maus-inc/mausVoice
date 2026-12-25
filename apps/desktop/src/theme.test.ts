@@ -294,9 +294,13 @@ describe("theme mode configuration", () => {
         boxShadow: premiumSurface.light.active,
         transform: "scale(0.98) translateY(0)",
       });
-      // One tone covers both schemes. A dark block here would restate the same
-      // geometry and force the fill to swap instead of fading.
-      expect(styles[darkKey]).toBeUndefined();
+      // One tone covers both schemes, so no fill or label is restated for dark.
+      // The only scheme difference left is the pressed inset blur, which dark
+      // deepens by design, so the dark block carries shadow geometry and
+      // nothing else.
+      const darkBlock = styles[darkKey] as Record<string, any> | undefined;
+      expect(Object.keys(darkBlock ?? {})).toEqual(["&:active"]);
+      expect(Object.keys(darkBlock?.["&:active"] ?? {})).toEqual(["boxShadow"]);
       expect(String(styles.color)).toMatch(/^var\(/);
       expect(String(styles.backgroundColor)).toMatch(/^var\(/);
       expect(String(styles["&:hover"].backgroundColor)).toMatch(/^var\(/);
