@@ -1,5 +1,5 @@
 import { RouterProvider } from "react-router-dom";
-import { createAppRouter } from "../router";
+import { appRouterFuture, createAppRouter } from "../router";
 import { registerAppNavigation } from "../utils/app-navigation";
 import { PreviewRoot } from "./PreviewRoot";
 
@@ -8,4 +8,6 @@ import { PreviewRoot } from "./PreviewRoot";
 const previewRouter = createAppRouter(<PreviewRoot />);
 registerAppNavigation((path) => previewRouter.navigate(path));
 
-export const PreviewApp = () => <RouterProvider router={previewRouter} />;
+export const PreviewApp = () => (
+  <RouterProvider router={previewRouter} future={appRouterFuture} />
+);

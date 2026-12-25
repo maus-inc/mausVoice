@@ -6,7 +6,6 @@ import {
   useCallback,
   useEffect,
   useRef,
-  useState,
 } from "react";
 import { cssTransition } from "../../styles/motion";
 
@@ -18,6 +17,16 @@ type FadingScrollAreaProps = {
   onScroll?: UIEventHandler<HTMLDivElement>;
 };
 
+/**
+ * A scroll viewport whose top and bottom edges fade in proportion to how far
+ * the content has scrolled past them.
+ *
+ * The fade is written straight to the two overlay nodes inside one animation
+ * frame, never through React state. A state update per scroll event re-rendered
+ * the viewport and its overlays at the browser's scroll rate, which is exactly
+ * the continuous work a scroll handler must not do. The overlays keep their
+ * CSS opacity transition, so the direct write still eases.
+ */
 export const FadingScrollArea = ({
   fadeHeight = 24,
   children,
@@ -25,28 +34,39 @@ export const FadingScrollArea = ({
   viewportRef,
   onScroll,
 }: FadingScrollAreaProps) => {
-  const [topOpacity, setTopOpacity] = useState(0);
-  const [bottomOpacity, setBottomOpacity] = useState(0);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const contentNodeRef = useRef<HTMLDivElement | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
+  const topFadeRef = useRef<HTMLDivElement | null>(null);
+  const bottomFadeRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<number | null>(null);
 
-  const recalculate = useCallback(() => {
+  const applyFade = useCallback(() => {
+    frameRef.current = null;
     const el = scrollRef.current;
     if (!el) return;
 
     const { scrollTop, scrollHeight, clientHeight } = el;
     const maxScroll = scrollHeight - clientHeight;
 
-    if (maxScroll <= 0) {
-      setTopOpacity(0);
-      setBottomOpacity(0);
+    const top = maxScroll <= 0 ? 0 : Math.min(scrollTop / fadeHeight, 1);
+    const bottom =
+      maxScroll <= 0 ? 0 : Math.min((maxScroll - scrollTop) / fadeHeight, 1);
+
+    if (topFadeRef.current) topFadeRef.current.style.opacity = String(top);
+    if (bottomFadeRef.current) {
+      bottomFadeRef.current.style.opacity = String(bottom);
+    }
+  }, [fadeHeight]);
+
+  const scheduleFade = useCallback(() => {
+    if (frameRef.current !== null) return;
+    if (typeof requestAnimationFrame === "undefined") {
+      applyFade();
       return;
     }
-
-    setTopOpacity(Math.min(scrollTop / fadeHeight, 1));
-    setBottomOpacity(Math.min((maxScroll - scrollTop) / fadeHeight, 1));
-  }, [fadeHeight]);
+    frameRef.current = requestAnimationFrame(applyFade);
+  }, [applyFade]);
 
   const reconnectObserver = useCallback(() => {
     observerRef.current?.disconnect();
@@ -58,12 +78,12 @@ export const FadingScrollArea = ({
     const contentNode = contentNodeRef.current;
     if (!viewportNode || !contentNode) return;
 
-    const observer = new ResizeObserver(recalculate);
+    const observer = new ResizeObserver(scheduleFade);
     observer.observe(viewportNode);
     observer.observe(contentNode);
     observerRef.current = observer;
-    recalculate();
-  }, [recalculate]);
+    scheduleFade();
+  }, [scheduleFade]);
 
   const viewportRefCallback = useCallback(
     (node: HTMLDivElement | null) => {
@@ -88,37 +108,50 @@ export const FadingScrollArea = ({
 
   const handleScroll = useCallback<UIEventHandler<HTMLDivElement>>(
     (event) => {
-      recalculate();
+      scheduleFade();
       onScroll?.(event);
     },
-    [onScroll, recalculate],
+    [onScroll, scheduleFade],
   );
 
   useEffect(() => {
     return () => {
       observerRef.current?.disconnect();
+      if (frameRef.current !== null) {
+        if (typeof cancelAnimationFrame !== "undefined") {
+          cancelAnimationFrame(frameRef.current);
+        }
+        frameRef.current = null;
+      }
     };
   }, []);
+
+  const fadeSx = {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    height: fadeHeight,
+    zIndex: 1,
+    pointerEvents: "none",
+    opacity: 0,
+    transition: cssTransition("opacity"),
+  } as const;
 
   return (
     <Box sx={{ flexGrow: 1, position: "relative", overflow: "hidden" }}>
       <Box
+        ref={topFadeRef}
+        data-testid="fading-scroll-top"
         sx={{
-          position: "absolute",
+          ...fadeSx,
           top: 0,
-          left: 0,
-          right: 0,
-          height: fadeHeight,
           background: (theme) =>
             `linear-gradient(${theme.vars?.palette.level1}, transparent)`,
-          zIndex: 1,
-          pointerEvents: "none",
-          opacity: topOpacity,
-          transition: cssTransition("opacity"),
         }}
       />
       <Box
         ref={viewportRefCallback}
+        data-testid="fading-scroll-viewport"
         onScroll={handleScroll}
         sx={{ height: "100%", overflowY: "auto", ...sx }}
       >
@@ -127,18 +160,13 @@ export const FadingScrollArea = ({
         </Box>
       </Box>
       <Box
+        ref={bottomFadeRef}
+        data-testid="fading-scroll-bottom"
         sx={{
-          position: "absolute",
+          ...fadeSx,
           bottom: 0,
-          left: 0,
-          right: 0,
-          height: fadeHeight,
           background: (theme) =>
             `linear-gradient(transparent, ${theme.vars?.palette.level1})`,
-          zIndex: 1,
-          pointerEvents: "none",
-          opacity: bottomOpacity,
-          transition: cssTransition("opacity"),
         }}
       />
     </Box>
