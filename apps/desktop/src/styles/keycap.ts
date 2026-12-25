@@ -110,8 +110,12 @@ export const keycapLabel = {
    */
   fontFamily: "var(--font-pixel)",
   letterSpacing: 0.02,
-  color: "rgba(244, 245, 247, 0.96)",
-  /** Adds a subtle dark edge to the projected label. */
+  color: "rgb(244, 245, 247)",
+  /**
+   * A hard one pixel drop, not a blur. A blurred shadow softened the pixel
+   * face's edges, which is what made the legend read washed out at small
+   * sizes. The offset alone lifts the glyph off the near-black plastic.
+   */
   shadowColor: "rgba(0, 0, 0, 0.55)",
 } as const;
 
@@ -121,9 +125,17 @@ export const keycapLabel = {
  * any base edge.
  */
 export const keycapLabelStack = {
-  /** Size of the side label, relative to the main legend. */
+  /** Size of the side label, relative to the main legend, when it fits. */
   scale: 0.62,
   letterSpacing: 0.04,
   /** Space between the side label and the glyph, as a fraction of the face. */
   gap: 0.06,
+  /**
+   * On the compact cap the face is too small for a whole side word, so the
+   * side is drawn as one letter (L/R). The letter can then be larger without
+   * crowding the glyph, which keeps it readable where "Left" was not.
+   */
+  compactScale: 0.85,
+  /** Below this side size the word is illegible and the letter takes over. */
+  minSidePx: 8,
 } as const;
