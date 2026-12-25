@@ -158,17 +158,13 @@ pub fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
         .item(&items.quit)
         .build()?;
 
-    #[allow(unused_mut)]
-    let mut tray_builder = TrayIconBuilder::with_id("main")
+    // `icon_templated` is `icon` plus the macOS template flag in one call, so the
+    // menu bar takes its colour from the system and other platforms are unaffected.
+    let tray_builder = TrayIconBuilder::with_id("main")
         .menu(&menu)
         .tooltip("mausVoice")
-        .icon(Image::from_bytes(TRAY_ICON_DEFAULT)?)
+        .icon_templated(Image::from_bytes(TRAY_ICON_DEFAULT)?)
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()));
-
-    #[cfg(target_os = "macos")]
-    {
-        tray_builder = tray_builder.icon_as_template(true);
-    }
 
     let _tray_icon = tray_builder.build(app)?;
 
@@ -351,16 +347,13 @@ pub fn set_menu_icon(app: &tauri::AppHandle, variant: MenuIconVariant) -> Result
         .ok_or("Tray icon not found")?;
 
     let image = Image::from_bytes(bytes).map_err(|err| err.to_string())?;
-    tray.set_icon(Some(image)).map_err(|err| err.to_string())?;
+    // One call sets the icon and keeps it a template on macOS, which is what the
+    // menu bar needs after an icon swap.
+    tray.set_icon_templated(Some(image))
+        .map_err(|err| err.to_string())?;
 
     if let Some(update_item) = UPDATE_MENU_ITEM.get() {
         let _ = update_item.set_enabled(is_update);
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        tray.set_icon_as_template(true)
-            .map_err(|err| err.to_string())?;
     }
 
     Ok(())
