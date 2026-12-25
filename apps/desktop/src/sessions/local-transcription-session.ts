@@ -36,6 +36,7 @@ import {
 } from "./batch-transcription-session";
 import type { PauseChunkedPretranscriber } from "./pause-chunked-pretranscriber";
 import { SessionAbortScope } from "./session-abort-scope";
+import { readableRecording } from "./whole-recording.utils";
 
 // Bounds the startup buffer's memory. The capture rate is unknown when the
 // buffer starts, so the cap is in samples: 30 s at 48 kHz, longer at lower
@@ -498,12 +499,10 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     warnings: string[],
     discarded: () => TranscriptionSessionResult,
   ): Promise<TranscriptionSessionResult> {
-    const payloadSamples = audio.samples ?? [];
-    const rate = audio.sampleRate;
-
-    if (rate == null || rate <= 0 || payloadSamples.length === 0) {
+    const payload = readableRecording(audio);
+    if (!payload) {
       getLogger().warning(
-        `[local-session] skipping transcription (rate=${rate}, samples=${payloadSamples.length})`,
+        `[local-session] skipping transcription (rate=${audio.sampleRate}, samples=${audio.samples?.length ?? 0})`,
       );
       return {
         rawTranscript: null,
@@ -516,12 +515,12 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     }
 
     getLogger().info(
-      `[local-session] transcribing the whole recording (${payloadSamples.length} samples at ${rate}Hz)`,
+      `[local-session] transcribing the whole recording (${payload.samples.length} samples at ${payload.rate}Hz)`,
     );
     try {
       const result = await transcribeAudio({
-        samples: payloadSamples,
-        sampleRate: rate,
+        samples: payload.samples,
+        sampleRate: payload.rate,
         hallucinationFilterEnabled: this.context?.hallucinationFilterEnabled,
         // The fallback runs after the pill was freed, so it cannot ask the
         // store: the take carries the language it was recorded in.

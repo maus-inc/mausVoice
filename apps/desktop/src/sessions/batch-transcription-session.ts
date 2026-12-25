@@ -17,6 +17,7 @@ import {
   type PretranscriptionResult,
 } from "./pause-chunked-pretranscriber";
 import { SessionAbortScope } from "./session-abort-scope";
+import { readableRecording } from "./whole-recording.utils";
 
 /**
  * Cloud requests are billed and rate limited per call (Groq bills a 10 s
@@ -199,12 +200,10 @@ export class BatchTranscriptionSession implements TranscriptionSession {
     audio: StopRecordingResponse,
     options?: { toneId?: string | null } & RecordingSessionOptions,
   ): Promise<TranscriptionSessionResult> {
-    const payloadSamples = audio.samples ?? [];
-    const rate = audio.sampleRate;
-
-    if (rate == null || rate <= 0 || payloadSamples.length === 0) {
+    const payload = readableRecording(audio);
+    if (!payload) {
       getLogger().warning(
-        `Batch session: skipping transcription (rate=${rate}, samples=${payloadSamples.length})`,
+        `Batch session: skipping transcription (rate=${audio.sampleRate}, samples=${audio.samples?.length ?? 0})`,
       );
       return emptyResult();
     }
@@ -213,11 +212,11 @@ export class BatchTranscriptionSession implements TranscriptionSession {
 
     try {
       getLogger().info(
-        `Batch transcription: ${payloadSamples.length} samples at ${rate}Hz`,
+        `Batch transcription: ${payload.samples.length} samples at ${payload.rate}Hz`,
       );
       const result = await transcribeAudio({
-        samples: payloadSamples,
-        sampleRate: rate,
+        samples: payload.samples,
+        sampleRate: payload.rate,
         toneId: options?.toneId ?? null,
         // The take's language, not whatever is selected when the upload finally
         // runs: a detached take can finish long after the user moved on.
