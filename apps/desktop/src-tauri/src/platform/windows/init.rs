@@ -389,7 +389,8 @@ mod tests {
     // The contract `windows_quote` exists for: the elevated relaunch re-quotes
     // every argument of the current process, so a quoted argument has to parse
     // back to exactly what it was. The expectations above are hand-written, and
-    // two of them were wrong until this test existed to disagree with them.
+    // one of them was wrong and the implementation disagreed with the parser
+    // until this test existed to say so.
     #[test]
     fn every_quoted_argument_round_trips_through_command_line_to_argv() {
         use windows::core::PCWSTR;
