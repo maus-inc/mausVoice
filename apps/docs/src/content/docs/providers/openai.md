@@ -1,6 +1,6 @@
 ---
 title: "OpenAI"
-description: "Use an OpenAI key for batch transcription, transcript cleanup, and Assistant conversations."
+description: "Use an OpenAI key for Realtime or batch transcription, transcript cleanup, and Assistant conversations."
 sidebar:
   order: 5
 ---
@@ -9,7 +9,7 @@ Add OpenAI from **AI transcription**, **AI post processing**, or **Assistant mod
 
 ## Transcription
 
-OpenAI transcription is a batch path: mausVoice records the clip locally, creates an audio upload, and calls OpenAI after you release the shortcut. The default model ID is `whisper-1`; the offline fallback list also includes `gpt-4o-transcribe` and `gpt-4o-mini-transcribe`. A specific dictation language is included; **Auto** omits that hint and lets the service infer it. This path does not provide committed segments to real-time output.
+OpenAI can use its Realtime transcription WebSocket during recording for supported transcription models, including `gpt-live-transcribe`, `gpt-4o-transcribe`, and `gpt-4o-mini-transcribe`. The default/unset selection also uses Realtime; `whisper-1` and other non-Realtime selections use the stored-audio batch route after release. Realtime sends bounded PCM audio and waits for ordered completion events before reporting a confirmed final result. If the stream cannot start or confirm completion, mausVoice can recover through OpenAI's batch route; when the selected Realtime-only model is not batch-capable, the recovery uses `gpt-4o-transcribe` and records that model change in a warning. Provider access, quota, and model entitlement still apply.
 
 ## Generation
 

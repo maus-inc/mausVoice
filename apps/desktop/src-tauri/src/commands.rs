@@ -2011,11 +2011,11 @@ pub async fn private_http_request(
 
 #[tauri::command(rename_all = "camelCase")]
 #[specta::specta]
-pub async fn openai_compatible_http_request(
+pub async fn openai_compatible_create_request_scope(
     api_key_id: String,
-    request: PrivateHttpRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
-) -> Result<PrivateHttpResponse, String> {
+    scopes: State<'_, crate::state::OpenAiCompatibleRequestScopes>,
+) -> Result<String, String> {
     let pool = database.pool();
     let row = sqlx::query(
         "SELECT base_url FROM api_keys WHERE id = ?1 AND provider = 'openai-compatible'",
@@ -2025,9 +2025,40 @@ pub async fn openai_compatible_http_request(
     .await
     .map_err(|_| "Unable to authorize the OpenAI-compatible endpoint".to_string())?
     .ok_or_else(|| "OpenAI-compatible endpoint is not saved".to_string())?;
-    let saved_base_url = row
+    let base_url = row
         .get::<Option<String>, _>("base_url")
         .ok_or_else(|| "Saved OpenAI-compatible endpoint has no base URL".to_string())?;
+    Url::parse(base_url.trim())
+        .map_err(|_| "Saved OpenAI-compatible endpoint URL is invalid".to_string())?;
+    Ok(scopes.issue(api_key_id, base_url))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+#[specta::specta]
+pub async fn openai_compatible_http_request(
+    api_key_id: String,
+    request_scope_id: Option<String>,
+    request: PrivateHttpRequest,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+    scopes: State<'_, crate::state::OpenAiCompatibleRequestScopes>,
+) -> Result<PrivateHttpResponse, String> {
+    let saved_base_url = if let Some(scope_id) = request_scope_id.as_deref() {
+        scopes
+            .resolve(scope_id, &api_key_id)
+            .ok_or_else(|| "OpenAI-compatible request scope expired or is invalid".to_string())?
+    } else {
+        let pool = database.pool();
+        let row = sqlx::query(
+            "SELECT base_url FROM api_keys WHERE id = ?1 AND provider = 'openai-compatible'",
+        )
+        .bind(&api_key_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|_| "Unable to authorize the OpenAI-compatible endpoint".to_string())?
+        .ok_or_else(|| "OpenAI-compatible endpoint is not saved".to_string())?;
+        row.get::<Option<String>, _>("base_url")
+            .ok_or_else(|| "Saved OpenAI-compatible endpoint has no base URL".to_string())?
+    };
     let base_url = Url::parse(saved_base_url.trim())
         .map_err(|_| "Saved OpenAI-compatible endpoint URL is invalid".to_string())?;
 
@@ -3379,6 +3410,9 @@ pub async fn api_key_create(
     api_key: ApiKeyCreateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<ApiKeyView, String> {
+    let custom_streaming_config = crate::domain::normalize_custom_streaming_config(
+        api_key.custom_streaming_config.as_deref(),
+    )?;
     let _write_guard = acquire_local_data_write_guard().await?;
     let ApiKeyCreateRequest {
         id,
@@ -3389,6 +3423,7 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
+        custom_streaming_config: _,
     } = api_key;
 
     let protected = protect_api_key(&key);
@@ -3410,12 +3445,13 @@ pub async fn api_key_create(
         azure_region,
         include_v1_path,
         transcription_path,
+        custom_streaming_config,
     };
 
-    crate::db::api_key_queries::insert_api_key(database.pool(), &stored)
+    let created = crate::db::api_key_queries::insert_api_key(database.pool(), &stored)
         .await
-        .map(api_key_to_view)
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    Ok(api_key_to_view(created))
 }
 
 #[tauri::command]
@@ -3438,15 +3474,23 @@ pub async fn api_key_delete(
     let _write_guard = acquire_local_data_write_guard().await?;
     crate::db::api_key_queries::delete_api_key(database.pool(), &id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn api_key_update(
-    request: crate::domain::ApiKeyUpdateRequest,
+    mut request: crate::domain::ApiKeyUpdateRequest,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<ApiKeyView, String> {
+    if request.clear_custom_streaming_config == Some(true) {
+        request.custom_streaming_config = None;
+    } else {
+        request.custom_streaming_config = crate::domain::normalize_custom_streaming_config(
+            request.custom_streaming_config.as_deref(),
+        )?;
+    }
     let _write_guard = acquire_local_data_write_guard().await?;
     let (salt, key_hash, key_ciphertext, key_suffix) = match request.key.as_deref() {
         Some(raw_key) if !raw_key.is_empty() => {
@@ -3716,6 +3760,10 @@ pub async fn clear_local_data(
     let native_clear_guard = crate::db::local_data_write_gate::begin_local_data_clear()
         .await
         .map_err(|err| err.to_string())?;
+    // Revoke session-only external destinations and close every native WebSocket
+    // before the local-data wipe proceeds. The connection plugin rejects any
+    // subsequent send on a connection whose authorization was cleared.
+    tauri_plugin_websocket::clear_session_authorizations(&app).await;
     // Stop any activation worker and detach its tap so no microphone stream
     // survives the wipe. `begin_local_data_clear` drained in-flight starts and
     // blocks new ones; this closes a worker that was already running, and one

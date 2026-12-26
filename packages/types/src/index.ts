@@ -4,6 +4,7 @@ export * from "./chat.types";
 export * from "./json-schema.types";
 export * from "./api-refresh-token.types";
 export * from "./apiKey.types";
+export * from "./customStreaming.types";
 export * from "./app-target.types";
 export * from "./auth.types";
 export * from "./common.types";

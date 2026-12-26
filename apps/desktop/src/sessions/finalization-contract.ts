@@ -16,6 +16,57 @@ import { getIntl } from "../i18n";
 
 export type FinalizationSettlement = StreamingFinalizeSettlement;
 
+export const streamingStartupBatchFallbackWarning = (
+  providerLabel: string,
+): string =>
+  getIntl().formatMessage(
+    {
+      id: "provider_streaming_could_not_start_so_this_recording_used_it",
+      defaultMessage:
+        "{provider} streaming could not start, so this recording used its batch transcription route.",
+    },
+    { provider: providerLabel },
+  );
+
+export const realtimeBatchRecoveryAttemptWarning = (
+  providerLabel: string,
+): string =>
+  getIntl().formatMessage(
+    {
+      id: "provider_realtime_did_not_confirm_a_complete_transcript_the",
+      defaultMessage:
+        "{provider} Realtime did not confirm a complete transcript; the same provider's batch route was tried.",
+    },
+    { provider: providerLabel },
+  );
+
+export const batchRecoveryTimedOutWarning = (providerLabel: string): string =>
+  getIntl().formatMessage(
+    {
+      id: "provider_batch_recovery_exceeded_its_time_budget_any_realtim",
+      defaultMessage:
+        "{provider} batch recovery exceeded its time budget; any Realtime text is retained.",
+    },
+    { provider: providerLabel },
+  );
+
+export const batchRecoveryFailedWarning = (providerLabel: string): string =>
+  getIntl().formatMessage(
+    {
+      id: "provider_batch_recovery_failed_any_realtime_text_is_retained",
+      defaultMessage:
+        "{provider} batch recovery failed; any Realtime text is retained.",
+    },
+    { provider: providerLabel },
+  );
+
+export const recoveryTranscriptConflictWarning = (): string =>
+  getIntl().formatMessage({
+    id: "the_recovered_transcript_differs_from_text_already_inserted",
+    defaultMessage:
+      "The recovered transcript differs from text already inserted; it was saved in History but not replayed. Use History's copy action if you need to replace the inserted text.",
+  });
+
 /** The settlements where the provider never told us it finished the recording. */
 export const isUnconfirmedSettlement = (
   settlement: StreamingFinalizeSettlement,

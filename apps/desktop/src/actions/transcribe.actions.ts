@@ -15,6 +15,7 @@ import {
 import type { GenerateTextOutput } from "../repos/generate-text.repo";
 import { TranscribeAudioOutput } from "../repos/transcribe-audio.repo";
 import type { AppState } from "../state/app.state";
+import type { ApiTranscriptionPrefs } from "../types/transcription-prefs.types";
 import { getAppState, produceAppState } from "../store";
 import { classifyPostProcessErrorCategory } from "./post-process-error-category";
 import { localUnsupportedMessage } from "./post-process-feedback";
@@ -126,6 +127,8 @@ export type TranscribeAudioInput = {
   trace?: PipelineTrace | null;
   /** Optional style id for fast transcription-time styling (no LLM). */
   toneId?: string | null;
+  /** The take-start provider selection, used by fallback spans after the pill detaches. */
+  transcriptionPrefsSnapshot?: ApiTranscriptionPrefs;
   /** Cancels the provider request(s), e.g. when the dictation is cancelled. */
   signal?: AbortSignal;
 };
@@ -287,7 +290,7 @@ export const transcribeAudio = async (
     repo: transcribeRepo,
     apiKeyId: transcriptionApiKeyId,
     warnings: transcribeWarnings,
-  } = getTranscribeAudioRepo();
+  } = getTranscribeAudioRepo(input.transcriptionPrefsSnapshot);
   const warnings: string[] = [...transcribeWarnings];
 
   // Dispatch warnings (e.g. a stale provider selection) must not be lost when
@@ -712,11 +715,11 @@ const recordFastStyleTruncation = (
 };
 
 /**
- * Deterministic local styling, shared by both fast paths: no LLM configured,
- * and the LLM path falling back after a provider failure. Records mode,
- * duration and any reported truncation, then returns the styled text, or null when the
- * tone has no local transform or the transform threw, so the caller keeps its
- * own behaviour.
+ * Deterministic local styling, shared by eligible short dictations and the LLM
+ * path falling back after a provider failure. Records mode, duration and any
+ * reported truncation, then returns the styled text, or null when the tone has
+ * no local transform or the transform threw, so the caller keeps its own
+ * behaviour.
  *
  * Deliberately does not touch postProcessProvider, postProcessApiKeyId or
  * postProcessModel. Those record which provider the user chose and which model
@@ -1259,12 +1262,32 @@ const applyNoProviderFallback = async (
   metadata: PostProcessMetadata,
   warnings: string[],
 ): Promise<string> => {
+  const route = resolvePostProcessingRoute({
+    transcript: rawTranscript,
+    toneId,
+    enabled: state.settings.fastStyleShortDictationsEnabled,
+    language: dictationLanguage,
+  });
+  if (route.route !== "local") {
+    getLogger().info(
+      `No post-processing repo configured; leaving dictation unchanged (${route.reason})`,
+    );
+    metadata.postProcessMode = "none";
+    if (
+      route.reason === "api-non-english-dictation" &&
+      !isLocalLanguageSupported(dictationLanguage, metadata, true)
+    ) {
+      pushLocalUnsupportedWarning("language", warnings);
+    }
+    return rawTranscript;
+  }
+
   const fast = await applyFastLocalStyle({
     rawTranscript,
     toneId,
     metadata,
     warnings,
-    reason: "no-llm",
+    reason: "short-input",
     dictionaryTerms: collectStyleDictionaryTerms(state),
     language: dictationLanguage,
     reportUnsupported: true,

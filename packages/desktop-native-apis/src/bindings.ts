@@ -676,9 +676,17 @@ async privateHttpRequest(request: PrivateHttpRequest) : Promise<Result<PrivateHt
     else return { status: "error", error: e  as any };
 }
 },
-async openaiCompatibleHttpRequest(apiKeyId: string, request: PrivateHttpRequest) : Promise<Result<PrivateHttpResponse, string>> {
+async openaiCompatibleCreateRequestScope(apiKeyId: string) : Promise<Result<string, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("openai_compatible_http_request", { apiKeyId, request }) };
+    return { status: "ok", data: await TAURI_INVOKE("openai_compatible_create_request_scope", { apiKeyId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async openaiCompatibleHttpRequest(apiKeyId: string, requestScopeId: string | null, request: PrivateHttpRequest) : Promise<Result<PrivateHttpResponse, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("openai_compatible_http_request", { apiKeyId, requestScopeId, request }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1569,11 +1577,11 @@ details?: string | null }
 export type AccessibilityFocusTarget = { appPid: number; elementIndexPath: number[]; fingerprintChain: ElementFingerprint[] | null; backend?: string | null; jabStringPath?: JabElementId[] | null }
 export type AccessibilityWriteEntry = { appPid: number; elementIndexPath: number[]; fingerprintChain: ElementFingerprint[] | null; value: string; backend?: string | null; jabWriteMethod?: JabWriteMethod; jabStringPath?: JabElementId[] | null }
 export type AccessibilityWriteResult = { succeeded: number; failed: number; errors: string[] }
-export type ApiKeyCreateRequest = { id: string; name: string; provider: string; key: string; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null }
+export type ApiKeyCreateRequest = { id: string; name: string; provider: string; key: string; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null; customStreamingConfig?: string | null }
 export type ApiKeyCredentialIssue = "legacy_encryption" | "decryption_failed" | "missing_key" | "invalid_key_format" | "missing_endpoint" | "missing_region"
 export type ApiKeyCredentialStatus = "usable" | "needs_reentry" | "invalid_format"
-export type ApiKeyUpdateRequest = { id: string; name?: string | null; key?: string | null; transcriptionModel?: string | null; postProcessingModel?: string | null; openRouterConfig?: string | null; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null; clearTranscriptionPath?: boolean | null }
-export type ApiKeyView = { id: string; name: string; provider: string; createdAt: number; keySuffix?: string | null; keyFull?: string | null; credentialStatus: ApiKeyCredentialStatus; credentialIssue?: ApiKeyCredentialIssue | null; transcriptionModel?: string | null; postProcessingModel?: string | null; openRouterConfig?: string | null; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null }
+export type ApiKeyUpdateRequest = { id: string; name?: string | null; key?: string | null; transcriptionModel?: string | null; postProcessingModel?: string | null; openRouterConfig?: string | null; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null; clearTranscriptionPath?: boolean | null; customStreamingConfig?: string | null; clearCustomStreamingConfig?: boolean | null }
+export type ApiKeyView = { id: string; name: string; provider: string; createdAt: number; keySuffix?: string | null; keyFull?: string | null; credentialStatus: ApiKeyCredentialStatus; credentialIssue?: ApiKeyCredentialIssue | null; transcriptionModel?: string | null; postProcessingModel?: string | null; openRouterConfig?: string | null; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null; customStreamingConfig?: string | null }
 /**
  * Stable, relaunch-surviving identifier for a host application. PIDs change
  * every launch; these fields do not. Populated by `get_focused_field_info`
