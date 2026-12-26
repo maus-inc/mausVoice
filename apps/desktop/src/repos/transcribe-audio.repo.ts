@@ -1,5 +1,6 @@
 import { Nullable } from "@maus-inc/types";
 import { batchAsync } from "@maus-inc/utilities";
+import { MAX_TRANSCRIPT_CHARACTERS } from "../sessions/streaming-limits";
 import {
   aldeaTranscribeAudio,
   assemblyaiTranscribeAudio,
@@ -701,7 +702,6 @@ const SPEECHMATICS_BATCH_JOBS_URL =
   "https://eu1.asr.api.speechmatics.com/v2/jobs";
 const SPEECHMATICS_BATCH_POLL_MS = 2_000;
 const SPEECHMATICS_BATCH_TIMEOUT_MS = 120_000;
-const SPEECHMATICS_MAX_TRANSCRIPT_CHARACTERS = 200_000;
 
 type SpeechmaticsJobResponse = {
   id?: unknown;
@@ -978,7 +978,7 @@ export class SpeechmaticsTranscribeAudioRepo extends BaseTranscribeAudioRepo {
 
   private speechmaticsOutput(text: string): TranscribeAudioOutput {
     return {
-      text: text.slice(0, SPEECHMATICS_MAX_TRANSCRIPT_CHARACTERS),
+      text: text.slice(0, MAX_TRANSCRIPT_CHARACTERS),
       metadata: {
         inferenceDevice: "API • Speechmatics (Batch)",
         transcriptionMode: "api",
