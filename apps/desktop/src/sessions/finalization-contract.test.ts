@@ -145,4 +145,20 @@ describe("finalizeFailedWarning", () => {
       "Transcription failed: model failed to load.",
     );
   });
+
+  it("caps a long reason so an error payload cannot fill the row", () => {
+    const long = "x".repeat(500);
+    const out = finalizeFailedWarning(new Error(long));
+    const reason = out
+      .replace(/^Transcription failed: /u, "")
+      .replace(/\.$/u, "");
+    expect(reason.length).toBeLessThanOrEqual(240);
+    expect(reason.endsWith("...")).toBe(true);
+  });
+
+  it("keeps only the first line when the reason contains a line feed", () => {
+    expect(finalizeFailedWarning(new Error("first\nsecond"))).toBe(
+      "Transcription failed: first.",
+    );
+  });
 });
