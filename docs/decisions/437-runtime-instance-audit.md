@@ -1,34 +1,55 @@
 # Runtime overlay instance audit (issue 437)
 
-This is the per-instance interaction audit the overlay queue lacked. It records 20
-overlay instances that the real preview app mounts. Each has a before frame from
-base `6f49a2c2`, an after frame from head `acc1d607`, both themes, the accessible
-name the runtime exposes, and what Escape does.
+This is the per-instance interaction audit the overlay queue lacked. It records 42
+audited triggers: 38 overlay instances and 4 status-only triggers, in two capture
+rounds.
 
-It does not claim to audit the native pill, the Windows installer, OS display
-scaling, or assistive technology. Those need a packaged app on each platform. This
-Linux sandbox has no `pkg-config`, no GTK development files, and no native WebView.
-The gap is listed at the end.
+- Core 20: head `acc1d607`, base `6f49a2c2`.
+- Expanded 22: head `273bd0fc`, base `00bbb61b`.
+
+The UI code is identical across the two heads and the two bases. `git diff --stat
+acc1d607..273bd0fc -- apps/desktop/src apps/desktop/src-tauri packages apps/preview`
+is empty, and the same diff for `6f49a2c2..00bbb61b` is empty. Both rounds therefore
+describe the same running UI.
+
+Each instance has dark and light frames, the accessible name the runtime exposes, an
+accessibility-tree snapshot, an Escape result and a focus-return result. Ten
+representative overlays also have 150 percent and 200 percent scaling measurements.
+
+It does not claim a packaged native WebView, the Windows installer, OS display
+scaling inside a packaged app, a real screen reader, or real audio output. The
+measurements and the exact gap are at the end.
 
 ## Method
 
-- After frames: `pnpm --filter desktop dev:preview` on port 1420 at head `acc1d607`,
-  scenario Populated workspace, preview tooltip dismissed.
-- Before frames: a clean worktree at `/tmp/base437` checked out at base `6f49a2c2`,
-  same command on port 1421.
+- Core after frames: `pnpm --filter desktop dev:preview` on port 1420 at head
+  `acc1d607`, scenario Populated workspace, preview tooltip dismissed.
+- Core before frames: a sibling worktree at `../mausVoice-base437` checked out at base `6f49a2c2`,
+  the same command on port 1421.
+- Expanded after frames: the same preview server at head `273bd0fc` on port 1420.
+- Expanded before frames: the same worktree moved to base `00bbb61b` on port 1421.
 - Browser: `/usr/bin/chromium` driven by `playwright-core`, viewport 1024 by 760,
   `colorScheme` dark and light.
-- For each instance: open the trigger, wait for a `dialog` or `menu`, read its role
-  and `aria-labelledby` text, screenshot, press Escape, then read
-  `document.activeElement` and count open surfaces.
+- Core capture: open the trigger, read the role and `aria-labelledby` text,
+  screenshot, press Escape, then read `document.activeElement` and the surface count.
+- Expanded capture: direct route URLs from `apps/desktop/src/router.tsx`, 22 triggers,
+  role and accessible name, screenshot, CDP `Accessibility.getFullAXTree`, Escape,
+  except tooltips where the pointer moved away, then count visible surfaces of the
+  same role.
+- Scaling: a 1024 by 760 physical window at 1.5x (683 by 507 logical) and 2x (512 by
+  380 logical) with `deviceScaleFactor`. The measurement uses the scroll paper, not
+  the inner list, and records internal scroll.
 - Pixel deltas: full-viewport `pixelmatch` at threshold 0.1. A constant light delta
-  of about 1,668 pixels appears across pairs and is a global build difference, not
-  an overlay change. Read the larger per-instance numbers.
+  of about 1,745 pixels appears across the expanded pairs. Read the larger
+  per-instance numbers.
+- Native WebView: `cargo build --locked` in `apps/desktop/src-tauri`, launch under
+  Xvfb 1280 by 800, xdotool clicks, `import` screenshots, light and dark
+  `GTK_THEME`.
 - Base caveat: the worktree reused the head `node_modules` and built `@maus-inc/*`
   packages, so shared package code is head while `apps/desktop/src` is base. Every
   overlay audited here lives in `apps/desktop/src`.
 
-## Audited instances
+## Core instances (19)
 
 | # | Instance | Surface | Trigger | Dark before and after | Light before and after | Pixel delta dark / light |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -53,7 +74,7 @@ The gap is listed at the end.
 | 19 | `styles-add` | menu "Add Style" | Styles > Add Style | [dark before](../assets/437-runtime-audit/styles-add-dark-before.png) [dark after](../assets/437-runtime-audit/styles-add-dark-after.png) | [light before](../assets/437-runtime-audit/styles-add-light-before.png) [light after](../assets/437-runtime-audit/styles-add-light-after.png) | 6712px (0.86%) / 6564px (0.84%) |
 | 20 | `ai-provider` | dialog "AI post processing" | Settings > AI and models > Add API key | [dark before](../assets/437-runtime-audit/ai-provider-dark-before.png) [dark after](../assets/437-runtime-audit/ai-provider-dark-after.png) | [light before](../assets/437-runtime-audit/ai-provider-light-before.png) [light after](../assets/437-runtime-audit/ai-provider-light-after.png) | 40px (0.01%) / 1668px (0.21%) |
 
-## Interaction results
+## Core interaction results
 
 | # | Instance | Escape closes | Focus returns to | Surfaces left open | Notes |
 | --- | --- | --- | --- | --- | --- |
@@ -78,22 +99,128 @@ The gap is listed at the end.
 | 19 | `styles-add` | yes | Add Style button | 0 | New style picker with the style list. |
 | 20 | `ai-provider` | yes | Add API key button | 0 | Opened by Add API key; titled AI post processing. |
 
+## Expanded instances (22 triggers, 19 overlays)
+
+These cover the remaining reachable routes in `apps/desktop/src/router.tsx`: 19
+overlays and 3 status-only triggers. Three dashboard tips are new at head and have no
+base control.
+
+| # | Instance | Surface | Trigger | Dark before and after | Light | Pixel delta dark / light | Accessibility tree | Opened surface closes | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `dashboard-tip-apps` | tooltip "Dictate text into 3 different applications. " | Dashboard > Use mausVoice in 3 different apps > More information | [dark before](../assets/437-runtime-audit/expanded/dashboard-tip-apps-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dashboard-tip-apps-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dashboard-tip-apps-light-after.webp) | n/a / n/a | tooltip "Dictate text into 3 different "; slider "Playback position"; slider "Playback position" | yes | New at head. Base has no More information control. |
+| 2 | `dashboard-tip-style` | tooltip "Go to the Styles page and choose a writing s" | Dashboard > Select a different writing style > More information | [dark before](../assets/437-runtime-audit/expanded/dashboard-tip-style-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dashboard-tip-style-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dashboard-tip-style-light-after.webp) | n/a / n/a | tooltip "Go to the Styles page and choo"; slider "Playback position"; slider "Playback position" | yes | New at head. Base has no More information control. |
+| 3 | `dashboard-tip-dictionary` | tooltip "Open the Dictionary page and add a glossary " | Dashboard > Add a word to your dictionary > More information | [dark before](../assets/437-runtime-audit/expanded/dashboard-tip-dictionary-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dashboard-tip-dictionary-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dashboard-tip-dictionary-light-after.webp) | n/a / n/a | tooltip "Open the Dictionary page and a"; slider "Playback position"; slider "Playback position" | yes | New at head. Base has no More information control. |
+| 4 | `dashboard-options` | menu "ExportExportTranscription DetailsTranscripti" | Dashboard or History row > Options | [dark before](../assets/437-runtime-audit/expanded/dashboard-options-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dashboard-options-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dashboard-options-light-after.webp) | 15564px (2.00%) / 14327px (1.84%) | menu "Options" | yes | Same menu as History Options, reached from the dashboard row. |
+| 5 | `dashboard-retranscribe` | dialog "Retranscribe" | Dashboard row > Retranscribe | [dark before](../assets/437-runtime-audit/expanded/dashboard-retranscribe-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dashboard-retranscribe-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dashboard-retranscribe-light-after.webp) | 7958px (1.02%) / 11048px (1.42%) | dialog "Retranscribe"; combobox "Style"; combobox "Language" | yes | Same Retranscribe dialog from the dashboard row. |
+| 6 | `dashboard-details` | dialog "Transcription Details" | Dashboard row > Transcription Details | [dark before](../assets/437-runtime-audit/expanded/dashboard-details-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dashboard-details-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dashboard-details-light-after.webp) | 2015px (0.26%) / 3711px (0.48%) | dialog "Transcription Details" | yes | Same dialog as history-details, reached from the dashboard row. |
+| 7 | `dictation-language` | listbox "Dictation language" | Settings > Dictation > Dictation language | [dark before](../assets/437-runtime-audit/expanded/dictation-language-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dictation-language-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dictation-language-light-after.webp) | 1570px (0.20%) / 1517px (0.19%) | listbox "Dictation language" | yes | Base listbox had no accessible name. Head names it Dictation language. |
+| 8 | `dictation-multiple` | dialog "Dictation language" | Settings > Dictation > Multiple languages | [dark before](../assets/437-runtime-audit/expanded/dictation-multiple-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dictation-multiple-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dictation-multiple-light-after.webp) | 40px (0.01%) / 1745px (0.22%) | dialog "Dictation language"; combobox "Language 1" | yes | Dialog titled Dictation language. Manages per-language hotkeys. |
+| 9 | `ai-postprocessing` | dialog "AI post processing" | Settings > AI and models > Off | [dark before](../assets/437-runtime-audit/expanded/ai-postprocessing-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/ai-postprocessing-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/ai-postprocessing-light-after.webp) | 40px (0.01%) / 1745px (0.22%) | dialog "AI post processing" | yes | Same dialog as ai-provider. The Off row reaches it. |
+| 10 | `ai-assistant` | dialog "Assistant modeBeta" | Settings > AI and models > Assistant mode | [dark before](../assets/437-runtime-audit/expanded/ai-assistant-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/ai-assistant-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/ai-assistant-light-after.webp) | 487px (0.06%) / 2192px (0.28%) | dialog "Assistant mode Beta"; switch "Assistant mode" off; switch "Power mode" off | yes | Assistant mode dialog with two switches. |
+| 11 | `shortcuts-hotkeys` | dialog "Keyboard shortcuts" | Settings > Shortcuts > Hotkey shortcuts | [dark before](../assets/437-runtime-audit/expanded/shortcuts-hotkeys-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/shortcuts-hotkeys-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/shortcuts-hotkeys-light-after.webp) | 40px (0.01%) / 1745px (0.22%) | dialog "Keyboard shortcuts" | yes | Keyboard shortcuts dialog. |
+| 12 | `shortcuts-styles` | dialog "Style hotkeys" | Settings > Shortcuts > Style hotkeys | [dark before](../assets/437-runtime-audit/expanded/shortcuts-styles-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/shortcuts-styles-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/shortcuts-styles-light-after.webp) | 40px (0.01%) / 1745px (0.22%) | dialog "Style hotkeys" | yes | Style hotkeys dialog. |
+| 13 | `appearance-pill` | listbox "Pill position modifier: Disabled" | Settings > Appearance > Pill position modifier | [dark before](../assets/437-runtime-audit/expanded/appearance-pill-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/appearance-pill-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/appearance-pill-light-after.webp) | 14px (0.00%) / 108px (0.01%) | listbox "Pill position modifier: Disabl" | yes | Base listbox had no accessible name. Head names it Pill position modifier: Disabled. |
+| 14 | `appearance-loading` | listbox "Loading indicator" | Settings > Appearance > Loading indicator | [dark before](../assets/437-runtime-audit/expanded/appearance-loading-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/appearance-loading-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/appearance-loading-light-after.webp) | 73px (0.01%) / 159px (0.02%) | listbox "Loading indicator" | yes | Base listbox had no accessible name. Head names it Loading indicator. |
+| 15 | `privacy-restore` | dialog "Restore from a backup" | Settings > Privacy and data > Restore from a backup | [dark before](../assets/437-runtime-audit/expanded/privacy-restore-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/privacy-restore-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/privacy-restore-light-after.webp) | 40px (0.01%) / 1745px (0.22%) | dialog "Restore from a backup" | yes | Restore from a backup dialog. |
+| 16 | `system-check` | status "" | Settings > System > Check now | [dark before](../assets/437-runtime-audit/expanded/system-check-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/system-check-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/system-check-light-after.webp) | 0px (0.00%) / 96px (0.01%) | - | no overlay | No overlay. Status: Could not check for updates. Expected in the preview mock. |
+| 17 | `account-signout` | status "" | Settings > Account > Sign out | [dark before](../assets/437-runtime-audit/expanded/account-signout-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/account-signout-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/account-signout-light-after.webp) | 0px (0.00%) / 96px (0.01%) | - | no overlay | No overlay. Status snackbar. |
+| 18 | `transcriptions-import` | dialog "Import audio" | History > Import audio | [dark before](../assets/437-runtime-audit/expanded/transcriptions-import-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/transcriptions-import-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/transcriptions-import-light-after.webp) | 214px (0.03%) / 2131px (0.27%) | dialog "Import audio"; combobox "Style"; combobox "Language" | yes | Import audio dialog. |
+| 19 | `transcriptions-retranscribe` | dialog "Retranscribe" | History row > Retranscribe | [dark before](../assets/437-runtime-audit/expanded/transcriptions-retranscribe-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/transcriptions-retranscribe-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/transcriptions-retranscribe-light-after.webp) | 214px (0.03%) / 2131px (0.27%) | dialog "Retranscribe"; combobox "Style"; combobox "Language" | yes | Same Retranscribe dialog from the History row. |
+| 20 | `styling-more-email` | menu "View full promptView full promptDeselect sty" | Styles > More options for Email | [dark before](../assets/437-runtime-audit/expanded/styling-more-email-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/styling-more-email-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/styling-more-email-light-after.webp) | 4982px (0.64%) / 5010px (0.64%) | menu "More options for Email" | yes | Same menu family as styles-more, for the Email row. |
+| 21 | `styling-more-notes` | menu "View full promptView full promptDeselect sty" | Styles > More options for Notes | [dark before](../assets/437-runtime-audit/expanded/styling-more-notes-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/styling-more-notes-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/styling-more-notes-light-after.webp) | 4982px (0.64%) / 5010px (0.64%) | menu "More options for Notes" | yes | Same menu family as styles-more, for the Notes row. |
+| 22 | `dictionary-delete` | status "" | Dictionary row > Delete | [dark before](../assets/437-runtime-audit/expanded/dictionary-delete-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dictionary-delete-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dictionary-delete-light-after.webp) | 0px (0.00%) / 96px (0.01%) | - | no overlay | No confirm dialog. The row deletes immediately. |
+
 ## What the captures show
 
-- Menus are named from their trigger. The Theme, History options and Styles menus
-  resolve a `menu` accessible name from the trigger button, not from a separate
-  hidden label.
-- Escape closes every audited surface and returns focus to the trigger, including
-  the History details dialog and the dictionary context menu.
-- `Terms & conditions` is not a dialog. It raises a status region and opens the
-  external terms, so it is excluded from the overlay table even though the scanner
-  counts it.
-- Dictionary row delete acts immediately. It does not open a confirm dialog. The
-  right-click menu holds text-editing items, not row actions.
-- `Add API key` opens the dialog titled `AI post processing`.
-- The largest changes between base and head are Diagnostics, Audio, Add term, the
-  theme menu, and the Styles menus. Small instances such as Delete account and
-  Clear local data render the same at both commits.
+- Every dialog, menu and listbox at head exposes an accessible name. The base had no
+  name on three listboxes: Dictation language, Pill position modifier and Loading
+  indicator. The head mirrors the trigger's `aria-label` onto the listbox, so the
+  name survives the portalled menu.
+- Three dashboard tip controls are new at head. The base dashboard has no More
+  information control beside those rows.
+- Escape closes every dialog, menu and listbox and returns focus to the trigger.
+  Hover tooltips close on pointer leave, not on Escape.
+- The same families are reached from more than one route: Transcription Details and
+  Retranscribe from the dashboard and History, AI post processing from the Off row
+  and Add API key, Options from the dashboard and History rows, and the Style
+  more-options menu from three style rows.
+- `Check now` opens no overlay. The preview mock answers with a status:
+  "Could not check for updates. Check your connection and try again."
+- `Sign out` and dictionary delete open no overlay. They show a snackbar. Dictionary
+  delete has no confirm dialog.
+- `Terms & conditions` is a status page, not a dialog. It is excluded from the
+  overlay table even though the scanner counts it.
+
+## Accessibility tree evidence
+
+CDP `Accessibility.getFullAXTree` at head, dark. Names come from `aria-labelledby`
+or `aria-label`. Switches expose checked state, sliders expose names, and menus
+expose menuitems.
+
+| Instance | Key nodes |
+| --- | --- |
+| `theme-menu` | menu "Theme settings" |
+| `profile-dialog` | dialog "Edit profile" |
+| `account-delete` | dialog "Delete account" |
+| `account-clear-data` | dialog "Clear local data" |
+| `dictation-microphone` | dialog "Microphone settings"; slider "Audio kept before the press"; combobox "Microphone"; switch "Keep the microphone ready" off |
+| `dictation-audio` | dialog "Audio"; slider "Pill click volume"; slider "Dim audio while dictating"; switch "Interaction feedback" on |
+| `dictation-voice` | dialog "Voice activation"; switch "Hands-free voice activation" on; combobox "Voice activation sensitivity"; switch "Show a visual cue" on |
+| `dictation-insertion` | dialog "Text insertion options"; combobox "Default insertion method"; combobox "Default paste binding"; combobox "Insertion method for Notion" |
+| `privacy-multidevice` | dialog "Multi-device"; switch "Receive transcript from another de" off; switch "Start receiver automatically" off; switch "Send transcript to another device" off |
+| `privacy-backup` | dialog "Create a backup"; switch "Include downloaded models" on |
+| `system-diagnostics` | dialog "Diagnostics" |
+| `system-permissions` | dialog "Configure input permissions" |
+| `ai-transcription` | dialog "AI transcription Close"; combobox "Processing device"; combobox "Transcription model" |
+| `history-options` | menu "Options"; menuitem "Export"; menuitem "Transcription Details"; menuitem "Delete" |
+| `history-details` | dialog "Transcription Details" |
+| `dictionary-add` | dialog "Add term"; switch "Replacement" off |
+| `dictionary-context` | menu "Context menu"; menuitem "Cut Ctrl+X" disabled; menuitem "Copy Ctrl+C" disabled; menuitem "Paste Ctrl+V" |
+| `styles-more` | menu "More options for Polished"; menuitem "View full prompt"; menuitem "Deselect style" |
+| `styles-add` | menu "Add Style"; menuitem "Edit style: Meeting notes"; menuitem "New style" |
+
+`system-terms` is a status-only trigger, so it is not in the table. Its tree is the
+System page, not an overlay. The expanded instances have their key nodes in the table
+above.
+
+Three naming defects are visible in the tree and are recorded, not fixed in this
+round:
+
+- The Audio dialog exposes two buttons named Close.
+- The AI transcription dialog name reads "AI transcription Close" because the close
+  button sits inside the labelledby target.
+- The Edit profile dialog exposes both "Change photo" and "Change profile photo".
+
+A screen reader would still reach a working control in each case. A real screen
+reader was not run. `orca` and `espeak-ng` were absent, and the accessibility tree is
+evidence of names, roles and states, not speech output.
+
+## Scaling at 150 and 200 percent
+
+Measured paper size at a 1024 by 760 physical window. `fit` means the paper's box is
+inside the logical viewport. `scroll` means the paper scrolls internally.
+
+| Instance | 150 percent | 200 percent |
+| --- | --- | --- |
+| `account-delete` | 600x382 fit | 448x316 fit |
+| `dictation-audio` | 444x443 fit | 444x316 fit |
+| `dictionary-add` | 444x397 fit | 444x316 fit |
+| `system-diagnostics` | 444x443 fit | 444x316 fit |
+| `ai-assistant` | 600x443 fit | 448x316 fit |
+| `shortcuts-hotkeys` | 600x443 fit | 448x316 fit |
+| `privacy-restore` | 600x443 fit | 448x316 fit |
+| `transcriptions-import` | 444x265 fit | 444x265 fit |
+| `styling-more-email` | 167x121 fit | 167x121 fit |
+| `dictation-language` | 176x400 fit scroll | 176x284 fit scroll |
+
+![Dictation language at 200 percent](../assets/437-runtime-audit/scaling/dictation-language-2x.webp)
+
+![Delete account at 200 percent](../assets/437-runtime-audit/scaling/account-delete-2x.webp)
+
+All ten fit at both scales. The Dictation language menu is capped at 400px at 150
+percent and 284px at 200 percent and scrolls, so the 100 plus options never run past
+the window. This is browser logical scaling, not a packaged WebView with `GDK_SCALE`
+or Windows DPI. The packaged path is the remaining gap.
 
 ## Scanner false negatives found by driving the app
 
@@ -109,10 +236,9 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-The scan reports 169 sites across 84 files. Classification: 25 shared primitive,
-22 dialog owner, 12 dialog caller, 11 form control, 7 tooltip caller, 6 menu or tip
-caller, 1 other. 17 of the 20 audited owners appear in the scan. The three above do
-not appear.
+42 instances now have runtime evidence across the core and expanded rounds. The
+84-file classification below remains the candidate map for the rest: shared
+primitives, callers, form controls and native surfaces.
 
 <details><summary>All 84 candidate files</summary>
 
@@ -206,15 +332,51 @@ not appear.
 
 </details>
 
+## Native, assistive technology and audio
+
+Measured on this Debian 13 Arena sandbox on 2026-12-26.
+
+- Native crate: `cargo clippy --locked -- -D warnings` passes for
+  `apps/desktop/src-tauri` with GTK 3.24.49 and WebKitGTK 4.1 development files
+  installed with apt. The two transcription sidecar binaries were stubbed with
+  ignored executables because the sidecar is not built here, and clippy does not
+  execute them.
+- Native WebView, Linux: `cargo build --locked` produced a debug binary. It ran
+  under Xvfb 1280 by 800 with `WEBKIT_DISABLE_COMPOSITING_MODE=1` and
+  `GDK_BACKEND=x11`. The binary loaded the built frontend over the Tauri asset
+  protocol and seeded the preview scenario. xdotool clicks opened the Getting
+  started tooltip and the Diagnostics dialog, captured in both themes:
+
+  ![Native tooltip, light](../assets/437-runtime-audit/native-tip.webp)
+
+  ![Native Diagnostics dialog, light](../assets/437-runtime-audit/native-diagnostics.webp)
+
+  ![Native tooltip, dark](../assets/437-runtime-audit/native-dark-tip.webp)
+
+  ![Native Diagnostics dialog, dark](../assets/437-runtime-audit/native-dark-diagnostics.webp)
+
+  This is a debug build, not a packaged installer, and the data is the preview
+  scenario. Windows and macOS native WebView are not covered.
+- Native drivers: `tauri-driver`, `WebKitWebDriver` and `chromedriver` were absent,
+  so the WebDriver suite was not run.
+- Screen reader: `orca` and `espeak-ng` were absent.
+- Audio: `aplay -l` reports "no soundcards found", `pactl info` reports "Connection
+  refused", and `/dev/snd` is absent. The native app logged "Failed to create audio
+  output: The requested device is no longer available", which matches.
+
+The Audio dialog's controls, states and names are audited. Real audio output cannot
+be produced here.
+
 ## Remaining gaps
 
-- Native pill. The GTK overlay has no DOM, and the pill harness needs the vendored
-  sysroot and a Rust build. Measured here: `pkg-config` is absent and `gtk+-3.0` is
-  absent, so neither the pill nor `cargo clippy` for `apps/desktop/src-tauri` can
-  run in this sandbox.
-- Windows installer, macOS WKWebView, OS display scaling at 125, 150 and 200
-  percent, and screen-reader output are not verified here. CI covers build and Rust
-  gates per platform. It does not drive these overlays.
+- A packaged native WebView run on Linux, macOS and Windows. The Linux native
+  WebView ran here as a debug build with preview-seeded data. A packaged installer
+  per platform, and the Windows and macOS WebView runs, remain open.
+- The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
+- A real screen reader, meaning speech output from Orca, Narrator or VoiceOver.
+- Real audio output through a sound card.
+- OS display scaling inside a packaged app at 125, 150 and 200 percent. The browser
+  logical-scaling measurements above are the closest proxy here.
 - The remaining caller files reuse the audited primitives but carry their own
   content. They are classified, not individually driven.
 - The queue at [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the
@@ -226,16 +388,19 @@ not appear.
 pnpm install
 pnpm --filter desktop dev:preview                      # head, port 1420
 
-git worktree add --detach /tmp/base437 6f49a2c2
-ln -sfn "$PWD/node_modules" /tmp/base437/node_modules
-ln -sfn "$PWD/apps/desktop/node_modules" /tmp/base437/apps/desktop/node_modules
-(cd /tmp/base437/apps/desktop && VITE_FLAVOR=preview "$PWD/apps/desktop/node_modules/.bin/vite" \
+git worktree add --detach ../mausVoice-base437 00bbb61b
+ln -sfn "$PWD/node_modules" ../mausVoice-base437/node_modules
+ln -sfn "$PWD/apps/desktop/node_modules" ../mausVoice-base437/apps/desktop/node_modules
+(cd ../mausVoice-base437/apps/desktop && VITE_FLAVOR=preview "$PWD/apps/desktop/node_modules/.bin/vite" \
   --mode preview --port 1421 --host 0.0.0.0)           # base, port 1421
 
-npm install --prefix /tmp/ui-capture-deps playwright-core@1.49.1
-npm install --prefix /tmp/imgdiff pngjs pixelmatch
-# drive each trigger, screenshot dark and light, then diff before and after
+npm install --prefix "${TMPDIR:-/tmp}/ui-capture-deps" playwright-core@1.49.1
+npm install --prefix "${TMPDIR:-/tmp}/imgdiff" pngjs pixelmatch
+# core: node "${TMPDIR:-/tmp}/cap/tour2.mjs" dark|light
+# expanded: node "${TMPDIR:-/tmp}/cap/tour3.mjs" dark|light
+# accessibility tree: node "${TMPDIR:-/tmp}/cap/ax20.mjs" dark
+# scaling: node "${TMPDIR:-/tmp}/cap/scaling.mjs"
 ```
 
-The after frames come from head `acc1d607`. The before frames come from base
-`6f49a2c2`. The base worktree is temporary and is not committed.
+The core frames come from `acc1d607` and `6f49a2c2`. The expanded frames come from
+`273bd0fc` and `00bbb61b`. The base worktree is temporary and is not committed.

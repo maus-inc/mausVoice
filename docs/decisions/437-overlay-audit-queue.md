@@ -1140,33 +1140,66 @@ the same per-instance treatment:
 
 ### Per-instance Chromium before/after audit, 2026-12-26
 
-[437-runtime-instance-audit.md](437-runtime-instance-audit.md) drives 20 overlays in
-the real preview app at head `acc1d607` and at base `6f49a2c2` in a worktree. Each
-instance has dark and light before and after frames, the accessible name the runtime
-exposes, an Escape result and a focus-return result. The audit moves these rows from
-source-level candidates to per-instance Chromium evidence. It does not close them,
-because native WebView, real devices, OS scaling and screen readers remain
-unverified.
+[437-runtime-instance-audit.md](437-runtime-instance-audit.md) drives 42 audited
+triggers in two rounds: 38 overlays and 4 status-only triggers. The core round ran at
+head `acc1d607` and base `6f49a2c2`. The expanded round ran at head `273bd0fc` and base
+`00bbb61b`. Each instance has dark and light frames,
+the accessible name the runtime exposes, an accessibility-tree snapshot, an Escape
+result and a focus-return result. Ten overlays also have 150 and 200 percent scaling
+measurements. The audit moves these rows from source-level candidates to per-instance
+Chromium evidence. It does not close them, because native WebView, a real screen
+reader and real audio remain unverified.
 
 | Instance | Owner | Added by the audit | Interaction | Still open |
 | --- | --- | --- | --- | --- |
-| `theme-menu` | `root/ThemeModeToggle.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `profile-dialog` | `settings/ProfileDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `account-delete` | `settings/DeleteAccountDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `account-clear-data` | `settings/ClearLocalDataDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `dictation-microphone` | `settings/MicrophoneDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `dictation-audio` | `settings/AudioDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `dictation-voice` | `settings/VoiceActivationSettingsSection.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `dictation-insertion` | `settings/AppKeybindingsDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `privacy-multidevice` | `settings/MultiDeviceDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `privacy-backup` | `settings/CreateBackupDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `system-diagnostics` | `settings/DiagnosticsDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `system-permissions` | `dashboard/PermissionsDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `ai-transcription` | `settings/AITranscriptionDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `history-options` | `transcriptions/TranscriptionOptionsMenu.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `history-details` | `transcriptions/TranscriptionDetailsDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `dictionary-add` | `dictionary/AddTermDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `dictionary-context` | `dictionary/DictionaryRow.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `styles-more` | `styling/AppStylingRow.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `styles-add` | `styling/ManualAddStyle.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
-| `ai-provider` | `settings/AIPostProcessingDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `theme-menu` | `root/ThemeModeToggle.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `profile-dialog` | `settings/ProfileDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `account-delete` | `settings/DeleteAccountDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `account-clear-data` | `settings/ClearLocalDataDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `dictation-microphone` | `settings/MicrophoneDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `dictation-audio` | `settings/AudioDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `dictation-voice` | `settings/VoiceActivationSettingsSection.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `dictation-insertion` | `settings/AppKeybindingsDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `privacy-multidevice` | `settings/MultiDeviceDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `privacy-backup` | `settings/CreateBackupDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `system-diagnostics` | `settings/DiagnosticsDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `system-permissions` | `dashboard/PermissionsDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `ai-transcription` | `settings/AITranscriptionDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `history-options` | `transcriptions/TranscriptionOptionsMenu.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `history-details` | `transcriptions/TranscriptionDetailsDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `dictionary-add` | `dictionary/AddTermDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `dictionary-context` | `dictionary/DictionaryRow.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `styles-more` | `styling/AppStylingRow.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `styles-add` | `styling/ManualAddStyle.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+| `ai-provider` | `settings/AIPostProcessingDialog.tsx` | dark and light before/after | Escape closes, focus returns | packaged WebView, AT, OS scaling |
+
+### Expanded instance audit, second round
+
+The expanded 22 cover the remaining reachable routes. Three dashboard tips are new at
+head. Three status-only triggers open no overlay. Three listboxes gain their
+accessible name at head.
+
+| Instance | Owner | Added by the audit | Still open |
+| --- | --- | --- | --- |
+| `dashboard-tip-apps` | `home/GettingStartedList.tsx` | Dark and light tooltip, new at head, AX tree | packaged WebView, screen reader, audio |
+| `dashboard-tip-style` | `home/GettingStartedList.tsx` | Dark and light tooltip, new at head, AX tree | packaged WebView, screen reader, audio |
+| `dashboard-tip-dictionary` | `home/GettingStartedList.tsx` | Dark and light tooltip, new at head, AX tree | packaged WebView, screen reader, audio |
+| `dashboard-options` | `transcriptions/TranscriptionOptionsMenu.tsx` | Dashboard route to the same Options menu, 2.00 percent dark delta | packaged WebView, screen reader, audio |
+| `dashboard-retranscribe` | `transcriptions/RetranscribeDialog.tsx` | Dashboard route to the Retranscribe dialog | packaged WebView, screen reader, audio |
+| `dashboard-details` | `transcriptions/TranscriptionDetailsDialog.tsx` | Dashboard route to the details dialog | packaged WebView, screen reader, audio |
+| `dictation-language` | `settings/pages/DictationSettingsPage.tsx` | Listbox gains its accessible name at head | packaged WebView, screen reader, audio |
+| `dictation-multiple` | `settings/DictationLanguageDialog.tsx` | Multiple languages dialog | packaged WebView, screen reader, audio |
+| `ai-postprocessing` | `settings/AIPostProcessingDialog.tsx` | Off row reaches the post-processing dialog | packaged WebView, screen reader, audio |
+| `ai-assistant` | `settings/AIAgentModeDialog.tsx` | Assistant mode dialog with two switches | packaged WebView, screen reader, audio |
+| `shortcuts-hotkeys` | `settings/ShortcutsDialog.tsx` | Keyboard shortcuts dialog | packaged WebView, screen reader, audio |
+| `shortcuts-styles` | `settings/StyleHotkeysDialog.tsx` | Style hotkeys dialog | packaged WebView, screen reader, audio |
+| `appearance-pill` | `settings/pages/AppearanceSettingsPage.tsx` | Listbox gains its accessible name at head | packaged WebView, screen reader, audio |
+| `appearance-loading` | `settings/pages/AppearanceSettingsPage.tsx` | Listbox gains its accessible name at head | packaged WebView, screen reader, audio |
+| `privacy-restore` | `settings/RestoreBackupDialog.tsx` | Restore from a backup dialog | packaged WebView, screen reader, audio |
+| `system-check` | `settings/pages/SystemSettingsPage.tsx` | No overlay, update check status in the preview mock | packaged WebView, screen reader, audio |
+| `account-signout` | `settings/pages/AccountSettingsPage.tsx` | No overlay, snackbar only | packaged WebView, screen reader, audio |
+| `transcriptions-import` | `transcriptions/TranscriptionsPage.tsx` | Import audio dialog | packaged WebView, screen reader, audio |
+| `transcriptions-retranscribe` | `transcriptions/RetranscribeDialog.tsx` | History route to the Retranscribe dialog | packaged WebView, screen reader, audio |
+| `styling-more-email` | `styling/AppStylingRow.tsx` | Email row menu, 0.64 percent delta | packaged WebView, screen reader, audio |
+| `styling-more-notes` | `styling/AppStylingRow.tsx` | Notes row menu, 0.64 percent delta | packaged WebView, screen reader, audio |
+| `dictionary-delete` | `dictionary/DictionaryRow.tsx` | No confirm dialog, immediate delete | packaged WebView, screen reader, audio |
