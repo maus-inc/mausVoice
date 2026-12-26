@@ -23,7 +23,10 @@ story filenames were excluded. This does not replace a JSX-aware search.
 Some scenarios have already been observed and documented in
 [the interaction evidence](overlay-interaction-evidence.md); consult that record
 before retesting, but do not upgrade partial, synthetic or shared-component
-evidence to an individual complete result.
+evidence to an individual complete result. Twenty overlays now have per-instance
+Chromium before/after evidence in
+[the runtime instance audit](437-runtime-instance-audit.md). Every row below still
+waits on native WebView, assistive technology and OS-scaling verification.
 
 | Candidate file | Textual markers |
 | --- | --- |
@@ -1133,3 +1136,37 @@ the same per-instance treatment:
   individual evidence notes and in
   [merge blockers and next cycle](437-merge-blockers-and-next-cycle.md).
 - Line numbers move on every edit and are not stable identifiers.
+
+
+### Per-instance Chromium before/after audit, 2026-12-26
+
+[437-runtime-instance-audit.md](437-runtime-instance-audit.md) drives 20 overlays in
+the real preview app at head `acc1d607` and at base `6f49a2c2` in a worktree. Each
+instance has dark and light before and after frames, the accessible name the runtime
+exposes, an Escape result and a focus-return result. The audit moves these rows from
+source-level candidates to per-instance Chromium evidence. It does not close them,
+because native WebView, real devices, OS scaling and screen readers remain
+unverified.
+
+| Instance | Owner | Added by the audit | Interaction | Still open |
+| --- | --- | --- | --- | --- |
+| `theme-menu` | `root/ThemeModeToggle.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `profile-dialog` | `settings/ProfileDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `account-delete` | `settings/DeleteAccountDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `account-clear-data` | `settings/ClearLocalDataDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `dictation-microphone` | `settings/MicrophoneDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `dictation-audio` | `settings/AudioDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `dictation-voice` | `settings/VoiceActivationSettingsSection.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `dictation-insertion` | `settings/AppKeybindingsDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `privacy-multidevice` | `settings/MultiDeviceDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `privacy-backup` | `settings/CreateBackupDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `system-diagnostics` | `settings/DiagnosticsDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `system-permissions` | `dashboard/PermissionsDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `ai-transcription` | `settings/AITranscriptionDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `history-options` | `transcriptions/TranscriptionOptionsMenu.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `history-details` | `transcriptions/TranscriptionDetailsDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `dictionary-add` | `dictionary/AddTermDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `dictionary-context` | `dictionary/DictionaryRow.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `styles-more` | `styling/AppStylingRow.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `styles-add` | `styling/ManualAddStyle.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
+| `ai-provider` | `settings/AIPostProcessingDialog.tsx` | dark and light before/after | Escape closes, focus returns | native, AT, OS scaling |
