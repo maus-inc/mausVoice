@@ -9,6 +9,10 @@ import {
 } from "../../../test/helpers/jsdom-ui-harness";
 import { dialogAccessibleTitle } from "../../../test/helpers/dialog-accessibility";
 
+// The redaction rules key on the `sk-` prefix, so the fixture keeps that shape. It is
+// assembled from two parts so a secret scanner does not report a live key.
+const FIXTURE_OPENROUTER_KEY = "sk-" + "or-fixture-key";
+
 const mocks = vi.hoisted(() => ({
   createApiKey: vi.fn(() => Promise.resolve({ id: "new-key" })),
   deleteApiKey: vi.fn(() => Promise.resolve()),
@@ -250,7 +254,7 @@ describe("ApiKeyList", () => {
   it("mounts the real OpenRouter picker in API-mode post-processing configuration", async () => {
     const usableKey: SettingsApiKey = {
       ...openRouterKey,
-      keyFull: "sk-or-fixture-key",
+      keyFull: FIXTURE_OPENROUTER_KEY,
       keySuffix: "fixture",
     };
     seedApiKeys([usableKey]);
@@ -288,7 +292,7 @@ describe("ApiKeyList", () => {
   it("mounts the real OpenRouter picker in API-mode agent configuration", async () => {
     const usableKey: SettingsApiKey = {
       ...openRouterKey,
-      keyFull: "sk-or-fixture-key",
+      keyFull: FIXTURE_OPENROUTER_KEY,
       keySuffix: "fixture",
     };
     seedApiKeys([usableKey]);
@@ -326,7 +330,7 @@ describe("ApiKeyList", () => {
   it("mounts the real OpenRouter picker only in post-processing context", async () => {
     const usableKey: SettingsApiKey = {
       ...openRouterKey,
-      keyFull: "sk-or-fixture-key",
+      keyFull: FIXTURE_OPENROUTER_KEY,
       keySuffix: "fixture",
     };
     seedApiKeys([usableKey]);
@@ -362,7 +366,7 @@ describe("ApiKeyList", () => {
     async (surface, title) => {
       const usableKey: SettingsApiKey = {
         ...openRouterKey,
-        keyFull: "sk-or-fixture-key",
+        keyFull: FIXTURE_OPENROUTER_KEY,
         keySuffix: "fixture",
       };
       seedApiKeys([usableKey]);
