@@ -6,6 +6,8 @@ import {
   readRepoSource,
 } from "../../test/helpers/rust-source.utils";
 
+const SHARED_REVIEW_ACTIONS = "packages/rust_pill_shared/src/review_actions.rs";
+
 /**
  * Contract: the review surface behaves the same on all three native pills.
  *
@@ -83,21 +85,22 @@ describe("native pill review surface", () => {
     "sends the entry text as typed on $platform",
     ({ crate }) => {
       const input = readRepoSource(`${crate}/src/input.rs`);
-      // The GTK pill factors the decision out so it can be tested against an
-      // injected `send`, so the contract is asserted against whichever function
-      // holds the logic rather than against a fixed name.
+      // The GTK and Windows pills share one implementation so it can be tested
+      // against an injected `send`. The contract follows the logic to the shared
+      // module and checks that each crate still routes its entry through it.
       const isMac = crate === "packages/rust_macos_pill";
       const submit = isMac
         ? extractRustBlock(input, "fn submit_entry_with(")
         : extractRustBlock(
-            input,
+            readRepoSource(SHARED_REVIEW_ACTIONS),
             "fn submit_entry_inner(",
-            "pub(crate) fn submit_entry(",
           );
       if (isMac) {
         const caller = extractRustBlock(input, "pub(crate) fn submit_entry(");
         expect(caller).toContain("submit_entry_with(");
         expect(caller).toContain("&state.entry_text");
+      } else {
+        expect(input).toContain("submit_entry_inner");
       }
       expect(submit).toContain(
         isMac ? "entry.borrow().clone()" : "entry_text.borrow().clone()",
@@ -110,7 +113,11 @@ describe("native pill review surface", () => {
 
   it("clears the GTK entry text only when the desktop received it", () => {
     const input = readRepoSource("packages/rust_gtk_pill/src/input.rs");
-    const submit = extractRustBlock(input, "fn submit_entry_inner(");
+    expect(input).toContain("submit_entry_inner");
+    const submit = extractRustBlock(
+      readRepoSource(SHARED_REVIEW_ACTIONS),
+      "fn submit_entry_inner(",
+    );
 
     // A failed write means the pipe is gone, so the one copy of the user's text
     // must survive: clearing it would destroy a transcript nothing can re-send.
@@ -127,7 +134,11 @@ describe("native pill review surface", () => {
 
   it("clears the Windows entry text only when the desktop received it", () => {
     const input = readRepoSource("packages/rust_windows_pill/src/input.rs");
-    const submit = extractRustBlock(input, "fn submit_entry_inner(");
+    expect(input).toContain("submit_entry_inner");
+    const submit = extractRustBlock(
+      readRepoSource(SHARED_REVIEW_ACTIONS),
+      "fn submit_entry_inner(",
+    );
 
     // The Windows pill used to clear the entry unconditionally, so a write that
     // never reached the desktop destroyed the user's only copy of an edited
