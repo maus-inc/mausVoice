@@ -5,6 +5,8 @@ import {
   accent,
   activityHeatmap,
   lightSecondary,
+  surfaceAlpha,
+  surfaceAlphaVar,
   surfaces,
   text,
 } from "./palette";
@@ -130,5 +132,28 @@ describe("light material system", () => {
       "#CA6D39",
       "#EF8F50",
     ]);
+  });
+});
+
+describe("surface alpha helpers", () => {
+  it("shows the silent black the parameter types now block", () => {
+    // parseInt reads a var() reference as NaN and NaN >> 16 is 0, so this
+    // returned opaque black rather than the palette colour it named.
+    // @ts-expect-error surfaceAlpha takes a literal hex, not a var() reference
+    expect(surfaceAlpha("var(--app-palette-level1)", 0.5)).toBe(
+      "rgba(0, 0, 0, 0.5)",
+    );
+    // A name without its leading dashes builds a declaration the engine drops.
+    // @ts-expect-error surfaceAlphaVar takes a registered property name
+    expect(surfaceAlphaVar("app-scrollbar-thumb", 0.5)).toBe(
+      "color-mix(in srgb, var(app-scrollbar-thumb) 50%, transparent)",
+    );
+  });
+
+  it("reads a literal and a variable each with its own helper", () => {
+    expect(surfaceAlpha("#000000", 0.5)).toBe("rgba(0, 0, 0, 0.5)");
+    expect(surfaceAlphaVar("--app-palette-level1", 0.62)).toBe(
+      "color-mix(in srgb, var(--app-palette-level1) 62%, transparent)",
+    );
   });
 });

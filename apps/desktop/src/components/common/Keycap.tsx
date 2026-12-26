@@ -4,7 +4,7 @@
  * Sized down for in-row badges (min 22 vs demo 64).
  */
 import { Box, type BoxProps } from "@mui/material";
-import { darkInk, highlight, ink } from "../../styles/palette";
+import { keycap, keycapPressed } from "../../styles/shadows";
 
 export type KeycapProps = BoxProps<"span">;
 
@@ -35,25 +35,16 @@ export function Keycap({ sx, children, ...props }: KeycapProps) {
           lineHeight: 1,
           color: "text.primary",
           backgroundColor: theme.vars.palette.level1,
-          boxShadow: [
-            `inset 0 1px 0 ${highlight(0.7)}`,
-            `inset 0 -2px 0 ${ink(0.1)}`,
-            `0 1px 0 ${ink(0.06)}`,
-          ].join(", "),
+          boxShadow: keycap.light,
           "&:active": {
             transform: "translateY(2px)",
-            boxShadow: [
-              `inset 0 1px 0 ${highlight(0.7)}`,
-              `inset 0 -1px 0 ${ink(0.1)}`,
-            ].join(", "),
+            boxShadow: keycapPressed.light,
           },
           ...theme.applyStyles("dark", {
-            boxShadow: [
-              `inset 0 1px 0 ${highlight(0.08)}`,
-              `inset 0 -2px 0 ${darkInk(0.45)}`,
-            ].join(", "),
+            boxShadow: keycap.dark,
             "&:active": {
               transform: "translateY(2px)",
+              boxShadow: keycapPressed.dark,
             },
           }),
         }),

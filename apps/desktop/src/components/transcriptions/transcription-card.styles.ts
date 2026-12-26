@@ -1,10 +1,11 @@
 import type { Theme } from "@mui/material/styles";
 import type { SystemStyleObject } from "@mui/system";
 import { cssTransition } from "../../styles/motion";
-import { highlight, ink, surfaceAlpha, surfaces } from "../../styles/palette";
+import type { ColorVariable } from "../../styles/palette";
+import { inkVar, surfaceAlphaVar } from "../../styles/palette";
 
-const hoverGradient = (surfaceHex: string) =>
-  `linear-gradient(180deg, ${surfaceAlpha(surfaceHex, 0)} 0%, ${surfaceAlpha(surfaceHex, 1)} 62%, ${surfaceHex} 100%)`;
+const hoverGradient = (surfaceVariable: ColorVariable) =>
+  `linear-gradient(180deg, ${surfaceAlphaVar(surfaceVariable, 0)} 0%, ${surfaceAlphaVar(surfaceVariable, 1)} 62%, var(${surfaceVariable}) 100%)`;
 
 const dividerFadeGradient = (solidColor: string, fadeColor: string) =>
   `linear-gradient(90deg, ${fadeColor} 0%, ${solidColor} 22%, ${solidColor} 78%, ${fadeColor} 100%)`;
@@ -38,16 +39,11 @@ export const transcriptionCardSx = (
     pointerEvents: "none",
     opacity: 0,
     transition: cssTransition("opacity"),
-    background: hoverGradient(surfaces.light.level1),
+    background: hoverGradient("--app-palette-level1"),
   },
   "&:hover::before, &[data-menu-open='true']::before": {
     opacity: 1,
   },
-  ...theme.applyStyles("dark", {
-    "&::before": {
-      background: hoverGradient(surfaces.dark.level1),
-    },
-  }),
 });
 
 /**
@@ -112,18 +108,13 @@ export const transcriptClickLayerSx: SystemStyleObject<Theme> = {
  * the divider stays centered beneath the card without running full-bleed
  * across the reading column.
  */
-export const transcriptionDividerSx = (
-  theme: Theme,
-): SystemStyleObject<Theme> => ({
+export const transcriptionDividerSx = (): SystemStyleObject<Theme> => ({
   "&.MuiDivider-root": {
     margin: "4px auto",
     width: "64%",
     height: "1px",
     borderWidth: 0,
     borderBottomWidth: 0,
-    background: dividerFadeGradient(ink(0.1), ink(0)),
-    ...theme.applyStyles("dark", {
-      background: dividerFadeGradient(highlight(0.1), highlight(0)),
-    }),
+    background: dividerFadeGradient(inkVar(0.1), inkVar(0)),
   },
 });

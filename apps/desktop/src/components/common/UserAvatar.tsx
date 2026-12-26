@@ -1,4 +1,5 @@
 import { Avatar, type SxProps, type Theme } from "@mui/material";
+import { paletteMixVar } from "../../styles/palette";
 import { getInitials } from "../../utils/string.utils";
 
 /**
@@ -33,7 +34,7 @@ export const UserAvatar = ({
     src={src ?? undefined}
     alt=""
     sx={[
-      (theme) => ({
+      {
         width: size,
         height: size,
         fontSize: Math.round(size * 0.42),
@@ -44,10 +45,10 @@ export const UserAvatar = ({
         ...(src
           ? {}
           : {
-              bgcolor: `rgb(${theme.vars?.palette?.primary.mainChannel} / 0.14)`,
+              bgcolor: paletteMixVar("--app-palette-primary-main", 0.14),
               color: "primary.main",
             }),
-      }),
+      },
       ...(Array.isArray(sx) ? sx : [sx]),
     ]}
   >

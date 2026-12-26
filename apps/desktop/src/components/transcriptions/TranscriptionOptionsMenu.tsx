@@ -1,6 +1,6 @@
 import { Box, CircularProgress, IconButton, Tooltip } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
-import { accent, ink, onDark } from "../../styles/palette";
+import { accent, inkVar } from "../../styles/palette";
 import { cssTransition, duration, springPop } from "../../styles/motion";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -555,18 +555,18 @@ const pillActionButtonSx = (theme: Theme) => ({
   height: 24,
   p: 0,
   borderRadius: 999,
-  color: ink(0.76),
+  color: inkVar(0.76),
   transition: `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
   "&:hover": {
     backgroundColor: theme.vars?.palette.level3,
-    color: ink(1),
+    color: inkVar(1),
   },
   "&:active": {
     transform: "scale(0.94)",
     backgroundColor: theme.vars?.palette.level3,
   },
   "&.Mui-disabled": {
-    color: ink(0.32),
+    color: inkVar(0.32),
   },
   "&.Mui-focusVisible": {
     outline: "2px solid",
@@ -574,12 +574,12 @@ const pillActionButtonSx = (theme: Theme) => ({
     outlineOffset: "2px",
   },
   ...theme.applyStyles("dark", {
-    color: onDark(0.82),
+    color: inkVar(0.82),
     "&:hover": {
-      color: onDark(1),
+      color: inkVar(1),
     },
     "&.Mui-disabled": {
-      color: onDark(0.32),
+      color: inkVar(0.32),
     },
     "&.Mui-focusVisible": {
       outlineColor: accent.dark.main,
@@ -598,7 +598,7 @@ const pillChevronButtonSx = (theme: Theme) => ({
   borderBottomLeftRadius: 0,
   borderTopRightRadius: 999,
   borderBottomRightRadius: 999,
-  color: ink(0.76),
+  color: inkVar(0.76),
   transition: `${cssTransition("background-color")}, ${cssTransition("color")}`,
   "& > span": {
     display: "inline-flex",
@@ -606,7 +606,7 @@ const pillChevronButtonSx = (theme: Theme) => ({
   },
   "&:hover, &[aria-expanded='true']": {
     backgroundColor: theme.vars?.palette.level3,
-    color: ink(1),
+    color: inkVar(1),
   },
   "&:active": {
     backgroundColor: theme.vars?.palette.level3,
@@ -615,7 +615,7 @@ const pillChevronButtonSx = (theme: Theme) => ({
     },
   },
   "&.Mui-disabled": {
-    color: ink(0.32),
+    color: inkVar(0.32),
   },
   "&.Mui-focusVisible": {
     outline: "2px solid",
@@ -623,16 +623,16 @@ const pillChevronButtonSx = (theme: Theme) => ({
     outlineOffset: "2px",
   },
   ...theme.applyStyles("dark", {
-    color: onDark(0.82),
+    color: inkVar(0.82),
     "&:hover, &[aria-expanded='true']": {
       backgroundColor: theme.vars?.palette.level3,
-      color: onDark(1),
+      color: inkVar(1),
     },
     "&:active": {
       backgroundColor: theme.vars?.palette.level3,
     },
     "&.Mui-disabled": {
-      color: onDark(0.32),
+      color: inkVar(0.32),
     },
     "&.Mui-focusVisible": {
       outlineColor: accent.dark.main,
@@ -809,9 +809,9 @@ export const TranscriptionOptionsMenu = ({
           ml: "3px",
           mr: 0,
           flexShrink: 0,
-          backgroundColor: ink(0.18),
+          backgroundColor: inkVar(0.18),
           ...theme.applyStyles("dark", {
-            backgroundColor: onDark(0.2),
+            backgroundColor: inkVar(0.2),
           }),
         })}
       />

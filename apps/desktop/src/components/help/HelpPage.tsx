@@ -4,7 +4,7 @@ import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
 import { resetTip } from "../../actions/onboarding.actions";
 import { useAppStore } from "../../store";
-import { ink, onDark } from "../../styles/palette";
+import { inkVar } from "../../styles/palette";
 import { getIsAssistantModeEnabled } from "../../utils/assistant-mode.utils";
 import {
   ONBOARDING_TIPS,
@@ -31,13 +31,13 @@ import {
 const dismissedTipCardSx: SxProps<Theme> = (theme) => ({
   bgcolor: "transparent",
   borderStyle: "dashed",
-  borderColor: ink(0.18),
-  "& [data-tip-title='true']": { color: ink(0.76) },
-  "& [data-tip-icon='true']": { color: ink(0.48) },
+  borderColor: inkVar(0.18),
+  "& [data-tip-title='true']": { color: inkVar(0.76) },
+  "& [data-tip-icon='true']": { color: inkVar(0.48) },
   ...theme.applyStyles("dark", {
-    borderColor: onDark(0.18),
-    "& [data-tip-title='true']": { color: onDark(0.76) },
-    "& [data-tip-icon='true']": { color: onDark(0.48) },
+    borderColor: inkVar(0.18),
+    "& [data-tip-title='true']": { color: inkVar(0.76) },
+    "& [data-tip-icon='true']": { color: inkVar(0.48) },
   }),
 });
 

@@ -11,14 +11,17 @@ import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
 import {
   accent,
+  activityHeatmapVariables,
   chalkSolid,
   darkInk,
-  darkSwitchThumbInk,
+  gold,
+  solidContrast,
   highlight,
   ink,
   inkSolid,
+  inkVar,
   lightSecondary,
-  onDark,
+  surfaceAlpha,
   surfaces,
   text,
 } from "./styles/palette";
@@ -28,7 +31,9 @@ import {
   premiumSurface,
   switchThumb,
   switchTrack,
+  shadowColorVariables,
 } from "./styles/shadows";
+import { schemePaintVariables } from "./styles/scheme-paint";
 import { dialogPaperSx } from "./styles/dialog-paper";
 import {
   cssEase,
@@ -38,10 +43,12 @@ import {
 } from "./styles/motion";
 import { THEME_MODE_STORAGE_KEY } from "./utils/local-storage.utils";
 import {
+  THEME_ANIMATE_ATTRIBUTE,
   THEME_CROSSFADE_ATTRIBUTE,
   THEME_CROSSFADE_DURATION_MS,
   THEME_CROSSFADE_EASING,
-  THEME_CROSSFADE_PROPERTIES,
+  THEME_CROSSFADE_LITERAL_PROPERTIES,
+  THEME_CROSSFADE_PROPERTY_LIST,
   THEME_SNAP_ATTRIBUTE,
 } from "./utils/theme-transition.utils";
 
@@ -54,40 +61,46 @@ type ElevatedButtonTone = {
   active: string;
 };
 
-const elevatedButtonStyle = (
-  theme: Theme,
-  light: ElevatedButtonTone,
-  dark: ElevatedButtonTone = light,
-) => ({
-  color: light.color,
-  backgroundColor: light.base,
+/**
+ * One tone, not a light/dark pair. Every paint reads a registered variable or
+ * a palette variable, so the scheme lives in the value rather than in a
+ * restated block, and a flip fades the fill and the label with the rest of the
+ * window.
+ *
+ * The one scheme difference left is the pressed inset blur, which dark deepens
+ * by design. It rides in its own block because it is geometry, not paint, and
+ * it is only visible while the button is held.
+ */
+const elevatedButtonStyle = (theme: Theme, tone: ElevatedButtonTone) => ({
+  color: tone.color,
+  backgroundColor: tone.base,
   boxShadow: premiumSurface.light.rest,
   "&:hover": {
-    backgroundColor: light.hover,
+    backgroundColor: tone.hover,
     boxShadow: premiumSurface.light.hover,
     transform: "translateY(-1px)",
   },
   "&:active": {
-    backgroundColor: light.active,
+    backgroundColor: tone.active,
     boxShadow: premiumSurface.light.active,
     transform: "scale(0.98) translateY(0)",
   },
   ...theme.applyStyles("dark", {
-    color: dark.color,
-    backgroundColor: dark.base,
-    boxShadow: premiumSurface.dark.rest,
-    "&:hover": {
-      backgroundColor: dark.hover,
-      boxShadow: premiumSurface.dark.hover,
-      transform: "translateY(-1px)",
-    },
     "&:active": {
-      backgroundColor: dark.active,
       boxShadow: premiumSurface.dark.active,
-      transform: "scale(0.98) translateY(0)",
     },
   }),
 });
+
+/**
+ * The shadow recipes, spread into the same blocks as the palette so a scheme
+ * flip changes one inherited value per shadow instead of swapping a literal.
+ */
+const shadowColorValues = (scheme: "light" | "dark") =>
+  Object.fromEntries(shadowColorVariables.map((v) => [v.name, v[scheme]]));
+
+const schemePaintValues = (scheme: "light" | "dark") =>
+  Object.fromEntries(schemePaintVariables.map((v) => [v.name, v[scheme]]));
 
 const uiFont = '"Satoshi", system-ui, -apple-system, sans-serif';
 /** TAN-PARADISO only via CSS var(--font-display) on logo + welcome/name. */
@@ -158,8 +171,9 @@ export const THEME_PROVIDER_CONFIG = {
   storageManager: guardedThemeStorageManager,
   // MUI's guard suppressed every transition on every scheme change, which also
   // blocked the explicit crossfade. Scheme changes are now scoped: explicit
-  // choices crossfade through THEME_CROSSFADE_ATTRIBUTE, and every other change
-  // snaps through installThemeSchemeGuard (see theme-transition.utils.ts).
+  // choices animate the palette variables and the literal border/shadow window,
+  // and every other change snaps through installThemeSchemeGuard (see
+  // theme-transition.utils.ts).
   disableTransitionOnChange: false,
 } as const;
 
@@ -167,6 +181,15 @@ export const THEME_PROVIDER_CONFIG = {
 // and reduced-motion windows all name the same tree through this helper.
 const underHtmlAttribute = (attribute: string): string =>
   `html[${attribute}] *, html[${attribute}] *::before, html[${attribute}] *::after`;
+
+/** The activity ramp for one scheme, keyed by its registered variable name. */
+const heatmapVariables = (scheme: "light" | "dark") =>
+  Object.fromEntries(
+    activityHeatmapVariables.map((variable) => [
+      variable.name,
+      variable[scheme],
+    ]),
+  );
 
 export const theme = createTheme({
   cssVariables: {
@@ -181,8 +204,8 @@ export const theme = createTheme({
   colorSchemes: {
     light: {
       palette: {
-        primary: { main: inkSolid.base },
-        secondary: { main: lightSecondary },
+        primary: { main: inkSolid.base, contrastText: solidContrast.light },
+        secondary: { main: lightSecondary, contrastText: solidContrast.light },
         text: text.light,
         divider: ink(0.08),
 
@@ -196,8 +219,8 @@ export const theme = createTheme({
           paper: surfaces.light.level1,
         },
 
-        goldFg: "rgb(104, 48, 9)",
-        goldBg: "rgba(255, 193, 7, 0.6)",
+        goldFg: gold.light.fg,
+        goldBg: gold.light.bg,
         shadow: ink(0.12),
         chrome: accent.light.main,
         chromeHover: inkSolid.raised,
@@ -209,8 +232,12 @@ export const theme = createTheme({
     },
     dark: {
       palette: {
-        primary: { main: chalkSolid.base, light: "#E8E7E4" },
-        secondary: { main: "#B0AEAA" },
+        primary: {
+          main: chalkSolid.base,
+          light: "#E8E7E4",
+          contrastText: solidContrast.dark,
+        },
+        secondary: { main: "#B0AEAA", contrastText: solidContrast.dark },
         text: text.dark,
         divider: highlight(0.08),
 
@@ -219,8 +246,8 @@ export const theme = createTheme({
           paper: surfaces.dark.level1,
         },
 
-        goldFg: "#FFD700",
-        goldBg: "rgba(255, 215, 0, 0.2)",
+        goldFg: gold.dark.fg,
+        goldBg: gold.dark.bg,
         shadow: darkInk(0.5),
         chrome: accent.dark.main,
         chromeHover: chalkSolid.raised,
@@ -352,10 +379,16 @@ export const theme = createTheme({
           WebkitFontSmoothing: "antialiased",
           MozOsxFontSmoothing: "grayscale",
           textRendering: "optimizeLegibility",
-          // No transition here. Explicit Light/Dark/System choices crossfade
-          // through the scoped `html[data-theme-crossfade]` rule below. Every
-          // other scheme change snaps through `data-theme-snap`. See
+          // No transition here. A pointer-chosen Light, Dark, or System change
+          // crossfades the palette variables on <html> (below). Every other
+          // scheme change snaps through `data-theme-snap`. See
           // docs/decisions/theme-change-crossfades-only-on-pointer-choice.md.
+        },
+        // A native button without an explicit colour takes the OS `buttontext`
+        // system colour, which flips in one frame and cannot transition. The
+        // palette ink is the themed equivalent and crossfades with the rest.
+        button: {
+          color: "inherit",
         },
         // Browser-owned surfaces. Theme them from the palette so every drawing
         // plane shares the design instead of shipping platform defaults.
@@ -363,36 +396,59 @@ export const theme = createTheme({
           caretColor: themeParam.vars.palette.text?.primary,
           fontVariantNumeric: "tabular-nums",
         },
-        // Explicit Light/Dark/System choices only. The window is set by
-        // changeThemeScheme and lists palette paint, never `all`, so layout,
-        // transforms, and shadows snap.
+        // The title bar and rail wash. Two stops rather than one gradient
+        // literal, so the gradient interpolates with the palette instead of
+        // snapping when the scheme flips. `chromeWash` in `styles/palette.ts`
+        // reads these.
+        ":root": {
+          "--app-chrome-wash-top": surfaceAlpha(surfaces.light.level1, 0.7),
+          "--app-chrome-wash-bottom": surfaceAlpha(surfaces.light.level0, 0.35),
+          "--app-logo-halo": highlight(0),
+          "--app-logo-lift": darkInk(0),
+          ...shadowColorValues("light"),
+          ...schemePaintValues("light"),
+          ...heatmapVariables("light"),
+        },
+        [`html[${THEME_COLOR_SCHEME_SELECTOR}="dark"]`]: {
+          "--app-chrome-wash-top": surfaceAlpha(surfaces.dark.level2, 0.55),
+          "--app-chrome-wash-bottom": surfaceAlpha(surfaces.dark.level0, 0.2),
+          "--app-logo-halo": highlight(0.22),
+          "--app-logo-lift": darkInk(0.55),
+          ...shadowColorValues("dark"),
+          ...schemePaintValues("dark"),
+          ...heatmapVariables("dark"),
+        },
+        // The scheme-driven palette variables, registered as animatable
+        // <color> properties, crossfade as one inherited value. Gated on the
+        // first explicit choice so a reload never fades from the @property
+        // fallback to the persisted scheme.
+        [`html[${THEME_ANIMATE_ATTRIBUTE}]`]: {
+          transitionProperty: THEME_CROSSFADE_PROPERTY_LIST,
+          transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
+          transitionTimingFunction: THEME_CROSSFADE_EASING,
+        },
+        // Pointer-chosen changes only. The window is set by changeThemeScheme
+        // and lists the literal paint the palette variables do not cover, never
+        // `all`, so layout, transforms and the animated palette are untouched.
         [underHtmlAttribute(THEME_CROSSFADE_ATTRIBUTE)]: {
-          transitionProperty: THEME_CROSSFADE_PROPERTIES.join(", "),
+          transitionProperty: THEME_CROSSFADE_LITERAL_PROPERTIES.join(", "),
           transitionDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
           transitionTimingFunction: THEME_CROSSFADE_EASING,
           transitionDelay: "0ms",
         },
-        // The View Transition path (changeThemeScheme) crossfades the root
-        // snapshot. Give the group and both snapshot layers the same duration
-        // and easing as the CSS path. The layers carry the visible cross-dissolve.
-        // WARNING: this rule is global. Any future view transition must set its
-        // own duration or use view transition types, or it inherits this one.
-        "::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root)":
-          {
-            animationDuration: `${THEME_CROSSFADE_DURATION_MS}ms`,
-            animationTimingFunction: THEME_CROSSFADE_EASING,
-          },
         // Every other scheme change lands without a transition. The guard
-        // forces a style flush while this applies, then removes it.
+        // forces a style flush while this applies, then removes it. Both rules
+        // are needed: the first cancels the root palette transition, the second
+        // cancels any transition an element declares for itself.
+        [`html[${THEME_SNAP_ATTRIBUTE}]`]: {
+          transition: "none !important",
+        },
         [underHtmlAttribute(THEME_SNAP_ATTRIBUTE)]: {
           transition: "none !important",
         },
         "::selection": {
-          backgroundColor: `rgba(${accent.light.rgb}, 0.25)`,
+          backgroundColor: "var(--app-selection-bg)",
           color: "inherit",
-          ...themeParam.applyStyles("dark", {
-            backgroundColor: `rgba(${accent.dark.rgb}, 0.35)`,
-          }),
         },
         "*::-webkit-scrollbar": {
           width: 10,
@@ -402,20 +458,17 @@ export const theme = createTheme({
           background: "transparent",
         },
         "*::-webkit-scrollbar-thumb": {
-          backgroundColor: ink(0.16),
+          backgroundColor: "var(--app-scrollbar-thumb)",
           borderRadius: 6,
           border: "2px solid transparent",
           backgroundClip: "padding-box",
-          ...themeParam.applyStyles("dark", {
-            backgroundColor: highlight(0.16),
-          }),
+          "&:hover": {
+            backgroundColor: "var(--app-scrollbar-thumb-hover)",
+          },
         },
         ":focus-visible": {
-          outline: `2px solid rgba(${accent.light.rgb}, 0.7)`,
+          outline: "2px solid var(--app-focus-ring)",
           outlineOffset: 2,
-          ...themeParam.applyStyles("dark", {
-            outline: `2px solid rgba(${accent.dark.rgb}, 0.75)`,
-          }),
         },
         "#root": {
           height: "100%",
@@ -433,17 +486,14 @@ export const theme = createTheme({
             transitionDuration: "0.01ms !important",
             scrollBehavior: "auto !important",
           },
-          // A snapshot that is already running when the preference turns on is
-          // not matched by `*`, so it is ended here as well.
-          "::view-transition-group(root), ::view-transition-old(root), ::view-transition-new(root)":
-            {
-              animationDuration: "0.01ms !important",
-              animationIterationCount: "1 !important",
-            },
-          // A CSS crossfade already running keeps its original duration when
-          // transition-duration changes. Emptying transition-property cancels
-          // it, and it is scoped to the crossfade window so other transitions
-          // keep their reduced-motion behavior.
+          // The root palette transition is cancelled outright. Changing only
+          // transition-duration leaves a running transition on its original
+          // clock, and `*` cannot out-specify the `html[data-theme-animate]`
+          // rule's property list.
+          html: {
+            transition: "none !important",
+          },
+          // The literal border and shadow window is cancelled the same way.
           [underHtmlAttribute(THEME_CROSSFADE_ATTRIBUTE)]: {
             transitionProperty: "none !important",
           },
@@ -538,7 +588,7 @@ export const theme = createTheme({
           boxShadow: switchTrack.light,
           transition: `background-color 160ms ${theme.transitions.easing.easeOut}, box-shadow 160ms ${theme.transitions.easing.easeOut}`,
           ".Mui-checked:not(.Mui-disabled) + &": {
-            backgroundColor: inkSolid.base,
+            backgroundColor: "var(--app-solid-fill)",
             opacity: 1,
             boxShadow: switchTrack.lightChecked,
           },
@@ -546,35 +596,24 @@ export const theme = createTheme({
             border: hairline.dark(0.1),
             boxShadow: switchTrack.dark,
             ".Mui-checked:not(.Mui-disabled) + &": {
-              backgroundColor: chalkSolid.base,
               boxShadow: switchTrack.darkChecked,
             },
           }),
         }),
-        switchBase: ({ theme }) => ({
+        switchBase: () => ({
           // DESIGN.md: grey track with a black thumb in light and a chalk thumb
           // in dark. MUI's default unchecked thumb is white, which reads as a
           // blank control on the pale track.
-          color: inkSolid.base,
+          color: "var(--app-solid-fill)",
           "&.Mui-checked:not(.Mui-disabled)": {
             // The thumb must contrast with the checked track so the on state
             // retains a visible position indicator in both color schemes.
-            color: chalkSolid.base,
+            color: "var(--app-switch-thumb-checked)",
             "& + .MuiSwitch-track": {
-              backgroundColor: inkSolid.base,
+              backgroundColor: "var(--app-solid-fill)",
               opacity: 1,
             },
           },
-          ...theme.applyStyles("dark", {
-            color: chalkSolid.base,
-            "&.Mui-checked:not(.Mui-disabled)": {
-              color: darkSwitchThumbInk,
-              "& + .MuiSwitch-track": {
-                backgroundColor: chalkSolid.base,
-                opacity: 1,
-              },
-            },
-          }),
         }),
       },
     },
@@ -709,21 +748,12 @@ export const theme = createTheme({
           },
         }),
         contained: ({ theme }) =>
-          elevatedButtonStyle(
-            theme,
-            {
-              color: surfaces.light.level1,
-              base: inkSolid.base,
-              hover: inkSolid.raised,
-              active: inkSolid.pressed,
-            },
-            {
-              color: surfaces.dark.level0,
-              base: chalkSolid.base,
-              hover: chalkSolid.raised,
-              active: chalkSolid.pressed,
-            },
-          ),
+          elevatedButtonStyle(theme, {
+            color: "var(--app-solid-fg)",
+            base: "var(--app-solid-fill)",
+            hover: "var(--app-solid-fill-hover)",
+            active: "var(--app-solid-fill-active)",
+          }),
       },
       variants: [
         // A destructive confirmation must not wear the primary CTA's fill. The
@@ -741,21 +771,12 @@ export const theme = createTheme({
           // helper emits matching light and dark scheme blocks for the error
           // palette while keeping shadows and press transforms in one place.
           style: ({ theme }) =>
-            elevatedButtonStyle(
-              theme,
-              {
-                color: surfaces.light.level1,
-                base: theme.vars.palette.error.main,
-                hover: theme.vars.palette.error.dark,
-                active: theme.vars.palette.error.dark,
-              },
-              {
-                color: onDark(1),
-                base: theme.vars.palette.error.main,
-                hover: theme.vars.palette.error.dark,
-                active: theme.vars.palette.error.dark,
-              },
-            ),
+            elevatedButtonStyle(theme, {
+              color: "var(--app-cta-error-fg)",
+              base: theme.vars.palette.error.main,
+              hover: theme.vars.palette.error.dark,
+              active: theme.vars.palette.error.dark,
+            }),
         },
         {
           props: { variant: "flat" },
@@ -929,7 +950,7 @@ export const theme = createTheme({
     MuiListItemButton: {
       defaultProps: { disableRipple: true },
       styleOverrides: {
-        root: ({ theme }) => ({
+        root: () => ({
           borderRadius: 14,
           marginBottom: 4,
           minHeight: 44,
@@ -937,54 +958,32 @@ export const theme = createTheme({
           paddingBottom: 10,
           transition: `transform 120ms ${easeOut}, background-color 180ms ${easeOut}, box-shadow 200ms ${easeOut}, color 180ms ${easeOut}`,
           "&:hover": {
-            backgroundColor: ink(0.04),
+            backgroundColor: inkVar(0.04),
           },
           "&:active": {
             transform: "scale(0.985)",
           },
           "&.Mui-selected": {
-            backgroundColor: inkSolid.base,
-            color: surfaces.light.level1,
+            backgroundColor: "var(--app-selected-row-bg)",
+            color: "var(--app-selected-row-fg)",
             boxShadow: premiumSurface.light.selected,
             "&:hover": {
-              backgroundColor: inkSolid.raised,
+              backgroundColor: "var(--app-selected-row-bg-hover)",
             },
             "& .MuiListItemText-primary": {
-              color: surfaces.light.level1,
+              color: "var(--app-selected-row-fg)",
               fontWeight: 650,
             },
             "& .MuiListItemText-secondary": {
-              color: highlight(0.72),
+              color: "var(--app-selected-row-secondary)",
             },
             "& .MuiSvgIcon-root": {
-              color: surfaces.light.level1,
+              color: "var(--app-selected-row-fg)",
             },
             "& svg.lucide": {
               color: "inherit",
             },
           },
-          ...theme.applyStyles("dark", {
-            "&:hover": {
-              backgroundColor: highlight(0.04),
-            },
-            "&.Mui-selected": {
-              backgroundColor: surfaces.dark.level2,
-              color: text.dark.primary,
-              boxShadow: premiumSurface.dark.selected,
-              "&:hover": {
-                backgroundColor: surfaces.dark.level3,
-              },
-              "& .MuiListItemText-primary": {
-                color: text.dark.primary,
-              },
-              "& .MuiListItemText-secondary": {
-                color: text.dark.secondary,
-              },
-              "& svg.lucide": {
-                color: "inherit",
-              },
-            },
-          }),
         }),
       },
     },

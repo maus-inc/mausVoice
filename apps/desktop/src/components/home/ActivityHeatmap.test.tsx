@@ -323,7 +323,7 @@ describe("ActivityHeatmap", () => {
     ).toHaveLength(3);
   });
 
-  it("paints live cells with the ramp on the element and leaves future cells inert", () => {
+  it("paints every intensity step through the registered ramp variables, and leaves future cells inert", () => {
     renderActivity([{ localDate: "2026-10-08", wordCount: 1500 }]);
 
     const liveCell = getActivityCell("2026-10-08")!;
@@ -334,9 +334,6 @@ describe("ActivityHeatmap", () => {
       '[data-testid="activity-day"][data-future="true"]',
     )!;
     expect(futureCell.style.pointerEvents).toBe("none");
-  });
-
-  it("uses the dark activity ramp when the resolved scheme is dark", () => {
     renderHeatmap(5, "success", true);
 
     const styles = Array.from(
@@ -346,8 +343,10 @@ describe("ActivityHeatmap", () => {
       .join("\n")
       .toLowerCase();
 
-    expect(styles).toContain("#281c14");
-    expect(styles).toContain("#ef8f50");
+    // The ramp itself lives in the theme's scheme blocks, so the cell only
+    // names the variable. A literal here is what made the grid snap.
+    expect(styles).toContain("var(--app-heat-4)");
+    expect(styles).toContain("var(--app-heat-1)");
   });
 
   it("adds a brief pointer emphasis and disables scale motion when reduced motion is preferred", () => {
