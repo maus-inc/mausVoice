@@ -7,6 +7,7 @@ on:
     paths:
       - "scripts/ci/run-with-diagnostics.sh"
       - "scripts/ci/run-with-diagnostics.test.mjs"
+      - "scripts/ci/desktop-workflow-paths.test.mjs"
       - "apps/desktop/**"
       - "apps/preview/**"
       - "package.json"
@@ -128,6 +129,7 @@ on:
     paths:
       - "scripts/ci/run-with-diagnostics.sh"
       - "scripts/ci/run-with-diagnostics.test.mjs"
+      - "scripts/ci/desktop-workflow-paths.test.mjs"
       - "apps/desktop/**"
       - "apps/preview/**"
       - "package.json"
@@ -528,7 +530,9 @@ jobs:
         # This suite reads the repository rather than a build output. It rejects
         # captured transcripts, stale DeepSource exclusions, and a JavaScript
         # parser configuration that treats the Node tooling as classic scripts.
-        run: node --test scripts/ci/check-workspace-hygiene.test.mjs
+        run: |
+          node --test scripts/ci/check-workspace-hygiene.test.mjs
+          node --test scripts/ci/desktop-workflow-paths.test.mjs
       - name: Test that the verify scripts can be loaded
         # The scripts under `scripts/verify` are only run by hand, so nothing in
         # CI executed them and nothing noticed when one could not start. This

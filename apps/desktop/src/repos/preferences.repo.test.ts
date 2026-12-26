@@ -122,6 +122,19 @@ describe("preferences round-trip", () => {
     const reloaded = fromLocalPreferences(local);
     expect(reloaded).toEqual(populated);
   });
+
+  it("keeps the pill boundary and loading choices across a restart reload", () => {
+    const chosen = {
+      ...createDefaultPreferences(),
+      pillBoundaryDeformation: false,
+      pillLoadingIndicator: "circular-only" as const,
+    };
+
+    const reloaded = fromLocalPreferences(toLocalPreferences(chosen));
+
+    expect(reloaded.pillBoundaryDeformation).toBe(false);
+    expect(reloaded.pillLoadingIndicator).toBe("circular-only");
+  });
 });
 
 describe("fastStyleShortDictationsEnabled preference", () => {
