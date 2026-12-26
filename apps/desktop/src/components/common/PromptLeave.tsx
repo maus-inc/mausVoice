@@ -46,7 +46,7 @@ export const PromptLeave = ({
   }, [message, when, location.pathname]);
 
   return (
-    <Dialog open={blocker.state === "blocked"}>
+    <Dialog open={blocker.state === "blocked"} onClose={blocker.reset}>
       <DialogTitle>
         <FormattedMessage defaultMessage="Unsaved Changes" />
       </DialogTitle>

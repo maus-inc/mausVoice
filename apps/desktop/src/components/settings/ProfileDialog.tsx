@@ -310,6 +310,51 @@ export const ProfileDialog = () => {
         onClose={saving ? undefined : requestClose}
         maxWidth="xs"
         fullWidth
+        slotProps={{
+          paper: {
+            sx: {
+              containerType: "inline-size",
+              "@media (max-width: 480px) and (max-height: 500px)": {
+                m: 1.5,
+                width: "calc(100% - 24px)",
+                maxHeight: "calc(100% - 24px)",
+              },
+              "@container (max-width: 220px)": {
+                "& form": { flex: "0 0 auto" },
+                "& .MuiDialogTitle-root, & .MuiDialogContent-root": {
+                  px: 1.5,
+                  overflowWrap: "anywhere",
+                },
+                "& .MuiDialogContent-root": {
+                  flex: "0 0 auto",
+                  overflow: "visible",
+                },
+                "& [data-profile-photo-well]": { px: 1 },
+                "& [data-profile-photo-actions]": {
+                  flexWrap: "wrap",
+                  justifyContent: "center",
+                  "& .MuiButton-root": {
+                    minWidth: 0,
+                    whiteSpace: "normal",
+                    overflowWrap: "anywhere",
+                  },
+                },
+                "& .MuiDialogActions-root": {
+                  flexDirection: "column",
+                  alignItems: "stretch",
+                  gap: 1,
+                  px: 1.5,
+                  "& > :not(style) ~ :not(style)": { ml: 0 },
+                  "& .MuiButton-root": {
+                    minWidth: 0,
+                    whiteSpace: "normal",
+                    overflowWrap: "anywhere",
+                  },
+                },
+              },
+            },
+          },
+        }}
       >
         {/* A form, not a stack of fields: with one text field in a dialog, Enter
           is the expected way to commit, and only a real form gives the browser
@@ -365,9 +410,18 @@ export const ProfileDialog = () => {
             </Button>
             <Button
               type="submit"
-              disabled={!canSave}
+              disabled={!canSave && !saving}
               variant="contained"
+              aria-disabled={saving || undefined}
               aria-busy={saving || undefined}
+              sx={{
+                '&[aria-disabled="true"]': {
+                  color: "action.disabled",
+                  backgroundColor: "action.disabledBackground",
+                  boxShadow: "none",
+                  pointerEvents: "none",
+                },
+              }}
             >
               {saving ? (
                 <FormattedMessage defaultMessage="Saving..." />
@@ -379,6 +433,7 @@ export const ProfileDialog = () => {
         </Box>
       </Dialog>
       <ConfirmDialog
+        compactViewport
         isOpen={open && discardOpen}
         title={<FormattedMessage defaultMessage="Discard changes?" />}
         content={

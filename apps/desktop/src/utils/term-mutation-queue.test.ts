@@ -99,3 +99,24 @@ it("does not update, delete, or restore an entry whose creation failed", async (
   expect(mocks.update).not.toHaveBeenCalled();
   expect(mocks.remove).not.toHaveBeenCalled();
 });
+
+it("does not report creation failure when a post-create callback throws", async () => {
+  mocks.create.mockResolvedValue(term);
+  const onFailure = vi.fn();
+  const callbackError = new Error("post-create callback failed");
+  const updated = { ...term, sourceValue: "next" };
+  mocks.update.mockResolvedValue(updated);
+  const creation = createDictionaryTerm(
+    term,
+    () => {
+      throw callbackError;
+    },
+    onFailure,
+  );
+  const edit = updateDictionaryTerm(term, updated, vi.fn());
+  await expect(creation).rejects.toBe(callbackError);
+  await edit;
+  expect(mocks.create).toHaveBeenCalledTimes(1);
+  expect(onFailure).not.toHaveBeenCalled();
+  expect(mocks.update).toHaveBeenCalledWith(updated, expect.anything());
+});

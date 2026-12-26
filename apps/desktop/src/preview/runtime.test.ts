@@ -620,8 +620,221 @@ describe("browser preview transport", () => {
     expect(after.wordsThisMonthMonth).toBe(currentMonth);
   });
 
+  it("creates a term batch atomically and rejects conflicting IDs", async () => {
+    const generation = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    const makeTerm = (id: string) => ({
+      id,
+      createdAt: 123,
+      createdByUserId: "",
+      sourceValue: id,
+      destinationValue: "",
+      isReplacement: false,
+      isDeleted: false,
+    });
+    const first = makeTerm("batch-first");
+    const second = makeTerm("batch-second");
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [first, second],
+        generation,
+      }),
+    ).resolves.toEqual([first, second]);
+    const before = await invokePreviewCommand("term_list");
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [makeTerm("batch-not-saved"), first],
+        generation,
+      }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual(before);
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [makeTerm("batch-duplicate"), makeTerm("batch-duplicate")],
+        generation,
+      }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual(before);
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [makeTerm("batch-valid"), { id: "invalid" }],
+        generation,
+      }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual(before);
+    await invokePreviewCommand("term_delete", { id: first.id, generation });
+    const afterDelete = await invokePreviewCommand("term_list");
+    await expect(
+      invokePreviewCommand("term_create_batch", {
+        terms: [makeTerm("batch-unsaved"), first],
+        generation,
+      }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual(afterDelete);
+    await expect(
+      invokePreviewCommand("term_create_batch", { terms: [], generation }),
+    ).resolves.toEqual([]);
+  });
+
+  it("rejects dictionary writes carrying a pre-clear generation", async () => {
+    const generation = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    const term = {
+      id: "delayed",
+      createdAt: 1,
+      createdByUserId: "",
+      sourceValue: "delayed",
+      destinationValue: "",
+      isReplacement: false,
+      isDeleted: false,
+    };
+    await invokePreviewCommand("clear_local_data");
+    await invokePreviewCommand("complete_local_data_clear");
+    await expect(
+      invokePreviewCommand("term_create_batch", { terms: [term], generation }),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_create", { term, generation }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual([]);
+    const fresh = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    expect(fresh).not.toBe(generation);
+    await invokePreviewCommand("term_create_batch", {
+      terms: [term],
+      generation: fresh,
+    });
+    expect(await invokePreviewCommand("term_list")).toEqual([term]);
+    await expect(
+      invokePreviewCommand("term_update", {
+        term: { ...term, sourceValue: "stale" },
+        generation,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_delete", { id: term.id, generation }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual([term]);
+    const updated = { ...term, sourceValue: "updated" };
+    await expect(
+      invokePreviewCommand("term_update", { term: updated, generation: fresh }),
+    ).resolves.toEqual(updated);
+    await invokePreviewCommand("term_delete", {
+      id: term.id,
+      generation: fresh,
+    });
+    await expect(
+      invokePreviewCommand("term_update", { term: updated, generation: fresh }),
+    ).rejects.toThrow();
+    expect(await invokePreviewCommand("term_list")).toEqual([]);
+  });
+
+  it("invalidates pre-restore dictionary generations in the preview", async () => {
+    const stale = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    const term = {
+      id: "restore-stale-term",
+      createdAt: 1,
+      createdByUserId: "",
+      sourceValue: "synthetic",
+      destinationValue: "",
+      isReplacement: false,
+      isDeleted: false,
+    };
+    const restoring = invokePreviewCommand("backup_restore");
+    await Promise.resolve();
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).rejects.toThrow();
+    await expect(invokePreviewCommand("clear_local_data")).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("backup_complete_restore"),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("backup_abort_restore"),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: stale }),
+    ).rejects.toThrow();
+    await restoring;
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).rejects.toThrow();
+    await invokePreviewCommand("backup_complete_restore");
+    const fresh = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    expect(fresh).not.toBe(stale);
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: stale }),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: fresh }),
+    ).resolves.toEqual(term);
+  });
+
+  it("reopens preview writes after a cancelled restore without reviving the old generation", async () => {
+    const stale = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    const restoring = invokePreviewCommand("backup_restore");
+    await Promise.resolve();
+    await invokePreviewCommand("backup_cancel");
+    await expect(restoring).rejects.toThrow("cancelled");
+    const fresh = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
+    expect(fresh).not.toBe(stale);
+    const term = {
+      id: "restore-cancelled",
+      createdAt: 1,
+      createdByUserId: "",
+      sourceValue: "synthetic",
+      destinationValue: "",
+      isReplacement: false,
+      isDeleted: false,
+    };
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: stale }),
+    ).rejects.toThrow();
+    await expect(
+      invokePreviewCommand("term_create", { term, generation: fresh }),
+    ).resolves.toEqual(term);
+  });
+
+  it("does not let a restore from a reset scenario reopen or seize a later restore gate", async () => {
+    const old = invokePreviewCommand("backup_restore").then(
+      () => null,
+      (error: unknown) => error,
+    );
+    await Promise.resolve();
+    applyPreviewScenario("empty");
+    const next = invokePreviewCommand("backup_restore");
+    await Promise.resolve();
+    expect(await old).toBeInstanceOf(Error);
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).rejects.toThrow();
+    await next;
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).rejects.toThrow();
+    await invokePreviewCommand("backup_complete_restore");
+    await expect(
+      invokePreviewCommand("get_local_data_write_generation"),
+    ).resolves.toBeTypeOf("number");
+  });
+
   it("persists supported dictionary mutations until the scenario is reset", async () => {
+    const generation = await invokePreviewCommand<number>(
+      "get_local_data_write_generation",
+    );
     await invokePreviewCommand("term_create", {
+      generation,
       term: {
         id: "term-preview-new",
         createdAt: Date.now(),
@@ -689,6 +902,27 @@ describe("browser preview transport", () => {
         { limit: 20, offset: 0 },
       ),
     ).toEqual([]);
+  });
+
+  it("stores the transcription model in the same create operation", async () => {
+    const created = await invokePreviewCommand<Record<string, unknown>>(
+      "api_key_create",
+      {
+        apiKey: {
+          id: "model-key",
+          name: "Model key",
+          provider: "assemblyai",
+          key: "fixture",
+          transcriptionModel: "custom-model",
+        },
+      },
+    );
+    expect(created.transcriptionModel).toBe("custom-model");
+    const keys =
+      await invokePreviewCommand<Record<string, unknown>[]>("api_key_list");
+    expect(keys.find((key) => key.id === "model-key")?.transcriptionModel).toBe(
+      "custom-model",
+    );
   });
 
   it("never retains a key pasted into the mock API-key form", async () => {

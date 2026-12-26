@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Dialog,
@@ -9,7 +10,14 @@ import {
   Stack,
 } from "@mui/material";
 import type { Theme } from "@mui/material/styles";
-import { useCallback, useState } from "react";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 
 import {
@@ -20,6 +28,7 @@ import {
 import { useMyPreferredMicrophone } from "../../hooks/user.hooks";
 import { useAppStore } from "../../store";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
+import { revealAdjacentFeedback } from "../common/reveal-adjacent-feedback";
 import { SettingSection } from "../common/SettingSection";
 import {
   DEFAULT_MICROPHONE_LINGER_MS,
@@ -63,6 +72,7 @@ const ScrollEdgeFades = ({ edges }: { edges: ScrollEdges }) => {
     <>
       <Box
         aria-hidden
+        data-microphone-scroll-fade
         sx={{
           position: "absolute",
           top: 0,
@@ -77,6 +87,7 @@ const ScrollEdgeFades = ({ edges }: { edges: ScrollEdges }) => {
       />
       <Box
         aria-hidden
+        data-microphone-scroll-fade
         sx={{
           position: "absolute",
           bottom: 0,
@@ -90,6 +101,162 @@ const ScrollEdgeFades = ({ edges }: { edges: ScrollEdges }) => {
         }}
       />
     </>
+  );
+};
+
+// On very small effective sizes the paper becomes the scrollport, so title,
+// controls and actions cannot squeeze one another out of reach.
+const microphoneDialogSx = {
+  "& .MuiDialog-paper": {
+    position: "relative",
+    containerType: "inline-size",
+    "@container (max-width: 220px)": {
+      "& [data-microphone-content-wrap]": {
+        display: "block",
+        flex: "0 0 auto",
+      },
+      "& .MuiDialogContent-root": {
+        flex: "0 0 auto",
+        overflow: "visible",
+        p: 1.5,
+        overflowWrap: "anywhere",
+      },
+      "& [data-microphone-scroll-fade]": { display: "none" },
+      "& [data-microphone-action-buttons]": {
+        flexDirection: "column",
+        alignItems: "stretch",
+      },
+      "& .MuiDialogActions-root": { px: 1 },
+      "& .MuiDialogActions-root .MuiAlert-root": {
+        px: 1,
+        "& .MuiAlert-icon": { display: "none" },
+      },
+    },
+    "@media (max-width: 480px) and (max-height: 500px)": {
+      m: 1.5,
+      width: "calc(100% - 24px)",
+      maxHeight: "calc(100% - 24px)",
+    },
+  },
+} as const;
+
+/** Restore focus only if Save still held it when the write completed. */
+function useRestoreSavedFocus(
+  saving: boolean,
+  shouldRestore: RefObject<boolean>,
+  closeButton: RefObject<HTMLButtonElement | null>,
+  resultRef: RefObject<HTMLDivElement | null>,
+) {
+  useLayoutEffect(() => {
+    if (!saving && shouldRestore.current) {
+      shouldRestore.current = false;
+      closeButton.current?.focus();
+      if (
+        closeButton.current &&
+        resultRef.current &&
+        document.activeElement === closeButton.current
+      ) {
+        revealAdjacentFeedback(closeButton.current, resultRef.current);
+      }
+    }
+  });
+}
+
+/** Reveal a failure without moving focus or scrolling a user who moved on. */
+function useSaveErrorVisibility(
+  saveError: boolean,
+  saveButton: RefObject<HTMLButtonElement | null>,
+  errorRef: RefObject<HTMLDivElement | null>,
+) {
+  useLayoutEffect(() => {
+    if (
+      saveError &&
+      saveButton.current &&
+      errorRef.current &&
+      document.activeElement === saveButton.current
+    ) {
+      revealAdjacentFeedback(saveButton.current, errorRef.current);
+    }
+  }, [saveError, saveButton, errorRef]);
+}
+
+const MicrophoneDialogActions = ({
+  closeButtonRef,
+  saveButtonRef,
+  requestClose,
+  save,
+  saving,
+  hasChanges,
+  saveError,
+  saveSuccess,
+  resultRef,
+}: {
+  closeButtonRef: RefObject<HTMLButtonElement | null>;
+  saveButtonRef: RefObject<HTMLButtonElement | null>;
+  requestClose: () => void;
+  save: () => void;
+  saving: boolean;
+  hasChanges: boolean;
+  saveError: boolean;
+  saveSuccess: boolean;
+  resultRef: RefObject<HTMLDivElement | null>;
+}) => {
+  useSaveErrorVisibility(saveError, saveButtonRef, resultRef);
+  return (
+    <DialogActions
+      sx={{
+        flexDirection: "column",
+        alignItems: "stretch",
+        "& > :not(style) ~ :not(style)": { ml: 0, mt: 1 },
+      }}
+    >
+      <Box
+        data-microphone-action-buttons
+        sx={{
+          display: "flex",
+          justifyContent: "flex-end",
+          gap: 1,
+          width: "100%",
+        }}
+      >
+        <Button ref={closeButtonRef} onClick={requestClose} disabled={saving}>
+          <FormattedMessage defaultMessage="Close" />
+        </Button>
+        <Button
+          ref={saveButtonRef}
+          onClick={save}
+          disabled={!hasChanges && !saving}
+          aria-disabled={saving || undefined}
+          aria-busy={saving || undefined}
+          variant="contained"
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+            },
+          }}
+        >
+          {saving ? (
+            <BusyButtonLabel>
+              <FormattedMessage defaultMessage="Save changes" />
+            </BusyButtonLabel>
+          ) : (
+            <FormattedMessage defaultMessage="Save changes" />
+          )}
+        </Button>
+      </Box>
+      {saveError && (
+        <Alert ref={resultRef} severity="error" tabIndex={0}>
+          <FormattedMessage defaultMessage="The microphone preference could not be confirmed and may change later. Further edits could be overwritten." />
+        </Alert>
+      )}
+      {saveSuccess && (
+        <Alert ref={resultRef} severity="success" role="status" tabIndex={0}>
+          <FormattedMessage defaultMessage="Preference saved." />
+        </Alert>
+      )}
+    </DialogActions>
   );
 };
 
@@ -108,6 +275,7 @@ const ScrollEdgeFades = ({ edges }: { edges: ScrollEdges }) => {
  * three subscriptions to the same values.
  */
 export const MicrophoneDialog = () => {
+  const titleId = useId();
   const open = useAppStore((state) => state.settings.microphoneDialogOpen);
   const savedPreference = useMyPreferredMicrophone();
   const intl = useIntl();
@@ -131,17 +299,33 @@ export const MicrophoneDialog = () => {
   // does not exist.
   const prerollOn = prerollSeconds > 0;
 
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const restoreFocusAfterSave = useRef(false);
+  const onSaved = useCallback(() => {
+    restoreFocusAfterSave.current =
+      document.activeElement === saveButtonRef.current;
+  }, []);
+
   const {
     selected,
     selectDevice,
     hasChanges,
     saving,
     saveError,
+    saveSuccess,
     save,
     requestClose,
     contentRef,
-    feedbackRef,
-  } = useMicrophoneDialogSave({ open, savedPreference });
+  } = useMicrophoneDialogSave({ open, savedPreference, onSaved });
+
+  useRestoreSavedFocus(
+    saving,
+    restoreFocusAfterSave,
+    closeButtonRef,
+    resultRef,
+  );
 
   /**
    * The device list the selector loaded, so the keep-ready warning can ask the
@@ -216,11 +400,21 @@ export const MicrophoneDialog = () => {
       onClose={requestClose}
       fullWidth
       maxWidth="sm"
-      // The fades are positioned against this box, so it has to be the
-      // containing block for them.
-      sx={{ "& .MuiDialog-paper": { position: "relative" } }}
+      aria-labelledby={titleId}
+      sx={microphoneDialogSx}
     >
-      <DialogTitle>
+      <DialogTitle
+        id={titleId}
+        sx={{
+          "@media (max-width: 480px) and (max-height: 500px)": {
+            px: 2,
+            pt: 1,
+            pb: 0.5,
+            fontSize: "1.125rem",
+            lineHeight: 1.25,
+          },
+        }}
+      >
         <FormattedMessage defaultMessage="Microphone settings" />
       </DialogTitle>
       {/*
@@ -229,9 +423,15 @@ export const MicrophoneDialog = () => {
         Sizing to the content's own box also means no hard-coded offsets that
         would drift the moment the title or the actions bar changes height.
       */}
-      <Box sx={{ position: "relative", display: "flex", minHeight: 0 }}>
+      <Box
+        data-microphone-content-wrap
+        sx={{ position: "relative", display: "flex", minHeight: 0 }}
+      >
         <DialogContent
           dividers
+          role="region"
+          aria-labelledby={titleId}
+          tabIndex={0}
           ref={(node: HTMLDivElement | null) => {
             contentRef.current = node;
             setContentNode(node);
@@ -241,10 +441,8 @@ export const MicrophoneDialog = () => {
             <PreferredMicrophoneSection
               selected={selected}
               saving={saving}
-              saveError={saveError}
               onSelect={selectDevice}
               onDevicesKnown={handleDevicesKnown}
-              feedbackRef={feedbackRef}
             />
 
             <Divider />
@@ -307,25 +505,17 @@ export const MicrophoneDialog = () => {
         */}
         <ScrollEdgeFades edges={scrollEdges} />
       </Box>
-      <DialogActions>
-        <Button onClick={requestClose} disabled={saving}>
-          <FormattedMessage defaultMessage="Close" />
-        </Button>
-        <Button
-          onClick={save}
-          disabled={!hasChanges || saving}
-          aria-busy={saving || undefined}
-          variant="contained"
-        >
-          {saving ? (
-            <BusyButtonLabel>
-              <FormattedMessage defaultMessage="Save changes" />
-            </BusyButtonLabel>
-          ) : (
-            <FormattedMessage defaultMessage="Save changes" />
-          )}
-        </Button>
-      </DialogActions>
+      <MicrophoneDialogActions
+        closeButtonRef={closeButtonRef}
+        saveButtonRef={saveButtonRef}
+        requestClose={requestClose}
+        save={save}
+        saving={saving}
+        hasChanges={hasChanges}
+        saveError={saveError}
+        saveSuccess={saveSuccess}
+        resultRef={resultRef}
+      />
     </Dialog>
   );
 };

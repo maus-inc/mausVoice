@@ -60,3 +60,32 @@ describe("update release-history entry point", () => {
     },
   );
 });
+
+it("exposes release notes as a named keyboard-scrollable region without hiding its actions", async () => {
+  const state = structuredClone(INITIAL_APP_STATE);
+  state.updater = {
+    ...state.updater,
+    dialogOpen: true,
+    status: "ready",
+    releaseNotes: "First synthetic note.\n\nFinal synthetic note.",
+  };
+  setAppState(state, true);
+  await act(async () => root.render(createElement(UpdateDialog)));
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const region = dialog.querySelector<HTMLElement>('[role="region"]');
+  expect(region).not.toBeNull();
+  expect(region?.tabIndex).toBe(0);
+  const title = document.getElementById(
+    region!.getAttribute("aria-labelledby")!,
+  );
+  expect(title?.textContent).toBe("Update available");
+  expect(region?.textContent).toContain("Final synthetic note.");
+  expect(region?.querySelector("button")?.textContent).toBe(
+    "View past releases",
+  );
+  expect(
+    Array.from(dialog.querySelectorAll("button")).map(
+      (button) => button.textContent,
+    ),
+  ).toEqual(expect.arrayContaining(["View past releases", "Later", "Update"]));
+});

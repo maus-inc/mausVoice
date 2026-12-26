@@ -1,7 +1,6 @@
 import {
   Button,
   DialogActions,
-  DialogContent,
   Stack,
   Switch,
   Typography,
@@ -31,7 +30,7 @@ import {
   BackupFileField,
   BackupInlineNote,
 } from "./BackupDialogFields";
-import { BackupDialogShell } from "./BackupDialogShell";
+import { BackupDialogContent, BackupDialogShell } from "./BackupDialogShell";
 import {
   BackupCoverageList,
   BackupFlowHeader,
@@ -553,7 +552,7 @@ const CreateBackupOperationView = ({
   controller: CreateBackupController;
   headingRef: RefObject<HTMLHeadingElement | null>;
 }) => (
-  <DialogContent dividers>
+  <BackupDialogContent>
     <Stack spacing={3}>
       <BackupOperationStage
         title={<FormattedMessage defaultMessage="Saving your backup" />}
@@ -567,7 +566,7 @@ const CreateBackupOperationView = ({
         <BackupNotice tone="error">{controller.errorMessage}</BackupNotice>
       ) : null}
     </Stack>
-  </DialogContent>
+  </BackupDialogContent>
 );
 
 const CreateBackupBody = ({
@@ -583,12 +582,12 @@ const CreateBackupBody = ({
 }) => {
   if (controller.result) {
     return (
-      <DialogContent dividers>
+      <BackupDialogContent>
         <CreateBackupResultView
           controller={controller}
           headingRef={resultHeadingRef}
         />
-      </DialogContent>
+      </BackupDialogContent>
     );
   }
 
@@ -602,7 +601,7 @@ const CreateBackupBody = ({
   }
 
   return (
-    <DialogContent dividers>
+    <BackupDialogContent>
       <Stack spacing={3} sx={{ pt: 0.5 }}>
         {controller.step === "destination" ? (
           <CreateBackupDestinationStep
@@ -624,7 +623,7 @@ const CreateBackupBody = ({
           <BackupNotice tone="error">{controller.errorMessage}</BackupNotice>
         ) : null}
       </Stack>
-    </DialogContent>
+    </BackupDialogContent>
   );
 };
 
@@ -654,9 +653,27 @@ const CreateBackupActions = ({
   })();
 
   return (
-    <DialogActions sx={{ justifyContent: "space-between", gap: 2 }}>
+    <DialogActions
+      sx={{
+        justifyContent: "space-between",
+        gap: 2,
+        "@media (max-width: 480px)": {
+          flexWrap: "wrap",
+          gap: 0.5,
+          "& > :first-of-type": { flexBasis: "100%" },
+        },
+        "@media (max-width: 480px) and (max-height: 500px)": {
+          "& button": { px: 1, fontSize: "0.75rem" },
+        },
+      }}
+    >
       <BackupFooterHint>{hint}</BackupFooterHint>
-      <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+      <Stack
+        data-backup-buttons
+        direction="row"
+        spacing={1}
+        sx={{ flexShrink: 0 }}
+      >
         <CreateBackupActionButtons controller={controller} />
       </Stack>
     </DialogActions>

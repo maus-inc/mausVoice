@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ThemeProvider } from "@mui/material";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { theme } from "../../theme";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
@@ -70,6 +70,61 @@ describe("SettingSummaryRow", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.useRealTimers();
+  });
+
+  it("retains a focused row explanation when the pointer leaves", async () => {
+    vi.useFakeTimers();
+    render(
+      createElement(SettingSummaryRow, {
+        linksTo: "ai_transcription",
+        title: "AI transcription",
+        tooltip: "The explanation for this setting.",
+      }),
+    );
+    const row = requireElement(
+      container.querySelector("button"),
+      "the summary row",
+    );
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+      );
+      row.focus();
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    const tooltip = document.querySelector('[role="tooltip"]');
+    expect(tooltip?.textContent).toBe("The explanation for this setting.");
+    expect(row.getAttribute("aria-describedby")).toBe(tooltip?.id);
+    act(() => {
+      row.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      row.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(row.getAttribute("aria-describedby")).toBe(tooltip?.id);
+    act(() => row.blur());
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(row.getAttribute("aria-describedby")).toBeNull();
+    act(() =>
+      row.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(row.getAttribute("aria-describedby")).not.toBeNull();
+    act(() =>
+      row.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      ),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(row.getAttribute("aria-describedby")).toBeNull();
   });
 
   it("reports a setting without claiming its anchor", () => {

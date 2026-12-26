@@ -207,6 +207,7 @@ import {
   getTranscriptionAudioDisclosure,
 } from "../../utils/transcription-privacy.utils";
 import {
+  clampPillOutcomeDurationMs,
   getPillVisibilitySentToNative,
   sendPillOutcome,
   sendPillPhase,
@@ -904,7 +905,8 @@ const showEmptyTranscriptionOutcome = ({
 const showOutcomeSnackbar = (outcome: PillOutcome): void => {
   showSnackbar(outcome.text, {
     mode: outcome.tone ?? "info",
-    duration: outcome.tone === "error" ? 8_000 : 4_000,
+    // Keep the fallback surface under the same bounded read window as the pill.
+    duration: clampPillOutcomeDurationMs(outcome.durationMs),
   });
 };
 

@@ -38,7 +38,7 @@ export const ToneCreateReview = ({
   return (
     <Stack spacing={2} sx={{ pt: 1 }}>
       <Box>
-        <Typography variant="subtitle2" gutterBottom>
+        <Typography component="h3" variant="subtitle2" gutterBottom>
           <FormattedMessage defaultMessage="Try it" />
         </Typography>
         <TextField
@@ -89,7 +89,7 @@ export const ToneCreateReview = ({
       />
 
       <Box>
-        <Typography variant="subtitle2" gutterBottom>
+        <Typography component="h3" variant="subtitle2" gutterBottom>
           <FormattedMessage defaultMessage="Review" />
         </Typography>
         <Typography variant="body2">

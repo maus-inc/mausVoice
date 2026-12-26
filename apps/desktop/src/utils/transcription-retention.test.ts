@@ -131,6 +131,20 @@ describe("applyTranscriptionRetention", () => {
     expect(getAppState().transcriptionById[pending.id]).toBeUndefined();
   });
 
+  it("models undo succeeding before a delayed eviction report removes the restored row", () => {
+    // Model the renderer-visible ordering: an insert has already captured an
+    // empty protection list and its native result is delayed. The native
+    // eviction itself is represented only by the later report below.
+    const pending = row("late-report", "2026-01-01T00:00:01.000Z");
+    seed([pending]);
+    scheduleTranscriptionDelete(pending, 60_000);
+
+    expect(undoTranscriptionDelete(pending.id)).toBe(true);
+    expect(getAppState().transcriptionById[pending.id]).toEqual(pending);
+    applyTranscriptionRetention([pending.id]);
+    expect(getAppState().transcriptionById[pending.id]).toBeUndefined();
+  });
+
   it("is a no-op when the pass reported nothing", () => {
     seed([row("kept", "2026-12-03T00:00:00.000Z")]);
     const before = getAppState();

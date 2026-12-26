@@ -222,43 +222,47 @@ export const setLocalStyleProfiles = (
   // The value that gets saved is resolved again inside the queue, against the
   // config the save before it stored: a save that finishes while a second edit
   // waits must not leave the second edit out of the config the third extends.
-  return updateUserPreferences((preferences) => {
-    // The ids this write removes are read from the config it replaces, not from
-    // the optimistic store. Two overlapping deletes can leave the store without
-    // a profile the stored row still holds, and the second save would then
-    // neither clear the saved default nor ask for the app-target cleanup.
-    const read = readLocalStyleProfilesConfig(preferences.localStyleProfiles);
-    // A payload the reader could not understand is not a base to extend. Saving
-    // over it would replace every stored profile with the one this edit names,
-    // so the write stops and the row keeps the value a person can still repair
-    // by hand. The caller reports the failed save.
-    if (!read.readable)
-      throw new Error("The stored local style profiles could not be read");
-    const stored = read.config;
-    const next = applyUpdate(stored);
-    preferences.localStyleProfiles = JSON.stringify(next);
-    goneAtWrite.clear();
-    // The stored config catches a profile an earlier, failed delete already
-    // dropped from the store; the optimistic set catches one the store knew
-    // about before this payload did. Either way the ownership test decides.
-    writeRemovals.clear();
-    for (const id of removedLocalToneIds(stored, next)) writeRemovals.add(id);
-    for (const id of new Set([...writeRemovals, ...gone])) {
-      if (isToneRemovalProved(getAppState(), id)) {
-        goneAtWrite.add(id);
+  return updateUserPreferences(
+    (preferences) => {
+      // The ids this write removes are read from the config it replaces, not from
+      // the optimistic store. Two overlapping deletes can leave the store without
+      // a profile the stored row still holds, and the second save would then
+      // neither clear the saved default nor ask for the app-target cleanup.
+      const read = readLocalStyleProfilesConfig(preferences.localStyleProfiles);
+      // A payload the reader could not understand is not a base to extend. Saving
+      // over it would replace every stored profile with the one this edit names,
+      // so the write stops and the row keeps the value a person can still repair
+      // by hand. The caller reports the failed save.
+      if (!read.readable)
+        throw new Error("The stored local style profiles could not be read");
+      const stored = read.config;
+      const next = applyUpdate(stored);
+      preferences.localStyleProfiles = JSON.stringify(next);
+      goneAtWrite.clear();
+      // The stored config catches a profile an earlier, failed delete already
+      // dropped from the store; the optimistic set catches one the store knew
+      // about before this payload did. Either way the ownership test decides.
+      writeRemovals.clear();
+      for (const id of removedLocalToneIds(stored, next)) writeRemovals.add(id);
+      for (const id of new Set([...writeRemovals, ...gone])) {
+        if (isToneRemovalProved(getAppState(), id)) {
+          goneAtWrite.add(id);
+        }
       }
-    }
-    // A profile the store already dropped is proved only by the row it
-    // replaces, so the optimistic mark above never covered it. Mark the write's
-    // own set here, or a sweep that lands mid-write reads the missing profile as
-    // committed and clears the assignment a failed save then cannot restore.
-    if (goneAtWrite.size > 0) {
-      produceAppState((draft) => {
-        markLocalProfileDeletionsPending(draft, goneAtWrite);
-      });
-    }
-    clearRemovedToneIds(preferences, goneAtWrite);
-  })
+      // A profile the store already dropped is proved only by the row it
+      // replaces, so the optimistic mark above never covered it. Mark the write's
+      // own set here, or a sweep that lands mid-write reads the missing profile as
+      // committed and clears the assignment a failed save then cannot restore.
+      if (goneAtWrite.size > 0) {
+        produceAppState((draft) => {
+          markLocalProfileDeletionsPending(draft, goneAtWrite);
+        });
+      }
+      clearRemovedToneIds(preferences, goneAtWrite);
+    },
+    undefined,
+    { showErrorToast: false },
+  )
     .then(async () => {
       if (goneAtWrite.size === 0) return;
       // The helper shows its own error, and this line records which styles are
@@ -278,9 +282,9 @@ export const setLocalStyleProfiles = (
       }
     })
     .finally(() => {
-      // The deletion is stored, or the save failed and the profile is back. From
-      // here a sweep may clear the assignment again, which is what the committed
-      // removal means.
+      // The request settled at this layer, but a rejection does not prove the
+      // native write could not commit later. The sweep uses the currently read
+      // config; durable operation settlement and fencing are still required.
       produceAppState((draft) => {
         settleLocalProfileDeletions(draft, gone);
         settleLocalProfileDeletions(draft, goneAtWrite);

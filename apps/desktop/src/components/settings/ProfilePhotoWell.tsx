@@ -131,6 +131,7 @@ export const ProfilePhotoWell = ({
 
   return (
     <Box
+      data-profile-photo-well
       sx={{
         display: "flex",
         flexDirection: "column",
@@ -197,7 +198,12 @@ export const ProfilePhotoWell = ({
       {/* Both verbs are spelled out rather than left to the circle, and they
           share a line so the removal appearing after a pick cannot shove the
           dialog around. */}
-      <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
+      <Stack
+        data-profile-photo-actions
+        direction="row"
+        spacing={0.5}
+        sx={{ alignItems: "center" }}
+      >
         <Button
           size="small"
           color="inherit"

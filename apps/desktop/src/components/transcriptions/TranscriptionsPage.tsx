@@ -296,7 +296,46 @@ const ImportAudioDialog = ({
       maxWidth="xs"
       fullWidth
       aria-labelledby={importDialogTitleId}
-      slotProps={{ paper: { sx: chromeDialogPaperSx } }}
+      slotProps={{
+        paper: {
+          sx: (theme) => ({
+            ...(typeof chromeDialogPaperSx === "function"
+              ? chromeDialogPaperSx(theme)
+              : {}),
+            containerType: "inline-size",
+            "@media (max-width: 480px) and (max-height: 500px)": {
+              m: 1.5,
+              width: "calc(100% - 24px)",
+              maxHeight: "calc(100% - 24px)",
+            },
+            "@container (max-width: 340px)": {
+              "& .MuiDialogTitle-root": {
+                px: 1.5,
+                overflowWrap: "anywhere",
+              },
+              "& .MuiDialogContent-root": {
+                flex: "0 0 auto",
+                overflow: "visible",
+                minWidth: 0,
+                px: 1.5,
+              },
+              "& .MuiDialogActions-root": {
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 1,
+                justifyContent: "space-between",
+                px: 1.5,
+                py: 1,
+                "& > :not(style) ~ :not(style)": { ml: 0 },
+                "& > .MuiButton-root": {
+                  minWidth: 0,
+                  whiteSpace: "normal",
+                },
+              },
+            },
+          }),
+        },
+      }}
     >
       <DialogTitleWithClose onClose={onClose} titleId={importDialogTitleId}>
         <FormattedMessage defaultMessage="Import audio" />

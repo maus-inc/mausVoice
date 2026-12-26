@@ -223,18 +223,27 @@ export class LocalTranscriptionRepo extends BaseTranscriptionRepo {
     return withLocalDataWrite(
       () =>
         trackTranscriptionCreation(async () => {
-          const result = await invoke<{
-            transcription: LocalTranscription;
-            evictedIds: string[];
-          }>("transcription_create", {
-            transcription: toLocalTranscription(transcription),
-            protectedIds: [...protectedIds],
-          });
-          transcriptionAudioCache.invalidate(transcription.id);
-          return {
-            transcription: fromLocalTranscription(result.transcription),
-            evictedIds: result.evictedIds ?? [],
-          };
+          try {
+            const result = await invoke<{
+              transcription: LocalTranscription;
+              evictedIds: string[];
+            }>("transcription_create", {
+              transcription: toLocalTranscription(transcription),
+              protectedIds: [...protectedIds],
+            });
+            transcriptionAudioCache.invalidate(transcription.id);
+            const evictedIds = result.evictedIds ?? [];
+            for (const id of evictedIds) transcriptionAudioCache.invalidate(id);
+            return {
+              transcription: fromLocalTranscription(result.transcription),
+              evictedIds,
+            };
+          } catch (error) {
+            // A lost response may have included a retention pass, so its
+            // affected IDs are unknown. Discard the cache, not the error.
+            transcriptionAudioCache.invalidate();
+            throw error;
+          }
         }),
       lease,
     );
@@ -262,8 +271,13 @@ export class LocalTranscriptionRepo extends BaseTranscriptionRepo {
   ): Promise<void> => {
     return withLocalDataWrite(async () => {
       transcriptionAudioCache.invalidate(id);
-      await invoke("transcription_delete", { id });
-      transcriptionAudioCache.invalidate(id);
+      try {
+        await invoke("transcription_delete", { id });
+      } finally {
+        // The response can fail after the native mutation. Also discard any
+        // read that raced with the invocation, without assuming its outcome.
+        transcriptionAudioCache.invalidate(id);
+      }
     }, lease);
   };
 
@@ -273,11 +287,17 @@ export class LocalTranscriptionRepo extends BaseTranscriptionRepo {
   ): Promise<Transcription> => {
     return withLocalDataWrite(async () => {
       transcriptionAudioCache.invalidate(transcription.id);
-      const stored = await invoke<LocalTranscription>("transcription_update", {
-        transcription: toLocalTranscription(transcription),
-      });
-      transcriptionAudioCache.invalidate(transcription.id);
-      return fromLocalTranscription(stored);
+      try {
+        const stored = await invoke<LocalTranscription>(
+          "transcription_update",
+          {
+            transcription: toLocalTranscription(transcription),
+          },
+        );
+        return fromLocalTranscription(stored);
+      } finally {
+        transcriptionAudioCache.invalidate(transcription.id);
+      }
     }, lease);
   };
 
@@ -330,16 +350,22 @@ export class LocalTranscriptionRepo extends BaseTranscriptionRepo {
     protectedIds: readonly string[] = [],
   ): Promise<TranscriptionRetentionReport> {
     return withLocalDataWrite(async () => {
-      const report = await invoke<Partial<TranscriptionRetentionReport>>(
-        "purge_stale_transcription_audio",
-        { protectedIds: [...protectedIds] },
-      );
-      const evictedIds = report?.evictedIds ?? [];
-      const clearedAudioIds = report?.clearedAudioIds ?? [];
-      for (const id of [...evictedIds, ...clearedAudioIds]) {
-        transcriptionAudioCache.invalidate(id);
+      try {
+        const report = await invoke<Partial<TranscriptionRetentionReport>>(
+          "purge_stale_transcription_audio",
+          { protectedIds: [...protectedIds] },
+        );
+        const evictedIds = report?.evictedIds ?? [];
+        const clearedAudioIds = report?.clearedAudioIds ?? [];
+        for (const id of [...evictedIds, ...clearedAudioIds]) {
+          transcriptionAudioCache.invalidate(id);
+        }
+        return { evictedIds, clearedAudioIds };
+      } catch (error) {
+        // Without the report there is no safe affected-ID list.
+        transcriptionAudioCache.invalidate();
+        throw error;
       }
-      return { evictedIds, clearedAudioIds };
     }, lease);
   }
 }

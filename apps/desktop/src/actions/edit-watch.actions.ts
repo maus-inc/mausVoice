@@ -8,6 +8,7 @@ import {
   findEditCorrections,
 } from "../utils/edit-watch.utils";
 import { getLogger } from "../utils/log.utils";
+import { isPersistenceAllowed } from "../utils/incognito.utils";
 import { getLocalStorage } from "../utils/local-storage.utils";
 import { withLocalDataWriteSync } from "../utils/local-data-write-gate";
 import { getMyUserPreferences } from "../utils/user.utils";
@@ -190,6 +191,9 @@ const readDeniedTerms = (): Set<string> => {
 };
 
 const rememberDeniedTerm = (term: string): void => {
+  if (!isPersistenceAllowed()) {
+    return;
+  }
   const key = term.toLowerCase();
   withLocalDataWriteSync(() => {
     // Bound the session copy to match the durable list, so terms rotated out of
@@ -260,13 +264,13 @@ const captureBaseline = async (
   snapshot: WatchSnapshot,
   attemptsLeft = BASELINE_CAPTURE_ATTEMPTS,
 ): Promise<void> => {
-  if (activeWatch !== snapshot) {
+  if (activeWatch !== snapshot || stopWatchForPrivateMode()) {
     return;
   }
 
   try {
     const fieldText = await readFieldText();
-    if (activeWatch !== snapshot) {
+    if (activeWatch !== snapshot || stopWatchForPrivateMode()) {
       return;
     }
     if (fieldText) {
@@ -279,6 +283,7 @@ const captureBaseline = async (
       }
     }
   } catch (error) {
+    stopWatchForPrivateMode();
     getLogger().warning(`Edit watch baseline capture failed: ${error}`);
   }
 
@@ -312,6 +317,30 @@ const clearVisibleProposalId = (): void => {
   visibleProposalId = null;
 };
 
+/** Stop observing or accepting corrections once a privacy mode suppresses persistence. */
+const stopWatchForPrivateMode = (): boolean => {
+  if (isPersistenceAllowed()) {
+    return false;
+  }
+  const hadPendingState =
+    activeWatch !== null ||
+    recentlyLapsedProposal !== null ||
+    getAppState().autoLearn.proposal !== null ||
+    visibleProposalId !== null;
+  if (!hadPendingState) {
+    return true;
+  }
+  activeWatch = null;
+  recentlyLapsedProposal = null;
+  clearAutoLearnProposal();
+  const hadVisibleProposal = visibleProposalId !== null;
+  clearVisibleProposalId();
+  if (hadVisibleProposal) {
+    runToast(dismissToast());
+  }
+  return true;
+};
+
 /**
  * Starts watching the target app for corrections after a dictation was
  * inserted. Replaces any previous snapshot; a no-op when the feature is off.
@@ -326,8 +355,17 @@ export const beginEditWatch = (text: string): void => {
   const id = nextWatchId;
   nextWatchId += 1;
   latestWatchId = id;
+  recentlyLapsedProposal = null;
+  // A new dictation supersedes the previous prompt even when no new watch will
+  // start. In particular, private modes must not leave an actionable stale
+  // proposal on the pill.
+  const hadVisibleProposal = visibleProposalId !== null;
+  clearVisibleProposalId();
+  if (hadVisibleProposal) {
+    runToast(dismissToast());
+  }
   const normalized = text.trim();
-  if (!normalized || !isFeatureEnabled()) {
+  if (!normalized || !isFeatureEnabled() || !isPersistenceAllowed()) {
     activeWatch = null;
     return;
   }
@@ -344,31 +382,6 @@ export const beginEditWatch = (text: string): void => {
     settledAt: 0,
   };
   activeWatch = snapshot;
-  // A new dictation starts a new question. The held term belongs to the watch
-  // that proposed it, so it is dropped here rather than left for the accept
-  // path to compare against: nothing the user is now looking at refers to it.
-  recentlyLapsedProposal = null;
-  // The prompt from the previous dictation may still be on the pill, but it
-  // answered a question this watch no longer owns. Clearing the id is not
-  // enough: the native toast is a separate object with its own lifetime, so
-  // without this the user is left looking at a prompt whose buttons act on a
-  // proposal that no longer exists. Enqueued before any proposal this watch goes
-  // on to raise, so the ordering on the toast queue is the right way round.
-  //
-  // Deliberately not part of `clearVisibleProposalId`: a TTL expiry clears the
-  // store proposal while the prompt is still up, and that click has to stay
-  // answerable. Only a supersession dismisses.
-  //
-  // The dismissal is conditional on a proposal actually being up. An
-  // unconditional dismiss would also remove whatever toast the current
-  // dictation just showed (for example a clipboard-fallback Copy toast,
-  // which is enqueued during the paste that precedes this watch), and would
-  // advance the toast generation, invalidating that toast's action.
-  const hadVisibleProposal = visibleProposalId !== null;
-  clearVisibleProposalId();
-  if (hadVisibleProposal) {
-    runToast(dismissToast());
-  }
   // Fire and forget. captureBaseline swallows its own errors, so this cannot
   // surface as an unhandled rejection.
   void captureBaseline(snapshot);
@@ -386,6 +399,9 @@ export const endEditWatch = (): void => {
 };
 
 const isWatchActive = (): boolean => {
+  if (stopWatchForPrivateMode()) {
+    return false;
+  }
   if (!activeWatch) {
     return false;
   }
@@ -501,14 +517,16 @@ export const pollEditWatch = async (): Promise<void> => {
 
   try {
     const fieldText = await readFieldText();
-    if (!fieldText) {
-      return;
-    }
 
     // A dictation can land while this poll is in flight, which replaces the
     // watch and clears any proposal. Drop the stale sample rather than
-    // proposing against a dictation the user has already moved past.
-    if (activeWatch !== snapshot) {
+    // proposing against a dictation the user has already moved past. Check
+    // privacy before interpreting even an empty read; a private-mode transition
+    // must stop the watch regardless of what the accessibility call returned.
+    if (activeWatch !== snapshot || stopWatchForPrivateMode()) {
+      return;
+    }
+    if (!fieldText) {
       return;
     }
 
@@ -580,11 +598,15 @@ export const pollEditWatch = async (): Promise<void> => {
     });
     await proposeAutoLearnTerm(term);
   } catch (error) {
+    stopWatchForPrivateMode();
     getLogger().warning(`Edit watch poll failed: ${error}`);
   }
 };
 
 export const acceptAutoLearnProposal = async (): Promise<void> => {
+  if (stopWatchForPrivateMode()) {
+    return;
+  }
   const proposal = getAppState().autoLearn.proposal;
   if (!proposal) {
     // The TTL expired while the click was still in flight. The user answered a
@@ -625,6 +647,9 @@ export const acceptAutoLearnProposal = async (): Promise<void> => {
 };
 
 export const rejectAutoLearnProposal = (): void => {
+  if (stopWatchForPrivateMode()) {
+    return;
+  }
   const proposal = getAppState().autoLearn.proposal;
   if (!proposal) {
     return;

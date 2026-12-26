@@ -69,10 +69,14 @@ const renderSetting = (
 const trigger = () =>
   host.querySelector<HTMLElement>('[role="combobox"]') as HTMLElement;
 
-const openMenu = () =>
+const openMenu = () => {
   act(() => {
     trigger().dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
   });
+  expect(
+    document.querySelector('[role="listbox"]')?.getAttribute("aria-label"),
+  ).toBe(trigger().getAttribute("aria-label"));
+};
 
 const menuOptions = () =>
   Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));

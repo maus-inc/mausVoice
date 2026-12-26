@@ -14,7 +14,7 @@ import { combineLatest, from, Observable, of } from "rxjs";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { handleClipboardFallbackToastAction } from "../../actions/clipboard-fallback.actions";
 import { openAssistantModeSettings } from "../../actions/assistant-mode.actions";
-import { createGlossaryTerms } from "../../actions/dictionary.actions";
+import { addSelectedTextToDictionary } from "../../actions/selection-dictionary.actions";
 import {
   pushPillPlacementToNative,
   restartKeyboardListenerOnResume,
@@ -73,11 +73,7 @@ import {
   buildSuperProperties,
   getMixpanel,
 } from "../../utils/analytics.utils";
-import {
-  collectTermValues,
-  registerMembers,
-  registerUsers,
-} from "../../utils/app.utils";
+import { registerMembers, registerUsers } from "../../utils/app.utils";
 import {
   ensurePillGeometry,
   setPillGeometry,
@@ -94,7 +90,6 @@ import {
   syncInteractionChime,
   syncInteractionFeedbackVolume,
 } from "../../utils/interaction-feedback-sync";
-import { sendPillFlashMessage } from "../../utils/overlay.utils";
 import { isPermissionAuthorized } from "../../utils/permission.utils";
 import { getPlatform } from "../../utils/platform.utils";
 import { hoursToMilliseconds } from "../../utils/time.utils";
@@ -150,10 +145,6 @@ const AUTH_READY_TIMEOUT_MS = 4_000;
 
 // Cadence of the background update poll.
 const UPDATE_CHECK_INTERVAL_MS = hoursToMilliseconds(6);
-
-// A selected paragraph is not a dictionary term: a giant "term" would eat the
-// recognition-prompt budget for every later dictation.
-const MAX_SELECTED_TERM_LENGTH = 200;
 
 export const AppSideEffects = () => {
   const intl = useIntl();
@@ -767,64 +758,10 @@ export const AppSideEffects = () => {
     prevUserIdRef.current = currentUserId;
   }, [initialized, auth, member, localUser, prefs, versionData]);
 
-  const handleAddToDictionary = useCallback(async () => {
-    try {
-      const selectedText = await invoke<string | null>("get_selected_text");
-      if (!selectedText?.trim()) {
-        return;
-      }
-
-      const text = selectedText.trim();
-      if (text.length > MAX_SELECTED_TERM_LENGTH) {
-        sendPillFlashMessage(
-          intl.formatMessage({
-            defaultMessage:
-              "The selection is too long to add to the dictionary.",
-          }),
-        );
-        return;
-      }
-
-      // One term per selection: adding the same word twice would create two
-      // dictionary rows (only the prompt builders dedupe).
-      const existingTerms = collectTermValues(getAppState());
-      if (
-        existingTerms.some(
-          (value) => value.trim().toLowerCase() === text.toLowerCase(),
-        )
-      ) {
-        sendPillFlashMessage(
-          intl.formatMessage(
-            { defaultMessage: '"{text}" is already in your dictionary' },
-            { text },
-          ),
-        );
-        return;
-      }
-
-      // createGlossaryTerms owns the optimistic update with per-term rollback
-      // and ticks the onboarding checklist, so this handler must not hand-roll
-      // another term write that could diverge from it.
-      const { created, failed } = await createGlossaryTerms([text]);
-      if (created.length > 0) {
-        sendPillFlashMessage(
-          intl.formatMessage(
-            { defaultMessage: 'Added "{text}" to dictionary' },
-            { text },
-          ),
-        );
-      } else if (failed > 0) {
-        sendPillFlashMessage(
-          intl.formatMessage({
-            defaultMessage:
-              "Could not add the selection to your dictionary. Please try again.",
-          }),
-        );
-      }
-    } catch (error) {
-      getLogger().error(`Failed to add to dictionary: ${error}`);
-    }
-  }, [intl]);
+  const handleAddToDictionary = useCallback(
+    () => addSelectedTextToDictionary(intl),
+    [intl],
+  );
 
   useHotkeyFire({
     actionName: ADD_TO_DICTIONARY_HOTKEY,

@@ -1,11 +1,4 @@
-import {
-  Box,
-  Button,
-  DialogActions,
-  DialogContent,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, Button, DialogActions, Stack, Typography } from "@mui/material";
 import { LockKeyhole, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
@@ -14,7 +7,7 @@ import { useAppStore } from "../../store";
 import { getLogger } from "../../utils/log.utils";
 import { BackupPasswordField } from "./BackupPasswordField";
 import { BackupFileField, BackupInlineNote } from "./BackupDialogFields";
-import { BackupDialogShell } from "./BackupDialogShell";
+import { BackupDialogContent, BackupDialogShell } from "./BackupDialogShell";
 import {
   BackupArchiveHeader,
   BackupFlowHeader,
@@ -421,6 +414,12 @@ const RestoreReview = ({
         </Typography>
       </Stack>
       <RestoreAlerts controller={controller} />
+      <ConfirmationField
+        phrase={CONFIRMATION_PHRASE}
+        value={controller.confirmation}
+        onChange={controller.setConfirmation}
+        disabled={controller.restoring}
+      />
     </Stack>
   );
 };
@@ -487,7 +486,7 @@ const RestoreBackupBody = ({
 
   if (busy) {
     return (
-      <DialogContent dividers>
+      <BackupDialogContent>
         <Stack spacing={3}>
           <BackupOperationStage
             title={
@@ -511,12 +510,12 @@ const RestoreBackupBody = ({
             <BackupNotice tone="error">{controller.errorMessage}</BackupNotice>
           ) : null}
         </Stack>
-      </DialogContent>
+      </BackupDialogContent>
     );
   }
 
   return (
-    <DialogContent dividers>
+    <BackupDialogContent>
       {controller.preview ? (
         <RestoreReview controller={controller} headingRef={headingRef} />
       ) : (
@@ -526,7 +525,7 @@ const RestoreBackupBody = ({
           headingRef={headingRef}
         />
       )}
-    </DialogContent>
+    </BackupDialogContent>
   );
 };
 
@@ -637,28 +636,40 @@ const RestoreBackupActions = ({
   const intl = useIntl();
   const busy = controller.inspecting || controller.restoring;
   const hint = restoreFooterHint(controller, busy, intl);
-  const showConfirmation = Boolean(controller.preview) && !busy;
 
   return (
     <DialogActions
-      sx={{ display: "block", px: 3, py: showConfirmation ? 2 : undefined }}
+      sx={{
+        display: "block",
+        px: 3,
+        "@media (max-width: 480px)": {
+          px: 1.5,
+        },
+        "@media (max-width: 480px) and (max-height: 500px)": {
+          "& button": { px: 1, fontSize: "0.75rem" },
+        },
+      }}
     >
       <Stack spacing={1.5}>
-        {showConfirmation ? (
-          <ConfirmationField
-            phrase={CONFIRMATION_PHRASE}
-            value={controller.confirmation}
-            onChange={controller.setConfirmation}
-            disabled={controller.restoring}
-          />
-        ) : null}
         <Stack
           direction="row"
           spacing={2}
-          sx={{ alignItems: "center", justifyContent: "space-between" }}
+          sx={{
+            alignItems: "center",
+            justifyContent: "space-between",
+            "@media (max-width: 480px)": {
+              flexWrap: "wrap",
+              "& > :first-of-type": { flexBasis: "100%" },
+            },
+          }}
         >
           <BackupFooterHint>{hint}</BackupFooterHint>
-          <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+          <Stack
+            data-backup-buttons
+            direction="row"
+            spacing={1}
+            sx={{ flexShrink: 0 }}
+          >
             <RestoreActionButtons controller={controller} busy={busy} />
           </Stack>
         </Stack>

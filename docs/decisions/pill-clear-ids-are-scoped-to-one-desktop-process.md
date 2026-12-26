@@ -1,6 +1,6 @@
 # Pill clear ids are scoped to one desktop process, and the pill's lifetime is what keeps them unique
 
-Date: 2026-12-21
+Date: 2026-12-05
 Status: accepted
 
 ## Context

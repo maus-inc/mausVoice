@@ -94,7 +94,7 @@ import { resolvePostProcessingRoute } from "../utils/post-processing-routing.uti
 import { isEnglishSanitizeLanguage } from "../utils/sanitize-language.utils";
 import { getIntl } from "../i18n/intl";
 import { nextPostProcessEditFailureCount } from "../utils/post-process-retry.utils";
-import { showErrorSnackbar } from "./app.actions";
+import { showErrorSnackbar, showSnackbar } from "./app.actions";
 import {
   recordUsageWords as recordUsageWordsAction,
   refreshCurrentUser,
@@ -1746,9 +1746,17 @@ const persistTranscription = async (
     applyTranscriptionRetention(stored.evictedIds, [], lease);
     recordDictationLifecycle(lifecycle, "history-row-registered");
     return stored.transcription;
-  } catch (error) {
-    getLogger().error("Failed to store transcription", error);
-    showErrorSnackbar("Unable to save transcription. Please try again.");
+  } catch {
+    getLogger().error("Could not confirm transcription save.");
+    // A rejected response does not prove the native create did not commit.
+    // A new dictation has a fresh ID, so blindly repeating it can duplicate it.
+    showSnackbar(
+      getIntl().formatMessage({
+        defaultMessage:
+          "Could not confirm that the transcript was saved. It may still be saved later; saving again could create a duplicate.",
+      }),
+      { mode: "error", duration: Infinity, compactScrollable: true },
+    );
     return null;
   }
 };

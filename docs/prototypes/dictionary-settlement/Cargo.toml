@@ -1,0 +1,10 @@
+[package]
+name = "dictionary-settlement-experiment"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+sqlx = { version = "=0.8.6", default-features = false, features = ["runtime-tokio-rustls", "sqlite"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+serde_json = "1"

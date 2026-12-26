@@ -1277,17 +1277,40 @@ async deliverPillOutcome(payload: string) : Promise<Result<null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async termCreate(term: Term) : Promise<Result<Term, string>> {
+/**
+ * Snapshot the native clear fence before dispatching a dictionary insert.
+ */
+async getLocalDataWriteGeneration() : Promise<Result<number, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("term_create", { term }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_local_data_write_generation") };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
 },
-async termDelete(id: string) : Promise<Result<null, string>> {
+async termCreate(term: Term, generation: number) : Promise<Result<Term, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("term_delete", { id }) };
+    return { status: "ok", data: await TAURI_INVOKE("term_create", { term, generation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Atomically insert a batch. An IPC failure does not prove that the batch
+ * failed to commit; callers must not retry blindly.
+ */
+async termCreateBatch(terms: Term[], generation: number) : Promise<Result<Term[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("term_create_batch", { terms, generation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async termDelete(id: string, generation: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("term_delete", { id, generation }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1301,9 +1324,9 @@ async termList() : Promise<Result<Term[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async termUpdate(term: Term) : Promise<Result<Term, string>> {
+async termUpdate(term: Term, generation: number) : Promise<Result<Term, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("term_update", { term }) };
+    return { status: "ok", data: await TAURI_INVOKE("term_update", { term, generation }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1569,7 +1592,7 @@ details?: string | null }
 export type AccessibilityFocusTarget = { appPid: number; elementIndexPath: number[]; fingerprintChain: ElementFingerprint[] | null; backend?: string | null; jabStringPath?: JabElementId[] | null }
 export type AccessibilityWriteEntry = { appPid: number; elementIndexPath: number[]; fingerprintChain: ElementFingerprint[] | null; value: string; backend?: string | null; jabWriteMethod?: JabWriteMethod; jabStringPath?: JabElementId[] | null }
 export type AccessibilityWriteResult = { succeeded: number; failed: number; errors: string[] }
-export type ApiKeyCreateRequest = { id: string; name: string; provider: string; key: string; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null }
+export type ApiKeyCreateRequest = { id: string; name: string; provider: string; key: string; transcriptionModel?: string | null; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null }
 export type ApiKeyCredentialIssue = "legacy_encryption" | "decryption_failed" | "missing_key" | "invalid_key_format" | "missing_endpoint" | "missing_region"
 export type ApiKeyCredentialStatus = "usable" | "needs_reentry" | "invalid_format"
 export type ApiKeyUpdateRequest = { id: string; name?: string | null; key?: string | null; transcriptionModel?: string | null; postProcessingModel?: string | null; openRouterConfig?: string | null; baseUrl?: string | null; azureRegion?: string | null; includeV1Path?: boolean | null; transcriptionPath?: string | null; clearTranscriptionPath?: boolean | null }

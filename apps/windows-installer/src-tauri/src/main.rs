@@ -59,7 +59,12 @@ async fn start_installation(app: AppHandle) -> Result<(), String> {
     for i in 0..steps {
         tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
         let progress = (progress_start + ((i + 1) * progress_range / steps)) as u8;
-        emit_progress(&app, "installing", progress.min(85), "Installing mausVoice...");
+        emit_progress(
+            &app,
+            "installing",
+            progress.min(85),
+            "Installing mausVoice...",
+        );
     }
 
     let status = child

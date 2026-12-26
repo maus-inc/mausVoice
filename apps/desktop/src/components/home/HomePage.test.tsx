@@ -97,6 +97,9 @@ describe("HomePage analytics", () => {
     });
 
     expect(container.textContent).toContain("Welcome back, Morgan");
+    expect(container.querySelector("h1")?.textContent).toContain(
+      "Welcome back, Morgan",
+    );
     expect(container.textContent).toContain("Words this month");
     expect(container.textContent).toContain("12,340");
     expect(container.textContent).toContain("Words total");

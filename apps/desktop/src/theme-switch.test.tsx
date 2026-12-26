@@ -9,7 +9,7 @@ import { theme } from "./theme";
 ensureUiHarness();
 
 describe("switch theme", () => {
-  it("gives the unchecked light thumb the ink color DESIGN.md specifies", () => {
+  it("gives the unchecked light thumb its ink color and draws a focus outline on the track", () => {
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -26,8 +26,14 @@ describe("switch theme", () => {
       const base = container.querySelector<HTMLElement>(
         ".MuiSwitch-switchBase",
       );
-      if (!base) throw new Error("Switch was not rendered");
+      const track = container.querySelector<HTMLElement>(".MuiSwitch-track");
+      const input = container.querySelector<HTMLInputElement>("input");
+      if (!base || !track || !input) throw new Error("Switch was not rendered");
       expect(getComputedStyle(base).color).toBe("rgb(28, 29, 32)");
+      base.classList.add("Mui-focusVisible");
+      expect(getComputedStyle(track).outline).toContain("2px solid");
+      expect(getComputedStyle(track).outlineOffset).toBe("2px");
+      expect(getComputedStyle(input).outline).toBe("none");
     } finally {
       act(() => root.unmount());
       container.remove();

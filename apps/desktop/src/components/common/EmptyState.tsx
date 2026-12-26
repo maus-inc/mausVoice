@@ -49,6 +49,7 @@ export const EmptyState = ({
         <Button
           variant={action.variant ?? "contained"}
           startIcon={action.icon}
+          data-state-action=""
           onClick={action.onClick}
           sx={{ mt: 0.5 }}
         >

@@ -21,6 +21,8 @@ on:
       - "scripts/check-bindings.sh"
       - "scripts/bindings.sh"
       - "scripts/ci/check-bindings-guard.test.mjs"
+      - "scripts/ci/lefthook.test.mjs"
+      - "lefthook.yml"
       # Reads both command lists, so it must run when either changes.
       - "scripts/ci/bindings-command-parity.test.mjs"
       - "apps/desktop/src-tauri/src/app.rs"
@@ -135,6 +137,8 @@ on:
       - "scripts/check-bindings.sh"
       - "scripts/bindings.sh"
       - "scripts/ci/check-bindings-guard.test.mjs"
+      - "scripts/ci/lefthook.test.mjs"
+      - "lefthook.yml"
       - "scripts/ci/bindings-command-parity.test.mjs"
       - "apps/desktop/src-tauri/src/app.rs"
       - "apps/desktop/src-tauri/examples/gen_bindings.rs"
@@ -448,6 +452,8 @@ jobs:
           done
       - name: Check published package export contracts
         run: node --test scripts/ci/package-exports.test.mjs
+      - name: Test native pre-commit hooks
+        run: node --test scripts/ci/lefthook.test.mjs
       - name: Test check-bindings tracked-file guard
         run: node --test scripts/ci/check-bindings-guard.test.mjs
       - name: Test that the bindings generator collects every command

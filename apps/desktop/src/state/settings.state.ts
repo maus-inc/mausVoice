@@ -109,6 +109,8 @@ export type SettingsState = {
    * was deleted, so every sweep checks this before it clears an assignment.
    */
   localStyleProfilesReadable: boolean;
+  /** A style save was rejected; its durable outcome is still unknown in this renderer. */
+  localStyleSaveUnconfirmed: boolean;
   reviewBeforeInsert: boolean;
   agentEnabledTools: string[] | null;
   agentMaxIterations: number;
@@ -219,6 +221,7 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   fastStyleShortDictationsEnabled: true,
   localStyleProfiles: { builtIn: {}, custom: [] },
   localStyleProfilesReadable: true,
+  localStyleSaveUnconfirmed: false,
   reviewBeforeInsert: false,
   agentEnabledTools: null,
   agentMaxIterations: 20,

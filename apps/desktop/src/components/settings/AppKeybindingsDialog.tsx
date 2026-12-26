@@ -26,8 +26,10 @@ import { produceAppState, useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import { ElasticSlider } from "../common/ElasticSlider";
 import { StorageImage } from "../common/StorageImage";
+import { withSelectListboxLabel } from "../common/chromeMenu";
 
 export const AppKeybindingsDialog = () => {
+  const intl = useIntl();
   const open = useAppStore((state) => state.settings.appKeybindingsDialogOpen);
   const appTargets = useAppStore((state) => state.appTargetById);
   const defaultPasteKeybind = useAppStore(
@@ -39,6 +41,12 @@ export const AppKeybindingsDialog = () => {
   const defaultTypingSpeedMs = useAppStore(
     (state) => getMyUserPreferences(state)?.typingSpeedMs ?? 5,
   );
+  const defaultInsertionMethodLabel = intl.formatMessage({
+    defaultMessage: "Default insertion method",
+  });
+  const defaultPasteBindingLabel = intl.formatMessage({
+    defaultMessage: "Default paste binding",
+  });
 
   const sortedTargets = useMemo(
     () =>
@@ -91,9 +99,11 @@ export const AppKeybindingsDialog = () => {
           <FormattedMessage defaultMessage="Choose how mausVoice inserts text and which paste shortcut to use when paste insertion is selected." />
         </Typography>
         <Stack
-          direction="row"
+          direction={{ xs: "column", sm: "row" }}
+          spacing={1.5}
+          useFlexGap
           sx={{
-            alignItems: "center",
+            alignItems: { xs: "stretch", sm: "center" },
             justifyContent: "space-between",
             backgroundColor: "level1",
             mb: 2,
@@ -117,6 +127,8 @@ export const AppKeybindingsDialog = () => {
           </Stack>
           <Select
             value={defaultInsertionMethod}
+            inputProps={{ "aria-label": defaultInsertionMethodLabel }}
+            MenuProps={withSelectListboxLabel({}, defaultInsertionMethodLabel)}
             onChange={handleDefaultInsertionMethodChange}
             size="small"
             variant="outlined"
@@ -148,10 +160,15 @@ export const AppKeybindingsDialog = () => {
               spacing={2}
               sx={{
                 alignItems: "center",
+                // Keep the active value bubble clear of the heading above.
+                pt: 4,
               }}
             >
               <ElasticSlider
                 value={defaultTypingSpeedMs}
+                ariaLabel={intl.formatMessage({
+                  defaultMessage: "Default simulated typing speed",
+                })}
                 onCommit={handleDefaultTypingSpeedCommit}
                 min={1}
                 max={40}
@@ -164,9 +181,11 @@ export const AppKeybindingsDialog = () => {
         )}
         {defaultInsertionMethod === "paste" && (
           <Stack
-            direction="row"
+            direction={{ xs: "column", sm: "row" }}
+            spacing={1.5}
+            useFlexGap
             sx={{
-              alignItems: "center",
+              alignItems: { xs: "stretch", sm: "center" },
               justifyContent: "space-between",
               backgroundColor: "level1",
               mb: 2,
@@ -190,6 +209,8 @@ export const AppKeybindingsDialog = () => {
             </Stack>
             <Select
               value={defaultPasteKeybind}
+              inputProps={{ "aria-label": defaultPasteBindingLabel }}
+              MenuProps={withSelectListboxLabel({}, defaultPasteBindingLabel)}
               onChange={handleDefaultChange}
               size="small"
               variant="outlined"
@@ -222,6 +243,7 @@ export const AppKeybindingsDialog = () => {
             <Stack
               direction="row"
               sx={{
+                display: { xs: "none", sm: "flex" },
                 justifyContent: "space-between",
                 px: 1,
                 mb: 1,
@@ -290,6 +312,15 @@ const AppKeybindingRow = ({
   defaultTypingSpeedMs,
 }: AppKeybindingRowProps) => {
   const intl = useIntl();
+  const appName = target.name ?? target.id;
+  const insertionMethodLabel = intl.formatMessage(
+    { defaultMessage: "Insertion method for {app}" },
+    { app: appName },
+  );
+  const pasteBindingLabel = intl.formatMessage(
+    { defaultMessage: "Paste binding for {app}" },
+    { app: appName },
+  );
   const pasteKeybindValue = target.pasteKeybind ?? "default";
   const insertionMethodValue = target.insertionMethod ?? "default";
   const effectiveInsertionMethod =
@@ -340,9 +371,11 @@ const AppKeybindingRow = ({
       sx={{ backgroundColor: "level1", mb: 1, borderRadius: 1, px: 1.5, py: 1 }}
     >
       <Stack
-        direction="row"
+        direction={{ xs: "column", sm: "row" }}
+        spacing={1}
+        useFlexGap
         sx={{
-          alignItems: "center",
+          alignItems: { xs: "stretch", sm: "center" },
           justifyContent: "space-between",
         }}
       >
@@ -384,7 +417,7 @@ const AppKeybindingRow = ({
         <Stack
           spacing={0.5}
           sx={{
-            alignItems: "flex-end",
+            alignItems: { xs: "stretch", sm: "flex-end" },
             flexShrink: 0,
           }}
         >
@@ -398,6 +431,8 @@ const AppKeybindingRow = ({
           </Typography>
           <Select
             value={insertionMethodValue}
+            inputProps={{ "aria-label": insertionMethodLabel }}
+            MenuProps={withSelectListboxLabel({}, insertionMethodLabel)}
             onChange={handleInsertionMethodChange}
             size="small"
             variant="outlined"
@@ -420,9 +455,11 @@ const AppKeybindingRow = ({
       </Stack>
       {showPasteKeybind && (
         <Stack
-          direction="row"
+          direction={{ xs: "column", sm: "row" }}
+          spacing={0.5}
+          useFlexGap
           sx={{
-            alignItems: "center",
+            alignItems: { xs: "stretch", sm: "center" },
             justifyContent: "space-between",
             mt: 1,
           }}
@@ -437,6 +474,8 @@ const AppKeybindingRow = ({
           </Typography>
           <Select
             value={pasteKeybindValue}
+            inputProps={{ "aria-label": pasteBindingLabel }}
+            MenuProps={withSelectListboxLabel({}, pasteBindingLabel)}
             onChange={handlePasteKeybindChange}
             size="small"
             variant="outlined"
@@ -498,6 +537,14 @@ const AppKeybindingRow = ({
               </Typography>
               <Switch
                 size="small"
+                slotProps={{
+                  input: {
+                    "aria-label": intl.formatMessage(
+                      { defaultMessage: "Use default typing speed for {app}" },
+                      { app: appName },
+                    ),
+                  },
+                }}
                 checked={useDefaultTypingSpeed}
                 onChange={handleUseDefaultTypingSpeedChange}
               />
@@ -509,6 +556,9 @@ const AppKeybindingRow = ({
               spacing={2}
               sx={{
                 alignItems: "center",
+                // Leave room for the active thumb's value bubble so it does
+                // not cover the default-speed switch above the track.
+                pt: 4,
               }}
             >
               <Typography
@@ -522,6 +572,10 @@ const AppKeybindingRow = ({
               </Typography>
               <ElasticSlider
                 value={typingSpeedValue}
+                ariaLabel={intl.formatMessage(
+                  { defaultMessage: "Simulated typing speed for {app}" },
+                  { app: appName },
+                )}
                 onCommit={handleTypingSpeedCommit}
                 min={1}
                 max={40}

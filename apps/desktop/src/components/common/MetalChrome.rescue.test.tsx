@@ -55,6 +55,7 @@ vi.mock("metal-fx", () => ({
           if (node) node.style.visibility = fx.visible ? "visible" : "hidden";
         }}
       >
+        <canvas className="metal-fx-canvas" />
         {children as ReactNode}
       </div>
     );
@@ -103,10 +104,24 @@ const settleObserver = async (mutate: () => void) => {
 };
 
 describe("useFirstFrameRescue", () => {
-  it("finds the wrapper by the attribute the hook looks it up by", async () => {
+  it("finds the wrapper and hides its decorative canvas from assistive tech", async () => {
     const mod = await render();
     expect(mod.METAL_CHROME_ATTR).toBe(MARKER_ATTR);
     expect(fx.node?.hasAttribute(MARKER_ATTR)).toBe(true);
+    expect(fx.node?.querySelector("canvas")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+  });
+
+  it("hides a decorative canvas added after the wrapper mounts", async () => {
+    await render();
+    const lateCanvas = document.createElement("canvas");
+
+    await settleObserver(() => {
+      fx.node?.appendChild(lateCanvas);
+    });
+
+    expect(lateCanvas.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("arms the rescue when the wrapper arrives after the first lookup", async () => {

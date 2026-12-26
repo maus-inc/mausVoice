@@ -4,6 +4,7 @@ import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import ReplayRoundedIcon from "@mui/icons-material/ReplayRounded";
 import {
+  Alert,
   Box,
   Button,
   CircularProgress,
@@ -17,6 +18,7 @@ import {
   Typography,
 } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
+import { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   closeTranscriptionDetailsDialog,
@@ -28,7 +30,10 @@ import {
   useTranscriptionTextLabels,
 } from "./use-transcription-details-labels";
 import { TranscriptionTextBlock } from "./TranscriptionTextBlock";
-import { useFinalTranscriptEditor } from "./use-final-transcript-editor";
+import {
+  useFinalTranscriptEditor,
+  type FinalTranscriptEditor,
+} from "./use-final-transcript-editor";
 
 const DetailField = ({
   label,
@@ -47,8 +52,56 @@ const DetailField = ({
   </Box>
 );
 
+const TranscriptSaveFeedback = ({
+  feedback,
+  onDismiss,
+  dismissLabel,
+  canDismiss,
+}: {
+  feedback: FinalTranscriptEditor["saveFeedback"];
+  onDismiss: () => void;
+  dismissLabel: string;
+  canDismiss: boolean;
+}) =>
+  feedback && (
+    <Box sx={{ px: 3, pb: 1, flexShrink: 0 }}>
+      <Alert
+        severity={feedback.mode}
+        role={feedback.mode === "error" ? "alert" : "status"}
+        tabIndex={0}
+        onClose={canDismiss ? onDismiss : undefined}
+        closeText={dismissLabel}
+        variant="outlined"
+        sx={{
+          boxShadow: "none",
+          overflowWrap: "anywhere",
+          maxHeight: "35vh",
+          overflowY: "auto",
+          // Let the focusable alert itself scroll; MUI's nested message
+          // scroller cannot be reached reliably with the keyboard.
+          "& .MuiAlert-message": { overflow: "visible" },
+        }}
+      >
+        {feedback.earlier ? (
+          <FormattedMessage
+            defaultMessage="Earlier transcript save: {result}"
+            values={{ result: feedback.message }}
+          />
+        ) : (
+          feedback.message
+        )}
+      </Alert>
+    </Box>
+  );
+
 export const TranscriptionDetailsDialog = () => {
   const intl = useIntl();
+  const finalLabelId = useId();
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const focusCloseOnSave = useRef(false);
+  const wasEditingFinal = useRef(false);
   const open = useAppStore((state) => state.transcriptions.detailsDialogOpen);
   const transcription = useAppStore((state) => {
     const transcriptionId = state.transcriptions.detailsDialogTranscriptionId;
@@ -117,11 +170,37 @@ export const TranscriptionDetailsDialog = () => {
     finalDraft,
     setFinalDraft,
     isSavingFinal,
+    isSaveUnconfirmed,
+    saveFeedback,
+    clearSaveFeedback,
     finalDraftRef,
     startEditingFinal,
     cancelEditingFinal,
     handleSaveFinal,
   } = editor;
+
+  useLayoutEffect(() => {
+    if (!isSavingFinal || !focusCloseOnSave.current) return;
+    focusCloseOnSave.current = false;
+    if (
+      document.activeElement === document.body ||
+      document.activeElement === saveButtonRef.current
+    ) {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [isSavingFinal]);
+
+  useEffect(() => {
+    if (
+      wasEditingFinal.current &&
+      !isEditingFinal &&
+      open &&
+      document.activeElement === document.body
+    ) {
+      editButtonRef.current?.focus();
+    }
+    wasEditingFinal.current = isEditingFinal;
+  }, [isEditingFinal, open]);
 
   return (
     <Dialog
@@ -133,6 +212,17 @@ export const TranscriptionDetailsDialog = () => {
       <DialogTitle>
         <FormattedMessage defaultMessage="Transcription Details" />
       </DialogTitle>
+      <TranscriptSaveFeedback
+        canDismiss={!isSaveUnconfirmed}
+        feedback={saveFeedback}
+        dismissLabel={intl.formatMessage({
+          defaultMessage: "Dismiss notification",
+        })}
+        onDismiss={() => {
+          clearSaveFeedback();
+          closeButtonRef.current?.focus({ preventScroll: true });
+        }}
+      />
       <DialogContent dividers>
         {transcription ? (
           <Stack spacing={3}>
@@ -168,6 +258,7 @@ export const TranscriptionDetailsDialog = () => {
                 {isEditingFinal ? (
                   <Box>
                     <Typography
+                      id={finalLabelId}
                       variant="caption"
                       sx={{
                         color: "text.secondary",
@@ -177,6 +268,12 @@ export const TranscriptionDetailsDialog = () => {
                     </Typography>
                     <TextField
                       inputRef={finalDraftRef}
+                      slotProps={{
+                        htmlInput: {
+                          "aria-labelledby": finalLabelId,
+                          readOnly: isSaveUnconfirmed,
+                        },
+                      }}
                       fullWidth
                       multiline
                       minRows={3}
@@ -195,7 +292,7 @@ export const TranscriptionDetailsDialog = () => {
                         variant="text"
                         startIcon={<CloseRoundedIcon />}
                         onClick={cancelEditingFinal}
-                        disabled={isSavingFinal}
+                        disabled={isSavingFinal || isSaveUnconfirmed}
                       >
                         <FormattedMessage defaultMessage="Cancel" />
                       </Button>
@@ -214,9 +311,16 @@ export const TranscriptionDetailsDialog = () => {
                             <CheckRoundedIcon />
                           )
                         }
-                        onClick={handleSaveFinal}
+                        ref={saveButtonRef}
+                        onClick={(event) => {
+                          focusCloseOnSave.current =
+                            document.activeElement === event.currentTarget;
+                          void handleSaveFinal();
+                        }}
                         disabled={
-                          isSavingFinal || finalDraft.trim().length === 0
+                          isSavingFinal ||
+                          isSaveUnconfirmed ||
+                          finalDraft.trim().length === 0
                         }
                       >
                         <FormattedMessage defaultMessage="Save" />
@@ -237,9 +341,11 @@ export const TranscriptionDetailsDialog = () => {
                     />
                     {finalTranscriptText.trim().length > 0 && (
                       <Button
+                        ref={editButtonRef}
                         size="small"
                         startIcon={<EditRoundedIcon />}
                         onClick={startEditingFinal}
+                        disabled={isSaveUnconfirmed}
                         sx={{ mt: 0.5 }}
                       >
                         <FormattedMessage defaultMessage="Edit" />
@@ -436,7 +542,7 @@ export const TranscriptionDetailsDialog = () => {
         >
           <FormattedMessage defaultMessage="Retranscribe" />
         </Button>
-        <Button onClick={closeTranscriptionDetailsDialog}>
+        <Button ref={closeButtonRef} onClick={closeTranscriptionDetailsDialog}>
           <FormattedMessage defaultMessage="Close" />
         </Button>
       </DialogActions>

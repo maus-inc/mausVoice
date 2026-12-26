@@ -135,11 +135,63 @@ export const AIPostProcessingDialog = () => {
       maxWidth="sm"
       fullWidth
       aria-labelledby={titleId}
+      slotProps={{
+        paper: {
+          sx: {
+            containerType: "inline-size",
+            "@container (max-width: 220px)": {
+              "& .MuiDialogContent-root": { px: 1 },
+              "& [data-api-key-id]": { p: 0.5 },
+            },
+            "@media (max-width: 480px) and (max-height: 500px)": {
+              m: 1.5,
+              width: "calc(100% - 24px)",
+              maxHeight: "calc(100% - 24px)",
+            },
+            "@media (max-width: 480px) and (max-height: 240px)": {
+              m: 0,
+              width: "100%",
+              maxWidth: "100%",
+              maxHeight: "100%",
+              borderRadius: 0,
+              "& .MuiDialogTitle-root": {
+                px: 1.5,
+                pt: 0.5,
+                pb: 0.5,
+                fontSize: (theme) =>
+                  theme.typography.titleSmall?.fontSize ?? 15,
+                lineHeight: (theme) =>
+                  theme.typography.titleSmall?.lineHeight ?? 1.35,
+              },
+              "& .MuiDialogContent-root": { px: 1, py: 0.75 },
+              "& .MuiDialogActions-root": { px: 1, py: 0.5 },
+              "& .MuiDialogActions-root .MuiButton-root": {
+                minHeight: 36,
+                py: 0.5,
+              },
+            },
+          },
+        },
+      }}
     >
-      <DialogTitleWithClose onClose={handleClose} titleId={titleId}>
+      <DialogTitleWithClose
+        onClose={handleClose}
+        titleId={titleId}
+        sx={{
+          "@media (max-width: 480px) and (max-height: 500px)": {
+            px: 2,
+            pt: 1,
+            pb: 0.5,
+            fontSize: (theme) => theme.typography.titleMedium?.fontSize ?? 17,
+            lineHeight: (theme) =>
+              theme.typography.titleMedium?.lineHeight ?? 1.35,
+          },
+        }}
+      >
         <FormattedMessage defaultMessage="AI post processing" />
       </DialogTitleWithClose>
       <Box
+        data-post-processing-body
         sx={{
           position: "relative",
           display: "flex",
@@ -148,7 +200,14 @@ export const AIPostProcessingDialog = () => {
           minHeight: 0,
         }}
       >
-        <DialogContent ref={attachScroller} onScroll={sync} dividers>
+        <DialogContent
+          ref={attachScroller}
+          onScroll={sync}
+          dividers
+          role="region"
+          aria-labelledby={titleId}
+          tabIndex={0}
+        >
           <PostProcessingDialogBody attachBody={attachBody} />
         </DialogContent>
         <Box

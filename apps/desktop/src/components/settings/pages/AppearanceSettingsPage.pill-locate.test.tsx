@@ -106,7 +106,13 @@ describe("AppearanceSettingsPage pill locate row", () => {
     act(() => {
       select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     });
-    const options = [...document.querySelectorAll("[role='option']")];
+    const listbox = document.querySelector<HTMLElement>("[role='listbox']");
+    expect(listbox?.getAttribute("aria-label")).toBe(
+      select.getAttribute("aria-label"),
+    );
+    const options = [
+      ...document.querySelectorAll<HTMLElement>("[role='option']"),
+    ];
     expect(options.map((option) => option.getAttribute("aria-label"))).toEqual([
       "Disabled",
       "Alt",

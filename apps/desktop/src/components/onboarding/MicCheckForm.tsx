@@ -127,6 +127,7 @@ export const MicCheckForm = () => {
   const theme = useTheme();
 
   const [showMicSelector, setShowMicSelector] = useState(false);
+  const microphonePromptRef = useRef<HTMLButtonElement>(null);
   const preferredMicrophone = useAppStore(
     (state) => state.onboarding.preferredMicrophone,
   );
@@ -150,7 +151,12 @@ export const MicCheckForm = () => {
     };
   }, [showMicSelector, preferredMicrophone]);
 
-  const handleChangeMicrophone = async () => {
+  const handleToggleMicrophoneSelector = async () => {
+    if (showMicSelector) {
+      setShowMicSelector(false);
+      return;
+    }
+
     trackButtonClick("onboarding_try_another_mic");
     await stopRecording();
     setShowMicSelector(true);
@@ -158,6 +164,9 @@ export const MicCheckForm = () => {
 
   const handleMicSelected = () => {
     trackButtonClick("onboarding_use_this_mic");
+    // The selector's action is removed when the picker closes; return keyboard
+    // focus to the persistent disclosure control before that commit.
+    microphonePromptRef.current?.focus();
     setShowMicSelector(false);
   };
 
@@ -205,122 +214,111 @@ export const MicCheckForm = () => {
       sx={{
         bgcolor: "level1",
         borderRadius: 2,
-        p: 4,
+        p: { xs: 1.5, sm: 4 },
         maxWidth: 400,
         width: "100%",
+        minWidth: 0,
       }}
     >
-      {showMicSelector ? (
-        <>
-          <Typography
-            variant="h6"
+      <Typography variant="h6" sx={{ fontWeight: 600 }}>
+        {showMicSelector ? (
+          <FormattedMessage defaultMessage="Choose a different microphone" />
+        ) : (
+          <FormattedMessage defaultMessage="Do the waves respond to your voice?" />
+        )}
+      </Typography>
+      {!showMicSelector && (
+        <Box
+          sx={{
+            bgcolor: "level2",
+            borderRadius: 2,
+            p: 2,
+            position: "relative",
+            overflow: "hidden",
+          }}
+        >
+          <Box
             sx={{
-              fontWeight: 600,
+              position: "relative",
+              width: "100%",
+              height: 80,
+              display: "flex",
+              alignItems: "center",
             }}
           >
-            <FormattedMessage defaultMessage="Choose a different microphone" />
-          </Typography>
+            <AudioWaveform
+              levels={audioLevels}
+              active={isRecording}
+              processing={isStarting}
+              style={{ width: "100%", height: "100%" }}
+            />
+            <Box
+              sx={{
+                position: "absolute",
+                top: 0,
+                bottom: 0,
+                left: -1,
+                right: -1,
+                pointerEvents: "none",
+                background: `linear-gradient(90deg, ${theme.vars?.palette.level2} 0%, transparent 18%, transparent 82%, ${theme.vars?.palette.level2} 100%)`,
+              }}
+            />
+          </Box>
+        </Box>
+      )}
+      <Stack direction="row" sx={{ justifyContent: "flex-end" }}>
+        <Button
+          ref={microphonePromptRef}
+          variant="text"
+          disabled={recordingState === "stopping"}
+          aria-expanded={showMicSelector}
+          aria-controls="onboarding-microphone-picker"
+          onClick={() => void handleToggleMicrophoneSelector()}
+        >
+          {showMicSelector ? (
+            <FormattedMessage defaultMessage="Back" />
+          ) : (
+            <FormattedMessage defaultMessage="Try another mic" />
+          )}
+        </Button>
+      </Stack>
+      <Box id="onboarding-microphone-picker" hidden={!showMicSelector}>
+        {showMicSelector && (
           <MicrophoneSelector
             value={preferredMicrophone}
             onChange={(value) => {
               setOnboardingPreferredMicrophone(value);
             }}
           />
-          <Stack
-            direction="row"
-            sx={{
-              justifyContent: "flex-end",
-            }}
+        )}
+      </Box>
+      <Stack direction="row" spacing={2} sx={{ justifyContent: "flex-end" }}>
+        {showMicSelector ? (
+          <Button
+            variant="contained"
+            onClick={handleMicSelected}
+            endIcon={<Check />}
           >
-            <Button
-              variant="contained"
-              onClick={handleMicSelected}
-              endIcon={<Check />}
-            >
-              <FormattedMessage defaultMessage="Use this mic" />
-            </Button>
-          </Stack>
-        </>
-      ) : (
-        <>
-          <Typography
-            variant="h6"
-            sx={{
-              fontWeight: 600,
-            }}
+            <FormattedMessage defaultMessage="Use this mic" />
+          </Button>
+        ) : (
+          <Button
+            variant="contained"
+            disabled={recordingState === "stopping"}
+            onClick={() => void handleConfirm()}
+            endIcon={<ArrowForward />}
           >
-            <FormattedMessage defaultMessage="Do the waves respond to your voice?" />
-          </Typography>
-
-          <Box
-            sx={{
-              bgcolor: "level2",
-              borderRadius: 2,
-              p: 2,
-              position: "relative",
-              overflow: "hidden",
-            }}
-          >
-            <Box
-              sx={{
-                position: "relative",
-                width: "100%",
-                height: 80,
-                display: "flex",
-                alignItems: "center",
-              }}
-            >
-              <AudioWaveform
-                levels={audioLevels}
-                active={isRecording}
-                processing={isStarting}
-                style={{ width: "100%", height: "100%" }}
-              />
-              <Box
-                sx={{
-                  position: "absolute",
-                  top: 0,
-                  bottom: 0,
-                  left: -1,
-                  right: -1,
-                  pointerEvents: "none",
-                  background: `linear-gradient(90deg, ${theme.vars?.palette.level2} 0%, transparent 18%, transparent 82%, ${theme.vars?.palette.level2} 100%)`,
-                }}
-              />
-            </Box>
-          </Box>
-
-          <Stack
-            direction="row"
-            spacing={2}
-            sx={{
-              justifyContent: "flex-end",
-            }}
-          >
-            <Button
-              variant="text"
-              disabled={recordingState === "stopping"}
-              onClick={() => void handleChangeMicrophone()}
-            >
-              <FormattedMessage defaultMessage="Try another mic" />
-            </Button>
-            <Button
-              variant="contained"
-              disabled={recordingState === "stopping"}
-              onClick={() => void handleConfirm()}
-              endIcon={<ArrowForward />}
-            >
-              <FormattedMessage defaultMessage="Looks good" />
-            </Button>
-          </Stack>
-        </>
-      )}
+            <FormattedMessage defaultMessage="Looks good" />
+          </Button>
+        )}
+      </Stack>
     </Stack>
   );
 
   return (
     <DualPaneLayout
       flex={[2, 3]}
+      stackAtNarrow
       left={form}
       right={rightContent}
       rightSx={{ bgcolor: "transparent" }}

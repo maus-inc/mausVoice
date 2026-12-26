@@ -11,7 +11,7 @@ import {
   Stack,
   type SxProps,
 } from "@mui/material";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { chromeMenuPaperSx } from "./chromeMenu";
 import { ListTile } from "./ListTile";
 import { keyboardMenuSx, useMenuNavigation } from "./use-menu-navigation";
@@ -26,6 +26,8 @@ export type MenuPopoverListItem = {
   id: string;
   kind: "listItem";
   title?: React.ReactNode;
+  /** Optional supporting text, visible and announced with the item. */
+  subtitle?: React.ReactNode;
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
   /** A separate focusable action alongside the primary menu item. */
@@ -83,6 +85,7 @@ function MenuPopoverSubMenuItem({
 }: Readonly<MenuPopoverSubMenuItemProps>) {
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const submenuTriggerId = useId();
   const buttonRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
 
@@ -128,6 +131,7 @@ function MenuPopoverSubMenuItem({
         onMouseLeave={closeSubmenu}
       >
         <ListItemButton
+          id={submenuTriggerId}
           role="menuitem"
           tabIndex={-1}
           aria-haspopup="menu"
@@ -172,6 +176,7 @@ function MenuPopoverSubMenuItem({
       >
         <Stack
           role="menu"
+          aria-labelledby={submenuTriggerId}
           ref={menuNavigation.ref}
           data-keyboard-navigation={menuNavigation.keyboardNavigation}
           onKeyDown={menuNavigation.onKeyDown}
@@ -205,6 +210,7 @@ function MenuPopoverItemRend({
         ariaChecked={item.checked}
         leading={item.leading}
         title={item.title}
+        subtitle={item.subtitle}
         trailing={item.trailing}
         disabled={item.disabled}
         onClick={(e) => item.onClick?.({ close, closeThen, event: e })}
@@ -247,6 +253,9 @@ type MenuPopoverProps = {
   anchorEl?: HTMLElement | null;
   onClose: () => void;
   items: MenuPopoverItem[];
+  menuAriaLabelledBy?: string;
+  /** Use a viewport-bounded surface when the available space is very small. */
+  compactViewportFallback?: boolean;
   sx?: SxProps;
   anchorOrigin?: PopoverOrigin;
   transformOrigin?: PopoverOrigin;
@@ -262,6 +271,8 @@ export const MenuPopover = ({
   anchorEl,
   onClose,
   items,
+  menuAriaLabelledBy,
+  compactViewportFallback = false,
   sx,
   anchorOrigin,
   transformOrigin,
@@ -306,7 +317,31 @@ export const MenuPopover = ({
         }
       }
       slotProps={{
-        paper: { sx: chromeMenuPaperSx },
+        root: compactViewportFallback
+          ? { sx: { containerType: "size" } }
+          : undefined,
+        paper: {
+          sx: [
+            chromeMenuPaperSx,
+            ...(compactViewportFallback
+              ? [
+                  {
+                    // MUI positions the paper using viewport coordinates; in a
+                    // tiny zoomed viewport that can place it outside the window.
+                    // Keep it below the desktop title bar and bound the scrollable
+                    // surface so every action remains reachable.
+                    "@container (max-width:320px) or (max-height:320px)": {
+                      top: "48px !important",
+                      left: "16px !important",
+                      right: "16px !important",
+                      maxWidth: "calc(100% - 32px) !important",
+                      maxHeight: "calc(100% - 64px) !important",
+                    },
+                  },
+                ]
+              : []),
+          ],
+        },
         transition: {
           onExited: () => {
             const action = afterClose.current;
@@ -320,6 +355,7 @@ export const MenuPopover = ({
       <Stack
         sx={[...(Array.isArray(sx) ? sx : [sx ?? {}]), keyboardMenuSx]}
         role="menu"
+        aria-labelledby={menuAriaLabelledBy}
         ref={menuNavigation.ref}
         data-keyboard-navigation={menuNavigation.keyboardNavigation}
         onKeyDown={menuNavigation.onKeyDown}
@@ -357,16 +393,17 @@ export const MenuPopoverBuilder = ({
   children,
   items,
   onOpenChange,
+  menuAriaLabelledBy,
   ...rest
 }: MenuPopoverBuilderProps) => {
   const triggerRef = useRef<HTMLElement | null>(null);
-  const [ref, setRef] = useState<HTMLElement | null>(null);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  const menuTriggerLabelId = useRef<string | null>(null);
+  const generatedTriggerId = useId();
   const isOpen = Boolean(anchorEl);
 
   const setRefCallback = useCallback((node: HTMLElement | null) => {
     triggerRef.current = node;
-    setRef(node);
   }, []);
 
   const handleOpen = useCallback(
@@ -383,14 +420,19 @@ export const MenuPopoverBuilder = ({
       } else if (eventOrElement instanceof HTMLElement) {
         target = eventOrElement;
       } else {
-        target = triggerRef.current ?? ref;
+        target = triggerRef.current;
       }
-      setAnchorEl(target);
       if (target) {
+        // A menu needs its own accessible name. Reuse an explicit trigger id,
+        // or mint one for this trigger so `aria-labelledby` can always point
+        // back to the control that opened it.
+        if (!target.id) target.id = generatedTriggerId;
+        menuTriggerLabelId.current = target.id;
+        setAnchorEl(target);
         onOpenChange?.(true);
       }
     },
-    [ref, onOpenChange],
+    [generatedTriggerId, onOpenChange],
   );
 
   const handleClose = useCallback((): void => {
@@ -411,6 +453,10 @@ export const MenuPopoverBuilder = ({
         anchorEl={anchorEl}
         onClose={handleClose}
         items={items}
+        menuAriaLabelledBy={
+          menuAriaLabelledBy ??
+          (isOpen ? (menuTriggerLabelId.current ?? undefined) : undefined)
+        }
         {...rest}
       />
     </>

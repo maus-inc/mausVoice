@@ -1,5 +1,4 @@
-import { Visibility, VisibilityOff } from "@mui/icons-material";
-import { Button, IconButton, Link, Stack, TextField } from "@mui/material";
+import { Button, Link, Stack, TextField } from "@mui/material";
 import { useState } from "react";
 import { FormattedMessage } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
@@ -15,6 +14,7 @@ import {
 type SignUpFormProps = {
   hideModeSwitch?: boolean;
 };
+import { PasswordVisibilityButton } from "./PasswordVisibilityButton";
 
 export const SignUpForm = ({ hideModeSwitch = false }: SignUpFormProps) => {
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -90,13 +90,10 @@ export const SignUpForm = ({ hideModeSwitch = false }: SignUpFormProps) => {
             slotProps={{
               input: {
                 endAdornment: (
-                  <IconButton
-                    onClick={() => setPasswordVisible((v) => !v)}
-                    tabIndex={-1}
-                    size="small"
-                  >
-                    {!passwordVisible ? <VisibilityOff /> : <Visibility />}
-                  </IconButton>
+                  <PasswordVisibilityButton
+                    visible={passwordVisible}
+                    onToggle={() => setPasswordVisible((v) => !v)}
+                  />
                 ),
               },
             }}
@@ -113,17 +110,11 @@ export const SignUpForm = ({ hideModeSwitch = false }: SignUpFormProps) => {
             slotProps={{
               input: {
                 endAdornment: (
-                  <IconButton
-                    onClick={() => setConfirmPasswordVisible((v) => !v)}
-                    tabIndex={-1}
-                    size="small"
-                  >
-                    {!confirmPasswordVisible ? (
-                      <VisibilityOff />
-                    ) : (
-                      <Visibility />
-                    )}
-                  </IconButton>
+                  <PasswordVisibilityButton
+                    confirmation
+                    visible={confirmPasswordVisible}
+                    onToggle={() => setConfirmPasswordVisible((v) => !v)}
+                  />
                 ),
               },
             }}

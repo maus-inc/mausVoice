@@ -130,6 +130,9 @@ describe("pending paste review messages", () => {
     await render();
 
     expect(container.textContent).toContain("Paste action waiting for you");
+    expect(container.querySelector("h3")?.textContent).toBe(
+      "Paste action waiting for you",
+    );
     // The field is a MUI `TextField` with `multiline`, which renders a
     // `.MuiFormControl-root` div carrying the `aria-label` and a `<textarea>`
     // inside it. The label is on the wrapper, not on the textarea, so a selector

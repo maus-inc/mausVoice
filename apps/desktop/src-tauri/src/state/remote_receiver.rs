@@ -37,12 +37,15 @@ pub(crate) struct RemoteReceiverEventDetails {
 struct RemoteReceiverStateInner {
     status: RemoteReceiverStatus,
     shutdown: Option<watch::Sender<bool>>,
+    listener_closed: Option<watch::Receiver<bool>>,
     generation: u64,
 }
 
 #[derive(Clone)]
 pub struct RemoteReceiverState {
     inner: Arc<Mutex<RemoteReceiverStateInner>>,
+    // Serializes starts without making stop wait for the local-data write gate.
+    start_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Default for RemoteReceiverState {
@@ -84,8 +87,10 @@ impl RemoteReceiverState {
                     device_platform: std::env::consts::OS.to_string(),
                 },
                 shutdown: None,
+                listener_closed: None,
                 generation: 0,
             })),
+            start_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -106,25 +111,51 @@ impl RemoteReceiverState {
         inner.status.enabled && inner.generation == generation
     }
 
-    pub fn start(&self, listen_address: String, port: u16, shutdown: watch::Sender<bool>) {
+    pub(crate) async fn lock_start(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.start_lock.lock().await
+    }
+
+    pub(crate) async fn wait_for_listener_close(&self) {
+        let closed = self.inner.lock().unwrap().listener_closed.clone();
+        if let Some(mut closed) = closed {
+            // A closed channel also means the listener lease was dropped.
+            let _ = closed.wait_for(|closed| *closed).await;
+        }
+    }
+
+    pub fn start(
+        &self,
+        listen_address: String,
+        port: u16,
+        shutdown: watch::Sender<bool>,
+        listener_closed: watch::Receiver<bool>,
+        expected_generation: u64,
+    ) -> bool {
         let mut inner = self.inner.lock().unwrap();
+        if inner.status.enabled || inner.generation != expected_generation {
+            return false;
+        }
         inner.generation = inner.generation.wrapping_add(1);
         inner.status.enabled = true;
         inner.status.listen_address = Some(listen_address);
         inner.status.port = Some(port);
         inner.status.pairing_code = generate_pairing_code();
         inner.shutdown = Some(shutdown);
+        inner.listener_closed = Some(listener_closed);
+        true
     }
 
     pub fn stop(&self) {
         let mut inner = self.inner.lock().unwrap();
-        inner.generation = inner.generation.wrapping_add(1);
-        if let Some(shutdown) = inner.shutdown.take() {
-            let _ = shutdown.send(true);
+        stop_inner(&mut inner);
+    }
+
+    // A late exit from an older accept task must never stop its replacement.
+    pub(crate) fn stop_if_generation(&self, generation: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.status.enabled && inner.generation == generation {
+            stop_inner(&mut inner);
         }
-        inner.status.enabled = false;
-        inner.status.listen_address = None;
-        inner.status.port = None;
     }
 
     pub fn rotate_pairing_code_for_generation(&self, generation: u64) -> bool {
@@ -171,6 +202,16 @@ impl RemoteReceiverState {
     }
 }
 
+fn stop_inner(inner: &mut RemoteReceiverStateInner) {
+    inner.generation = inner.generation.wrapping_add(1);
+    if let Some(shutdown) = inner.shutdown.take() {
+        let _ = shutdown.send(true);
+    }
+    inner.status.enabled = false;
+    inner.status.listen_address = None;
+    inner.status.port = None;
+}
+
 /// Copy the event identity and target details shared by delivered and failed
 /// deliveries, leaving the outcome fields to the caller.
 fn apply_event_details(status: &mut RemoteReceiverStatus, details: RemoteReceiverEventDetails) {
@@ -191,11 +232,72 @@ fn generate_pairing_code() -> String {
 mod tests {
     use super::{RemoteReceiverEventDetails, RemoteReceiverState};
 
+    #[tokio::test]
+    async fn stop_does_not_wait_for_a_pending_start() {
+        let state = RemoteReceiverState::new();
+        let guard = state.lock_start().await;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(30), state.lock_start())
+                .await
+                .is_err()
+        );
+        state.stop();
+        drop(guard);
+        let _next_start =
+            tokio::time::timeout(std::time::Duration::from_secs(1), state.lock_start())
+                .await
+                .expect("the start lock should be released");
+    }
+
+    #[tokio::test]
+    async fn stop_cancels_a_queued_start() {
+        let state = RemoteReceiverState::new();
+        let guard = state.lock_start().await;
+        // A start takes this snapshot before waiting for the start lock.
+        let generation = state.generation();
+        state.stop();
+        drop(guard);
+        let _queued_start = state.lock_start().await;
+        let (shutdown, _receiver) = tokio::sync::watch::channel(false);
+        let (_closed, closed_rx) = tokio::sync::watch::channel(false);
+        assert!(!state.start(
+            "127.0.0.1".to_string(),
+            1234,
+            shutdown,
+            closed_rx,
+            generation,
+        ));
+    }
+
+    #[test]
+    fn stop_cancels_a_start_that_has_not_registered_its_listener() {
+        let state = RemoteReceiverState::new();
+        let generation = state.generation();
+        state.stop();
+        let (shutdown, _receiver) = tokio::sync::watch::channel(false);
+        let (_closed, closed_rx) = tokio::sync::watch::channel(false);
+        assert!(!state.start(
+            "127.0.0.1".to_string(),
+            1234,
+            shutdown,
+            closed_rx,
+            generation,
+        ));
+        assert!(!state.is_enabled());
+    }
+
     #[test]
     fn stopping_and_restarting_invalidates_accepted_connections() {
         let state = RemoteReceiverState::new();
         let (shutdown, _receiver) = tokio::sync::watch::channel(false);
-        state.start("127.0.0.1".to_string(), 1234, shutdown);
+        let (_closed, closed_rx) = tokio::sync::watch::channel(false);
+        assert!(state.start(
+            "127.0.0.1".to_string(),
+            1234,
+            shutdown,
+            closed_rx,
+            state.generation()
+        ));
         let first_generation = state.generation();
         assert!(state.is_generation_active(first_generation));
 
@@ -223,7 +325,14 @@ mod tests {
         assert_eq!(state.status().last_event_id, None);
 
         let (shutdown, _receiver) = tokio::sync::watch::channel(false);
-        state.start("127.0.0.1".to_string(), 1235, shutdown);
+        let (_closed, closed_rx) = tokio::sync::watch::channel(false);
+        assert!(state.start(
+            "127.0.0.1".to_string(),
+            1235,
+            shutdown,
+            closed_rx,
+            state.generation()
+        ));
         let second_generation = state.generation();
         assert_ne!(first_generation, second_generation);
         assert!(!state.is_generation_active(first_generation));

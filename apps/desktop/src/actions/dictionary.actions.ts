@@ -64,6 +64,18 @@ export const loadDictionary = async (): Promise<void> => {
   }
 };
 
+// The checklist is ancillary: after persistence succeeds, failure here must
+// not turn a confirmed insert into a reported uncertain dictionary write.
+export const markDictionaryChecklist = (lease: LocalDataWriteLease): void => {
+  try {
+    setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+  } catch (error) {
+    getLogger().warning("Could not update dictionary checklist", error);
+  }
+};
+
+// `failed` counts unconfirmed responses, not proven rollbacks: an insert may
+// have committed before the transport rejected its response.
 type GlossaryResult = { created: Term[]; failed: number };
 
 /**
@@ -107,16 +119,16 @@ const addGlossaryTerm = async (
       }
       result.created.push(persisted);
       // All glossary creation paths satisfy the onboarding checklist.
-      setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+      markDictionaryChecklist(lease);
     },
-    (error) => {
+    () => {
       produceAppState((draft) => {
         delete draft.termById[newTerm.id];
         draft.dictionary.termIds = draft.dictionary.termIds.filter(
           (id) => id !== newTerm.id,
         );
       }, lease);
-      getLogger().warning(`Failed to create glossary term: ${error}`);
+      getLogger().warning("Could not confirm glossary term creation.");
       result.failed += 1;
     },
     lease,
@@ -126,7 +138,7 @@ const addGlossaryTerm = async (
 /**
  * Adds each value as a glossary term (not a replacement rule). Optimistic
  * update with rollback per term, so one failure does not abort the rest.
- * Returns the terms that were persisted and how many failed.
+ * Returns confirmed terms and the number of unconfirmed responses.
  */
 export const createGlossaryTerms = async (
   sourceValues: string[],

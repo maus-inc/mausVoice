@@ -18,7 +18,14 @@ import {
 } from "@mui/material";
 import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
 import type { PermissionKind } from "../../types/permission.types";
@@ -33,8 +40,17 @@ import {
 } from "../../utils/permission.utils";
 import { useLocation } from "react-router-dom";
 import { setGotStartedAtNow } from "../../actions/user.actions";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 const ICON_SIZE = 28;
+
+const compactAlertSx = {
+  "@media (max-width: 480px)": {
+    flexWrap: "wrap",
+    "& .MuiAlert-message": { flex: "1 1 calc(100% - 44px)", minWidth: 0 },
+    "& .MuiAlert-action": { marginLeft: 0, paddingLeft: 0, flexBasis: "100%" },
+  },
+} as const;
 
 const getPurposeDescription = (
   kind: PermissionKind,
@@ -55,6 +71,8 @@ const getPurposeDescription = (
 
 const PermissionRow = ({ kind }: { kind: PermissionKind }) => {
   const intl = useIntl();
+  const titleId = useId();
+  const buttonId = useId();
   const status = useAppStore((state) => state.permissions[kind]);
   const listenerHealth = useAppStore((state) => state.keyboardListenerHealth);
   const [requesting, setRequesting] = useState(false);
@@ -140,21 +158,37 @@ const PermissionRow = ({ kind }: { kind: PermissionKind }) => {
     <Stack
       direction="row"
       spacing={2}
+      useFlexGap
       sx={{
         alignItems: "flex-start",
         paddingY: 1.5,
+        "@media (max-width: 480px)": {
+          display: "grid",
+          gridTemplateColumns: "28px minmax(0, 1fr)",
+          columnGap: 1.5,
+          rowGap: 1,
+        },
       }}
     >
       <Box sx={{ lineHeight: 0, color }}>{icon}</Box>
-      <Stack spacing={0.5} sx={{ flex: 1 }}>
+      <Stack spacing={0.5} sx={{ flex: 1, minWidth: 0 }}>
         <Stack
           direction="row"
           spacing={1}
           sx={{
             alignItems: "center",
+            flexWrap: "wrap",
           }}
+          useFlexGap
         >
-          <Typography variant="h6">{title}</Typography>
+          <Typography
+            id={titleId}
+            variant="subtitle1"
+            component="h3"
+            sx={{ fontWeight: 600 }}
+          >
+            {title}
+          </Typography>
           <Chip size="small" color={chipColor} label={chipLabel} />
         </Stack>
         <Typography variant="body2" sx={{ fontWeight: 500 }}>
@@ -171,7 +205,7 @@ const PermissionRow = ({ kind }: { kind: PermissionKind }) => {
         {showListenerRetry && (
           <Alert
             severity="warning"
-            sx={{ mt: 1 }}
+            sx={{ mt: 1, ...compactAlertSx }}
             action={
               <Button
                 color="inherit"
@@ -188,8 +222,13 @@ const PermissionRow = ({ kind }: { kind: PermissionKind }) => {
         )}
       </Stack>
       <Button
+        id={buttonId}
+        aria-labelledby={`${buttonId} ${titleId}`}
         variant="outlined"
         size="small"
+        sx={{
+          "@media (max-width: 480px)": { gridColumn: 2, justifySelf: "start" },
+        }}
         onClick={() => void handleRequest()}
         disabled={requesting || requestingDisabled}
         endIcon={<OpenInNew />}
@@ -201,6 +240,7 @@ const PermissionRow = ({ kind }: { kind: PermissionKind }) => {
 };
 
 export const PermissionsDialog = () => {
+  const dialogTitleId = useId();
   const permissions = useAppStore((state) => state.permissions);
   const [permissionWasGranted, setPermissionWasGranted] = useState(false);
   const previousPermissionsRef = useRef(permissions);
@@ -280,6 +320,16 @@ export const PermissionsDialog = () => {
       onClose={handleClose}
       fullWidth
       maxWidth="sm"
+      aria-labelledby={dialogTitleId}
+      sx={{
+        "@media (max-width: 480px), (max-height: 420px)": {
+          "& .MuiDialog-paper": {
+            margin: 1.5,
+            width: "calc(100% - 24px)",
+            maxHeight: "calc(100% - 24px)",
+          },
+        },
+      }}
       slotProps={{
         backdrop: {
           sx: { backdropFilter: "blur(4px)" },
@@ -292,10 +342,22 @@ export const PermissionsDialog = () => {
         },
       }}
     >
-      <DialogTitle>
+      <DialogTitle id={dialogTitleId}>
         <FormattedMessage defaultMessage="Permissions needed" />
       </DialogTitle>
-      <DialogContent>
+      <DialogContent
+        role="region"
+        aria-labelledby={dialogTitleId}
+        tabIndex={0}
+        sx={{
+          minHeight: 0,
+          "&:focus-visible": {
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
+        }}
+      >
         <Stack spacing={3}>
           <Typography variant="body1">
             <FormattedMessage defaultMessage="mausVoice is an AI dictation tool. It needs microphone and accessibility access in order to function properly." />
@@ -308,6 +370,7 @@ export const PermissionsDialog = () => {
           {showRestartMessage && (
             <Alert
               severity="info"
+              sx={compactAlertSx}
               action={
                 <Button
                   color="inherit"

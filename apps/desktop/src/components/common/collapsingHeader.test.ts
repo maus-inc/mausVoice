@@ -342,12 +342,12 @@ afterEach(() => {
 });
 
 describe("attachCollapsingHeader", () => {
-  it("marks the subtitle hidden once its fade has finished, and only then", () => {
+  it("marks the subtitle hidden at the shared midpoint threshold", () => {
     const scroller = createScroller(0);
     attach({ scroller });
 
-    // The fade is clamp(0, 1 - 2p, 1): at a quarter of the collapse the
-    // subtitle is still half visible, so nothing in it may be taken away yet.
+    // At a quarter of the collapse the subtitle remains fully visible; it
+    // stays interactive until the shared midpoint hide threshold.
     expect(scroller.getAttribute(SUBTITLE_HIDDEN_ATTR)).toBeUndefined();
     scroller.scrollTop = 20;
     scroller.emitScroll();

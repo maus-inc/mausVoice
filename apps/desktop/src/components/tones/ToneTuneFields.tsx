@@ -88,7 +88,7 @@ export const ToneTuneFields = ({
       />
       <Accordion disableGutters>
         <AccordionSummary>
-          <Typography variant="subtitle2">
+          <Typography component="span" variant="subtitle2">
             <FormattedMessage defaultMessage="Writing tips" />
           </Typography>
         </AccordionSummary>
@@ -100,7 +100,7 @@ export const ToneTuneFields = ({
       </Accordion>
       <Accordion disableGutters>
         <AccordionSummary>
-          <Typography variant="subtitle2">
+          <Typography component="span" variant="subtitle2">
             <FormattedMessage defaultMessage="Advanced" />
           </Typography>
         </AccordionSummary>

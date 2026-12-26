@@ -10,7 +10,14 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { ChangeEvent, Fragment, useEffect, useRef, useState } from "react";
+import {
+  ChangeEvent,
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showConfetti } from "../../actions/app.actions";
 import { markFeatureSeen } from "../../actions/user.actions";
@@ -26,6 +33,7 @@ import {
 import { getEffectivePlan } from "../../utils/member.utils";
 import { getIsOnboarded, getMyUser } from "../../utils/user.utils";
 import { HotkeyBadge } from "../common/HotkeyBadge";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { AIAgentModeConfiguration } from "../settings/AIAgentModeConfiguration";
 import { HotkeySetting } from "../settings/HotkeySetting";
 
@@ -44,16 +52,25 @@ const IntroPage = () => {
           width: 80,
           height: 80,
           borderRadius: "50%",
+          // The halo is built from the accent's own channel token rather than
+          // `color-mix()`: WebKitGTK drops a `color-mix()` colour inside
+          // `box-shadow`, which left this badge without its glow on Linux. The
+          // literal white is gone too; `--app-palette-onChrome` is the text
+          // colour the accent already pairs with.
           background:
-            "linear-gradient(135deg, color-mix(in srgb, var(--app-palette-chrome) 80%, #FFFFFF) 0%, var(--app-palette-chrome) 100%)",
+            "linear-gradient(135deg, var(--app-palette-chrome) 0%, var(--app-palette-chromeHover) 100%)",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          boxShadow:
-            "0 8px 32px color-mix(in srgb, var(--app-palette-chrome) 40%, transparent)",
+          boxShadow: "0 8px 32px rgba(var(--app-palette-chromeRgb), 0.4)",
         }}
       >
-        <AutoAwesome sx={{ fontSize: 40, color: "white" }} />
+        <AutoAwesome
+          sx={(theme) => ({
+            fontSize: 40,
+            color: theme.vars?.palette.onChrome ?? theme.palette.onChrome,
+          })}
+        />
       </Box>
       <Stack
         spacing={1}
@@ -126,10 +143,12 @@ const IntroPage = () => {
 const ReleasePageLayout = ({
   title,
   subtitle,
+  subtitleId,
   children,
 }: {
   title: React.ReactNode;
   subtitle: React.ReactNode;
+  subtitleId?: string;
   children?: React.ReactNode;
 }) => {
   return (
@@ -155,6 +174,7 @@ const ReleasePageLayout = ({
           {title}
         </Typography>
         <Typography
+          id={subtitleId}
           variant="body2"
           sx={{
             color: "text.secondary",
@@ -192,6 +212,7 @@ const HotkeyPage = () => {
 
 const TryItPage = () => {
   const intl = useIntl();
+  const subtitleId = useId();
   const [value, setValue] = useState("");
   const combos = useAppStore((state) =>
     getHotkeyCombosForAction(state, AGENT_DICTATE_HOTKEY),
@@ -234,6 +255,7 @@ const TryItPage = () => {
   return (
     <ReleasePageLayout
       title={<FormattedMessage defaultMessage="Give It a Try!" />}
+      subtitleId={subtitleId}
       subtitle={
         <FormattedMessage defaultMessage="Test out Agent Mode right now" />
       }
@@ -255,6 +277,7 @@ const TryItPage = () => {
         multiline
         minRows={4}
         fullWidth
+        slotProps={{ htmlInput: { "aria-labelledby": subtitleId } }}
         placeholder={intl.formatMessage({
           defaultMessage:
             'Try saying "Write an email to Bob about his shoes" or "Make this more casual"',
@@ -357,6 +380,15 @@ export const FeatureReleaseDialog = () => {
       open={open}
       fullWidth
       maxWidth="sm"
+      sx={{
+        "@media (max-width: 480px), (max-height: 420px)": {
+          "& .MuiDialog-paper": {
+            margin: 1.5,
+            width: "calc(100% - 24px)",
+            maxHeight: "calc(100% - 24px)",
+          },
+        },
+      }}
       slotProps={{
         paper: {
           "aria-label": intl.formatMessage({
@@ -365,7 +397,25 @@ export const FeatureReleaseDialog = () => {
         },
       }}
     >
-      <DialogContent sx={{ px: 2, py: 1 }}>{getPageContent()}</DialogContent>
+      <DialogContent
+        role="region"
+        aria-label={intl.formatMessage({
+          defaultMessage: "A more powerful mausVoice",
+        })}
+        tabIndex={0}
+        sx={{
+          px: 2,
+          py: 1,
+          minHeight: 0,
+          "&:focus-visible": {
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
+        }}
+      >
+        {getPageContent()}
+      </DialogContent>
       <DialogActions sx={{ justifyContent: "space-between", px: 2, pb: 2 }}>
         {canBack ? (
           <Button onClick={handleBack}>

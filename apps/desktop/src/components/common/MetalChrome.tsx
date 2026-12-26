@@ -52,6 +52,12 @@ const useFirstFrameRescue = (id: string): boolean => {
     // is hidden.
     const attach = (el: HTMLElement) => {
       const isHidden = () => el.style.visibility === "hidden";
+      const hideDecorativeCanvases = () => {
+        el.querySelectorAll("canvas:not([aria-hidden])").forEach((canvas) => {
+          canvas.setAttribute("aria-hidden", "true");
+        });
+      };
+      hideDecorativeCanvases();
 
       let timer = 0;
       const arm = () => {
@@ -63,6 +69,7 @@ const useFirstFrameRescue = (id: string): boolean => {
 
       let hidden = isHidden();
       const observer = new MutationObserver(() => {
+        hideDecorativeCanvases();
         const nowHidden = isHidden();
         // metal-fx revealed the wrapper (first frame, possibly late), so hand
         // control straight back to it.
@@ -79,7 +86,12 @@ const useFirstFrameRescue = (id: string): boolean => {
           arm();
         }
       });
-      observer.observe(el, { attributes: true, attributeFilter: ["style"] });
+      observer.observe(el, {
+        attributes: true,
+        attributeFilter: ["style"],
+        childList: true,
+        subtree: true,
+      });
       arm();
 
       detach = () => {

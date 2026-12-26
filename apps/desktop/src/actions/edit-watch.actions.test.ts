@@ -11,6 +11,7 @@ import {
 import { dismissToast, showToast } from "./toast.actions";
 
 const invokeMock = vi.hoisted(() => vi.fn());
+const persistenceAllowed = vi.hoisted(() => ({ value: true }));
 const state = vi.hoisted(() => ({
   autoLearn: {
     proposal: null as null | { term: string; proposedAt: number },
@@ -31,6 +32,10 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
 
 vi.mock("../utils/user.utils", () => ({
   getMyUserPreferences: () => ({ autoLearnFromEditsEnabled: true }),
+}));
+
+vi.mock("../utils/incognito.utils", () => ({
+  isPersistenceAllowed: () => persistenceAllowed.value,
 }));
 
 vi.mock("../utils/local-storage.utils", () => ({
@@ -138,6 +143,7 @@ beforeEach(() => {
   invokeMock.mockResolvedValue({ textContent: null });
   backingStore.clear();
   storageBlocked.value = false;
+  persistenceAllowed.value = true;
   scanCount.value = 0;
   state.autoLearn.proposal = null;
 });
@@ -682,6 +688,121 @@ describe("edit-watch proposal lifecycle", () => {
     );
 
     await advanceAndPoll(1_500);
+    expect(state.autoLearn.proposal).toBeNull();
+  });
+
+  it("does not inspect the focused field when persistence is disabled", () => {
+    persistenceAllowed.value = false;
+
+    beginEditWatch("call Ralf");
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(state.autoLearn.proposal).toBeNull();
+  });
+
+  it("does not retry baseline reads after private mode begins during the retry delay", async () => {
+    beginEditWatch("call Ralph");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fieldReads()).toBe(1);
+
+    persistenceAllowed.value = false;
+    await vi.advanceTimersByTimeAsync(150);
+
+    expect(fieldReads()).toBe(1);
+    expect(state.autoLearn.proposal).toBeNull();
+  });
+
+  it("abandons a pending baseline read if a private mode starts before it resolves", async () => {
+    let resolveField!: (value: { textContent: string }) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<{ textContent: string }>((resolve) => {
+          resolveField = resolve;
+        }),
+    );
+    beginEditWatch("call Ralph");
+    persistenceAllowed.value = false;
+
+    resolveField({ textContent: "call Ralph" });
+    await Promise.resolve();
+    await Promise.resolve();
+    persistenceAllowed.value = true;
+    invokeMock.mockClear();
+    await pollEditWatch();
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(state.autoLearn.proposal).toBeNull();
+  });
+
+  it("drops an in-flight field read if a private mode starts before it resolves", async () => {
+    beginEditWatch("call Ralph");
+    await settleBaseline("call Ralph");
+    vi.mocked(showToast).mockClear();
+
+    // The first changed sample starts the quiescence window. The next native
+    // read resolves after the private mode has begun and the window has elapsed.
+    setField("call Ralf");
+    await pollEditWatch();
+    let resolveField!: (value: { textContent: string }) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<{ textContent: string }>((resolve) => {
+          resolveField = resolve;
+        }),
+    );
+    const pendingPoll = pollEditWatch();
+    await vi.advanceTimersByTimeAsync(1_500);
+    persistenceAllowed.value = false;
+    resolveField({ textContent: "call Ralf" });
+    await pendingPoll;
+
+    expect(state.autoLearn.proposal).toBeNull();
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  it("stops the watch when an in-flight empty field read resolves in private mode", async () => {
+    beginEditWatch("call Ralph");
+    await settleBaseline("call Ralph");
+
+    let resolveField!: (value: { textContent: string | null }) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<{ textContent: string | null }>((resolve) => {
+          resolveField = resolve;
+        }),
+    );
+    const pendingPoll = pollEditWatch();
+    persistenceAllowed.value = false;
+    resolveField({ textContent: null });
+    await pendingPoll;
+
+    persistenceAllowed.value = true;
+    invokeMock.mockClear();
+    await pollEditWatch();
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(state.autoLearn.proposal).toBeNull();
+  });
+
+  it("does not save a proposal accepted after a private mode starts", async () => {
+    const { createGlossaryTerms } = await import("./dictionary.actions");
+    state.autoLearn.proposal = { term: "Ralf", proposedAt: Date.now() };
+    persistenceAllowed.value = false;
+
+    await acceptAutoLearnProposal();
+
+    expect(createGlossaryTerms).not.toHaveBeenCalled();
+    expect(state.autoLearn.proposal).toBeNull();
+  });
+
+  it("does not persist a denial from a stale click after private mode starts", () => {
+    state.autoLearn.proposal = { term: "Ralf", proposedAt: Date.now() };
+    persistenceAllowed.value = false;
+
+    rejectAutoLearnProposal();
+
+    expect(backingStore.get(DENIED_KEY)).toBeUndefined();
     expect(state.autoLearn.proposal).toBeNull();
   });
 

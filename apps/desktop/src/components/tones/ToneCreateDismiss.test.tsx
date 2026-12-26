@@ -119,7 +119,12 @@ it.each(["Cancel", "Escape", "backdrop"])(
     expect(document.body.textContent).toContain("Discard changes?");
     const dialogs = document.querySelectorAll('[role="dialog"]');
     const confirm = dialogs[dialogs.length - 1];
-    expect(document.activeElement).toBe(button("Cancel", confirm));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    const explanation = confirm.querySelector<HTMLElement>('[role="region"]')!;
+    expect(document.activeElement).toBe(explanation);
+    expect(explanation.textContent).toContain("unsaved changes");
     await act(async () => button("Cancel", confirm).click());
     expect(name().value).toBe("draft name");
     expect(close).not.toHaveBeenCalled();

@@ -15,10 +15,11 @@ import {
   type IconNode,
 } from "lucide";
 import { MorphIcon } from "morphicons/react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { changeThemeScheme } from "../../utils/theme-transition.utils";
 import { cssTransition } from "../../styles/motion";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 type ThemeChoice = "light" | "dark" | "system";
 
@@ -31,7 +32,7 @@ function getMorphIcon(choice: ThemeChoice): IconNode {
 const menuItemSx = {
   py: 1,
   px: 1.5,
-  borderRadius: 1.5,
+  borderRadius: OVERLAY_RADIUS.menu,
   mx: 0.5,
   my: 0.25,
   gap: 1.25,
@@ -40,9 +41,104 @@ const menuItemSx = {
   },
 } as const;
 
+const themeChoiceItems = ({
+  activeChoice,
+  onSelect,
+}: {
+  activeChoice: ThemeChoice;
+  onSelect: (choice: ThemeChoice, event: React.MouseEvent<HTMLElement>) => void;
+}) => [
+  <MenuItem
+    key="light"
+    onClick={(event) => onSelect("light", event)}
+    selected={activeChoice === "light"}
+    role="menuitemradio"
+    aria-checked={activeChoice === "light"}
+    sx={menuItemSx}
+  >
+    <Stack
+      direction="row"
+      spacing={1.25}
+      sx={{
+        alignItems: "center",
+        flex: 1,
+      }}
+    >
+      <Sun size={16} strokeWidth={1.9} />
+      <Typography
+        variant="body2"
+        sx={{
+          fontWeight: 500,
+        }}
+      >
+        <FormattedMessage defaultMessage="Light" />
+      </Typography>
+    </Stack>
+    {activeChoice === "light" && <Check size={16} strokeWidth={1.9} />}
+  </MenuItem>,
+  <MenuItem
+    key="dark"
+    onClick={(event) => onSelect("dark", event)}
+    selected={activeChoice === "dark"}
+    role="menuitemradio"
+    aria-checked={activeChoice === "dark"}
+    sx={menuItemSx}
+  >
+    <Stack
+      direction="row"
+      spacing={1.25}
+      sx={{
+        alignItems: "center",
+        flex: 1,
+      }}
+    >
+      <Moon size={16} strokeWidth={1.9} />
+      <Typography
+        variant="body2"
+        sx={{
+          fontWeight: 500,
+        }}
+      >
+        <FormattedMessage defaultMessage="Dark" />
+      </Typography>
+    </Stack>
+    {activeChoice === "dark" && <Check size={16} strokeWidth={1.9} />}
+  </MenuItem>,
+  <MenuItem
+    key="system"
+    onClick={(event) => onSelect("system", event)}
+    selected={activeChoice === "system"}
+    role="menuitemradio"
+    aria-checked={activeChoice === "system"}
+    sx={menuItemSx}
+  >
+    <Stack
+      direction="row"
+      spacing={1.25}
+      sx={{
+        alignItems: "center",
+        flex: 1,
+      }}
+    >
+      <Monitor size={16} strokeWidth={1.9} />
+      <Typography
+        variant="body2"
+        sx={{
+          fontWeight: 500,
+        }}
+      >
+        <FormattedMessage defaultMessage="System" />
+      </Typography>
+    </Stack>
+    {activeChoice === "system" && <Check size={16} strokeWidth={1.9} />}
+  </MenuItem>,
+];
+
 export const ThemeModeToggle = () => {
   const { mode, setMode } = useColorScheme();
   const intl = useIntl();
+  const triggerId = useId();
+  const menuId = useId();
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const open = Boolean(anchorEl);
 
@@ -74,17 +170,27 @@ export const ThemeModeToggle = () => {
   const ariaLabel = intl.formatMessage({
     defaultMessage: "Theme settings",
   });
+  const choiceLabels: Record<ThemeChoice, string> = {
+    light: intl.formatMessage({ defaultMessage: "Light" }),
+    dark: intl.formatMessage({ defaultMessage: "Dark" }),
+    system: intl.formatMessage({ defaultMessage: "System" }),
+  };
+  const choiceLabel = choiceLabels[activeChoice];
   const tooltipTitle = intl.formatMessage(
     { defaultMessage: "Theme: {mode}" },
-    { mode: activeChoice },
+    { mode: choiceLabel },
   );
 
   return (
     <>
       <MetalChrome variant="circle">
         <IconButton
+          id={triggerId}
           onClick={handleOpen}
           aria-label={ariaLabel}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
           size="small"
           title={tooltipTitle}
           sx={{
@@ -124,90 +230,26 @@ export const ThemeModeToggle = () => {
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         slotProps={{
+          root: { sx: { containerType: "size" } },
+          list: { id: menuId, "aria-labelledby": triggerId },
           paper: {
             sx: {
               minWidth: 140,
               mt: 0.5,
-              borderRadius: 2,
+              borderRadius: OVERLAY_RADIUS.menu,
+              "@container (max-width:320px) or (max-height:320px)": {
+                top: "24px !important",
+                left: "16px !important",
+                right: "16px !important",
+                minWidth: 0,
+                maxWidth: "calc(100% - 32px) !important",
+                maxHeight: "calc(100% - 48px) !important",
+              },
             },
           },
         }}
       >
-        <MenuItem
-          onClick={(event) => handleSelect("light", event)}
-          selected={activeChoice === "light"}
-          sx={menuItemSx}
-        >
-          <Stack
-            direction="row"
-            spacing={1.25}
-            sx={{
-              alignItems: "center",
-              flex: 1,
-            }}
-          >
-            <Sun size={16} strokeWidth={1.9} />
-            <Typography
-              variant="body2"
-              sx={{
-                fontWeight: 500,
-              }}
-            >
-              <FormattedMessage defaultMessage="Light" />
-            </Typography>
-          </Stack>
-          {activeChoice === "light" && <Check size={16} strokeWidth={1.9} />}
-        </MenuItem>
-        <MenuItem
-          onClick={(event) => handleSelect("dark", event)}
-          selected={activeChoice === "dark"}
-          sx={menuItemSx}
-        >
-          <Stack
-            direction="row"
-            spacing={1.25}
-            sx={{
-              alignItems: "center",
-              flex: 1,
-            }}
-          >
-            <Moon size={16} strokeWidth={1.9} />
-            <Typography
-              variant="body2"
-              sx={{
-                fontWeight: 500,
-              }}
-            >
-              <FormattedMessage defaultMessage="Dark" />
-            </Typography>
-          </Stack>
-          {activeChoice === "dark" && <Check size={16} strokeWidth={1.9} />}
-        </MenuItem>
-        <MenuItem
-          onClick={(event) => handleSelect("system", event)}
-          selected={activeChoice === "system"}
-          sx={menuItemSx}
-        >
-          <Stack
-            direction="row"
-            spacing={1.25}
-            sx={{
-              alignItems: "center",
-              flex: 1,
-            }}
-          >
-            <Monitor size={16} strokeWidth={1.9} />
-            <Typography
-              variant="body2"
-              sx={{
-                fontWeight: 500,
-              }}
-            >
-              <FormattedMessage defaultMessage="System" />
-            </Typography>
-          </Stack>
-          {activeChoice === "system" && <Check size={16} strokeWidth={1.9} />}
-        </MenuItem>
+        {themeChoiceItems({ activeChoice, onSelect: handleSelect })}
       </Menu>
     </>
   );

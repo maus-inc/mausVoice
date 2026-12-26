@@ -40,6 +40,7 @@ let container: HTMLDivElement;
 let media: EventTarget;
 let originalMedia: PropertyDescriptor | undefined;
 let errors: ReturnType<typeof vi.spyOn>;
+let originalScrollIntoView: PropertyDescriptor | undefined;
 const render = async (
   props: Partial<MicrophoneSelectorProps> = {},
   locale = "en",
@@ -58,6 +59,10 @@ const render = async (
   );
 };
 beforeEach(() => {
+  originalScrollIntoView = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollIntoView",
+  );
   mocks.list.mockReset().mockResolvedValue(device("new mic"));
   errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
   originalMedia = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
@@ -78,6 +83,34 @@ afterEach(() => {
     Object.defineProperty(navigator, "mediaDevices", originalMedia);
   else Reflect.deleteProperty(navigator, "mediaDevices");
   vi.restoreAllMocks();
+  if (originalScrollIntoView)
+    Object.defineProperty(
+      HTMLElement.prototype,
+      "scrollIntoView",
+      originalScrollIntoView,
+    );
+  else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
+
+it("exposes only named microphone choices, not the visual divider", async () => {
+  const longName = `Studio microphone ${"W".repeat(90)}`;
+  await render({
+    value: null,
+    microphones: [{ value: "mic-1", label: longName }],
+  });
+  const select = container.querySelector<HTMLElement>('[role="combobox"]')!;
+  act(() =>
+    select.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })),
+  );
+  const visibleOptions = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="option"]:not([aria-hidden="true"])',
+    ),
+  ];
+  expect(visibleOptions.map((option) => option.textContent)).toEqual([
+    "AutomaticRecommended",
+    longName,
+  ]);
 });
 
 describe("microphone request ownership", () => {
@@ -112,6 +145,31 @@ describe("microphone request ownership", () => {
     expect(errors).not.toHaveBeenCalled();
     await act(async () => second.resolve(device("new mic")));
     expect(container.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
+  it("allows refresh after the newest device-change result even if an older refresh is still pending", async () => {
+    const oldRefresh = pending();
+    const latest = pending();
+    const retry = pending();
+    mocks.list
+      .mockResolvedValueOnce(device("new mic"))
+      .mockReturnValueOnce(oldRefresh.promise)
+      .mockReturnValueOnce(latest.promise)
+      .mockReturnValueOnce(retry.promise);
+    await render();
+    const button = container.querySelector<HTMLButtonElement>("button")!;
+    act(() => button.click());
+    await act(async () => media.dispatchEvent(new Event("devicechange")));
+    await act(async () => latest.resolve(device("new mic")));
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    act(() => button.click());
+    expect(mocks.list).toHaveBeenCalledTimes(4);
+    await act(async () => oldRefresh.resolve(device("old mic")));
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    act(() => button.click());
+    expect(mocks.list).toHaveBeenCalledTimes(4);
+    await act(async () => retry.resolve(device("new mic")));
+    expect(button.getAttribute("aria-disabled")).toBeNull();
   });
 
   it("does not overwrite supplied devices with a pending native result", async () => {
@@ -163,6 +221,159 @@ describe("microphone request ownership", () => {
   it("localizes missing-device labels", async () => {
     await render({ microphones: [] }, "de", de);
     expect(container.textContent).toContain("new mic (nicht verfügbar)");
+  });
+
+  it("keeps the refresh action focused and rejects same-tick duplicates while loading", async () => {
+    const refresh = pending();
+    mocks.list
+      .mockResolvedValueOnce(device("new mic"))
+      .mockReturnValueOnce(refresh.promise);
+    await render();
+    const button = container.querySelector<HTMLButtonElement>("button")!;
+    act(() => {
+      button.focus();
+      button.click();
+      button.click();
+    });
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(button);
+    await act(async () => refresh.reject(new Error("unavailable")));
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => button.click());
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+  });
+
+  it("reveals a failed manual refresh only while focus remains on refresh", async () => {
+    const refresh = pending();
+    mocks.list
+      .mockResolvedValueOnce(device("new mic"))
+      .mockReturnValueOnce(refresh.promise);
+    const scroll = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scroll,
+    });
+    await render();
+    const button = container.querySelector<HTMLButtonElement>("button")!;
+    act(() => {
+      button.focus();
+      button.click();
+    });
+    await act(async () => refresh.reject(new Error("unavailable")));
+    expect(document.activeElement).toBe(button);
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not reveal the alert by scrolling a focused action off a short viewport", async () => {
+    const refresh = pending();
+    mocks.list
+      .mockResolvedValueOnce(device("new mic"))
+      .mockReturnValueOnce(refresh.promise);
+    const scroll = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scroll,
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const top =
+          this.getAttribute("role") === "alert" ? window.innerHeight + 10 : 0;
+        return {
+          top,
+          bottom: top + 20,
+          left: 0,
+          right: 20,
+          width: 20,
+          height: 20,
+          x: 0,
+          y: top,
+          toJSON: () => ({}),
+        };
+      },
+    );
+    await render();
+    const button = container.querySelector<HTMLButtonElement>("button")!;
+    act(() => {
+      button.focus();
+      button.click();
+    });
+    await act(async () => refresh.reject(new Error("unavailable")));
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("does not scroll a focused action out of a short scrollable ancestor", async () => {
+    const refresh = pending();
+    mocks.list
+      .mockResolvedValueOnce(device("new mic"))
+      .mockReturnValueOnce(refresh.promise);
+    const scroll = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scroll,
+    });
+    container.style.overflowY = "auto";
+    Object.defineProperties(container, {
+      scrollHeight: { value: 500 },
+      clientHeight: { value: 100 },
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const top = this.getAttribute("role") === "alert" ? 120 : 0;
+        const height = this === container ? 100 : 20;
+        return {
+          top,
+          bottom: top + height,
+          left: 0,
+          right: 20,
+          width: 20,
+          height,
+          x: 0,
+          y: top,
+          toJSON: () => ({}),
+        };
+      },
+    );
+    await render();
+    const button = container.querySelector<HTMLButtonElement>("button")!;
+    act(() => {
+      button.focus();
+      button.click();
+    });
+    await act(async () => refresh.reject(new Error("unavailable")));
+    expect(scroll).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("does not scroll for a background failure or after focus moves away", async () => {
+    const first = pending();
+    const second = pending();
+    mocks.list
+      .mockResolvedValueOnce(device("new mic"))
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const scroll = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scroll,
+    });
+    await render();
+    const button = container.querySelector<HTMLButtonElement>("button")!;
+    act(() => button.focus());
+    await act(async () => media.dispatchEvent(new Event("devicechange")));
+    await act(async () => first.reject(new Error("background")));
+    expect(scroll).not.toHaveBeenCalled();
+    act(() => button.click());
+    act(() => button.blur());
+    await act(async () => second.reject(new Error("manual")));
+    expect(scroll).not.toHaveBeenCalled();
   });
 
   it("disables manual refresh along with the selector", async () => {

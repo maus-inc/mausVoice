@@ -16,6 +16,8 @@ import {
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
 } from "../utils/local-data-write-gate";
 import { decodeStopRecordingPayload } from "../utils/recorded-audio.utils";
+import { SUPPORTED_LOCALES } from "../i18n/config";
+import { getMessagesForLocale } from "../i18n/intl";
 
 const releaseClearAfterRemovingMarker = (release: () => void): void => {
   window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
@@ -296,6 +298,84 @@ describe("storeTranscription audio retention", () => {
     vi.clearAllMocks();
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   });
+
+  it("does not advise a blind retry when a History create rejects", async () => {
+    setPrefs({});
+    createTranscriptionMock.mockRejectedValueOnce(
+      new Error("native error includes private transcript hello world"),
+    );
+
+    const result = await storeTranscription(
+      buildInput({ audio: { samples: [], sampleRate: 16000 } }),
+    );
+
+    expect(result.transcription).toBeNull();
+    expect(loggerMock.error).toHaveBeenCalledWith(
+      "Could not confirm transcription save.",
+    );
+    expect(JSON.stringify(loggerMock.error.mock.calls)).not.toContain(
+      "private transcript hello world",
+    );
+    expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
+    expect(getAppState().snackbarRequests).toContainEqual(
+      expect.objectContaining({
+        mode: "error",
+        duration: Infinity,
+        compactScrollable: true,
+        message:
+          "Could not confirm that the transcript was saved. It may still be saved later; saving again could create a duplicate.",
+      }),
+    );
+  });
+
+  it("keeps the warning when a modeled native create finishes after rejection", async () => {
+    setPrefs({});
+    let finish!: () => void;
+    const detached = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let eventuallySaved: Transcription | undefined;
+    createTranscriptionMock.mockImplementationOnce((row: Transcription) => {
+      void detached.then(() => {
+        eventuallySaved = row;
+      });
+      return Promise.reject(new Error("response lost"));
+    });
+    await storeTranscription(
+      buildInput({ audio: { samples: [], sampleRate: 16000 } }),
+    );
+    expect(eventuallySaved).toBeUndefined();
+    finish();
+    await detached;
+    expect(eventuallySaved?.transcript).toBe("hello world");
+    expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
+    expect(getAppState().snackbarMessage).toContain("may still be saved later");
+  });
+
+  it.each(SUPPORTED_LOCALES)(
+    "uses the %s warning catalog for an unconfirmed create",
+    async (locale) => {
+      const languages = vi
+        .spyOn(navigator, "languages", "get")
+        .mockReturnValue([locale]);
+      try {
+        setPrefs({});
+        createTranscriptionMock.mockRejectedValueOnce(
+          new Error("response lost"),
+        );
+        await storeTranscription(
+          buildInput({ audio: { samples: [], sampleRate: 16000 } }),
+        );
+        expect(getAppState().snackbarMessage).toBe(
+          getMessagesForLocale(locale)[
+            "could_not_confirm_that_the_transcript_was_saved_it_may_still"
+          ],
+        );
+      } finally {
+        languages.mockRestore();
+      }
+    },
+  );
 
   it.each([16000, 44100, 48000])(
     "persists captured duration when WAV writing fails at %s Hz",

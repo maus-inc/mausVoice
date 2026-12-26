@@ -18,7 +18,7 @@ import { produceAppState, setAppState } from "../../store";
 import { DictationLanguageDialog } from "./DictationLanguageDialog";
 
 ensureUiHarness();
-it("names each language selector, shortcut recorder, and remove action", () => {
+it("names each language selector, shortcut recorder, and remove action", async () => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
     draft.settings.dictationLanguageDialogOpen = true;
@@ -65,6 +65,65 @@ it("names each language selector, shortcut recorder, and remove action", () => {
         ),
       ).not.toBeNull();
     }
+    const languageSelect = requireElement(
+      document.querySelector<HTMLElement>(
+        '[role="combobox"][aria-label="Language 2"]',
+      ),
+      "second language selector",
+    );
+    act(() =>
+      languageSelect.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      ),
+    );
+    const listbox = requireElement(
+      document.querySelector<HTMLElement>("[role='listbox']"),
+      "language listbox",
+    );
+    expect(listbox.getAttribute("aria-label")).toBe("Language 2");
+    await act(async () => {
+      listbox.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(document.querySelector("[role='listbox']")).toBeNull();
+
+    const removeSecond = requireElement(
+      document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove language 2"]',
+      ),
+      "remove second language",
+    );
+    act(() => {
+      removeSecond.focus();
+      removeSecond.click();
+    });
+    expect(document.querySelector('[aria-label="Language 2"]')).toBeNull();
+    expect(document.activeElement).toBe(add);
+
+    act(() => add.click());
+    const cancel = requireElement(
+      [...document.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Cancel",
+      ),
+      "cancel",
+    );
+    const removeAgain = requireElement(
+      document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove language 2"]',
+      ),
+      "remove second language again",
+    );
+    act(() => {
+      cancel.focus();
+      removeAgain.click();
+    });
+    expect(document.activeElement).toBe(cancel);
   } finally {
     act(() => root.unmount());
     container.remove();

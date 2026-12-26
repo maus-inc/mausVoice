@@ -1,5 +1,12 @@
 import { Button, DialogActions, DialogContent, Stack } from "@mui/material";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { invoke } from "@tauri-apps/api/core";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
@@ -270,31 +277,83 @@ const ClearLocalDataActions = ({
   hint: string | null;
   close: () => void;
   handleClear: () => Promise<void>;
-}) => (
-  <DialogActions sx={{ justifyContent: "space-between", gap: 2 }}>
-    <BackupFooterHint>{hint}</BackupFooterHint>
-    <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
-      <Button onClick={close} disabled={isClearing || clearStarted}>
-        <FormattedMessage defaultMessage="Cancel" />
-      </Button>
-      <Button
-        color="error"
-        variant="contained"
-        onClick={() => void handleClear()}
-        disabled={!confirmationMatches || isClearing}
-        aria-busy={isClearing || undefined}
+}) => {
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = confirmRef.current;
+    if (!isClearing || !button || document.activeElement !== button) return;
+    const rect = button.getBoundingClientRect();
+    const paper = button.closest('[role="dialog"]')?.getBoundingClientRect();
+    if (
+      rect.top < Math.max(0, paper?.top ?? 0) ||
+      rect.left < Math.max(0, paper?.left ?? 0) ||
+      rect.bottom > Math.min(window.innerHeight, paper?.bottom ?? Infinity) ||
+      rect.right > Math.min(window.innerWidth, paper?.right ?? Infinity)
+    ) {
+      button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+  }, [isClearing]);
+
+  return (
+    <DialogActions
+      sx={{
+        justifyContent: "space-between",
+        gap: 2,
+        "@container (max-width: 220px)": { flexWrap: "wrap" },
+      }}
+    >
+      <BackupFooterHint>{hint}</BackupFooterHint>
+      <Stack
+        data-backup-buttons
+        direction="row"
+        spacing={1}
+        sx={{ flexShrink: 0 }}
       >
-        {isClearing ? (
-          <BusyButtonLabel>
+        <Button onClick={close} disabled={isClearing || clearStarted}>
+          <FormattedMessage defaultMessage="Cancel" />
+        </Button>
+        <Button
+          ref={confirmRef}
+          color="error"
+          variant="contained"
+          onClick={() => void handleClear()}
+          disabled={!confirmationMatches}
+          aria-disabled={isClearing || undefined}
+          aria-busy={isClearing || undefined}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              "&:hover": { backgroundColor: "action.disabledBackground" },
+            },
+            '&[aria-disabled="true"]:focus-visible, &[aria-disabled="true"].Mui-focusVisible':
+              {
+                outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+                outlineColor: "primary.main",
+                // Keep the ring inside a scrolled paper at very large zoom.
+                outlineOffset: -2,
+              },
+            "@container (max-width: 220px)": {
+              "& .MuiStack-root": {
+                flexDirection: "column",
+                "& > :not(style) ~ :not(style)": { ml: 0, mt: 0.5 },
+              },
+            },
+          }}
+        >
+          {isClearing ? (
+            <BusyButtonLabel>
+              <FormattedMessage defaultMessage="Clear local data" />
+            </BusyButtonLabel>
+          ) : (
             <FormattedMessage defaultMessage="Clear local data" />
-          </BusyButtonLabel>
-        ) : (
-          <FormattedMessage defaultMessage="Clear local data" />
-        )}
-      </Button>
-    </Stack>
-  </DialogActions>
-);
+          )}
+        </Button>
+      </Stack>
+    </DialogActions>
+  );
+};
 
 export const ClearLocalDataDialog = () => {
   const intl = useIntl();
@@ -365,15 +424,20 @@ export const ClearLocalDataDialog = () => {
 
   const reportClearFailure = (error: unknown, stoppingSubsystems: boolean) => {
     const message = error instanceof Error ? error.message : String(error);
-    if (/Local data is (?:already )?being cleared/i.test(message)) {
-      // A refusal can belong to another clear, so only release a latch this
-      // attempt created.
+    if (
+      !stoppingSubsystems &&
+      /Local data is (?:already )?being cleared/i.test(message)
+    ) {
+      // A refusal may belong to a different clear attempt. Release only the
+      // lease this attempt acquired, preserving a marker that predated it.
       try {
         releaseRefusedClear();
       } catch (releaseError) {
         getLogger().error("Failed to release the refused clear", releaseError);
       }
     }
+    // Other failures do not establish whether the native wipe committed. Keep
+    // the recovery marker and browser gate until completion or restart.
     getLogger().error(
       "Failed to clear local data",
       typeof error === "string" ? new Error(error) : error,

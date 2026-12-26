@@ -76,7 +76,10 @@ const buttonSx = {
 
 const subheaderSx = {
   bgcolor: "background.paper",
-  lineHeight: "28px",
+  lineHeight: 1.4,
+  py: 0.75,
+  whiteSpace: "normal",
+  overflowWrap: "anywhere",
   fontWeight: 700,
   fontSize: 11,
   letterSpacing: "0.04em",
@@ -656,7 +659,16 @@ export const AITranscriptionConfiguration = ({
       fit?.level === "caution" || fit?.level === "discouraged";
 
     return (
-      <MenuItem key={value} value={value} sx={{ ...activeRowSx, py: 1.25 }}>
+      <MenuItem
+        key={value}
+        value={value}
+        sx={{
+          ...activeRowSx,
+          py: 1.25,
+          whiteSpace: "normal",
+          overflowWrap: "anywhere",
+        }}
+      >
         <Box sx={{ minWidth: 0 }}>
           <Stack
             direction="row"
@@ -868,7 +880,18 @@ export const AITranscriptionConfiguration = ({
 
                     return (
                       <MenuItem key={device.id} value={device.id}>
-                        {device.name} ({modeLabel})
+                        <Stack
+                          direction="row"
+                          spacing={0.5}
+                          sx={{ width: "100%", minWidth: 0 }}
+                        >
+                          <Typography noWrap sx={{ minWidth: 0 }}>
+                            {device.name}
+                          </Typography>{" "}
+                          <Typography component="span">
+                            ({modeLabel})
+                          </Typography>
+                        </Stack>
                       </MenuItem>
                     );
                   })
@@ -897,21 +920,33 @@ export const AITranscriptionConfiguration = ({
                   return option ? intl.formatMessage(option.label) : model;
                 }}
               >
-                <ListSubheader sx={subheaderSx}>
+                <ListSubheader
+                  disableSticky
+                  aria-hidden="true"
+                  sx={subheaderSx}
+                >
                   <FormattedMessage defaultMessage="NVIDIA NeMo / Sherpa-ONNX (Fast & No Hallucinations)" />
                 </ListSubheader>
                 {LOCAL_MODEL_OPTIONS.filter(
                   (opt) => opt.category === "fast",
                 ).map((opt) => renderModelMenuItem(opt))}
 
-                <ListSubheader sx={subheaderSx}>
+                <ListSubheader
+                  disableSticky
+                  aria-hidden="true"
+                  sx={subheaderSx}
+                >
                   <FormattedMessage defaultMessage="SenseVoice (Multilingual)" />
                 </ListSubheader>
                 {LOCAL_MODEL_OPTIONS.filter(
                   (opt) => opt.category === "sherpa",
                 ).map((opt) => renderModelMenuItem(opt))}
 
-                <ListSubheader sx={subheaderSx}>
+                <ListSubheader
+                  disableSticky
+                  aria-hidden="true"
+                  sx={subheaderSx}
+                >
                   <FormattedMessage defaultMessage="OpenAI Whisper (Multilingual GGML)" />
                 </ListSubheader>
                 {LOCAL_MODEL_OPTIONS.filter(
@@ -921,7 +956,7 @@ export const AITranscriptionConfiguration = ({
             </FormControl>
 
             <Stack spacing={1.25} sx={{ width: "100%" }}>
-              <Typography variant="subtitle2">
+              <Typography component="h3" variant="subtitle2">
                 <FormattedMessage defaultMessage="Model downloads" />
               </Typography>
               {LOCAL_MODEL_OPTIONS.map(renderModelDownloadRow)}

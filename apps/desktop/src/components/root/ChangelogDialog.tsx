@@ -20,6 +20,7 @@ import { GITHUB_RELEASES_PAGE_URL } from "@maus-inc/desktop-utils";
 import { useCallback, useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import {
   ChangelogEntry,
@@ -242,6 +243,7 @@ export const ChangelogDialog = ({
   open: boolean;
   onClose: () => void;
 }) => {
+  const intl = useIntl();
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down("sm"));
   const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">(
@@ -303,7 +305,20 @@ export const ChangelogDialog = ({
       <DialogTitle>
         <FormattedMessage defaultMessage="What's new" />
       </DialogTitle>
-      <DialogContent dividers sx={{ minHeight: 280 }}>
+      <DialogContent
+        dividers
+        role="region"
+        aria-label={intl.formatMessage({ defaultMessage: "What's new" })}
+        tabIndex={0}
+        sx={{
+          minHeight: 0,
+          "&:focus-visible": {
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+            outlineColor: "primary.main",
+            outlineOffset: -2,
+          },
+        }}
+      >
         <ChangelogDialogBody
           status={status}
           entries={entries}

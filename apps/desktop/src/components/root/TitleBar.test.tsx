@@ -386,6 +386,7 @@ describe("TitleBar on Windows and Linux", () => {
 
     const bar = document.querySelector("[data-focused]");
     expect(bar?.getAttribute("data-focused")).toBe("true");
+    expect(bar?.tagName).toBe("HEADER");
 
     await act(() => {
       for (const handler of focusHandlers) {

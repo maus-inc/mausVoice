@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { User } from "@maus-inc/types";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 
 const { deleteToneMock } = vi.hoisted(() => ({
@@ -85,12 +86,97 @@ const openRowContextMenu = () => {
   return event;
 };
 
+describe("ManualStylingRow action menu", () => {
+  it("exposes selected state on the row without nesting a Radio input", () => {
+    setAppState({
+      userById: {
+        "local-user-id": {
+          id: "local-user-id",
+          activeToneIds: ["tone1"],
+          selectedToneId: "tone1",
+        } as User,
+      },
+    });
+    act(() => {
+      root.render(createElement(ManualStylingRow, { id: "tone1" }));
+    });
+    const row = container.querySelector<HTMLElement>(
+      '[data-manual-style-row="tone1"] .MuiListItemButton-root',
+    )!;
+    expect(row.getAttribute("aria-pressed")).toBe("true");
+    expect(row.querySelector("input")).toBeNull();
+  });
+
+  it("names the rendered menu from its trigger and returns focus after Escape", async () => {
+    act(() => {
+      root.render(createElement(ManualStylingRow, { id: "tone1" }));
+    });
+    const trigger = container.querySelector<HTMLButtonElement>(
+      "button[data-manual-style-more]",
+    )!;
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      trigger.focus();
+      trigger.click();
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(trigger.id).toBeTruthy();
+    expect(menu.getAttribute("aria-labelledby")).toBe(trigger.id);
+    expect(document.getElementById(trigger.id)).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(
+      menu.querySelector('[role="menuitem"]'),
+    );
+    const items = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")];
+    expect(items).toHaveLength(3);
+    expect(items[0].textContent).toContain("Edit");
+    expect(items[1].textContent).toContain("View full prompt");
+    expect(items[2].textContent).toContain("Delete");
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "End",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+    expect(document.activeElement).toBe(items[2]);
+
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+  });
+});
+
 describe("ManualStylingRow destructive delete", () => {
   it("asks for confirmation instead of deleting directly", async () => {
     act(() => {
       root.render(createElement(ManualStylingRow, { id: "tone1" }));
     });
     openRowContextMenu();
+    expect(
+      document.querySelector('[role="menu"]')?.getAttribute("aria-label"),
+    ).toBe("Context menu");
 
     const deleteItem = Array.from(
       document.querySelectorAll('[role="menuitem"]'),
@@ -141,7 +227,7 @@ describe("ManualStylingRow destructive delete", () => {
     expect(deleteToneMock).not.toHaveBeenCalled();
   });
 
-  it("focuses Cancel and locks dismissal and duplicate deletes while pending", async () => {
+  it("focuses the warning and locks dismissal and duplicate deletes while pending", async () => {
     let reject!: (reason: Error) => void;
     deleteToneMock.mockReturnValueOnce(
       new Promise((_resolve, fail) => {
@@ -158,14 +244,27 @@ describe("ManualStylingRow destructive delete", () => {
     const buttons = Array.from(dialog.querySelectorAll("button"));
     const cancel = buttons.find((el) => el.textContent?.trim() === "Cancel")!;
     const confirm = buttons.find((el) => el.textContent?.trim() === "Delete")!;
-    expect(document.activeElement).toBe(cancel);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    const warning = dialog.querySelector<HTMLElement>('[role="region"]')!;
+    expect(document.activeElement).toBe(warning);
+    expect(warning.textContent).toContain("delete this style");
+    expect(deleteToneMock).not.toHaveBeenCalled();
     act(() => {
+      confirm.focus();
       confirm.click();
       confirm.click();
     });
     expect(deleteToneMock).toHaveBeenCalledTimes(1);
-    expect(cancel.disabled).toBe(true);
-    expect(confirm.disabled).toBe(true);
+    expect(document.activeElement).toBe(confirm);
+    expect(cancel.getAttribute("aria-disabled")).toBe("true");
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      cancel.click();
+      confirm.click();
+    });
+    expect(deleteToneMock).toHaveBeenCalledTimes(1);
     await act(async () => {
       dialog.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),

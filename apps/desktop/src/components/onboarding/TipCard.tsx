@@ -16,7 +16,7 @@ import {
   type Variants,
 } from "framer-motion";
 import type { ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { dismissTip } from "../../actions/onboarding.actions";
 import { useAppStore } from "../../store";
@@ -227,6 +227,7 @@ export const TipCardFrame = ({
   body,
   icon,
   headingLevel,
+  titleId,
   actions,
   onActivate,
   sx,
@@ -235,6 +236,7 @@ export const TipCardFrame = ({
   body: ReactNode;
   icon?: ReactNode;
   headingLevel?: "h2" | "h3";
+  titleId?: string;
   actions?: ReactNode;
   /**
    * Marks this tip read when the title-and-body region itself is clicked
@@ -318,6 +320,7 @@ export const TipCardFrame = ({
           variant="titleSmall"
           component={headingLevel ?? "p"}
           data-tip-title="true"
+          id={titleId}
           sx={{
             color: "text.primary",
             letterSpacing: "-0.01em",
@@ -394,6 +397,9 @@ const TipCardMotion = ({ children }: { children: ReactNode }) => {
   return (
     <motion.div
       layout
+      // Preserve the compact stack's definite height through this wrapper;
+      // otherwise the scrollable card silently grows past its parent.
+      style={{ height: "100%" }}
       variants={reduceMotion ? tipFadeVariants : tipVariants}
       initial="hidden"
       animate="shown"
@@ -430,6 +436,7 @@ const TipCardMotion = ({ children }: { children: ReactNode }) => {
  */
 export const TipCard = ({ id }: { id: OnboardingTipId }) => {
   const intl = useIntl();
+  const titleId = useId();
   const visible = useTip(id);
   const [closing, setClosing] = useState(false);
   const dismissedRef = useRef(false);
@@ -472,10 +479,20 @@ export const TipCard = ({ id }: { id: OnboardingTipId }) => {
         <TipCardMotion key={id}>
           <Box
             data-tip-card="true"
+            role="region"
+            aria-labelledby={titleId}
+            tabIndex={0}
             sx={(cardTheme) => ({
               position: "relative",
               width: 356,
-              overflow: "hidden",
+              maxWidth: "100%",
+              overflowX: "hidden",
+              overflowY: "auto",
+              "@media (max-height: 500px)": { maxHeight: "100%" },
+              "&:focus-visible": {
+                outline: `2px solid ${cardTheme.palette.primary.main}`,
+                outlineOffset: "-3px",
+              },
               borderRadius: `${cardTheme.shape.borderRadius}px`,
               border: hairline.light(),
               boxShadow: premiumSurface.light.hover,
@@ -486,7 +503,13 @@ export const TipCard = ({ id }: { id: OnboardingTipId }) => {
               }),
             })}
           >
-            <Box sx={{ position: "relative", height: PATTERN_HEIGHT }}>
+            <Box
+              sx={{
+                position: "relative",
+                height: PATTERN_HEIGHT,
+                "@media (max-height: 500px)": { height: 24 },
+              }}
+            >
               <Box
                 component="img"
                 src={tipToastPattern}
@@ -520,6 +543,7 @@ export const TipCard = ({ id }: { id: OnboardingTipId }) => {
                   position: "absolute",
                   top: 8,
                   right: 8,
+                  "@media (max-height: 500px)": { top: 0 },
                   width: 24,
                   height: 24,
                   bgcolor: dismissScrim.rest,
@@ -533,6 +557,7 @@ export const TipCard = ({ id }: { id: OnboardingTipId }) => {
             <TipCardFrame
               icon={TIP_ICONS[id]}
               title={copy.title}
+              titleId={titleId}
               body={copy.body}
               // Only an actionless tip gets a click-to-dismiss row: a tip
               // with a live action keeps that one button as its only
@@ -558,6 +583,7 @@ export const TipCard = ({ id }: { id: OnboardingTipId }) => {
                 borderRadius: 0,
                 boxShadow: "none",
                 bgcolor: "transparent",
+                "@media (max-height: 500px)": { px: 1.5, py: 0.75 },
               }}
             />
           </Box>

@@ -7,6 +7,7 @@ declare module "@mui/material/styles" {
 }
 
 import { stopComposingEscape } from "./components/common/ime-keyboard";
+import { OVERLAY_RADIUS } from "./styles/overlay";
 import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
 import {
@@ -200,6 +201,12 @@ export const theme = createTheme({
         goldBg: "rgba(255, 193, 7, 0.6)",
         shadow: ink(0.12),
         chrome: accent.light.main,
+        // The accent's own `r, g, b` channels. A scalar, so MUI's CSS-variable
+        // mode publishes it as `--app-palette-chromeRgb` and a caller can build
+        // `rgba(var(--app-palette-chromeRgb), a)`. That matters because
+        // WebKitGTK rejects `color-mix()` inside `box-shadow`, which silently
+        // dropped the slider's halo on Linux.
+        chromeRgb: accent.light.rgb,
         chromeHover: inkSolid.raised,
         chromeActive: inkSolid.pressed,
         onChrome: surfaces.light.level1,
@@ -223,6 +230,7 @@ export const theme = createTheme({
         goldBg: "rgba(255, 215, 0, 0.2)",
         shadow: darkInk(0.5),
         chrome: accent.dark.main,
+        chromeRgb: accent.dark.rgb,
         chromeHover: chalkSolid.raised,
         chromeActive: chalkSolid.pressed,
         onChrome: surfaces.dark.level0,
@@ -453,6 +461,7 @@ export const theme = createTheme({
 
     MuiDialog: {
       styleOverrides: {
+        // The shared surface keeps regular dialogs on the radius ladder.
         paper: ({ theme }) => dialogPaperSx(theme),
       },
     },
@@ -462,6 +471,7 @@ export const theme = createTheme({
     // without cancelling the key's default input-method behavior.
     MuiDialogContent: {
       defaultProps: { onKeyDown: stopComposingEscape },
+      styleOverrides: { root: { overflowWrap: "anywhere" } },
     },
 
     MuiDialogActions: {
@@ -476,15 +486,26 @@ export const theme = createTheme({
 
     MuiTooltip: {
       styleOverrides: {
+        // The one surface the palette never reached. MUI's stock tooltip is
+        // `rgba(97, 97, 97, 0.92)` with white text in *both* schemes, so every
+        // tooltip in the app was a grey chip of Material chrome sitting on
+        // cream paper or onyx. It now wears the same inverted ink surface as
+        // the rest of the product's chrome and takes its text from the
+        // scheme's own paper, so the pair flips together.
         tooltip: ({ theme }) => ({
+          backgroundColor: theme.vars.palette.text.primary,
+          color: theme.vars.palette.background.paper,
           fontSize: theme.typography.pxToRem(13),
           fontWeight: 550,
-          borderRadius: 10,
+          borderRadius: OVERLAY_RADIUS.tooltip,
           padding: "8px 12px",
           boxShadow: premiumSurface.light.rest,
           ...theme.applyStyles("dark", {
             boxShadow: premiumSurface.dark.rest,
           }),
+        }),
+        arrow: ({ theme }) => ({
+          color: theme.vars.palette.text.primary,
         }),
       },
     },
@@ -500,6 +521,15 @@ export const theme = createTheme({
           },
           "& .MuiSwitch-switchBase": {
             transition: `transform 160ms ${theme.transitions.easing.easeOut}`,
+          },
+          // The input's focus outline is clipped inside the moving thumb. Put
+          // the keyboard indicator around the stationary track instead.
+          "& .MuiSwitch-switchBase.Mui-focusVisible + .MuiSwitch-track": {
+            outline: `2px solid ${theme.vars.palette.text.primary}`,
+            outlineOffset: 2,
+          },
+          "& .MuiSwitch-switchBase.Mui-focusVisible .MuiSwitch-input": {
+            outline: "none",
           },
           // A switch can be inert without being `disabled`. The settings use
           // `aria-disabled` where the control has to stay reachable -- a native
@@ -648,7 +678,11 @@ export const theme = createTheme({
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level1,
           backgroundImage: "none",
-          borderRadius: 14,
+          // styleOverrides applies this numeric shape token verbatim (14px).
+          // The former 21px menu corner came from `borderRadius: 1.5` in sx,
+          // where MUI multiplies by the shape scale. Chrome menus apply their
+          // tighter 12px radius through `chromeMenuPaperSx`.
+          borderRadius: theme.shape.borderRadius,
           border: hairline.light(),
           boxShadow: premiumSurface.light.hover,
           ...theme.applyStyles("dark", {

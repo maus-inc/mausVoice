@@ -11,14 +11,15 @@ import {
   Switch,
   Typography,
 } from "@mui/material";
-import { ChangeEvent, useState } from "react";
+import { ChangeEvent, useEffect, useId, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { produceAppState, useAppStore } from "../../store";
+import { getAppState, produceAppState, useAppStore } from "../../store";
 import {
   getIsAssistantModeEnabled,
   getIsPowerModeEnabled,
 } from "../../utils/assistant-mode.utils";
 import { AGENT_DICTATE_HOTKEY } from "../../utils/keyboard.utils";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import {
   DialogTitleWithClose,
   useDialogTitleId,
@@ -69,9 +70,25 @@ export const AIAgentModeDialog = () => {
   const intl = useIntl();
   const open = useAppStore((state) => state.settings.agentModeDialogOpen);
   const titleId = useDialogTitleId();
+  const warningTitleId = useId();
+  const warningDescriptionId = useId();
+  const warningTitleRef = useRef<HTMLHeadingElement>(null);
   const assistantModeEnabled = useAppStore(getIsAssistantModeEnabled);
   const powerModeEnabled = useAppStore(getIsPowerModeEnabled);
+  const [powerModeWarningOpen, setPowerModeWarningOpen] = useState(false);
+  const warningOpenRef = useRef(false);
+  const closePowerWarning = () => {
+    warningOpenRef.current = false;
+    setPowerModeWarningOpen(false);
+  };
+  useEffect(() => {
+    if (!open) {
+      warningOpenRef.current = false;
+      setPowerModeWarningOpen(false);
+    }
+  }, [open]);
   const handleClose = () => {
+    closePowerWarning();
     produceAppState((draft) => {
       draft.settings.agentModeDialogOpen = false;
     });
@@ -83,10 +100,9 @@ export const AIAgentModeDialog = () => {
     });
   };
 
-  const [powerModeWarningOpen, setPowerModeWarningOpen] = useState(false);
-
   const handlePowerModeToggle = (event: ChangeEvent<HTMLInputElement>) => {
     if (event.target.checked) {
+      warningOpenRef.current = true;
       setPowerModeWarningOpen(true);
     } else {
       produceAppState((draft) => {
@@ -96,21 +112,130 @@ export const AIAgentModeDialog = () => {
   };
 
   const handleConfirmPowerMode = () => {
+    // The enclosing settings dialog can close from outside this component.
+    // A stale confirmation event must not enable power mode after it closes.
+    if (
+      !warningOpenRef.current ||
+      !getAppState().settings.agentModeDialogOpen
+    ) {
+      closePowerWarning();
+      return;
+    }
+    closePowerWarning();
     produceAppState((draft) => {
       draft.local.powerModeEnabled = true;
     });
-    setPowerModeWarningOpen(false);
   };
 
   return (
     <>
       <Dialog
-        open={powerModeWarningOpen}
-        onClose={() => setPowerModeWarningOpen(false)}
+        open={open && powerModeWarningOpen}
+        onClose={closePowerWarning}
         maxWidth="xs"
         fullWidth
+        aria-labelledby={warningTitleId}
+        slotProps={{
+          transition: {
+            onEntered: () => {
+              if (
+                warningOpenRef.current &&
+                getAppState().settings.agentModeDialogOpen
+              ) {
+                warningTitleRef.current?.focus();
+              }
+            },
+          },
+          paper: {
+            sx: {
+              containerType: "inline-size",
+              "@container (max-width: 220px)": {
+                "& .MuiDialogContent-root": {
+                  flex: "0 0 auto",
+                  overflow: "visible",
+                  px: 1.5,
+                  overflowWrap: "anywhere",
+                },
+                "& .MuiDialogActions-root": {
+                  flexDirection: "column",
+                  alignItems: "stretch",
+                  gap: 1,
+                  px: 1.5,
+                  "& > :not(style) ~ :not(style)": { ml: 0 },
+                  "& .MuiButton-root": {
+                    minWidth: 0,
+                    whiteSpace: "normal",
+                    overflowWrap: "anywhere",
+                  },
+                },
+              },
+              "@media (max-width: 480px) and (max-height: 500px)": {
+                m: 1.5,
+                width: "calc(100% - 24px)",
+                maxHeight: "calc(100% - 24px)",
+              },
+              "@media (max-width: 480px) and (max-height: 240px)": {
+                m: 0,
+                width: "100%",
+                maxWidth: "100%",
+                maxHeight: "100%",
+                borderRadius: 0,
+                "& .MuiDialogTitle-root": {
+                  px: 1.5,
+                  py: 0.5,
+                  fontSize: (theme) =>
+                    theme.typography.titleSmall?.fontSize ?? 15,
+                  lineHeight: (theme) =>
+                    theme.typography.titleSmall?.lineHeight ?? 1.35,
+                },
+                // When both compact-width and short-height rules apply, keep the
+                // warning copy scrollable so its acknowledgement actions stay visible.
+                "& .MuiDialogContent-root.MuiDialogContent-root": {
+                  flex: "1 1 auto",
+                  minHeight: 0,
+                  overflowX: "hidden",
+                  overflowY: "auto",
+                  px: 1,
+                  py: 0.75,
+                },
+                "& .MuiDialogActions-root": {
+                  px: 1,
+                  py: 0.5,
+                  gap: 0.5,
+                },
+                "& .MuiDialogActions-root .MuiButton-root": {
+                  minWidth: 0,
+                  minHeight: 32,
+                  px: 0.75,
+                  py: 0.25,
+                  fontSize: (theme) =>
+                    theme.typography.labelSmall?.fontSize ?? 12,
+                  lineHeight: (theme) =>
+                    theme.typography.labelSmall?.lineHeight ?? 1.3,
+                  whiteSpace: "normal",
+                  overflowWrap: "anywhere",
+                },
+              },
+            },
+          },
+        }}
       >
-        <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+        <DialogTitle
+          ref={warningTitleRef}
+          id={warningTitleId}
+          tabIndex={-1}
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1,
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: -2,
+              borderRadius: 1,
+            },
+          }}
+        >
           <TriangleAlert
             size={20}
             strokeWidth={1.9}
@@ -118,7 +243,19 @@ export const AIAgentModeDialog = () => {
           />
           <FormattedMessage defaultMessage="Enable power mode?" />
         </DialogTitle>
-        <DialogContent>
+        <DialogContent
+          id={warningDescriptionId}
+          role="region"
+          aria-labelledby={warningTitleId}
+          tabIndex={0}
+          sx={{
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: -2,
+            },
+          }}
+        >
           <Typography
             variant="body2"
             sx={{
@@ -148,7 +285,7 @@ export const AIAgentModeDialog = () => {
           </Typography>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setPowerModeWarningOpen(false)}>
+          <Button onClick={closePowerWarning}>
             <FormattedMessage defaultMessage="Cancel" />
           </Button>
           <Button
@@ -166,8 +303,76 @@ export const AIAgentModeDialog = () => {
         maxWidth="sm"
         fullWidth
         aria-labelledby={titleId}
+        slotProps={{
+          paper: {
+            sx: {
+              containerType: "inline-size",
+              "@container (max-width: 220px)": {
+                "& .MuiDialogContent-root": { px: 1 },
+                "& [data-api-key-id]": { p: 0.5 },
+                "& .MuiStack-root": { minWidth: 0 },
+                "& .MuiTabs-root": { minWidth: 0 },
+                "& .MuiTabs-list": { width: "100%" },
+                "& .MuiTab-root": { px: 0.5 },
+              },
+              "@media (max-width: 480px) and (max-height: 500px)": {
+                m: 1.5,
+                width: "calc(100% - 24px)",
+                maxHeight: "calc(100% - 24px)",
+              },
+              "@media (max-width: 480px) and (max-height: 240px)": {
+                m: 0,
+                width: "100%",
+                maxWidth: "100%",
+                maxHeight: "100%",
+                borderRadius: 0,
+                "& .MuiDialogTitle-root": {
+                  px: 1.5,
+                  py: 0.5,
+                  fontSize: (theme) =>
+                    theme.typography.titleSmall?.fontSize ?? 15,
+                  lineHeight: (theme) =>
+                    theme.typography.titleSmall?.lineHeight ?? 1.35,
+                },
+                "& .MuiDialogContent-root": { px: 1, py: 0.75 },
+                "& .MuiDialogActions-root": { px: 1, py: 0.5 },
+                "& .MuiDialogActions-root .MuiButton-root": {
+                  minHeight: 36,
+                  py: 0.5,
+                },
+              },
+            },
+          },
+        }}
       >
-        <DialogTitleWithClose onClose={handleClose} titleId={titleId}>
+        <DialogTitleWithClose
+          onClose={handleClose}
+          titleId={titleId}
+          sx={{
+            "@media (max-width: 480px) and (max-height: 500px)": {
+              px: 2,
+              pt: 1,
+              pb: 0.5,
+              fontSize: (theme) => theme.typography.titleMedium?.fontSize ?? 17,
+              lineHeight: (theme) =>
+                theme.typography.titleMedium?.lineHeight ?? 1.35,
+              flexWrap: "wrap",
+              "& > span": {
+                flexWrap: "wrap",
+                overflowWrap: "anywhere",
+              },
+            },
+            "@media (max-width: 480px) and (max-height: 240px)": {
+              px: 1.5,
+              pt: 0.5,
+              pb: 0.5,
+              fontSize: (theme) => theme.typography.titleSmall?.fontSize ?? 15,
+              lineHeight: (theme) =>
+                theme.typography.titleSmall?.lineHeight ?? 1.35,
+              flexWrap: "nowrap",
+            },
+          }}
+        >
           <FormattedMessage defaultMessage="Assistant mode" />
           <Chip label="Beta" size="small" color="primary" />
         </DialogTitleWithClose>

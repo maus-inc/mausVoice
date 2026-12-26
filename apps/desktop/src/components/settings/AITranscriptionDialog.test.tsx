@@ -78,6 +78,12 @@ describe("AITranscriptionDialog audio transmission disclosure", () => {
         ),
       );
     });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const titleId = dialog.getAttribute("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe(
+      "AI transcription",
+    );
   };
 
   beforeEach(() => {

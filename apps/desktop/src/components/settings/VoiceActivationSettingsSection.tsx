@@ -741,7 +741,7 @@ const PhraseRecorder = ({
     >
       <Stack spacing={1.5}>
         <Box>
-          <Typography id={titleId} variant="subtitle2">
+          <Typography id={titleId} component="h3" variant="subtitle2">
             {title}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>

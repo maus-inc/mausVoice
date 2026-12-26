@@ -82,6 +82,21 @@ describe("createGlossaryTerms", () => {
     ]);
   });
 
+  it("continues after a confirmed insert when checklist storage fails", async () => {
+    termMocks.createTerm.mockImplementation(persistAs);
+    termMocks.setLocalStorageValue.mockImplementationOnce(() => {
+      throw new Error("checklist failure");
+    });
+    const result = await createGlossaryTerms(["first", "second"]);
+    expect(result.failed).toBe(0);
+    expect(result.created.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(sources()).toEqual(["second", "first"]);
+    expect(termMocks.warning).toHaveBeenCalledTimes(1);
+  });
+
   it("skips a value that is only whitespace", async () => {
     termMocks.createTerm.mockImplementation(persistAs);
 
@@ -117,6 +132,41 @@ describe("createGlossaryTerms", () => {
     expect(sources()).toEqual(["BigQuery", "Ralf"]);
     expect(termMocks.warning).toHaveBeenCalledTimes(1);
     expect(termMocks.setLocalStorageValue).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not log a dictionary value included in an uncertain write error", async () => {
+    termMocks.createTerm.mockRejectedValue(
+      new Error("database rejected private Soniya"),
+    );
+    const result = await createGlossaryTerms(["Soniya"]);
+    expect(result.failed).toBe(1);
+    expect(termMocks.warning).toHaveBeenCalledWith(
+      "Could not confirm glossary term creation.",
+    );
+    expect(JSON.stringify(termMocks.warning.mock.calls)).not.toContain(
+      "Soniya",
+    );
+  });
+
+  it("exposes the current limitation when a per-term response is lost after commit", async () => {
+    const written: Term[] = [];
+    termMocks.createTerm.mockImplementation(async (term: Term) => {
+      written.push(term);
+      if (term.sourceValue === "second") throw new Error("response lost");
+      return term;
+    });
+    const result = await createGlossaryTerms(["first", "second", "third"]);
+    expect(written.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+    expect(result.created.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "third",
+    ]);
+    expect(result.failed).toBe(1);
+    expect(sources()).toEqual(["third", "first"]);
   });
 
   it("adds one value at a time, in the order given", async () => {

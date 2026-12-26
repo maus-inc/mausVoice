@@ -1,4 +1,4 @@
-import { Autocomplete, Box, TextField, Typography } from "@mui/material";
+import { Box, TextField, Typography } from "@mui/material";
 import { useEffect, useMemo, useState } from "react";
 import { FormattedMessage } from "react-intl";
 import { OpenAICompatibleRepo } from "../../repos/ollama.repo";
@@ -8,6 +8,7 @@ import {
   secureFetch,
 } from "../../utils/secure-fetch.utils";
 import {
+  FreeSoloModelAutocomplete,
   ModelConnectionChecking,
   ModelConnectionError,
 } from "./FreeSoloModelAutocomplete";
@@ -146,19 +147,20 @@ export const OpenAICompatibleModelPicker = ({
         );
         const available = await repo.checkAvailability(controller.signal);
         if (!isCurrent()) return;
-        clearDeadline();
-
-        setIsAvailable(available);
         if (available) {
           const fetchedModels = await repo.getAvailableModels(
             controller.signal,
           );
           if (!isCurrent()) return;
+          clearDeadline();
+          setIsAvailable(true);
           setModels(fetchedModels);
           setUseManualInput(false);
           // Endpoint answered: stop polling until the next config change.
           return;
         }
+        clearDeadline();
+        setIsAvailable(false);
         setModels([]);
         setUseManualInput(true);
         // Endpoint down: probe again shortly (runs are non-overlapping by
@@ -244,32 +246,11 @@ export const OpenAICompatibleModelPicker = ({
   }
 
   return (
-    <Autocomplete
-      freeSolo
-      options={models}
-      value={selectedModel ?? ""}
-      onChange={(_event, newValue) => {
-        onModelSelect(newValue || null);
-      }}
-      onInputChange={(_event, newInputValue, reason) => {
-        if (reason === "input") {
-          onModelSelect(newInputValue || null);
-        }
-      }}
+    <FreeSoloModelAutocomplete
+      models={models}
+      selectedModel={selectedModel}
+      onModelSelect={onModelSelect}
       disabled={disabled || !isAvailable}
-      size="small"
-      fullWidth
-      renderInput={(params) => (
-        <TextField
-          {...params}
-          label={<FormattedMessage defaultMessage="Model" />}
-          placeholder="Select or type a model"
-          slotProps={{
-            ...params.slotProps,
-            inputLabel: { ...params.slotProps.inputLabel, shrink: true },
-          }}
-        />
-      )}
     />
   );
 };

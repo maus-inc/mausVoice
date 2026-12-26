@@ -99,13 +99,21 @@ type TestProposal = { term: string; proposedAt: number };
 
 const storeState: {
   autoLearn: { proposal: TestProposal | null };
-  userPrefs: { autoLearnFromEditsEnabled: boolean };
+  userPrefs: {
+    autoLearnFromEditsEnabled: boolean;
+    incognitoModeEnabled: boolean;
+  };
+  local: { ephemeralSessionActive: boolean };
   // Read by the scan when it picks a term to propose, so the poll cannot fail
   // on a store slice this mock never declared.
   termById: Record<string, unknown>;
 } = {
   autoLearn: { proposal: null },
-  userPrefs: { autoLearnFromEditsEnabled: true },
+  userPrefs: {
+    autoLearnFromEditsEnabled: true,
+    incognitoModeEnabled: false,
+  },
+  local: { ephemeralSessionActive: false },
   termById: {},
 };
 
@@ -119,6 +127,8 @@ beforeEach(() => {
   corrections.calls = 0;
   storeState.autoLearn.proposal = null;
   storeState.userPrefs.autoLearnFromEditsEnabled = true;
+  storeState.userPrefs.incognitoModeEnabled = false;
+  storeState.local.ephemeralSessionActive = false;
   invokeMock.mockReset();
   invokeMock.mockResolvedValue({ textContent: "Hello world" });
   container = document.createElement("div");
@@ -126,7 +136,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  root?.unmount();
+  if (root) {
+    act(() => root.unmount());
+  }
   root = undefined as unknown as Root;
   container.remove();
   endEditWatch();
@@ -190,6 +202,35 @@ describe("EditWatchSideEffects unmount cleanup (thread 18)", () => {
 });
 
 describe("EditWatchSideEffects disabled with a visible proposal", () => {
+  it.each(["incognito", "ephemeral"] as const)(
+    "stops the watcher and dismisses its proposal when %s starts",
+    async (mode) => {
+      beginEditWatch("Hello world");
+      storeState.autoLearn.proposal = {
+        term: "Soniya",
+        proposedAt: Date.now(),
+      };
+      mount();
+      invokeMock.mockClear();
+      dismissToastMock.mockClear();
+
+      await act(() => {
+        if (mode === "incognito") {
+          storeState.userPrefs.incognitoModeEnabled = true;
+        } else {
+          storeState.local.ephemeralSessionActive = true;
+        }
+        root.render(createElement(EditWatchSideEffects));
+      });
+      expect(dismissToastMock).toHaveBeenCalledOnce();
+
+      invokeMock.mockClear();
+      await act(async () => pollEditWatch());
+      expect(invokeMock).not.toHaveBeenCalled();
+      expect(storeState.autoLearn.proposal).toBeNull();
+    },
+  );
+
   it("dismisses the native proposal toast instead of leaving it actionable", async () => {
     // The native toast outlives the store, so turning the setting off cleared
     // the proposal its buttons acted on but left both buttons live: Add did

@@ -236,6 +236,22 @@ const isSafeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 
 const asRecord = (value: unknown): WireRecord => value as WireRecord;
+
+// Match the native Term shape before mutating any preview rows.
+const isPreviewBatchTerm = (value: unknown): value is WireRecord => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const term = asRecord(value);
+  return (
+    typeof term.id === "string" &&
+    typeof term.createdAt === "number" &&
+    Number.isSafeInteger(term.createdAt) &&
+    typeof term.createdByUserId === "string" &&
+    typeof term.sourceValue === "string" &&
+    typeof term.destinationValue === "string" &&
+    typeof term.isReplacement === "boolean" &&
+    typeof term.isDeleted === "boolean"
+  );
+};
 const isDenseStringArray = (value: unknown): value is string[] => {
   if (!Array.isArray(value)) return false;
   for (let index = 0; index < value.length; index += 1) {
@@ -587,9 +603,13 @@ class PreviewRuntime {
     createPreviewScenario("populated").data,
   );
   private scenario: PreviewScenarioId = "populated";
+  private writeGeneration = 0;
   private backupCancelled = false;
+  private backupRestoreState: "running" | "pending" | null = null;
 
   reset(scenario: PreviewScenarioId): void {
+    this.writeGeneration += 1;
+    this.backupRestoreState = null;
     const snapshot = createPreviewScenario(scenario);
     this.scenario = scenario;
     this.database = toDatabase(snapshot.data);
@@ -844,6 +864,9 @@ class PreviewRuntime {
         return this.dispatchVoiceActivation(command);
       case "clear":
       case "complete":
+        if (this.backupRestoreState !== null)
+          throw new Error("Local data is being cleared");
+        if (command.startsWith("clear_")) this.writeGeneration += 1;
         // The desktop command wipes the SQLite database and the managed audio
         // directory, and the settings dialog reloads the window straight after.
         // Emptying the preview's tables keeps that call sequence drivable from
@@ -908,19 +931,64 @@ class PreviewRuntime {
     }
   }
 
+  private createTermBatch(args: WireRecord): WireRecord[] {
+    if (
+      this.backupRestoreState !== null ||
+      args.generation !== this.writeGeneration
+    )
+      throw new Error("Local data is being cleared");
+    if (!Array.isArray(args.terms) || !args.terms.every(isPreviewBatchTerm))
+      throw new Error("Invalid term batch");
+    const terms = args.terms.map((term) => clone(asRecord(term)));
+    const ids = new Set<string>();
+    for (const term of terms) {
+      if (
+        typeof term.id !== "string" ||
+        ids.has(term.id) ||
+        this.database.terms.has(term.id)
+      )
+        throw new Error("Term batch contains a conflicting ID");
+      ids.add(term.id);
+    }
+    for (const term of terms) this.database.terms.set(term.id as string, term);
+    return clone(terms);
+  }
+
   private dispatchTerm(command: string, args: WireRecord): unknown {
     switch (command) {
       case "term_list":
         return getList(this.database.terms).filter(
           (term) => term.isDeleted !== true,
         );
+      case "term_create_batch":
+        return this.createTermBatch(args);
       case "term_create":
+        return this.createTermBatch({ ...args, terms: [args.term] })[0];
       case "term_update": {
+        if (
+          this.backupRestoreState !== null ||
+          args.generation !== this.writeGeneration
+        )
+          throw new Error("Local data is being cleared");
         const term = clone(asRecord(args.term));
-        this.database.terms.set(String(term.id), term);
-        return clone(term);
+        const current = this.database.terms.get(String(term.id));
+        if (!current || current.isDeleted === true)
+          throw new Error("Term not found");
+        const updated = {
+          ...current,
+          sourceValue: term.sourceValue,
+          destinationValue: term.destinationValue,
+          isReplacement: term.isReplacement,
+        };
+        this.database.terms.set(String(term.id), updated);
+        return clone({ ...term, isDeleted: false });
       }
       case "term_delete": {
+        if (
+          this.backupRestoreState !== null ||
+          args.generation !== this.writeGeneration
+        )
+          throw new Error("Local data is being cleared");
         const term = this.database.terms.get(String(args.id));
         if (term) term.isDeleted = true;
         return undefined;
@@ -966,7 +1034,7 @@ class PreviewRuntime {
           keyFull: null,
           credentialStatus: "usable",
           credentialIssue: null,
-          transcriptionModel: null,
+          transcriptionModel: rawInput.transcriptionModel ?? null,
           postProcessingModel: null,
           openRouterConfig: null,
         };
@@ -1709,8 +1777,18 @@ class PreviewRuntime {
       backup_inspect: () => this.inspectPreviewBackup(args),
       backup_restore: () => this.restorePreviewBackup(),
       backup_mark_restore_applied: () => null,
-      backup_complete_restore: () => null,
-      backup_abort_restore: () => null,
+      backup_complete_restore: () => {
+        if (this.backupRestoreState !== "pending")
+          throw new Error("No restored profile is waiting to be completed");
+        this.backupRestoreState = null;
+        return null;
+      },
+      backup_abort_restore: () => {
+        if (this.backupRestoreState === "running")
+          throw new Error("A backup operation is already in progress");
+        this.backupRestoreState = null;
+        return null;
+      },
       backup_recover_restore: () => "none",
       backup_cancel: () => {
         this.backupCancelled = true;
@@ -1726,13 +1804,14 @@ class PreviewRuntime {
     command: string,
     stages: readonly (readonly [string, number, number])[],
     cancelMessage: string,
+    isCurrent: () => boolean = () => true,
   ): Promise<void> {
     const runStage = async (index: number): Promise<void> => {
       const stage = stages[index];
       if (!stage) return;
       const [name, processedBytes, delayMs] = stage;
       await new Promise((resolve) => setTimeout(resolve, delayMs));
-      if (this.backupCancelled) {
+      if (this.backupCancelled || !isCurrent()) {
         throw new Error(cancelMessage);
       }
       await emit(BACKUP_PROGRESS_EVENT, {
@@ -1801,12 +1880,26 @@ class PreviewRuntime {
   }
 
   private async restorePreviewBackup(): Promise<unknown> {
+    if (this.backupRestoreState !== null)
+      throw new Error("Local data is being cleared");
+    this.backupRestoreState = "running";
+    this.writeGeneration += 1;
+    const generation = this.writeGeneration;
     this.backupCancelled = false;
-    await this.runPreviewBackupStages(
-      "backup_restore",
-      PREVIEW_BACKUP_RESTORE_STAGES,
-      "The operation was cancelled.",
-    );
+    try {
+      await this.runPreviewBackupStages(
+        "backup_restore",
+        PREVIEW_BACKUP_RESTORE_STAGES,
+        "The operation was cancelled.",
+        () => this.writeGeneration === generation,
+      );
+    } catch (error) {
+      if (this.writeGeneration === generation) this.backupRestoreState = null;
+      throw error;
+    }
+    if (this.writeGeneration !== generation)
+      throw new Error("The operation was cancelled.");
+    this.backupRestoreState = "pending";
     return {
       counts: PREVIEW_BACKUP_COUNTS,
       credentialsRestored: 2,
@@ -1819,8 +1912,13 @@ class PreviewRuntime {
   }
 
   private invokeSystem(command: string): unknown {
-    // The native write generation is fixed for a preview session, which keeps
-    // the real hotkey sync call sequence compatible without simulating a clear.
+    // Dictionary writes model generation changes at preview clear/reset; the
+    // hotkey stub still uses its fixed synthetic token.
+    if (command === "get_local_data_write_generation") {
+      if (this.backupRestoreState !== null)
+        throw new Error("Local data is being cleared");
+      return this.writeGeneration;
+    }
     if (command === "get_hotkey_sync_generation") return 0;
     // These commands exist only so a page can drive the same call sequence
     // the desktop does. None of them reports anything back, so they share one

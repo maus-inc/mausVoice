@@ -78,6 +78,13 @@ it("seeds popup visibility from ?previewPopup for deterministic captures", async
     container.querySelector('button[aria-label="Show preview popup"]'),
   ).not.toBeNull();
 });
+it("keeps preview-only controls below modal surfaces", () => {
+  const toolbar = container.querySelector<HTMLElement>(
+    "[data-preview-toolbar]",
+  );
+  expect(toolbar).not.toBeNull();
+  expect(Number.parseInt(getComputedStyle(toolbar!).zIndex, 10)).toBe(1298);
+});
 it("starts hidden and restores the card without resetting scenario data", async () => {
   expect(container.querySelector('[role="combobox"]')).toBeNull();
   const toggle = container.querySelector<HTMLButtonElement>(

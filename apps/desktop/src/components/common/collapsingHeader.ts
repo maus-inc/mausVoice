@@ -381,9 +381,10 @@ export function attachCollapsingHeader({
     );
     progress.set(next);
     collapsing.set(next > 0 && next < 1);
-    // The subtitle's opacity is clamp(0, 1 - 2p, 1), so it is fully gone at
-    // the midpoint. The same threshold that fades it out takes it out of
-    // reach, so nothing invisible is ever a tab stop.
+    // Keep the subtitle at full opacity until it is removed at the midpoint;
+    // a translucent state can make text fail contrast while the reader pauses
+    // partway through scrolling. The same threshold that hides it takes it out
+    // of reach, so nothing invisible is ever a tab stop.
     subtitleHidden.set(next >= SUBTITLE_HIDDEN_AT);
     syncSubtitle();
   };

@@ -22,6 +22,7 @@ pre-commit:
         - "{apps/desktop/src-tauri,packages/rust_transcription,packages/rust_pill_shared,packages/rust_gtk_pill,packages/rust_macos_pill,packages/rust_windows_pill}/**/*.{rs,toml}"
         - "{apps/desktop/src-tauri,packages/rust_transcription,packages/rust_pill_shared,packages/rust_gtk_pill,packages/rust_macos_pill,packages/rust_windows_pill}/*.{rs,toml}"
       run: |
+        set -e
         for m in apps/desktop/src-tauri packages/rust_transcription packages/rust_pill_shared packages/rust_gtk_pill packages/rust_macos_pill packages/rust_windows_pill; do
           cargo fmt --manifest-path "$m/Cargo.toml" --all -- --check
         done
@@ -33,6 +34,7 @@ pre-commit:
       env:
         TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
       run: |
+        set -e
         pnpm gen:bindings
         git diff --exit-code -- packages/desktop-native-apis/src/bindings.ts \
           || { echo "bindings.ts is stale. Commit the output of pnpm gen:bindings."; exit 1; }

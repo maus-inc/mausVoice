@@ -96,7 +96,7 @@ export const PendingPasteReviewBubble = ({
     >
       <Stack spacing={1} sx={{ minWidth: 0 }}>
         <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
-          <Typography variant="subtitle2">
+          <Typography component="h3" variant="subtitle2">
             <FormattedMessage defaultMessage="Paste action waiting for you" />
           </Typography>
           {/* The body swaps between the pending instructions and the resolved

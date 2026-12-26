@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("../i18n/intl", () => ({
+  getIntl: () => ({ formatMessage: () => "" }),
+}));
 vi.mock("./log.utils", () => ({
   getLogger: () => ({
     info: vi.fn(),
@@ -16,6 +19,8 @@ vi.mock("./log.utils", () => ({
   }),
 }));
 
+import { showToast } from "../actions/toast.actions";
+
 import {
   getPillVisibilitySentToNative,
   PILL_OUTCOME_DEFAULT_MS,
@@ -23,6 +28,7 @@ import {
   PILL_OUTCOME_MIN_MS,
   resetPillOutcomeSequenceForTest,
   resetPillVisibilityForTest,
+  sendPillFlashMessage,
   sendPillOutcome,
   sendPillPhase,
   sendPillStageText,
@@ -40,6 +46,37 @@ const lastPayload = (): Record<string, unknown> => {
   expect(call?.[0]).toBe("deliver_pill_outcome");
   return JSON.parse(String(call?.[1]?.payload)) as Record<string, unknown>;
 };
+
+describe("sendPillFlashMessage", () => {
+  beforeEach(() => {
+    mocks.invoke.mockClear();
+    mocks.invoke.mockResolvedValue(undefined);
+  });
+
+  it("sends flash severity and duration through the serialized native toast queue", async () => {
+    sendPillFlashMessage("Unconfirmed", {
+      toastType: "error",
+      duration: 8000,
+    });
+    // A later queued command resolves only once the flash has run.
+    await showToast({ message: "Next" });
+    const payloads = mocks.invoke.mock.calls.map(([, args]) =>
+      JSON.parse(args.payload),
+    );
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0]).toMatchObject({
+      type: "toast",
+      message: "Unconfirmed",
+      toast_type: "error",
+      duration: 8,
+    });
+    expect(payloads[1]).toMatchObject({
+      type: "toast",
+      message: "Next",
+      toast_type: "info",
+    });
+  });
+});
 
 describe("sendPillOutcome", () => {
   beforeEach(() => {

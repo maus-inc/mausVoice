@@ -12,7 +12,15 @@ import {
   Typography,
 } from "@mui/material";
 import type { Hotkey } from "@maus-inc/types";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { loadHotkeys } from "../../actions/hotkey.actions";
@@ -32,6 +40,7 @@ import { HotKey } from "../common/HotKey";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { useShortcutRowConflictLabels } from "./shortcut-row-conflicts";
+import { revealFeedback } from "./reveal-feedback";
 import {
   ShortcutConflictWarning,
   type ShortcutConflictLabel,
@@ -271,9 +280,10 @@ const StyleHotkeyRowView = ({
       >
         {/* A style name is the user's own text, so it can be one long unbroken
             word. Without a break rule it paints past its column and over the
-            recorder; minWidth 0 lets the column shrink instead of holding the
-            word's full width. */}
-        <Box sx={{ flex: 1, minWidth: 0 }}>
+            recorder. Give the name a usable starting width so the recorder
+            wraps below it in a narrow dialog; minWidth 0 still permits a long
+            word to break within that column. */}
+        <Box sx={{ flex: "1 1 120px", minWidth: 0 }}>
           <Typography
             variant="body1"
             sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
@@ -308,10 +318,148 @@ const StyleHotkeyRowView = ({
   );
 };
 
+const useStyleSaveFeedback = (open: boolean) => {
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const feedbackRef = useRef<HTMLDivElement>(null);
+  const dialogSession = useRef(0);
+
+  useLayoutEffect(() => {
+    dialogSession.current += 1;
+  }, [open]);
+  useEffect(() => {
+    if (!open) setSaveError(null);
+  }, [open]);
+  useLayoutEffect(() => {
+    if (saveError) revealFeedback(contentRef.current, feedbackRef.current);
+  }, [saveError]);
+
+  const beginSave = () => {
+    const session = dialogSession.current;
+    setSaveError(null);
+    // A close/reopen can be triggered outside this dialog while its controls
+    // are locked. Results belong to the session that started the request.
+    const isCurrent = () =>
+      dialogSession.current === session &&
+      useAppStore.getState().settings.styleHotkeysDialogOpen;
+    const reportSaveError = (error: unknown) => {
+      if (isCurrent()) setSaveError(String(error));
+      else showErrorSnackbar(error);
+    };
+    return { isCurrent, reportSaveError };
+  };
+  return { saveError, contentRef, feedbackRef, beginSave };
+};
+
+const StyleSaveError = ({
+  message,
+  feedbackRef,
+}: {
+  message: string | null;
+  feedbackRef: RefObject<HTMLDivElement | null>;
+}) =>
+  message ? (
+    <Alert
+      ref={feedbackRef}
+      severity="error"
+      variant="outlined"
+      sx={{ boxShadow: "none", overflowWrap: "anywhere" }}
+    >
+      {message}
+    </Alert>
+  ) : null;
+
+const StyleLoadFeedback = ({
+  hasLoadError,
+  hasStyleConflict,
+  isInitialLoading,
+  rowCount,
+  retryLoad,
+}: {
+  hasLoadError: boolean;
+  hasStyleConflict: boolean;
+  isInitialLoading: boolean;
+  rowCount: number;
+  retryLoad: () => void;
+}) => (
+  <>
+    {hasLoadError && (
+      <Alert
+        severity="error"
+        variant="outlined"
+        data-testid="style-hotkeys-dialog-error"
+        action={
+          <Button color="inherit" size="small" onClick={retryLoad}>
+            <FormattedMessage defaultMessage="Try again" />
+          </Button>
+        }
+      >
+        <FormattedMessage defaultMessage="Failed to load style hotkeys." />
+      </Alert>
+    )}
+    {!hasLoadError && hasStyleConflict && (
+      <Alert severity="warning" variant="outlined" sx={{ boxShadow: "none" }}>
+        <FormattedMessage defaultMessage="Your style shortcuts changed in another window. Review them and save again." />
+      </Alert>
+    )}
+    {isInitialLoading && <StyleHotkeysDialogSkeleton />}
+    {!hasLoadError && !isInitialLoading && rowCount === 0 && (
+      <Typography
+        variant="body2"
+        sx={{ color: "text.secondary", py: 2, textAlign: "center" }}
+      >
+        <FormattedMessage defaultMessage="No writing styles yet. Add a style to give it a shortcut." />
+      </Typography>
+    )}
+  </>
+);
+
+const recoverStyleConflict = async ({
+  error,
+  isCurrent,
+  reportSaveError,
+  draft,
+}: {
+  error: unknown;
+  isCurrent: () => boolean;
+  reportSaveError: (error: unknown) => void;
+  draft: Pick<
+    ReturnType<typeof useStyleHotkeyDraft>,
+    | "editedToneIds"
+    | "setSnapshot"
+    | "setRows"
+    | "setConflictReloadPending"
+    | "setHasStyleConflict"
+  >;
+}) => {
+  const loaded = await loadHotkeys({ notifyOnError: false });
+  if (!isCurrent()) {
+    reportSaveError(error);
+    return;
+  }
+  if (!loaded || useAppStore.getState().settings.hotkeysStatus !== "success") {
+    draft.setConflictReloadPending(true);
+    return;
+  }
+  draft.editedToneIds.current.clear();
+  draft.setSnapshot(snapshotStyleHotkeys());
+  draft.setRows((current) =>
+    current.map((row) => ({
+      ...row,
+      keys:
+        getHotkeyCombosForAction(useAppStore.getState(), row.actionName)[0] ??
+        [],
+    })),
+  );
+  draft.setHasStyleConflict(true);
+};
+
 export const StyleHotkeysDialog = () => {
   const titleId = useId();
   const descriptionId = useId();
   const open = useAppStore((state) => state.settings.styleHotkeysDialogOpen);
+  const { saveError, contentRef, feedbackRef, beginSave } =
+    useStyleSaveFeedback(open);
   const {
     rows,
     setRows,
@@ -352,6 +500,7 @@ export const StyleHotkeysDialog = () => {
   const save = async () => {
     if (isSaving || saveInFlight.current || conflictReloadPending) return;
     saveInFlight.current = true;
+    const { isCurrent, reportSaveError } = beginSave();
     setHasStyleConflict(false);
     setIsSaving(true);
     try {
@@ -388,40 +537,39 @@ export const StyleHotkeysDialog = () => {
         // The database replacement already committed in a single transaction,
         // so only the in-memory native sync failed. Surface the error and let
         // the user retry instead of silently reverting SQLite to a stale state.
-        showErrorSnackbar(error);
+        reportSaveError(error);
         return;
       }
-      dismiss();
+      if (isCurrent()) dismiss();
     } catch (error) {
       if (String(error).includes("STYLE_HOTKEYS_CHANGED")) {
+        const conflictMessage = intl.formatMessage({
+          defaultMessage:
+            "Your style shortcuts changed in another window. Review them and save again.",
+        });
+        if (!isCurrent()) {
+          reportSaveError(conflictMessage);
+          return;
+        }
         // Another window saved the group first. Reload what it wrote and
         // re-snapshot, so the user edits the shortcuts that actually exist
         // instead of silently overwriting them on the next save.
         // The dialog presents its own retry state if this refresh fails.
-        const loaded = await loadHotkeys({ notifyOnError: false });
-        if (
-          !loaded ||
-          useAppStore.getState().settings.hotkeysStatus !== "success"
-        ) {
-          setConflictReloadPending(true);
-          return;
-        }
-        editedToneIds.current.clear();
-        setSnapshot(snapshotStyleHotkeys());
-        setRows((current) =>
-          current.map((row) => ({
-            ...row,
-            keys:
-              getHotkeyCombosForAction(
-                useAppStore.getState(),
-                row.actionName,
-              )[0] ?? [],
-          })),
-        );
-        setHasStyleConflict(true);
+        await recoverStyleConflict({
+          error: conflictMessage,
+          isCurrent,
+          reportSaveError,
+          draft: {
+            editedToneIds,
+            setSnapshot,
+            setRows,
+            setConflictReloadPending,
+            setHasStyleConflict,
+          },
+        });
         return;
       }
-      showErrorSnackbar(error);
+      reportSaveError(error);
     } finally {
       saveInFlight.current = false;
       setIsSaving(false);
@@ -466,8 +614,9 @@ export const StyleHotkeysDialog = () => {
           </IconButton>
         </Box>
       </DialogTitle>
-      <DialogContent dividers>
+      <DialogContent ref={contentRef} dividers>
         <Stack spacing={1.25}>
+          <StyleSaveError message={saveError} feedbackRef={feedbackRef} />
           <Typography
             aria-hidden
             variant="body2"
@@ -479,38 +628,13 @@ export const StyleHotkeysDialog = () => {
           >
             <FormattedMessage defaultMessage="Assign a shortcut to select a style directly. Leave a row empty to disable its shortcut." />
           </Typography>
-          {hasLoadError && (
-            <Alert
-              severity="error"
-              variant="outlined"
-              data-testid="style-hotkeys-dialog-error"
-              action={
-                <Button color="inherit" size="small" onClick={retryLoad}>
-                  <FormattedMessage defaultMessage="Try again" />
-                </Button>
-              }
-            >
-              <FormattedMessage defaultMessage="Failed to load style hotkeys." />
-            </Alert>
-          )}
-          {!hasLoadError && hasStyleConflict && (
-            <Alert
-              severity="warning"
-              variant="outlined"
-              sx={{ boxShadow: "none" }}
-            >
-              <FormattedMessage defaultMessage="Your style shortcuts changed in another window. Review them and save again." />
-            </Alert>
-          )}
-          {isInitialLoading && <StyleHotkeysDialogSkeleton />}
-          {!hasLoadError && !isInitialLoading && rows.length === 0 && (
-            <Typography
-              variant="body2"
-              sx={{ color: "text.secondary", py: 2, textAlign: "center" }}
-            >
-              <FormattedMessage defaultMessage="No writing styles yet. Add a style to give it a shortcut." />
-            </Typography>
-          )}
+          <StyleLoadFeedback
+            hasLoadError={hasLoadError}
+            hasStyleConflict={hasStyleConflict}
+            isInitialLoading={isInitialLoading}
+            rowCount={rows.length}
+            retryLoad={retryLoad}
+          />
           {!hasLoadError &&
             !isInitialLoading &&
             rows.map((row, index) => (
@@ -532,12 +656,19 @@ export const StyleHotkeysDialog = () => {
           variant="contained"
           onClick={() => void save()}
           disabled={
-            isSaving ||
-            isInitialLoading ||
-            hasLoadError ||
-            conflictReloadPending
+            !isSaving &&
+            (isInitialLoading || hasLoadError || conflictReloadPending)
           }
+          aria-disabled={isSaving || undefined}
           aria-busy={isSaving || undefined}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              pointerEvents: "none",
+            },
+          }}
         >
           {isSaving ? (
             <BusyButtonLabel>

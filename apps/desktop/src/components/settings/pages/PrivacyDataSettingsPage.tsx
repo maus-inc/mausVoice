@@ -27,6 +27,7 @@ import { logOnRejection } from "../../../utils/promise.utils";
 import { togglePageSetting as toggle } from "../toggle-page-setting";
 import { getMyUserPreferences } from "../../../utils/user.utils";
 import { ConfirmDialog } from "../../common/ConfirmDialog";
+import { KeytermsConsentExplanation } from "../KeytermsConsentExplanation";
 import { AudioTransmissionDisclosure } from "../AudioTransmissionDisclosure";
 import { ProviderSettingLinkStatus } from "../ProviderSettingLinkStatus";
 import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
@@ -250,13 +251,12 @@ export default function PrivacyDataSettingsPage() {
       </SettingGroup>
 
       <ConfirmDialog
+        compactViewport
         isOpen={confirmSurcharge}
         title={
           <FormattedMessage defaultMessage="Enable ElevenLabs keyterms?" />
         }
-        content={
-          <FormattedMessage defaultMessage="Sending your dictionary as ElevenLabs keyterms adds a 20% surcharge to every ElevenLabs transcription. Only your non-empty dictionary is sent, and you can turn this off at any time." />
-        }
+        content={<KeytermsConsentExplanation />}
         confirmLabel={
           <FormattedMessage defaultMessage="Enable with 20% surcharge" />
         }

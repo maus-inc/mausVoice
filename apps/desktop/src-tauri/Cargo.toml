@@ -91,9 +91,11 @@ tauri-specta = { version = "=2.0.0-rc.21", features = ["derive", "typescript"] }
 # 4.0.3 floor includes the patched resolver; do not downgrade below it.
 cap-std = "=4.0.3"
 cap-fs-ext = { version = "=4.0.3", default-features = false }
+# Stage diagnostics exports beside their destination so failed writes do not
+# truncate an existing archive or leave a partial one at the chosen path.
+tempfile = "3"
 
 [dev-dependencies]
-tempfile = "3"
 # `tauri::test` -- and so `tauri::test::mock_app` -- is `#[cfg(any(test, feature = "test"))]`
 # at tauri-2.10.3/src/lib.rs:1100, so it is not reachable from a crate that merely depends on
 # tauri. Declared HERE rather than on the `[dependencies]` entry above, because that entry

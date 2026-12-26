@@ -287,7 +287,11 @@ export const VoquillMigrationBanner = () => {
               <BannerToneIcon tone={tone} />
             </Box>
             <Stack spacing={0.5} sx={{ minWidth: 0 }}>
-              <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+              <Typography
+                component="p"
+                variant="subtitle2"
+                sx={{ fontWeight: 600 }}
+              >
                 <BannerTitle report={report} needsFollowUp={needsFollowUp} />
               </Typography>
               <BannerBody

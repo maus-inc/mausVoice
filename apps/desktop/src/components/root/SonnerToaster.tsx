@@ -42,6 +42,35 @@ export const SonnerToaster = () => {
               boxShadow: `${premiumSurface.dark.hover} !important`,
             }),
           },
+          // Sonner measures its height in physical pixels, then applies that
+          // number as CSS pixels. At high zoom this can put a long toast above
+          // a short viewport. In compact view let the focused toast scroll
+          // rather than hiding the beginning of an important message.
+          "@media (max-height: 400px)": {
+            "[data-sonner-toast][data-styled='true'].toast-compact-scrollable":
+              {
+                height: "auto !important",
+                maxHeight: "40dvh",
+                overflowY: "auto",
+                overscrollBehavior: "contain",
+                scrollbarWidth: "thin",
+                scrollbarColor: `${theme.vars.palette.text.secondary} transparent`,
+                "&::-webkit-scrollbar": { width: 6 },
+                "&::-webkit-scrollbar-thumb": {
+                  backgroundColor: theme.vars.palette.text.secondary,
+                  borderRadius: 3,
+                },
+                alignItems: "flex-start",
+                paddingTop: "28px !important",
+              },
+            "[data-sonner-toast][data-styled='true'].toast-compact-scrollable [data-close-button]":
+              {
+                top: 4,
+                left: "auto",
+                right: 4,
+                transform: "none",
+              },
+          },
           "[data-sonner-toast][data-type='success'] [data-icon]": {
             color: `${theme.vars.palette.success.main} !important`,
           },

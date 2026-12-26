@@ -31,14 +31,16 @@ const storeRemoteTranscription = async (
     senderDeviceId,
     rawTranscript,
     transcript,
+    persistAllowedAtReceipt,
   }: {
     senderDeviceId: string;
     rawTranscript: string;
     transcript: string;
+    persistAllowedAtReceipt: boolean;
   },
 ): Promise<void> => {
   const state = getAppState();
-  if (!isPersistenceAllowed()) {
+  if (!persistAllowedAtReceipt || !isPersistenceAllowed()) {
     return;
   }
 
@@ -95,6 +97,11 @@ export const handleRemoteFinalTextReceived = async (
   const ownedWrite = existingLease ? undefined : beginLocalDataWrite();
   const lease = existingLease ?? ownedWrite?.lease;
   if (!lease) return false;
+  // Privacy is decided when this remote transcript is received. Turning
+  // incognito off while output delivery is pending must not make this text
+  // eligible for History retroactively; the current check at the write effect
+  // below remains as a conservative second guard.
+  const persistAllowedAtReceipt = isPersistenceAllowed();
 
   try {
     assertLocalDataWriteLease(lease);
@@ -106,6 +113,7 @@ export const handleRemoteFinalTextReceived = async (
       senderDeviceId: payload.senderDeviceId,
       rawTranscript: finalText,
       transcript: finalText,
+      persistAllowedAtReceipt,
     }).catch((error) => {
       getLogger().warning(`Failed to store remote transcript: ${error}`);
     });

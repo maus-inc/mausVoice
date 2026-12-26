@@ -142,6 +142,32 @@ describe("CollapsingHeaderPage", () => {
     expect(scroller().contains(cloneRoot)).toBe(false);
   });
 
+  it("opts the live header and both measurement headers into the same container layout", () => {
+    render({ wrapHeaderAction: true, action: <button>Actions</button> });
+    const containers = [
+      ...container.querySelectorAll<HTMLElement>(".MuiContainer-root"),
+    ];
+    const headerContainers = containers.filter((node) =>
+      node.querySelector("button"),
+    );
+    expect(headerContainers).toHaveLength(3);
+    for (const header of headerContainers) {
+      expect(getComputedStyle(header).containerType).toBe("inline-size");
+    }
+    expect(document.querySelectorAll("h1")).toHaveLength(1);
+  });
+
+  it("offsets the scroller inset for focus targets inside the sticky header only", () => {
+    stubHeaderGeometry();
+    render({ action: <button>Header action</button> });
+    const rules = emittedRules(container).join("\n");
+    expect(rules).toContain(
+      ":is(button, input, select, textarea, a[href], [tabindex])",
+    );
+    expect(rules).toContain("scroll-margin-top:calc(0px-calc(");
+    expect(rules).toContain("scroll-margin-top:0px");
+  });
+
   it("passes root attributes through to the page root", () => {
     render({ "data-scroll-list-page": "" });
 
@@ -234,13 +260,12 @@ describe("CollapsingHeaderPage", () => {
     ).toBe(true);
   });
 
-  it("takes the subtitle out of the pointer once it has faded", () => {
+  it("keeps subtitle contrast until it is hidden and removes it from pointer reach", () => {
     render();
 
-    // Clipped and transparent leaves a control in the subtitle clickable, so
-    // the scroller carries one rule keyed on the engine's hidden attribute.
-    // Its selector targets the subtitle alone: the title and the action stay
-    // live at every collapse state.
+    // The subtitle stays opaque until the engine marks it hidden. At that
+    // threshold the scroller hides it and removes it from pointer reach; the
+    // title and action stay live at every collapse state.
     // A descendant combinator written as a space in one sx key is dropped on
     // the way through emotion, which would leave a compound match on the
     // scroller that never fires. The rule is checked in its serialised form.
@@ -262,6 +287,14 @@ describe("CollapsingHeaderPage", () => {
     expect(parts[0]).toMatch(/\[data-subtitle-hidden\] \*\[data-subtitle\]$/);
     expect(parts[1]).toMatch(
       /\[data-subtitle-hidden\] \*\[data-subtitle\] \*$/,
+    );
+
+    const hiddenRule = emittedRules(container).find(
+      (text) => text.includes("opacity:0") && text.includes("[data-subtitle]"),
+    );
+    expect(hiddenRule).toBeDefined();
+    expect(hiddenRule?.split("{")[0]).toMatch(
+      /\[data-subtitle-hidden\] \*\[data-subtitle\]\s*$/,
     );
   });
 

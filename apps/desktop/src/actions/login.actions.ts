@@ -3,7 +3,11 @@ import { getAuthRepo, getMemberRepo } from "../repos";
 import type { LoginMode } from "../state/login.state";
 import { getAppState, produceAppState } from "../store";
 import { registerMembers } from "../utils/app.utils";
-import { validateEmail } from "../utils/login.utils";
+import {
+  validateConfirmPassword,
+  validateEmail,
+  validatePassword,
+} from "../utils/login.utils";
 
 const tryInit = async () => {
   const repo = getMemberRepo();
@@ -56,8 +60,8 @@ export const submitSignUp = async (): Promise<void> => {
   const state = getAppState();
 
   const emailValidation = validateEmail(state);
-  const passwordValidation = validateEmail(state);
-  const confirmPasswordValidation = validateEmail(state);
+  const passwordValidation = validatePassword(state);
+  const confirmPasswordValidation = validateConfirmPassword(state);
   const isInvalid =
     emailValidation || passwordValidation || confirmPasswordValidation;
 

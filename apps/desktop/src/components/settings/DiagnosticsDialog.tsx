@@ -13,7 +13,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { appLogDir } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { logMicrophoneReadiness } from "../../actions/native.actions";
@@ -149,6 +149,7 @@ const InfoRow = ({ label, value }: InfoRowProps) => (
 
 const SectionTitle = ({ children }: { children: React.ReactNode }) => (
   <Typography
+    component="h3"
     variant="subtitle2"
     sx={{
       fontWeight: 700,
@@ -166,6 +167,8 @@ export const DiagnosticsDialog = () => {
   const data = useDiagnosticsData();
   const intl = useIntl();
   const [exporting, setExporting] = useState(false);
+  const exportingRef = useRef(false);
+  const contentRef = useRef<HTMLDivElement>(null);
 
   const handleClose = () => {
     produceAppState((draft) => {
@@ -174,6 +177,9 @@ export const DiagnosticsDialog = () => {
   };
 
   const handleDownload = async () => {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    contentRef.current?.focus();
     setExporting(true);
     try {
       // Written to the log before the bundle is collected, so the export carries
@@ -194,6 +200,7 @@ export const DiagnosticsDialog = () => {
     } catch (error) {
       showErrorSnackbar(error);
     } finally {
+      exportingRef.current = false;
       setExporting(false);
     }
   };
@@ -207,6 +214,30 @@ export const DiagnosticsDialog = () => {
       fullWidth
       maxWidth="xs"
       aria-labelledby={titleId}
+      slotProps={{
+        paper: {
+          sx: {
+            containerType: "inline-size",
+            "@container (max-width: 220px)": {
+              "& .MuiDialogTitle-root": { flexWrap: "wrap", gap: 1 },
+              "& .MuiDialogContent-root": {
+                flex: "0 0 auto",
+                overflow: "visible",
+              },
+              "& .MuiDialogActions-root": {
+                flexDirection: "column",
+                alignItems: "stretch",
+                "& > :not(style) ~ :not(style)": { ml: 0, mt: 1 },
+              },
+            },
+            "@media (max-width: 480px) and (max-height: 500px)": {
+              m: 1.5,
+              width: "calc(100% - 24px)",
+              maxHeight: "calc(100% - 24px)",
+            },
+          },
+        },
+      }}
     >
       <DialogTitle
         id={`${titleId}-wrapper`}
@@ -214,6 +245,13 @@ export const DiagnosticsDialog = () => {
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          gap: 1,
+          "@media (max-width: 480px) and (max-height: 500px)": {
+            px: 2,
+            py: 1,
+            fontSize: "1.125rem",
+            lineHeight: 1.25,
+          },
         }}
       >
         <span id={titleId}>
@@ -224,17 +262,33 @@ export const DiagnosticsDialog = () => {
           variant="body2"
           underline="hover"
           onClick={async () => {
-            const dir = await appLogDir();
-            await revealItemInDir(dir);
+            try {
+              const dir = await appLogDir();
+              await revealItemInDir(dir);
+            } catch (error) {
+              showErrorSnackbar(error);
+            }
           }}
           sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
         >
-          <FormattedMessage defaultMessage="Open" />
+          <FormattedMessage defaultMessage="Open logs folder" />
           <ArrowUpRight size={14} strokeWidth={1.9} />
         </Link>
       </DialogTitle>
-      <DialogContent sx={{ minWidth: "min(400px, 100%)" }}>
+      <DialogContent
+        ref={contentRef}
+        role="region"
+        aria-labelledby={titleId}
+        tabIndex={0}
+        sx={{ minWidth: "min(400px, 100%)" }}
+      >
         <Stack spacing={0.5}>
+          <Typography variant="body2" sx={{ color: "text.secondary", pt: 1 }}>
+            <FormattedMessage defaultMessage="The support bundle includes account details and logs. Review it before sharing." />
+          </Typography>
+          <Typography variant="body2" sx={{ color: "text.secondary" }}>
+            <FormattedMessage defaultMessage="Logs that are not valid UTF-8 are omitted from the bundle." />
+          </Typography>
           <SectionTitle>
             <FormattedMessage defaultMessage="Version" />
           </SectionTitle>
@@ -273,7 +327,7 @@ export const DiagnosticsDialog = () => {
         </Stack>
       </DialogContent>
       <DialogActions>
-        <Button onClick={handleClose} disabled={exporting}>
+        <Button onClick={handleClose}>
           <FormattedMessage defaultMessage="Close" />
         </Button>
         <Button

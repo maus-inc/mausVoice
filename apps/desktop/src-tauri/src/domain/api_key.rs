@@ -55,6 +55,8 @@ pub struct ApiKeyCreateRequest {
     pub provider: String,
     pub key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub transcription_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub azure_region: Option<String>,
@@ -153,5 +155,26 @@ impl ApiKeyView {
         self.credential_status = status;
         self.credential_issue = issue;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ApiKeyCreateRequest;
+
+    #[test]
+    fn create_request_accepts_an_optional_transcription_model() {
+        let mut json = serde_json::json!({
+            "id": "id", "name": "Name", "provider": "assemblyai", "key": "fixture",
+            "transcriptionModel": "custom-model"
+        });
+        let with_model: ApiKeyCreateRequest = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(
+            with_model.transcription_model.as_deref(),
+            Some("custom-model")
+        );
+        json.as_object_mut().unwrap().remove("transcriptionModel");
+        let without_model: ApiKeyCreateRequest = serde_json::from_value(json).unwrap();
+        assert_eq!(without_model.transcription_model, None);
     }
 }

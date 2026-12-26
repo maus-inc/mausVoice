@@ -691,6 +691,39 @@ const CopyActionIcon = ({
   </AnimatePresence>
 );
 
+// Keep a focused action's label visible even when a mouse passes over and
+// leaves it. The wrapper also lets disabled actions retain pointer help.
+const HistoryActionTooltip = ({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) => {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip
+      title={title}
+      placement="top"
+      open={open}
+      onOpen={() => setOpen(true)}
+      onClose={(event) => {
+        if (
+          event.type === "mouseleave" &&
+          anchorRef.current?.contains(document.activeElement)
+        )
+          return;
+        setOpen(false);
+      }}
+    >
+      <span ref={anchorRef} style={{ display: "inline-flex" }}>
+        {children}
+      </span>
+    </Tooltip>
+  );
+};
+
 const CopyActionButton = ({
   copyTextLabel,
   copiedLabel,
@@ -730,7 +763,7 @@ const CopyActionButton = ({
   };
 
   return (
-    <Tooltip title={copied ? copiedLabel : copyTextLabel} placement="top">
+    <HistoryActionTooltip title={copied ? copiedLabel : copyTextLabel}>
       <IconButton
         size="small"
         aria-label={copyTextLabel}
@@ -743,7 +776,7 @@ const CopyActionButton = ({
           prefersReducedMotion={prefersReducedMotion}
         />
       </IconButton>
-    </Tooltip>
+    </HistoryActionTooltip>
   );
 };
 
@@ -779,25 +812,23 @@ export const TranscriptionOptionsMenu = ({
           prefersReducedMotion={quickActions.prefersReducedMotion}
         />
         {quickActions.hasAudio ? (
-          <Tooltip title={quickActions.retranscribeLabel} placement="top">
-            <span style={{ display: "inline-flex" }}>
-              <IconButton
-                size="small"
-                aria-label={quickActions.retranscribeLabel}
-                aria-busy={quickActions.isRetranscribing || undefined}
-                disabled={quickActions.isRetranscribing}
-                onMouseDown={stopMouseDown}
-                onClick={quickActions.onRetranscribe}
-                sx={pillActionButtonSx}
-              >
-                {retranscribeLeadingIcon({
-                  isRetranscribing: quickActions.isRetranscribing,
-                  prefersReducedMotion: quickActions.prefersReducedMotion,
-                  didRetranscribe: quickActions.didRetranscribe,
-                })}
-              </IconButton>
-            </span>
-          </Tooltip>
+          <HistoryActionTooltip title={quickActions.retranscribeLabel}>
+            <IconButton
+              size="small"
+              aria-label={quickActions.retranscribeLabel}
+              aria-busy={quickActions.isRetranscribing || undefined}
+              disabled={quickActions.isRetranscribing}
+              onMouseDown={stopMouseDown}
+              onClick={quickActions.onRetranscribe}
+              sx={pillActionButtonSx}
+            >
+              {retranscribeLeadingIcon({
+                isRetranscribing: quickActions.isRetranscribing,
+                prefersReducedMotion: quickActions.prefersReducedMotion,
+                didRetranscribe: quickActions.didRetranscribe,
+              })}
+            </IconButton>
+          </HistoryActionTooltip>
         ) : null}
       </Box>
       <Box
@@ -817,12 +848,13 @@ export const TranscriptionOptionsMenu = ({
       />
       <MenuPopoverBuilder
         items={items}
+        compactViewportFallback
         onOpenChange={onOpenChange}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
         {({ ref, open, isOpen, close }) => (
-          <Tooltip title={isOpen ? "" : optionsLabel} placement="top">
+          <HistoryActionTooltip title={isOpen ? "" : optionsLabel}>
             <IconButton
               ref={ref}
               size="small"
@@ -851,7 +883,7 @@ export const TranscriptionOptionsMenu = ({
                 />
               </span>
             </IconButton>
-          </Tooltip>
+          </HistoryActionTooltip>
         )}
       </MenuPopoverBuilder>
     </Box>

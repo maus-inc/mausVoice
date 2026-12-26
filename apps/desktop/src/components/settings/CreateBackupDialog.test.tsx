@@ -155,6 +155,21 @@ describe("CreateBackupDialog", () => {
     });
   };
 
+  it("provides a named keyboard-focusable scroll region", () => {
+    openDialog();
+    render();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const region = dialog.querySelector<HTMLElement>('[role="region"]')!;
+    expect(region.tabIndex).toBe(0);
+    const labelId = region.getAttribute("aria-labelledby");
+    expect(labelId).toBe(dialog.getAttribute("aria-labelledby"));
+    expect(document.getElementById(labelId!)?.textContent).toBe(
+      "Create a backup",
+    );
+    act(() => region.focus());
+    expect(document.activeElement).toBe(region);
+  });
+
   it("bounds the password fields at the native code-point limit", async () => {
     mockDestination();
     openDialog();

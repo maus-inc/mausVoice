@@ -139,7 +139,10 @@ describe("DeleteAccountDialog local-clear recovery", () => {
       window.localStorage.getItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY),
     ).toBe("1");
     expect(beginLocalDataWrite()).toBeNull();
-    expect(showSnackbarMock).toHaveBeenCalledOnce();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "An error occurred while attempting to delete your account",
+    );
+    expect(showSnackbarMock).not.toHaveBeenCalled();
   });
 
   it("removes the marker created by an account-deletion attempt that fails", async () => {

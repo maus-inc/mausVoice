@@ -45,6 +45,58 @@ it("synchronizes the display callback on mount and saved-value changes", () => {
   }
 });
 
+it("applies functional sx to both the wrapper and slider root", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <ThemeProvider theme={theme}>
+          <ElasticSlider
+            value={35}
+            onCommit={() => {}}
+            sx={() => ({ minWidth: 123 })}
+          />
+        </ThemeProvider>,
+      ),
+    );
+    const wrapper = host.querySelector<HTMLElement>(".MuiBox-root");
+    const sliderRoot = host.querySelector<HTMLElement>(".MuiSlider-root");
+    expect(wrapper).not.toBeNull();
+    expect(sliderRoot).not.toBeNull();
+    expect(getComputedStyle(wrapper!).minWidth).toBe("123px");
+    expect(getComputedStyle(sliderRoot!).minWidth).toBe("123px");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("renders the disabled class on both the slider root and thumb", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <ThemeProvider theme={theme}>
+          <ElasticSlider value={35} onCommit={() => {}} disabled />
+        </ThemeProvider>,
+      ),
+    );
+    const sliderRoot = host.querySelector<HTMLElement>(".MuiSlider-root");
+    const thumb = host.querySelector<HTMLElement>(".MuiSlider-thumb");
+    const input = host.querySelector<HTMLInputElement>('input[type="range"]');
+    expect(sliderRoot?.classList.contains("Mui-disabled")).toBe(true);
+    expect(thumb?.classList.contains("Mui-disabled")).toBe(true);
+    expect(input?.disabled).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("restores the saved value and live readout when a commit fails", async () => {
   const onCommit = vi.fn().mockRejectedValue(new Error("save failed"));
   const onDisplay = vi.fn();

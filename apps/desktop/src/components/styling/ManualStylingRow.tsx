@@ -6,14 +6,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import {
-  Box,
-  IconButton,
-  Radio,
-  Stack,
-  Tooltip,
-  Typography,
-} from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
 import type { Tone } from "@maus-inc/types";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
@@ -36,6 +29,7 @@ import {
 } from "../../utils/tone.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { ListTile } from "../common/ListTile";
+import { StatusTooltip } from "../common/StatusTooltip";
 import { prepareStyleDeleteFocus } from "./style-delete-focus";
 import {
   MenuPopoverBuilder,
@@ -205,10 +199,11 @@ const openContextMenu = (
   event: React.MouseEvent,
   ctxMenu: ReturnType<typeof useContextMenu>,
   items: ContextMenuItem[],
+  ariaLabel: string,
 ): void => {
   // Yield right-clicks on editable text to the provider's clipboard menu.
   if (isEditableTarget(event.target)) return;
-  ctxMenu.handleContextMenu(event.nativeEvent, items);
+  ctxMenu.handleContextMenu(event.nativeEvent, items, ariaLabel);
 };
 
 const ToneDeleteDialog = ({
@@ -223,6 +218,8 @@ const ToneDeleteDialog = ({
   onConfirm: () => void;
 }) => (
   <ConfirmDialog
+    compactViewport
+    focusContentOnOpen
     isOpen={isOpen}
     title={<FormattedMessage defaultMessage="Delete style" />}
     content={
@@ -231,7 +228,6 @@ const ToneDeleteDialog = ({
     onCancel={onCancel}
     onConfirm={onConfirm}
     confirmLabel={<FormattedMessage defaultMessage="Delete" />}
-    cancelButtonProps={{ autoFocus: true }}
     confirmButtonProps={{ color: "error" }}
     busy={isDeleting}
   />
@@ -260,18 +256,13 @@ const ToneRowTrailing = ({
       }}
     >
       {isGlobal && (
-        <Tooltip
-          disableInteractive
-          title={
-            <FormattedMessage defaultMessage="This style is managed by your organization." />
-          }
+        <StatusTooltip
+          label={intl.formatMessage({
+            defaultMessage: "This style is managed by your organization.",
+          })}
         >
-          <span>
-            <IconButton size="small" disabled>
-              <Globe size={16} strokeWidth={1.9} />
-            </IconButton>
-          </span>
-        </Tooltip>
+          <Globe size={16} strokeWidth={1.9} aria-hidden />
+        </StatusTooltip>
       )}
       <MenuPopoverBuilder items={menuItems}>
         {({ ref, open, isOpen }) => (
@@ -301,6 +292,35 @@ const ToneRowTrailing = ({
     </Stack>
   );
 };
+
+const SelectionMarker = ({ isSelected }: { isSelected: boolean }) => (
+  <Box
+    aria-hidden="true"
+    sx={{
+      width: 18,
+      height: 18,
+      boxSizing: "border-box",
+      border: 2,
+      borderColor: isSelected ? "primary.main" : "action.active",
+      borderRadius: "50%",
+      display: "grid",
+      placeItems: "center",
+      mr: 1,
+      flexShrink: 0,
+    }}
+  >
+    {isSelected ? (
+      <Box
+        sx={{
+          width: 8,
+          height: 8,
+          borderRadius: "50%",
+          bgcolor: "primary.main",
+        }}
+      />
+    ) : null}
+  </Box>
+);
 
 export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
   const intl = useIntl();
@@ -374,22 +394,19 @@ export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
     <Box
       component="div"
       data-manual-style-row={id}
-      onContextMenu={(e) => openContextMenu(e, ctxMenu, contextMenuItems)}
+      onContextMenu={(e) =>
+        openContextMenu(
+          e,
+          ctxMenu,
+          contextMenuItems,
+          intl.formatMessage({ defaultMessage: "Context menu" }),
+        )
+      }
     >
       <ListTile
         onClick={handleSelect}
-        leading={
-          // Decorative selection indicator: the row button carries the
-          // action and semantics, so this must not be a nested control.
-          <Radio
-            checked={isSelected}
-            size="small"
-            disableRipple
-            tabIndex={-1}
-            aria-hidden="true"
-            sx={{ mr: 1, pointerEvents: "none" }}
-          />
-        }
+        leading={<SelectionMarker isSelected={isSelected} />}
+        ariaPressed={isSelected}
         title={tone?.name}
         subtitle={
           <Typography

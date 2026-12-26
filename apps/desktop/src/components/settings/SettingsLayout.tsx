@@ -152,8 +152,9 @@ const isSearchShortcut = (event: KeyboardEvent): boolean => {
 /**
  * The settings surface: a rail of pages, a search field, and the current page.
  *
- * The rail and the search field sit in their own column that stays put while
- * the page scrolls, so navigation never scrolls out of reach. The page uses a
+ * In the wide layout the rail stays beside the scrolling page. In compact
+ * layouts it scrolls above the page so enlarged navigation cannot consume the
+ * whole viewport or obscure the settings underneath. The page uses a
  * side rail only when its own content area leaves enough room for readable
  * settings rows. The dashboard navigation reduces that area, so the application
  * window width is not a useful breakpoint. In compact mode, page links wrap to
@@ -233,8 +234,8 @@ type SettingsRailProps = {
 
 /**
  * Search and the page links. Sticky above the reading column in the wide
- * layout, wrapped above it in the compact one; either way it never scrolls
- * with the page it names.
+ * layout, wrapped above it in the compact one. In compact layouts it scrolls
+ * away so the full settings page remains reachable at large zoom.
  */
 const SettingsRail = ({
   query,
@@ -251,7 +252,7 @@ const SettingsRail = ({
       sx={{
         width: "100%",
         flexShrink: 0,
-        position: "sticky",
+        position: "static",
         top: 0,
         // Selected segmented buttons can have their own stacking order;
         // the sticky rail must remain above the scrolled page controls.
@@ -262,6 +263,7 @@ const SettingsRail = ({
           // At 680px of page space, 208px plus the 32px gap leaves a
           // 416px reading column after the 24px outer inset.
           width: 208,
+          position: "sticky",
         },
       }}
     >
@@ -469,7 +471,10 @@ export const SettingsLayout = () => {
             minWidth: 0,
             height: "100%",
             containerName: "settings-layout",
-            containerType: "inline-size",
+            // A size container lets the compact reading pane match the
+            // available height, independently of how tall the rail becomes.
+            containerType: "size",
+            overflowY: "auto",
           }}
         >
           <Stack
@@ -485,13 +490,16 @@ export const SettingsLayout = () => {
               // own scroll lane fills it and the bar reaches the window edge,
               // exactly as the dashboard's does; the lane then is the cards'
               // right gap (a page that fits carries none, the ScrollArea
-              // contract). #539.
+              // contract). #539. The compact pane lets the outer container
+              // scroll; the wide row pins itself to full height.
               pt: { xs: 0, sm: 1.5 },
               pb: { xs: 0, sm: 1.5 },
               pl: { xs: 0, sm: 1.5 },
               pr: { xs: 0, sm: 1.5 },
-              height: "100%",
+              height: "auto",
+              minHeight: "100%",
               [settingsWideLayoutQuery]: {
+                height: "100%",
                 flexDirection: "row",
                 gap: 4,
                 pr: 0,
@@ -516,8 +524,24 @@ export const SettingsLayout = () => {
                 flexGrow: 1,
                 minWidth: 0,
                 width: "100%",
+                // The rail and reading pane share the outer scrollport in
+                // compact mode. The pane itself remains a full-height scroller.
+                height: "100cqh",
+                flex: "none",
                 minHeight: 0,
-                [settingsWideLayoutQuery]: { alignSelf: "stretch" },
+                // At the top of the inner page, wheel and touch scrolling
+                // must be able to continue into the compact navigation.
+                "& [data-collapsing-header-scroller]": {
+                  overscrollBehaviorY: "auto",
+                },
+                [settingsWideLayoutQuery]: {
+                  height: "auto",
+                  flex: "1 1 0%",
+                  alignSelf: "stretch",
+                  "& [data-collapsing-header-scroller]": {
+                    overscrollBehaviorY: "contain",
+                  },
+                },
               }}
             >
               {/* Every page starts on the same line. The heading used to take

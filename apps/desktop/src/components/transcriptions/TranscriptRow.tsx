@@ -348,7 +348,11 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
     (event: React.MouseEvent<HTMLDivElement>) => {
       // Yield right-clicks on editable text to the provider's clipboard menu.
       if (isEditableTarget(event.target)) return;
-      ctxMenu.handleContextMenu(event.nativeEvent, contextMenuItems);
+      ctxMenu.handleContextMenu(
+        event.nativeEvent,
+        contextMenuItems,
+        intl.formatMessage({ defaultMessage: "Context menu" }),
+      );
     },
     [ctxMenu, contextMenuItems],
   );

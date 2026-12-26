@@ -25,11 +25,7 @@ vi.mock("react-intl", async (importOriginal) => {
 import de from "../../i18n/locales/de.json";
 import en from "../../i18n/locales/en.json";
 import { activityHeatmapGeometry } from "../../styles/activity-heatmap";
-import {
-  duration,
-  reducedMotionQuery,
-  skeletonPulse,
-} from "../../styles/motion";
+import { reducedMotionQuery, skeletonPulse } from "../../styles/motion";
 import { activityHeatmapSkeleton } from "../../styles/palette";
 import type {
   DailyActivityStatus,
@@ -102,10 +98,12 @@ describe("ActivityHeatmap", () => {
     });
   };
 
-  const openTooltipTexts = () =>
-    Array.from(document.querySelectorAll('[role="tooltip"]'), (el) =>
-      el.textContent?.trim(),
+  const visibleDetailTexts = () => {
+    const detail = container.querySelector<HTMLElement>(
+      '[data-testid="activity-heatmap-detail"]',
     );
+    return detail?.textContent?.trim() ? [detail.textContent.trim()] : [];
+  };
 
   const getActivityCell = (date: string) =>
     container.querySelector<HTMLElement>(
@@ -205,7 +203,18 @@ describe("ActivityHeatmap", () => {
 
       expect(viewport?.scrollLeft).toBe(490);
       expect(viewport?.getAttribute("role")).toBe("region");
-      expect(viewport?.getAttribute("aria-labelledby")).toBe(
+      expect(viewport?.getAttribute("aria-label")).toBe(
+        "Scroll through daily activity",
+      );
+      expect(viewport?.getAttribute("aria-labelledby")).toBeNull();
+      const section = container.querySelector<HTMLElement>(
+        'section[data-testid="home-activity-heatmap"]',
+      );
+      expect(
+        document.getElementById(section?.getAttribute("aria-labelledby") ?? "")
+          ?.textContent,
+      ).toBe("Daily activity");
+      expect(section?.getAttribute("aria-labelledby")).toBe(
         "home-activity-heading",
       );
       expect(viewport?.tabIndex).toBe(0);
@@ -323,19 +332,6 @@ describe("ActivityHeatmap", () => {
     ).toHaveLength(3);
   });
 
-  it("paints live cells with the ramp on the element and leaves future cells inert", () => {
-    renderActivity([{ localDate: "2026-10-08", wordCount: 1500 }]);
-
-    const liveCell = getActivityCell("2026-10-08")!;
-    expect(liveCell.style.backgroundColor).not.toBe("");
-    expect(liveCell.style.backgroundColor).not.toBe("transparent");
-
-    const futureCell = container.querySelector<HTMLElement>(
-      '[data-testid="activity-day"][data-future="true"]',
-    )!;
-    expect(futureCell.style.pointerEvents).toBe("none");
-  });
-
   it("uses the dark activity ramp when the resolved scheme is dark", () => {
     renderHeatmap(5, "success", true);
 
@@ -398,8 +394,7 @@ describe("ActivityHeatmap", () => {
     expect(window.getComputedStyle(accessibleList).height).toBe("1px");
   });
 
-  it("keeps tooltips non-interactive so they cannot trap pointer sweeps over neighboring cells", () => {
-    vi.useFakeTimers();
+  it("keeps day details outside the dense grid and available while the pointer moves", () => {
     renderActivity([
       { localDate: "2026-10-08", wordCount: 120 },
       { localDate: "2026-10-07", wordCount: 45 },
@@ -413,121 +408,35 @@ describe("ActivityHeatmap", () => {
       oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     });
 
-    const tooltip = document.querySelector<HTMLElement>('[role="tooltip"]');
-    expect(tooltip).not.toBeNull();
-    if (tooltip === null) return;
-    expect(tooltip.textContent).toBe("Oct 8, 2026: 120 words");
-    expect(tooltip.classList.contains("MuiTooltip-popperInteractive")).toBe(
-      false,
+    const detail = container.querySelector<HTMLElement>(
+      '[data-testid="activity-heatmap-detail"]',
     );
-    expect(window.getComputedStyle(tooltip).pointerEvents).toBe("none");
-    const tooltipContent = tooltip.querySelector<HTMLElement>(
-      ".MuiTooltip-tooltip",
-    );
-    expect(tooltipContent?.style.transition).toContain(
-      `${duration.instant * 1000}ms`,
-    );
+    expect(detail?.textContent).toBe("Oct 8, 2026: 120 words");
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
-    // Moving off the cell onto the tooltip's screen position must still close it.
+    // The visible detail is below the plot and does not vanish when the pointer
+    // leaves the tiny cell to reach that text or another part of the page.
     act(() => {
       oct8.dispatchEvent(
-        new MouseEvent("mouseout", { bubbles: true, relatedTarget: tooltip }),
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: detail ?? document.body,
+        }),
       );
-      tooltip.dispatchEvent(
-        new MouseEvent("mouseover", { bubbles: true, relatedTarget: oct8 }),
+    });
+    expect(visibleDetailTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    const viewport = container.querySelector<HTMLElement>(
+      '[data-testid="activity-heatmap-viewport"]',
+    )!;
+    act(() => {
+      viewport.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
-      vi.advanceTimersByTime(0);
     });
-
-    expect(openTooltipTexts()).toEqual([]);
+    expect(visibleDetailTexts()).toEqual([]);
   });
 
-  it("closes an open tooltip when the grid date range changes but not on a count-only refresh", () => {
-    const renderWithToday = (activity: DailyWordActivity[], today: Date) => {
-      act(() => {
-        root.render(
-          <IntlProvider locale="en" messages={en}>
-            <ThemeProvider theme={createTheme()}>
-              <ActivityHeatmap
-                activity={activity}
-                status="success"
-                today={today}
-              />
-            </ThemeProvider>
-          </IntlProvider>,
-        );
-      });
-    };
-
-    renderWithToday(
-      [{ localDate: "2026-10-08", wordCount: 120 }],
-      new Date(2026, 9, 8, 12),
-    );
-    const oct8 = getActivityCell("2026-10-08");
-    expect(oct8).not.toBeNull();
-    if (oct8 === null) return;
-    act(() => {
-      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    });
-    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
-
-    // A count-only refresh keeps the same start date: the tooltip stays open
-    // and shows the new count instead of the one captured at hover time.
-    renderWithToday(
-      [{ localDate: "2026-10-08", wordCount: 200 }],
-      new Date(2026, 9, 8, 12),
-    );
-    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 200 words"]);
-
-    // A later week moves every cell, so the captured anchor would point at the
-    // wrong date. The tooltip closes instead.
-    renderWithToday(
-      [{ localDate: "2026-10-08", wordCount: 200 }],
-      new Date(2026, 9, 12, 12),
-    );
-    expect(openTooltipTexts()).toEqual([]);
-  });
-
-  it("clears a pending long-press timer when the grid date range changes", () => {
-    vi.useFakeTimers();
-    const renderWithToday = (today: Date) => {
-      act(() => {
-        root.render(
-          <IntlProvider locale="en" messages={en}>
-            <ThemeProvider theme={createTheme()}>
-              <ActivityHeatmap
-                activity={[{ localDate: "2026-10-08", wordCount: 120 }]}
-                status="success"
-                today={today}
-              />
-            </ThemeProvider>
-          </IntlProvider>,
-        );
-      });
-    };
-
-    renderWithToday(new Date(2026, 9, 8, 12));
-    const oct8 = getActivityCell("2026-10-08");
-    expect(oct8).not.toBeNull();
-    if (oct8 === null) return;
-
-    // A finger holds the cell, starting the 700 ms long-press timer.
-    act(() => {
-      oct8.dispatchEvent(new Event("touchstart", { bubbles: true }));
-      vi.advanceTimersByTime(120);
-    });
-    expect(openTooltipTexts()).toEqual([]);
-
-    // The grid rolls to a later week before the timer fires. The pending timer
-    // must be dropped, so advancing past the open delay keeps the tooltip shut.
-    renderWithToday(new Date(2026, 9, 12, 12));
-    act(() => {
-      vi.advanceTimersByTime(700);
-    });
-    expect(openTooltipTexts()).toEqual([]);
-  });
-
-  it("switches immediately between adjacent cells without overlapping tooltips and closes on leave", () => {
+  it("updates the detail across adjacent cells and keeps it visible after pointer leave", () => {
     vi.useFakeTimers();
     renderActivity([
       { localDate: "2026-10-08", wordCount: 120 },
@@ -546,7 +455,7 @@ describe("ActivityHeatmap", () => {
     act(() => {
       oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     });
-    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    expect(visibleDetailTexts()).toEqual(["Oct 8, 2026: 120 words"]);
 
     act(() => {
       oct8.dispatchEvent(
@@ -557,7 +466,7 @@ describe("ActivityHeatmap", () => {
       );
       vi.advanceTimersByTime(0);
     });
-    expect(openTooltipTexts()).toEqual(["Oct 7, 2026: 45 words"]);
+    expect(visibleDetailTexts()).toEqual(["Oct 7, 2026: 45 words"]);
 
     act(() => {
       oct7.dispatchEvent(
@@ -568,7 +477,7 @@ describe("ActivityHeatmap", () => {
       );
       vi.advanceTimersByTime(0);
     });
-    expect(openTooltipTexts()).toEqual(["Oct 6, 2026: 0 words"]);
+    expect(visibleDetailTexts()).toEqual(["Oct 6, 2026: 0 words"]);
 
     act(() => {
       oct6.dispatchEvent(
@@ -579,12 +488,71 @@ describe("ActivityHeatmap", () => {
       );
       vi.advanceTimersByTime(0);
     });
-    expect(openTooltipTexts()).toEqual([]);
+    expect(visibleDetailTexts()).toEqual(["Oct 6, 2026: 0 words"]);
+    act(() => {
+      container
+        .querySelector<HTMLElement>(
+          '[data-testid="activity-heatmap-viewport"]',
+        )!
+        .dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        );
+    });
+    expect(visibleDetailTexts()).toEqual([]);
   });
 
-  it("preserves Escape dismissal, touch long-press, future-cell suppression, keyboard focus, and reduced motion", () => {
-    vi.useFakeTimers();
-    setMatchMedia((query) => query === reducedMotionQuery);
+  it("lets keyboard users inspect daily values without hundreds of tab stops", () => {
+    renderActivity([
+      { localDate: "2026-10-08", wordCount: 120 },
+      { localDate: "2026-10-07", wordCount: 45 },
+    ]);
+    const viewport = container.querySelector<HTMLElement>(
+      '[data-testid="activity-heatmap-viewport"]',
+    )!;
+    const press = (key: string) =>
+      act(() => {
+        viewport.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    act(() => viewport.focus());
+    expect(visibleDetailTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Oct 8, 2026: 120 words",
+    );
+    expect(
+      container.querySelectorAll('[data-testid="activity-day"][tabindex]'),
+    ).toHaveLength(0);
+    press("ArrowUp");
+    expect(visibleDetailTexts()).toEqual(["Oct 7, 2026: 45 words"]);
+    press("ArrowRight");
+    expect(visibleDetailTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    press("End");
+    expect(visibleDetailTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    const previousDay = getActivityCell("2026-10-07")!;
+    act(() =>
+      previousDay.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+    );
+    expect(visibleDetailTexts()).toEqual(["Oct 7, 2026: 45 words"]);
+    act(() =>
+      previousDay.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })),
+    );
+    press("Home");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      "2025",
+    );
+    press("Escape");
+    expect(visibleDetailTexts()).toEqual([]);
+    expect(document.activeElement).toBe(viewport);
+    act(() => viewport.blur());
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("");
+  });
+
+  it("keeps future days inert and lets touch users select a persistent detail", () => {
     renderActivity([{ localDate: "2026-10-08", wordCount: 120 }]);
 
     const viewport = container.querySelector<HTMLElement>(
@@ -603,93 +571,26 @@ describe("ActivityHeatmap", () => {
 
     act(() => {
       oct9Future.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-      vi.advanceTimersByTime(200);
     });
-    expect(openTooltipTexts()).toEqual([]);
+    expect(visibleDetailTexts()).toEqual([]);
 
     act(() => {
-      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      oct8.dispatchEvent(new Event("touchstart", { bubbles: true }));
     });
-    const tooltipPopper =
-      document.querySelector<HTMLElement>('[role="tooltip"]');
-    const tooltipContent = tooltipPopper?.querySelector<HTMLElement>(
-      ".MuiTooltip-tooltip",
-    );
-    expect(tooltipPopper).not.toBeNull();
-    expect(tooltipContent).not.toBeNull();
-    if (!tooltipPopper || !tooltipContent) return;
-    // Keeping the enter transition mounted with a 0ms timeout preserves
-    // Popper's onEnter positioning hook while removing enter animation.
-    expect(tooltipPopper.getAttribute("data-popper-placement")).toBe("top");
-    expect(tooltipContent.style.transition).toContain("0ms");
-    act(() => {
-      vi.advanceTimersByTime(0);
-    });
-    expect(tooltipContent.style.opacity).toBe("1");
-    expect(tooltipContent.style.transform).toBe("none");
+    expect(visibleDetailTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
     act(() => {
-      document.dispatchEvent(
+      oct8.dispatchEvent(new Event("touchend", { bubbles: true }));
+    });
+    expect(visibleDetailTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+
+    act(() => {
+      viewport!.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
     });
-    expect(openTooltipTexts()).toEqual([]);
-
-    // Touch long-press still opens and closes on the default MUI touch schedule.
-    act(() => {
-      oct8.dispatchEvent(new Event("touchstart", { bubbles: true }));
-      vi.advanceTimersByTime(700);
-    });
-    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
-
-    act(() => {
-      oct8.dispatchEvent(new Event("touchend", { bubbles: true }));
-      vi.advanceTimersByTime(1500);
-    });
-    expect(openTooltipTexts()).toEqual([]);
-  });
-
-  it("ignores the emulated mouseover after a tap so it cannot bypass the long-press schedule", () => {
-    vi.useFakeTimers();
-    renderActivity([{ localDate: "2026-10-08", wordCount: 120 }]);
-    const oct8 = getActivityCell("2026-10-08");
-    expect(oct8).not.toBeNull();
-    if (!oct8) return;
-
-    act(() => {
-      oct8.dispatchEvent(new Event("touchstart", { bubbles: true }));
-      vi.advanceTimersByTime(120);
-      oct8.dispatchEvent(new Event("touchend", { bubbles: true }));
-      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-      vi.advanceTimersByTime(0);
-    });
-    expect(openTooltipTexts()).toEqual([]);
-
-    act(() => {
-      vi.advanceTimersByTime(1500);
-      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    });
-    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
-  });
-
-  it("updates an open tooltip count when activity refreshes", () => {
-    vi.useFakeTimers();
-    renderActivity([{ localDate: "2026-10-08", wordCount: 120 }]);
-    const oct8 = getActivityCell("2026-10-08");
-    expect(oct8).not.toBeNull();
-    if (!oct8) return;
-
-    act(() => {
-      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-      vi.advanceTimersByTime(0);
-    });
-    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
-
-    renderActivity([{ localDate: "2026-10-08", wordCount: 240 }]);
-    act(() => {
-      vi.advanceTimersByTime(0);
-    });
-    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 240 words"]);
+    expect(visibleDetailTexts()).toEqual([]);
   });
 
   it.each(["idle", "loading"] as const)(

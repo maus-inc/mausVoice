@@ -19,6 +19,12 @@ vi.mock("../../actions/tone.actions", () => ({
   setActiveTone: vi.fn(async () => {}),
 }));
 
+vi.mock("../../actions/app-target.actions", () => ({
+  loadAppTargets: vi.fn(async () => {}),
+  setAppTargetTone: vi.fn(async () => {}),
+  setAppTargetPasteKeybind: vi.fn(async () => {}),
+}));
+
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { SWITCH_WRITING_STYLE_FORWARD_HOTKEY } from "../../utils/keyboard.utils";
 import en from "../../i18n/locales/en.json";
@@ -114,10 +120,50 @@ describe("application styling with AI post-processing off", () => {
     // tooltip that contradicted the engine.
     expect(picker).toBeDefined();
     expect(picker?.classList.contains("Mui-disabled")).toBe(false);
+    const labelId = picker?.getAttribute("aria-labelledby");
+    expect(labelId).toBeTruthy();
+    expect(document.getElementById(labelId!)?.textContent).toBe(
+      "Default style",
+    );
     expect(container.textContent).toContain("AI post-processing is off");
     expect(container.textContent).toContain(
       "Built-in styles still run on this device, with no network call. Custom styles need AI.",
     );
+  });
+
+  it("exposes the per-app style management menu with its target-specific name", () => {
+    setAppState((state) => ({
+      ...state,
+      toneById: {
+        ...state.toneById,
+        custom: {
+          ...makeTone("custom", "Custom style", 3),
+          isSystem: false,
+        },
+      },
+    }));
+    render(createElement(AppStylingRow, { id: TARGET.id }));
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="menu"]',
+    )!;
+    const labelledBy = trigger.getAttribute("aria-labelledby")!.split(" ");
+    expect(
+      labelledBy.map((id) => document.getElementById(id)?.textContent),
+    ).toEqual(["Manage styles", "Writing style for Slack"]);
+    act(() => trigger.click());
+
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("aria-labelledby")).toBe(
+      trigger.getAttribute("aria-labelledby"),
+    );
+    const items = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ];
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toContain("New style");
+    expect(items[1].textContent).toContain("Custom style");
   });
 
   it("keeps a per-app style picker usable while the app has a style row", () => {
@@ -127,6 +173,41 @@ describe("application styling with AI post-processing off", () => {
     const [picker] = comboboxes();
     expect(picker).toBeDefined();
     expect(picker?.classList.contains("Mui-disabled")).toBe(false);
+    expect(
+      document.getElementById(picker?.getAttribute("aria-labelledby") ?? "")
+        ?.textContent,
+    ).toBe("Writing style for Slack");
+  });
+
+  it("distinguishes per-app pickers and names a missing target without an empty placeholder", () => {
+    setAppState((state) => ({
+      ...state,
+      appTargetById: {
+        ...state.appTargetById,
+        second: { ...TARGET, id: "second", name: "Notion" },
+      },
+    }));
+    render(
+      createElement(
+        "div",
+        null,
+        createElement(AppStylingRow, { id: TARGET.id }),
+        createElement(AppStylingRow, { id: "second" }),
+        createElement(AppStylingRow, { id: "missing" }),
+      ),
+    );
+    expect(
+      comboboxes().map(
+        (picker) =>
+          document.getElementById(picker.getAttribute("aria-labelledby") ?? "")
+            ?.textContent,
+      ),
+    ).toEqual([
+      "Writing style for Slack",
+      "Writing style for Notion",
+      "Writing style",
+    ]);
+    expect(comboboxes()[2]?.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("explains the off state on the manual style list as well", () => {

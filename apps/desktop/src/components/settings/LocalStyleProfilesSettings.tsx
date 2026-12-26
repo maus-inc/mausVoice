@@ -1,4 +1,5 @@
 import {
+  Alert,
   Box,
   Button,
   Stack,
@@ -61,7 +62,7 @@ import {
   type LocalStyleProfileOverridesUpdate,
   type LocalStyleProfilesUpdate,
 } from "../../actions/user.actions";
-import { getAppState, useAppStore } from "../../store";
+import { getAppState, produceAppState, useAppStore } from "../../store";
 import { useWindowFocusRefresh } from "../../hooks/window-focus.hooks";
 import { applyLocalStyle } from "../../utils/local-style/engine.utils";
 import {
@@ -72,7 +73,7 @@ import {
 import { isEnglishSanitizeLanguage } from "../../utils/sanitize-language.utils";
 import { getLogger } from "../../utils/log.utils";
 import { collectStyleDictionaryTerms } from "../../utils/prompt.utils";
-import { visuallyHidden } from "../../styles/a11y";
+import { FOCUS_OUTLINE_WIDTH, visuallyHidden } from "../../styles/a11y";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { LocalModeNotice } from "../styling/LocalModeNotice";
 import {
@@ -95,6 +96,7 @@ import {
 import { createId } from "../../utils/id.utils";
 import { POLISHED_TONE_ID } from "../../utils/tone.utils";
 import {
+  getEffectivePostProcessingMode,
   getMyDictationLanguage,
   loadMyEffectiveDictationLanguage,
 } from "../../utils/user.utils";
@@ -333,6 +335,7 @@ const LocalProfileCard = ({
   selectedName,
   hasOverrides,
   atProfileLimit,
+  saveUnconfirmed,
   onSelectTone,
   onRename,
   onSelectBase,
@@ -349,6 +352,7 @@ const LocalProfileCard = ({
   selectedName: string;
   hasOverrides: boolean;
   atProfileLimit: boolean;
+  saveUnconfirmed: boolean;
   onSelectTone: (toneId: string) => void;
   onRename: (name: string) => void;
   onSelectBase: (baseToneId: string) => void;
@@ -357,102 +361,150 @@ const LocalProfileCard = ({
   onRequestDelete: () => void;
   styleSelectorRef: RefObject<HTMLDivElement | null>;
 }) => (
-  <SettingGroup
-    flush
-    surface="flat"
-    title={<FormattedMessage defaultMessage="Local styles" />}
-    description={
-      atProfileLimit ? (
-        <FormattedMessage
-          defaultMessage="You can keep up to {limit} local styles. Delete one to create another."
-          values={{ limit: LOCAL_PROFILE_LIMIT }}
-        />
-      ) : undefined
-    }
-    action={
-      <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-        <Button size="small" onClick={onReset} disabled={!hasOverrides}>
-          <FormattedMessage defaultMessage="Reset to defaults" />
-        </Button>
-        <Button
-          size="small"
-          onClick={onCreate}
-          disabled={atProfileLimit}
-          startIcon={<Plus size={18} strokeWidth={1.9} aria-hidden />}
-        >
-          <FormattedMessage defaultMessage="New profile" />
-        </Button>
-      </Stack>
-    }
+  <Box
+    sx={{
+      minWidth: 0,
+      "@container local-style-panel (max-width: 320px)": {
+        "& > section > .MuiBox-root:first-of-type": {
+          flexDirection: "column",
+          alignItems: "stretch",
+          gap: 0.5,
+          "& > .MuiBox-root": { mr: 0, minWidth: 0 },
+        },
+      },
+    }}
   >
-    <SettingRow
-      settingKey="local-style-profile"
-      icon={<Palette {...settingGlyphProps} />}
-      title={<FormattedMessage defaultMessage="Style to tune" />}
+    <SettingGroup
+      flush
+      surface="flat"
+      title={<FormattedMessage defaultMessage="Local styles" />}
       description={
-        <FormattedMessage
-          defaultMessage="Applies to {name} wherever you use it."
-          values={{ name: selectedName }}
-        />
-      }
-      control={
-        <Box ref={styleSelectorRef}>
-          <SettingSelect
-            value={selectedToneId}
-            options={profileOptions}
-            onChange={onSelectTone}
-            ariaLabel={intl.formatMessage({
-              defaultMessage: "Local style to tune",
-            })}
+        atProfileLimit ? (
+          <FormattedMessage
+            defaultMessage="You can keep up to {limit} local styles. Delete one to create another."
+            values={{ limit: LOCAL_PROFILE_LIMIT }}
           />
-        </Box>
+        ) : undefined
       }
-    />
-    {customDefinition && (
-      <>
-        <SettingRow
-          settingKey="local-style-name"
-          icon={<PenLine {...settingGlyphProps} />}
-          title={<FormattedMessage defaultMessage="Name" />}
-          control={
-            <LocalProfileNameField
-              key={customDefinition.id}
-              definition={customDefinition}
-              onCommit={onRename}
-            />
-          }
-        />
-        <SettingRow
-          settingKey="local-style-base"
-          icon={<Split {...settingGlyphProps} />}
-          title={<FormattedMessage defaultMessage="Starts from" />}
-          description={
-            <FormattedMessage defaultMessage="The built-in style whose formatting and defaults this profile begins with." />
-          }
-          control={
+      action={
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{
+            alignItems: "center",
+            minWidth: 0,
+            "@container local-style-panel (max-width: 320px)": {
+              flexDirection: "column",
+              alignItems: "stretch",
+              "& > :not(style) ~ :not(style)": { ml: 0, mt: 0.5 },
+              "& .MuiButton-root": { minWidth: 0, overflowWrap: "anywhere" },
+            },
+            "@container local-style-panel (max-width: 220px)": {
+              "& .MuiButton-startIcon": { display: "none" },
+            },
+          }}
+        >
+          <Button size="small" onClick={onReset} disabled={!hasOverrides}>
+            <FormattedMessage defaultMessage="Reset to defaults" />
+          </Button>
+          <Button
+            size="small"
+            onClick={onCreate}
+            disabled={atProfileLimit}
+            startIcon={<Plus size={18} strokeWidth={1.9} aria-hidden />}
+          >
+            <FormattedMessage defaultMessage="New profile" />
+          </Button>
+        </Stack>
+      }
+    >
+      {saveUnconfirmed && (
+        <Alert
+          severity="warning"
+          icon={false}
+          tabIndex={0}
+          sx={{
+            minWidth: 0,
+            overflowWrap: "anywhere",
+            "@container local-style-panel (max-width: 220px)": { px: 1 },
+            "& .MuiAlert-message": { minWidth: 0 },
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: -2,
+            },
+          }}
+        >
+          <FormattedMessage {...STYLE_SAVE_UNCONFIRMED} />
+        </Alert>
+      )}
+      <SettingRow
+        settingKey="local-style-profile"
+        icon={<Palette {...settingGlyphProps} />}
+        title={<FormattedMessage defaultMessage="Style to tune" />}
+        description={
+          <FormattedMessage
+            defaultMessage="Applies to {name} wherever you use it."
+            values={{ name: selectedName }}
+          />
+        }
+        control={
+          <Box ref={styleSelectorRef}>
             <SettingSelect
-              value={customDefinition.baseToneId}
-              options={getBuiltInLocalProfileToneIds().map((toneId) => ({
-                value: toneId,
-                label: toneById[toneId]?.name ?? toneId,
-              }))}
-              onChange={onSelectBase}
+              value={selectedToneId}
+              options={profileOptions}
+              onChange={onSelectTone}
               ariaLabel={intl.formatMessage({
-                defaultMessage: "Base style",
+                defaultMessage: "Local style to tune",
               })}
             />
-          }
-        />
-      </>
-    )}
-    {customDefinition && (
-      <Box sx={cardFooterSx}>
-        <Button size="small" color="error" onClick={onRequestDelete}>
-          <FormattedMessage defaultMessage="Delete profile" />
-        </Button>
-      </Box>
-    )}
-  </SettingGroup>
+          </Box>
+        }
+      />
+      {customDefinition && (
+        <>
+          <SettingRow
+            settingKey="local-style-name"
+            icon={<PenLine {...settingGlyphProps} />}
+            title={<FormattedMessage defaultMessage="Name" />}
+            control={
+              <LocalProfileNameField
+                key={customDefinition.id}
+                definition={customDefinition}
+                onCommit={onRename}
+              />
+            }
+          />
+          <SettingRow
+            settingKey="local-style-base"
+            icon={<Split {...settingGlyphProps} />}
+            title={<FormattedMessage defaultMessage="Starts from" />}
+            description={
+              <FormattedMessage defaultMessage="The built-in style whose formatting and defaults this profile begins with." />
+            }
+            control={
+              <SettingSelect
+                value={customDefinition.baseToneId}
+                options={getBuiltInLocalProfileToneIds().map((toneId) => ({
+                  value: toneId,
+                  label: toneById[toneId]?.name ?? toneId,
+                }))}
+                onChange={onSelectBase}
+                ariaLabel={intl.formatMessage({
+                  defaultMessage: "Base style",
+                })}
+              />
+            }
+          />
+          <Box sx={cardFooterSx}>
+            <Button size="small" color="error" onClick={onRequestDelete}>
+              <FormattedMessage defaultMessage="Delete profile" />
+            </Button>
+          </Box>
+        </>
+      )}
+    </SettingGroup>
+  </Box>
 );
 
 /**
@@ -1087,6 +1139,11 @@ const withNewProfile = (
   };
 };
 
+const STYLE_SAVE_UNCONFIRMED = defineMessage({
+  defaultMessage:
+    "The style change could not be confirmed and may apply later. Further edits could be overwritten.",
+});
+
 const useLocalProfileWrites = ({
   customDefinition,
   hasProfile,
@@ -1102,12 +1159,31 @@ const useLocalProfileWrites = ({
   selectedToneId: string;
   setSelectedToneId: Dispatch<SetStateAction<string>>;
 }) => {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const notifySaveFailed = useCallback(() => {
-    showErrorSnackbar(
-      intl.formatMessage({
-        defaultMessage: "Could not save this style. Your change was not kept.",
-      }),
-    );
+    // Rejection does not prove that the native write was discarded or settled.
+    // Keep the warning in this renderer even if this editor unmounts or a later
+    // save succeeds; neither event rules out an earlier late commit.
+    produceAppState((draft) => {
+      draft.settings.localStyleSaveUnconfirmed = true;
+    });
+    // While this editor is mounted the adjacent alert announces the issue and
+    // remains keyboard reachable. A toast can cover the whole small dialog;
+    // reserve it for a result that arrives after the editor has gone away.
+    const state = getAppState();
+    if (
+      !mounted.current ||
+      !state.settings.aiPostProcessingDialogOpen ||
+      getEffectivePostProcessingMode(state) !== "local"
+    ) {
+      showErrorSnackbar(intl.formatMessage(STYLE_SAVE_UNCONFIRMED));
+    }
   }, [intl]);
 
   const saveProfiles = useCallback(
@@ -1166,10 +1242,10 @@ const useLocalProfileWrites = ({
       (current) => withNewProfile(current, id, baseName),
       () => {
         onProfilePending(null);
-        // The write failed, so the profile never existed. Clearing the pending
-        // mark alone does not re-run the selection effect, so a picker left on
-        // the failed id would name a style that cannot be edited. A profile the
-        // person chose meanwhile is theirs and stays.
+        // The write was not confirmed. Clearing the pending mark alone does
+        // not re-run the selection effect, so fall back if this editor still
+        // shows the provisional id. A later commit remains possible, and a
+        // profile the person chose meanwhile is theirs and stays.
         setSelectedToneId((current) =>
           current === createdToneId ? POLISHED_TONE_ID : current,
         );
@@ -1221,8 +1297,8 @@ const useLocalProfileWrites = ({
           (candidate) => candidate.id !== customDefinition.id,
         ),
       }),
-      // The save failed, so the profile is back. Returning to it keeps the
-      // picker on a style that still exists instead of Polished.
+      // The outcome is unconfirmed. Return to the prior selection for now;
+      // the persistent warning makes clear this does not prove it was restored.
       () => setSelectedToneId(deletedToneId),
     );
     setSelectedToneId(POLISHED_TONE_ID);
@@ -1780,6 +1856,9 @@ export const LocalStyleProfilesSettings = () => {
     renameProfile,
     setBaseTone,
   } = useLocalProfileEditor();
+  const saveUnconfirmed = useAppStore(
+    (state) => state.settings.localStyleSaveUnconfirmed,
+  );
   const [section, setSection] = useState<LocalSection>("corrections");
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const styleSelectorRef = useRef<HTMLDivElement>(null);
@@ -1849,6 +1928,7 @@ export const LocalStyleProfilesSettings = () => {
               selectedName={selectedName}
               hasOverrides={hasOverrides}
               atProfileLimit={atProfileLimit}
+              saveUnconfirmed={saveUnconfirmed}
               onSelectTone={setSelectedToneId}
               onRename={renameProfile}
               onSelectBase={setBaseTone}

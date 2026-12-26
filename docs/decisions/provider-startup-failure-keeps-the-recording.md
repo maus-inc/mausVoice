@@ -1,6 +1,6 @@
 # A failed provider handshake keeps the recording and reports it on the pill
 
-Date: 2026-12-21
+Date: 2026-12-05
 Status: accepted
 
 ## Context

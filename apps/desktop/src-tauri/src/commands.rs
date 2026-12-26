@@ -3162,61 +3162,47 @@ pub async fn export_diagnostics(app: AppHandle, diagnostics_info: String) -> Res
     let logs_dir = crate::system::paths::logs_dir(&app).map_err(|err| err.to_string())?;
 
     tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-
-        let file = std::fs::File::create(&save_path)
-            .map_err(|err| format!("Failed to create file: {err}"))?;
-        let mut zip = zip::ZipWriter::new(file);
-        let options =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-
-        // Write diagnostics info
-        zip.start_file("diagnostics.txt", options)
-            .map_err(|err| err.to_string())?;
-        zip.write_all(diagnostics_info.as_bytes())
-            .map_err(|err| err.to_string())?;
-
-        // Include all files from the logs directory
-        if let Ok(entries) = std::fs::read_dir(&logs_dir) {
-            for entry in entries.filter_map(|e| e.ok()) {
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let filename = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("unknown");
-                let raw =
-                    std::fs::read(&path).map_err(|err| format!("Failed to read log: {err}"))?;
-                let content = match std::str::from_utf8(&raw) {
-                    Ok(text) => {
-                        crate::utils::log_sanitizer::sanitize_log_content(text).into_bytes()
-                    }
-                    Err(_) => raw,
-                };
-                zip.start_file(format!("logs/{filename}"), options)
-                    .map_err(|err| err.to_string())?;
-                zip.write_all(&content).map_err(|err| err.to_string())?;
-            }
-        }
-
-        zip.finish().map_err(|err| err.to_string())?;
+        crate::utils::diagnostics_export::write_diagnostics_archive_file(
+            &save_path,
+            &logs_dir,
+            &diagnostics_info,
+        )?;
         Ok::<bool, String>(true)
     })
     .await
     .map_err(|err| err.to_string())?
 }
 
+/// Snapshot the native clear fence before dispatching a dictionary insert.
+#[tauri::command]
+#[specta::specta]
+pub fn get_local_data_write_generation() -> Result<u64, String> {
+    crate::db::local_data_write_gate::current_write_generation()
+        .ok_or_else(|| "Local data is being cleared".to_string())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn term_create(
     term: crate::domain::Term,
+    generation: u64,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
-    let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::insert_term(database.pool(), &term)
+    crate::db::term_write_commands::create_term(database.pool(), &term, generation)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// Atomically insert a batch. An IPC failure does not prove that the batch
+/// failed to commit; callers must not retry blindly.
+#[tauri::command]
+#[specta::specta]
+pub async fn term_create_batch(
+    terms: Vec<crate::domain::Term>,
+    generation: u64,
+    database: State<'_, crate::state::OptionKeyDatabase>,
+) -> Result<Vec<crate::domain::Term>, String> {
+    crate::db::term_write_commands::create_batch(database.pool(), &terms, generation)
         .await
         .map_err(|err| err.to_string())
 }
@@ -3225,10 +3211,10 @@ pub async fn term_create(
 #[specta::specta]
 pub async fn term_update(
     term: crate::domain::Term,
+    generation: u64,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::Term, String> {
-    let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::update_term(database.pool(), &term)
+    crate::db::term_write_commands::update_term(database.pool(), &term, generation)
         .await
         .map_err(|err| err.to_string())
 }
@@ -3247,10 +3233,10 @@ pub async fn term_list(
 #[specta::specta]
 pub async fn term_delete(
     id: String,
+    generation: u64,
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<(), String> {
-    let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::term_queries::delete_term(database.pool(), &id)
+    crate::db::term_write_commands::delete_term(database.pool(), &id, generation)
         .await
         .map_err(|err| err.to_string())
 }
@@ -3385,6 +3371,7 @@ pub async fn api_key_create(
         name,
         provider,
         key,
+        transcription_model,
         base_url,
         azure_region,
         include_v1_path,
@@ -3403,7 +3390,7 @@ pub async fn api_key_create(
         key_hash: protected.hash_b64,
         key_ciphertext: protected.ciphertext_b64,
         key_suffix: protected.key_suffix,
-        transcription_model: None,
+        transcription_model,
         post_processing_model: None,
         openrouter_config: None,
         base_url,

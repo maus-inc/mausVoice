@@ -156,7 +156,11 @@ describe("DictionaryRow replacement arrow", () => {
       // The arrow keeps its own box; the badge takes the actions' one.
       const actionsAnchor = anchors[anchors.length - 1];
       const badge = actionsAnchor.querySelector(".MuiIconButton-root");
-      expect(badge?.hasAttribute("disabled")).toBe(true);
+      expect(badge?.hasAttribute("disabled")).toBe(false);
+      expect(badge?.getAttribute("aria-label")).toBe(
+        "This term is managed by your organization.",
+      );
+      expect(host.querySelector("[data-dictionary-delete]")).toBeNull();
       expect(getComputedStyle(actionsAnchor).alignItems).toBe("center");
       expect(getComputedStyle(actionsAnchor).height).toBe(
         `${FIELD_CONTROL_HEIGHT}px`,

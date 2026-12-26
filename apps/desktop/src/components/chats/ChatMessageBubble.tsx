@@ -1,4 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import {
+  useCallback,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { Button, Stack } from "@mui/material";
 import { useIntl } from "react-intl";
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
@@ -202,7 +208,14 @@ const useMessageEditor = ({
   };
 };
 
+const MessageActionsSlot = ({
+  show,
+  ...props
+}: { show: boolean } & ComponentProps<typeof MessageActions>) =>
+  show ? <MessageActions {...props} /> : null;
+
 export const ChatMessageBubble = ({ id }: ChatMessageBubbleProps) => {
+  const intl = useIntl();
   const ctxMenu = useContextMenu();
   const { message, parts, permissions, canRetry } = useMessageParts(id);
   const isStreaming = useAppStore((s) => Boolean(s.streamingMessageById[id]));
@@ -256,6 +269,27 @@ export const ChatMessageBubble = ({ id }: ChatMessageBubbleProps) => {
 
   if (!shouldRenderMessage(message, parts, isStreaming, canRetry)) return null;
 
+  const handleContextMenu = (event: ReactMouseEvent) => {
+    // Yield right-clicks on editable text to the provider's clipboard menu.
+    if (isEditableTarget(event.target)) return;
+    if (contextMenuItems.length === 0) return;
+    ctxMenu.handleContextMenu(
+      event.nativeEvent,
+      contextMenuItems,
+      intl.formatMessage({ defaultMessage: "Context menu" }),
+    );
+  };
+
+  const editor = editing ? (
+    <MessageEditForm
+      draft={draft}
+      confirmDrop={confirmDrop}
+      onChange={changeDraft}
+      onCancel={cancelEdit}
+      onSave={saveEdit}
+    />
+  ) : null;
+
   return (
     <Stack
       sx={{ minWidth: 0 }}
@@ -263,12 +297,7 @@ export const ChatMessageBubble = ({ id }: ChatMessageBubbleProps) => {
       onMouseLeave={() => setActionsVisible(false)}
       onFocus={() => setActionsVisible(true)}
       onBlur={() => setActionsVisible(false)}
-      onContextMenu={(e) => {
-        // Yield right-clicks on editable text to the provider's clipboard menu.
-        if (isEditableTarget(e.target)) return;
-        if (contextMenuItems.length === 0) return;
-        ctxMenu.handleContextMenu(e.nativeEvent, contextMenuItems);
-      }}
+      onContextMenu={handleContextMenu}
     >
       <ChatMessageContent
         parts={parts}
@@ -277,25 +306,14 @@ export const ChatMessageBubble = ({ id }: ChatMessageBubbleProps) => {
         isMe={message.role === "user"}
         canRetry={canRetry}
         conversationId={message.conversationId}
-        editor={
-          editing ? (
-            <MessageEditForm
-              draft={draft}
-              confirmDrop={confirmDrop}
-              onChange={changeDraft}
-              onCancel={cancelEdit}
-              onSave={saveEdit}
-            />
-          ) : null
-        }
+        editor={editor}
       />
-      {showActions ? (
-        <MessageActions
-          items={actions}
-          visible={actionsVisible}
-          isMe={message.role === "user"}
-        />
-      ) : null}
+      <MessageActionsSlot
+        show={showActions}
+        items={actions}
+        visible={actionsVisible}
+        isMe={message.role === "user"}
+      />
       {ctxMenu.renderMenu()}
     </Stack>
   );

@@ -253,8 +253,28 @@ describe("SettingsLayout", () => {
     expect(splitClass).toBeDefined();
     expect(navigationClass).toBeDefined();
     expect(frameRule).toContain("container-name:settings-layout;");
-    expect(frameRule).toContain("container-type:inline-size;");
+    expect(frameRule).toContain("container-type:size;");
+    expect(frameRule).toContain("overflow-y:auto;");
     expect(frame.contains(split)).toBe(true);
+    const readingPane = requireElement(split.lastElementChild, "reading pane");
+    const readingClass = findClass(readingPane);
+    expect(readingClass).toBeDefined();
+    expect(generatedStyles).toMatch(
+      new RegExp(`\\.${readingClass}\\{[^}]*height:100cqh;`),
+    );
+    expect(generatedStyles).toContain(
+      `.${readingClass}[data-collapsing-header-scroller]{overscroll-behavior-y:auto;}`,
+    );
+    expect(
+      wideQueryRules.some((rule) =>
+        rule.includes(
+          `.${readingClass}[data-collapsing-header-scroller]{overscroll-behavior-y:contain;}`,
+        ),
+      ),
+    ).toBe(true);
+    expect(generatedStyles).toMatch(
+      new RegExp(`\\.${splitClass}\\{[^}]*height:auto;min-height:100%;`),
+    );
     expect(
       wideQueryRules.some(
         (rule) =>
@@ -551,7 +571,7 @@ describe("SettingsLayout", () => {
     }
   });
 
-  it("keeps compact navigation and search together in the sticky rail", async () => {
+  it("lets compact navigation scroll with the page rather than obscuring it", async () => {
     await render("/dashboard/settings/appearance");
     const rail = requireElement(
       container.querySelector('nav[aria-label="Settings sections"]'),
@@ -559,8 +579,7 @@ describe("SettingsLayout", () => {
     );
     const column = requireElement(rail.parentElement, "the rail column");
     expect(column.contains(searchInput())).toBe(true);
-    expect(getComputedStyle(column).position).toBe("sticky");
-    expect(getComputedStyle(column).zIndex).toBe("10");
+    expect(getComputedStyle(column).position).toBe("static");
   });
 
   it("keeps the heading with its page, at the top of the surface", async () => {

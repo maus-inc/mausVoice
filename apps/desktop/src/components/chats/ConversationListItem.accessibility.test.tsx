@@ -51,7 +51,11 @@ it("makes selection and its named options separate keyboard controls", async () 
     await act(async () => options.click());
     expect(onSelect).not.toHaveBeenCalled();
     expect(options.getAttribute("aria-expanded")).toBe("true");
-    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("aria-labelledby")).toBe(options.id);
+    expect(options.id).toBeTruthy();
+    expect(document.getElementById(options.id)).toBe(options);
   } finally {
     act(() => root.unmount());
     host.remove();

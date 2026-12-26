@@ -15,6 +15,8 @@ export const ToneCreateDiscard = ({
   const discardAfterExit = useRef(false);
   return (
     <ConfirmDialog
+      compactViewport
+      focusContentOnOpen
       isOpen={open}
       title={<FormattedMessage defaultMessage="Discard changes?" />}
       content={
@@ -31,7 +33,6 @@ export const ToneCreateDiscard = ({
           onDiscard();
         }
       }}
-      cancelButtonProps={{ autoFocus: true }}
       confirmLabel={<FormattedMessage defaultMessage="Discard" />}
       confirmButtonProps={{ color: "warning" }}
     />

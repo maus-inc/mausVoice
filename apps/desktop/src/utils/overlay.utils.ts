@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DictationPillVisibility } from "@maus-inc/types";
 import type { OverlayPhase } from "../types/overlay.types";
+import type { ToastType } from "../types/toast.types";
 import {
   enqueuePillBannerCommand,
   runToast,
@@ -8,10 +9,13 @@ import {
 } from "../actions/toast.actions";
 import { createPillStageSequencer } from "./pill-stage-sequence";
 
-export const sendPillFlashMessage = (message: string): void => {
+export const sendPillFlashMessage = (
+  message: string,
+  options?: { duration?: number; toastType?: ToastType },
+): void => {
   // Share the toast queue so a flash cannot race an actionable toast and appear
   // in the wrong order on the native pill.
-  runToast(showToast({ message }));
+  runToast(showToast({ message, ...options }));
 };
 
 export const sendPillFireworks = (message: string): void => {
@@ -137,7 +141,9 @@ export const resetPillOutcomeSequenceForTest = (): void => {
   }
 };
 
-const clampDuration = (durationMs: number | undefined): number => {
+export const clampPillOutcomeDurationMs = (
+  durationMs: number | undefined,
+): number => {
   if (!Number.isFinite(durationMs ?? PILL_OUTCOME_DEFAULT_MS)) {
     return PILL_OUTCOME_DEFAULT_MS;
   }
@@ -179,7 +185,7 @@ export const sendPillOutcome = (
       type: "outcome",
       text,
       tone,
-      duration_ms: clampDuration(durationMs),
+      duration_ms: clampPillOutcomeDurationMs(durationMs),
       seq: nextOutcomeSequence(),
     },
     shouldShow,

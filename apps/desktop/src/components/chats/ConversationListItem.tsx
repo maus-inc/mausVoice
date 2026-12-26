@@ -110,7 +110,11 @@ export const ConversationListItem = ({
       onContextMenu={(e) => {
         // Yield right-clicks on editable text to the provider's clipboard menu.
         if (isEditableTarget(e.target)) return;
-        ctxMenu.handleContextMenu(e.nativeEvent, contextMenuItems);
+        ctxMenu.handleContextMenu(
+          e.nativeEvent,
+          contextMenuItems,
+          intl.formatMessage({ defaultMessage: "Context menu" }),
+        );
       }}
     >
       <ListItemButton

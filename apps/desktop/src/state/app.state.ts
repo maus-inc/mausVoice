@@ -79,6 +79,8 @@ export type SnackbarRequest = {
   duration: number;
   transitionDuration?: number;
   action?: SnackbarAction;
+  /** Opt into a scrollable compact layout for long, persistent notices. */
+  compactScrollable?: boolean;
 };
 export type HotkeyStrategy = "listener" | "bridge";
 export type PasteKeybindSupport = "disabled" | "per-app" | "global";

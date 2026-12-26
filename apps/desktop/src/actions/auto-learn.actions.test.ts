@@ -164,6 +164,27 @@ describe("saveCorrectedTranscript persistence gate", () => {
     );
   });
 
+  it("marks a lost response as unconfirmed even when the transcript already committed", async () => {
+    seed();
+    const persisted: Transcription[] = [];
+    const lost = new Error("response lost after commit");
+    updateTranscription.mockImplementation(async (row: Transcription) => {
+      persisted.push(row);
+      throw lost;
+    });
+    const error = await rejectionOf(
+      saveCorrectedTranscript({
+        transcriptionId: "tx",
+        correctedText: "my corrected transcript",
+      }),
+    );
+    expect(error.name).toBe("UnconfirmedTranscriptSaveError");
+    expect(error.cause).toBe(lost);
+    expect(persisted[0]?.transcript).toBe("my corrected transcript");
+    expect(getAppState().transcriptionById["tx"]?.transcript).toBe("hello");
+    expect(createGlossaryTerms).not.toHaveBeenCalled();
+  });
+
   it("restores the previous text when the write fails", async () => {
     seed();
     updateTranscription.mockRejectedValueOnce(new Error("write failed"));
@@ -173,7 +194,7 @@ describe("saveCorrectedTranscript persistence gate", () => {
         transcriptionId: "tx",
         correctedText: "my wife's name is Soniya",
       }),
-    ).rejects.toThrow("write failed");
+    ).rejects.toThrow("The transcript update could not be confirmed.");
 
     expect(getAppState().transcriptionById["tx"]?.transcript).toBe("hello");
   });
@@ -210,6 +231,52 @@ describe("saveCorrectedTranscript glossary gate", () => {
   // The positive control. Without it the pair above would also pass if
   // auto-learning never ran for this correction at all, which is the shape a
   // test-only fix takes.
+  it.each(["incognito", "ephemeral"] as const)(
+    "suppresses auto-learn if %s mode starts while the transcript write is pending",
+    async (mode) => {
+      seed();
+      getMyUserPreferences.mockReturnValue({
+        autoLearnDictionaryEnabled: true,
+      });
+      let resolveTranscriptWrite!: (transcription: Transcription) => void;
+      updateTranscription.mockImplementationOnce(
+        () =>
+          new Promise<Transcription>((resolve) => {
+            resolveTranscriptWrite = resolve;
+          }),
+      );
+
+      const save = saveCorrectedTranscript({
+        transcriptionId: "tx",
+        correctedText: learnable,
+      });
+      expect(updateTranscription).toHaveBeenCalledOnce();
+
+      // Model the privacy transition while the correction is still waiting on
+      // its first native write. The already-dispatched transcript cannot be
+      // recalled, but the later dictionary write has not started yet.
+      const state = structuredClone(getAppState());
+      if (mode === "incognito") {
+        state.userPrefs = {
+          ...state.userPrefs!,
+          incognitoModeEnabled: true,
+        };
+      } else {
+        state.local.ephemeralSessionActive = true;
+      }
+      setAppState(state, true);
+      resolveTranscriptWrite(updateTranscription.mock.calls[0]![0]);
+
+      const result = await save;
+      expect(createGlossaryTerms).not.toHaveBeenCalled();
+      expect(result).toMatchObject({
+        learnedTerms: [],
+        failedTerms: 0,
+        dictionarySuppressed: true,
+      });
+    },
+  );
+
   it("writes the glossary terms when persistence is allowed", async () => {
     seed();
     getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
@@ -228,6 +295,26 @@ describe("saveCorrectedTranscript glossary gate", () => {
     expect(createGlossaryTerms).toHaveBeenCalledWith(["Soniya"], lease);
     expect(result.learnedTerms).toEqual(["Soniya"]);
     expect(result.dictionarySuppressed).toBe(false);
+  });
+
+  it("keeps a confirmed transcript when the subsequent dictionary operation rejects", async () => {
+    seed();
+    getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
+    createGlossaryTerms.mockRejectedValue(
+      new Error("dictionary response lost"),
+    );
+    const result = await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: learnable,
+    });
+    expect(updateTranscription).toHaveBeenCalledTimes(1);
+    expect(createGlossaryTerms).toHaveBeenCalledTimes(1);
+    expect(getAppState().transcriptionById["tx"]?.transcript).toBe(learnable);
+    expect(result).toMatchObject({
+      learnedTerms: [],
+      failedTerms: null,
+      dictionarySuppressed: false,
+    });
   });
 
   it("does not claim a suppression when auto-learn was never wanted", async () => {
@@ -298,5 +385,45 @@ describe("saveCorrectedTranscript error copy", () => {
       }),
     );
     expect(updateTranscription).not.toHaveBeenCalled();
+  });
+});
+
+describe("transcript save failure logging", () => {
+  it("does not log transcript text supplied by a rejected persistence error", async () => {
+    seed();
+    updateTranscription.mockRejectedValueOnce(
+      new Error("private dictated correction"),
+    );
+    await rejectionOf(
+      saveCorrectedTranscript({
+        transcriptionId: "tx",
+        correctedText: "private dictated correction",
+      }),
+    );
+    expect(loggerMock.error).toHaveBeenCalledWith(
+      "Could not confirm corrected transcript.",
+    );
+    expect(JSON.stringify(loggerMock.error.mock.calls)).not.toContain(
+      "private dictated correction",
+    );
+  });
+
+  it("does not log dictionary terms supplied by an auto-learn error", async () => {
+    seed();
+    getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
+    createGlossaryTerms.mockRejectedValueOnce(
+      new Error("private learned Soniya"),
+    );
+    const outcome = await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: "my wife's name is Soniya",
+    });
+    expect(outcome.failedTerms).toBeNull();
+    expect(loggerMock.error).toHaveBeenCalledWith(
+      "Could not confirm transcript auto-learn.",
+    );
+    expect(JSON.stringify(loggerMock.error.mock.calls)).not.toContain(
+      "private learned Soniya",
+    );
   });
 });

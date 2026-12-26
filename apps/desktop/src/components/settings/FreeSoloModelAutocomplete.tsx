@@ -57,9 +57,12 @@ export const FreeSoloModelAutocomplete = ({
   disabled = false,
 }: FreeSoloModelAutocompleteProps) => {
   const intl = useIntl();
+  // Expose a first suggestion on the opening Down Arrow. Leave `autoSelect`
+  // off so the highlighted suggestion cannot replace free-solo text on blur.
   return (
     <Autocomplete
       freeSolo
+      autoHighlight
       options={models}
       value={selectedModel ?? ""}
       onChange={(_event, newValue) => {
@@ -73,6 +76,37 @@ export const FreeSoloModelAutocomplete = ({
       disabled={disabled}
       size="small"
       fullWidth
+      slotProps={{
+        listbox: {
+          sx: {
+            "@media (max-width: 220px), (max-height: 240px)": {
+              maxHeight: "calc(40vh - 12px)",
+            },
+          },
+        },
+      }}
+      renderOption={(props, option) => {
+        const { key, ...optionProps } = props;
+        return (
+          <li key={key} {...optionProps}>
+            <Box
+              component="span"
+              sx={{
+                minWidth: 0,
+                "@media (max-width: 220px), (max-height: 240px)": {
+                  display: "-webkit-box",
+                  overflow: "hidden",
+                  overflowWrap: "anywhere",
+                  WebkitBoxOrient: "vertical",
+                  WebkitLineClamp: 2,
+                },
+              }}
+            >
+              {option}
+            </Box>
+          </li>
+        );
+      }}
       renderInput={(params) => (
         <TextField
           {...params}

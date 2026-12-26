@@ -271,6 +271,8 @@ export default function SystemSettingsPage() {
       </SettingGroup>
 
       <ConfirmDialog
+        compactViewport
+        focusContentOnOpen
         isOpen={setupConfirmOpen}
         title={
           <FormattedMessage defaultMessage="Configure input permissions" />

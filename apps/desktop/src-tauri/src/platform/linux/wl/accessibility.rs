@@ -1,20 +1,24 @@
 use std::{thread, time::Duration};
 
 pub fn get_selected_text() -> Option<String> {
-    let previous = super::input::clipboard_get().ok();
-    let _ = super::input::clipboard_set("");
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    let previous = crate::platform::SavedClipboard::save(&mut clipboard);
+    let _ = clipboard.clear();
 
-    super::input::simulate_copy_keystroke().ok()?;
-    thread::sleep(Duration::from_millis(50));
+    // The clipboard has been cleared, so even a failed copy must take the
+    // delayed restoration path below. Keep image clipboard contents too.
+    let copy_succeeded = super::input::simulate_copy_keystroke().is_ok();
+    let selected = if copy_succeeded {
+        thread::sleep(Duration::from_millis(50));
+        clipboard.get_text().ok()
+    } else {
+        None
+    };
 
-    let selected = super::input::clipboard_get().ok();
-
-    if let Some(old) = previous {
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            let _ = super::input::clipboard_set(&old);
-        });
-    }
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        previous.restore();
+    });
 
     selected.filter(|s| !s.is_empty())
 }

@@ -2583,6 +2583,34 @@ mod tests {
         );
     }
 
+    // A synthetic narrow surface shows why a successful layout does not prove
+    // the hotkey warning is readable on every native window or font. Keep the
+    // distinction visible until the actual painter is tested on each platform.
+    #[test]
+    fn selection_uncertainty_warning_can_be_elided_on_narrow_surface() {
+        let message = "Check your dictionary; the selection may have been added.";
+        let dictation = FlashBannerSpec {
+            available_width: 200.0,
+            available_height: 86.0,
+            pill_top: 74.0,
+            center_x: 100.0,
+            preferred_text_width: message.chars().count() as f64 * 7.0,
+            ..spec()
+        };
+        let result = layout_flash_banner(&dictation, message, fixed(7.0));
+        assert_eq!(
+            result.lines,
+            vec!["Check your dictionary;", "the selection may have…"]
+        );
+        let wide = FlashBannerSpec {
+            available_width: 600.0,
+            center_x: 300.0,
+            ..dictation
+        };
+        let result = layout_flash_banner(&wide, message, fixed(7.0));
+        assert_eq!(result.lines.join(" "), message);
+    }
+
     /// A 200-unit pill box inside a 600-unit canvas: the dictation geometry.
     ///
     /// This is the configuration the whole centring fix exists for, so it is

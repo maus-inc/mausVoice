@@ -696,3 +696,69 @@ it("refuses to save over a stored payload it could not read", async () => {
 
   expect(mocks.save).not.toHaveBeenCalled();
 });
+
+it("can commit a local-style change before its response rejects", async () => {
+  const initial = {
+    ...createDefaultPreferences(),
+    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+  };
+  produceAppState((draft) => {
+    draft.userPrefs = initial;
+  });
+  let stored: UserPreferences = structuredClone(initial);
+  mocks.get.mockImplementation(async () => structuredClone(stored));
+  mocks.save.mockImplementation(async (value) => {
+    stored = structuredClone(value);
+    throw new Error("response lost after commit");
+  });
+
+  await expect(
+    setLocalStyleProfiles((current) => ({
+      ...current,
+      custom: current.custom.map((item) => ({ ...item, name: "Changed" })),
+    })),
+  ).rejects.toThrow("response lost after commit");
+
+  expect(JSON.parse(stored.localStyleProfiles!).custom[0].name).toBe("Changed");
+  expect(getAppState().settings.localStyleProfiles.custom[0]?.name).toBe(
+    "Changed",
+  );
+  // The editor reports uncertainty; the generic preferences toast would claim
+  // failure separately and compete with its inline feedback.
+  expect(mocks.showError).not.toHaveBeenCalled();
+});
+
+it("models a rejected detached style write overwriting a later acknowledged edit", async () => {
+  const initial = {
+    ...createDefaultPreferences(),
+    localStyleProfiles: JSON.stringify({ builtIn: {}, custom: [profile] }),
+  };
+  produceAppState((draft) => {
+    draft.userPrefs = initial;
+  });
+  let stored: UserPreferences = structuredClone(initial);
+  let latePayload: UserPreferences | null = null;
+  mocks.get.mockImplementation(async () => structuredClone(stored));
+  mocks.save.mockImplementationOnce(async (value) => {
+    latePayload = structuredClone(value);
+    throw new Error("response lost while write remains pending");
+  });
+  mocks.save.mockImplementation(async (value) => {
+    stored = structuredClone(value);
+    return structuredClone(stored);
+  });
+  const rename = (name: string) =>
+    setLocalStyleProfiles((current) => ({
+      ...current,
+      custom: current.custom.map((item) => ({ ...item, name })),
+    }));
+
+  await expect(rename("Earlier")).rejects.toThrow("response lost");
+  await rename("Later");
+  expect(JSON.parse(stored.localStyleProfiles!).custom[0].name).toBe("Later");
+  expect(latePayload).not.toBeNull();
+  // Hypothetical native completion after its rejected response. The mock does
+  // not establish whether Tauri permits this ordering in the packaged app.
+  stored = structuredClone(latePayload!);
+  expect(JSON.parse(stored.localStyleProfiles!).custom[0].name).toBe("Earlier");
+});

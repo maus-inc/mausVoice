@@ -100,25 +100,43 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
     ).toBeTruthy();
     act(() => hotkey.focus());
     expect(getAppState().isRecordingHotkey).toBe(true);
+    const save = button("Save");
     act(() => {
-      button("Save").click();
-      button("Save").click();
+      save.focus();
+      save.click();
+      save.click();
       button("Cancel").click();
     });
     expect(mocks.replace).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
     expect(hotkey.getAttribute("aria-disabled")).toBe("true");
     expect(hotkey.tabIndex).toBe(-1);
-    expect(button("Save").getAttribute("aria-busy")).toBe("true");
-    expect(button("Save").querySelector('[role="progressbar"]')).not.toBeNull();
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(save.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(save);
+    expect(save.querySelector('[role="progressbar"]')).not.toBeNull();
+    act(() => {
+      save.click();
+      save.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(mocks.replace).toHaveBeenCalledTimes(1);
+    expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
     expect(getAppState().isRecordingHotkey).toBe(false);
     await act(async () => {
       reject(new Error("failed"));
     });
-    expect(mocks.error).toHaveBeenCalledTimes(1);
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Error: failed",
+    );
     expect(hotkey.getAttribute("aria-disabled")).toBeNull();
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(save);
     await act(async () => {
-      button("Save").click();
+      save.click();
     });
     expect(mocks.replace).toHaveBeenCalledTimes(2);
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
@@ -227,7 +245,13 @@ it.each(["failure", "superseded"] as const)(
         await act(async () => button("Try again").click());
         expect(mocks.load).toHaveBeenCalledTimes(2);
       }
-      expect(button("Save").disabled).toBe(true);
+      const pendingSave = button("Save");
+      expect(
+        pendingSave.disabled ||
+          pendingSave.getAttribute("aria-disabled") === "true",
+      ).toBe(true);
+      act(() => pendingSave.click());
+      expect(mocks.replace).toHaveBeenCalledTimes(1);
       expect(document.body.textContent).toContain("Set hotkey");
 
       await act(async () => {
@@ -472,6 +496,252 @@ it("sends the style group it opened with, and resyncs when another window change
       ],
     );
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it.each(["replace", "sync"] as const)(
+  "reports a %s failure without putting an old error in a reopened dialog",
+  async (stage) => {
+    let reject!: (error: Error) => void;
+    const deferred = () =>
+      new Promise<never>((_, fail) => {
+        reject = fail;
+      });
+    mocks.replace
+      .mockReset()
+      .mockImplementation(() =>
+        stage === "replace" ? deferred() : Promise.resolve([]),
+      );
+    mocks.sync
+      .mockReset()
+      .mockImplementation(() =>
+        stage === "sync" ? deferred() : Promise.resolve(),
+      );
+    mocks.error.mockReset();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.settings.styleHotkeysDialogOpen = true;
+      draft.settings.hotkeysStatus = "success";
+      draft.tones.status = "success";
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(StyleHotkeysDialog),
+          ),
+        ),
+      );
+      const save = requireElement(
+        [...document.querySelectorAll("button")].find(
+          (element) => element.textContent?.trim() === "Save",
+        ),
+        "Save",
+      );
+      await act(async () => {
+        save.click();
+      });
+      expect(reject).toBeDefined();
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.styleHotkeysDialogOpen = false;
+        }),
+      );
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.styleHotkeysDialogOpen = true;
+        }),
+      );
+      const error = new Error("old failure");
+      await act(async () => reject(error));
+      expect(mocks.error).toHaveBeenCalledWith(error);
+      expect(
+        document.querySelector('[role="alert"]')?.textContent ?? "",
+      ).not.toContain("old failure");
+      expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  },
+);
+
+it("shows a native sync failure inside the current dialog and permits retry", async () => {
+  mocks.replace.mockReset().mockResolvedValue([]);
+  mocks.sync
+    .mockReset()
+    .mockRejectedValueOnce(new Error("sync failed"))
+    .mockResolvedValueOnce(undefined);
+  mocks.error.mockReset();
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.tones.status = "success";
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(StyleHotkeysDialog),
+        ),
+      ),
+    );
+    const save = requireElement(
+      [...document.querySelectorAll("button")].find(
+        (element) => element.textContent?.trim() === "Save",
+      ),
+      "Save",
+    );
+    await act(async () => save.click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Error: sync failed",
+    );
+    expect(mocks.error).not.toHaveBeenCalled();
+    expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
+    await act(async () => save.click());
+    expect(mocks.sync).toHaveBeenCalledTimes(2);
+    expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
+it.each(["replace", "sync"] as const)(
+  "does not close a reopened dialog when an earlier %s succeeds",
+  async (stage) => {
+    let resolve!: () => void;
+    const deferred = () =>
+      new Promise<void>((done) => {
+        resolve = done;
+      });
+    mocks.replace.mockReset().mockImplementation(async () => {
+      if (stage === "replace") await deferred();
+      return [];
+    });
+    mocks.sync.mockReset().mockImplementation(async () => {
+      if (stage === "sync") await deferred();
+    });
+    mocks.error.mockReset();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.settings.styleHotkeysDialogOpen = true;
+      draft.settings.hotkeysStatus = "success";
+      draft.tones.status = "success";
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(StyleHotkeysDialog),
+          ),
+        ),
+      );
+      const save = requireElement(
+        [...document.querySelectorAll("button")].find(
+          (element) => element.textContent?.trim() === "Save",
+        ),
+        "Save",
+      );
+      await act(async () => save.click());
+      expect(resolve).toBeDefined();
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.styleHotkeysDialogOpen = false;
+        }),
+      );
+      act(() =>
+        produceAppState((draft) => {
+          draft.settings.styleHotkeysDialogOpen = true;
+        }),
+      );
+      await act(async () => resolve());
+      expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
+      expect(mocks.sync).toHaveBeenCalledTimes(1);
+      expect(mocks.error).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  },
+);
+
+it("does not apply an earlier conflict reload to a reopened editor", async () => {
+  let finish!: (value: boolean) => void;
+  mocks.replace
+    .mockReset()
+    .mockRejectedValue(new Error("STYLE_HOTKEYS_CHANGED"));
+  mocks.load.mockReset().mockImplementation(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  mocks.error.mockReset();
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.styleHotkeysDialogOpen = true;
+    draft.settings.hotkeysStatus = "success";
+    draft.tones.status = "success";
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(StyleHotkeysDialog),
+        ),
+      ),
+    );
+    const save = requireElement(
+      [...document.querySelectorAll("button")].find(
+        (element) => element.textContent?.trim() === "Save",
+      ),
+      "Save",
+    );
+    await act(async () => save.click());
+    expect(mocks.load).toHaveBeenCalledTimes(1);
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.styleHotkeysDialogOpen = false;
+      }),
+    );
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.styleHotkeysDialogOpen = true;
+      }),
+    );
+    await act(async () => finish(true));
+    expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
+    expect(document.body.textContent).not.toContain(
+      "Your style shortcuts changed in another window",
+    );
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Your style shortcuts changed in another window. Review them and save again.",
+    );
   } finally {
     act(() => root.unmount());
     container.remove();

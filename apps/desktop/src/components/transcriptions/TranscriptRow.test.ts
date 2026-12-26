@@ -19,7 +19,12 @@ import { ThemeProvider } from "@mui/material/styles";
 import { theme } from "../../theme";
 import { sampleTranscription } from "../../test/helpers/transcription-fixture";
 import { INITIAL_APP_STATE } from "../../state/app.state";
-import { produceAppState, setAppState, useAppStore } from "../../store";
+import {
+  getAppState,
+  produceAppState,
+  setAppState,
+  useAppStore,
+} from "../../store";
 import { createDefaultPreferences } from "../../actions/user-actions-core";
 import {
   transcriptionCardSx,
@@ -244,6 +249,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => {
     root?.unmount();
   });
@@ -254,6 +260,94 @@ afterEach(() => {
 });
 
 describe("TranscriptionRow card composition", () => {
+  it.each(["Copy text", "Retranscribe", "Options"])(
+    "keeps the %s tooltip open when a focused action loses hover",
+    async (label) => {
+      root = await renderRow(container);
+      const button = container.querySelector<HTMLButtonElement>(
+        `button[aria-label="${label}"]`,
+      )!;
+      expect(button).toBeTruthy();
+      vi.useFakeTimers();
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+        );
+        button.focus();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      const tooltip = [
+        ...document.querySelectorAll<HTMLElement>('[role="tooltip"]'),
+      ].find((node) => node.textContent === label)!;
+      expect(tooltip).toBeTruthy();
+      act(() => {
+        button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+        button.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        );
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect((tooltip.firstElementChild as HTMLElement).style.opacity).toBe(
+        "1",
+      );
+      act(() =>
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+        ),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect((tooltip.firstElementChild as HTMLElement).style.opacity).toBe(
+        "0",
+      );
+      expect(document.activeElement).toBe(button);
+      act(() => button.blur());
+      act(() =>
+        button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      const hovered = [
+        ...document.querySelectorAll<HTMLElement>('[role="tooltip"]'),
+      ].find((node) => node.textContent === label)!;
+      expect((hovered.firstElementChild as HTMLElement).style.opacity).toBe(
+        "1",
+      );
+      act(() =>
+        button.dispatchEvent(
+          new MouseEvent("mouseout", {
+            bubbles: true,
+            relatedTarget: document.body,
+          }),
+        ),
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect((hovered.firstElementChild as HTMLElement).style.opacity).toBe(
+        "0",
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      act(() => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+        );
+        button.focus();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      const focusedAgain = [
+        ...document.querySelectorAll<HTMLElement>('[role="tooltip"]'),
+      ].find((node) => node.textContent === label)!;
+      expect(
+        (focusedAgain.firstElementChild as HTMLElement).style.opacity,
+      ).toBe("1");
+      act(() => button.blur());
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(
+        (focusedAgain.firstElementChild as HTMLElement).style.opacity,
+      ).toBe("0");
+    },
+  );
+
   it("renders the time, transcript, player, footer date, quick icons, chevron and thin line separator", async () => {
     root = await renderRow(container);
 
@@ -590,6 +684,26 @@ describe("TranscriptionRow Options chevron menu", () => {
     expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith("row-1");
   });
 
+  it("reports a blocked delete without announcing an undo window", async () => {
+    mocks.scheduleTranscriptionDelete.mockImplementationOnce(() => {
+      throw new Error("write blocked");
+    });
+    root = await renderRow(container);
+    const { menu } = await openOptionsMenu(container);
+    await act(() => {
+      menuItem(menu, "Delete")?.dispatchEvent(
+        new MouseEvent("click", { bubbles: true }),
+      );
+    });
+    const requests = getAppState().snackbarRequests;
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      message: "Failed to schedule delete.",
+      mode: "error",
+    });
+    expect(getAppState().transcriptionById["row-1"]).toBeDefined();
+  });
+
   it("deletes the transcription from the menu and closes the menu", async () => {
     root = await renderRow(container);
     const { menu } = await openOptionsMenu(container);
@@ -667,6 +781,7 @@ describe("TranscriptionRow context menu", () => {
   it("opens a context menu with common verbs first and Delete last", async () => {
     const menu = await openMenu();
     expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("aria-label")).toBe("Context menu");
     expect(menuLabels(menu)).toEqual([
       "Copy text",
       "Copy ID",

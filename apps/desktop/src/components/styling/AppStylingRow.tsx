@@ -62,7 +62,7 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
       kind: "genericItem",
       builder: () => (
         <Box sx={{ px: 2, py: 1.5, maxWidth: 280 }}>
-          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+          <Typography component="p" variant="subtitle2" sx={{ mb: 0.5 }}>
             <FormattedMessage defaultMessage="Paste Keybind" />
           </Typography>
           <Typography
@@ -155,9 +155,20 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
         value={toneValue}
         onToneChange={handleToneChange}
         addToneTargetId={target?.id ?? null}
+        ariaLabel={
+          target?.name?.trim()
+            ? intl.formatMessage(
+                { defaultMessage: "Writing style for {appName}" },
+                { appName: target.name.trim() },
+              )
+            : intl.formatMessage({ defaultMessage: "Writing style" })
+        }
         disabled={!target}
         postProcessingOff={postProcessingOff}
-        formControlSx={{ minWidth: 140 }}
+        formControlSx={{
+          minWidth: 140,
+          "@media (max-width: 900px)": { minWidth: 100 },
+        }}
       />
       {!isMacOS() && (
         <MenuPopoverBuilder items={pasteKeybindMenuItems}>
