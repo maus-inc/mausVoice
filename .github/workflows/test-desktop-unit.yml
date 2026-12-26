@@ -661,6 +661,10 @@ jobs:
           TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
         shell: bash
         run: |
+          # The runner's bash starts with `-e`, which would end the step on the
+          # first failing filter before its log is printed. The loop decides the
+          # exit status instead, so a failure arrives with its output attached.
+          set +e
           status=0
           for filter in 'platform::windows::' 'system::dispatch_health::'; do
             echo "::group::$filter"
