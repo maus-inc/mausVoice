@@ -58,14 +58,17 @@ export const useToneEditWrite = ({
     writePending.current = true;
     setIsSaving(true);
     try {
-      await upsertTone({
-        ...liveTone,
-        name: trimmedName,
-        promptTemplate: trimmedPrompt,
-        category: trimOrUndefined(draft.category),
-        outputLength: trimOrUndefined(draft.outputLength),
-        exampleInputOutput: trimOrUndefined(draft.exampleInputOutput),
-      });
+      await upsertTone(
+        {
+          ...liveTone,
+          name: trimmedName,
+          promptTemplate: trimmedPrompt,
+          category: trimOrUndefined(draft.category),
+          outputLength: trimOrUndefined(draft.outputLength),
+          exampleInputOutput: trimOrUndefined(draft.exampleInputOutput),
+        },
+        { activate: false },
+      );
       if (mounted.current) onClose();
     } catch {
       // upsertTone already surfaced an error snackbar; swallow the rethrow
