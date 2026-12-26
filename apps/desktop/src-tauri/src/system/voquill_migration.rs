@@ -7437,7 +7437,7 @@ mod tests {
         let mut progress = AssetMigrationProgress::default();
         let outcome = run_asset_category(
             &dirs,
-            &[src_dir.clone()],
+            std::slice::from_ref(&src_dir),
             &dst_dir,
             false,
             AssetCategory::Audio,

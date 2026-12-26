@@ -2,14 +2,18 @@ import { convertFloat32ToPCM16 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_TRANSCRIPT_CHARACTERS,
   createStartupSettler,
   createStreamSessionRuntime,
+  maxAudioBufferSamples,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
@@ -19,9 +23,7 @@ const TOKEN_URL = "https://api.soniox.com/v1/auth/temporary-api-key";
 const SOCKET_URL = "wss://stt-rt.soniox.com/transcribe-websocket";
 const DEFAULT_MODEL = "stt-rt-v6";
 const MAX_TEMP_KEY_LENGTH = 4_096;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
-const MAX_AUDIO_BUFFER_SAMPLES = 5 * 48_000;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
+const MAX_AUDIO_BUFFER_SAMPLES = maxAudioBufferSamples(48_000);
 export const SONIOX_LIVE_MAX_RECORDING_MS = 19 * 60 * 1_000;
 
 type SonioxTokenResponse = { api_key?: unknown };
@@ -65,7 +67,15 @@ const getTemporaryApiKey = async (
   if (!response.ok) {
     throw new Error(`Soniox credential request failed (${response.status})`);
   }
-  const result = (await response.json()) as SonioxTokenResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage: "Soniox returned an invalid temporary credential",
+      oversizeMessage: "Soniox credential response exceeded 64 KiB.",
+    },
+  )) as SonioxTokenResponse;
   if (
     typeof result.api_key !== "string" ||
     !result.api_key.trim() ||

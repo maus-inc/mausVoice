@@ -5,6 +5,7 @@ import {
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { createStreamingResampler } from "../utils/gladia.utils";
@@ -13,8 +14,11 @@ import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_TRANSCRIPT_CHARACTERS,
   createStartupSettler,
   createStreamSessionRuntime,
+  maxAudioBufferSamples,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
@@ -25,10 +29,8 @@ const TOKEN_URL =
 const SOCKET_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
 const SAMPLE_RATE = 16_000;
-const MAX_AUDIO_BUFFER_SAMPLES = SAMPLE_RATE * 5;
+const MAX_AUDIO_BUFFER_SAMPLES = maxAudioBufferSamples(SAMPLE_RATE);
 const MAX_TOKEN_LENGTH = 4_096;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
 const INPUT_TRANSCRIPTION_SETTLE_MS = 500;
 export const GEMINI_LIVE_MAX_RECORDING_MS = 9 * 60 * 1_000;
 
@@ -97,7 +99,15 @@ const getEphemeralToken = async (
       `Gemini Live credential request failed (${response.status})`,
     );
   }
-  const result = (await response.json()) as GeminiTokenResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage: "Gemini Live returned an invalid temporary credential",
+      oversizeMessage: "Gemini Live credential response exceeded 64 KiB.",
+    },
+  )) as GeminiTokenResponse;
   if (
     typeof result.name !== "string" ||
     result.name.trim().length === 0 ||

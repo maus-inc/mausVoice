@@ -1,3 +1,7 @@
+import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_SOCKET_MESSAGE_BYTES,
+} from "../sessions/streaming-session.utils";
 import NativeWebSocket from "@tauri-apps/plugin-websocket";
 import type { CustomWebSocketTranscriptionConfig } from "@maus-inc/types";
 import {
@@ -33,9 +37,9 @@ export const testCustomWebSocketConnection = async (
     const connection = NativeWebSocket.connect(args.url, {
       headers: args.headers,
       writeBufferSize: 0,
-      maxWriteBufferSize: 512 * 1_024,
-      maxMessageSize: 256 * 1_024,
-      maxFrameSize: 256 * 1_024,
+      maxWriteBufferSize: MAX_SOCKET_BUFFERED_BYTES,
+      maxMessageSize: MAX_SOCKET_MESSAGE_BYTES,
+      maxFrameSize: MAX_SOCKET_MESSAGE_BYTES,
     });
     let connectionTimer: ReturnType<typeof setTimeout> | null = null;
     try {

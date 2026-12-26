@@ -128,14 +128,12 @@ export const sessionMissingResult = (
 export const finalizeStreamingSession = async ({
   session,
   providerLabel,
-  log,
   logError = console.error,
   getWarnings = () => [],
   modelSize,
 }: {
   session: { finalize: () => Promise<string> } | null;
   providerLabel: string;
-  log: typeof console.log;
   logError?: (message: string, ...args: unknown[]) => void;
   getWarnings?: () => string[];
   modelSize?: string;
@@ -145,16 +143,9 @@ export const finalizeStreamingSession = async ({
   }
 
   try {
-    log(`[${providerLabel}] Finalizing streaming session...`);
     const finalizeStart = performance.now();
     const transcript = await session.finalize();
     const durationMs = Math.round(performance.now() - finalizeStart);
-
-    log(`[${providerLabel}] Transcript timing:`, { durationMs });
-    log(
-      `[${providerLabel}] Received transcript, length:`,
-      transcript?.length ?? 0,
-    );
 
     return {
       rawTranscript: transcript || null,

@@ -3,6 +3,7 @@ import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { toSpeechmaticsLanguageCode } from "../utils/speechmatics.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
@@ -10,6 +11,8 @@ import type { RecordingSessionOptions } from "../types/transcription-session.typ
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_TRANSCRIPT_CHARACTERS,
   attachStreamingSocketHandlers,
   createStartupSettler,
   createStreamSessionRuntime,
@@ -21,9 +24,7 @@ const LOGGER_PREFIX = "Speechmatics WebSocket";
 const TEMPORARY_KEY_URL = "https://mp.speechmatics.com/v1/jwts?type=rt";
 const REALTIME_SOCKET_URL = "wss://global.rt.speechmatics.com/v2/";
 const MAX_TEMPORARY_KEY_LENGTH = 8_192;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
 const MAX_BUFFERED_AUDIO_SAMPLES = 5 * 48_000;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
 
 export const SPEECHMATICS_LIVE_MAX_RECORDING_MS = 47 * 60 * 60 * 1_000;
 
@@ -64,7 +65,15 @@ const requestTemporaryKey = async (
       `Speechmatics credential request failed (${response.status})`,
     );
   }
-  const payload = (await response.json()) as TemporaryKeyResponse;
+  const payload = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage: "Speechmatics returned an invalid temporary credential",
+      oversizeMessage: "Speechmatics credential response exceeded 64 KiB.",
+    },
+  )) as TemporaryKeyResponse;
   if (
     typeof payload.key_value !== "string" ||
     !payload.key_value.trim() ||

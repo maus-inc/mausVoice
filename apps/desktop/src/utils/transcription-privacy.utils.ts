@@ -80,10 +80,6 @@ export const getTranscriptionAudioDisclosure = (
   };
 };
 
-/**
- * True when the copy should be shown at all. Local mode needs no disclosure:
- * nothing leaves the machine, so a warning there would describe a non-event.
- */
 /** Build the same disclosure from a take-start snapshot rather than live settings. */
 export const getTranscriptionAudioDisclosureForPrefs = (
   prefs: TranscriptionPrefs,
@@ -105,6 +101,10 @@ export const getTranscriptionAudioDisclosureForPrefs = (
   };
 };
 
+/**
+ * True when the copy should be shown at all. Local mode needs no disclosure:
+ * nothing leaves the machine, so a warning there would describe a non-event.
+ */
 export const disclosureIsVisible = (
   disclosure: TranscriptionAudioDisclosure,
 ): boolean => disclosure.kind !== "local" && disclosure.providerName !== null;

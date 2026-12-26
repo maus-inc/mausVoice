@@ -14,11 +14,13 @@ vi.mock("../utils/log.utils", () => ({
 }));
 
 const secureFetchMock = vi.hoisted(() =>
-  vi.fn(async () => ({
-    ok: true,
-    json: async () => ({ token: "single-use-token" }),
-    text: async () => "",
-  })),
+  vi.fn(
+    async () =>
+      new Response(JSON.stringify({ token: "single-use-token" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  ),
 );
 
 vi.mock("../utils/secure-fetch.utils", () => ({

@@ -10,8 +10,11 @@ import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { getLogger } from "../utils/log.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_TRANSCRIPT_CHARACTERS,
   createStartupSettler,
   createStreamSessionRuntime,
+  maxAudioBufferSamples,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
@@ -20,9 +23,7 @@ const LOGGER_PREFIX = "xAI STT WebSocket";
 const SOCKET_URL = "wss://api.x.ai/v1/stt";
 const DEFAULT_MODEL = "grok-voice-transcribe-2.0";
 const AUDIO_SAMPLE_RATE = 16_000;
-const MAX_AUDIO_BUFFER_SAMPLES = AUDIO_SAMPLE_RATE * 5;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
+const MAX_AUDIO_BUFFER_SAMPLES = maxAudioBufferSamples(AUDIO_SAMPLE_RATE);
 const MAX_PARTIAL_CHARACTERS = 20_000;
 const XAI_REGIONAL_LANGUAGES = new Set([
   "ar-AE",

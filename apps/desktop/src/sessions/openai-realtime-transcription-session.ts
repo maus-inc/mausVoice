@@ -3,6 +3,7 @@ import type { OpenAIRealtimeCompatibleConfig } from "@maus-inc/types";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { createStreamingResampler } from "../utils/gladia.utils";
@@ -11,8 +12,11 @@ import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_TRANSCRIPT_CHARACTERS,
   createStartupSettler,
   createStreamSessionRuntime,
+  maxAudioBufferSamples,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
@@ -48,7 +52,7 @@ const REALTIME_CLIENT_SECRET_URL =
   "https://api.openai.com/v1/realtime/client_secrets";
 const AUDIO_SAMPLE_RATE = 24_000;
 const LOGGER_PREFIX = "OpenAI Realtime transcription";
-const MAX_AUDIO_BUFFER_SAMPLES = AUDIO_SAMPLE_RATE * 5;
+const MAX_AUDIO_BUFFER_SAMPLES = maxAudioBufferSamples(AUDIO_SAMPLE_RATE);
 
 const redactSessionCredential = (
   message: string,
@@ -61,11 +65,9 @@ const redactSessionCredential = (
   return safe.slice(0, 240);
 };
 const MAX_TEMP_CREDENTIAL_LENGTH = 4_096;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
 const MAX_ITEM_TRANSCRIPT_CHARACTERS = 20_000;
 const MAX_COMMITTED_ITEMS = 4_096;
 const MAX_EVENT_ID_LENGTH = 256;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
 const COMMIT_INTERVAL_SAMPLES = AUDIO_SAMPLE_RATE * 3;
 
 const requestOpenAIClientSecret = async (
@@ -141,7 +143,16 @@ const getOpenAIClientSecret = async (
       `OpenAI Realtime credential request failed (${response.status})`,
     );
   }
-  const result = (await response.json()) as OpenAIClientSecretResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage:
+        "OpenAI Realtime returned an invalid temporary credential",
+      oversizeMessage: "OpenAI Realtime credential response exceeded 64 KiB.",
+    },
+  )) as OpenAIClientSecretResponse;
   return validateOpenAIClientSecret(result);
 };
 
