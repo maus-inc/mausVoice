@@ -549,11 +549,30 @@ function resolveCargoHome(homes) {
   return found;
 }
 
-function runProbeAttempt(attempt, { crateDir, targetDir, home }) {
-  if (!attempt.seeded) {
-    const lock = join(crateDir, "Cargo.lock");
+/**
+ * Puts the copied crate's lockfile in the state an attempt asks for.
+ *
+ * The unseeded rung deletes the lock, and a later seeded rung then ran without
+ * one, so the attempt labelled "workspace lockfile seeded" compiled against
+ * whatever the index resolved. Seeding has to restore the file, not assume the
+ * first rung left it in place.
+ */
+export function applyLockfileState({
+  crateDir,
+  seeded,
+  seedLockPath = workspaceLock,
+}) {
+  const lock = join(crateDir, "Cargo.lock");
+  if (!seeded) {
     if (existsSync(lock)) rmSync(lock);
+    return;
   }
+  if (!existsSync(lock) && existsSync(seedLockPath))
+    copyFileSync(seedLockPath, lock);
+}
+
+function runProbeAttempt(attempt, { crateDir, targetDir, home }) {
+  applyLockfileState({ crateDir, seeded: attempt.seeded });
   const result = capture(
     "cargo build -vv",
     process.env.CARGO || "cargo",
