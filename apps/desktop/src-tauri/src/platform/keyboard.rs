@@ -136,7 +136,7 @@ pub(crate) enum HealthState {
 
 impl HealthState {
     /// Stable snake-case identifier sent to the frontend.
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             HealthState::Starting => "starting",
             HealthState::Connected => "connected",
@@ -222,6 +222,43 @@ fn get_health() -> HealthState {
 /// Current listener health as a snake-case string, for the `get_key_listener_health` command.
 pub fn current_listener_health() -> String {
     get_health().as_str().to_string()
+}
+
+/// Whether the listener proved it installed a working hook.
+///
+/// `connected` only says the child speaks the wire protocol, and `grab_failed`
+/// says the opposite. `healthy_grab` is the grab path surviving [`HEALTHY_GRAB_GRACE`]
+/// without a failure, and `degraded_listen_fallback` is the listen fallback
+/// surviving the same window without disconnecting. An event that cannot be
+/// suppressed still fires, so the fallback counts.
+pub(crate) fn health_proves_hook(state: HealthState) -> bool {
+    matches!(
+        state,
+        HealthState::HealthyGrab | HealthState::DegradedListenFallback
+    )
+}
+
+/// How often [`await_proven_health`] re-reads the health state.
+const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+/// Waits up to `timeout` for the listener to prove a working hook.
+///
+/// Returns the last state it saw, which is the state the caller has to interpret:
+/// a timeout has to report the listener as unproven, not as failed to start. The
+/// only early exit is [`HealthState::Failed`], which says the listener has
+/// already given up rather than that it is still proving itself.
+pub(crate) fn await_proven_health(timeout: Duration) -> HealthState {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let state = get_health();
+        if health_proves_hook(state) || state == HealthState::Failed {
+            return state;
+        }
+        if Instant::now() >= deadline {
+            return state;
+        }
+        thread::sleep(HEALTH_POLL_INTERVAL);
+    }
 }
 
 /// Per-connection facts recorded by `pump_stream` while the connection is open. Used to
@@ -403,6 +440,13 @@ pub fn start_key_listener(app: &AppHandle) -> Result<(), String> {
             let mut app_guard = lock(listener_app());
             *app_guard = Some(app.clone());
         }
+
+        // Publish the new state before the child is spawned, not from the thread
+        // it spawns. Without this, `get_key_listener_health` still reports the
+        // previous listener's `stopped` (or a failure it ended on) for as long as
+        // the spawn and the first connection take, and anything that waited for
+        // proof would read a stale failure as this attempt's answer.
+        set_health(HealthState::Starting);
 
         let mut state = lock(listener_state());
 
@@ -1810,12 +1854,11 @@ mod lifecycle_tests {
         );
     }
 
-    /// Regression test for issue #488: the Windows resume path calls
-    /// `restart_key_listener` (which is `start_key_listener` under the
-    /// hood) after sleep/wake or session unlock, and may receive a second
-    /// `desktop_resume` event while the first restart is still in flight.
-    /// The platform-agnostic entry point must therefore be safe to call
-    /// twice in quick succession.
+    /// Regression test for issue #488: the Windows resume path restarts the
+    /// listener (`start_key_listener`) after sleep/wake or session unlock, and
+    /// may be asked to do so twice in quick succession by two wake
+    /// notifications. The platform-agnostic entry point must therefore be safe
+    /// to call twice in a row.
     ///
     /// The start half needs an `AppHandle` and spawns a child process, so
     /// what is under test here is the serialization both halves run inside:

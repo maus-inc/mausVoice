@@ -1,0 +1,699 @@
+//! One recovery episode per system resume.
+//!
+//! A sleep, hibernation or session unlock tears down native state the renderer
+//! cannot see: the low-level keyboard hook and a WASAPI capture stream. Before
+//! this module the only recovery that existed was a `restart_key_listener` call
+//! issued by the renderer when it received `desktop_resume`. That put the recovery lifecycle
+//! in the one component the transition can also disturb, made it dependent on
+//! the WebView being mounted at the moment the event was emitted, and gave three
+//! separate wake signals three full teardown-and-spawn cycles for one wake.
+//!
+//! This module owns the episode in Rust instead:
+//!
+//! * every signal is reported here instead of acted on directly,
+//! * signals within [`COALESCE_WINDOW`] of an episode join it rather than
+//!   starting another,
+//! * each subsystem is asked whether it is healthy, so a healthy stream is not
+//!   destroyed because a duplicate notification arrived,
+//! * the keyboard step waits for the listener to prove its hook instead of
+//!   treating a spawned child as a working one,
+//! * one structured line is logged per step and one summary per episode, so a
+//!   bug report can say which subsystem failed and how long it took.
+//!
+//! The worker runs on its own thread. Nothing here touches the Tauri event loop,
+//! so a slow device enumeration cannot freeze the dashboard or the tray.
+
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::domain::{
+    DesktopRecoveryPayload, DesktopRecoveryStep, EVT_DESKTOP_RECOVERY, EVT_DESKTOP_RESUME,
+};
+
+/// How long after an episode starts a further signal is folded into it.
+///
+/// One wake reaches this process as up to three messages: an APM resume, the
+/// console display coming back on, and a session unlock. They arrive within a
+/// second or two of each other. A genuine second wake inside this window is not
+/// something a user can produce.
+pub const COALESCE_WINDOW: Duration = Duration::from_secs(3);
+
+/// How long the keyboard step waits for a restarted listener to prove its hook.
+///
+/// The listener reports `connected` as soon as its child speaks the wire
+/// protocol, then promotes to `healthy_grab` after a 750 ms grace window with no
+/// grab failure. Three seconds covers the grace window plus a cold child spawn.
+pub const KEYBOARD_HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// What woke the machine, as far as the native watcher can tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeSignal {
+    /// `PBT_APMRESUMEAUTOMATIC` or `PBT_APMRESUMESUSPEND`. The authoritative
+    /// signal.
+    ApmResume,
+    /// The console display came back on after being off, which is the only
+    /// signal some machines send.
+    DisplayOn,
+    /// `WTS_SESSION_UNLOCK`. The hook is torn down by the input-desktop switch.
+    SessionUnlock,
+}
+
+impl ResumeSignal {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ResumeSignal::ApmResume => "apm_resume",
+            ResumeSignal::DisplayOn => "display_on",
+            ResumeSignal::SessionUnlock => "session_unlock",
+        }
+    }
+}
+
+/// Whether a signal starts an episode or belongs to one already running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    Start(u64),
+    Coalesce,
+}
+
+/// Decides which signals start an episode.
+///
+/// Deliberately separate from the worker so the coalescing rule is a value that
+/// can be tested with a clock rather than a thread and a sleep.
+#[derive(Debug, Default)]
+pub struct EpisodeTracker {
+    next_episode: u64,
+    last_started: Option<Instant>,
+    in_flight: bool,
+}
+
+impl EpisodeTracker {
+    pub fn admit(&mut self, now: Instant) -> Admission {
+        let coalesce = self.in_flight
+            || self
+                .last_started
+                .is_some_and(|started| now.duration_since(started) < COALESCE_WINDOW);
+        if coalesce {
+            return Admission::Coalesce;
+        }
+        self.next_episode += 1;
+        self.last_started = Some(now);
+        self.in_flight = true;
+        Admission::Start(self.next_episode)
+    }
+
+    /// Marks the running episode finished, which starts the coalescing window.
+    pub fn finish(&mut self) {
+        self.in_flight = false;
+    }
+}
+
+/// What one subsystem's recovery did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepOutcome {
+    /// The subsystem answered its health check.
+    Ok(String),
+    /// There was nothing to recover, and why.
+    Skipped(String),
+    /// Recovery was attempted and the subsystem did not come back.
+    Failed(String),
+}
+
+impl StepOutcome {
+    fn as_str(&self) -> &'static str {
+        match self {
+            StepOutcome::Ok(_) => "ok",
+            StepOutcome::Skipped(_) => "skipped",
+            StepOutcome::Failed(_) => "failed",
+        }
+    }
+
+    fn detail(&self) -> &str {
+        match self {
+            StepOutcome::Ok(detail)
+            | StepOutcome::Skipped(detail)
+            | StepOutcome::Failed(detail) => detail,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepReport {
+    pub subsystem: &'static str,
+    pub outcome: StepOutcome,
+    pub duration: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodeReport {
+    pub episode: u64,
+    pub signals: Vec<ResumeSignal>,
+    pub steps: Vec<StepReport>,
+    pub duration: Duration,
+}
+
+/// `degraded` once any attempted step failed. A skipped step is not a failure:
+/// there was nothing to recover for that subsystem on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EpisodeStatus {
+    Recovered,
+    Degraded,
+}
+
+impl EpisodeStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EpisodeStatus::Recovered => "recovered",
+            EpisodeStatus::Degraded => "degraded",
+        }
+    }
+}
+
+impl EpisodeReport {
+    pub fn status(&self) -> EpisodeStatus {
+        if self
+            .steps
+            .iter()
+            .any(|step| matches!(step.outcome, StepOutcome::Failed(_)))
+        {
+            EpisodeStatus::Degraded
+        } else {
+            EpisodeStatus::Recovered
+        }
+    }
+
+    /// One line for the log: which signals, what each subsystem did, how long.
+    pub fn summary_line(&self) -> String {
+        let signals = self
+            .signals
+            .iter()
+            .map(|signal| signal.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        let steps = self
+            .steps
+            .iter()
+            .map(|step| format!("{}={}", step.subsystem, step.outcome.as_str()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "resume episode {} ({signals}) {} in {}ms: {steps}",
+            self.episode,
+            self.status().as_str(),
+            self.duration.as_millis(),
+        )
+    }
+
+    pub fn payload(&self) -> DesktopRecoveryPayload {
+        DesktopRecoveryPayload {
+            episode: self.episode,
+            status: self.status().as_str().to_string(),
+            signals: self
+                .signals
+                .iter()
+                .map(|signal| signal.as_str().to_string())
+                .collect(),
+            steps: self
+                .steps
+                .iter()
+                .map(|step| DesktopRecoveryStep {
+                    subsystem: step.subsystem.to_string(),
+                    outcome: step.outcome.as_str().to_string(),
+                    detail: step.outcome.detail().to_string(),
+                    duration_ms: step.duration.as_millis() as u64,
+                })
+                .collect(),
+            duration_ms: self.duration.as_millis() as u64,
+        }
+    }
+}
+
+/// The subsystems a resume has to put back, in the order they are attempted.
+///
+/// Behind a trait so the episode sequence and its aggregation can be tested
+/// without a keyboard child process, an audio device or a pill.
+pub trait RecoveryEffects {
+    fn recover_keyboard(&self) -> StepOutcome;
+    fn recover_audio(&self) -> StepOutcome;
+    fn recover_pill(&self) -> StepOutcome;
+}
+
+fn time_step(subsystem: &'static str, run: impl FnOnce() -> StepOutcome) -> StepReport {
+    let started = Instant::now();
+    let outcome = run();
+    let report = StepReport {
+        subsystem,
+        outcome,
+        duration: started.elapsed(),
+    };
+    match &report.outcome {
+        StepOutcome::Ok(detail) => log::info!(
+            "lifecycle: {} recovered in {}ms: {detail}",
+            report.subsystem,
+            report.duration.as_millis(),
+        ),
+        StepOutcome::Skipped(detail) => {
+            log::info!("lifecycle: {} skipped: {detail}", report.subsystem,)
+        }
+        StepOutcome::Failed(detail) => log::warn!(
+            "lifecycle: {} did not recover in {}ms: {detail}",
+            report.subsystem,
+            report.duration.as_millis(),
+        ),
+    }
+    report
+}
+
+/// Runs one episode's steps and returns what happened.
+pub fn run_episode<E: RecoveryEffects>(
+    effects: &E,
+    episode: u64,
+    signals: &[ResumeSignal],
+) -> EpisodeReport {
+    let started = Instant::now();
+    let signals = dedupe_signals(signals);
+    log::info!(
+        "lifecycle: resume episode {episode} starting ({})",
+        signals
+            .iter()
+            .map(|signal| signal.as_str())
+            .collect::<Vec<_>>()
+            .join(","),
+    );
+
+    let steps = vec![
+        time_step("keyboard", || effects.recover_keyboard()),
+        time_step("audio", || effects.recover_audio()),
+        time_step("pill", || effects.recover_pill()),
+    ];
+
+    let report = EpisodeReport {
+        episode,
+        signals,
+        steps,
+        duration: started.elapsed(),
+    };
+    match report.status() {
+        EpisodeStatus::Recovered => log::info!("lifecycle: {}", report.summary_line()),
+        EpisodeStatus::Degraded => log::warn!("lifecycle: {}", report.summary_line()),
+    }
+    report
+}
+
+fn dedupe_signals(signals: &[ResumeSignal]) -> Vec<ResumeSignal> {
+    let mut deduped: Vec<ResumeSignal> = Vec::with_capacity(signals.len());
+    for signal in signals {
+        if !deduped.contains(signal) {
+            deduped.push(*signal);
+        }
+    }
+    deduped
+}
+
+/// The production effects: the real keyboard listener and capture manager.
+struct AppEffects {
+    app: AppHandle,
+}
+
+impl RecoveryEffects for AppEffects {
+    fn recover_keyboard(&self) -> StepOutcome {
+        if crate::platform::get_hotkey_strategy()
+            != crate::platform::common::LISTENER_HOTKEY_STRATEGY
+        {
+            return StepOutcome::Skipped(
+                "this platform reads the hotkey without a keyboard listener".into(),
+            );
+        }
+        if !crate::platform::common::permission_authorized(
+            crate::platform::permissions::check_accessibility_permission(),
+        ) {
+            return StepOutcome::Skipped("accessibility permission is not authorized".into());
+        }
+        if let Err(error) = crate::platform::keyboard::start_key_listener(&self.app) {
+            return StepOutcome::Failed(format!("restarting the listener failed: {error}"));
+        }
+        // A spawned child is not a working hook: `rdev::grab` can fail inside it
+        // and the command still returns Ok. Ask the health machine instead.
+        let state = crate::platform::keyboard::await_proven_health(KEYBOARD_HEALTH_TIMEOUT);
+        if crate::platform::keyboard::health_proves_hook(state) {
+            StepOutcome::Ok(format!("restarted, health {}", state.as_str()))
+        } else {
+            StepOutcome::Failed(format!(
+                "restarted but the hook never proved itself, health {}",
+                state.as_str()
+            ))
+        }
+    }
+
+    fn recover_audio(&self) -> StepOutcome {
+        let Some(warm) = self
+            .app
+            .try_state::<std::sync::Arc<dyn crate::platform::WarmCapture>>()
+        else {
+            return StepOutcome::Skipped("no capture manager is registered".into());
+        };
+        match warm.recover_after_resume() {
+            crate::platform::AudioRecovery::Healthy => {
+                StepOutcome::Ok("the held stream is still delivering".into())
+            }
+            crate::platform::AudioRecovery::Reopened { reason } => {
+                StepOutcome::Ok(format!("reopened the held stream after {reason}"))
+            }
+            crate::platform::AudioRecovery::Released { reason } => StepOutcome::Ok(format!(
+                "released the held stream after {reason}; the next press opens a device"
+            )),
+            crate::platform::AudioRecovery::Idle => {
+                StepOutcome::Skipped("no capture stream is held".into())
+            }
+            crate::platform::AudioRecovery::Recording => {
+                StepOutcome::Skipped("a recording owns the device".into())
+            }
+            crate::platform::AudioRecovery::Unavailable { reason } => {
+                StepOutcome::Failed(format!("the microphone did not come back: {reason}"))
+            }
+        }
+    }
+
+    fn recover_pill(&self) -> StepOutcome {
+        match crate::overlay::restart_after_resume(&self.app) {
+            crate::platform::PillRestart::Restarted => {
+                StepOutcome::Ok("the process had exited and was replaced".into())
+            }
+            crate::platform::PillRestart::Skipped(reason) => StepOutcome::Skipped(reason.into()),
+            crate::platform::PillRestart::Failed(reason) => StepOutcome::Failed(reason),
+        }
+    }
+}
+
+fn signal_sender() -> &'static OnceLock<Sender<ResumeSignal>> {
+    static SENDER: OnceLock<Sender<ResumeSignal>> = OnceLock::new();
+    &SENDER
+}
+
+/// Starts the recovery worker. Idempotent.
+///
+/// Called from [`note_signal`] rather than from setup, so a signal can never
+/// arrive before the worker exists.
+pub fn install(app: &AppHandle) {
+    if signal_sender().get().is_some() {
+        return;
+    }
+    let (sender, receiver) = mpsc::channel();
+    if signal_sender().set(sender).is_err() {
+        return;
+    }
+    let effects = AppEffects { app: app.clone() };
+    let spawned = std::thread::Builder::new()
+        .name("mausvoice-resume".to_string())
+        .spawn(move || worker(effects, receiver));
+    if let Err(error) = spawned {
+        log::error!("lifecycle: could not spawn the resume worker: {error}");
+    }
+}
+
+/// Reports one wake signal. The worker decides whether it starts an episode.
+pub fn note_signal(app: &AppHandle, signal: ResumeSignal) {
+    install(app);
+    let Some(sender) = signal_sender().get() else {
+        log::error!(
+            "lifecycle: {} arrived with no resume worker; recovery was not attempted",
+            signal.as_str()
+        );
+        return;
+    };
+    log::info!("lifecycle: {} reported", signal.as_str());
+    if let Err(error) = sender.send(signal) {
+        log::error!("lifecycle: could not queue {}: {error}", signal.as_str());
+    }
+}
+
+fn worker(effects: AppEffects, receiver: Receiver<ResumeSignal>) {
+    let mut tracker = EpisodeTracker::default();
+    while let Ok(signal) = receiver.recv() {
+        let admission = tracker.admit(Instant::now());
+        let Admission::Start(episode) = admission else {
+            log::info!(
+                "lifecycle: {} joined the episode already in progress",
+                signal.as_str()
+            );
+            continue;
+        };
+
+        // Mark the start for the renderer before the steps run, because the
+        // dashboard refresh and its lifecycle bus read `desktop_resume` and
+        // should not wait for a device open.
+        if let Err(error) = effects.app.emit(EVT_DESKTOP_RESUME, ()) {
+            log::error!("lifecycle: failed to emit desktop_resume: {error}");
+        }
+
+        let mut signals = vec![signal];
+        while let Ok(next) = receiver.try_recv() {
+            signals.push(next);
+        }
+
+        // A panic in a step must not take the worker down with it: the next
+        // resume would then have no coordinator at all.
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run_episode(&effects, episode, &signals)
+        }));
+        tracker.finish();
+
+        match ran {
+            Ok(report) => {
+                if let Err(error) = effects.app.emit(EVT_DESKTOP_RECOVERY, report.payload()) {
+                    log::error!("lifecycle: failed to emit desktop_recovery: {error}");
+                }
+            }
+            Err(_) => log::error!(
+                "lifecycle: resume episode {episode} panicked; the coordinator is still running"
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        dedupe_signals, run_episode, Admission, EpisodeStatus, EpisodeTracker, RecoveryEffects,
+        ResumeSignal, StepOutcome, COALESCE_WINDOW,
+    };
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    fn tracker_and_clock() -> (EpisodeTracker, Instant) {
+        (EpisodeTracker::default(), Instant::now())
+    }
+
+    #[test]
+    fn the_first_signal_starts_an_episode() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(tracker.admit(now), Admission::Start(1));
+    }
+
+    #[test]
+    fn a_signal_during_the_episode_joins_it() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(tracker.admit(now), Admission::Start(1));
+        // Still running, a signal one second in.
+        assert_eq!(
+            tracker.admit(now + Duration::from_secs(1)),
+            Admission::Coalesce,
+        );
+    }
+
+    /// The reported defect: one wake produced an APM resume, a display-on and a
+    /// session unlock, each of which tore the listener down and spawned it again.
+    #[test]
+    fn the_three_signals_of_one_wake_produce_one_episode() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(tracker.admit(now), Admission::Start(1));
+        tracker.finish();
+        assert_eq!(
+            tracker.admit(now + Duration::from_millis(200)),
+            Admission::Coalesce
+        );
+        assert_eq!(
+            tracker.admit(now + Duration::from_millis(900)),
+            Admission::Coalesce
+        );
+    }
+
+    #[test]
+    fn a_signal_after_the_window_starts_the_next_episode() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(tracker.admit(now), Admission::Start(1));
+        tracker.finish();
+        assert_eq!(
+            tracker.admit(now + COALESCE_WINDOW + Duration::from_millis(1)),
+            Admission::Start(2),
+        );
+    }
+
+    /// A second wake while the first episode is still running belongs to it.
+    /// Starting a rival episode would put two keyboard restarts in flight.
+    #[test]
+    fn a_signal_while_the_episode_is_still_running_never_starts_a_second() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(tracker.admit(now), Admission::Start(1));
+        assert_eq!(
+            tracker.admit(now + COALESCE_WINDOW * 10),
+            Admission::Coalesce,
+            "an episode that has not finished is still the current one",
+        );
+    }
+
+    #[test]
+    fn episode_ids_increase_across_wakes() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(tracker.admit(now), Admission::Start(1));
+        tracker.finish();
+        assert_eq!(
+            tracker.admit(now + COALESCE_WINDOW + Duration::from_secs(1)),
+            Admission::Start(2),
+        );
+        tracker.finish();
+        assert_eq!(
+            tracker.admit(now + COALESCE_WINDOW + Duration::from_secs(120)),
+            Admission::Start(3),
+        );
+    }
+
+    #[test]
+    fn a_repeated_signal_is_reported_once() {
+        assert_eq!(
+            dedupe_signals(&[
+                ResumeSignal::ApmResume,
+                ResumeSignal::DisplayOn,
+                ResumeSignal::ApmResume,
+            ]),
+            vec![ResumeSignal::ApmResume, ResumeSignal::DisplayOn],
+        );
+    }
+
+    struct FakeEffects {
+        calls: Mutex<Vec<&'static str>>,
+        keyboard: StepOutcome,
+        audio: StepOutcome,
+        pill: StepOutcome,
+    }
+
+    impl FakeEffects {
+        fn new(keyboard: StepOutcome, audio: StepOutcome, pill: StepOutcome) -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                keyboard,
+                audio,
+                pill,
+            }
+        }
+
+        fn recorded(&self) -> Vec<&'static str> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl RecoveryEffects for FakeEffects {
+        fn recover_keyboard(&self) -> StepOutcome {
+            self.calls.lock().unwrap().push("keyboard");
+            self.keyboard.clone()
+        }
+
+        fn recover_audio(&self) -> StepOutcome {
+            self.calls.lock().unwrap().push("audio");
+            self.audio.clone()
+        }
+
+        fn recover_pill(&self) -> StepOutcome {
+            self.calls.lock().unwrap().push("pill");
+            self.pill.clone()
+        }
+    }
+
+    fn all_ok() -> FakeEffects {
+        FakeEffects::new(
+            StepOutcome::Ok("restarted, health healthy_grab".into()),
+            StepOutcome::Skipped("no capture stream is held".into()),
+            StepOutcome::Skipped("the pill process is still running".into()),
+        )
+    }
+
+    #[test]
+    fn every_subsystem_is_attempted_in_a_fixed_order() {
+        let effects = all_ok();
+        let report = run_episode(&effects, 4, &[ResumeSignal::ApmResume]);
+        assert_eq!(effects.recorded(), vec!["keyboard", "audio", "pill"]);
+        assert_eq!(
+            report
+                .steps
+                .iter()
+                .map(|step| step.subsystem)
+                .collect::<Vec<_>>(),
+            vec!["keyboard", "audio", "pill"],
+        );
+    }
+
+    #[test]
+    fn one_failed_step_degrades_the_episode_and_the_rest_still_run() {
+        let effects = FakeEffects::new(
+            StepOutcome::Failed("restarted but the hook never proved itself".into()),
+            StepOutcome::Ok("the held stream is still delivering".into()),
+            StepOutcome::Ok("the process had exited and was replaced".into()),
+        );
+        let report = run_episode(&effects, 7, &[ResumeSignal::ApmResume]);
+        assert_eq!(report.status(), EpisodeStatus::Degraded);
+        assert!(
+            effects.recorded().contains(&"pill"),
+            "a failed keyboard step must not stop the remaining subsystems",
+        );
+    }
+
+    #[test]
+    fn a_skipped_step_is_not_a_failure() {
+        let effects = FakeEffects::new(
+            StepOutcome::Skipped("accessibility permission is not authorized".into()),
+            StepOutcome::Skipped("no capture stream is held".into()),
+            StepOutcome::Skipped("the macOS pill runs inside the app process".into()),
+        );
+        assert_eq!(
+            run_episode(&effects, 1, &[ResumeSignal::SessionUnlock]).status(),
+            EpisodeStatus::Recovered,
+        );
+    }
+
+    #[test]
+    fn the_report_carries_the_episode_signals_and_status() {
+        let effects = all_ok();
+        let report = run_episode(
+            &effects,
+            9,
+            &[ResumeSignal::ApmResume, ResumeSignal::DisplayOn],
+        );
+        let payload = report.payload();
+        assert_eq!(payload.episode, 9);
+        assert_eq!(payload.status, "recovered");
+        assert_eq!(payload.signals, vec!["apm_resume", "display_on"]);
+        assert_eq!(payload.steps.len(), 3);
+        assert_eq!(payload.steps[0].subsystem, "keyboard");
+        assert_eq!(payload.steps[0].outcome, "ok");
+        assert_eq!(payload.steps[1].outcome, "skipped");
+    }
+
+    #[test]
+    fn the_summary_line_names_the_signals_and_every_subsystem() {
+        let effects = FakeEffects::new(
+            StepOutcome::Failed("restarted but the hook never proved itself".into()),
+            StepOutcome::Ok("reopened the held stream after no longer available".into()),
+            StepOutcome::Failed("the pill did not report ready".into()),
+        );
+        let report = run_episode(&effects, 12, &[ResumeSignal::SessionUnlock]);
+        let line = report.summary_line();
+        assert!(line.contains("resume episode 12"), "{line}");
+        assert!(line.contains("session_unlock"), "{line}");
+        assert!(line.contains("degraded"), "{line}");
+        assert!(line.contains("keyboard=failed"), "{line}");
+        assert!(line.contains("audio=ok"), "{line}");
+        assert!(line.contains("pill=failed"), "{line}");
+    }
+}

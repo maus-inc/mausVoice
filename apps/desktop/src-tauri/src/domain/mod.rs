@@ -5,6 +5,7 @@ pub mod conversation;
 pub mod daily_word_activity;
 pub mod hotkey;
 pub mod keyboard;
+pub mod lifecycle;
 pub mod monitor;
 pub mod overlay;
 pub mod paired_remote_device;
@@ -29,6 +30,7 @@ pub use keyboard::{
     KeyboardListenerHealthPayload, KeysHeldPayload, EVT_DESKTOP_RESUME,
     EVT_KEYBOARD_LISTENER_HEALTH, EVT_KEYS_HELD,
 };
+pub use lifecycle::{DesktopRecoveryPayload, DesktopRecoveryStep, EVT_DESKTOP_RECOVERY};
 pub use monitor::{MonitorAtCursor, OverlayAnchor, ScreenVisibleArea};
 pub use overlay::{OverlayPhase, OverlayPhasePayload, PillWindowSize, EVT_OVERLAY_PHASE};
 pub use paired_remote_device::PairedRemoteDevice;

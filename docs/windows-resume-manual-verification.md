@@ -1,0 +1,123 @@
+# Manual verification of resume recovery on Windows
+
+Issue #456 requires a person with Windows hardware to run this. Nothing in this
+repository proves Windows sleep, hibernation or lock recovery, because the tests and the
+review of #456 ran on Linux. Compilation of the Windows-gated code by the
+`rust-windows-gated` job is not recovery evidence either.
+
+Run this against an installed build from CI, not a local debug binary, so the pill
+sidecar and the transcription binaries are the ones a user gets.
+
+## Before you start
+
+1. Install the build under test and launch it.
+2. Open the log directory, `%LOCALAPPDATA%\com.mausinc.desktop\logs`. The app writes one
+   file per launch named `mausvoice_<date>_<time>.log` and keeps the last ten. Recovery
+   lines are logged at info level, which is the default, so nothing has to be turned on.
+   Set `MAUSVOICE_LOG=debug` before launching when a step needs more detail.
+3. Pick the microphone you want to test with in Settings, Audio. Note its name.
+4. Set the hotkey to a combination you can press one-handed.
+5. Unplug every second microphone and webcam with a built-in microphone, so a device
+   change mid-test is unambiguous.
+
+## What a successful episode looks like
+
+After every wake, watch the log for four lines in this order, once per episode. Each
+line below is the message part, and the app prefixes every line with
+`[date][time][level][target]`.
+
+```
+lifecycle: WM_POWERBROADCAST resume (event=18)
+lifecycle: apm_resume reported
+lifecycle: keyboard recovered in 640ms: restarted, health healthy_grab
+lifecycle: resume episode 1 (apm_resume) recovered in 693ms: keyboard=ok, audio=ok, pill=skipped
+```
+
+Search the log file for `lifecycle: resume episode` to find every episode in a session.
+
+Read them as follows.
+
+- `episode 1 (...) recovered` and every step `ok` or `skipped` means the resume was
+  handled. `degraded` means a step tried and failed, and the step line above it names
+  which one.
+- `display_on` in the signal list means the only proof of the wake was the console
+  display. `apm_resume` and `session_unlock` are direct signals.
+- `audio=skipped` with `no capture stream is held` is normal when the keep-ready hold is
+  off or expired. `audio=ok` with `the held stream is still delivering` means the device
+  survived.
+- `pill=skipped` with `the pill process is still running` is the normal line, and it means
+  the pill survived the suspend. `pill=ok` with `the process had exited and was replaced`
+  means the child died and the app brought a new one up; the line above it reads
+  `Native pill overlay restarted after its process exited`. `pill=skipped` with
+  `this launch has no native pill process` or `the native pill was unavailable at startup`
+  is expected on a machine where the pill never started, and the review window is the
+  composer there.
+- Two episodes for one wake is a defect. The second should have folded into the first
+  within three seconds.
+
+## Power-state scenarios
+
+Run every scenario. After each one, run the post-resume checks below before the next
+scenario.
+
+1. **Normal sleep, then resume.** Press the power button once, or Start, Power, Sleep.
+   Wake with the power button.
+2. **Hibernation, then restore.** Start, Power, Hibernate. Power the machine back on.
+   `hibernate /hibernate on` first if the menu entry is missing.
+3. **Repeated cycles.** Sleep and resume ten times in a row, waiting about five seconds
+   between. Then press the hotkey. Ten episodes are expected, and no more than ten.
+4. **Sleep while idle.** Leave the app on the dashboard with no dictation for a minute,
+   then sleep and resume.
+5. **Sleep while minimised.** Minimise to the tray, sleep, resume, then restore from the
+   tray icon.
+6. **Sleep while the pill is active.** Start a dictation, and while the pill is showing
+   hit Sleep from the Start menu. Resume, then finish the dictation.
+6b. **Pill killed, then sleep.** Open Task Manager, find the pill process
+   (`mausvoice-pill.exe`) under Details, end it, and confirm the pill window disappears.
+   Sleep and resume. Expect `pill=ok`, the restart line above it, and a pill on the next
+   hotkey press. This is the case a resume alone can repair, so it is the one to run.
+6c. **Pill killed with no sleep.** End the pill process and then press the hotkey without
+   sleeping. The review opens in the composer, and the log has no episode, because a
+   resume is the only trigger. Record it as the known behaviour rather than a defect.
+7. **Sleep with the microphone keep-ready hold on.** Enable the keep-ready setting,
+   dictate once so a stream is held, sleep, resume. Expect `audio=ok` and either the
+   stream still delivering or one reopen.
+8. **Lock, then unlock.** Windows key, L. Unlock with your password or PIN.
+9. **Resume with the configured microphone still connected.** This is the case in
+   scenario 1. Confirm the log names the same microphone as before the sleep.
+10. **Resume after the device changed.** Sleep. While suspended, unplug the microphone.
+    Resume. Expect `audio=ok` or `degraded` and never a stream that reports itself ready
+    while it records silence.
+
+## Post-resume checks
+
+For each scenario, in this order.
+
+1. Press the hotkey once. The pill appears within a second and the level meter moves
+   when you speak. If the pill was replaced, the first press after the resume is also
+   where a replacement that never reported ready would show up as a composer window
+   instead.
+2. Press it again to stop. A transcript arrives, or a clear error appears.
+3. Play the recording feedback tone. If the tone is silent, the audio step failed even
+   when the transcript arrived.
+4. Open the dashboard from the tray icon. Switch pages. The window redraws and responds.
+5. Right-click the tray icon and use one context-menu action, for example Settings.
+6. Click the pill while it is showing and confirm it reacts.
+7. Quit from the tray menu, then relaunch. The app starts normally and keeps your
+   microphone and hotkey settings.
+
+## Both hotkey strategies
+
+Repeat scenarios 1 and 8 with the bridge strategy if the build supports it. With the
+bridge strategy the keyboard step reports `skipped: this platform reads the hotkey
+without a keyboard listener`, which is correct, and the hotkey still has to work after
+the resume.
+
+## Recording the result
+
+For each scenario, note the episode line, the signal list, the step outcomes including
+`pill`, and whether the post-resume checks passed. A scenario that produced `degraded` is useful
+evidence: attach the log lines around it, which name the subsystem and its reason.
+
+Do not attach a log that contains dictated audio, transcripts or device identifiers
+beyond the microphone name you chose.
