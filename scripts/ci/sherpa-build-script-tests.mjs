@@ -152,6 +152,9 @@ const REQUIRED_TESTS = [
   // the tree's bytes fixed and moves only a file boundary.
   "tests::a_forged_tree_is_not_accepted_as_the_tree_whose_digest_it_carries",
   "tests::moving_a_byte_across_a_file_boundary_changes_the_digest",
+  // A symlink is what the linker follows, so it has to be in the digest.
+  "tests::digest_covers_a_symlink_target",
+  "tests::digest_does_not_read_a_file_and_a_symlink_as_the_same_entry",
   // The wiring: whether a cache hit is taken at all.
   "tests::a_tampered_extracted_tree_is_not_reused",
   "tests::a_tree_with_no_recorded_digest_is_not_reused",
@@ -483,7 +486,6 @@ function capture(label, command, args, options) {
  */
 function stageProbeCrate(workDir) {
   const crateDir = join(workDir, "crate");
-  const targetDir = join(workDir, "target");
   mkdirSync(crateDir, { recursive: true });
   copyFileSync(manifest, join(crateDir, "Cargo.toml"));
   copyFileSync(buildRs, join(crateDir, "build.rs"));
@@ -516,7 +518,7 @@ function stageProbeCrate(workDir) {
   // the pin in so rustup resolves the same channel here that it resolves for the rest
   // of the repository.
   stageToolchainPin(crateDir);
-  return { crateDir, targetDir, seedLock };
+  return { crateDir, seedLock };
 }
 
 // Ladder of attempts, most constrained first. Each rung differs in exactly one
@@ -581,18 +583,33 @@ function runProbeAttempt(attempt, { crateDir, targetDir, home }) {
   };
 }
 
+/**
+ * One target directory per rung. A shared one accumulates a `build/<pkg>-<hash>`
+ * directory from every rung, so a rung that failed after compiling its build
+ * script left a second candidate behind and the lookup then refused with "found
+ * 2", which names the wrong cause.
+ */
+export function attemptTargetDir(workDir, index) {
+  return join(workDir, `target-${index}`);
+}
+
 function probeBuild(workDir) {
   const staged = stageProbeCrate(workDir);
   const homes = candidateCargoHomes();
   const home = resolveCargoHome(homes);
   const failures = [];
-  for (const attempt of buildAttempts()) {
-    const { result, log } = runProbeAttempt(attempt, { ...staged, home });
+  for (const [index, attempt] of buildAttempts().entries()) {
+    const targetDir = attemptTargetDir(workDir, index);
+    const { result, log } = runProbeAttempt(attempt, {
+      crateDir: staged.crateDir,
+      targetDir,
+      home,
+    });
     if (result.status === 0) {
       return {
         output: log,
         crateDir: staged.crateDir,
-        targetDir: staged.targetDir,
+        targetDir,
       };
     }
     failures.push({ note: attempt.note, status: result.status, log });
