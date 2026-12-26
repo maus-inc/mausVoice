@@ -80,11 +80,14 @@ describe("BouncyTooltip", () => {
     expect(css).toContain("color:var(--app-palette-text-primary)");
     expect(css).toContain("border-bottom:8px solid var(--app-palette-level1)");
     expect(css).not.toContain("primary-contrastText");
-    // Hairline + soft lift (ink shadows) for the light scheme, plus the dark
-    // scheme override (white hairline, deeper shadows) so the bubble stays
-    // legible on dark surfaces — both variants are emitted.
-    expect(css).toContain("inset 0 0 0 1px rgba(28, 29, 32, 0.08)");
-    expect(css).toContain("inset 0 0 0 1px rgba(255, 255, 255, 0.1)");
+    // The hairline ring and the two-stop lift come from the tooltip token, so
+    // every layer reads a registered colour and the bubble fades with the
+    // palette. Asserting the variable, not a literal, is the contract: a
+    // literal here is the snap this token exists to remove.
+    expect(css).toContain(
+      "box-shadow:inset 0px 0px 0px 1px var(--app-shadow-tooltip-surface-1)",
+    );
+    expect(css).toContain("0px 8px 20px var(--app-shadow-tooltip-surface-3)");
     // Bubble radius rides the theme's shape scale (one step = 14px), the
     // same rounding every Paper chip in the app gets.
     expect(css).toContain("border-radius:var(--app-shape-borderRadius)");

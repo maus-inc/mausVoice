@@ -7,11 +7,33 @@ import {
   parseShadowLayers,
   premiumSurface,
   raisedEdge,
+  shadowRecipes,
+  shadowColorVariables,
   switchThumb,
   switchTrack,
   titleBarShadow,
   type ShadowLayer,
 } from "./shadows";
+
+/** The recipes the variables carry. The exported tokens are `var()` references. */
+const surface = {
+  light: {
+    rest: shadowRecipes.rest.light,
+    hover: shadowRecipes.hover.light,
+    active: shadowRecipes.active.light,
+    selected: shadowRecipes.selected.light,
+  },
+  dark: {
+    rest: shadowRecipes.rest.dark,
+    hover: shadowRecipes.hover.dark,
+    active: shadowRecipes.active.dark,
+    selected: shadowRecipes.selected.dark,
+  },
+} as const;
+const rim = shadowRecipes.rim;
+const titleBar = shadowRecipes.titleBar;
+const accentRecipe = shadowRecipes.accent;
+const raisedRecipe = shadowRecipes.raised;
 
 /**
  * Contract tests for the layered-surface shadow language (DESIGN.md:
@@ -96,8 +118,8 @@ describe("premiumSurface: one language, two modes", () => {
   it.each(states)(
     "%s has the same emboss rows and drop stops in both modes",
     (state) => {
-      const light = parseShadowLayers(premiumSurface.light[state]);
-      const dark = parseShadowLayers(premiumSurface.dark[state]);
+      const light = parseShadowLayers(surface.light[state]);
+      const dark = parseShadowLayers(surface.dark[state]);
       // Layer order is stable: emboss insets first, drops after.
       expect(light.map((layer) => layer.inset)).toEqual(
         dark.map((layer) => layer.inset),
@@ -105,15 +127,15 @@ describe("premiumSurface: one language, two modes", () => {
       // Emboss rows: 1px crisp rim + 2px halo, always from the top. Active
       // leads with the press inset instead, so the rim is second there.
       for (const mode of modes) {
-        const ls = insets(premiumSurface[mode][state]);
+        const ls = insets(surface[mode][state]);
         const rim = ls[state === "active" ? 1 : 0];
         const other = ls[state === "active" ? 0 : 1];
         expect([rim.offsetX, rim.offsetY, rim.blur]).toEqual([0, 1, 0]);
         expect([other.offsetX, other.offsetY]).toEqual([0, 2]);
       }
       // Drop stops mirror each other exactly (A16).
-      expect(geometry(drops(premiumSurface.light[state]))).toEqual(
-        geometry(drops(premiumSurface.dark[state])),
+      expect(geometry(drops(surface.light[state]))).toEqual(
+        geometry(drops(surface.dark[state])),
       );
     },
   );
@@ -121,10 +143,10 @@ describe("premiumSurface: one language, two modes", () => {
   it("pins the tuned alphas per state and mode", () => {
     for (const mode of modes) {
       for (const state of states) {
-        expect(alphas(insets(premiumSurface[mode][state]))).toEqual(
+        expect(alphas(insets(surface[mode][state]))).toEqual(
           embossAlphas[mode][state],
         );
-        expect(alphas(drops(premiumSurface[mode][state]))).toEqual(
+        expect(alphas(drops(surface[mode][state]))).toEqual(
           dropAlphas[mode][state],
         );
       }
@@ -134,10 +156,10 @@ describe("premiumSurface: one language, two modes", () => {
   it.each(states)(
     "%s casts neutral ink in light and neutral black in dark",
     (state) => {
-      for (const drop of drops(premiumSurface.light[state])) {
+      for (const drop of drops(surface.light[state])) {
         expect(rgb(drop)).toBe("28, 29, 32");
       }
-      for (const drop of drops(premiumSurface.dark[state])) {
+      for (const drop of drops(surface.dark[state])) {
         expect(rgb(drop)).toBe("0, 0, 0");
       }
     },
@@ -146,20 +168,20 @@ describe("premiumSurface: one language, two modes", () => {
   it("emboss rows are white in both modes; the press inset uses the scheme ink", () => {
     for (const mode of modes) {
       for (const state of states) {
-        const ls = insets(premiumSurface[mode][state]);
+        const ls = insets(surface[mode][state]);
         expect(rgb(ls[state === "active" ? 1 : 0])).toBe("255, 255, 255");
       }
     }
-    expect(rgb(insets(premiumSurface.light.active)[0])).toBe("28, 29, 32");
-    expect(rgb(insets(premiumSurface.dark.active)[0])).toBe("0, 0, 0");
+    expect(rgb(insets(surface.light.active)[0])).toBe("28, 29, 32");
+    expect(rgb(insets(surface.dark.active)[0])).toBe("0, 0, 0");
   });
 
   it("ramps per state like dark: hover lifts, active collapses, selected is heaviest", () => {
     for (const mode of modes) {
-      const rest = alphas(drops(premiumSurface[mode].rest));
-      const hover = alphas(drops(premiumSurface[mode].hover));
-      const active = alphas(drops(premiumSurface[mode].active));
-      const selected = alphas(drops(premiumSurface[mode].selected));
+      const rest = alphas(drops(surface[mode].rest));
+      const hover = alphas(drops(surface[mode].hover));
+      const active = alphas(drops(surface[mode].active));
+      const selected = alphas(drops(surface[mode].selected));
       expect(rest).toHaveLength(3);
       expect(hover).toHaveLength(3);
       expect(active).toHaveLength(1);
@@ -174,8 +196,8 @@ describe("premiumSurface: one language, two modes", () => {
 
 describe("titleBarShadow", () => {
   it("shares one structure across modes: a bottom rim and no drop", () => {
-    const light = parseShadowLayers(titleBarShadow.light);
-    const dark = parseShadowLayers(titleBarShadow.dark);
+    const light = parseShadowLayers(titleBar.light);
+    const dark = parseShadowLayers(titleBar.dark);
     expect(geometry(light)).toEqual(geometry(dark));
     // No drop layer in either mode. The bar is the plane the content is
     // recessed into, so it must not throw a shadow down onto that content.
@@ -185,7 +207,7 @@ describe("titleBarShadow", () => {
 
   it("pins the tuned alphas and catches white light in both modes", () => {
     for (const mode of modes) {
-      const layers = parseShadowLayers(titleBarShadow[mode]);
+      const layers = parseShadowLayers(titleBar[mode]);
       expect(alphas(layers)).toEqual(titleBarAlphas[mode]);
       expect(rgb(layers[0])).toBe("255, 255, 255");
     }
@@ -194,17 +216,17 @@ describe("titleBarShadow", () => {
 
 describe("insetRim", () => {
   it("is the emboss premiumSurface rests on, so the two cannot drift", () => {
-    expect(parseShadowLayers(insetRim.light)).toEqual(
-      insets(premiumSurface.light.rest).slice(0, 2),
+    expect(parseShadowLayers(rim.light)).toEqual(
+      insets(surface.light.rest).slice(0, 2),
     );
-    expect(parseShadowLayers(insetRim.dark)).toEqual(
-      insets(premiumSurface.dark.rest).slice(0, 2),
+    expect(parseShadowLayers(rim.dark)).toEqual(
+      insets(surface.dark.rest).slice(0, 2),
     );
   });
 
   it("is a rim only, with nothing falling outside the surface", () => {
     for (const mode of modes) {
-      const layers = parseShadowLayers(insetRim[mode]);
+      const layers = parseShadowLayers(rim[mode]);
       expect(layers.every((layer) => layer.inset)).toBe(true);
       expect(geometry(layers)).toEqual([
         [0, 1, 0],
@@ -217,7 +239,7 @@ describe("insetRim", () => {
 describe("raisedEdge", () => {
   it("casts sideways toward the content it stands beside", () => {
     for (const mode of modes) {
-      const raised = parseShadowLayers(raisedEdge[mode]);
+      const raised = parseShadowLayers(raisedRecipe[mode]);
       // The rail's first stop is a plain vertical contact shadow; only its
       // widening ambients lean out toward the page.
       expect(raised[0].offsetX).toBe(0);
@@ -235,9 +257,9 @@ describe("raisedEdge", () => {
     const ink = { light: "28, 29, 32", dark: "0, 0, 0" };
 
     for (const mode of modes) {
-      const layers = parseShadowLayers(raisedEdge[mode]);
+      const layers = parseShadowLayers(raisedRecipe[mode]);
       expect(alphas(layers)).toHaveLength(
-        alphas(parseShadowLayers(raisedEdge[otherMode(mode)])).length,
+        alphas(parseShadowLayers(raisedRecipe[otherMode(mode)])).length,
       );
       expect(layers.length).toBeGreaterThan(1);
       for (const layer of layers) {
@@ -248,7 +270,7 @@ describe("raisedEdge", () => {
 
   it("widens and softens outward in both modes, so the near edge is the contact", () => {
     for (const mode of modes) {
-      const blur = parseShadowLayers(raisedEdge[mode]).map(
+      const blur = parseShadowLayers(raisedRecipe[mode]).map(
         (layer) => layer.blur,
       );
       expect(blur.length).toBeGreaterThanOrEqual(2);
@@ -263,7 +285,7 @@ describe("accentSurface", () => {
   it.each(modes)(
     "%s keeps the emboss and casts the accent as its drop",
     (mode) => {
-      const layers = parseShadowLayers(accentSurface[mode]);
+      const layers = parseShadowLayers(accentRecipe[mode]);
       expect(alphas(layers)).toEqual(accentAlphas[mode]);
       expect(layers.map((layer) => layer.inset)).toEqual([true, true, false]);
       expect(rgb(layers[2])).toBe(
@@ -341,6 +363,51 @@ describe("theme.ts consumers", () => {
         tokenValues.has(value),
         `ad-hoc shadow in theme.ts: ${value}`,
       ).toBe(true);
+    }
+  });
+
+  it("paints every shadow token from registered layer colours", () => {
+    for (const token of [
+      ...Object.values(premiumSurface.light),
+      ...Object.values(premiumSurface.dark),
+      accentSurface.light,
+      accentSurface.dark,
+      ...Object.values(titleBarShadow),
+      ...Object.values(switchThumb),
+      ...Object.values(switchTrack),
+      ...Object.values(raisedEdge),
+      ...Object.values(insetRim),
+    ]) {
+      const referenced = [...token.matchAll(/var\((--[a-z0-9-]+)\)/g)].map(
+        (match) => match[1],
+      );
+      expect(referenced.length, `no layer colours in ${token}`).toBeGreaterThan(
+        0,
+      );
+      for (const variable of referenced) {
+        expect(
+          shadowColorVariables.some((entry) => entry.name === variable),
+          `unregistered layer colour ${variable}`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("keeps one geometry per shadow across both schemes", () => {
+    for (const key of Object.keys(
+      shadowRecipes,
+    ) as (keyof typeof shadowRecipes)[]) {
+      const light = parseShadowLayers(shadowRecipes[key].light);
+      const dark = parseShadowLayers(shadowRecipes[key].dark);
+      expect(dark.length, `layer count for ${key}`).toBe(light.length);
+      light.forEach((layer, index) => {
+        expect(dark[index].inset).toBe(layer.inset);
+        expect(dark[index].offsetX).toBe(layer.offsetX);
+        expect(dark[index].offsetY).toBe(layer.offsetY);
+        expect(dark[index].spread, `${key} layer ${index} spread`).toBe(
+          layer.spread,
+        );
+      });
     }
   });
 });

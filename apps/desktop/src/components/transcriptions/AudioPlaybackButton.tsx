@@ -8,7 +8,7 @@ import {
   spinContinuous,
   springPop,
 } from "../../styles/motion";
-import { accent, ink, onDark } from "../../styles/palette";
+import { accent, inkVar } from "../../styles/palette";
 
 type AudioPlaybackButtonProps = {
   isPlaying: boolean;
@@ -70,18 +70,18 @@ export const AudioPlaybackButton = ({
         p: 0,
         flexShrink: 0,
         borderRadius: "50%",
-        color: ink(0.8),
+        color: inkVar(0.8),
         transition: `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
         "&:hover": {
-          backgroundColor: ink(0.07),
-          color: ink(1),
+          backgroundColor: inkVar(0.07),
+          color: inkVar(1),
         },
         "&:active": {
           transform: "scale(0.94)",
-          backgroundColor: ink(0.12),
+          backgroundColor: inkVar(0.12),
         },
         "&.Mui-disabled": {
-          color: ink(0.3),
+          color: inkVar(0.3),
         },
         "&.Mui-focusVisible": {
           outline: "2px solid",
@@ -89,16 +89,16 @@ export const AudioPlaybackButton = ({
           outlineOffset: "2px",
         },
         ...theme.applyStyles("dark", {
-          color: onDark(0.85),
+          color: inkVar(0.85),
           "&:hover": {
-            backgroundColor: onDark(0.08),
-            color: onDark(1),
+            backgroundColor: inkVar(0.08),
+            color: inkVar(1),
           },
           "&:active": {
-            backgroundColor: onDark(0.14),
+            backgroundColor: inkVar(0.14),
           },
           "&.Mui-disabled": {
-            color: onDark(0.3),
+            color: inkVar(0.3),
           },
         }),
       })}

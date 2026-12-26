@@ -1,31 +1,24 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const platformState = vi.hoisted(() => ({ value: "win32" as string }));
 const motionState = vi.hoisted(() => ({ reduced: false }));
-
-vi.mock("./env.utils", () => ({
-  getPlatform: () => platformState.value,
-}));
 
 import {
   changeThemeScheme,
+  installThemeCrossfadeProperties,
   installThemeSchemeGuard,
-  isThemeCrossfadeActive,
+  THEME_ANIMATE_ATTRIBUTE,
   THEME_CROSSFADE_ATTRIBUTE,
   THEME_CROSSFADE_DURATION_MS,
-  THEME_CROSSFADE_PROPERTIES,
+  THEME_CROSSFADE_LITERAL_PROPERTIES,
+  THEME_CROSSFADE_PROPERTY_LIST,
+  THEME_CROSSFADE_VARIABLES,
   THEME_SNAP_ATTRIBUTE,
 } from "./theme-transition.utils";
 
 const SCHEME_ATTRIBUTE = "data-mui-color-scheme";
 const root = () => document.documentElement;
-
-// jsdom has no View Transition API. Tests install a stub through this optional
-// slot, which keeps the real `ViewTransition` type out of the fixtures.
-type ViewTransitionDocument = { startViewTransition?: unknown };
-const viewTransitionDocument = (): ViewTransitionDocument =>
-  document as unknown as ViewTransitionDocument;
+const windowOpen = () => root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE);
 
 const stubMatchMedia = () => {
   window.matchMedia = ((query: string) => ({
@@ -36,258 +29,249 @@ const stubMatchMedia = () => {
   })) as unknown as typeof window.matchMedia;
 };
 
-const stubViewTransition = (
-  readyRejects: boolean,
-): ReturnType<typeof vi.fn> => {
-  const startViewTransition = vi.fn((update: () => void) => {
-    update();
-    return {
-      ready: readyRejects
-        ? Promise.reject(new DOMException("skipped", "AbortError"))
-        : Promise.resolve(),
-      finished: Promise.resolve(),
-      updateCallbackDone: Promise.resolve(),
-    };
-  });
-  viewTransitionDocument().startViewTransition = startViewTransition;
-  return startViewTransition;
+/** jsdom has no TransitionEvent constructor. The listener only reads the name. */
+const runTransition = (propertyName: string) => {
+  const event = new Event("transitionrun");
+  Object.defineProperty(event, "propertyName", { value: propertyName });
+  document.dispatchEvent(event);
 };
 
-const clearViewTransition = () => {
-  delete viewTransitionDocument().startViewTransition;
+const setAttributeSpy = () => {
+  const events: string[] = [];
+  const realSet = root().setAttribute.bind(root());
+  vi.spyOn(root(), "setAttribute").mockImplementation((name, value) => {
+    if (name === THEME_SNAP_ATTRIBUTE) events.push("snap-on");
+    if (name === THEME_ANIMATE_ATTRIBUTE) events.push("animate-on");
+    realSet(name, value);
+  });
+  vi.spyOn(root(), "removeAttribute").mockImplementation((name) => {
+    if (name === THEME_SNAP_ATTRIBUTE) events.push("snap-off");
+    if (name === THEME_ANIMATE_ATTRIBUTE) events.push("animate-off");
+    HTMLElement.prototype.removeAttribute.call(root(), name);
+  });
+  return events;
 };
 
 beforeEach(() => {
   vi.useFakeTimers();
-  platformState.value = "win32";
   motionState.reduced = false;
   stubMatchMedia();
-  clearViewTransition();
-  // Module state (the open window) outlives a test. A non-animated change ends
-  // any window a previous test left open, then the attributes are cleared.
+  // Module state (an open window and its timers) outlives a test. A
+  // non-animated change closes any window a previous test left open, then the
+  // attributes are cleared.
   changeThemeScheme(() => {}, { animate: false });
   root().removeAttribute(THEME_SNAP_ATTRIBUTE);
+  root().removeAttribute(THEME_ANIMATE_ATTRIBUTE);
 });
 
 afterEach(() => {
   vi.useRealTimers();
-  clearViewTransition();
   vi.restoreAllMocks();
 });
 
 describe("changeThemeScheme", () => {
   it("snaps keyboard-invoked choices without opening a crossfade window", () => {
+    const events = setAttributeSpy();
     const apply = vi.fn();
 
     changeThemeScheme(apply, { animate: false });
 
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(false);
-    expect(isThemeCrossfadeActive()).toBe(false);
+    expect(windowOpen()).toBe(false);
+    expect(events).toEqual(["animate-off", "snap-on", "snap-off"]);
+    expect(root().hasAttribute(THEME_ANIMATE_ATTRIBUTE)).toBe(false);
   });
 
-  it("opens the CSS crossfade window for a pointer choice and closes it after the duration", () => {
+  it("arms the palette transition for a pointer choice and opens the literal window", () => {
+    const events = setAttributeSpy();
     const apply = vi.fn();
 
     changeThemeScheme(apply, { animate: true });
 
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(true);
-    expect(isThemeCrossfadeActive()).toBe(true);
-
-    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS - 1);
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(true);
-
-    vi.advanceTimersByTime(1);
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(false);
-    expect(isThemeCrossfadeActive()).toBe(false);
+    expect(windowOpen()).toBe(true);
+    expect(root().hasAttribute(THEME_ANIMATE_ATTRIBUTE)).toBe(true);
+    expect(events).toEqual(["animate-on"]);
   });
 
-  it("keeps the newest window open when toggles repeat quickly", () => {
+  it("closes the window after the duration plus its settle grace", () => {
+    changeThemeScheme(() => {}, { animate: true });
+
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS);
+    expect(windowOpen()).toBe(true);
+
+    vi.advanceTimersByTime(60);
+    expect(windowOpen()).toBe(false);
+  });
+
+  it("keeps the window open while a border transition is still starting", () => {
+    changeThemeScheme(() => {}, { animate: true });
+
+    // The scheme re-render can delay the style pass that starts the border
+    // transitions. The window must follow them, not the call that caused them.
+    // `transitionrun` names the longhand that started, not the shorthand, so a
+    // shorthand here would pass against a listener that never fires.
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS - 10);
+    runTransition("border-bottom-color");
+
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS);
+    expect(windowOpen()).toBe(true);
+
+    vi.advanceTimersByTime(60);
+    expect(windowOpen()).toBe(false);
+  });
+
+  it("keeps the window open while a shadow transition is still starting", () => {
+    changeThemeScheme(() => {}, { animate: true });
+
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS - 10);
+    runTransition("box-shadow");
+
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS);
+    expect(windowOpen()).toBe(true);
+  });
+
+  it("ignores transitions the palette variables already drive", () => {
+    changeThemeScheme(() => {}, { animate: true });
+
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS - 10);
+    runTransition("background-color");
+    runTransition("color");
+
+    vi.advanceTimersByTime(70);
+    expect(windowOpen()).toBe(false);
+  });
+
+  it("caps the window even when transitions keep restarting", () => {
+    changeThemeScheme(() => {}, { animate: true });
+
+    for (let elapsed = 0; elapsed < 1900; elapsed += 100) {
+      vi.advanceTimersByTime(100);
+      runTransition("border-top-color");
+    }
+
+    vi.advanceTimersByTime(100);
+    expect(windowOpen()).toBe(false);
+  });
+
+  it("keeps the newest window open when choices repeat quickly", () => {
     changeThemeScheme(() => {}, { animate: true });
     vi.advanceTimersByTime(100);
     changeThemeScheme(() => {}, { animate: true });
 
-    // The first window would have closed at the crossfade duration. It must not close the second.
-    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS - 100);
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(true);
+    // The first window would have closed at the crossfade duration. It must not
+    // close the second one.
+    vi.advanceTimersByTime(THEME_CROSSFADE_DURATION_MS);
+    expect(windowOpen()).toBe(true);
 
-    vi.advanceTimersByTime(100);
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(false);
-    expect(isThemeCrossfadeActive()).toBe(false);
+    vi.advanceTimersByTime(60);
+    expect(windowOpen()).toBe(false);
   });
 
-  it("ends an open crossfade when a keyboard choice arrives mid-window", () => {
+  it("applies every repeated choice in order so the newest scheme wins", () => {
+    const applied: string[] = [];
+
+    changeThemeScheme(() => applied.push("dark"), { animate: true });
+    changeThemeScheme(() => applied.push("light"), { animate: true });
+    changeThemeScheme(() => applied.push("dark"), { animate: true });
+
+    expect(applied).toEqual(["dark", "light", "dark"]);
+    expect(windowOpen()).toBe(true);
+  });
+
+  it("never listens for pointer movement, so a moving cursor cannot cut the fade short", () => {
+    const addListener = vi.spyOn(document, "addEventListener");
+
+    changeThemeScheme(() => {}, { animate: true });
+
+    const types = addListener.mock.calls.map(([type]) => type);
+    expect(types).not.toContain("pointermove");
+    expect(types).not.toContain("pointerdown");
+    addListener.mockRestore();
+  });
+
+  it("leaves no snap or window attribute behind when the change throws", () => {
+    const boom = () => {
+      throw new Error("setMode failed");
+    };
+
+    expect(() => changeThemeScheme(boom, { animate: true })).toThrow(
+      "setMode failed",
+    );
+    expect(windowOpen()).toBe(false);
+    expect(root().hasAttribute(THEME_SNAP_ATTRIBUTE)).toBe(false);
+    expect(root().hasAttribute(THEME_ANIMATE_ATTRIBUTE)).toBe(false);
+
+    expect(() => changeThemeScheme(boom, { animate: false })).toThrow(
+      "setMode failed",
+    );
+    expect(root().hasAttribute(THEME_SNAP_ATTRIBUTE)).toBe(false);
+  });
+
+  it("ends an open window when a keyboard choice arrives mid-window", () => {
     changeThemeScheme(() => {}, { animate: true });
     vi.advanceTimersByTime(50);
 
     changeThemeScheme(() => {}, { animate: false });
 
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(false);
-    expect(isThemeCrossfadeActive()).toBe(false);
+    expect(windowOpen()).toBe(false);
+    expect(root().hasAttribute(THEME_ANIMATE_ATTRIBUTE)).toBe(false);
   });
 
   it("snaps every choice when reduced motion is requested", () => {
     motionState.reduced = true;
+    const events = setAttributeSpy();
     const apply = vi.fn();
-    const startViewTransition = stubViewTransition(false);
 
     changeThemeScheme(apply, { animate: true });
 
     expect(apply).toHaveBeenCalledTimes(1);
-    expect(startViewTransition).not.toHaveBeenCalled();
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(false);
+    expect(windowOpen()).toBe(false);
+    expect(events).toEqual(["animate-off", "snap-on", "snap-off"]);
   });
 
-  it("runs the update inside a view transition where the engine supports it", () => {
-    const startViewTransition = stubViewTransition(false);
-    const order: string[] = [];
-    const apply = vi.fn(() => order.push("apply"));
-    startViewTransition.mockImplementationOnce((update: () => void) => {
-      order.push("start");
-      update();
-      return {
-        ready: Promise.resolve(),
-        finished: Promise.resolve(),
-        updateCallbackDone: Promise.resolve(),
-      };
-    });
-
-    changeThemeScheme(apply, { animate: true });
-
-    expect(order).toEqual(["start", "apply"]);
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(false);
-  });
-
-  it("handles a skipped view transition without an unhandled rejection", async () => {
-    // The skip rejects `ready`. Vitest fails the run on an unhandled rejection,
-    // so this test fails if the handler is removed.
-    stubViewTransition(true);
-
-    changeThemeScheme(() => {}, { animate: true });
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(isThemeCrossfadeActive()).toBe(false);
-  });
-
-  it("does not let a superseded view transition close the newer window", () => {
-    const finished: Array<() => void> = [];
-    viewTransitionDocument().startViewTransition = (update: () => void) => {
-      update();
-      return {
-        ready: Promise.resolve(),
-        finished: new Promise<void>((resolve) => finished.push(resolve)),
-        updateCallbackDone: Promise.resolve(),
-      };
-    };
-
-    changeThemeScheme(() => {}, { animate: true });
-    changeThemeScheme(() => {}, { animate: true });
-
-    // The first transition finishes after the second began. Its completion
-    // must not end the second window.
-    finished[0]();
-    return Promise.resolve().then(() => {
-      expect(isThemeCrossfadeActive()).toBe(true);
-      finished[1]();
-      return Promise.resolve().then(() => {
-        expect(isThemeCrossfadeActive()).toBe(false);
-      });
-    });
-  });
-
-  it("does not let a superseded transition callback overwrite a newer choice", () => {
-    platformState.value = "macos";
-    const updates: Array<() => void> = [];
-    viewTransitionDocument().startViewTransition = vi.fn(
-      (update: () => void) => {
-        updates.push(update);
-        return {
-          ready: Promise.resolve(),
-          finished: new Promise<void>(() => {}),
-          updateCallbackDone: Promise.resolve(),
-          skipTransition: () => {},
-        };
-      },
+  it("keeps the literal window off the animated palette paint", () => {
+    expect([...THEME_CROSSFADE_LITERAL_PROPERTIES]).toEqual([
+      "border-top-color",
+      "border-right-color",
+      "border-bottom-color",
+      "border-left-color",
+      "box-shadow",
+    ]);
+    expect(THEME_CROSSFADE_PROPERTY_LIST).toContain("--app-palette-level0");
+    expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(
+      "--app-palette-text-primary",
     );
-    const older = vi.fn();
-    const newer = vi.fn();
-    changeThemeScheme(older, { animate: true });
-    changeThemeScheme(newer, { animate: false });
-
-    updates[0]();
-
-    expect(older).not.toHaveBeenCalled();
-    expect(newer).toHaveBeenCalledTimes(1);
-  });
-
-  it("skips the native transition when a choice must snap", () => {
-    platformState.value = "macos";
-    const skipTransition = vi.fn();
-    viewTransitionDocument().startViewTransition = vi.fn(() => ({
-      ready: Promise.resolve(),
-      finished: new Promise<void>(() => {}),
-      updateCallbackDone: Promise.resolve(),
-      skipTransition,
-    }));
-    changeThemeScheme(() => {}, { animate: true });
-
-    changeThemeScheme(() => {}, { animate: false });
-
-    expect(skipTransition).toHaveBeenCalledTimes(1);
-  });
-
-  it("ends a native transition on pointer movement, so the page takes input again", () => {
-    // The snapshot overlay takes hit tests while it runs. Movement must end it.
-    platformState.value = "macos";
-    const skipTransition = vi.fn();
-    viewTransitionDocument().startViewTransition = vi.fn(() => ({
-      ready: Promise.resolve(),
-      finished: new Promise<void>(() => {}),
-      updateCallbackDone: Promise.resolve(),
-      skipTransition,
-    }));
-    changeThemeScheme(() => {}, { animate: true });
-
-    document.dispatchEvent(new Event("pointermove"));
-
-    expect(skipTransition).toHaveBeenCalledTimes(1);
-  });
-
-  it("ends a native transition on a press, so a click reaches its target", () => {
-    platformState.value = "macos";
-    const skipTransition = vi.fn();
-    viewTransitionDocument().startViewTransition = vi.fn(() => ({
-      ready: Promise.resolve(),
-      finished: new Promise<void>(() => {}),
-      updateCallbackDone: Promise.resolve(),
-      skipTransition,
-    }));
-    changeThemeScheme(() => {}, { animate: true });
-
-    document.dispatchEvent(new Event("pointerdown"));
-
-    expect(skipTransition).toHaveBeenCalledTimes(1);
-  });
-
-  it("never starts a view transition on Linux, where WebKitGTK can crash", () => {
-    platformState.value = "linux";
-    const startViewTransition = stubViewTransition(false);
-
-    changeThemeScheme(() => {}, { animate: true });
-
-    expect(startViewTransition).not.toHaveBeenCalled();
-    expect(root().hasAttribute(THEME_CROSSFADE_ATTRIBUTE)).toBe(true);
-  });
-
-  it("keeps the crossfade to palette paint and excludes layout, transform, and shadow", () => {
-    expect([...THEME_CROSSFADE_PROPERTIES]).toEqual(
-      expect.arrayContaining(["background-color", "color", "border-color"]),
+    expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(
+      "--app-palette-primary-contrastText",
     );
-    expect(THEME_CROSSFADE_PROPERTIES).not.toContain("box-shadow");
-    expect(THEME_CROSSFADE_PROPERTIES).not.toContain("transform");
-    expect(THEME_CROSSFADE_PROPERTIES).not.toContain("all");
+    expect(THEME_CROSSFADE_PROPERTY_LIST).toContain(
+      "--app-palette-secondary-contrastText",
+    );
+    expect(THEME_CROSSFADE_PROPERTY_LIST).not.toContain("background-color");
+    expect(THEME_CROSSFADE_PROPERTY_LIST).not.toContain("all");
+  });
+});
+
+describe("installThemeCrossfadeProperties", () => {
+  it("registers every animatable variable as an inherited color, once", () => {
+    const target = document.implementation.createHTMLDocument("crossfade");
+
+    installThemeCrossfadeProperties(target);
+    installThemeCrossfadeProperties(target);
+
+    const styles = target.querySelectorAll("#theme-crossfade-properties");
+    expect(styles).toHaveLength(1);
+    const text = styles[0]?.textContent ?? "";
+    expect(text.match(/@property /g)).toHaveLength(
+      THEME_CROSSFADE_VARIABLES.length,
+    );
+    for (const { name, initial } of THEME_CROSSFADE_VARIABLES) {
+      expect(text).toContain(`@property ${name} {`);
+      expect(text).toContain(`initial-value: ${initial};`);
+    }
+    expect(text).toContain('syntax: "<color>"');
+    expect(text).toContain("inherits: true");
   });
 });
 
@@ -351,7 +335,20 @@ describe("installThemeSchemeGuard", () => {
 
     expect(flush).toHaveBeenCalled();
     expect(root().hasAttribute(THEME_SNAP_ATTRIBUTE)).toBe(false);
+    // An OS change ends the explicit window instead of letting it run on.
+    expect(windowOpen()).toBe(false);
     dispose();
+  });
+
+  it("disconnects the previous guard when a second install replaces it", () => {
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const target = document.implementation.createHTMLDocument("guard");
+
+    installThemeSchemeGuard(SCHEME_ATTRIBUTE, target.documentElement);
+    expect(disconnect).not.toHaveBeenCalled();
+
+    installThemeSchemeGuard(SCHEME_ATTRIBUTE, target.documentElement);
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 
   it("stops observing after it is disposed", async () => {

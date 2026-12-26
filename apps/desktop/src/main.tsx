@@ -22,7 +22,10 @@ import {
 import { createEffectiveAuth } from "./utils/auth.utils";
 import { applyDomMutationGuards } from "./utils/dom-guard.utils";
 import { getOrCreateReactRoot } from "./utils/react-root.utils";
-import { installThemeSchemeGuard } from "./utils/theme-transition.utils";
+import {
+  installThemeCrossfadeProperties,
+  installThemeSchemeGuard,
+} from "./utils/theme-transition.utils";
 import { flushPendingTranscriptionDeletes } from "./utils/pending-transcription-delete";
 import {
   installBackupRestoredListener,
@@ -48,6 +51,7 @@ installGlobalErrorOverlay();
 applyDomMutationGuards();
 
 // Snap every scheme change that is not an explicit, animated user choice.
+installThemeCrossfadeProperties();
 installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
 installBackupRestoredListener();
 void recoverPendingRestoreAtStartup();

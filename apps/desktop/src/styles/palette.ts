@@ -42,7 +42,30 @@ export const activityHeatmapSkeleton = {
   dark: surfaces.dark.level3,
 } as const;
 
-const hexToRgb = (hex: string) => {
+/**
+ * The heatmap ramp as scheme variables, so the grid crossfades with the rest of
+ * the palette instead of flipping in one frame. The literals stay here as the
+ * single source for both the variables and their `@property` fallbacks.
+ */
+export const activityHeatmapVariables = activityHeatmap.light.map(
+  (light, index) => ({
+    name: `--app-heat-${index}`,
+    light,
+    dark: activityHeatmap.dark[index],
+  }),
+);
+
+/** A heatmap intensity step, resolved through its registered scheme variable. */
+export const activityHeatmapVar = (index: number): string =>
+  `var(--app-heat-${index})`;
+
+/** A literal colour. `parseInt` reads anything else as zero channels, so the
+ * type keeps a `var(...)` from reaching the parser as silent black. */
+type HexColor = `#${string}`;
+/** A registered custom property name, with its leading dashes. */
+export type ColorVariable = `--${string}`;
+
+const hexToRgb = (hex: HexColor) => {
   const value = Number.parseInt(hex.replace("#", ""), 16);
   return `${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}`;
 };
@@ -52,11 +75,37 @@ const hexToRgb = (hex: string) => {
  * let the desktop through. Built from the same hex as the opaque tier so the
  * translucent and solid faces can never drift apart.
  */
-export const surfaceAlpha = (hex: string, alpha: number) =>
+export const surfaceAlpha = (hex: HexColor, alpha: number) =>
   `rgba(${hexToRgb(hex)}, ${alpha})`;
 
 /** Light-scheme ink at a given alpha — hairlines, shadows, scrollbars. */
 export const ink = (alpha: number) => `rgba(${LIGHT_INK}, ${alpha})`;
+
+/**
+ * A registered colour variable at partial opacity, as a color-mix expression.
+ * A gradient built from a literal surface swaps in one frame when the scheme
+ * changes; one built from this follows the variable.
+ */
+export const paletteMixVar = (variable: string, alpha: number): string =>
+  `color-mix(in srgb, var(${variable}) ${Number(
+    (alpha * 100).toFixed(2),
+  )}%, transparent)`;
+
+/** {@link paletteMixVar} restricted to a registered custom property name. */
+export const surfaceAlphaVar = (
+  variable: ColorVariable,
+  alpha: number,
+): string => paletteMixVar(variable, alpha);
+
+/**
+ * The scheme ink at partial alpha, resolved through the registered
+ * `--app-palette-text-primary` variable. Painting with this fades with the
+ * palette; a static `ink()` or `onDark()` string snaps when the scheme flips.
+ * Keep those two for theme tokens MUI parses itself.
+ */
+/** {@link paletteMixVar} over the scheme ink. */
+export const inkVar = (alpha: number): string =>
+  paletteMixVar("--app-palette-text-primary", alpha);
 
 /** Dark-scheme shadow ink at a given alpha. */
 export const darkInk = (alpha: number) => `rgba(${DARK_INK}, ${alpha})`;
@@ -65,6 +114,18 @@ export const darkInk = (alpha: number) => `rgba(${DARK_INK}, ${alpha})`;
 export const highlight = (alpha: number) => `rgba(255, 255, 255, ${alpha})`;
 
 /** Dark-scheme hairlines and inverted text at a given alpha. */
+/**
+ * MUI's default status colours. They are not ours to change, but the
+ * registration list needs a literal for each so the property exists before the
+ * first paint, and a second copy in that file would drift from this one.
+ */
+export const muiStatusColors = {
+  error: "#d32f2f",
+  warning: "#ed6c02",
+  info: "#0288d1",
+  success: "#2e7d32",
+} as const;
+
 export const onDark = (alpha: number) => `rgba(${LIGHT_TEXT}, ${alpha})`;
 
 /**
@@ -88,6 +149,23 @@ export const chalkSolid = {
   base: "#FFFFFF",
   raised: "#F2F0EC",
   pressed: "#FFFFFF",
+} as const;
+
+/**
+ * Label colour on the filled primary and secondary surfaces. MUI would derive
+ * these from `main`, and they differ per scheme, so they must be named to be
+ * registered as animatable properties. Without that a filled control's label
+ * snaps to the new colour while its fill is still fading.
+ */
+export const solidContrast = {
+  light: "#fff",
+  dark: "rgba(0, 0, 0, 0.87)",
+} as const;
+
+/** Highlight pair for the gold reading accents. One source for both schemes. */
+export const gold = {
+  light: { fg: "rgb(104, 48, 9)", bg: "rgba(255, 193, 7, 0.6)" },
+  dark: { fg: "#FFD700", bg: "rgba(255, 215, 0, 0.2)" },
 } as const;
 
 /** Text ramps. Neither ramp bottoms out at pure black or tops out at pure white. */
@@ -167,13 +245,13 @@ export const captionButtonRestOpacity = 0.8;
  * content area deliberately does not use it; see `DESIGN.md`.
  *
  * One tier of lift at the top settling back into the canvas, so light reads as
- * falling from the top of the window. Built from the surface ladder rather than
- * from hexes, so it cannot drift off `level0`.
+ * falling from the top of the window. The two stops are scheme-driven custom
+ * properties (`--app-chrome-wash-top` and `--app-chrome-wash-bottom`, set in
+ * `theme.ts`), so the gradient crossfades with the palette instead of snapping
+ * when the scheme changes.
  */
-export const chromeWash = {
-  light: `linear-gradient(180deg, ${surfaceAlpha(surfaces.light.level1, 0.7)} 0%, ${surfaceAlpha(surfaces.light.level0, 0.35)} 100%)`,
-  dark: `linear-gradient(180deg, ${surfaceAlpha(surfaces.dark.level2, 0.55)} 0%, ${surfaceAlpha(surfaces.dark.level0, 0.2)} 100%)`,
-} as const;
+export const chromeWash =
+  "linear-gradient(180deg, var(--app-chrome-wash-top) 0%, var(--app-chrome-wash-bottom) 100%)";
 
 /** Sanctioned overlay-on-screenshot alphas (pill overlay). */
 export const overlayOnDark = {

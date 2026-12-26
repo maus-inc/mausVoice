@@ -14,7 +14,6 @@
 import GlobalStyles from "@mui/material/GlobalStyles";
 import { Toaster } from "sonner";
 
-import { accent } from "../../styles/palette";
 import { cssTransition } from "../../styles/motion";
 import { hairline, premiumSurface } from "../../styles/shadows";
 
@@ -103,11 +102,12 @@ export const SonnerToaster = () => {
               },
             }),
           },
-          // Focus ring in the app accent, not the stock grey halo.
+          // The ring reads the app focus variable, so it fades with the toast
+          // instead of swapping a per-scheme literal.
           "[data-sonner-toast][data-styled='true']:focus-visible": {
-            boxShadow: `${premiumSurface.light.hover}, 0 0 0 2px rgba(${accent.light.rgb}, 0.5) !important`,
+            boxShadow: `${premiumSurface.light.hover}, 0 0 0 2px var(--app-focus-ring) !important`,
             ...theme.applyStyles("dark", {
-              boxShadow: `${premiumSurface.dark.hover}, 0 0 0 2px rgba(${accent.dark.rgb}, 0.5) !important`,
+              boxShadow: `${premiumSurface.dark.hover}, 0 0 0 2px var(--app-focus-ring) !important`,
             }),
           },
         })}
