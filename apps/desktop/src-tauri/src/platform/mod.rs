@@ -41,6 +41,17 @@ pub enum OverlayStart {
     Unavailable(crate::pill_process::PillFailure),
 }
 
+/// What a resume's attempt to restart the native pill did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PillRestart {
+    /// A new pill process reported ready and owns the surface the launch chose.
+    Restarted,
+    /// Nothing to restart, with the reason the step could be skipped.
+    Skipped(&'static str),
+    /// The attempt ran and the pill is not usable, with the reason.
+    Failed(String),
+}
+
 /// Which surface renders the recording and assistant pill on this launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]

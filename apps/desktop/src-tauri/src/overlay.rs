@@ -12,3 +12,8 @@ pub fn try_create_native_overlays(
 pub fn pill_surface_status(app: &tauri::AppHandle) -> PillSurfaceStatus {
     crate::platform::overlay::pill_surface_status(app)
 }
+
+/// Replace the pill process a wake found dead, or report why there was nothing to do.
+pub fn restart_after_resume(app: &tauri::AppHandle) -> crate::platform::PillRestart {
+    crate::platform::overlay::restart_after_resume(app)
+}

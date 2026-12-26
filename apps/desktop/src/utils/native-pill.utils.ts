@@ -25,6 +25,19 @@ export const requestPillPosition = async (): Promise<void> => {
  */
 let availability: Promise<boolean> | null = null;
 
+/**
+ * Drop the cached answer so the next caller asks again.
+ *
+ * A native answer is final for the session because the desktop settles the
+ * surface once per launch, and a resume episode is the one thing that can change
+ * that: it replaces a pill process that died, and reports a failed replacement.
+ * Clearing on that failure is what sends the next review to the composer instead
+ * of a window that is gone.
+ */
+export const forgetNativePillAvailability = (): void => {
+  availability = null;
+};
+
 export const isNativePillAvailable = (): Promise<boolean> => {
   availability ??= getNativeRepo()
     .pillSurfaceStatus()

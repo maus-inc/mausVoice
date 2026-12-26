@@ -44,6 +44,27 @@ describe("isNativePillAvailable", () => {
     expect(await isNativePillAvailable()).toBe(false);
   });
 
+  it("asks again after a resume reports the pill failed to restart", async () => {
+    getPillSurfaceStatus.mockResolvedValueOnce({
+      surface: "native",
+      reason: null,
+    });
+    getPillSurfaceStatus.mockResolvedValueOnce({
+      surface: "composer",
+      reason:
+        "the pill startup is Unavailable(BinaryMissing), so it was left alone",
+    });
+    const { isNativePillAvailable, forgetNativePillAvailability } =
+      await loadModule();
+    expect(await isNativePillAvailable()).toBe(true);
+
+    // The cached native answer described a window the resume could not replace,
+    // so the next review has to ask again and open on the composer.
+    forgetNativePillAvailability();
+    expect(await isNativePillAvailable()).toBe(false);
+    expect(getPillSurfaceStatus).toHaveBeenCalledTimes(2);
+  });
+
   it("asks once and reuses the answer", async () => {
     getPillSurfaceStatus.mockResolvedValue({ surface: "native", reason: null });
     const { isNativePillAvailable } = await loadModule();

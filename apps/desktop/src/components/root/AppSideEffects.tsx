@@ -83,6 +83,7 @@ import {
   ensurePillGeometry,
   setPillGeometry,
 } from "../../utils/composer.utils";
+import { forgetNativePillAvailability } from "../../utils/native-pill.utils";
 import { getIsDevMode, isWindows } from "../../utils/env.utils";
 import {
   ADD_TO_DICTIONARY_HOTKEY,
@@ -510,6 +511,10 @@ export const AppSideEffects = () => {
   // outcome, so the renderer log a diagnostic report is built from can say which
   // subsystem failed and how long it took.
   useTauriListen<DesktopRecoveryPayload>(DESKTOP_RECOVERY_EVENT, (payload) => {
+    const pillStep = payload.steps.find((step) => step.subsystem === "pill");
+    if (pillStep?.outcome === "failed") {
+      forgetNativePillAvailability();
+    }
     const steps = payload.steps
       .map(
         (step) =>

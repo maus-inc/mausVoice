@@ -30,7 +30,7 @@ line below is the message part, and the app prefixes every line with
 lifecycle: WM_POWERBROADCAST resume (event=18)
 lifecycle: apm_resume reported
 lifecycle: keyboard recovered in 640ms: restarted, health healthy_grab
-lifecycle: resume episode 1 (apm_resume) recovered in 693ms: keyboard=ok, audio=ok
+lifecycle: resume episode 1 (apm_resume) recovered in 693ms: keyboard=ok, audio=ok, pill=skipped
 ```
 
 Search the log file for `lifecycle: resume episode` to find every episode in a session.
@@ -44,8 +44,14 @@ Read them as follows.
   display. `apm_resume` and `session_unlock` are direct signals.
 - `audio=skipped` with `no capture stream is held` is normal when the keep-ready hold is
   off or expired. `audio=ok` with `the held stream is still delivering` means the device
-  survived. There is no pill step: a pill surface settles once per launch, so a pill that
-  fails after a resume is recovered by restarting the app.
+  survived.
+- `pill=skipped` with `the pill process is still running` is the normal line, and it means
+  the pill survived the suspend. `pill=ok` with `the process had exited and was replaced`
+  means the child died and the app brought a new one up; the line above it reads
+  `Native pill overlay restarted after its process exited`. `pill=skipped` with
+  `this launch has no native pill process` or `the native pill was unavailable at startup`
+  is expected on a machine where the pill never started, and the review window is the
+  composer there.
 - Two episodes for one wake is a defect. The second should have folded into the first
   within three seconds.
 
@@ -66,6 +72,13 @@ scenario.
    tray icon.
 6. **Sleep while the pill is active.** Start a dictation, and while the pill is showing
    hit Sleep from the Start menu. Resume, then finish the dictation.
+6b. **Pill killed, then sleep.** Open Task Manager, find the pill process
+   (`mausvoice-pill.exe`) under Details, end it, and confirm the pill window disappears.
+   Sleep and resume. Expect `pill=ok`, the restart line above it, and a pill on the next
+   hotkey press. This is the case a resume alone can repair, so it is the one to run.
+6c. **Pill killed with no sleep.** End the pill process and then press the hotkey without
+   sleeping. The review opens in the composer, and the log has no episode, because a
+   resume is the only trigger. Record it as the known behaviour rather than a defect.
 7. **Sleep with the microphone keep-ready hold on.** Enable the keep-ready setting,
    dictate once so a stream is held, sleep, resume. Expect `audio=ok` and either the
    stream still delivering or one reopen.
@@ -81,7 +94,9 @@ scenario.
 For each scenario, in this order.
 
 1. Press the hotkey once. The pill appears within a second and the level meter moves
-   when you speak.
+   when you speak. If the pill was replaced, the first press after the resume is also
+   where a replacement that never reported ready would show up as a composer window
+   instead.
 2. Press it again to stop. A transcript arrives, or a clear error appears.
 3. Play the recording feedback tone. If the tone is silent, the audio step failed even
    when the transcript arrived.
@@ -100,8 +115,8 @@ the resume.
 
 ## Recording the result
 
-For each scenario, note the episode line, the signal list, the three step outcomes, and
-whether the post-resume checks passed. A scenario that produced `degraded` is useful
+For each scenario, note the episode line, the signal list, the step outcomes including
+`pill`, and whether the post-resume checks passed. A scenario that produced `degraded` is useful
 evidence: attach the log lines around it, which name the subsystem and its reason.
 
 Do not attach a log that contains dictated audio, transcripts or device identifiers

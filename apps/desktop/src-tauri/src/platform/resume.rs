@@ -233,15 +233,11 @@ impl EpisodeReport {
 /// The subsystems a resume has to put back, in the order they are attempted.
 ///
 /// Behind a trait so the episode sequence and its aggregation can be tested
-/// without a keyboard child process or an audio device.
-///
-/// The native pill is deliberately not a step. `native-pill-startup-never-blocks-setup`
-/// settles the pill surface once per launch and rejects retrying it later in the
-/// session, because the renderer caches that answer. A restart is the recovery
-/// the docs give for a pill whose sidecar was repaired.
+/// without a keyboard child process, an audio device or a pill.
 pub trait RecoveryEffects {
     fn recover_keyboard(&self) -> StepOutcome;
     fn recover_audio(&self) -> StepOutcome;
+    fn recover_pill(&self) -> StepOutcome;
 }
 
 fn time_step(subsystem: &'static str, run: impl FnOnce() -> StepOutcome) -> StepReport {
@@ -290,6 +286,7 @@ pub fn run_episode<E: RecoveryEffects>(
     let steps = vec![
         time_step("keyboard", || effects.recover_keyboard()),
         time_step("audio", || effects.recover_audio()),
+        time_step("pill", || effects.recover_pill()),
     ];
 
     let report = EpisodeReport {
@@ -376,6 +373,16 @@ impl RecoveryEffects for AppEffects {
             crate::platform::AudioRecovery::Unavailable { reason } => {
                 StepOutcome::Failed(format!("the microphone did not come back: {reason}"))
             }
+        }
+    }
+
+    fn recover_pill(&self) -> StepOutcome {
+        match crate::overlay::restart_after_resume(&self.app) {
+            crate::platform::PillRestart::Restarted => {
+                StepOutcome::Ok("the process had exited and was replaced".into())
+            }
+            crate::platform::PillRestart::Skipped(reason) => StepOutcome::Skipped(reason.into()),
+            crate::platform::PillRestart::Failed(reason) => StepOutcome::Failed(reason),
         }
     }
 }
@@ -569,14 +576,16 @@ mod tests {
         calls: Mutex<Vec<&'static str>>,
         keyboard: StepOutcome,
         audio: StepOutcome,
+        pill: StepOutcome,
     }
 
     impl FakeEffects {
-        fn new(keyboard: StepOutcome, audio: StepOutcome) -> Self {
+        fn new(keyboard: StepOutcome, audio: StepOutcome, pill: StepOutcome) -> Self {
             Self {
                 calls: Mutex::new(Vec::new()),
                 keyboard,
                 audio,
+                pill,
             }
         }
 
@@ -595,12 +604,18 @@ mod tests {
             self.calls.lock().unwrap().push("audio");
             self.audio.clone()
         }
+
+        fn recover_pill(&self) -> StepOutcome {
+            self.calls.lock().unwrap().push("pill");
+            self.pill.clone()
+        }
     }
 
     fn all_ok() -> FakeEffects {
         FakeEffects::new(
             StepOutcome::Ok("restarted, health healthy_grab".into()),
             StepOutcome::Skipped("no capture stream is held".into()),
+            StepOutcome::Skipped("the pill process is still running".into()),
         )
     }
 
@@ -608,14 +623,14 @@ mod tests {
     fn every_subsystem_is_attempted_in_a_fixed_order() {
         let effects = all_ok();
         let report = run_episode(&effects, 4, &[ResumeSignal::ApmResume]);
-        assert_eq!(effects.recorded(), vec!["keyboard", "audio"]);
+        assert_eq!(effects.recorded(), vec!["keyboard", "audio", "pill"]);
         assert_eq!(
             report
                 .steps
                 .iter()
                 .map(|step| step.subsystem)
                 .collect::<Vec<_>>(),
-            vec!["keyboard", "audio"],
+            vec!["keyboard", "audio", "pill"],
         );
     }
 
@@ -624,11 +639,12 @@ mod tests {
         let effects = FakeEffects::new(
             StepOutcome::Failed("restarted but the hook never proved itself".into()),
             StepOutcome::Ok("the held stream is still delivering".into()),
+            StepOutcome::Ok("the process had exited and was replaced".into()),
         );
         let report = run_episode(&effects, 7, &[ResumeSignal::ApmResume]);
         assert_eq!(report.status(), EpisodeStatus::Degraded);
         assert!(
-            effects.recorded().contains(&"audio"),
+            effects.recorded().contains(&"pill"),
             "a failed keyboard step must not stop the remaining subsystems",
         );
     }
@@ -638,6 +654,7 @@ mod tests {
         let effects = FakeEffects::new(
             StepOutcome::Skipped("accessibility permission is not authorized".into()),
             StepOutcome::Skipped("no capture stream is held".into()),
+            StepOutcome::Skipped("the macOS pill runs inside the app process".into()),
         );
         assert_eq!(
             run_episode(&effects, 1, &[ResumeSignal::SessionUnlock]).status(),
@@ -657,7 +674,7 @@ mod tests {
         assert_eq!(payload.episode, 9);
         assert_eq!(payload.status, "recovered");
         assert_eq!(payload.signals, vec!["apm_resume", "display_on"]);
-        assert_eq!(payload.steps.len(), 2);
+        assert_eq!(payload.steps.len(), 3);
         assert_eq!(payload.steps[0].subsystem, "keyboard");
         assert_eq!(payload.steps[0].outcome, "ok");
         assert_eq!(payload.steps[1].outcome, "skipped");
@@ -668,6 +685,7 @@ mod tests {
         let effects = FakeEffects::new(
             StepOutcome::Failed("restarted but the hook never proved itself".into()),
             StepOutcome::Ok("reopened the held stream after no longer available".into()),
+            StepOutcome::Failed("the pill did not report ready".into()),
         );
         let report = run_episode(&effects, 12, &[ResumeSignal::SessionUnlock]);
         let line = report.summary_line();
@@ -676,5 +694,6 @@ mod tests {
         assert!(line.contains("degraded"), "{line}");
         assert!(line.contains("keyboard=failed"), "{line}");
         assert!(line.contains("audio=ok"), "{line}");
+        assert!(line.contains("pill=failed"), "{line}");
     }
 }

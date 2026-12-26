@@ -37,7 +37,7 @@ ignores tray clicks. Five mechanisms combined to cause that.
   to be mounted for recovery to run.
 - `EpisodeTracker` coalesces signals that arrive within `COALESCE_WINDOW` and signals
   that arrive while an episode is in flight, so one wake is one episode.
-- `run_episode` drives two steps in a fixed order: keyboard, audio.
+- `run_episode` drives three steps in a fixed order: keyboard, audio, pill.
 - Keyboard restarts the listener only when the strategy is `listener` and accessibility
   is authorized, then requires `await_proven_health` to report a proven hook. A spawned
   child is not evidence.
@@ -45,16 +45,37 @@ ignores tray clicks. Five mechanisms combined to cause that.
   an unusable sink, or no audio block within `CAPTURE_RESUME_PROOF` retires the stream
   and reopens it on the user's preferred device. A paused or stopped sink is not probed,
   and a recording owns the device, so a resume leaves it alone.
+- Pill replaces a process that exited after it reported ready. It keeps the managed
+  handle, so no second `manage` and no second startup state are needed: the handle's
+  child, pipe and reader are swapped under their own locks, a generation counter stops
+  the previous reader from clearing the new child's liveness, and the phase returns to
+  `Starting` while the replacement runs so a surface probe waits instead of answering
+  `composer`. The new child must report ready before the step reports `ok`, which is the
+  same rule the keyboard step follows. A launch whose pill settled `Unavailable` is
+  skipped, and a failed replacement clears the renderer's cached `native` answer so the
+  next review opens in the composer.
 - `desktop_resume` is still emitted once per episode, because the dashboard refresh and
   the renderer lifecycle bus read it. `desktop_recovery` carries the outcome, which step
   failed, and how long each took.
 
+Why the pill is a step, in the code as it stands. Nothing repaired a pill whose child
+exited. The managed `PillProcess` outlives its child, so `app.manage` would reject a
+second publish and `PillFailure::ReaderEnded` is only reachable during startup. The child
+quits on stdin end of stream, which `pump_messages` turns into `InMessage::Quit`, and the
+desktop closes the pipe itself in `PillProcess::send` when a write fails, so an ordinary
+transient pipe error removed the pill for the rest of the session. The renderer then kept
+the `native` answer it cached at startup (`isNativePillAvailable` treats a native answer
+as final), so `pill-review.actions.ts` opened reviews on a window that no longer existed.
+A hard suspend, an undock, or the pill being killed are further ways in. The resume
+episode is the only place in the launch that re-verifies native state, so it is where the
+repair belongs.
+
 Rejected. A second power watcher, because the existing one receives every message the
 platform sends. A suspend-side lifecycle state machine, because nothing done during
 suspend survives that the resume episode does not re-verify. A renderer retry loop,
-because the renderer cannot observe the hook or the device. A pill respawn step, because
-`native-pill-startup-never-blocks-setup` settles the pill surface once per launch and
-rejects retrying it later in the session.
+because the renderer cannot observe the hook, the device or the pill process. A pill
+respawn for a launch whose pill never became ready, because that is the retry
+`native-pill-startup-never-blocks-setup` rejected; the skipped arm keeps that decision.
 
 ## Consequences
 
@@ -65,9 +86,21 @@ rejects retrying it later in the session.
 - Every episode leaves one line per step, such as
   `lifecycle: audio recovered in 210ms: reopened the held stream after the host declared the device gone`,
   then a summary such as
-  `resume episode 3 (apm_resume,display_on) recovered in 690ms: keyboard=ok, audio=ok`,
+  `resume episode 3 (apm_resume,display_on) recovered in 690ms: keyboard=ok, audio=ok, pill=skipped`,
   and a `desktop_recovery` event carrying the same steps with their details.
+- `pill=skipped` with `the pill process is still running` is the normal line. A
+  replacement logs `Native pill overlay restarted after its process exited`, so a
+  support answer can tell a repair from a healthy wake.
+- The decision reads `PillProcess::reader_stopped()` directly. Its first version passed
+  that flag into a parameter named `running` and tested it as the opposite, so a healthy
+  pill answered `Stopped` and every wake would have replaced a live child. Arm tests
+  built from hand-picked booleans cannot see a call site that inverts the meaning, so
+  `a_resume_against_a_live_pill_leaves_it_running` drives `pill_state_after_resume`
+  against managed state. Flipping the predicate back fails it and the arm test with
+  `left: Stopped, right: Running`.
 - Not verified here. The Windows-only message classification has never run, because this
   work was done on Linux. `rust-windows-gated` compiles them and
   `docs/windows-resume-manual-verification.md` is the procedure a person with the
-  hardware runs before the issue is closed.
+  hardware runs before the issue is closed. The pill replacement is tested on Linux with
+  real child processes for the handle swap, and its decision table runs everywhere; no
+  test here spawns a real pill binary.

@@ -96,16 +96,28 @@ pub struct PillProcess {
     // A failed nonblocking write or flag restoration can invalidate framing.
     // Closing the pipe prevents a later control message following a partial line.
     stdin: Mutex<Option<ChildStdin>>,
-    // Set when the stdout reader returns. The managed state outlives the child --
-    // nothing removes it -- so this flag, not the presence of the state, is what
-    // tells a caller whether a report can still arrive.
-    reader_running: std::sync::atomic::AtomicBool,
+    // Which child this handle owns. A restart installs a live child while the
+    // previous reader may still be finishing its exit path, and that reader must
+    // not report the death of a child it never read from.
+    generation: AtomicU64,
+    // The newest generation whose stdout reader has returned, or zero. Storing
+    // the generation rather than a flag makes the comparison monotonic: a reader
+    // that stores during a restart records the generation it belonged to, which
+    // is below the one now current, so it cannot mark a live child dead however
+    // the two operations interleave.
+    stopped_generation: AtomicU64,
 }
 
 /// Monotonic sequence number for phase messages. A rapid loading -> idle
 /// sequence must never leave the pill rendering a stale phase, and a
 /// duplicate/late write must not regress the rendered phase.
 static PHASE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// The generation of the child a launch spawns first.
+const FIRST_GENERATION: u64 = 1;
+
+/// The marker for a handle whose reader has never returned.
+const NO_READER_STOPPED: u64 = 0;
 
 /// A failed `write_all` can have written a prefix. Closing the channel on
 /// failure prevents either a retry or another sender from appending to it.
@@ -114,6 +126,63 @@ fn write_control_frame<W: Write>(writer: &mut Option<W>, msg: &str) -> std::io::
 }
 
 impl PillProcess {
+    fn new(child: Child, stdin: ChildStdin) -> Self {
+        Self {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            generation: AtomicU64::new(FIRST_GENERATION),
+            stopped_generation: AtomicU64::new(NO_READER_STOPPED),
+        }
+    }
+
+    /// Whether the reader for the current child has returned.
+    ///
+    /// False while a child is live, and false for a generation whose reader is
+    /// still running, which is what a restart installs before its reader starts.
+    fn reader_stopped(&self) -> bool {
+        self.stopped_generation.load(Ordering::Acquire) >= self.generation.load(Ordering::Acquire)
+    }
+
+    /// Whether this handle owns a child that has already exited.
+    ///
+    /// The reader notices a dead child through end of stream, which can lag the
+    /// exit itself, so a restart decides from the child as well as from the flag.
+    fn child_exited(&self) -> bool {
+        let mut child = self
+            ._child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A query that fails says nothing about the child's lifetime, so it
+        // counts as alive; the reader's flag covers that case instead.
+        matches!(child.try_wait(), Ok(Some(_)))
+    }
+
+    /// Install a live child and the pipe to it, replacing the generation whose
+    /// reader has stopped.
+    ///
+    /// The old child is collected here because `Child`'s `Drop` neither kills nor
+    /// reaps, and the old pipe is dropped so a later control message cannot follow
+    /// a partial frame on it.
+    fn install_child(&self, child: Child, stdin: ChildStdin) -> u64 {
+        {
+            let mut slot = self
+                ._child
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut previous = std::mem::replace(&mut *slot, child);
+            kill_and_reap(&mut previous);
+        }
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        {
+            let mut slot = self
+                .stdin
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *slot = Some(stdin);
+        }
+        generation
+    }
+
     /// Write one record while holding the pipe lock. Failed writes close the
     /// channel because an unknown prefix may already have reached the child.
     pub fn send(&self, msg: &str) -> Result<(), String> {
@@ -351,11 +420,7 @@ pub fn try_spawn_pill(
     let Some(child) = slot.take() else {
         return Err(PillFailure::Cancelled);
     };
-    let process = Arc::new(PillProcess {
-        _child: Mutex::new(child),
-        stdin: Mutex::new(Some(stdin)),
-        reader_running: AtomicBool::new(true),
-    });
+    let process = Arc::new(PillProcess::new(child, stdin));
     let published = publish_pill_process(app, process.clone());
     drop(slot);
     if !published {
@@ -367,7 +432,7 @@ pub fn try_spawn_pill(
         return Err(PillFailure::AlreadyManaged);
     }
 
-    start_stdout_reader(app.clone(), reader);
+    start_stdout_reader(app.clone(), reader, FIRST_GENERATION);
 
     log::info!(
         "Native pill overlay is active (spawned in {:.1}s, ready in {:.1}s)",
@@ -632,7 +697,7 @@ impl PillStartup {
                     // position latch closed for the rest of the launch. A live
                     // reader keeps it, because its next report may describe the
                     // position the clear deleted.
-                    if !pill.reader_running.load(Ordering::Acquire) {
+                    if pill.reader_stopped() {
                         withdraw_queued_erase(message);
                     }
                     Routed::Delivered
@@ -676,7 +741,7 @@ impl PillStartup {
                         // it. Checked after every write rather than only after
                         // a failed one, because a reader can stop while the
                         // frame this batch just wrote still reaches the pipe.
-                        if !pill.reader_running.load(Ordering::Acquire) {
+                        if pill.reader_stopped() {
                             withdraw_queued_erase(message);
                         }
                     }
@@ -711,6 +776,23 @@ impl PillStartup {
         // latch closed would discard every saved position for the rest of the
         // launch.
         crate::pill_position::withdraw_all_erases();
+    }
+
+    /// Move a settled `Ready` pill back to `Starting` because its child is being
+    /// replaced, and answer whether this call took that transition.
+    ///
+    /// Only a launch whose pill reported ready can restart. An `Unavailable`
+    /// launch keeps its answer, because the surface the renderer cached for the
+    /// session was chosen from it and a retry here would silently disagree with
+    /// that cache. `Starting` also refuses, which is the guard against two
+    /// restarts running at once.
+    fn begin_restart(&self) -> bool {
+        let mut inner = self.lock();
+        if inner.phase != PillPhase::Ready {
+            return false;
+        }
+        inner.phase = PillPhase::Starting;
+        true
     }
 
     /// Wait until the pill is ready or known to be unavailable, or `timeout`
@@ -798,6 +880,158 @@ pub fn spawn_pill_async(app: &tauri::AppHandle, pill_path: PathBuf, timeline: St
             }
         }
     });
+}
+
+/// What a resume finds when it looks at the native pill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PillResumeState {
+    /// This launch never managed a pill, such as a build with no pill binary.
+    NoPill,
+    /// The launch settled on no pill, so its surface answer stands.
+    Unavailable,
+    /// A child is alive, or startup is still running. Nothing to repair.
+    Running,
+    /// The launch had a pill and its child is gone.
+    Stopped,
+}
+
+/// The pill's state for a resume, from the managed handle and the startup phase.
+pub fn pill_state_after_resume<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> PillResumeState {
+    let managed = app.try_state::<Arc<PillProcess>>();
+    let phase = app.try_state::<Arc<PillStartup>>().map(|s| s.phase());
+    let (stopped, exited) = match managed.as_ref() {
+        Some(pill) => (pill.reader_stopped(), pill.child_exited()),
+        None => (true, true),
+    };
+    resume_state_for(phase, managed.is_some(), stopped, exited)
+}
+
+/// The decision behind [`pill_state_after_resume`], separated from the reads so
+/// every arm is checked without a running app.
+///
+/// `stopped` is the reader's answer, not its opposite, because the same answer
+/// decides whether the renderer keeps its cached `native` surface. A resume that
+/// read it backwards would leave a dead pill in place while the renderer fell
+/// back to the composer.
+fn resume_state_for(
+    phase: Option<PillPhase>,
+    managed: bool,
+    stopped: bool,
+    exited: bool,
+) -> PillResumeState {
+    if !managed {
+        return PillResumeState::NoPill;
+    }
+    if matches!(phase, Some(PillPhase::Unavailable(_))) {
+        return PillResumeState::Unavailable;
+    }
+    if !stopped && !exited {
+        return PillResumeState::Running;
+    }
+    PillResumeState::Stopped
+}
+
+/// Replace the pill child after it exited, keeping the managed handle and the
+/// settled readiness answer.
+///
+/// A pill that quits mid-session leaves the app in a state nothing repaired: the
+/// managed handle outlives the child, `ReaderEnded` is only reachable during
+/// startup, and the renderer keeps the `native` surface it cached, so the next
+/// dictation opens a review on a window that never appears. The ways in are
+/// ordinary: the child exits on stdin end of stream, which `send` causes when a
+/// write fails and closes the pipe, and a hard sleep or an undock can take the
+/// process with it.
+///
+/// This is the one place that repairs it. It runs off the event loop on the
+/// resume worker, waits for the new child's readiness record so the caller's
+/// step reports what actually happened, and leaves the launch alone when the
+/// pill was never ready in the first place.
+pub fn restart_pill_after_resume(
+    app: &tauri::AppHandle,
+    pill_path: &std::path::Path,
+) -> Result<(), String> {
+    let Some(startup) = app.try_state::<Arc<PillStartup>>() else {
+        return Err("this launch never attempted a native pill".to_string());
+    };
+    let Some(pill) = app.try_state::<Arc<PillProcess>>() else {
+        return Err("this launch has no managed pill process".to_string());
+    };
+    if !startup.begin_restart() {
+        return Err(format!(
+            "the pill startup is {:?}, so it was left alone",
+            startup.phase()
+        ));
+    }
+
+    let restart = spawn_and_install_restart(app, pill_path, &startup, &pill);
+    match restart {
+        Ok(timing) => {
+            startup.settle_ready(app);
+            log::info!(
+                "Native pill overlay restarted after its process exited (spawned in {:.1}s, \
+                 ready in {:.1}s)",
+                timing.spawn.as_secs_f64(),
+                timing.ready.as_secs_f64()
+            );
+            Ok(())
+        }
+        Err(failure) => {
+            startup.settle_unavailable(failure.clone());
+            log::error!(
+                "The native pill could not be restarted after its process exited ({failure}); \
+                 reviews open in the composer window from now on"
+            );
+            Err(failure.to_string())
+        }
+    }
+}
+
+/// The bodies of a restart, kept apart so the caller owns the phase transitions.
+fn spawn_and_install_restart(
+    app: &tauri::AppHandle,
+    pill_path: &std::path::Path,
+    startup: &PillStartup,
+    pill: &Arc<PillProcess>,
+) -> Result<PillSpawnTiming, PillFailure> {
+    if pill.generation.load(Ordering::Acquire) > FIRST_GENERATION
+        && !pill.reader_stopped()
+        && !pill.child_exited()
+    {
+        return Err(PillFailure::SpawnFailed(
+            "the running pill process was not replaced".to_string(),
+        ));
+    }
+
+    let spawn_started = Instant::now();
+    log::info!("Restarting the pill overlay from: {}", pill_path.display());
+    let (child, stdin, stdout) = spawn_pill_child(
+        pill_path,
+        crate::pill_position::saved_position_argument(app),
+    )?;
+    let spawn = spawn_started.elapsed();
+    if !startup.install_pending_child(child) {
+        return Err(PillFailure::Cancelled);
+    }
+
+    let ready_started = Instant::now();
+    let reader = match wait_for_ready(stdout, &startup.pending_child) {
+        Ok(reader) => reader,
+        Err(failure) => {
+            startup.stop_pending_child();
+            return Err(failure);
+        }
+    };
+    let ready = ready_started.elapsed();
+
+    let mut slot = startup.lock_pending();
+    let Some(child) = slot.take() else {
+        return Err(PillFailure::Cancelled);
+    };
+    let generation = pill.install_child(child, stdin);
+    drop(slot);
+
+    start_stdout_reader(app.clone(), reader, generation);
+    Ok(PillSpawnTiming { spawn, ready })
 }
 
 /// The stage a failure belongs to, so the log line names the part that failed.
@@ -986,7 +1220,7 @@ pub fn pill_is_running<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
         }
     }
     app.try_state::<Arc<PillProcess>>()
-        .is_some_and(|pill| pill.reader_running.load(Ordering::Acquire))
+        .is_some_and(|pill| !pill.reader_stopped())
 }
 
 /// Send a snapshot of the assistant state to the pill.
@@ -1302,7 +1536,11 @@ fn ended_before_ready(pending: &Mutex<Option<Child>>) -> PillFailure {
     }
 }
 
-fn start_stdout_reader(app: tauri::AppHandle, reader: std::io::BufReader<ChildStdout>) {
+fn start_stdout_reader(
+    app: tauri::AppHandle,
+    reader: std::io::BufReader<ChildStdout>,
+    generation: u64,
+) {
     std::thread::spawn(move || {
         let mut reader = reader;
         let mut line = String::default();
@@ -1316,17 +1554,26 @@ fn start_stdout_reader(app: tauri::AppHandle, reader: std::io::BufReader<ChildSt
                 }
             }
         }
-        // Clear the liveness flag before withdrawing, so a clear that reads the
-        // flag while this reader is finishing sees a dead pill rather than one
-        // that will never answer. Both orders leave the latch consistent: the
-        // withdrawal below opens it either way.
-        if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-            pill.reader_running.store(false, Ordering::Release);
+        // A reader from a generation that has already been replaced must not
+        // clear the liveness of the child this handle owns now, and its erases
+        // belong to the child that stopped reading.
+        let current = app
+            .try_state::<std::sync::Arc<PillProcess>>()
+            .is_some_and(|pill| pill.generation.load(Ordering::Acquire) == generation);
+        if current {
+            // Record the stop before withdrawing, so a clear that reads the
+            // marker while this reader is finishing sees a dead pill rather than
+            // one that will never answer. Both orders leave the latch consistent:
+            // the withdrawal opens it either way.
+            if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
+                pill.stopped_generation.store(generation, Ordering::Release);
+            }
+            // The pill is gone, so no report can answer a declaration still
+            // waiting on it. `send` returning Ok only proved the frame reached
+            // the pipe.
+            crate::pill_position::withdraw_all_erases();
+            log::info!("Pill overlay process stdout closed (generation {generation})");
         }
-        // The pill is gone, so no report can answer a declaration still waiting
-        // on it. `send` returning Ok only proved the frame reached the pipe.
-        crate::pill_position::withdraw_all_erases();
-        log::info!("Pill overlay process stdout closed");
     });
 }
 
@@ -2633,7 +2880,7 @@ mod pill_publish_tests {
     /// `Child`'s `Drop` does not kill, so without this every run leaves a process behind for
     /// as long as it sleeps -- two minutes here -- and a failing `assert!` leaks the ones the
     /// test meant to keep alive, which are the ones that would otherwise be checked.
-    struct ReapOnDrop(Arc<PillProcess>);
+    pub(super) struct ReapOnDrop(pub(super) Arc<PillProcess>);
 
     impl Drop for ReapOnDrop {
         fn drop(&mut self) {
@@ -2659,12 +2906,64 @@ mod pill_publish_tests {
         }
     }
 
-    fn pill_process() -> ReapOnDrop {
+    /// A handle whose child has already exited, as a wake finds one.
+    fn pill_process_with_a_dead_child() -> ReapOnDrop {
+        let (mut child, stdin) = idle_child();
+        let _ = child.kill();
+        let _ = child.wait();
+        ReapOnDrop(Arc::new(PillProcess {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            generation: std::sync::atomic::AtomicU64::new(1),
+            stopped_generation: std::sync::atomic::AtomicU64::new(1),
+        }))
+    }
+
+    #[test]
+    fn installing_a_child_replaces_the_generation_and_its_liveness() {
+        let pill = pill_process_with_a_dead_child();
+        assert!(pill.0.child_exited());
+        assert!(pill.0.reader_stopped());
+
+        let (child, stdin) = idle_child();
+        let generation = pill.0.install_child(child, stdin);
+
+        // The new generation is what a restart's reader reports against, so the
+        // old reader cannot clear it, and the handle owns a live child again.
+        assert_eq!(generation, super::FIRST_GENERATION + 1);
+        assert_eq!(
+            pill.0.generation.load(std::sync::atomic::Ordering::Acquire),
+            generation,
+        );
+        assert!(!pill.0.child_exited());
+        assert!(!pill.0.reader_stopped());
+        // The pipe is the new child's, so a control record reaches it instead of
+        // the closed one the dead child left behind.
+        assert!(pill.0.send(r#"{"type":"idle"}"#).is_ok());
+    }
+
+    #[test]
+    fn installing_over_a_running_child_stops_the_one_it_replaces() {
+        let first = pill_process();
+        let pid = first.0._child.lock().unwrap().id();
+        let (child, stdin) = idle_child();
+
+        first.0.install_child(child, stdin);
+
+        // `kill()` only signals, so the replacement is the operation that has to
+        // collect the old child. Asking the platform about the old pid is the
+        // only check that proves the process is gone rather than merely signalled.
+        let gone = !std::path::Path::new(&format!("/proc/{pid}")).exists();
+        assert!(gone, "the replaced child {pid} is still present");
+    }
+
+    pub(super) fn pill_process() -> ReapOnDrop {
         let (child, stdin) = idle_child();
         ReapOnDrop(Arc::new(PillProcess {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
-            reader_running: std::sync::atomic::AtomicBool::new(true),
+            generation: std::sync::atomic::AtomicU64::new(1),
+            stopped_generation: std::sync::atomic::AtomicU64::new(0),
         }))
     }
 
@@ -2676,23 +2975,40 @@ mod pill_publish_tests {
     fn a_finished_reader_reads_as_not_running() {
         let process = pill_process();
         assert!(
-            process
-                .0
-                .reader_running
-                .load(std::sync::atomic::Ordering::Acquire),
+            !process.0.reader_stopped(),
             "a freshly spawned pill must read as live, because its reader is draining"
         );
-        process
-            .0
-            .reader_running
-            .store(false, std::sync::atomic::Ordering::Release);
+        process.0.stopped_generation.store(
+            super::FIRST_GENERATION,
+            std::sync::atomic::Ordering::Release,
+        );
         assert!(
-            !process
-                .0
-                .reader_running
-                .load(std::sync::atomic::Ordering::Acquire),
+            process.0.reader_stopped(),
             "a reader that returned must read as dead, or every later clear is blocked"
         );
+    }
+
+    #[test]
+    fn a_reader_from_a_replaced_generation_cannot_mark_the_new_child_dead() {
+        let process = pill_process();
+        process.0.stopped_generation.store(
+            super::FIRST_GENERATION,
+            std::sync::atomic::Ordering::Release,
+        );
+        let (child, stdin) = idle_child();
+        process.0.install_child(child, stdin);
+        assert!(
+            !process.0.reader_stopped(),
+            "the replacement generation has its own reader and reads as live"
+        );
+
+        // The previous reader finishing now records the generation it belonged
+        // to, which is below the current one, so the live child stays live.
+        process.0.stopped_generation.store(
+            super::FIRST_GENERATION,
+            std::sync::atomic::Ordering::Release,
+        );
+        assert!(!process.0.reader_stopped());
     }
 
     #[cfg(target_os = "linux")]
@@ -2809,7 +3125,8 @@ mod pill_publish_tests {
         let process = ReapOnDrop(Arc::new(PillProcess {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
-            reader_running: std::sync::atomic::AtomicBool::new(true),
+            generation: std::sync::atomic::AtomicU64::new(1),
+            stopped_generation: std::sync::atomic::AtomicU64::new(0),
         }));
         let level = r#"{"type":"levels","levels":[0.5]}"#;
         let phase = r#"{"type":"phase","phase":"idle"}"#;
@@ -2985,7 +3302,7 @@ mod pill_startup_tests {
     use super::{PillFailure, PillMessageKind, PillPhase, PillProcess, PillStartup, Routed};
     use std::io::BufRead;
     use std::process::{Command, Stdio};
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::AtomicU64;
     use std::sync::{Arc, Mutex};
     use tauri::Manager;
 
@@ -3002,7 +3319,8 @@ mod pill_startup_tests {
         let process = Arc::new(PillProcess {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
-            reader_running: AtomicBool::new(true),
+            generation: AtomicU64::new(1),
+            stopped_generation: AtomicU64::new(0),
         });
         (process, echo)
     }
@@ -3109,7 +3427,8 @@ mod pill_startup_state_tests {
     // The parts of the startup state that need no child process, so they run
     // on every platform the app ships.
     use super::{
-        queued_erase_declaration, PillFailure, PillMessageKind, PillPhase, PillStartup, Routed,
+        queued_erase_declaration, resume_state_for, PillFailure, PillMessageKind, PillPhase,
+        PillResumeState, PillStartup, Routed,
     };
     use std::sync::Arc;
     use std::time::{Duration, Instant};
@@ -3140,6 +3459,96 @@ mod pill_startup_state_tests {
             PillPhase::Unavailable(PillFailure::ReadyTimeout(Duration::from_secs(30)))
         );
         assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn only_a_ready_pill_moves_back_to_starting_for_a_restart() {
+        let startup = PillStartup::new();
+        assert!(
+            !startup.begin_restart(),
+            "a startup that is still running must not be restarted",
+        );
+
+        startup.settle_ready(&tauri::test::mock_app().handle().clone());
+        assert!(startup.begin_restart());
+        assert_eq!(startup.phase(), PillPhase::Starting);
+        assert!(
+            !startup.begin_restart(),
+            "a second restart must not start while the first is running",
+        );
+    }
+
+    #[test]
+    fn an_unavailable_pill_is_never_retried_by_a_resume() {
+        // `native-pill-startup-never-blocks-setup` settled this launch's surface
+        // as the composer, and the renderer cached that answer.
+        let _turn = crate::pill_position::take_latch();
+        let startup = PillStartup::new();
+        startup.settle_unavailable(PillFailure::BinaryMissing);
+        assert!(!startup.begin_restart());
+        assert_eq!(
+            startup.phase(),
+            PillPhase::Unavailable(PillFailure::BinaryMissing)
+        );
+    }
+
+    #[test]
+    fn a_launch_with_no_managed_pill_has_nothing_to_restart() {
+        assert_eq!(
+            resume_state_for(None, false, true, true),
+            PillResumeState::NoPill,
+        );
+    }
+
+    #[test]
+    fn a_running_child_is_left_alone_and_a_dead_one_is_replaced() {
+        assert_eq!(
+            resume_state_for(Some(PillPhase::Ready), true, false, false),
+            PillResumeState::Running,
+        );
+        assert_eq!(
+            resume_state_for(Some(PillPhase::Ready), true, false, true),
+            PillResumeState::Stopped,
+        );
+        // A reader that returned means the pipe is closed and no report can
+        // arrive, so the child is replaced even before its exit is reaped.
+        assert_eq!(
+            resume_state_for(Some(PillPhase::Ready), true, true, false),
+            PillResumeState::Stopped,
+        );
+        assert_eq!(
+            resume_state_for(Some(PillPhase::Ready), true, true, true),
+            PillResumeState::Stopped,
+        );
+    }
+
+    #[test]
+    fn a_startup_still_in_flight_is_not_restarted_by_a_resume() {
+        assert_eq!(
+            resume_state_for(Some(PillPhase::Starting), true, false, false),
+            PillResumeState::Running,
+        );
+    }
+
+    /// The decision reads the reader's answer, so a resume against a live pill
+    /// must leave it alone. The arm tests above take hand-written booleans and
+    /// cannot see a call site that passes the flag inverted.
+    #[test]
+    fn a_resume_against_a_live_pill_leaves_it_running() {
+        use super::pill_publish_tests::pill_process;
+
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        let startup = Arc::new(PillStartup::new());
+        startup.settle_ready(&handle);
+        handle.manage(startup);
+        let pill = pill_process();
+        handle.manage(pill.0.clone());
+
+        assert_eq!(
+            super::pill_state_after_resume(&handle),
+            super::PillResumeState::Running,
+        );
     }
 
     #[test]
@@ -3597,7 +4006,12 @@ mod pill_startup_state_tests {
             _child: std::sync::Mutex::new(child),
             // No writer, so the drain's write fails the way a broken pipe does.
             stdin: std::sync::Mutex::new(None),
-            reader_running: std::sync::atomic::AtomicBool::new(reader_running),
+            generation: std::sync::atomic::AtomicU64::new(1),
+            stopped_generation: std::sync::atomic::AtomicU64::new(if reader_running {
+                0
+            } else {
+                1
+            }),
         })
     }
 
@@ -3614,7 +4028,12 @@ mod pill_startup_state_tests {
         Arc::new(super::PillProcess {
             _child: std::sync::Mutex::new(child),
             stdin: std::sync::Mutex::new(Some(stdin)),
-            reader_running: std::sync::atomic::AtomicBool::new(reader_running),
+            generation: std::sync::atomic::AtomicU64::new(1),
+            stopped_generation: std::sync::atomic::AtomicU64::new(if reader_running {
+                0
+            } else {
+                1
+            }),
         })
     }
 
