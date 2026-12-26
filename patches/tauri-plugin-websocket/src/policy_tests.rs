@@ -150,8 +150,84 @@ fn a_queued_send_cannot_reuse_a_discarded_writer() {
         writer.is_some()
     });
 
-    drop(active_writer.take());
+    let _ = active_writer.take();
     drop(active_writer);
 
     assert!(!queued_send.join().unwrap());
+}
+
+#[test]
+fn a_client_close_cancels_the_reader_when_the_peer_never_answers() {
+    use super::{discard_connection, read_next_or_cancel, ActiveConnection, ConnectionManager};
+    use futures_util::{future::join, SinkExt, StreamExt};
+    use tokio::sync::watch;
+    use tokio_tungstenite::tungstenite::Message;
+
+    tauri::async_runtime::block_on(async {
+        // The peer completes the handshake, then neither reads nor replies, so
+        // the client's Close can never be answered by a peer Close frame.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let _peer = tauri::async_runtime::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await {
+                if let Ok(_peer) = tokio_tungstenite::accept_async(stream).await {
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                }
+            }
+        });
+
+        let (client, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
+            .await
+            .unwrap();
+        let (write, mut read) = client.split();
+
+        let (reader_cancel, mut reader_cancel_rx) = watch::channel(false);
+        let manager = ConnectionManager::default();
+        let id = 7u32;
+        let writer = Arc::new(Mutex::new(Some(write)));
+        manager.0.lock().await.insert(
+            id,
+            ActiveConnection {
+                origin: format!("http://{address}"),
+                writer: Arc::clone(&writer),
+                reader_cancel,
+            },
+        );
+
+        // Park the reader the way `connect` does, waiting for a frame the peer
+        // will never send, while the close teardown runs after a short delay.
+        let parked_reader = async { read_next_or_cancel(&mut read, &mut reader_cancel_rx).await };
+        let teardown = async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            {
+                let mut writer_guard = writer.lock().await;
+                writer_guard
+                    .as_mut()
+                    .unwrap()
+                    .send(Message::Close(None))
+                    .await
+                    .unwrap();
+            }
+            // The production close path: `send` runs this after a successful
+            // client Close. It disables queued writers, drops the write half,
+            // removes the connection, and cancels the reader.
+            discard_connection(&manager, id).await;
+        };
+
+        let (outcome, ()) = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            join(parked_reader, teardown),
+        )
+        .await
+        .expect("reader should stop after the client close");
+
+        // The reader ends on the cancel even though no peer Close arrived, the
+        // connection is gone, and the write half was dropped.
+        assert!(
+            outcome.is_none(),
+            "the reader should end on cancel, not on a peer reply"
+        );
+        assert!(manager.0.lock().await.get(&id).is_none());
+        assert!(writer.lock().await.is_none());
+    });
 }

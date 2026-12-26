@@ -51,6 +51,7 @@ type XaiStreamingSession = {
   finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk: (chunk: Float32Array) => void;
+  waitForAudioDrain: () => Promise<boolean>;
   onRecoverySettled: (
     outcome: "recovered" | "not_recovered" | "cancelled",
   ) => void;
@@ -170,6 +171,12 @@ const createXaiStreamingSession = async (args: {
       finalize,
       cleanup,
       writeAudioChunk,
+      waitForAudioDrain: () =>
+        nativeAdapter
+          ? nativeAdapter.waitForDrain(
+              FINALIZATION_BOUNDS.customWebSocketSendMs,
+            )
+          : Promise.resolve(true),
       onRecoverySettled: (
         outcome: "recovered" | "not_recovered" | "cancelled",
       ) => {

@@ -190,6 +190,11 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     this.streamSession?.writeAudioChunk?.(chunk);
   }
 
+  async waitForAudioDrain(): Promise<boolean> {
+    if (this.batchFallback) return true;
+    return (await this.streamSession?.waitForAudioDrain?.()) ?? true;
+  }
+
   cleanup(): void {
     this.lifecycleGeneration += 1;
     if (this.streamSession) {

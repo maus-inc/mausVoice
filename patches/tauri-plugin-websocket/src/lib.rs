@@ -9,7 +9,10 @@
     html_favicon_url = "https://github.com/tauri-apps/tauri/raw/dev/app-icon.png"
 )]
 
-use futures_util::{stream::SplitSink, SinkExt, StreamExt};
+use futures_util::{
+    stream::{SplitSink, SplitStream},
+    SinkExt, StreamExt,
+};
 use http::header::{HeaderName, HeaderValue};
 use serde::{ser::Serializer, Deserialize, Serialize};
 use tauri::{
@@ -86,6 +89,21 @@ async fn discard_connection(manager: &ConnectionManager, id: Id) {
     if let Some(connection) = connection {
         drop(connection.writer.lock().await.take());
         connection.reader_cancel.send_replace(true);
+    }
+}
+
+/// Wait for the next frame or for the connection to be torn down.
+///
+/// The reader owns this wait so a client Close can end it without a peer reply:
+/// `None` means either the stream ended or the cancel signal fired, and both
+/// stop the read loop.
+async fn read_next_or_cancel(
+    read: &mut SplitStream<WebSocket>,
+    cancel: &mut watch::Receiver<bool>,
+) -> Option<std::result::Result<Message, tokio_tungstenite::tungstenite::Error>> {
+    tokio::select! {
+        _ = cancel.changed() => None,
+        incoming = read.next() => incoming,
     }
 }
 
@@ -450,11 +468,7 @@ async fn connect<R: Runtime>(
     tauri::async_runtime::spawn(async move {
         let mut read = read;
         loop {
-            let incoming = tokio::select! {
-                _ = reader_cancel_rx.changed() => break,
-                incoming = read.next() => incoming,
-            };
-            let Some(incoming) = incoming else {
+            let Some(incoming) = read_next_or_cancel(&mut read, &mut reader_cancel_rx).await else {
                 break;
             };
             let message = match incoming {

@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => {
       this.readyState = MockSocket.CLOSED;
     });
     readonly connect = vi.fn();
+    readonly waitForDrain = vi.fn(async () => true);
 
     constructor(url: string, headers: Record<string, string>) {
       this.url = url;
@@ -123,6 +124,18 @@ describe("xAI streaming transcription session", () => {
     expect(startupSettled).toBe(false);
     sendEvent(socket, { type: "transcript.created" });
     await expect(startup).resolves.toBeUndefined();
+  });
+
+  it("bounds startup replay on the native adapter's send queue", async () => {
+    const { session, socket } = await establish();
+    socket.waitForDrain.mockResolvedValueOnce(false);
+    await expect(session.waitForAudioDrain()).resolves.toBe(false);
+    socket.waitForDrain.mockResolvedValueOnce(true);
+    await expect(session.waitForAudioDrain()).resolves.toBe(true);
+    expect(socket.waitForDrain).toHaveBeenCalledWith(
+      FINALIZATION_BOUNDS.customWebSocketSendMs,
+    );
+    session.cleanup();
   });
 
   it("falls back to xAI batch transcription when Realtime setup fails", async () => {

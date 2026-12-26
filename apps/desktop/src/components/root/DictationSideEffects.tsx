@@ -4400,7 +4400,9 @@ export const DictationSideEffects = () => {
             // the microphone opens. Agent mode owns its own surface, so it keeps
             // its presentation.
             if (mode !== "dictate") return;
-            sendPillStageText(intl.formatMessage({ defaultMessage: "Starting" }));
+            sendPillStageText(
+              intl.formatMessage({ defaultMessage: "Starting" }),
+            );
             void sendPhaseToPill("loading");
           };
 
