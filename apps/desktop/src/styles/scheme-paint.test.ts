@@ -97,6 +97,53 @@ const entries = (body: string): string[] => {
   return found;
 };
 
+/**
+ * The body with `//` and `/* *\/` comments removed. A comment at the start of an
+ * entry hides the declaration behind it, and string contents may hold a `//`
+ * that is part of a value.
+ */
+const withoutComments = (body: string): string => {
+  let out = "";
+  let quote: string | null = null;
+  for (let index = 0; index < body.length; index += 1) {
+    const character = body[index];
+    if (quote) {
+      out += character;
+      if (character === "\\") {
+        out += body[index + 1] ?? "";
+        index += 1;
+      } else if (character === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (character === '"' || character === "'" || character === "`") {
+      quote = character;
+      out += character;
+      continue;
+    }
+    if (character === "/" && body[index + 1] === "/") {
+      while (index < body.length && body[index] !== "\n") index += 1;
+      out += "\n";
+      continue;
+    }
+    if (character === "/" && body[index + 1] === "*") {
+      index += 2;
+      while (
+        index < body.length &&
+        !(body[index] === "*" && body[index + 1] === "/")
+      ) {
+        index += 1;
+      }
+      index += 1;
+      out += " ";
+      continue;
+    }
+    out += character;
+  }
+  return out;
+};
+
 /** A quoted selector or property key, or a bare property key. */
 const KEYED = /^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z]+))\s*:\s*([\s\S]+)$/;
 
@@ -107,7 +154,7 @@ const OTHER_SCHEME =
 /** Every paint entry of a dark block that cannot interpolate, with the reason. */
 const paintOffenders = (body: string): string[] => {
   const offenders: string[] = [];
-  for (const entry of entries(body)) {
+  for (const entry of entries(withoutComments(body))) {
     const match = entry.match(KEYED);
     if (!match) continue;
     const key = match[1] ?? match[2] ?? match[3];
@@ -272,6 +319,38 @@ describe("scheme paint", () => {
     ).toEqual([
       "border: light-scheme helper in a dark block `${hairline.light(0.1)} !important`",
     ]);
+
+    // A comment before a declaration must not hide it.
+    expect(
+      paintOffenders(`
+        // Dark hover treatment.
+        border: "1px solid white",
+      `),
+    ).toEqual(['border: "1px solid white"']);
+
+    // A block comment reads the same way.
+    expect(
+      paintOffenders(`
+        /* Dark hover treatment. */
+        boxShadow: "0 1px 2px black",
+      `),
+    ).toEqual(['boxShadow: "0 1px 2px black"']);
+
+    // A `//` inside a string is part of the value, not a comment.
+    expect(
+      paintOffenders(`
+        background: "url(https://example.test/a.png)",
+      `),
+    ).toEqual(['background: "url(https://example.test/a.png)"']);
+
+    // A commented declaration that animates still passes.
+    expect(
+      paintOffenders(`
+        // Dark hover treatment.
+        border: \`\${hairline.dark(0.1)} !important\`,
+        boxShadow: "none",
+      `),
+    ).toEqual([]);
 
     expect(
       paintOffenders(`
