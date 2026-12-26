@@ -9,16 +9,14 @@ import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_TRANSCRIPT_CHARACTERS,
   createStartupSettler,
   createStreamSessionRuntime,
+  maxAudioBufferSamples,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
-import {
-  MAX_TRANSCRIPT_CHARACTERS,
-  MAX_SOCKET_BUFFERED_BYTES,
-  maxAudioBufferSamples,
-} from "./streaming-limits";
 
 const LOGGER_PREFIX = "Soniox WebSocket";
 const TOKEN_URL = "https://api.soniox.com/v1/auth/temporary-api-key";

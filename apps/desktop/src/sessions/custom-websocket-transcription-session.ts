@@ -20,15 +20,15 @@ import {
   validateCustomWebSocketConfig,
 } from "../utils/custom-streaming.utils";
 import type { StreamingTemplateContext } from "../utils/custom-streaming.utils";
-import type { FinalizationOutcome } from "./streaming-session.utils";
-import { FINALIZATION_BOUNDS } from "./finalization-bounds";
-import { getStartupAbortReason } from "./provider-startup.utils";
-import { secureFetch } from "../utils/secure-fetch.utils";
 import {
   MAX_SOCKET_BUFFERED_BYTES,
   MAX_SOCKET_MESSAGE_BYTES,
   MAX_TRANSCRIPT_CHARACTERS,
-} from "./streaming-limits";
+  type FinalizationOutcome,
+} from "./streaming-session.utils";
+import { FINALIZATION_BOUNDS } from "./finalization-bounds";
+import { getStartupAbortReason } from "./provider-startup.utils";
+import { secureFetch } from "../utils/secure-fetch.utils";
 
 type NativeSocket = Awaited<ReturnType<typeof NativeWebSocket.connect>>;
 type NativeMessage = Parameters<Parameters<NativeSocket["addListener"]>[0]>[0];

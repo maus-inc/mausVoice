@@ -1,3 +1,7 @@
+import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_SOCKET_MESSAGE_BYTES,
+} from "../sessions/streaming-session.utils";
 import NativeWebSocket from "@tauri-apps/plugin-websocket";
 import type { CustomWebSocketTranscriptionConfig } from "@maus-inc/types";
 import {
@@ -7,10 +11,6 @@ import {
   shouldSendCustomInitialization,
   validateCustomWebSocketConfig,
 } from "./custom-streaming.utils";
-import {
-  MAX_SOCKET_BUFFERED_BYTES,
-  MAX_SOCKET_MESSAGE_BYTES,
-} from "../sessions/streaming-limits";
 
 export const testCustomWebSocketConnection = async (
   config: CustomWebSocketTranscriptionConfig,

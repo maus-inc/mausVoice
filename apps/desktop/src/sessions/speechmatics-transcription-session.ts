@@ -11,16 +11,14 @@ import type { RecordingSessionOptions } from "../types/transcription-session.typ
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_TRANSCRIPT_CHARACTERS,
   attachStreamingSocketHandlers,
   createStartupSettler,
   createStreamSessionRuntime,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
-import {
-  MAX_TRANSCRIPT_CHARACTERS,
-  MAX_SOCKET_BUFFERED_BYTES,
-} from "./streaming-limits";
 
 const LOGGER_PREFIX = "Speechmatics WebSocket";
 const TEMPORARY_KEY_URL = "https://mp.speechmatics.com/v1/jwts?type=rt";

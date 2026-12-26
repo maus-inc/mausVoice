@@ -10,16 +10,14 @@ import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { getLogger } from "../utils/log.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_TRANSCRIPT_CHARACTERS,
   createStartupSettler,
   createStreamSessionRuntime,
+  maxAudioBufferSamples,
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
-import {
-  MAX_TRANSCRIPT_CHARACTERS,
-  MAX_SOCKET_BUFFERED_BYTES,
-  maxAudioBufferSamples,
-} from "./streaming-limits";
 
 const LOGGER_PREFIX = "xAI STT WebSocket";
 const SOCKET_URL = "wss://api.x.ai/v1/stt";

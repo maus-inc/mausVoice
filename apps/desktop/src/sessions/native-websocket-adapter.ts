@@ -1,9 +1,9 @@
-import NativeWebSocket from "@tauri-apps/plugin-websocket";
-import type { Message as NativeMessage } from "@tauri-apps/plugin-websocket";
 import {
   MAX_SOCKET_BUFFERED_BYTES,
   MAX_SOCKET_MESSAGE_BYTES,
-} from "./streaming-limits";
+} from "./streaming-session.utils";
+import NativeWebSocket from "@tauri-apps/plugin-websocket";
+import type { Message as NativeMessage } from "@tauri-apps/plugin-websocket";
 
 const toMessageData = (message: NativeMessage): string | ArrayBuffer | null => {
   if (message.type === "Text") return message.data;

@@ -1,6 +1,6 @@
+import { MAX_TRANSCRIPT_CHARACTERS } from "../sessions/streaming-session.utils";
 import { Nullable } from "@maus-inc/types";
 import { batchAsync } from "@maus-inc/utilities";
-import { MAX_TRANSCRIPT_CHARACTERS } from "../sessions/streaming-limits";
 import {
   aldeaTranscribeAudio,
   assemblyaiTranscribeAudio,
