@@ -399,6 +399,40 @@ fn erase_is_undeclared() -> bool {
     ERASE_DECLARED.load(Ordering::Acquire)
 }
 
+/// Declare an erase, so a test outside this module can drive the latch.
+#[cfg(test)]
+pub(crate) fn declare_erase_for_test() -> u64 {
+    mark_position_erased()
+}
+
+/// The declarations still waiting for a report.
+#[cfg(test)]
+pub(crate) fn outstanding_erases() -> Vec<u64> {
+    erase_state().outstanding.clone()
+}
+
+/// The latch is process-wide, so every test that drives it takes turns.
+#[cfg(test)]
+static LATCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Take the latch turn and start from a clean state.
+///
+/// The reset is what lets each test read the latch as a whole rather than as a
+/// difference from whatever the previous test left behind. Callers in other
+/// modules take the same turn, so a `settle_unavailable` in one test cannot
+/// withdraw a declaration another test is holding.
+#[cfg(test)]
+pub(crate) fn take_latch() -> std::sync::MutexGuard<'static, ()> {
+    let guard = LATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = erase_state();
+    state.outstanding.clear();
+    ERASE_DECLARED.store(false, Ordering::Release);
+    drop(state);
+    guard
+}
+
 /// Forget the stored position, which is what "Reset Pill Position" means.
 ///
 /// Runs on the same path that tells the pill to re-home, so a reset that the
@@ -647,20 +681,6 @@ mod tests {
         assert!(ParkedWindow::decode("not a record").is_none());
     }
 
-    /// The latch is process-wide, so the tests that drive it take turns.
-    static LATCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    fn latch() -> std::sync::MutexGuard<'static, ()> {
-        let guard = LATCH
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut state = erase_state();
-        state.outstanding.clear();
-        ERASE_DECLARED.store(false, Ordering::Release);
-        drop(state);
-        guard
-    }
-
     /// The window a reviewer found: a failed clear must not take a second
     /// clear's declaration with it. Held as two atomics, the first clear could
     /// pass its comparison and then store `false` over the declaration the second
@@ -670,7 +690,7 @@ mod tests {
     /// used to break it.
     #[test]
     fn a_withdrawing_clear_does_not_clear_a_later_declaration() {
-        let _turn = latch();
+        let _turn = take_latch();
         let first = mark_position_erased();
         // The second clear declares before the first one's failure returns.
         let second = mark_position_erased();
@@ -696,7 +716,7 @@ mod tests {
     /// count and not a discard-the-next-publish flag.
     #[test]
     fn a_report_spends_the_declaration_and_the_next_drop_stores() {
-        let _turn = latch();
+        let _turn = take_latch();
         assert!(note_report(true, None), "an ordinary save always stores");
         let declaration = mark_position_erased();
         assert!(erase_is_undeclared());
@@ -722,7 +742,7 @@ mod tests {
     /// latch and puts the cleared row back on the next launch.
     #[test]
     fn an_earlier_answers_ack_does_not_spend_a_later_declaration() {
-        let _turn = latch();
+        let _turn = take_latch();
         let reset = mark_position_erased();
         let clear = mark_position_erased();
         assert!(reset < clear, "the clear is declared after the reset");
@@ -787,7 +807,7 @@ mod tests {
     /// handed, so a retired id must not open the latch for a new declaration.
     #[test]
     fn a_report_after_the_reader_stopped_does_not_spend_a_new_declaration() {
-        let _turn = latch();
+        let _turn = take_latch();
         let old = mark_position_erased();
         withdraw_all_erases();
         assert!(!erase_is_undeclared());
@@ -808,7 +828,7 @@ mod tests {
     /// one that is.
     #[test]
     fn a_report_with_nothing_declared_changes_nothing() {
-        let _turn = latch();
+        let _turn = take_latch();
         assert!(!note_report(false, None));
         assert!(!erase_is_undeclared());
         assert!(!note_report(false, None));
@@ -824,7 +844,7 @@ mod tests {
     /// stale acknowledgement silently opens the latch.
     #[test]
     fn an_ack_from_before_a_restart_would_spend_a_new_declaration() {
-        let _turn = latch();
+        let _turn = take_latch();
         let declaration = mark_position_erased();
         assert!(erase_is_undeclared());
         assert!(!note_report(false, Some(declaration + 4)));
@@ -842,7 +862,7 @@ mod tests {
     /// would then be unprotected.
     #[test]
     fn concurrent_clears_never_leave_a_declaration_behind() {
-        let _turn = latch();
+        let _turn = take_latch();
         for _ in 0..200 {
             let threads: Vec<_> = (0..8)
                 .map(|_| {
@@ -880,7 +900,7 @@ mod tests {
     /// declaration that happens to reuse the id.
     #[test]
     fn declaration_ids_are_never_reused() {
-        let _turn = latch();
+        let _turn = take_latch();
         let mut previous = 0;
         for _ in 0..64 {
             let id = mark_position_erased();

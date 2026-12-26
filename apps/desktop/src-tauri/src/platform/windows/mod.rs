@@ -8,7 +8,6 @@ pub mod keyboard;
 pub mod keyboard_language;
 pub mod lifecycle;
 pub mod monitor;
-pub mod overlay;
 pub mod permissions;
 pub mod position;
 pub mod volume;

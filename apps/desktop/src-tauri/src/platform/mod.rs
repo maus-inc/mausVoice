@@ -28,9 +28,43 @@ pub enum PasteKeybindSupport {
     Global,
 }
 
+/// What starting the native overlay did.
+///
+/// `Started` is not "ready": the sidecar reports readiness through its own
+/// handshake, which runs off the event loop. A caller that needs the settled
+/// answer asks [`PillSurfaceStatus`] instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverlayStart {
+    /// The overlay is running, or is starting and will report readiness itself.
+    Started,
+    /// The overlay cannot be used on this launch, for the stated reason.
+    Unavailable(crate::pill_process::PillFailure),
+}
+
+/// Which surface renders the recording and assistant pill on this launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum PillSurface {
+    /// The native pill renders the overlay.
+    Native,
+    /// No native pill. Reviews open in the composer window instead.
+    Composer,
+}
+
+/// The settled pill surface, with the reason when it is not native.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PillSurfaceStatus {
+    pub surface: PillSurface,
+    /// Why the native pill is not the surface, when it is not.
+    pub reason: Option<String>,
+}
+
 pub mod common;
 pub mod event_dispatch;
 pub mod latest_dispatch;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod process_pill;
 pub mod recording_ownership;
 
 // Deliberately not `cfg`-gated. The decision the Windows resume watcher makes
@@ -133,12 +167,10 @@ pub use macos::supports_paste_keybinds;
 #[cfg(target_os = "windows")]
 pub use windows::supports_paste_keybinds;
 
-#[cfg(target_os = "linux")]
-pub use linux::overlay;
 #[cfg(target_os = "macos")]
 pub use macos::overlay;
-#[cfg(target_os = "windows")]
-pub use windows::overlay;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub use process_pill as overlay;
 
 #[cfg(target_os = "linux")]
 pub use linux::volume;

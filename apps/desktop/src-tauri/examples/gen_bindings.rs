@@ -66,6 +66,7 @@ fn main() {
         get_native_setup_status,
         get_screen_context,
         get_screen_visible_area,
+        get_pill_surface_status,
         get_selected_text,
         get_system_capabilities,
         get_system_volume,

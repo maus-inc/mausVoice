@@ -47,6 +47,78 @@ pub fn run() {
 /// `Command::new("mkfifo")` searches `PATH`, so it fails while another test has `PATH`
 /// removed -- and `if let Ok(status)` around the result turns that into a silently skipped
 /// assertion rather than a red test.
+/// Test-only: the one logger this test binary can install.
+///
+/// `log::set_boxed_logger` succeeds once per process and every test in the
+/// crate shares it, so a second module that installs its own logger silently
+/// gets nothing on the threads it cares about. This module installs the one
+/// logger, on demand, and records every line into a thread-local buffer, so a
+/// test reads only what its own thread logged even while other tests run in
+/// parallel. Capturing clears the buffer first, so a test never sees a line
+/// from the run before it.
+///
+/// The process-wide level is raised once and left alone, because changing it
+/// per test would race with every other test in the binary. Callers filter by
+/// level when they read.
+#[cfg(test)]
+pub(crate) mod test_log {
+    use std::cell::RefCell;
+    use std::sync::Once;
+
+    /// A test that logs in a loop must not grow its thread's buffer without
+    /// bound, and the newest lines are the ones a failing test needs.
+    const MAX_LINES: usize = 1024;
+
+    thread_local! {
+        static LINES: RefCell<Vec<(log::Level, String)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct Capture;
+
+    impl log::Log for Capture {
+        fn enabled(&self, _metadata: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            LINES.with(|lines| {
+                let mut lines = lines.borrow_mut();
+                if lines.len() >= MAX_LINES {
+                    lines.remove(0);
+                }
+                lines.push((record.level(), record.args().to_string()));
+            });
+        }
+
+        fn flush(&self) {}
+    }
+
+    static INSTALL: Once = Once::new();
+
+    /// Run `f` and return the lines it logged on this thread at `level` or above.
+    pub(crate) fn capture_at(level: log::Level, f: impl FnOnce()) -> Vec<String> {
+        INSTALL.call_once(|| {
+            log::set_boxed_logger(Box::new(Capture)).expect("capture logger must install");
+            log::set_max_level(log::LevelFilter::Trace);
+        });
+        LINES.with(|lines| lines.borrow_mut().clear());
+        f();
+        LINES.with(|lines| {
+            lines
+                .borrow()
+                .iter()
+                .filter(|(recorded, _)| *recorded <= level)
+                .map(|(recorded, line)| format!("{recorded}: {line}"))
+                .collect()
+        })
+    }
+
+    /// Run `f` and return the warnings and errors it logged on this thread.
+    pub(crate) fn capture_warnings(f: impl FnOnce()) -> Vec<String> {
+        capture_at(log::Level::Warn, f)
+    }
+}
+
 #[cfg(all(test, not(target_os = "windows")))]
 pub(crate) mod test_env {
     use std::sync::{Mutex, MutexGuard};
