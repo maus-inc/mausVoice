@@ -29,8 +29,14 @@ pub(crate) enum ClickAction {
     ReviewEdit(String),
     ReviewCancel(String),
     SendButton,
-    FlashAction,
-    FlashReject,
+    FlashAction {
+        token: String,
+        generation: u64,
+    },
+    FlashReject {
+        token: String,
+        generation: u64,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -43,6 +49,12 @@ pub(crate) struct ClickRegion {
 }
 
 impl ClickRegion {
+    /// A rectangular region: every control the pill draws.
+    pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64, action: ClickAction) -> Self {
+        Self { x, y, w, h, action }
+    }
+
+    /// The pre-existing rectangular interaction footprint.
     pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
         px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
     }
@@ -142,8 +154,13 @@ pub(crate) struct PillState {
     pub(crate) viewport_height: Cell<f64>,
     pub(crate) should_stick: Cell<bool>,
 
-    // Click regions (rebuilt each frame)
+    // Click regions and routing geometry from the latest draw callback.
     pub(crate) click_regions: RefCell<Vec<ClickRegion>>,
+    pub(crate) presented_hit_geometry: Cell<Option<crate::input::PresentedHitGeometry>>,
+    /// Semantic owner of the last draw; old controls must not act on a replacement.
+    pub(crate) presented_owner: RefCell<rust_pill_shared::surface::PresentedOwner>,
+    /// Owner whose text is currently loaded into the native field.
+    pub(crate) entry_generation: Cell<Option<u64>>,
 
     // Entry text (for typing mode)
     pub(crate) entry_text: RefCell<String>,
@@ -159,6 +176,8 @@ pub(crate) struct PillState {
     // Flash message / toast
     pub(crate) flash_message: RefCell<String>,
     pub(crate) flash_visible: Cell<bool>,
+    /// Distinguishes replacement toasts, including those reusing an action token.
+    pub(crate) flash_generation: Cell<u64>,
     pub(crate) flash_t: Cell<f64>,
     pub(crate) flash_velocity: Cell<f64>,
     pub(crate) flash_timer: Cell<f64>,
@@ -183,6 +202,17 @@ pub(crate) struct PillState {
     pub(crate) flash_blue_active: Cell<bool>,
     pub(crate) flash_blue_elapsed: Cell<f64>,
 
+    /// Set by a tick that ends a paint-only effect, so the frame gate asks for
+    /// one more frame and the last painted state does not linger.
+    ///
+    /// `needs_redraw()` answers "is something still moving", which cannot cover
+    /// "something stopped". The display link is gated on that predicate, so the
+    /// tick that clears `flash_blue_active` -- after which nothing reports motion
+    /// -- would otherwise leave the blue tint on screen until some unrelated
+    /// animation asked for a repaint. Windows carries the same flag for the same
+    /// reason; see `VisibleMotion::extra_motion`.
+    pub(crate) stale: Cell<bool>,
+
     // Broadcast transcript (live text above the pill)
     pub(crate) transcript_text: RefCell<String>,
     pub(crate) transcript_time_since_update: Cell<f64>,
@@ -194,12 +224,37 @@ pub(crate) struct PillState {
     pub(crate) long_press_elapsed: Cell<f64>,
     pub(crate) long_press_start_x: Cell<f64>,
     pub(crate) long_press_start_y: Cell<f64>,
+    /// Where the pointer sat inside the window when the press began, in window
+    /// coordinates. `NaN` when no press is pending.
+    ///
+    /// `arm_drag` anchors the drag to this rather than to the pointer position at
+    /// the moment it arms. Arming can happen after the pointer has already
+    /// travelled -- the movement route fires on the first tick past the slop --
+    /// and measuring from there subtracted the travel that had already happened:
+    /// the first drag frame requested the unchanged window origin and the pill
+    /// lagged the hand by however far it moved before that tick.
+    pub(crate) drag_grab: Cell<(f64, f64)>,
     pub(crate) dragging: Cell<bool>,
     pub(crate) drag_cancelled: Cell<bool>,
+    /// Where the pointer asked the window to go this frame, before the drag's
+    /// clamp and the edge ease had their say, as a window origin. Non-finite when
+    /// no drag frame has run.
+    ///
+    /// Screen-edge pressure lives in the gap between this and where the window was
+    /// allowed to go. Reading it back from the applied origin measures the *eased*
+    /// position, which the ease has already pulled onto its resting line, so the
+    /// press reads as zero at exactly the moment it is strongest.
+    pub(crate) drag_requested: Cell<(f64, f64)>,
+    /// Pressure measured from that request, refreshed every drag frame, because the
+    /// applied rectangle sits on the resting line.
+    pub(crate) drag_edge_contact: Cell<rust_pill_shared::boundary::EdgeContact>,
     /// Shared drag-motion controller: owns pointer samples, release velocity,
     /// and the release settle spring. The frame tick advances it while a drag
     /// is held or settling; see rust_pill_shared::drag.
     pub(crate) drag_motion: RefCell<rust_pill_shared::drag::DragController>,
+    /// The displays around the pill, refilled in place each frame so a held drag
+    /// allocates nothing.
+    pub(crate) drag_neighbors: RefCell<rust_pill_shared::edge::NeighborBuffer>,
     /// Hover-intent state machine: dwells before arming hover and lingers
     /// through a grace before exiting, so fast pass-throughs never flicker
     /// the pill. See rust_pill_shared::hover.
@@ -207,6 +262,29 @@ pub(crate) struct PillState {
     /// Crossing-deformation state machine: squeezes the paint briefly when
     /// the pill changes monitors. See rust_pill_shared::deform.
     pub(crate) crossing: RefCell<rust_pill_shared::deform::CrossingDeform>,
+    /// How the application window under the pill shapes it this frame. Paint
+    /// only, and at rest (`scale_x == scale_y == 1.0`) whenever the platform
+    /// cannot name a window or the user asked for reduced motion.
+    pub(crate) boundary: RefCell<rust_pill_shared::boundary::BoundaryRig>,
+    /// The application-window half of the contact, refreshed on the poll.
+    ///
+    /// The two halves of a contact have different clocks: the window walk is
+    /// expensive and stays throttled, while screen-edge pressure is recomputed on
+    /// the active frame path using screen geometry. Caching only this half avoids
+    /// walking the window list more often.
+    ///
+    /// Reduced motion does not skip the walk. An earlier comment here claimed it did,
+    /// which contradicted the code and would have led a later change to re-add the
+    /// skip: the preference is applied once inside the rig, by `calm()`, which keeps
+    /// the measurement and removes only its geometry. Skipping the query would discard
+    /// the border lift and the contact ring that are the entire indication.
+    pub(crate) boundary_window: Cell<rust_pill_shared::boundary::WindowContact>,
+    /// Which sides of the work area the resolver treated as real edges.
+    ///
+    /// A side another display continues past is an open seam: the resolver lets the
+    /// pill cross, and pressure must not read it as a wall. Recorded in top-down
+    /// coordinates by the placement pass because the contact composer runs afterwards.
+    pub(crate) parked_edge_mask: Cell<rust_pill_shared::edge::EdgeMask>,
     /// Selector-placement state machine: picks above or below from the live
     /// headroom and eases the blend between them. See
     /// rust_pill_shared::placement.
@@ -281,6 +359,40 @@ pub(crate) struct PillState {
     // `dragging` arms, so neither flag alone can answer "is the button still
     // down?" — which is what hover needs to stay pinned.
     pub(crate) pointer_down: Cell<bool>,
+    /// Whether the press that is ending began on the pill body.
+    ///
+    /// `pointer_down` cannot answer this at release time. `release_pointer_if_button_up`
+    /// polls `NSEvent.pressedMouseButtons`, and it ends the gesture through `end_drag`,
+    /// which clears `pointer_down`. A release queued behind that tick then reads "not a
+    /// body press", `release_is_a_click` skips the slop test for that case, and a flick
+    /// that travelled runs the click at its endpoint.
+    ///
+    /// Latched at the press beside the press origin the slop test already reads, and
+    /// cleared when the release consumes it.
+    pub(crate) press_began_on_body: Cell<bool>,
+    /// Whether the gesture `end_drag` just ended had armed a drag, recorded at that
+    /// moment for a `mouseUp:` that may arrive afterwards.
+    ///
+    /// The release backstop polls the button mask and calls `end_drag`, which clears
+    /// `dragging`. A `mouseUp:` dispatched after it then read `was_dragging == false`,
+    /// found no movement past the slop in an *armed* gesture that was released without
+    /// travelling, and dispatched a dictation click for a hold the user made as a drag.
+    /// The latch is written before the clear, which is the ordering the GTK pill uses.
+    pub(crate) release_was_dragging: Cell<bool>,
+    /// Whether the release latches describe the gesture being released.
+    ///
+    /// Only true once `end_drag` has run, because only then has the gesture actually
+    /// ended. A release that arrives *before* the backstop must read the live `dragging`
+    /// flag, not this latch: the latch still describes the previous gesture, and an
+    /// armed drag released by the backstop late does not describe this one.
+    pub(crate) release_decided: Cell<bool>,
+    /// What the press could do about dragging when it began.
+    ///
+    /// Reading eligibility when the refusal is decided cannot answer this: the take
+    /// may have started since the press, so that read says "cannot drag" for a press
+    /// that was offered a drag. Latched at the press, so the refusal paths cancel only
+    /// presses that had something to refuse -- see [`rust_pill_shared::PressArm`].
+    pub(crate) press_arm: Cell<rust_pill_shared::PressArm>,
 
     // Scratch buffer for the evenly-resampled ring perimeter. Owned by the
     // state so the render path reuses one allocation across frames.
@@ -314,6 +426,22 @@ impl PillState {
     /// when no assistant session is open.
     pub(crate) fn owns_panel(&self) -> bool {
         self.assistant_active.get() || self.assistant_review.borrow().is_some()
+    }
+
+    /// Session and mode that own the panel's controls and editor.
+    pub(crate) fn panel_identity(&self) -> (bool, String, Option<String>, Option<String>) {
+        (
+            self.assistant_active.get(),
+            self.assistant_input_mode.borrow().clone(),
+            self.assistant_conversation_id.borrow().clone(),
+            self.pending_review_id(),
+        )
+    }
+
+    pub(crate) fn presented_entry_is_current(&self) -> bool {
+        self.presented_owner
+            .borrow()
+            .owns_editor(self.is_typing(), self.entry_generation.get())
     }
 
     /// The window mode to lay the content out in.
@@ -354,6 +482,17 @@ impl PillState {
 rust_pill_shared::impl_ring_host!(
     PillState,
     SPRING_STIFFNESS,
+    /// The frame that clears the ring has to repaint.
+    ///
+    /// A Locate outline is a full outline on a settled, always-visible pill, and the
+    /// ring that draws it reaches alpha zero and stops moving -- at which point
+    /// nothing in `visible_motion_is_running` is true and `finish_frame` does not ask
+    /// for the frame that removes it. macOS left this as the trait's no-op default, so
+    /// the outline stayed painted. Windows raises its `dirty` flag here for the same
+    /// reason; `stale` is the flag macOS already has, and it is what the gate reads.
+    fn ring_cleared(&self) {
+        self.stale.set(true);
+    },
     fn reduced_motion(&self) -> bool {
         crate::app::reduced_motion()
     }
@@ -370,3 +509,10 @@ impl std::ops::Deref for PillState {
 
 rust_pill_shared::impl_flash_host!(crate::state::PillState);
 rust_pill_shared::impl_celebration_host!(crate::state::PillState);
+
+rust_pill_shared::impl_visible_motion!(
+    PillState,
+    Phase::Idle,
+    [expand_velocity, tooltip_velocity],
+    [stale]
+);

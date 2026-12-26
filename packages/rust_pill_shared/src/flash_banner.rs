@@ -1696,6 +1696,17 @@ pub fn dismiss_flash<S: FlashHost + CelebrationHost>(
     state.cancel_celebration();
 }
 
+/// Whether a drawn button still names the toast currently owning the action.
+/// A generation distinguishes replacement toasts that reuse the same token.
+pub fn is_current_action(
+    drawn_generation: u64,
+    current_generation: u64,
+    drawn_token: &str,
+    current_token: Option<&str>,
+) -> bool {
+    drawn_generation == current_generation && current_token == Some(drawn_token)
+}
+
 /// Which label a painted banner button wants.
 ///
 /// A banner can carry either button, both, or neither, and each paint site holds
@@ -2134,6 +2145,14 @@ mod tests {
     }
 
     impl_flash_host!(StubState);
+
+    #[test]
+    fn a_drawn_button_cannot_answer_a_replacement_toast() {
+        assert!(is_current_action(3, 3, "accept", Some("accept")));
+        assert!(!is_current_action(3, 4, "accept", Some("accept")));
+        assert!(!is_current_action(3, 3, "accept", Some("reject")));
+        assert!(!is_current_action(3, 3, "accept", None));
+    }
     impl_celebration_host!(StubState);
 
     #[test]

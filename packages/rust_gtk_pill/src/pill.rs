@@ -63,9 +63,15 @@ fn drain_messages(
         state_tick.redraw.dirty.set(true);
         match msg {
             InMessage::Phase { phase, seq } => {
-                state_tick
+                // A phase change is a frame that is owed even when nothing is moving:
+                // `Loading` to `Idle` zeroes every offset in place, so a settled pill
+                // reports no motion and would keep the old loading frame on screen.
+                if state_tick
                     .indicator
-                    .apply_phase(phase, seq, reduced_motion, || clear_flash(state_tick));
+                    .apply_phase(phase, seq, reduced_motion, || clear_flash(state_tick))
+                {
+                    state_tick.stale.set(true);
+                }
             }
             InMessage::Levels { levels } => on_levels(levels, state_tick),
             InMessage::StyleInfo { count, name } => on_style_info(count, name, state_tick),
@@ -94,7 +100,7 @@ fn drain_messages(
             InMessage::ResetPosition { strategy, ack } => {
                 on_reset_position(strategy, ack, state_tick, win_tick)
             }
-            InMessage::ForgetPosition { ack } => on_forget_position(ack, state_tick),
+            InMessage::ForgetPosition { ack } => on_forget_position(ack, state_tick, win_tick),
             InMessage::RequestPosition => on_request_position(state_tick, win_tick),
             InMessage::Locate => {
                 rust_pill_shared::RingHost::begin_locate(&**state_tick);
@@ -102,6 +108,9 @@ fn drain_messages(
             // Only the Win32 pill anchors to a screen edge; the desktop
             // broadcasts the preference, so accept it and ignore it here.
             InMessage::PillPlacement { .. } => {}
+            InMessage::BoundaryDeformation { enabled } => {
+                state_tick.boundary.borrow_mut().set_enabled(enabled);
+            }
             InMessage::LoadingIndicator { style } => {
                 state_tick.indicator.apply_loading_style(&style);
             }
@@ -117,8 +126,14 @@ fn on_levels(levels: Vec<f32>, state_tick: &Rc<PillState>) {
 
 /// Applies `InMessage::StyleInfo`.
 fn on_style_info(count: u32, name: String, state_tick: &Rc<PillState>) {
-    state_tick.style_count.set(count);
-    *state_tick.style_name.borrow_mut() = name;
+    let count_changed = state_tick.style_count.replace(count) != count;
+    let mut current = state_tick.style_name.borrow_mut();
+    if count_changed || *current != name {
+        // Both values control whether and what the selector paints. Either may
+        // change with every spring settled, so request the frame explicitly.
+        state_tick.stale.set(true);
+    }
+    *current = name;
 }
 
 /// Applies `InMessage::Toast`.
@@ -144,6 +159,11 @@ fn on_toast(msg: InMessage, state_tick: &Rc<PillState>) {
         reject_action,
         reject_action_label,
     });
+    // A new toast invalidates regions laid out for the previous one, even when both
+    // carry the same action token.
+    state_tick
+        .flash_generation
+        .set(state_tick.flash_generation.get().wrapping_add(1));
 }
 
 /// Applies `InMessage::DismissToast`.
@@ -233,6 +253,7 @@ fn on_assistant_state(msg: InMessage, state_tick: &Rc<PillState>, entry_tick: &g
     else {
         return;
     };
+    let previous_owner = state_tick.panel_identity();
     let was_active = state_tick.assistant_active.get();
     state_tick.assistant_active.set(active);
     *state_tick.assistant_input_mode.borrow_mut() = input_mode;
@@ -250,6 +271,16 @@ fn on_assistant_state(msg: InMessage, state_tick: &Rc<PillState>, entry_tick: &g
     let review_id = review.as_ref().map(|r| r.id.clone());
     let review_text = review.as_ref().map(|r| r.text.clone());
     *state_tick.assistant_review.borrow_mut() = review.map(|review| *review);
+    // A new owner invalidates every button drawn for the old one. They stay in the
+    // presented regions until a frame for the new owner lands, so the gate must
+    // refuse them in the meantime.
+    if state_tick.panel_identity() != previous_owner {
+        state_tick.presented_owner.borrow_mut().changed();
+        // The new owner's buttons and editor exist only once a frame has been drawn, and
+        // a review change moves nothing the tick would otherwise repaint. That frame is
+        // owed, so ask for it, as a phase change does.
+        state_tick.stale.set(true);
+    }
 
     // The entry is the review surface: a new transcript loads
     // into it for editing, and answering the review empties it
@@ -285,20 +316,59 @@ fn on_reset_position(
 ) {
     state_tick.dragging.set(false);
     state_tick.pointer_down.set(false);
+    // These handlers end a gesture without `clear_pointer_pin`, so the press latch
+    // is cleared here as well: a cancelled press must not leave it set for the next
+    // release to read.
+    state_tick.press_began_on_body.set(false);
     state_tick.long_press_active.set(false);
     state_tick.long_press_elapsed.set(0.0);
     state_tick.drag_cancelled.set(true);
     // The X11 idle timer must not save the cancelled gesture
     // through its missed-release fallback after this reset.
     state_tick.x11_release_persisted.set(true);
+    // The offsets are what the canvas draws the pill at, and zeroing them is a
+    // change that moves no spring -- so `needs_redraw` cannot see it, and after a
+    // drop has settled they can be the only state this reset changes. Without the
+    // request the reset paints nothing: `needs_redraw` stays false, the frame gate
+    // skips `queue_draw`, and `update_input_region` below has already moved the
+    // clickable shape to the reset position. The visible pill then sits at the old
+    // place with no input target that matches it, until some unrelated motion
+    // happens to ask for a frame. `stale` is the existing request for exactly this
+    // kind of change, and it is what `needs_redraw` reads.
+    let offsets_moved =
+        state_tick.drag_draw_offset_x.get() != 0.0 || state_tick.drag_draw_offset_y.get() != 0.0;
     state_tick.drag_draw_offset_x.set(0.0);
     state_tick.drag_draw_offset_y.set(0.0);
+    if offsets_moved {
+        state_tick.stale.set(true);
+    }
     state_tick.drag_motion.borrow_mut().reset();
+    // The request belongs to a gesture, and this one is over. `drag_motion.reset`
+    // above clears the controller's copy, but the X11 edge measurement reads this
+    // one, which nothing else writes: leaving it holds the last request of the
+    // cancelled drag and keeps measuring a press from where the hand used to be,
+    // while the pill sits wherever the reset put it.
+    state_tick.x11_drag_requested.set((f64::NAN, f64::NAN));
+    // The press is cancelled, so the hand that was closed over it opens again.
+    release_drag_cursor(win_tick);
     // A cancelled gesture has no drop to record, and a drag hold left armed has
     // no end time: every later placement and reconciliation would be refused.
     state_tick.save_guard.borrow_mut().drag_cancelled();
     state_tick.selector_placement.borrow_mut().reset();
     state_tick.crossing.borrow_mut().reset();
+    // The window a boundary was measured against is gone with the placement, so
+    // the shape it produced goes too rather than persisting across the move.
+    //
+    // The window reading goes with it. The poll that fills it is gated to one
+    // query per half second, so the next frame after this reset composes the
+    // *previous* window's contact -- an edge the pill has just been moved away
+    // from -- with the new screen edge, up to half a second before the poll
+    // replaces it. The screen-edge half is recomputed every frame and clears
+    // itself; the window half has no such path.
+    state_tick
+        .boundary_window
+        .set(rust_pill_shared::boundary::WindowContact::NONE);
+    state_tick.boundary.borrow_mut().reset();
     state_tick.has_saved_position.set(false);
     state_tick.saved_display_id.set(None);
     state_tick
@@ -329,17 +399,25 @@ fn on_reset_position(
 }
 
 /// Applies `InMessage::ForgetPosition`.
-fn on_forget_position(ack: Option<u64>, state_tick: &Rc<PillState>) {
+fn on_forget_position(ack: Option<u64>, state_tick: &Rc<PillState>, win_tick: &gtk::Window) {
     // A drag still held, or a settle that has not finished, would reach
     // a save path on a later frame and publish a saved position again --
     // recreating the row the clear just deleted. Cancel the gesture
     // first; a drag started after the clear still saves normally.
     state_tick.dragging.set(false);
     state_tick.pointer_down.set(false);
+    // These handlers end a gesture without `clear_pointer_pin`, so the press latch
+    // is cleared here as well: a cancelled press must not leave it set for the next
+    // release to read.
+    state_tick.press_began_on_body.set(false);
     state_tick.long_press_active.set(false);
     state_tick.drag_cancelled.set(true);
     state_tick.x11_release_persisted.set(true);
     state_tick.drag_motion.borrow_mut().reset();
+    // Same as the reset above: a cancelled press must not leave the pointer
+    // showing a hand the window no longer means.
+    state_tick.x11_drag_requested.set((f64::NAN, f64::NAN));
+    release_drag_cursor(win_tick);
     state_tick.save_guard.borrow_mut().drag_cancelled();
     // Stop treating where the pill is sitting as the saved position.
     // Local data was just cleared, and the next `RequestPosition`
@@ -393,7 +471,14 @@ fn on_request_position(state_tick: &Rc<PillState>, win_tick: &gtk::Window) {
     // stored work area belongs to that record, so pairing it with the stored origin
     // is consistent but describes the wrong display for the composer.
     let stored_on_live_display = match (&saved_rect, &live_monitor) {
-        (Some(rect), Some(area)) => rect_centre_inside(rect, area),
+        (Some(rect), Some(area)) => {
+            // The X11 toplevel is a large transparent canvas that may extend
+            // off-screen while the visible pill remains on the monitor. Use
+            // the pill's offset from the saved origin, not the canvas centre.
+            let offset = x11_pill_center(state_tick, x11::x11_root_scale(win_tick))
+                .map(|center| center.offset);
+            saved_pill_centre_inside(rect, area, offset)
+        }
         // No stored origin to place, or no live monitor to contradict it.
         _ => true,
     };
@@ -450,13 +535,14 @@ fn saved_work_area_rect(state: &PillState) -> Option<Rect> {
     }
 }
 
-/// Whether a rectangle's centre falls inside a work area.
-///
-/// The lower edges are exclusive, matching the containment rule the placement
-/// math uses, so a pill sitting on a shared seam is not counted on both displays.
-fn rect_centre_inside(rect: &Rect, area: &Rect) -> bool {
-    let centre_x = rect.x + rect.width / 2.0;
-    let centre_y = rect.y + rect.height / 2.0;
+/// Whether the saved pill centre falls inside a work area. X11 supplies the
+/// visible pill's offset inside its transparent canvas; other backends can use
+/// the rectangle centre. Lower edges are exclusive, so a seam belongs to only
+/// one display.
+fn saved_pill_centre_inside(rect: &Rect, area: &Rect, offset: Option<(f64, f64)>) -> bool {
+    let (offset_x, offset_y) = offset.unwrap_or((rect.width / 2.0, rect.height / 2.0));
+    let centre_x = rect.x + offset_x;
+    let centre_y = rect.y + offset_y;
     centre_x >= area.x
         && centre_x < area.x + area.width
         && centre_y >= area.y
@@ -488,6 +574,14 @@ fn live_pill_rect(window: &gtk::Window, state: &PillState) -> Option<Rect> {
 /// Applies `InMessage::Quit`.
 fn on_quit(quit: &Rc<Cell<bool>>) {
     quit.set(true);
+}
+
+/// Whether a hold just lost its drag offer without arming a drag.
+fn cancelled_hold_needs_cursor_reset(was_pending: bool, state: &PillState) -> bool {
+    was_pending
+        && !state.long_press_active.get()
+        && state.pointer_down.get()
+        && !state.dragging.get()
 }
 
 /// One frame of the 16 ms loop, as a free function.
@@ -522,11 +616,17 @@ fn frame_tick(
     if backend_tick == Backend::X11 {
         poll_display_layout(win_tick, state_tick);
     }
-    // One measured step for the whole frame: the transition springs and
-    // the drag controller share it, so a long frame slows everything
-    // together instead of each measuring a different slice.
-    let dt_tick = frame_dt();
+    // Springs and drag share a bounded step; travel gets the real elapsed
+    // duration so it can discard a stalled frame instead of inventing speed.
+    let elapsed = frame_elapsed();
+    let dt_tick = rust_pill_shared::spring::animation_frame_dt(elapsed);
+    let was_pending = state_tick.long_press_active.get();
     tick(state_tick, dt_tick);
+    if cancelled_hold_needs_cursor_reset(was_pending, state_tick) {
+        // This is a window-local cursor, so clearing it cannot change another
+        // application's pointer even if the hand left during the pending press.
+        release_drag_cursor(win_tick);
+    }
     tick_drag_frame(
         win_tick,
         state_tick,
@@ -542,7 +642,13 @@ fn frame_tick(
     }
     tick_hover_frame(state_tick);
     tick_selector_placement(win_tick, state_tick, dt_tick);
-    tick_crossing_frame(win_tick, state_tick, dt_tick);
+    tick_crossing_frame(
+        win_tick,
+        state_tick,
+        dt_tick,
+        elapsed,
+        state_tick.dragging.get(),
+    );
 
     // Show/hide entry for typing mode
     let is_typing = state_tick.is_typing();
@@ -661,6 +767,67 @@ fn frame_tick(
     ControlFlow::Continue
 }
 
+/// Records what a finished draw pass actually put on the surface, and decides
+/// whether the frame gate still owes a paint.
+///
+/// Cairo reports failures through the context's sticky `status()`, not by
+/// returning them from each call, so a surface that could not be painted arrives
+/// here looking exactly like one that was. Only a context that says `Ok` has
+/// drawn the frame, and only then may the boundary rig record it: marking a
+/// failed frame as painted tells the gate the deformed shape is on screen and
+/// suppresses the redraw that would have repaired it, turning a transient
+/// surface error into a permanently wrong shape.
+///
+/// The stale flag is the same question in the other direction. It is set by
+/// changes that move no spring -- a tooltip name, a blue tint coming off -- so
+/// the motion gate would otherwise never paint them. Consuming it on a failed
+/// draw drops that request instead of answering it: the flag is what asks for
+/// the frame, so it has to survive until a frame is really on the surface.
+///
+/// Split out of the `connect_draw` handler so both rules can be tested: it takes
+/// the status rather than the context, because a real cairo surface cannot be
+/// made to fail on demand -- the error is latched by the backend, so the only
+/// stack that produces one is a finished or resized surface, which would test
+/// cairo instead of this rule. The handler keeps only the error log and the
+/// input-region update, neither of which can be exercised without a window.
+fn record_draw_outcome(
+    status: Result<(), gtk::cairo::Error>,
+    state: &PillState,
+) -> Result<(), gtk::cairo::Error> {
+    match status {
+        Ok(()) => {
+            // Input follows the geometry actually drawn, not a later state or a
+            // partial frame Cairo rejected. Swap to reuse both allocations.
+            std::mem::swap(
+                &mut *state.click_regions.borrow_mut(),
+                &mut *state.click_regions_staging.borrow_mut(),
+            );
+            state.presented_content_offset.set(state.content_offset());
+            input::capture_presented_input_shape(state);
+            state.boundary.borrow().mark_painted();
+            state.stale.set(false);
+            // Retired here, on the surface, not in the tick that asked for the frame.
+            // `note_drawn` is what makes the reduced-motion selector jump stop asking
+            // for frames, and the tick used to call it as soon as it had queued the
+            // draw. A draw that then failed -- Cairo reports it through this status --
+            // retired the jump without painting it, and since the jump may be the only
+            // reason the gate was asking, the selector stayed where it was drawn while
+            // its input target had already moved. Retiring on success means a failed
+            // paint keeps the reason standing and the next tick asks again.
+            state.selector_placement.borrow().note_drawn();
+            // The owner the regions were staged for is now on the surface.
+            state.presented_owner.borrow_mut().publish();
+            Ok(())
+        }
+        Err(error) => {
+            // Retry even if this frame was requested only by an animation that
+            // has since settled; otherwise the old hit targets can persist.
+            state.stale.set(true);
+            Err(error)
+        }
+    }
+}
+
 /// The things a signal handler needs to reach. Passed as one value because the
 /// alternative is seven positional arguments of which four are clones of the same
 /// three widgets.
@@ -711,35 +878,25 @@ fn wire_entry_and_keys(wiring: Wiring) {
     let win_draw = window.clone();
     let last_draw_error = Cell::new(None::<Instant>);
     drawing_area.connect_draw(move |_area, cr| {
-        // draw_tooltip() computes tooltip_width during this pass. The tick
-        // rebuilds the Wayland input region *before* drawing, so on the frame
-        // the tooltip first appears the region was built with a width of 0.0
-        // and build_input_region() left the tooltip out. Rebuild the region
-        // here when the width changes, so the tooltip is never painted outside
-        // its own input shape.
-        //
-        // The toast buttons need the same treatment for the same reason, and
-        // for one more: draw_flash_message() scales the banner about its centre
-        // from half size up to full, so it re-registers both buttons at new
-        // coordinates every frame of the animation. A shape left to the next
-        // tick is a whole frame of the animation behind the painted button.
-        let width_before = state_draw.tooltip_width.get();
-        let flash_before = input::flash_click_signature(&state_draw);
         draw::draw_all(cr, &state_draw);
-        if let Err(error) = cr.status() {
-            let now = Instant::now();
-            if last_draw_error
-                .get()
-                .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
-            {
-                eprintln!("pill drawing failed: {error}");
-                last_draw_error.set(Some(now));
+        match record_draw_outcome(cr.status(), &state_draw) {
+            Ok(()) => {
+                // Publish the matching compositor shape immediately, including
+                // drag, selector and toast geometry, rather than a tick later.
+                if let Some(gdk_win) = win_draw.window() {
+                    input::update_input_region(&gdk_win, &state_draw);
+                }
             }
-        }
-        let shape_is_stale = state_draw.tooltip_width.get() != width_before
-            || input::flash_click_signature(&state_draw) != flash_before;
-        if let Some(gdk_win) = win_draw.window().filter(|_| shape_is_stale) {
-            input::update_input_region(&gdk_win, &state_draw);
+            Err(error) => {
+                let now = Instant::now();
+                if last_draw_error
+                    .get()
+                    .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
+                {
+                    eprintln!("pill drawing failed: {error}");
+                    last_draw_error.set(Some(now));
+                }
+            }
         }
         glib::Propagation::Proceed
     });
@@ -790,17 +947,137 @@ fn clear_pin_if_released(state: &Rc<PillState>, window: &gtk::Window, mask: gdk:
     }
 }
 
-/// A long press becomes a drag once the pointer travels far enough; past that
-/// threshold the gesture is cancelled and the cancel flash marks it.
-fn cancel_long_press_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
+/// Whether the pill can be dragged out of the press it is holding: only from
+/// the idle body. Typing, a transcript under review and assistant mode all own
+/// the surface, and a drag would pull it out from under whatever is waiting for
+/// an answer.
+///
+/// `owns_panel` is the test, not `assistant_active`: a transcript under review
+/// owns the panel with no assistant session open, and testing the session left
+/// the one surface that is waiting for the user's answer as the one the hand
+/// could drag away. `Phase::Idle` does not cover it either -- the review does
+/// not change the phase.
+pub(crate) fn drag_available(state: &PillState) -> bool {
+    state.phase.get() == Phase::Idle && !state.owns_panel()
+}
+
+/// Turn the held press into a drag.
+///
+/// Both ways in come through here: the still hand that completes the hold, and
+/// the pushing hand that crosses the drag slop on the first motion event. One
+/// function means the two cannot disagree about what arming a drag does.
+fn arm_drag(state: &PillState) {
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    state.dragging.set(true);
+    // A press that was refused and then armed later must not carry the refusal
+    // into the gesture: the release would read as a cancelled click. macOS and
+    // Windows clear it here too.
+    state.drag_cancelled.set(false);
+    state.x11_release_persisted.set(false);
+    // A save still owed from the previous gesture belongs to a drop the user
+    // has already made. Left armed, the frame loop's retry would fire during
+    // this drag and store the window while it is moving -- a position nobody
+    // chose. The owed drop was for a gesture that is over, and this one will
+    // produce its own.
+    state.drag_save_due.set(None);
+    // The deferred drop goes with the deadline. Left in place, the next settle would
+    // write that superseded drop's coordinates instead of the position this drag ends on.
+    state.x11_drop_owed.borrow_mut().take();
+    // Every drag starts by clearing the "a layout change interrupted this"
+    // latch. Without this the latch set during one interrupted drag outlived
+    // it and refused every later save, so a pill that once had a display pulled
+    // out from under it silently stopped remembering its position at all.
+    state.save_guard.borrow_mut().drag_started();
+    // Re-read the application window on the next frame. The query is polled on
+    // an interval, so without this the first frames of a drag would be shaped by
+    // a measurement up to half a second old -- the pill would arrive at a window
+    // edge either already pressed into it or still visibly round, at exactly the
+    // moment the user is watching it move.
+    state.boundary.borrow_mut().invalidate();
+    // Confirm the arm with the expanding halo, on the exact frame it fires.
+    state.ring.arm();
+}
+
+/// A press that travels past the drag slop becomes a drag where it stands.
+///
+/// The hand that pushes the pill is asking to move it; making it wait out the
+/// hold first meant the plain press-and-drag gesture never dragged at all, it
+/// only flashed the cancel ring. Movement is the other way into `arm_drag`,
+/// not a way out of it.
+fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
+    // A click-only body press never arms a drag, but an observed excursion still
+    // disqualifies its release even if the pointer returns to the press point.
+    // The hold tick may already have stopped long-press tracking, so this must
+    // run while the body press is held, before the long-press gate below.
+    if state.pointer_down.get()
+        && state.press_began_on_body.get()
+        && state.press_arm.get() == rust_pill_shared::PressArm::ClickOnly
+        && rust_pill_shared::moved_past_drag_slop(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get(),
+            ),
+            (mx, my),
+        )
+    {
+        state.drag_cancelled.set(true);
+    }
     if !state.long_press_active.get() {
         return;
     }
-    let dx = mx - state.long_press_start_x.get();
-    let dy = my - state.long_press_start_y.get();
-    if (dx * dx + dy * dy) > LONG_PRESS_MOVE_THRESHOLD * LONG_PRESS_MOVE_THRESHOLD {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
+    if !rust_pill_shared::moved_past_drag_slop(
+        (
+            state.long_press_start_x.get(),
+            state.long_press_start_y.get(),
+        ),
+        (mx, my),
+    ) {
+        return;
+    }
+    // A press that was never offered a drag cannot acquire one by moving. The
+    // `drag_available` test below asks what the pill can do *now*, which is a different
+    // question: a press that opened on a recording or paused body is `ClickOnly`, and if
+    // the take ends under that press the phase is Idle again and the movement arm would
+    // take it. The click the user was making -- the one that stops or resumes the take --
+    // would be swallowed by a drag they never asked for. The tick's hold arm refuses
+    // this case; this arm has to ask the same question or the two disagree.
+    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+        return;
+    }
+    if drag_available(state) {
+        arm_drag(state);
+        return;
+    }
+    // The press cannot become a drag right now: a transcript landed under it,
+    // or the pill is typing. Say so with the cancel ring rather than ignoring a
+    // hand that is already pushing the pill, and keep the release from reading
+    // as a click on the body.
+    cancel_held_press(state);
+}
+
+/// Refuse the held press: cancel ring, and a release that is not a click.
+///
+/// Every path that decides a held press can no longer become a drag runs through
+/// here, so the ring and the release decision cannot be set by one and not the
+/// other. There were two such paths -- movement past the slop finding the pill
+/// undraggable, and the frame tick finding it became undraggable while the hand was
+/// still (`tick_long_press`). The second one dropping the hold silently was the bug:
+/// an unmoved release then passed `release_is_a_click` and clicked the body of a
+/// press the pill had just refused.
+///
+/// What is refused is a press that *was* offered a drag. A press that opens on a
+/// recording or paused body was never a candidate -- that click is how the take is
+/// stopped or resumed -- and refusing it cost the user the click whenever it lasted
+/// longer than a frame. Those presses are [`rust_pill_shared::PressArm::ClickOnly`],
+/// and the ring still shows so the hand is not left without feedback.
+fn cancel_held_press(state: &PillState) {
+    state.long_press_active.set(false);
+    state.long_press_elapsed.set(0.0);
+    // Only a press that was offered a drag and lost it is a cancelled gesture. A
+    // click-only press (the one that stops a take) was never refused anything, so it
+    // must not flash the cancel ring either.
+    if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
         state.drag_cancelled.set(true);
         state.cancel_flash.set(CANCEL_FLASH_DURATION);
     }
@@ -818,6 +1095,158 @@ fn record_drag_sample_if_dragging(state: &Rc<PillState>, mx: f64, my: f64) {
             .drag_motion
             .borrow_mut()
             .push_sample(mx, my, drag_clock_now());
+    }
+}
+
+/// Arms a press that landed on the pill's body.
+///
+/// Called by [`begin_press`] only after the body test passes. The previous press's
+/// latches were already cleared there, for every press, so this sets only the state
+/// that a body press owns. Split out so the body-press state is a function of its own.
+fn arm_body_press(state: &PillState, x: f64, y: f64) {
+    state.pointer_down.set(true);
+    state.long_press_active.set(true);
+    state.long_press_elapsed.set(0.0);
+    state.press_feedback.record_press();
+    state.press_began_on_body.set(true);
+    // Whether this press could have dragged when it began, so the tick that finds the
+    // pill undraggable can tell a refused gesture from a click that stops a take.
+    state.press_arm.set(rust_pill_shared::PressArm::for_press(
+        true,
+        drag_available(state),
+    ));
+    state.long_press_start_x.set(x);
+    state.long_press_start_y.set(y);
+    state.drag_cursor_x.set(x);
+    state.drag_cursor_y.set(y);
+    state.drag_last_x.set(x);
+    state.drag_last_y.set(y);
+}
+
+/// Clears the press latches and the release decision.
+///
+/// Runs at the top of [`begin_press`] for every press, body or control. A press on a
+/// control used to inherit the previous body press's latches; a body release that never
+/// reached `finish_release` (the missed-release backstop can end the gesture before GDK
+/// dispatches the release) left `press_began_on_body` set, and the next control release
+/// then ran the drag-slop test against an unrelated body origin, discarding the click.
+/// Windows and macOS clear theirs in `on_wm_lbuttondown` and `mouse_down` for the same
+/// reason.
+fn clear_press_latches(state: &PillState) {
+    state.press_began_on_body.set(false);
+    state.press_arm.set(rust_pill_shared::PressArm::NotOnBody);
+    // The release decision outlives teardown on purpose. This is the one place it is
+    // cleared, and it is cleared for the *new* press: a backstop that ends the gesture
+    // before GDK delivers the release has not answered the question the release asks.
+    state.release_decided.set(false);
+}
+
+/// Applies a press: clears the previous press's latches, handles typing focus, and
+/// arms a body press only if the point is on the pill body.
+fn begin_press(
+    state: &Rc<PillState>,
+    entry: &gtk::Entry,
+    window: &gtk::Window,
+    backend: Backend,
+    x: f64,
+    y: f64,
+) {
+    state.drag_cancelled.set(false);
+    // Both press latches are cleared at the top, before the body test, and that
+    // placement is the fix rather than a tidy-up.
+    //
+    // They used to be written only in the body branch below, so a press on a control
+    // (Pause, the style selector) left whatever the last body press had set. A body
+    // release that never reached `finish_release` -- the missed-release backstop polls
+    // the live button mask and can clear the gesture between the X server handling the
+    // release and GDK dispatching it -- therefore left `press_began_on_body` true, and
+    // the next control release ran the drag-slop test against a body origin from an
+    // unrelated press. If the two are further apart than the slop, the control click is
+    // discarded. Windows and macOS clear theirs in `on_wm_lbuttondown` and `mouse_down`
+    // for the same reason; this is the third platform of that fix, not a new one.
+    clear_press_latches(state);
+    if state.is_typing() {
+        if backend == Backend::X11 {
+            x11::force_keyboard_focus(window);
+        }
+        entry.grab_focus();
+    }
+    if !input::is_on_pill_at(state, x, y) {
+        return;
+    }
+    if state.drag_motion.borrow_mut().interrupt_settle() {
+        persist_drag_position(window, state);
+    }
+    arm_body_press(state, x, y);
+    state
+        .drag_press_offset
+        .set(x11::physical_grab_offset((x, y), window.scale_factor()));
+    if let Some(gdk_window) = window.window() {
+        // The button is the state the hand is named from, and it is set above,
+        // so the same call the motion path makes is the right one here: the
+        // pill has not armed as a drag yet and the hand still closes on the
+        // press.
+        input::refresh_drag_cursor(&gdk_window, state, x, y);
+    }
+}
+
+/// End the gesture and re-probe the pointer now that the button is up.
+fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
+    let was_dragging = if state.release_decided.get() {
+        state.release_was_dragging.get()
+    } else {
+        state.dragging.get()
+    };
+    // The press origin below is a *body* press origin: `begin_press` records it
+    // only after `is_on_pill_at` passes, the same branch that sets
+    // `pointer_down`. A press on a control (Pause, the style selector) never
+    // writes it, so it would still hold the previous body press or the `(0, 0)`
+    // initial value.
+    //
+    // It is read from the latch, not from `pointer_down`. The missed-release
+    // backstop polls the live button mask, so it can see the button up after the X
+    // server processed the release but before GDK dispatches it, and it clears
+    // `pointer_down` on the way. Reading the live flag here would then say "this was
+    // not a body press", which skips the slop test -- and a body flick that travelled
+    // past the slop would run the click at its endpoint.
+    let began_on_body = if state.release_decided.get() {
+        state.release_began_on_body.get()
+    } else {
+        state.press_began_on_body.get()
+    };
+    // End the gesture and persist the dropped position (if still dragging)
+    // through the shared teardown, so the button-release path and the frame-tick
+    // missed-release backstop cannot drift apart.
+    clear_pointer_pin(state, window);
+    // `was_dragging` alone misses the fast flick: arming happens in the frame
+    // tick, so a press that crossed the slop and came up between two ticks never
+    // armed and the click would run at the end of a drag. Shared rule, so the
+    // three platforms cannot disagree about what a click is.
+    if rust_pill_shared::release_is_a_click(
+        was_dragging,
+        state.drag_cancelled.get(),
+        began_on_body,
+        (
+            state.long_press_start_x.get(),
+            state.long_press_start_y.get(),
+        ),
+        (x, y),
+    ) {
+        input::handle_click(state, x, y);
+    }
+    // Hover was pinned for the duration of the gesture; re-probe against the
+    // cursor's real position now that the pointer is free. The frame tick
+    // applies it (with exit grace), so releasing outside fades out instead of
+    // snapping off.
+    state
+        .hover_probed
+        .set(input::is_over_pill_area(state, x, y));
+    state.hover_probe_x.set(x);
+    state.hover_probe_y.set(y);
+    if let Some(gdk_window) = window.window() {
+        // The button is already up by the time this runs, so this reopens the
+        // hand over the body and drops it in the padding.
+        input::refresh_drag_cursor(&gdk_window, state, x, y);
     }
 }
 
@@ -862,6 +1291,11 @@ fn wire_events(wiring: Wiring) {
         state_enter.hover_probe_y.set(my);
         if let Some(gdk_win) = win.window() {
             input::set_expanded_input_region(&gdk_win, &state_enter);
+            // The cursor is named here as well as on motion: a pointer can
+            // arrive and then stay still, and the window it left may have been
+            // setting the default arrow. Motion alone leaves that until the
+            // hand twitches.
+            input::refresh_drag_cursor(&gdk_win, &state_enter, mx, my);
         }
         glib::Propagation::Proceed
     });
@@ -886,7 +1320,14 @@ fn wire_events(wiring: Wiring) {
         state_motion.hover_probe_x.set(mx);
         state_motion.hover_probe_y.set(my);
 
-        cancel_long_press_if_moved(&state_motion, mx, my);
+        // The input shape is padded past the body for hover, so the cursor is
+        // named from the pointer every time it moves rather than set once on
+        // the window: a hand in the padding would sit over transparent canvas.
+        if let Some(gdk_win) = win_motion.window() {
+            input::refresh_drag_cursor(&gdk_win, &state_motion, mx, my);
+        }
+
+        arm_drag_if_moved(&state_motion, mx, my);
 
         // While dragging on Wayland, record the newest pointer sample; the frame
         // tick applies it through the shared controller (newest wins, so a
@@ -914,35 +1355,8 @@ fn wire_events(wiring: Wiring) {
     let win_press = window.clone();
     let backend_press = backend;
     window.connect_button_press_event(move |_, event| {
-        state_press.drag_cancelled.set(false);
         let (x, y) = event.position();
-        let is_typing = state_press.is_typing();
-        if is_typing {
-            if backend_press == Backend::X11 {
-                x11::force_keyboard_focus(&win_press);
-            }
-            entry_press.grab_focus();
-        }
-        if input::is_on_pill_at(&state_press, x, y) {
-            if state_press.drag_motion.borrow_mut().interrupt_settle() {
-                persist_drag_position(&win_press, &state_press);
-            }
-            state_press.pointer_down.set(true);
-            state_press.long_press_active.set(true);
-            state_press.long_press_elapsed.set(0.0);
-            state_press.press_feedback.record_press();
-            state_press.long_press_start_x.set(x);
-            state_press.long_press_start_y.set(y);
-            state_press.drag_cursor_x.set(x);
-            state_press.drag_cursor_y.set(y);
-            state_press
-                .drag_press_offset
-                .set(x11::physical_grab_offset((x, y), win_press.scale_factor()));
-            // Seed the Wayland sample so the first drag frame has a sane
-            // pointer even if no motion event arrived since the press.
-            state_press.drag_last_x.set(x);
-            state_press.drag_last_y.set(y);
-        }
+        begin_press(&state_press, &entry_press, &win_press, backend_press, x, y);
         glib::Propagation::Proceed
     });
 
@@ -969,26 +1383,8 @@ fn wire_events(wiring: Wiring) {
             }
         }
         last_click.set(Some(now));
-        let was_dragging = state_click.dragging.get();
-        // End the gesture and persist the dropped position (if still dragging)
-        // through the shared teardown, so the button-release path and the
-        // frame-tick missed-release backstop cannot drift apart.
-        clear_pointer_pin(&state_click, &win_click);
-        if !was_dragging && !state_click.drag_cancelled.get() {
-            let (x, y) = event.position();
-            input::handle_click(&state_click, x, y);
-        }
-
-        // Hover was pinned for the duration of the gesture; re-probe against
-        // the cursor's real position now that the pointer is free. The frame
-        // tick applies it (with exit grace), so releasing outside fades out
-        // instead of snapping off.
-        let (rx, ry) = event.position();
-        state_click
-            .hover_probed
-            .set(input::is_over_pill_area(&state_click, rx, ry));
-        state_click.hover_probe_x.set(rx);
-        state_click.hover_probe_y.set(ry);
+        let (x, y) = event.position();
+        finish_release(&state_click, &win_click, x, y);
         glib::Propagation::Proceed
     });
 
@@ -1057,6 +1453,11 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         viewport_height: Cell::new(0.0),
         should_stick: Cell::new(true),
         click_regions: RefCell::new(Vec::new()),
+        click_regions_staging: RefCell::new(Vec::new()),
+        presented_content_offset: Cell::new((0.0, 0.0)),
+        presented_input_shape: RefCell::new(None),
+        applied_input_shape: RefCell::new(None),
+        empty_input_shape: gtk::cairo::Region::create(),
         entry_text: RefCell::default(),
         pause_t: Cell::new(0.0),
         pause_velocity: Cell::new(0.0),
@@ -1072,6 +1473,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         flash_action_label: RefCell::new(None),
         flash_reject_action: RefCell::new(None),
         flash_reject_action_label: RefCell::new(None),
+        flash_generation: Cell::new(0),
         fireworks_active: Cell::new(false),
         fireworks_elapsed: Cell::new(0.0),
         fireworks_next_launch: Cell::new(0),
@@ -1081,6 +1483,8 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         flame_tongues: RefCell::new(Vec::new()),
         flash_blue_active: Cell::new(false),
         flash_blue_elapsed: Cell::new(0.0),
+        stale: Cell::new(false),
+        presented_owner: RefCell::new(Default::default()),
         transcript_text: RefCell::default(),
         transcript_time_since_update: Cell::new(0.0),
         transcript_opacity: Cell::new(0.0),
@@ -1096,16 +1500,26 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_label_t: Cell::new(0.0),
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
+        press_began_on_body: Cell::new(false),
+        release_began_on_body: Cell::new(false),
+        release_was_dragging: Cell::new(false),
+        release_decided: Cell::new(false),
+        press_arm: Cell::new(rust_pill_shared::PressArm::NotOnBody),
         ring_points: RefCell::new(Vec::new()),
         drag_cursor_x: Cell::new(0.0),
         drag_cursor_y: Cell::new(0.0),
         drag_press_offset: Cell::new((0.0, 0.0)),
         drag_motion: RefCell::new(rust_pill_shared::drag::DragController::new()),
+        drag_neighbors: RefCell::new(rust_pill_shared::edge::NeighborBuffer::default()),
         drag_last_x: Cell::new(0.0),
         drag_last_y: Cell::new(0.0),
         hover_intent: RefCell::new(rust_pill_shared::hover::HoverIntent::new()),
         selector_placement: RefCell::new(rust_pill_shared::placement::SelectorPlacement::new()),
         crossing: RefCell::new(rust_pill_shared::deform::CrossingDeform::new()),
+        boundary: RefCell::new(rust_pill_shared::boundary::BoundaryRig::new()),
+        boundary_window: std::cell::Cell::new(rust_pill_shared::boundary::WindowContact::NONE),
+        parked_edge_mask: std::cell::Cell::new(rust_pill_shared::edge::EdgeMask::ALL),
+        parked_work: std::cell::Cell::new(None),
         hover_probed: Cell::new(false),
         hover_probe_x: Cell::new(0.0),
         hover_probe_y: Cell::new(0.0),
@@ -1124,6 +1538,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_save_due: Cell::new(None),
         x11_drop_owed: RefCell::new(None),
         x11_drag_applied: Cell::new((UNAPPLIED_ORIGIN, UNAPPLIED_ORIGIN)),
+        x11_drag_requested: Cell::new((f64::NAN, f64::NAN)),
         anchor: Cell::new(rust_pill_shared::layout::Anchor::LaunchAtCursor),
         drag_draw_offset_x: Cell::new(0.0),
         drag_draw_offset_y: Cell::new(0.0),
@@ -1360,13 +1775,33 @@ pub fn run(receiver: Receiver<InMessage>, restored_position: Option<ParkedWindow
     let quit_flag = Rc::new(Cell::new(false));
     let receiver = Rc::new(RefCell::new(receiver));
 
-    if backend == Backend::X11 {
-        let state_realize = state.clone();
-        window.connect_realize(move |window| {
+    let state_realize = state.clone();
+    window.connect_realize(move |window| {
+        // A new native surface does not inherit the previous surface's cache.
+        state_realize.applied_input_shape.borrow_mut().take();
+        if backend == Backend::X11 {
+            input::forget_drag_cursor();
             x11::setup_x11_window(window, state_realize.clone());
             seed_layout_baseline(window, &state_realize);
-        });
-    }
+        }
+    });
+    let state_map = state.clone();
+    window.connect_map_event(move |window, _| {
+        // A compositor may recreate its surface on map even when GTK keeps the
+        // same window object. Force the current region to be submitted again.
+        state_map.applied_input_shape.borrow_mut().take();
+        if let Some(gdk_window) = window.window() {
+            input::update_input_region(&gdk_window, &state_map);
+        }
+        if backend == Backend::X11 {
+            // A window manager may replace the pre-map position during placement.
+            let (x, y) = state_map.x11_drag_applied.get();
+            if x != UNAPPLIED_ORIGIN {
+                x11::move_toplevel(window, x, y);
+            }
+        }
+        glib::Propagation::Proceed
+    });
 
     let state_alloc = state.clone();
     window.connect_size_allocate(move |_, alloc| {
@@ -1756,6 +2191,37 @@ fn seed_layout_baseline(window: &gtk::Window, state: &PillState) {
     );
 }
 
+/// What the queued release has to know about the gesture, read before the teardown
+/// erases it.
+///
+/// `finish_release` decides "was this a click, and where did the press begin" from
+/// these two flags, and both are cleared by the teardown itself. So they are
+/// captured once, here, and the decision is recorded from the capture rather than
+/// re-read afterwards -- which is what the release did at first, and it read
+/// `false` every time because `dragging` had already been cleared. A body press
+/// released after travel then ran as a click at its endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReleaseGesture {
+    was_dragging: bool,
+    began_on_body: bool,
+}
+
+/// Reads the gesture flags. Must be called before anything clears them.
+///
+/// This cannot be enforced by the type system at a function boundary. What can be
+/// said is narrower than "nothing else clears it": `end_gesture_latches` is the
+/// only function that clears these latches *as part of ending a gesture*, and it
+/// takes the snapshot as an argument, so introducing a second write above the
+/// snapshot in `clear_pointer_pin` is a change in two places. The two writes at
+/// the top of this file end a gesture on a handler that never reaches
+/// `clear_pointer_pin` at all, so they cannot interleave with this call.
+fn snapshot_release_gesture(state: &PillState) -> ReleaseGesture {
+    ReleaseGesture {
+        was_dragging: state.dragging.get(),
+        began_on_body: state.press_began_on_body.get(),
+    }
+}
+
 /// Ends the gesture and tears down any active drag.
 ///
 /// Clears the hover pin and gesture flags. If a drag was in progress, the
@@ -1763,17 +2229,124 @@ fn seed_layout_baseline(window: &gtk::Window, state: &PillState) {
 /// missed release caught by the frame-tick backstop does not strand the pill
 /// at its old position.
 fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
-    if state.dragging.get() {
-        // Flush the final held sample through the backend before ending. This
-        // also arms sub-frame drags and re-grabs that never reached a tick.
+    // Snapshot the gesture before anything clears it. The backstop can reach this
+    // between the X server handling the release and GDK dispatching it, so the
+    // latch has to be read here, at the top, and not after the reset block below
+    // has already zeroed `dragging`: the release then asks "was this a click, and
+    // where did the press begin" about a gesture this function has half-erased.
+    //
+    // This was wrong in exactly that way. `dragging` was cleared a few lines before
+    // the snapshot read it, so `release_was_dragging` was always `false` and the
+    // flick that the latch exists to refuse -- a body press released after travel --
+    // ran as a click at its endpoint and started dictation. The unit test for this
+    // copied the flag *before* clearing it, so it asserted an order production did
+    // not have and passed with the bug in place.
+    // The state-only helper tests a flush that changes the live flags; the GTK/Xvfb
+    // integration test also drives this window-owning caller and queued-release path.
+    finish_pointer_gesture(state, || {
+        // Flush the final held sample before clearing the gesture.
         let now = drag_clock_now();
         tick_drag_frame(window, state, state.backend.get(), now, 0.0);
         state.drag_motion.borrow_mut().end_drag(now);
+    });
+    // The hand is only held while the pill is. Every path that ends a gesture
+    // runs through here, including the frame-tick backstop that no release
+    // event reaches, so the cursor cannot be left closed. The next motion, or
+    // a release that knows where it landed, names it again.
+    release_drag_cursor(window);
+}
+
+/// Capture the live gesture before the backend can flush or clear it.
+fn finish_pointer_gesture(state: &PillState, flush_drag: impl FnOnce()) {
+    let gesture = snapshot_release_gesture(state);
+    if gesture.was_dragging {
+        flush_drag();
     }
+    end_gesture_latches(state, gesture);
+}
+
+/// Clears the gesture latches, recording the release's decision first.
+///
+/// Split out of [`clear_pointer_pin`] so the order is a function of the state rather
+/// than of where two statements sit in a window-owning function. The helper is tested
+/// with a flush that clears the live flags; a GTK/Xvfb integration test also exercises
+/// the real window-owning caller, which is needed to catch writes before the helper.
+///
+/// The decision is taken from `gesture`, which [`finish_pointer_gesture`] captures before
+/// calling this, and written to the `release_*` latches *before* the live
+/// `press_began_on_body` is cleared. Clearing the latch first is the bug this exists
+/// to prevent: the missed-release backstop can run between the X server handling the
+/// release and GDK dispatching it, so a queued release that then reads the live flags
+/// sees `false`, skips the slop test, and runs a body flick as a click at its
+/// endpoint. Both halves are kept because `release_is_a_click` reads them together.
+fn end_gesture_latches(state: &PillState, gesture: ReleaseGesture) {
     state.dragging.set(false);
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     state.pointer_down.set(false);
+    // The latch names the press that just ended. Clearing it here means a control
+    // press that never runs `begin_press` -- the selector, the Pause button -- reads
+    // `false` at its release instead of inheriting the previous body press.
+    state.release_began_on_body.set(gesture.began_on_body);
+    state.release_was_dragging.set(gesture.was_dragging);
+    state.release_decided.set(true);
+    state.press_began_on_body.set(false);
+    // A press that *was* offered a drag and lost the offer mid-press is a refused
+    // gesture, and the refusal has to be recorded here rather than left to the hold tick.
+    // `tick_long_press` sets `drag_cancelled` when it finds the pill undraggable, but it
+    // only runs while the button is still down. The backstop polls the button mask and
+    // can reach this teardown with the button already up, and then that tick never runs:
+    // `drag_cancelled` stays clear, an unmoved release passes `release_is_a_click`, and a
+    // press the pill had just declined to move dispatches a body click that stops or
+    // resumes a take. This is the one place every path ends a gesture, which is what
+    // makes it the right one to ask -- and the reason the hold tick's copy cannot cover
+    // it.
+    //
+    // Only for a press that was offered a drag. `ClickOnly` is the press that stops a
+    // take, and it is *supposed* to click; refusing it here would be the bug the arm
+    // exists to prevent.
+    //
+    // And only once that offer has actually gone. `Eligible` says the press *could*
+    // have dragged, not that the pill refused one: an idle press is `Eligible` from the
+    // moment it opens, so asking the arm alone refused every stationary tap on an idle
+    // pill -- the one gesture that hands the window over. The hold tick and the
+    // movement path both reach this question past a `!drag_available` check, which is
+    // what made the answer right there and wrong here.
+    if rust_pill_shared::refuses_the_click(state.press_arm.get()) && !drag_available(state) {
+        state.drag_cancelled.set(true);
+    }
+    // The request belonged to the gesture too, and this is the common teardown --
+    // every path that ends a drag runs through here, after the last held sample has
+    // been flushed above. Nothing replaces it once no drag frame runs, so a leftover
+    // request keeps `screen_edge_contact` denting the pill against an edge no hand is
+    // pressing. `interrupt_settle` is the case that made this visible: a press that
+    // stops a settle before it can write NaN leaves the previous gesture's request
+    // standing, and a press that ends without becoming a drag then reads it.
+    state.x11_drag_requested.set((f64::NAN, f64::NAN));
+}
+
+/// Puts the pointer back to the window's own cursor at the end of a gesture.
+///
+/// Split out because the reset and forget handlers end a gesture by clearing
+/// `pointer_down` themselves and never reach `clear_pointer_pin`. They used to
+/// leave it to the missed-release backstop, and that backstop returns early for
+/// exactly this case: `pointer_down` is already false, so there is nothing for it
+/// to catch and the closed hand stayed over the pill until the pointer moved.
+/// The held gesture's cursor is event-driven; without this cleanup a stationary
+/// pointer would not send the motion event that names it again.
+///
+/// Deliberately not the whole of `clear_pointer_pin`: a reset has no drop to
+/// record, and running the drag teardown here is what `on_reset_position`
+/// documents it must not do.
+fn release_drag_cursor(window: &gtk::Window) {
+    let Some(gdk_window) = window.window() else {
+        return;
+    };
+    // The cache is forgotten with the cursor, not just bypassed: a cache that
+    // still says "closed hand" over a window showing the arrow would skip the
+    // `set_cursor` that puts the hand back on the next event.
+    input::forget_drag_cursor();
+    gdk_window.set_cursor(None);
 }
 
 thread_local! {
@@ -1801,15 +2374,14 @@ thread_local! {
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// Measured frame step shared by the transition springs and the drag
-/// motion, clamped like the other pills so a stall cannot explode a spring.
-fn frame_dt() -> f64 {
+/// Actual elapsed frame time; animation callers clamp it separately.
+fn frame_elapsed() -> f64 {
     let now = Instant::now();
     LAST_FRAME.with(|c| {
         let prev = c.get();
         c.set(Some(now));
         match prev {
-            Some(p) => now.duration_since(p).as_secs_f64().clamp(0.001, 0.05),
+            Some(p) => now.duration_since(p).as_secs_f64(),
             None => 1.0 / 60.0,
         }
     })
@@ -1868,6 +2440,25 @@ pub(crate) fn publish_applied_placement(window: &gtk::Window, state: &PillState)
 /// cannot use "negative" to mean unset; it uses one sentinel value, set at startup.
 fn is_unapplied(x: f64, y: f64) -> bool {
     x == UNAPPLIED_ORIGIN as f64 && y == UNAPPLIED_ORIGIN as f64
+}
+
+/// The host window's applied root origin, in physical pixels, for the re-home check.
+///
+/// The re-home test asks whether the window was moved by something other than the
+/// pill itself. The pill's centre is not that: hover expansion changes its draw size,
+/// which shifts the centre inside an unmoved window. The applied origin moves only when
+/// the window does. NaN when no position is applied, or off X11, so the check reads
+/// "not stale" exactly as it did for a missing centre.
+fn host_window_origin(state: &PillState) -> (f64, f64) {
+    let unknown = (f64::NAN, f64::NAN);
+    if state.backend.get() != Backend::X11 {
+        return unknown;
+    }
+    let (x, y) = state.x11_drag_applied.get();
+    if is_unapplied(x as f64, y as f64) {
+        return unknown;
+    }
+    (x as f64, y as f64)
 }
 
 /// Publish this window as the saved position.
@@ -1962,10 +2553,60 @@ fn begin_wayland_drag(
     );
 }
 
+/// Offset bounds for a drag on plain Wayland. The compositor owns the surface's
+/// absolute position, so the only space the pill can be drawn in is the surface
+/// itself. The offset is clamped so the pill's footprint stays inside the
+/// surface. Without this a drag past the edge moved the pill out of the drawn
+/// area, and it stayed invisible until the process was restarted.
+///
+/// `surface` is the window's logical size. `rest` is the pill's rectangle at
+/// rest, before any drag offset. When the surface size is not yet known, the
+/// bounds stay wide open, as they were before the surface was allocated.
+fn wayland_drag_bounds(
+    surface: (f64, f64),
+    rest: (f64, f64, f64, f64),
+) -> rust_pill_shared::drag::DragBounds {
+    let (ww, wh) = surface;
+    if !(ww > 0.0 && wh > 0.0) {
+        return WAYLAND_DRAG_BOUNDS;
+    }
+    let (x, y, w, h) = rest;
+    rust_pill_shared::drag::DragBounds {
+        min_x: -x,
+        min_y: -y,
+        max_x: ww - x - w,
+        max_y: wh - y - h,
+    }
+}
+
+/// Bounds for this frame: the surface is the window, and the rest rectangle
+/// is the drawn rectangle with the current drag offset taken back out.
+fn current_wayland_drag_bounds(
+    window: &gtk::Window,
+    state: &PillState,
+) -> rust_pill_shared::drag::DragBounds {
+    let surface = (
+        f64::from(window.allocated_width()),
+        f64::from(window.allocated_height()),
+    );
+    // The pill paints at the content offset inside the draw canvas, so the rest
+    // rectangle is measured in that canvas and shifted by the same offset. Measuring
+    // it in the allocated surface would move the clamp off the painted pill when the
+    // two sizes differ.
+    let (x, y, w, h) =
+        draw::pill_position_at_rest(state, state.draw_width.get(), state.draw_height.get());
+    let (ox, oy) = state.content_offset();
+    let offset = (
+        state.drag_draw_offset_x.get(),
+        state.drag_draw_offset_y.get(),
+    );
+    wayland_drag_bounds(surface, (x + ox - offset.0, y + oy - offset.1, w, h))
+}
+
 /// One frame of Wayland/LayerShell drag motion: the newest motion sample runs
 /// through the shared controller and its output becomes the pill draw offset.
-/// The bounds stay wide open. Without absolute coordinates there is no work
-/// area to clamp to, matching the unclamped event-driven math this replaces.
+/// On plain Wayland the bounds keep the pill inside its surface. LayerShell
+/// keeps the wide-open bounds, since the compositor places that surface.
 fn tick_wayland_drag_frame(window: &gtk::Window, state: &PillState, now: f64, dt: f64) {
     let dragging = state.dragging.get();
     let mut motion = state.drag_motion.borrow_mut();
@@ -1984,14 +2625,19 @@ fn tick_wayland_drag_frame(window: &gtk::Window, state: &PillState, now: f64, dt
         );
     }
     let was_settling = motion.is_settling();
+    let bounds = if state.backend.get() == Backend::PlainWayland {
+        current_wayland_drag_bounds(window, state)
+    } else {
+        WAYLAND_DRAG_BOUNDS
+    };
     let output = motion.advance(&rust_pill_shared::drag::DragFrame {
         pointer_x: state.drag_last_x.get(),
         pointer_y: state.drag_last_y.get(),
         now,
         dt,
-        bounds: WAYLAND_DRAG_BOUNDS,
+        bounds,
         // No work area on this backend: the compositor owns placement, so the
-        // ease stays off and the wide-open clamp above stands.
+        // ease stays off. The bounds above are the only clamp.
         edge_work: None,
         held: dragging,
         reduced_motion: reduced_motion(),
@@ -2168,8 +2814,27 @@ fn crossing_monitor(window: &gtk::Window, state: &PillState) -> (f64, f64, f64, 
 /// Advances the shared crossing-deformation controller once per frame from
 /// the monitor under the pill center. A reduced-motion trigger arms the
 /// border flash instead of deforming.
-fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
+fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64, elapsed: f64, drag: bool) {
     let (mx, my, mw, mh, cx, cy) = crossing_monitor(window, state);
+    // The work area is what the drag clamp holds the pill inside, so it is the
+    // rectangle edge pressure is measured against. The full monitor is not: on a
+    // screen with a panel or a Dock, the pill can never reach `rcMonitor` on that
+    // side, so pressing toward it read as no press at all -- silent on exactly the
+    // edge a user pushes hardest.
+    // The same display the mask came from, when a placement has run. The mask
+    // follows the pointer's request while this used to follow the applied pill
+    // centre, so a pointer that crossed a seam first paired one display's open
+    // sides with another display's work area. The placement records both, so
+    // reading them together keeps them on one display.
+    let work = state.parked_work.get().unwrap_or_else(|| {
+        pill_monitor(window, state).map_or((mx, my, mw, mh), |monitor| {
+            // The identity is not wanted here: this reads three numbers to measure
+            // screen-edge pressure every frame, so asking for the rectangle without
+            // formatting a display name keeps a `format!` and a hash off the frame path.
+            let area = x11::work_area_geometry(&monitor, x11::x11_root_scale(window), None);
+            (area.x, area.y, area.width, area.height)
+        })
+    });
     let rm = reduced_motion();
     let out = state
         .crossing
@@ -2190,6 +2855,332 @@ fn tick_crossing_frame(window: &gtk::Window, state: &PillState, dt: f64) {
         state.flash_blue_active.set(true);
         state.flash_blue_elapsed.set(0.0);
     }
+
+    // The application window the pill is over shapes it too, on the same
+    // paint-only terms as the crossing above (issue #428). The query is an IPC
+    // round-trip, so it is gated: only its answer is polled, and the shape it
+    // produces still springs at frame rate.
+    let now = drag_clock_now();
+    // A drag is a reason to look now even when nothing has deformed yet, which is
+    // what `animating()` cannot see: a pill travelling inside a window measures no
+    // contact, so no spring is moving and the parked interval would apply to a pill
+    // crossing a window at speed.
+    if state
+        .boundary
+        .borrow()
+        .is_due_while(now, state.dragging.get())
+    {
+        state.boundary.borrow().note_poll(now);
+        if let Some(contact) = application_window_contact(window, state, (mx, my, mw, mh)) {
+            state.boundary_window.set(contact);
+            // This measurement belongs to where the window is now, and the re-home
+            // check is what compares that against where it later drifts to.
+            let (ox, oy) = host_window_origin(state);
+            state.boundary.borrow().note_origin(ox, oy);
+            // The origin this contact was measured at, passed rather than snapshotted
+            // from the live one: same value here, because GTK records the origin on the
+            // same frame it measures, but the two are different questions and the
+            // signature is what stops the next caller assuming they coincide.
+            state.boundary.borrow().note_measured_origin(ox, oy);
+        }
+    }
+    let (ox, oy) = host_window_origin(state);
+    state.boundary.borrow().note_origin(ox, oy);
+    // A pill that has been re-homed refuses the old window's shape: the boundary
+    // belonged to the place it used to be, and keeping it painted something the
+    // user is no longer touching.
+    //
+    // Measured against where the pill was when the window was last *read*, not
+    // against the previous frame. Both this check and `note_origin` used to run
+    // every frame, so a drag -- which moves the pill every frame by definition --
+    // looked like a re-home on every frame and reset the contact continuously,
+    // which is why the deformation never survived being dragged along an edge.
+    //
+    // A drag is excluded for the same reason: the pointer's request is *applied*
+    // as the pill's new origin before this runs, so a drag travel of a few pixels
+    // a frame crosses the slop every frame, and the reset then fires on every
+    // frame of a drag along an edge along with the measurement it forces. What the
+    // check is for is a move the renderer did not ask for -- a re-home, a clamp, a
+    // display change -- and a drag is the renderer asking.
+    //
+    // Invalidating the poll is right for a re-home: a pill
+    // that jumped needs the new place measured now, not at the end of an interval.
+    // That is also why a drag must not reach it. Called every frame it would make
+    // the poll due every frame, and each one stamps the origin the last reset
+    // landed on -- a walk of the window stack per frame, for a shape the drag is
+    // already animating.
+    //
+    // The release settle is excluded for the same reason the drag is. After a fling,
+    // `tick_drag_frame` keeps moving the pill while `dragging` is already false, so a
+    // test on `dragging` alone let a settle travel past the slop and reset the boundary
+    // pose mid-ease -- and invalidation makes the next frame run a window
+    // walk to measure a place the pill was about to leave. Every further settle frame
+    // that travelled could repeat it. Nothing about a drop the renderer is animating is
+    // a move nobody asked for.
+    if !drag
+        && !state.drag_motion.borrow().is_settling()
+        && state.boundary.borrow().stale_since_poll()
+    {
+        clear_stale_window_contact(state);
+    }
+    // Compose screen pressure on the active frame path, not the window poll, so
+    // a short press is not lost between polls. The shared pressure calculation uses
+    // the geometry supplied by the adapter; native geometry acquisition has its own
+    // scheduling and cost. The application-window query stays gated.
+    //
+    // One interaction, not two: the composition is resolved in the shared crate, so
+    // a pill caught between a window edge and the desk edge gets one predictable
+    // answer instead of two animations fighting over the shape.
+    state
+        .boundary
+        .borrow_mut()
+        .set_target(rust_pill_shared::boundary::compose_contact(
+            state.boundary_window.get(),
+            screen_edge_contact(window, state, work),
+        ));
+    // The same position again, with the frame's dt, so the rig can measure how fast the
+    // pill is travelling and lean the silhouette into the move. Doing it with the origin
+    // it just recorded keeps one definition of "where the pill is" in the frame.
+    //
+    // `cx, cy` is NaN on Wayland: `crossing_monitor` has no root coordinates there, and
+    // the compositor will not supply them. Feeding the NaN through made `note_travel`
+    // clear the lean on every frame, so a Wayland drag never leaned at all -- the pill
+    // moved, the canvas moved with it, and the silhouette stayed perfectly still. The
+    // drag's own canvas offset *is* that travel, and it is the only measurement of it
+    // this backend has, so lean is driven from it when there is no root position. The
+    // monitor crossing still gets the NaN, which is what tells it not to deform: a seam
+    // is a relationship between two displays and Wayland does not describe it.
+    let (lean_x, lean_y) = if cx.is_finite() && cy.is_finite() {
+        (cx, cy)
+    } else {
+        (
+            state.drag_draw_offset_x.get(),
+            state.drag_draw_offset_y.get(),
+        )
+    };
+    state.boundary.borrow().note_travel(lean_x, lean_y, elapsed);
+    state
+        .boundary
+        .borrow_mut()
+        .advance(SPRING_STIFFNESS, dt, rm);
+}
+
+/// Forget the sampled window when a re-home invalidates its geometry.
+/// Screen-edge pressure is composed afterwards from this frame's work area.
+fn clear_stale_window_contact(state: &PillState) {
+    state
+        .boundary_window
+        .set(rust_pill_shared::boundary::WindowContact::NONE);
+    state.boundary.borrow_mut().reset();
+    state.boundary.borrow_mut().invalidate();
+}
+
+/// Return a finite request only while its drag owns it.
+fn held_edge_request(state: &PillState) -> Option<(f64, f64)> {
+    let request = state.x11_drag_requested.get();
+    (state.dragging.get() && request.0.is_finite() && request.1.is_finite()).then_some(request)
+}
+
+/// How far the pill is pressed into an exposed monitor edge.
+///
+/// A held pill is stopped short of an exposed edge and gives up nothing to a hard
+/// fling, so it never crosses one and the window measure cannot describe it. What the
+/// clamp leaves while easing is the gap between where the pointer put the pill and
+/// where the edge allowed it, and that suppressed travel is the pressure.
+///
+/// The comparison uses the same work-area rectangle the clamp uses, offset by the
+/// resting gap, so the two cannot disagree about where the edge is. Only exposed sides
+/// count: a seam between screens is something the pill may cross, and pressing it would
+/// fight the crossing deformation.
+///
+/// The measurement comes from the pointer's request, not from where the pill ended up.
+/// `drag_point` refuses part of the travel inside the exposed-edge band, so a
+/// pressure read from the applied position understates how hard the pointer presses.
+fn screen_edge_contact(
+    window: &gtk::Window,
+    state: &PillState,
+    work: (f64, f64, f64, f64),
+) -> rust_pill_shared::boundary::EdgeContact {
+    // Reduced motion is deliberately not consulted here. It removes the elastic
+    // *shape* and keeps the indication: `BoundaryInfluence::calm` pins both scales
+    // at 1.0 and still reports `lift` and `contact`, so the border lift and the
+    // contact ring survive the preference. Returning `NONE` here discarded the
+    // press before the shared crate could spend it that way, which left the screen
+    // edge silent under reduced motion while window edges still reported.
+    //
+    // Its safe gap is enforced by the drag clamp, which is not a preference.
+    let scale = x11::x11_root_scale(window);
+    if !scale.is_finite() || scale <= 0.0 {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let Some((request_x, request_y)) = held_edge_request(state) else {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    };
+    // The drawn pill, in root pixels, measured the way the renderer draws it: the
+    // canvas is several times the pill and would report a press while the pill is
+    // still far from anything.
+    let (px, py, pw, ph) =
+        draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+    // Where that pill sits inside the toplevel. The clamp in `x11.rs` subtracts it
+    // (`footprint_bounds`), so the bounds the request was clamped to describe the
+    // pill, not the canvas corner. The canvas is 600 px wide around a pill of 120
+    // at rest, so most of what the origin names is not pill at all: measured from
+    // the origin, a pill parked exactly on its resting line reads as pressed.
+    let (ox, oy) = state.content_offset();
+    let Some((centre, pill)) =
+        x11_centre((request_x, request_y), (ox + px, oy + py), (pw, ph), scale)
+    else {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    };
+    edge_pressure(centre, pill, work, state.parked_edge_mask.get())
+}
+
+/// The pressure arithmetic, split from the window plumbing so it can be tested.
+///
+/// Both axes come from the shared crate so a pill pressed into the left edge
+/// behaves like one pressed into the floor, and so the three platforms cannot
+/// drift apart on the resting-line arithmetic.
+fn edge_pressure(
+    centre: (f64, f64),
+    pill: (f64, f64),
+    work: (f64, f64, f64, f64),
+    edges: rust_pill_shared::edge::EdgeMask,
+) -> rust_pill_shared::boundary::EdgeContact {
+    // There is no scale parameter, and that is the point. The gap is in root pixels,
+    // deliberately not scaled: the drag map is handed physical bounds
+    // (`logical_rect_to_physical` on the work area) and applies `EDGE_REST_GAP` to them
+    // verbatim, so the resting line it settles on is `EDGE_REST_GAP` root pixels inside
+    // the edge at any scale. Multiplying by the scale here put the pressure line twice
+    // as far from the edge on a 2x display: the pill then reported half pressure while
+    // the pointer was still outside the rubber band, on a line the pill could never
+    // reach. The parameter is gone rather than ignored, so a future caller cannot
+    // reintroduce that by passing what it has to hand.
+    let gap = rust_pill_shared::edge::EDGE_REST_GAP;
+    if !gap.is_finite() || gap <= 0.0 {
+        return rust_pill_shared::boundary::EdgeContact::NONE;
+    }
+    let full = rust_pill_shared::boundary::work_area_pressure(
+        centre,
+        (pill.0 / 2.0, pill.1 / 2.0),
+        rust_pill_shared::edge::MonitorRect::without_id(work.0, work.1, work.2, work.3),
+        gap,
+    );
+    // A side another display continues past is a seam, not a wall: the drag resolver
+    // opens it so the pill may cross, and a contact is composed from the crossing
+    // instead. Reading it as pressure here would dent the pill into a boundary it is
+    // allowed to move through, while the window half reported no boundary at all.
+    rust_pill_shared::boundary::EdgeContact::of_pressure(
+        if edges.left { full.depth_min_x } else { 0.0 },
+        if edges.right { full.depth_max_x } else { 0.0 },
+        if edges.top { full.depth_min_y } else { 0.0 },
+        if edges.bottom { full.depth_max_y } else { 0.0 },
+    )
+}
+
+/// The centre and size of the painted pill, in root pixels, from the request.
+///
+/// The request is a window origin in root pixels, and the pill is a small shape in a
+/// large transparent canvas: at rest a 120 px pill sits in a 600 px window, so most
+/// of what the origin names is not pill at all. The centre is therefore the origin
+/// plus the pill's offset inside the window plus half the pill, every term scaled by
+/// the same factor the renderer draws with.
+///
+/// Split out because the caller needs an X connection for the scale and a window for
+/// everything else, which the tests do not have -- and because both mistakes it
+/// guards are invisible at scale 1 with a zero offset, which is every fixture that
+/// would otherwise be written. Returns `None` for a scale that cannot describe a
+/// pixel, which is the same answer the caller gave before the computation.
+fn x11_centre(
+    request: (f64, f64),
+    offset: (f64, f64),
+    footprint: (f64, f64),
+    scale: f64,
+) -> Option<((f64, f64), (f64, f64))> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let pill = (footprint.0 * scale, footprint.1 * scale);
+    let offset = (offset.0 * scale, offset.1 * scale);
+    if !pill.0.is_finite() || !pill.1.is_finite() {
+        return None;
+    }
+    Some((
+        (
+            request.0 + offset.0 + pill.0 / 2.0,
+            request.1 + offset.1 + pill.1 / 2.0,
+        ),
+        pill,
+    ))
+}
+
+/// Whether this session can be asked where another application's window is.
+///
+/// Two conditions, and the second is not obvious: the X11 walk reaches Xlib
+/// through `gdk_x11_display_get_xdisplay`, which only exists on an X11 session, so
+/// a plain-Wayland or layer-shell session has no route to that geometry at all.
+/// And a scale that is not positive and finite would make the pill rectangle
+/// degenerate, which would answer a contact for a probe that does not exist.
+///
+/// Named and separated so the fallback the issue requires - "unsupported
+/// environments fall back cleanly" - can be asserted without a GDK display, which
+/// a unit test cannot construct here.
+fn window_introspection_available(backend: Backend, scale: f64) -> bool {
+    backend == Backend::X11 && scale.is_finite() && scale > 0.0
+}
+
+/// How much the application window under the pill is shaping it, per backend.
+///
+/// X11 can answer: the root window's children are the top-level windows and the
+/// server can translate their corners into root space. Wayland cannot, by
+/// design -- a client is not told where its surface is, let alone where another
+/// application's window is -- so a Wayland pill has no boundary to meet and
+/// answers [`rust_pill_shared::boundary::WindowContact::NONE`]. That is the
+/// documented fallback rather than a gap: the pill keeps 1:1 tracking, its
+/// clamps and its reduced-motion behaviour, and only the elastic shape is absent.
+fn application_window_contact(
+    window: &gtk::Window,
+    state: &PillState,
+    monitor: (f64, f64, f64, f64),
+) -> Option<rust_pill_shared::boundary::WindowContact> {
+    // Reduced motion is deliberately not consulted here. It removes the elastic
+    // *shape*, and `BoundaryInfluence::calm` does that -- it pins both scales at
+    // 1.0 and keeps `lift` and `contact`, so the border lift and the contact ring
+    // still say the pill has met a window. Answering `NONE` under the preference
+    // disabled window detection entirely on this platform, which meant a GTK user
+    // who asked for less motion got no indication at all from a window edge.
+    let scale = x11::x11_root_scale(window);
+    if !window_introspection_available(state.backend.get(), scale) {
+        return Some(rust_pill_shared::boundary::WindowContact::NONE);
+    }
+    // Every rectangle below is in root pixels, the space the X server answers in
+    // and the space `crossing_monitor` already reports the monitor in. The pill
+    // rectangle comes from the same function the crossing probe does, so the two
+    // can never describe the painted pill differently.
+    let live = x11_pill_center(state, scale)?;
+    let Some((root_x, root_y)) = live.root else {
+        return Some(rust_pill_shared::boundary::WindowContact::NONE);
+    };
+    let (_, _, pw, ph) =
+        draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+    let pill = rust_pill_shared::edge::MonitorRect::without_id(
+        root_x - pw * scale / 2.0,
+        root_y - ph * scale / 2.0,
+        pw * scale,
+        ph * scale,
+    );
+    let work =
+        rust_pill_shared::edge::MonitorRect::without_id(monitor.0, monitor.1, monitor.2, monitor.3);
+    // The probe is the pill widened by the approach band, not the single centre
+    // point it used to pass -- see `window_probe`. A point only ever returns a
+    // window the pill already sits inside, and the shared crate's approach
+    // response is defined for the gap in front of the edge, so with a point probe
+    // that response could never start on any platform.
+    let probe = rust_pill_shared::boundary::window_probe(pill);
+    Some(rust_pill_shared::boundary::window_contact(
+        pill,
+        x11::application_window_at(window, probe, pill, work),
+        work,
+    ))
 }
 
 /// Advances hover intent one frame from the latest probe and reports edges.
@@ -2244,11 +3235,19 @@ fn release_pointer_if_button_up(window: &gtk::Window, state: &PillState) {
             .set(input::is_over_pill_area(state, x as f64, y as f64));
         state.hover_probe_x.set(x as f64);
         state.hover_probe_y.set(y as f64);
+        // The teardown dropped the hand to the default cursor, and a pointer
+        // that never moved will not send the motion event that would name it
+        // again. This is the one path with a release no event knows about, so
+        // it names the cursor from where the pointer actually is.
+        input::refresh_drag_cursor(&gdk_window, state, x as f64, y as f64);
     }
 }
 
 fn clear_flash(state: &PillState) {
     rust_pill_shared::flash_banner::FlashHost::clear_flash(state);
+    state
+        .flash_generation
+        .set(state.flash_generation.get().wrapping_add(1));
 }
 
 fn tick(state: &PillState, dt: f64) {
@@ -2421,32 +3420,30 @@ fn tick_long_press(state: &PillState, dt: f64) {
         return;
     }
 
-    if state.phase.get() != Phase::Idle || state.assistant_active.get() {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
+    if !drag_available(state) {
+        // The same refusal the movement path makes, made on the frame the pill
+        // stopped being draggable -- a transcript took the surface, the pill began
+        // typing, the panel opened. Dropping the hold alone was a silent no: nothing
+        // set the cancel ring and nothing kept the release from reading as a click,
+        // so an unmoved release after this ran the body's click handler on a gesture
+        // the pill had just refused. `move_cancel_check` is where the rule lives, and
+        // this branch is the path that skipped it.
+        cancel_held_press(state);
         return;
     }
 
+    // A press that was never offered a drag cannot acquire one by waiting. The branch
+    // above refuses while the pill is *currently* undraggable, so a press that opened
+    // during a take and had the take end under it would fall through to here and arm
+    // once the hold elapsed, suppressing the click it was always going to be. The arm
+    // records what the press was offered, which is the question this asks.
+    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
+        return;
+    }
     let elapsed = state.long_press_elapsed.get() + dt;
     state.long_press_elapsed.set(elapsed);
     if elapsed >= LONG_PRESS_DURATION {
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        state.dragging.set(true);
-        state.x11_release_persisted.set(false);
-        // A save still owed from the previous gesture belongs to a drop the user
-        // has already made. Left armed, the frame loop's retry would fire during
-        // this drag and store the window while it is moving -- a position nobody
-        // chose. The owed drop was for a gesture that is over, and this one will
-        // produce its own.
-        state.drag_save_due.set(None);
-        // Every drag starts by clearing the "a layout change interrupted this"
-        // latch. Without this the latch set during one interrupted drag outlived
-        // it and refused every later save, so a pill that once had a display pulled
-        // out from under it silently stopped remembering its position at all.
-        state.save_guard.borrow_mut().drag_started();
-        // Confirm the arm with the expanding halo, on the exact frame it fires.
-        state.ring.arm();
+        arm_drag(state);
     }
 }
 
@@ -2504,6 +3501,9 @@ fn tick_flash_blue(state: &PillState) {
     if elapsed >= FLASH_BLUE_DURATION {
         state.flash_blue_active.set(false);
         state.flash_blue_elapsed.set(0.0);
+        // This tick is also what removes the last reason `needs_redraw()` had to be
+        // true, so without this the gate closes and the blue tint stays painted.
+        state.stale.set(true);
     } else {
         state.flash_blue_elapsed.set(elapsed);
     }
@@ -2563,6 +3563,71 @@ mod geometry_tests {
                 "{name}: expected ~{e}, got {a} (rect {actual:?} vs {expected:?})"
             );
         }
+    }
+
+    #[test]
+    fn saved_display_check_uses_visible_pill_centre_instead_of_canvas_centre() {
+        let area = Rect {
+            x: -1920.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let canvas = Rect {
+            x: -2000.0,
+            y: -620.0,
+            width: 1200.0,
+            height: 792.0,
+        };
+        // The transparent canvas centre is above the monitor, but the
+        // visible pill centre is on it. Offsets are physical at X11 scale 2.
+        assert!(!saved_pill_centre_inside(&canvas, &area, None));
+        assert!(saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((600.0, 700.0))
+        ));
+        // The top/left boundaries belong to this area; right/bottom do not.
+        assert!(saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((80.0, 620.0))
+        ));
+        assert!(!saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((2000.0, 700.0))
+        ));
+        assert!(!saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((600.0, 1700.0))
+        ));
+        assert!(!saved_pill_centre_inside(
+            &canvas,
+            &area,
+            Some((600.0, 619.0))
+        ));
+    }
+
+    #[test]
+    fn plain_wayland_drag_cannot_carry_the_pill_out_of_its_surface() {
+        // 1280x800 surface, pill resting at (600, 760) with a 48x32 footprint.
+        let bounds = wayland_drag_bounds((1280.0, 800.0), (600.0, 760.0, 48.0, 32.0));
+        // Far past the right and bottom edges: the clamp holds the pill flush
+        // with the surface, so its rectangle stays inside.
+        let (x, y) = bounds.clamp_point(5000.0, 5000.0);
+        assert_eq!((x, y), (1280.0 - 600.0 - 48.0, 800.0 - 760.0 - 32.0));
+        let (x, y) = bounds.clamp_point(-5000.0, -5000.0);
+        assert_eq!((x, y), (-600.0, -760.0));
+        // A small move inside the surface is untouched.
+        assert_eq!(bounds.clamp_point(10.0, -4.0), (10.0, -4.0));
+    }
+
+    #[test]
+    fn plain_wayland_drag_bounds_stay_open_until_the_surface_is_allocated() {
+        let bounds = wayland_drag_bounds((0.0, 0.0), (600.0, 760.0, 48.0, 32.0));
+        assert_eq!(bounds.clamp_point(5000.0, -5000.0), (5000.0, -5000.0));
     }
 
     #[test]
@@ -2647,17 +3712,3351 @@ mod geometry_tests {
             width: 200.0 * scale,
             height: 80.0 * scale,
         };
-        // With the old unscaled workarea (2000 wide) this comparison used the
-        // wrong space at any scale != 1. Inequality assertions, so no epsilon
-        // needed here.
+        // The monitor must come back scaled. An unscaled 2000-wide work area would
+        // still satisfy the overflow inequalities below, so pin the width itself.
+        assert_eq!(
+            monitor.width, 4000.0,
+            "the work area must be converted to physical pixels"
+        );
         assert!(pill.x + pill.width > monitor.x + monitor.width);
         assert!(pill.x < monitor.x + monitor.width);
     }
 }
 
-/// The gesture lifecycle issue #477 pins down: a hold arms the drag only at
-/// the full duration, movement cancels it before that, and a quick click
-/// leaves no drag state behind while keeping its own press feedback.
+#[cfg(test)]
+mod painted_deformation_tests {
+    use super::*;
+    use gtk::cairo;
+
+    /// A painted frame's pixels, carried out of the GTK thread.
+    ///
+    /// A cairo `ImageSurface` is `Rc`-backed and neither `Send` nor `Sync`, so the
+    /// render thread hands back its pixels and the stride instead. Both are plain
+    /// data, and every reader below indexes them the same way: four bytes a pixel,
+    /// ARGB32 in native byte order, so the fourth is alpha.
+    struct RawPixels {
+        pixels: Vec<u8>,
+        stride: usize,
+    }
+
+    /// Paint on the same GTK owner thread that created and advanced the fixture.
+    fn paint(state: &PillState) -> RawPixels {
+        assert_gtk_owner();
+        let (width, height) = (DICTATION_WINDOW_WIDTH, DICTATION_WINDOW_HEIGHT);
+        let mut surface =
+            cairo::ImageSurface::create(cairo::Format::ARgb32, width, height).expect("surface");
+        {
+            let cr = cairo::Context::new(&surface).expect("ctx");
+            crate::draw::draw_all(&cr, state);
+            record_draw_outcome(cr.status(), state).expect("painted test frame");
+        }
+        let stride = surface.stride() as usize;
+        let pixels = surface.data().expect("surface pixels").to_vec();
+        RawPixels { pixels, stride }
+    }
+
+    /// The body carries the monitor-crossing scale exactly once.
+    ///
+    /// `PillTransform::body_rect` applies `crossing_x`/`crossing_y` about the
+    /// laid-out centre itself, so the body must be painted outside the crossing
+    /// transform. It used to be painted *inside* it as well, which multiplied the
+    /// seam squish in twice: the painted pill came out narrower than `body_rect`
+    /// said. Interaction remains on the undeformed layout rectangle.
+    ///
+    /// Written against painted pixels, not against the transform, because both
+    /// versions computed the correct scale and only one applied it once -- the
+    /// difference exists only in the surface.
+    #[test]
+    fn a_seam_crossing_squeezes_the_body_once_not_twice() {
+        with_gtk(a_seam_crossing_squeezes_the_body_once_not_twice_on_owner);
+    }
+
+    fn a_seam_crossing_squeezes_the_body_once_not_twice_on_owner() {
+        let state = recording_state();
+        let resting = painted_silhouette(&state).2;
+        let hit_rect = || {
+            let regions = state.click_regions.borrow();
+            let region = regions
+                .iter()
+                .find(|r| matches!(r.action, crate::state::ClickAction::Pill))
+                .unwrap();
+            (region.x, region.y, region.w, region.h)
+        };
+        let resting_hit = hit_rect();
+
+        // A real crossing: two side-by-side displays, and the pill carried from the
+        // left one to the right one at a speed inside the trigger band. Poking the
+        // scales directly would test the renderer against a state it never sees.
+        // Seeded on the left display: one frame with no movement, which sets the
+        // "before" position the crossing is measured against.
+        let mut frame = rust_pill_shared::deform::CrossingFrame {
+            monitor_x: 0.0,
+            monitor_y: 0.0,
+            monitor_width: 1920.0,
+            monitor_height: 1080.0,
+            pill_cx: 1900.0,
+            pill_cy: 500.0,
+            now: 0.0,
+            dt: 1.0 / 60.0,
+            stiffness: SPRING_STIFFNESS,
+            reduced_motion: false,
+        };
+        state.crossing.borrow_mut().advance(&frame);
+        // One frame later the pill is on the right-hand display and 100 px further
+        // right, which is a 6000 px/s crossing -- the same recipe the shared
+        // crossing tests use, because a slow drift deliberately does not trigger.
+        frame.monitor_x = 1920.0;
+        frame.pill_cx = 2000.0;
+        frame.now = 1.0 / 60.0;
+        state.crossing.borrow_mut().advance(&frame);
+        // Let the impulse settle into the shape the renderer is actually handed. The
+        // shape is read straight after this frame, before the squeeze decays: the
+        // crossing is an impulse, not a state, so looping here to "settle" it just
+        // advances the clock until the spring is back at rest.
+        for step in 2..8 {
+            frame.now = step as f64 / 60.0;
+            state.crossing.borrow_mut().advance(&frame);
+        }
+
+        let transform = crate::draw::pill_paint_transform(&state);
+        assert!(
+            (transform.crossing_x - 1.0).abs() > 1e-6 || (transform.crossing_y - 1.0).abs() > 1e-6,
+            "the crossing never engaged, so this test would pass vacuously: {transform:?}"
+        );
+
+        let (rx, ry, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let (_, _, bw, _) = transform.body_rect(rx, ry, pw, ph);
+        let painted = painted_silhouette(&state).2;
+        assert_eq!(
+            hit_rect(),
+            resting_hit,
+            "crossing deformation must not change hit geometry"
+        );
+        assert!(
+            (painted - bw).abs() <= 2.0,
+            "painted width {painted} must match body_rect's {bw}; applying the \
+         crossing transform a second time would paint {:.1}",
+            bw * transform.crossing_x
+        );
+        assert!(
+            painted < resting - 1.0,
+            "a seam crossing must actually narrow the body: {painted} vs resting {resting}"
+        );
+    }
+
+    /// The bounding box of everything the pill painted, in surface pixels.
+    ///
+    /// Raster measurements can catch renderer mistakes that model-only tests
+    /// cannot, such as omitting a transform or applying it twice.
+    fn painted_silhouette(state: &PillState) -> (f64, f64, f64, f64) {
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let RawPixels {
+            pixels: data,
+            stride,
+        } = paint(state);
+        let (mut x0, mut y0, mut x1, mut y1) = (w as f64, h as f64, -1.0_f64, -1.0_f64);
+        for row in 0..h as usize {
+            for col in 0..w as usize {
+                let at = row * stride + col * 4;
+                // ARGB32 in native byte order: B, G, R, A. Any real coverage counts;
+                // the faintest thing this pill paints is the 0.12 panel border.
+                if COVERED(data[at + 3]) {
+                    x0 = x0.min(col as f64);
+                    y0 = y0.min(row as f64);
+                    x1 = x1.max(col as f64);
+                    y1 = y1.max(row as f64);
+                }
+            }
+        }
+        assert!(x1 >= 0.0, "nothing was painted at all");
+        (x0, y0, x1 - x0 + 1.0, y1 - y0 + 1.0)
+    }
+
+    /// How far the ink's horizontal centre drifts from the top rows to the bottom.
+    ///
+    /// This is the signature of a shear, and the bounding box cannot see it. A lean
+    /// pivots the silhouette about the axes' midpoints, so the box keeps the same
+    /// corners -- the contour's own test measures the whole movement as under 0.3px at
+    /// 120x32. What does move is the centre line: under a lean the top rows sit left of
+    /// the bottom rows (or right of them), and under a symmetric squeeze every row
+    /// shares one centre. So the measurement is the difference between the centroid of
+    /// the top quarter and the centroid of the bottom quarter, which is zero for the
+    /// squeeze the feature replaced and non-zero for the tilt it added.
+    fn painted_lean(state: &PillState) -> f64 {
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let RawPixels {
+            pixels: data,
+            stride,
+        } = paint(state);
+        let mut row_centre = [0.0_f64; DICTATION_WINDOW_HEIGHT as usize];
+        let mut painted_rows = 0usize;
+        for row in 0..h as usize {
+            let mut sum = 0.0;
+            let mut count = 0.0;
+            for col in 0..w as usize {
+                if COVERED(data[row * stride + col * 4 + 3]) {
+                    sum += col as f64;
+                    count += 1.0;
+                }
+            }
+            if count > 0.0 {
+                row_centre[row] = sum / count;
+                painted_rows += 1;
+            }
+        }
+        assert!(painted_rows > 8, "nothing was painted at all");
+        // Average the quarter nearest each end, skipping the cap rows where the
+        // silhouette narrows to a point and the centroid is dominated by rounding.
+        let band = (painted_rows / 4).max(2);
+        let rows: Vec<usize> = (0..h as usize)
+            .filter(|row| {
+                let mut any = false;
+                for col in 0..w as usize {
+                    any |= COVERED(data[*row * stride + col * 4 + 3]);
+                }
+                any
+            })
+            .collect();
+        let top: f64 = rows[..band].iter().map(|row| row_centre[*row]).sum::<f64>() / band as f64;
+        let bottom: f64 = rows[rows.len() - band..]
+            .iter()
+            .map(|row| row_centre[*row])
+            .sum::<f64>()
+            / band as f64;
+        top - bottom
+    }
+
+    /// Ignore alpha values at or below four when measuring the painted outline.
+    const COVERED: fn(u8) -> bool = |alpha| alpha > 4;
+
+    /// Total alpha painted anywhere on the surface.
+    ///
+    /// The silhouette cannot see the difference between a plain border and a
+    /// brightened one with a ring inside it: both sit inside the same outline, so
+    /// the bounding box is identical. This measures how much was laid down, which
+    /// is the only pixel-level way to tell an emphasised frame from a bare one.
+    fn painted_ink(state: &PillState) -> f64 {
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let RawPixels {
+            pixels: data,
+            stride,
+        } = paint(state);
+        let mut total = 0.0;
+        for row in 0..h as usize {
+            for col in 0..w as usize {
+                total += f64::from(data[row * stride + col * 4 + 3]);
+            }
+        }
+        total / 255.0
+    }
+
+    /// Start a recording without retaining frames from a previous, longer run.
+    fn clear_capture_frames(dir: &std::path::Path, prefix: &str) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            let number = name
+                .strip_prefix(prefix)
+                .and_then(|s| s.strip_suffix(".bgra"));
+            if entry.file_type()?.is_file()
+                && number.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn capture_cleanup_removes_only_its_numbered_frames() {
+        with_gtk(capture_cleanup_removes_only_its_numbered_frames_on_owner);
+    }
+
+    fn capture_cleanup_removes_only_its_numbered_frames_on_owner() {
+        let dir = std::env::temp_dir().join(format!("maus-capture-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "000.bgra",
+            "096.bgra",
+            "lean000.bgra",
+            "lean099.bgra",
+            "edge000.bgra",
+            "notes.txt",
+        ] {
+            std::fs::write(dir.join(name), b"old").unwrap();
+        }
+        clear_capture_frames(&dir, "").unwrap();
+        assert!(!dir.join("000.bgra").exists());
+        assert!(!dir.join("096.bgra").exists());
+        assert!(dir.join("lean000.bgra").exists());
+        assert!(dir.join("lean099.bgra").exists());
+        assert!(dir.join("edge000.bgra").exists());
+        assert!(dir.join("notes.txt").exists());
+        clear_capture_frames(&dir, "lean").unwrap();
+        assert!(!dir.join("lean000.bgra").exists());
+        assert!(!dir.join("lean099.bgra").exists());
+        assert!(dir.join("edge000.bgra").exists());
+        assert!(dir.join("notes.txt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Writes one painted frame to `PILL_CAPTURE_DIR` so the deformation can be
+    /// looked at without a compositor.
+    ///
+    /// The format is tightly packed **raw BGRA**, not PNG: four bytes per pixel,
+    /// rows back to back, `DICTATION_WINDOW_WIDTH * DICTATION_WINDOW_HEIGHT *
+    /// 4` bytes per file, named `<state>.bgra`. It is written this way because the
+    /// capture is meant to be diffed and averaged, and a raw buffer needs no
+    /// decoder; a viewer can open it with an explicit width, height and BGRA
+    /// order. The comment here said PNG, which cost a round of confusion and is
+    /// worth being exact about.
+    ///
+    /// Set `PILL_CAPTURE_DIR` to write frames. When it is unset this helper
+    /// skips file output; callers may still run their timeline assertions, while
+    /// recording-only callers can choose to return early.
+    fn dump(state: &PillState, name: &str) {
+        let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
+            return;
+        };
+        let w = DICTATION_WINDOW_WIDTH;
+        let h = DICTATION_WINDOW_HEIGHT;
+        let RawPixels {
+            pixels: data,
+            stride,
+        } = paint(state);
+        let mut raw = Vec::with_capacity(stride * h as usize);
+        for row in 0..h as usize {
+            let start = row * stride;
+            raw.extend_from_slice(&data[start..start + w as usize * 4]);
+        }
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).ok();
+        std::fs::write(dir.join(format!("{name}.bgra")), &raw).expect("raw");
+    }
+
+    #[test]
+    fn a_click_only_stop_press_does_not_flash_the_cancel_ring() {
+        with_gtk(|| {
+            // The press that stops a take: on the body, no drag on offer, so it is
+            // click-only. The tick finds the pill undraggable and must neither mark the
+            // click cancelled nor flash the cancel ring at a press that refused nothing.
+            let state = recording_state();
+            state.pointer_down.set(true);
+            state.press_arm.set(rust_pill_shared::PressArm::ClickOnly);
+            state.long_press_active.set(true);
+            state.phase.set(Phase::Recording);
+            tick_long_press(&state, 0.016);
+            assert!(!state.long_press_active.get());
+            assert!(
+                !state.drag_cancelled.get(),
+                "the click must still reach the body"
+            );
+            assert_eq!(
+                state.cancel_flash.get(),
+                0.0,
+                "a stop click is not a cancel"
+            );
+
+            // The same frame for an eligible press that lost its offer is a refusal.
+            state.long_press_active.set(true);
+            state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+            tick_long_press(&state, 0.016);
+            assert!(state.drag_cancelled.get());
+            assert!(state.cancel_flash.get() > 0.0);
+        });
+    }
+
+    #[test]
+    fn a_refused_stationary_hold_needs_its_window_cursor_cleared() {
+        with_gtk(|| {
+            let state = recording_state();
+            state.pointer_down.set(true);
+            state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+            state.long_press_active.set(true);
+            state.phase.set(Phase::Recording);
+            tick_long_press(&state, 0.016);
+            assert!(cancelled_hold_needs_cursor_reset(true, &state));
+            assert!(!cancelled_hold_needs_cursor_reset(false, &state));
+            state.dragging.set(true);
+            assert!(
+                !cancelled_hold_needs_cursor_reset(true, &state),
+                "arming keeps the closed hand"
+            );
+            state.dragging.set(false);
+            state.pointer_down.set(false);
+            assert!(
+                !cancelled_hold_needs_cursor_reset(true, &state),
+                "release handles its own cursor"
+            );
+            state.pointer_down.set(true);
+            state.long_press_active.set(true);
+            assert!(
+                !cancelled_hold_needs_cursor_reset(true, &state),
+                "a still-pending hold needs no reset"
+            );
+        });
+    }
+
+    #[test]
+    fn style_count_only_changes_request_a_frame() {
+        with_gtk(|| {
+            let state = recording_state();
+            on_style_info(2, "Same style".into(), &state);
+            state.stale.set(false);
+            on_style_info(1, "Same style".into(), &state);
+            assert!(
+                state.stale.get(),
+                "removing the selector must request paint even when its name is unchanged"
+            );
+            state.stale.set(false);
+            on_style_info(2, "Same style".into(), &state);
+            assert!(
+                state.stale.get(),
+                "restoring the selector must request paint"
+            );
+            state.stale.set(false);
+            on_style_info(2, "Same style".into(), &state);
+            assert!(
+                !state.stale.get(),
+                "identical metadata does not require a frame"
+            );
+        });
+    }
+
+    /// Manual capture tool, not a check: writes frames only when `PILL_CAPTURE_DIR`
+    /// is set, and asserts nothing. Run with `PILL_CAPTURE_DIR=... cargo test --bins
+    /// -- --ignored dump_the_deformation_states`. Left un-ignored it reported a pass
+    /// on every run without testing anything.
+    #[test]
+    #[ignore = "manual capture tool; set PILL_CAPTURE_DIR and run with --ignored"]
+    fn dump_the_deformation_states() {
+        with_gtk(dump_the_deformation_states_on_owner);
+    }
+
+    fn dump_the_deformation_states_on_owner() {
+        let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") else {
+            return;
+        };
+        let _ = dir;
+        let state = recording_state();
+        dump(&state, "00-rest");
+        for (name, depth) in [("01-crossing-quarter", 0.25), ("02-crossing-full", 1.0)] {
+            settle(
+                &state,
+                rust_pill_shared::boundary::WindowContact::on_axes(depth, 0.0),
+            );
+            dump(&state, name);
+        }
+        settle(
+            &state,
+            rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0),
+        );
+        dump(&state, "03-both-axes");
+        settle(&state, rust_pill_shared::boundary::WindowContact::NONE);
+        dump(&state, "04-recovered");
+    }
+
+    /// The recording has to show motion, or it is a still with extra files.
+    ///
+    /// This is the check the delivery actually needs: the first version of the
+    /// recorder stepped the integrator to convergence before every frame, so all 96
+    /// frames carried the same settled shape and the sequence proved nothing. Reading
+    /// the extents back per frame is what catches that class of mistake, and it is
+    /// cheaper than looking at the GIF.
+    #[test]
+    fn the_recorded_sequence_moves_and_returns_to_rest() {
+        with_gtk(the_recorded_sequence_moves_and_returns_to_rest_on_owner);
+    }
+
+    fn the_recorded_sequence_moves_and_returns_to_rest_on_owner() {
+        let state = recording_state();
+        let mut widths = Vec::new();
+        let step = |state: &Rc<PillState>| {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+            let (_, _, w, _) = painted_silhouette(state);
+            w
+        };
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        for _ in 0..8 {
+            widths.push(step(&state));
+        }
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 0.0));
+        for _ in 0..30 {
+            widths.push(step(&state));
+        }
+        for _ in 0..40 {
+            widths.push(step(&state));
+        }
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        for _ in 0..40 {
+            widths.push(step(&state));
+        }
+
+        let narrowest = widths.iter().cloned().fold(f64::MAX, f64::min);
+        let widest = widths.iter().cloned().fold(f64::MIN, f64::max);
+        assert!(
+            widest - narrowest > 4.0,
+            "the silhouette must travel: {widest} .. {narrowest}"
+        );
+        // Travelling is not enough: jumping straight to the settled shape would also
+        // change the width. What makes the sequence a recording is the spring passing
+        // through intermediate shapes, so count how many distinct ones it visits.
+        let mut distinct: Vec<f64> = widths.clone();
+        distinct.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        distinct.dedup();
+        assert!(
+            distinct.len() >= 4,
+            "the spring must travel through intermediate shapes, saw {}: {distinct:?}",
+            distinct.len()
+        );
+        assert_eq!(widths.first(), widths.last(), "back to the resting width");
+    }
+
+    fn engage_test_seam(state: &PillState) {
+        let mut frame = rust_pill_shared::deform::CrossingFrame {
+            monitor_x: 0.0,
+            monitor_y: 0.0,
+            monitor_width: 1920.0,
+            monitor_height: 1080.0,
+            pill_cx: 1900.0,
+            pill_cy: 500.0,
+            now: 0.0,
+            dt: 1.0 / 60.0,
+            stiffness: SPRING_STIFFNESS,
+            reduced_motion: false,
+        };
+        state.crossing.borrow_mut().advance(&frame);
+        frame.monitor_x = 1920.0;
+        frame.pill_cx = 2000.0;
+        for step in 1..8 {
+            frame.now = step as f64 / 60.0;
+            state.crossing.borrow_mut().advance(&frame);
+        }
+    }
+
+    /// The contact each blue-flash case paints against. Case 5 repeats case 0 with
+    /// the expand collapsed; case 4 is a seam, handled by the caller.
+    fn blue_flash_contact(case: usize) -> rust_pill_shared::boundary::WindowContact {
+        use rust_pill_shared::boundary::{WindowContact, PRESS_RIGHT};
+        match case {
+            0 | 5 => WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: PRESS_RIGHT,
+                toward_y: 0,
+            },
+            1 => WindowContact {
+                depth_x: 1.0,
+                depth_y: 1.0,
+                toward_x: -1,
+                toward_y: 1,
+            },
+            2 => WindowContact {
+                depth_x: 0.0,
+                depth_y: 1.0,
+                toward_x: 0,
+                toward_y: -1,
+            },
+            _ => WindowContact::NONE,
+        }
+    }
+
+    /// Lets the boundary settle over 60 frames. With `travel`, the pill moves by that
+    /// step each frame, so the lean samples are real.
+    fn settle_boundary(state: &PillState, travel: Option<(f64, f64)>) {
+        for frame in 0..60 {
+            if let Some((step_x, step_y)) = travel {
+                state.boundary.borrow().note_travel(
+                    frame as f64 * step_x,
+                    frame as f64 * step_y,
+                    1.0 / 60.0,
+                );
+            }
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+    }
+
+    /// Strokes one closed polygon, the way the flash is meant to look.
+    fn stroke_polygon(
+        cr: &cairo::Context,
+        points: &[(f64, f64)],
+        rgb: (f64, f64, f64),
+        alpha: f64,
+        width: f64,
+    ) {
+        let (first, rest) = points.split_first().unwrap();
+        cr.move_to(first.0, first.1);
+        for &(x, y) in rest {
+            cr.line_to(x, y);
+        }
+        cr.close_path();
+        cr.set_source_rgba(rgb.0, rgb.1, rgb.2, alpha);
+        cr.set_line_width(width);
+        cr.stroke().unwrap();
+    }
+
+    /// The reference the flash is compared against: the two contour rings, stroked
+    /// independently of the painter under test.
+    fn stroke_flash_reference(
+        expected: &cairo::ImageSurface,
+        state: &PillState,
+        body: &rust_pill_shared::boundary::BodyPlan,
+    ) {
+        let cr = cairo::Context::new(expected).expect("reference context");
+        let (ox, oy) = state.content_offset();
+        cr.translate(ox, oy);
+        for (outset, color, width) in [
+            (
+                FLASH_BLUE_INSET + 1.5,
+                FLASH_BLUE_GLOW_COLOR,
+                FLASH_BLUE_BORDER_WIDTH + 2.0,
+            ),
+            (FLASH_BLUE_INSET, FLASH_BLUE_COLOR, FLASH_BLUE_BORDER_WIDTH),
+        ] {
+            let alpha = if outset > FLASH_BLUE_INSET { 0.35 } else { 1.0 };
+            let contour = body.outline.outset(outset);
+            stroke_polygon(&cr, contour.points(), color, alpha, width);
+        }
+    }
+
+    #[test]
+    fn blue_flash_follows_painted_press_and_lean_contours() {
+        with_gtk(|| {
+            use rust_pill_shared::boundary::frame_for;
+            for case in 0..6 {
+                let state = recording_state();
+                if case == 5 {
+                    state.expand_t.set(0.0);
+                }
+                state
+                    .boundary
+                    .borrow_mut()
+                    .set_target(blue_flash_contact(case));
+                if case == 4 {
+                    engage_test_seam(&state);
+                }
+                settle_boundary(&state, (case == 3).then_some((8.0, -3.0)));
+                let ww = state.draw_width.get();
+                let wh = state.draw_height.get();
+                let (transform, body) = frame_for(
+                    &*state,
+                    crate::draw::pill_position(&state, ww, wh),
+                    state.expand_t.get(),
+                )
+                .expect("body");
+                assert!(transform.requires_contour_overlay());
+                if case == 4 {
+                    assert!(!transform.has_deformed_contour());
+                }
+                let baseline = paint(&state);
+                let mut expected = cairo::ImageSurface::create_for_data(
+                    baseline.pixels,
+                    cairo::Format::ARgb32,
+                    DICTATION_WINDOW_WIDTH,
+                    DICTATION_WINDOW_HEIGHT,
+                    baseline.stride as i32,
+                )
+                .expect("reference surface");
+                stroke_flash_reference(&expected, &state, &body);
+                state.flash_blue_active.set(true);
+                state.flash_blue_elapsed.set(FLASH_BLUE_DURATION / 2.0);
+                let actual = paint(&state);
+                let reference = expected.data().unwrap();
+                let delta: u64 = reference
+                    .iter()
+                    .zip(&actual.pixels)
+                    .map(|(&a, &b)| a.abs_diff(b) as u64)
+                    .sum();
+                assert!(
+                    delta < 1000,
+                    "case {case}: flash differs from independently stroked body contour by {delta}"
+                );
+            }
+        });
+    }
+
+    /// Recording of the ring painter, used as the reference for the long-press ring.
+    struct ReferenceRing<'a>(&'a cairo::Context);
+
+    impl rust_pill_shared::RingPainter for ReferenceRing<'_> {
+        fn set_round_caps(&mut self) {
+            self.0.set_line_cap(cairo::LineCap::Round);
+        }
+        fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
+            self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+            self.0.set_line_width(width);
+            self.0.new_sub_path();
+        }
+        fn move_to(&mut self, x: f64, y: f64) {
+            self.0.move_to(x, y);
+        }
+        fn line_to(&mut self, x: f64, y: f64) {
+            self.0.line_to(x, y);
+        }
+        fn stroke(&mut self) {
+            self.0.stroke().unwrap();
+        }
+        fn fill_circle(&mut self, x: f64, y: f64, radius: f64, rgba: [f64; 4]) {
+            self.0.set_source_rgba(rgba[0], rgba[1], rgba[2], rgba[3]);
+            self.0.new_sub_path();
+            self.0.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+            self.0.fill().unwrap();
+        }
+        fn shaded_segments<I: Iterator<Item = rust_pill_shared::RingSegment>>(
+            &mut self,
+            segments: I,
+        ) {
+            for s in segments {
+                self.0.set_line_width(s.width);
+                self.0
+                    .set_source_rgba(s.rgba[0], s.rgba[1], s.rgba[2], s.rgba[3]);
+                self.0.move_to(s.x1, s.y1);
+                self.0.line_to(s.x2, s.y2);
+                self.0.stroke().unwrap();
+            }
+        }
+    }
+
+    /// Drives one ring case to the state under test: an optional locate ramp of
+    /// `ticks` frames, then the arm pulse, with both halos active.
+    fn drive_ring_case(state: &PillState, ticks: usize) {
+        state.ring.start_locate(Default::default());
+        for _ in 0..ticks {
+            state.ring.tick(Default::default(), 1.0 / 60.0);
+        }
+        state.ring.arm();
+        for _ in 0..12 {
+            state.ring.tick(Default::default(), 1.0 / 60.0);
+        }
+        assert!(state.ring.alpha() > 0.0);
+        assert!(rust_pill_shared::pulse_is_running(state.ring.arm_pulse()));
+        assert!(
+            rust_pill_shared::pulse_progress(state.ring.arm_pulse())
+                > rust_pill_shared::RING_PULSE_ECHO_DELAY,
+            "both halos must be active"
+        );
+    }
+
+    /// Paints the ring onto the reference surface, through the contour it is meant to follow.
+    fn paint_ring_reference(
+        expected: &cairo::ImageSurface,
+        state: &PillState,
+        rect: (f64, f64, f64, f64),
+        body: &rust_pill_shared::boundary::BodyPlan,
+    ) {
+        let (x, y, w, h) = rect;
+        let cr = cairo::Context::new(expected).unwrap();
+        let (ox, oy) = state.content_offset();
+        cr.translate(ox, oy);
+        cr.set_line_cap(cairo::LineCap::Round);
+        cr.set_line_join(cairo::LineJoin::Round);
+        assert!(rust_pill_shared::paint_ring_frame_on_body(
+            &mut ReferenceRing(&cr),
+            state,
+            rust_pill_shared::PillRect::new(x, y, w, h),
+            body,
+            rust_pill_shared::LONG_PRESS_OUTLINE_COLOR
+        ));
+    }
+
+    #[test]
+    fn long_press_ring_and_pulse_follow_the_painted_contour() {
+        with_gtk(|| {
+            use rust_pill_shared::boundary::{frame_for, WindowContact, PRESS_RIGHT};
+            for (ticks, seam, collapsed) in [
+                (8, false, false),
+                (24, false, false),
+                (8, true, false),
+                (8, false, true),
+            ] {
+                let state = recording_state();
+                if collapsed {
+                    state.expand_t.set(0.0);
+                }
+                if seam {
+                    engage_test_seam(&state);
+                }
+                let contact = if seam {
+                    WindowContact::NONE
+                } else {
+                    WindowContact {
+                        depth_x: 1.0,
+                        depth_y: 0.0,
+                        toward_x: PRESS_RIGHT,
+                        toward_y: 0,
+                    }
+                };
+                state.boundary.borrow_mut().set_target(contact);
+                settle_boundary(&state, (!seam).then_some((5.0, 0.0)));
+                let (ww, wh) = (state.draw_width.get(), state.draw_height.get());
+                let (x, y, w, h) = crate::draw::pill_position(&state, ww, wh);
+                let (transform, body) =
+                    frame_for(&*state, (x, y, w, h), state.expand_t.get()).unwrap();
+                assert!(transform.requires_contour_overlay());
+                if seam {
+                    assert!(!transform.has_deformed_contour());
+                }
+                let baseline = paint(&state);
+                drive_ring_case(&state, ticks);
+                let mut expected = cairo::ImageSurface::create_for_data(
+                    baseline.pixels,
+                    cairo::Format::ARgb32,
+                    DICTATION_WINDOW_WIDTH,
+                    DICTATION_WINDOW_HEIGHT,
+                    baseline.stride as i32,
+                )
+                .unwrap();
+                paint_ring_reference(&expected, &state, (x, y, w, h), &body);
+                let actual = paint(&state);
+                let reference = expected.data().unwrap();
+                let delta: u64 = reference
+                    .iter()
+                    .zip(&actual.pixels)
+                    .map(|(&a, &b)| a.abs_diff(b) as u64)
+                    .sum();
+                assert!(
+                    delta < 1000,
+                    "at tick {ticks}, ring pixels differ from the contour reference by {delta}"
+                );
+            }
+        });
+    }
+
+    /// The recording must show the *press*, not just a widget getting narrower.
+    ///
+    /// The first version of this recording drove `on_axes`, which deliberately leaves
+    /// both sides unnamed, so every frame squeezed symmetrically about the centre.
+    /// That is the exact shape the feature was built to replace -- and it was being
+    /// published as the evidence for the feature. Width alone cannot tell the two
+    /// apart, so this asserts the edge that does not move.
+    #[test]
+    fn the_recorded_press_holds_the_far_edge() {
+        with_gtk(the_recorded_press_holds_the_far_edge_on_owner);
+    }
+
+    fn the_recorded_press_holds_the_far_edge_on_owner() {
+        let state = recording_state();
+        let frame = |state: &Rc<PillState>| {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+            painted_silhouette(state)
+        };
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        for _ in 0..8 {
+            let _ = frame(&state);
+        }
+        let (rest_left, rest_right) = {
+            let (x, _, w, _) = painted_silhouette(&state);
+            (x, x + w)
+        };
+        // A1 meets a window's left edge: the pill's right side is the one in contact,
+        // so the left end is the far edge and must not move at all.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: rust_pill_shared::boundary::PRESS_RIGHT,
+                toward_y: 0,
+            });
+        for _ in 0..30 {
+            let _ = frame(&state);
+        }
+        let (x, _, w, _) = painted_silhouette(&state);
+        assert!(
+            (x - rest_left).abs() <= 1.0,
+            "the far edge must hold: left was {rest_left}, now {x}"
+        );
+        assert!(
+            rest_right - (x + w) > 3.0,
+            "the pressed end must travel in: right was {rest_right}, now {}",
+            x + w
+        );
+    }
+
+    /// Records the whole deformation as a frame sequence, which is the evidence a
+    /// still cannot give.
+    ///
+    /// A boundary deformation exists only between frames: the pill bows, holds while
+    /// it straddles the edge and springs back when the window leaves. Three stills
+    /// are three points and say nothing about the motion between them, so each frame
+    /// here is the real integrator's output at 60 Hz, written in order.
+    ///
+    /// The timeline is the interaction the design describes, in real time: the pill
+    /// meets a window edge, reaches full contact, is held against it, and the window
+    /// then leaves. `PILL_CAPTURE_DIR` optionally selects a frame-output directory;
+    /// the timeline assertions also run when it is unset.
+    #[test]
+    fn record_the_deformation() {
+        with_gtk(record_the_deformation_on_owner);
+    }
+
+    fn record_the_deformation_on_owner() {
+        if let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") {
+            clear_capture_frames(std::path::Path::new(&dir), "").expect("clear window capture");
+        }
+        // This runs whether or not a capture directory is set: `dump` writes nothing
+        // when `PILL_CAPTURE_DIR` is unset, but the timeline and its assertions are
+        // the gate. An earlier version returned early here, so CI validated nothing
+        // about the recorder and a timeline that wrote settled or missing frames
+        // would still have passed.
+        let state = recording_state();
+        const FRAME_SECONDS: f64 = 1.0 / 60.0;
+        // One `advance` per frame, at the same dt a real frame uses. Stepping the
+        // integrator to convergence first would write a settled shape on every
+        // frame and record no motion at all.
+        let mut frame = 0;
+        // Every frame's painted silhouette, so the timeline is asserted rather than
+        // only drawn: `dump` is skipped in CI, and an assertion that never runs is
+        // not evidence.
+        let mut painted: Vec<(f64, f64, f64, f64)> = Vec::new();
+        let mut hold = |state: &Rc<PillState>, frames: usize| {
+            for _ in 0..frames {
+                state
+                    .boundary
+                    .borrow_mut()
+                    .advance(200.0, FRAME_SECONDS, false);
+                painted.push(painted_silhouette(state));
+                dump(state, &format!("{frame:03}"));
+                frame += 1;
+            }
+        };
+
+        // The recording has to name the side, or it records the symmetric squeeze
+        // and not the press: `on_axes` deliberately leaves both sides unnamed, and a
+        // centred squeeze is exactly the shape that failed to read as meeting
+        // something. This is the window's left edge, so the pill's right side is the
+        // one in contact and the far edge holds.
+        let against_a_left_edge =
+            |depth_x: f64, depth_y: f64| rust_pill_shared::boundary::WindowContact {
+                depth_x,
+                depth_y,
+                toward_x: rust_pill_shared::boundary::PRESS_RIGHT,
+                toward_y: if depth_y > 0.0 {
+                    rust_pill_shared::boundary::PRESS_BOTTOM
+                } else {
+                    0
+                },
+            };
+        // Rest, so the recording opens on the shape the pill holds all day.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        hold(&state, 8);
+
+        // The window's edge arrives under the pill: the target jumps to full
+        // contact on X and the spring does the rest, over about a third of a second.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(against_a_left_edge(1.0, 0.0));
+        hold(&state, 22);
+
+        // Held against the edge, then a second edge meets the perpendicular axis.
+        hold(&state, 10);
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(against_a_left_edge(1.0, 1.0));
+        hold(&state, 22);
+
+        // The window leaves: everything springs back to rest, which the last frames
+        // have to show as the original shape, not as a near-miss.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::NONE);
+        hold(&state, 34);
+
+        // Verify each stage of the actual captured timeline. A single width
+        // range and matching endpoints would also pass a recording that skipped
+        // the second edge or teleported between its resting and pressed shapes.
+        let rest = painted[7];
+        let side = painted[39];
+        let corner = painted[61];
+        let settled = painted[95];
+        assert!(
+            side.2 < rest.2 - 2.0 && side.3 > rest.3,
+            "the window side must squeeze and lengthen the pill: rest {rest:?}, side {side:?}"
+        );
+        assert!(
+            corner.3 < side.3 - 2.0,
+            "the second window edge must change the side-pressed shape: side {side:?}, corner {corner:?}"
+        );
+        assert!(
+            (rest.2 - settled.2).abs() <= 1.0 && (rest.3 - settled.3).abs() <= 1.0,
+            "the recording must end at the resting size, started {rest:?} ended {settled:?}"
+        );
+        let mut side_widths: Vec<_> = painted[8..40].iter().map(|frame| frame.2 as i32).collect();
+        side_widths.sort_unstable();
+        side_widths.dedup();
+        assert!(
+            side_widths.len() >= 4,
+            "window contact must pass through intermediate painted widths: {side_widths:?}"
+        );
+        for (index, pair) in painted.windows(2).enumerate() {
+            let corners =
+                |(x, y, width, height): (f64, f64, f64, f64)| [x, y, x + width, y + height];
+            let before = corners(pair[0]);
+            let after = corners(pair[1]);
+            assert!(
+                before.iter().zip(after).all(|(a, b)| (a - b).abs() <= 4.0),
+                "painted bounds jumped between frames {index} and {}: {:?} -> {:?}",
+                index + 1,
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    // Contact for the synthetic lean recorder. The window is fixed in root
+    // space, while the toplevel origin moves the visible local pill through it.
+    fn lean_recording_contact(
+        origin_x: f64,
+        local: (f64, f64, f64, f64),
+        window: rust_pill_shared::edge::MonitorRect,
+        monitor: rust_pill_shared::edge::MonitorRect,
+    ) -> rust_pill_shared::boundary::WindowContact {
+        let pill = rust_pill_shared::edge::MonitorRect::without_id(
+            origin_x + local.0,
+            local.1,
+            local.2,
+            local.3,
+        );
+        rust_pill_shared::boundary::window_contact(
+            pill,
+            Some(rust_pill_shared::boundary::WindowCover::of(window)),
+            monitor,
+        )
+    }
+
+    #[test]
+    fn lean_recording_contact_tracks_the_actual_pill_footprint() {
+        with_gtk(lean_recording_contact_tracks_the_actual_pill_footprint_on_owner);
+    }
+
+    fn lean_recording_contact_tracks_the_actual_pill_footprint_on_owner() {
+        use rust_pill_shared::edge::MonitorRect;
+        let state = recording_state();
+        let local = draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let window = MonitorRect::without_id(232.0, 0.0, 400.0, 400.0);
+        let monitor = MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+        // This independent geometry precondition prevents the canvas from standing
+        // in for the much smaller painted pill.
+        assert_eq!((local.0, local.2), (40.0, 120.0));
+        let start = lean_recording_contact(40.0, local, window, monitor);
+        assert_eq!(start.depth_x, 0.0, "32px before the window is rest");
+        let crossing = lean_recording_contact(112.0, local, window, monitor);
+        assert!(crossing.depth_x > 0.9, "40px across must press the edge");
+        let departed = lean_recording_contact(200.0, local, window, monitor);
+        assert_eq!(
+            departed.depth_x, 0.0,
+            "once fully inside, contact must clear"
+        );
+    }
+
+    /// Records motion leaning the pill, which no contact-only recording can show.
+    ///
+    /// Every other recorder here drives `set_target` and nothing else, so the pill's
+    /// origin never changes and `note_travel` never has a displacement to measure. The
+    /// lean is driven by travel and not by contact (#428 §3.4 asks for response to "relative
+    /// movement speed"), so a timeline built only from contacts records a pill that
+    /// compresses symmetrically and never leans -- which is exactly the shape #428 §3.2 says
+    /// it replaced.
+    ///
+    /// That is why the published contact sheet showed no lean: the frames were real, and
+    /// the timeline had no motion in it. This timeline moves the pill, meets a window
+    /// edge, travels along it, and leaves.
+    ///
+    /// The lean is a shear about the axes' midpoints, so it moves both ends and the far
+    /// edge cannot be used to tell it from a squeeze. `the_recorded_press_holds_the_far_edge`
+    /// therefore still asserts on a timeline with no travel, where it is the right
+    /// instrument. Here the claims are different ones: the top and bottom rows must end
+    /// up vertically offset from each other, which a symmetric squeeze can never
+    /// produce.
+    #[test]
+    fn record_the_lean() {
+        with_gtk(record_the_lean_on_owner);
+    }
+
+    fn record_the_lean_on_owner() {
+        if let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") {
+            clear_capture_frames(std::path::Path::new(&dir), "lean").expect("clear lean capture");
+        }
+        let state = recording_state();
+        const FRAME_SECONDS: f64 = 1.0 / 60.0;
+        // The 120px pill starts at x=80..200 inside its 200px toplevel.
+        // A window edge at 232 starts 32px ahead of the visible leading end.
+        const EDGE_X: f64 = 232.0;
+        let mut frame = 0;
+        // The origin the drag has reached. A held drag tracks the pointer 1:1, so the
+        // origin IS the travel the lean is measured from.
+        let mut origin_x = 40.0_f64;
+        // Keep the model and raster observations alongside each frame. The selected
+        // captions claim motion, contact and shape, not just their indices.
+        struct LeanFrame {
+            origin: f64,
+            shear: f64,
+            width: f64,
+            target: f64,
+            depth: f64,
+            leading_gap: f64,
+        }
+        let mut rows: Vec<LeanFrame> = Vec::new();
+        let mut hold = |state: &Rc<PillState>, frames: usize, dx: f64| {
+            for _ in 0..frames {
+                origin_x += dx;
+                let contact;
+                let leading_gap;
+                {
+                    let mut rig = state.boundary.borrow_mut();
+                    // A held drag reports the pill's own origin every frame, which is
+                    // how the real tick does it.
+                    rig.note_travel(origin_x, 0.0, FRAME_SECONDS);
+                    // Use the visible pill and the same contact calculation as the
+                    // native picker, not the wider transparent drawing canvas.
+                    let local =
+                        draw::pill_position(state, state.draw_width.get(), state.draw_height.get());
+                    let window =
+                        rust_pill_shared::edge::MonitorRect::without_id(EDGE_X, 0.0, 400.0, 400.0);
+                    let monitor =
+                        rust_pill_shared::edge::MonitorRect::without_id(0.0, 0.0, 1920.0, 1080.0);
+                    leading_gap = EDGE_X - (origin_x + local.0 + local.2);
+                    contact = lean_recording_contact(origin_x, local, window, monitor);
+                    rig.set_target(contact);
+                    rig.advance(200.0, FRAME_SECONDS, false);
+                }
+                // The pill is painted at its resting place for every frame. The travel
+                // is real -- it is what `note_travel` measures the lean from -- but a
+                // sheet whose frames also slide sideways makes the shape the hard thing
+                // to compare, and the shape is the evidence. Only the silhouette moves
+                // here.
+                rows.push(LeanFrame {
+                    origin: origin_x,
+                    shear: painted_lean(state),
+                    width: painted_silhouette(state).2,
+                    target: contact.depth_x,
+                    depth: state.boundary.borrow().influence().depth_x,
+                    leading_gap,
+                });
+                dump(state, &format!("lean{frame:03}"));
+                frame += 1;
+            }
+        };
+
+        // Six frames at rest, then 14 at 480px/s, hold eight, move fully
+        // inside the window, and let the spring settle. The captured surface stays
+        // fixed to make the changing silhouette easy to compare.
+        hold(&state, 6, 0.0);
+        hold(&state, 14, 8.0);
+        hold(&state, 8, 0.0);
+        hold(&state, 20, 8.0);
+        hold(&state, 12, 0.0);
+
+        assert_eq!(rows.len(), 60);
+        let shear = |index: usize| rows[index].shear.abs();
+        // These indices are exactly the plates in lean.json. Geometry proves the
+        // touch line independently from the approach cue fed to the rig; raster
+        // measurements prove that the pictured silhouette actually leans and dents.
+        assert_eq!(rows[0].target, 0.0, "rest has no contact");
+        assert!(shear(0) < 0.1, "rest has no visible lean");
+        assert!(rows[8].leading_gap > 0.0);
+        assert!(
+            rows[9].leading_gap.abs() < 1e-9,
+            "frame 9 touches the window"
+        );
+        assert!(shear(9) > shear(8) + 0.05, "lean grows at first touch");
+        assert!(rows[14].target > 0.9, "frame 14 has a full press target");
+        assert!(
+            rows[14].depth > rows[13].depth && rows[14].depth < 0.8,
+            "the press spring must still be rising"
+        );
+        assert!(
+            rows[14].width < rows[0].width,
+            "the rising press must be painted"
+        );
+        assert!(
+            rows[19].origin > rows[18].origin && rows[19].target > 0.9,
+            "frame 19 is pressed while travelling"
+        );
+        assert!(shear(19) > 0.5, "the travelling frame visibly leans");
+        assert_eq!(rows[23].origin, rows[21].origin, "frame 23 is held still");
+        assert!(shear(23) + 0.1 < shear(21), "the held lean is decaying");
+        assert!(
+            rows[23].target > 0.9 && rows[23].depth >= rows[19].depth,
+            "the dent holds while the hand is still"
+        );
+        assert!(
+            rows[23].width <= rows[19].width && rows[23].width < rows[0].width,
+            "the held dent must remain visible in the raster"
+        );
+        assert_eq!(rows[46].target, 0.0, "frame 46 is past the edge");
+        assert!(
+            rows[46].origin > rows[45].origin && shear(46) > 0.5,
+            "frame 46 is moving and visibly leaning again"
+        );
+        assert_eq!(rows[58].target, 0.0, "frame 58 stays inside");
+        assert_eq!(rows[58].origin, rows[49].origin, "frame 58 is stopped");
+        assert!(
+            shear(58) > 0.1 && shear(58) + 0.4 < shear(49),
+            "the stopped lean must still be easing out"
+        );
+
+        // What the recording has to show: the shape tilts, which a squeeze cannot do.
+        let skews: Vec<f64> = rows.iter().map(|row| row.shear).collect();
+        let widest = skews.iter().cloned().fold(f64::MIN, f64::max);
+        let narrowest = skews.iter().cloned().fold(f64::MAX, f64::min);
+        assert!(
+            widest - narrowest > 1.2,
+            "the recording must show a shear, saw lean {}..{} over {} frames",
+            narrowest,
+            widest,
+            rows.len()
+        );
+        // Moving *during* the run is what makes it a recording rather than a still, and
+        // it is also the only thing the lean is measured from. Asserted on the origin
+        // the drag reached rather than on the painted rows: a row can move for its own
+        // reasons, and the claim here is that the timeline has motion in it.
+        let span =
+            rows.last().expect("a last frame").origin - rows.first().expect("a first").origin;
+        assert!(
+            span.abs() > 100.0,
+            "the recording must travel, the origin moved {span}px"
+        );
+    }
+
+    thread_local! {
+        static GTK_TEST_OWNER: Cell<bool> = const { Cell::new(false) };
+    }
+
+    fn assert_gtk_owner() {
+        assert!(
+            GTK_TEST_OWNER.with(Cell::get),
+            "GTK fixture must stay on its owner thread"
+        );
+    }
+
+    /// Runs `body` on the one thread that may touch GTK.
+    ///
+    /// `gtk::init()` records the calling thread in a thread-local, and a second
+    /// call from another thread panics with "Attempted to initialize GTK from two
+    /// different threads". That is a panic, so `.ok()` does not absorb it, and the
+    /// test harness runs each test on its own thread, which is why the painted
+    /// tests cannot each initialise GTK themselves.
+    ///
+    /// The first caller initialises GTK on a thread it starts itself, and every
+    /// caller after that hands the entire test to that same thread. Fixtures are
+    /// created, mutated, painted and dropped there; only Send results cross over.
+    fn with_gtk<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
+        use std::sync::{mpsc, Mutex, OnceLock};
+        /// One unit of work for the GTK thread.
+        type Job = Box<dyn FnOnce() + Send>;
+        static OWNER: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+        let sender = OWNER.get_or_init(|| {
+            let (sender, receiver) = mpsc::channel::<Job>();
+            std::thread::spawn(move || {
+                GTK_TEST_OWNER.with(|owner| owner.set(true));
+                // Only this thread calls `gtk::init`, and only once.
+                if gtk::init().is_ok() {
+                    crate::font::install_embedded_satoshi();
+                }
+                while let Ok(job) = receiver.recv() {
+                    job();
+                }
+            });
+            Mutex::new(sender)
+        });
+        let (tx, rx) = mpsc::channel();
+        let handle = sender.lock().expect("gtk owner");
+        let job = Box::new(move || {
+            let _ = tx.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)));
+        });
+        let sent = handle.send(job);
+        drop(handle);
+        sent.expect("gtk owner is alive");
+        match rx.recv().expect("gtk owner answered") {
+            Ok(value) => value,
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+    }
+
+    #[test]
+    fn registered_embedded_font_resolves_in_pango() {
+        with_gtk(|| {
+            let widget = gtk::Label::new(None);
+            let context = widget.pango_context();
+            let description = pango::FontDescription::from_string("Satoshi Medium 12");
+            let font = context
+                .load_font(&description)
+                .expect("Pango must load a font");
+            assert_eq!(font.describe().family().as_deref(), Some("Satoshi"));
+        });
+    }
+
+    #[test]
+    fn fixture_owner_is_enforced_and_a_panic_does_not_kill_the_worker() {
+        assert!(std::panic::catch_unwind(assert_gtk_owner).is_err());
+        assert!(std::panic::catch_unwind(|| with_gtk(|| panic!("fixture panic"))).is_err());
+        with_gtk(assert_gtk_owner);
+    }
+
+    /// A backend with no window introspection leaves the contact at rest.
+    ///
+    /// Issue #428 requires that an unsupported environment "falls back cleanly
+    /// without breaking dragging or monitor-edge behaviour". Two backends qualify,
+    /// and for different reasons: Wayland has no protocol for another client's
+    /// geometry, and the X11 walk reaches Xlib through
+    /// `gdk_x11_display_get_xdisplay`, which does not exist on a Wayland session.
+    ///
+    /// This is the test the issue lists and the branch did not have. It calls the
+    /// predicate `application_window_contact` branches on, not a copy of it, so
+    /// dropping the gate fails here rather than quietly reaching a display call that
+    /// has nothing behind it. A local copy would have passed whatever the renderer
+    /// did - the mistake `probe_meets_bounds` already documents.
+    #[test]
+    fn a_backend_without_window_introspection_leaves_the_contact_at_rest() {
+        with_gtk(a_backend_without_window_introspection_leaves_the_contact_at_rest_on_owner);
+    }
+
+    fn a_backend_without_window_introspection_leaves_the_contact_at_rest_on_owner() {
+        for scale in [1.0, 2.0, 0.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                !window_introspection_available(Backend::PlainWayland, scale),
+                "a Wayland session must not walk the X11 window list at scale {scale}"
+            );
+            assert!(
+                !window_introspection_available(Backend::LayerShell, scale),
+                "a layer-shell session must not walk the X11 window list at scale {scale}"
+            );
+        }
+        assert!(
+            window_introspection_available(Backend::X11, 1.0),
+            "an X11 session with a real scale must measure window geometry"
+        );
+        assert!(window_introspection_available(Backend::X11, 2.5));
+        // A scale that is not positive and finite would make the pill rectangle
+        // degenerate, so the contact would be measured against a probe that does not
+        // exist. `NONE` is the honest answer, and the pill keeps its screen-edge
+        // contact, which is worked out locally and never goes through this gate.
+        for scale in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(
+                !window_introspection_available(Backend::X11, scale),
+                "an X11 session at scale {scale} must not produce a contact"
+            );
+        }
+    }
+
+    fn recording_state() -> Rc<PillState> {
+        assert_gtk_owner();
+        let state = initial_state(Backend::X11, None);
+        // No GTK allocation happens in a unit test, so seed the canvas the way the
+        // allocate handler would for a dictation window.
+        state.alloc_width.set(DICTATION_WINDOW_WIDTH as f64);
+        state.alloc_height.set(DICTATION_WINDOW_HEIGHT as f64);
+        state.phase.set(crate::ipc::Phase::Recording);
+        state.expand_t.set(1.0);
+        state.current_level.set(0.6);
+        state
+    }
+
+    #[test]
+    fn backstop_refuses_a_lost_drag_offer_but_keeps_click_only_presses() {
+        with_gtk(backstop_refuses_a_lost_drag_offer_but_keeps_click_only_presses_on_owner);
+    }
+
+    fn backstop_refuses_a_lost_drag_offer_but_keeps_click_only_presses_on_owner() {
+        for (arm, should_click) in [
+            (rust_pill_shared::PressArm::Eligible, false),
+            (rust_pill_shared::PressArm::ClickOnly, true),
+        ] {
+            let state = recording_state();
+            state.pointer_down.set(true);
+            state.press_began_on_body.set(true);
+            state.press_arm.set(arm);
+            state.long_press_start_x.set(40.0);
+            state.long_press_start_y.set(40.0);
+            // The live backstop uses the same decision helper before the release
+            // is dispatched. No display or real GDK event ordering is simulated.
+            finish_pointer_gesture(&state, || panic!("an unarmed press must not flush a drag"));
+            assert!(state.release_decided.get());
+            assert_eq!(
+                rust_pill_shared::release_is_a_click(
+                    state.release_was_dragging.get(),
+                    state.drag_cancelled.get(),
+                    state.release_began_on_body.get(),
+                    (40.0, 40.0),
+                    (40.0, 40.0),
+                ),
+                should_click,
+                "release decision for {arm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_screen_edge_request_belongs_only_to_its_held_drag() {
+        with_gtk(|| {
+            let state = initial_state(Backend::X11, None);
+            // Simulate a stale finite sample that survived an abnormal teardown.
+            state.x11_drag_requested.set((12.0, 34.0));
+            assert_eq!(held_edge_request(&state), None);
+            state.dragging.set(true);
+            assert_eq!(held_edge_request(&state), Some((12.0, 34.0)));
+            state.x11_drag_requested.set((f64::NAN, 34.0));
+            assert_eq!(held_edge_request(&state), None);
+            state.x11_drag_requested.set((12.0, f64::INFINITY));
+            assert_eq!(held_edge_request(&state), None);
+            state.dragging.set(false);
+            state.x11_drag_requested.set((12.0, 34.0));
+            assert_eq!(held_edge_request(&state), None);
+        });
+    }
+
+    #[test]
+    fn rehome_forgets_the_window_but_keeps_the_current_screen_edge() {
+        with_gtk(rehome_forgets_the_window_but_keeps_the_current_screen_edge_on_owner);
+    }
+
+    fn rehome_forgets_the_window_but_keeps_the_current_screen_edge_on_owner() {
+        use rust_pill_shared::boundary::{compose_contact, EdgeContact, WindowContact};
+        let state = initial_state(Backend::X11, None);
+        let old = WindowContact::on_axes(0.8, 0.0);
+        state.boundary_window.set(old);
+        state.boundary.borrow().note_poll(10.0);
+        state.boundary.borrow_mut().set_target(old);
+        state
+            .boundary
+            .borrow_mut()
+            .advance(SPRING_STIFFNESS, 0.016, true);
+
+        clear_stale_window_contact(&state);
+        assert_eq!(state.boundary_window.get(), WindowContact::NONE);
+        assert!(
+            state.boundary.borrow().is_due(10.01),
+            "re-home must force a new poll"
+        );
+        let edge = EdgeContact {
+            depth_max_y: 0.6,
+            ..EdgeContact::NONE
+        };
+        // The production frame composes after clearing; its source contract checks
+        // that ordering. Test the resulting target with the real shared rig.
+        for _ in 0..2 {
+            let target = compose_contact(state.boundary_window.get(), edge);
+            state.boundary.borrow_mut().set_target(target);
+            let painted = state
+                .boundary
+                .borrow_mut()
+                .advance(SPRING_STIFFNESS, 0.016, true);
+            assert_eq!(painted.depth_x, 0.0, "the old window must not reappear");
+            assert_eq!(
+                painted.depth_y, 0.6,
+                "the live screen edge must survive the reset"
+            );
+        }
+    }
+
+    /// An idle body press that never moves and never loses its drag offer must
+    /// still click. It is `Eligible` from the moment it opens, and the teardown's
+    /// refusal only fires when that offer is gone (`refuse_lost_drag_offer` requires
+    /// `!drag_available`). An idle pill still has its offer, so the release reads as
+    /// a click, which is what a stationary tap is for.
+    #[test]
+    fn a_stationary_idle_body_tap_is_a_click() {
+        with_gtk(a_stationary_idle_body_tap_is_a_click_on_owner);
+    }
+
+    fn a_stationary_idle_body_tap_is_a_click_on_owner() {
+        let state = initial_state(Backend::X11, None);
+
+        // The press as `arm_body_press` leaves it on an idle pill.
+        state.press_began_on_body.set(true);
+        state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+        state.long_press_start_x.set(40.0);
+        state.long_press_start_y.set(40.0);
+        state.drag_cancelled.set(false);
+
+        end_gesture_latches(
+            &state,
+            ReleaseGesture {
+                was_dragging: false,
+                began_on_body: true,
+            },
+        );
+
+        assert!(
+            rust_pill_shared::release_is_a_click(
+                state.release_was_dragging.get(),
+                state.drag_cancelled.get(),
+                state.release_began_on_body.get(),
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get()
+                ),
+                (40.0, 40.0),
+            ),
+            "an idle tap that never moved and never lost its drag offer must click"
+        );
+    }
+
+    /// A control press must not inherit a body press whose release never arrived.
+    ///
+    /// A body press that travelled sets `press_began_on_body`, and the missed-release
+    /// backstop can clear the gesture without GDK ever dispatching the release, so the
+    /// latch outlives the press. If the next press is on a control, `begin_press`
+    /// returns before writing any latch of its own -- and the control's release then
+    /// runs the drag-slop test against a body origin hundreds of pixels away, discarding
+    /// a click that travelled nowhere.
+    ///
+    /// The mutation this catches: clearing the latches inside the body branch, where
+    /// only a body press ever reaches them.
+    #[test]
+    fn a_control_press_does_not_inherit_a_lost_body_press() {
+        with_gtk(a_control_press_does_not_inherit_a_lost_body_press_on_owner);
+    }
+
+    fn a_control_press_does_not_inherit_a_lost_body_press_on_owner() {
+        let state = initial_state(Backend::X11, None);
+
+        // A body press that travelled, whose release GDK never delivered.
+        state.press_began_on_body.set(true);
+        state.press_arm.set(rust_pill_shared::PressArm::Eligible);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+
+        clear_press_latches(&state);
+
+        assert!(
+            !state.press_began_on_body.get(),
+            "the body latch outlived the press it belonged to"
+        );
+        assert_eq!(
+            state.press_arm.get(),
+            rust_pill_shared::PressArm::NotOnBody,
+            "a press that never reached the body must not claim a drag arm"
+        );
+        // With the latch clear, the slop test is not asked of the control's release at
+        // all, so a click 700px from the old origin is still a click.
+        assert!(
+            rust_pill_shared::release_is_a_click(
+                false,
+                false,
+                state.press_began_on_body.get(),
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get()
+                ),
+                (710.0, 710.0),
+            ),
+            "the control click was rejected against an unrelated body origin"
+        );
+        // And the same release with the latch left set would have been discarded, so
+        // this test is comparing two different answers rather than asserting a constant.
+        assert!(
+            !rust_pill_shared::release_is_a_click(false, false, true, (10.0, 10.0), (710.0, 710.0),),
+            "the fixture no longer produces the defect, so it proves nothing"
+        );
+    }
+
+    /// Dispatch must retain the pre-dip contour, not only the compositor input box.
+    #[test]
+    fn press_anticipation_does_not_remove_the_body_release_target() {
+        with_gtk(press_anticipation_does_not_remove_the_body_release_target_on_owner);
+    }
+
+    fn press_anticipation_does_not_remove_the_body_release_target_on_owner() {
+        let state = recording_state();
+        state.long_press_active.set(true);
+        state.long_press_elapsed.set(0.0);
+        state.press_feedback.record_press();
+        state.press_feedback.tick(true, 1.0 / 60.0);
+        let (w, h) = (state.draw_width.get(), state.draw_height.get());
+        let (x, y, width, height) = draw::pill_hit_box(&state, w, h);
+        let point = (x + width / 2.0, y + height - 0.1);
+        let (_, painted, _) = rust_pill_shared::boundary::body_paint_for(
+            state.as_ref(),
+            draw::pill_position(&state, w, h),
+            state.expand_t.get(),
+        )
+        .unwrap();
+        assert!(
+        !painted.outline.contains(point.0, point.1),
+        "fixture must lie in the undipped strip: point={point:?}, hit={:?}, draw={:?}, body={:?}", draw::pill_hit_box(&state, w, h), draw::pill_position(&state, w, h), painted.outline.bounds_rect()
+    );
+        let _ = paint(&state);
+        let regions = state.click_regions.borrow();
+        assert!(
+            regions.iter().any(
+                |region| matches!(region.action, crate::state::ClickAction::Pill)
+                    && region.contains(point.0, point.1)
+            ),
+            "a release in the press-dip strip must still dispatch to the pill"
+        );
+    }
+
+    #[test]
+    fn gtk_press_dip_strip_dispatches_the_body_click() {
+        const CHILD: &str = "MAUS_GTK_DIP_CLICK_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            with_gtk(|| {
+                assert!(
+                    gtk::is_initialized_main_thread(),
+                    "this integration test requires a GTK display"
+                );
+                let window = gtk::Window::new(gtk::WindowType::Toplevel);
+                window.realize();
+                let entry = gtk::Entry::new();
+                let state = recording_state();
+                let _ = paint(&state);
+                let (w, h) = (state.draw_width.get(), state.draw_height.get());
+                let (x, y, width, height) = draw::pill_hit_box(&state, w, h);
+                let point = (x + width / 2.0, y + height - 0.1);
+                let (ox, oy) = state.presented_content_offset.get();
+                let pointer = (point.0 + ox, point.1 + oy);
+                assert!(crate::input::is_on_pill_at(&state, pointer.0, pointer.1));
+                begin_press(&state, &entry, &window, Backend::X11, pointer.0, pointer.1);
+                assert!(state.pointer_down.get());
+                // The press clock advances on the frame the press lands.
+                state.press_feedback.tick(true, 1.0 / 60.0);
+                let (_, painted, _) = rust_pill_shared::boundary::body_paint_for(
+                    state.as_ref(),
+                    draw::pill_position(&state, w, h),
+                    state.expand_t.get(),
+                )
+                .unwrap();
+                assert!(
+                    !painted.outline.contains(point.0, point.1),
+                    "release must be outside the dipped paint"
+                );
+                let _ = paint(&state);
+                finish_release(&state, &window, pointer.0, pointer.1);
+                window.close();
+            });
+            return;
+        }
+        // Isolate the real IPC stdout from other concurrently running tests.
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "pill::painted_deformation_tests::gtk_press_dip_strip_dispatches_the_body_click",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("run GTK click fixture");
+        assert!(
+            output.status.success(),
+            "fixture failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).expect("UTF-8 test output");
+        let clicks = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|value| value.get("type").and_then(serde_json::Value::as_str) == Some("click"))
+            .count();
+        assert_eq!(
+            clicks, 1,
+            "undipped strip must dispatch exactly one real body click: {stdout}"
+        );
+    }
+
+    #[test]
+    fn boundary_preference_wire_messages_repaint_the_existing_contact() {
+        with_gtk(|| {
+            use rust_pill_shared::boundary::WindowContact;
+            use std::sync::mpsc;
+
+            let state = recording_state();
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            let entry = gtk::Entry::new();
+            let quit = Rc::new(Cell::new(false));
+            let (sender, receiver) = mpsc::channel();
+            let receiver = RefCell::new(receiver);
+            let resting = paint(&state).pixels;
+            settle(&state, WindowContact::on_axes(1.0, 0.0));
+            let pressed = paint(&state).pixels;
+            assert_ne!(pressed, resting, "fixture must paint a visible contact");
+            assert!(!state.boundary.borrow().needs_paint());
+
+            let dispatch = |json: &str| {
+                let message: InMessage = serde_json::from_str(json).expect("wire message");
+                sender.send(message).expect("open fixture channel");
+                drain_messages(&receiver, &state, &window, &entry, &quit);
+            };
+            dispatch(r#"{"type":"boundary_deformation","enabled":false}"#);
+            assert!(!state.boundary.borrow().enabled());
+            assert!(
+                state.boundary.borrow().needs_paint(),
+                "turning off must request a new paint"
+            );
+            assert_eq!(paint(&state).pixels, resting, "off must erase the contact");
+            assert!(!state.boundary.borrow().needs_paint());
+
+            dispatch(r#"{"type":"boundary_deformation","enabled":true}"#);
+            assert!(state.boundary.borrow().enabled());
+            assert!(
+                state.boundary.borrow().needs_paint(),
+                "turning on must request a new paint"
+            );
+            assert_eq!(
+                paint(&state).pixels,
+                pressed,
+                "on must restore the existing contact"
+            );
+            assert!(!state.boundary.borrow().needs_paint());
+
+            // A burst drained in one frame must use its last value, without
+            // repainting an intermediate state that was never presented.
+            for json in [
+                r#"{"type":"boundary_deformation","enabled":false}"#,
+                r#"{"type":"boundary_deformation","enabled":true}"#,
+            ] {
+                sender
+                    .send(serde_json::from_str(json).expect("wire message"))
+                    .expect("open fixture channel");
+            }
+            drain_messages(&receiver, &state, &window, &entry, &quit);
+            assert!(state.boundary.borrow().enabled());
+            assert!(!state.boundary.borrow().needs_paint());
+            assert_eq!(paint(&state).pixels, pressed);
+            assert!(!quit.get());
+            window.close();
+        });
+    }
+
+    #[test]
+    fn boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle() {
+        with_gtk(
+            boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle_on_owner,
+        );
+    }
+
+    fn boundary_deformation_changes_paint_without_changing_the_body_hit_rectangle_on_owner() {
+        use rust_pill_shared::boundary::{
+            compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
+        };
+        let state = recording_state();
+        let body = || {
+            let _ = paint(&state);
+            let regions = state.click_regions.borrow();
+            let region = regions
+                .iter()
+                .find(|r| matches!(r.action, crate::state::ClickAction::Pill))
+                .unwrap();
+            (region.x, region.y, region.w, region.h)
+        };
+        let baseline = body();
+        let rest_paint = painted_silhouette(&state);
+        settle(
+            &state,
+            compose_contact(
+                WindowContact::NONE,
+                EdgeContact::of_pressure(EDGE_PRESS_SPAN, 0.0, 0.0, 0.0),
+            ),
+        );
+        let pressed_paint = painted_silhouette(&state);
+        assert_ne!(
+            rest_paint, pressed_paint,
+            "fixture must actually deform the visible contour"
+        );
+        assert_eq!(
+            body(),
+            baseline,
+            "paint-only boundary pressure changed the registered interaction rectangle"
+        );
+        let (x, y, w, h) = baseline;
+        let (ox, oy) = state.content_offset();
+        assert!(crate::input::is_on_pill_at(
+            &state,
+            ox + x + w / 2.0,
+            oy + y + h / 2.0
+        ));
+    }
+
+    #[test]
+    fn gtk_backstop_preserves_release_decision_through_the_real_window_path() {
+        with_gtk(|| {
+            assert!(
+                gtk::is_initialized_main_thread(),
+                "this integration test requires a GTK display"
+            );
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.realize();
+            assert!(window.window().is_some(), "fixture must own a GDK window");
+
+            for (body, dragging, start, end, should_dispatch) in [
+                (true, true, (20.0, 20.0), (20.0, 20.0), false),
+                (true, false, (20.0, 20.0), (50.0, 20.0), false),
+                (false, false, (20.0, 20.0), (20.0, 20.0), true),
+            ] {
+                let state = initial_state(Backend::X11, None);
+                // The regions stand in for a presented frame, so its owner is presented too.
+                state.presented_owner.borrow_mut().stage();
+                state.presented_owner.borrow_mut().publish();
+                state.flash_visible.set(true);
+                *state.flash_action.borrow_mut() = Some("accept".to_string());
+                state
+                    .click_regions
+                    .borrow_mut()
+                    .push(crate::state::ClickRegion::rect(
+                        0.0,
+                        0.0,
+                        100.0,
+                        100.0,
+                        crate::state::ClickAction::FlashAction {
+                            token: "accept".to_string(),
+                            generation: state.flash_generation.get(),
+                        },
+                    ));
+                if body {
+                    arm_body_press(&state, start.0, start.1);
+                } else {
+                    state.pointer_down.set(true);
+                    state.long_press_start_x.set(start.0);
+                    state.long_press_start_y.set(start.1);
+                }
+                state.dragging.set(dragging);
+                // The server reports button-up before GDK dispatches the release.
+                // This executes the same window-owning teardown as the real backstop.
+                clear_pin_if_released(&state, &window, gdk::ModifierType::empty());
+                assert!(state.release_decided.get());
+                assert_eq!(state.release_was_dragging.get(), dragging);
+                assert_eq!(state.release_began_on_body.get(), body);
+                assert!(!state.pointer_down.get());
+                finish_release(&state, &window, end.0, end.1);
+                assert_eq!(
+                    !state.flash_visible.get(),
+                    should_dispatch,
+                    "body={body}, dragging={dragging}, start={start:?}, end={end:?}"
+                );
+            }
+            window.close();
+        });
+    }
+
+    /// A toast that replaces another with the same action token must not be
+    /// dismissed by a button region drawn for the one it replaced. The token alone
+    /// cannot tell them apart, so the generation has to decide. Both cases run, so
+    /// the current-generation control proves the release path does dismiss.
+    #[test]
+    fn a_region_from_a_replaced_toast_does_not_dismiss_the_current_one() {
+        with_gtk(|| {
+            assert!(
+                gtk::is_initialized_main_thread(),
+                "this integration test requires a GTK display"
+            );
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.realize();
+            assert!(window.window().is_some(), "fixture must own a GDK window");
+
+            for (region_generation_offset, should_dismiss) in [(1u64, false), (0u64, true)] {
+                let state = initial_state(Backend::X11, None);
+                // The regions stand in for a presented frame, so its owner is presented too.
+                state.presented_owner.borrow_mut().stage();
+                state.presented_owner.borrow_mut().publish();
+                let current = state.flash_generation.get().wrapping_add(5);
+                state.flash_generation.set(current);
+                state.flash_visible.set(true);
+                *state.flash_action.borrow_mut() = Some("accept".to_string());
+                state
+                    .click_regions
+                    .borrow_mut()
+                    .push(crate::state::ClickRegion::rect(
+                        0.0,
+                        0.0,
+                        100.0,
+                        100.0,
+                        crate::state::ClickAction::FlashAction {
+                            token: "accept".to_string(),
+                            generation: current.wrapping_sub(region_generation_offset),
+                        },
+                    ));
+                state.pointer_down.set(true);
+                state.long_press_start_x.set(20.0);
+                state.long_press_start_y.set(20.0);
+                state.dragging.set(false);
+                clear_pin_if_released(&state, &window, gdk::ModifierType::empty());
+                finish_release(&state, &window, 20.0, 20.0);
+                assert_eq!(
+                    !state.flash_visible.get(),
+                    should_dismiss,
+                    "region generation offset {region_generation_offset}"
+                );
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn a_new_drag_discards_the_drop_a_refused_save_left_owed() {
+        // A refused save keeps its drop so the retry can report it. A drag started
+        // after that must not carry the old drop into its own settle.
+        let state = initial_state(Backend::X11, None);
+        *state.x11_drop_owed.borrow_mut() = Some(crate::state::OwedDrop {
+            x: 10.0,
+            y: 10.0,
+            monitor: None,
+            display_id: None,
+        });
+        state.drag_save_due.set(Some(12.0));
+        arm_drag(&state);
+        assert!(state.x11_drop_owed.borrow().is_none());
+        assert!(state.drag_save_due.get().is_none());
+    }
+
+    #[test]
+    fn ring_cleared_marks_the_gtk_surface_stale_so_the_outline_frame_is_drawn() {
+        // The locate outline's last frame changes no spring. GTK only paints when the
+        // motion gate is open, so clearing the ring has to open it once.
+        let state = initial_state(Backend::X11, None);
+        state.stale.set(false);
+        state.redraw.dirty.set(false);
+        assert!(!state.needs_redraw());
+        rust_pill_shared::RingHost::ring_cleared(&*state);
+        assert!(state.stale.get());
+        assert!(state.needs_redraw());
+    }
+
+    #[test]
+    fn gtk_position_clears_cancel_drag_without_restoring_a_drop() {
+        with_gtk(|| {
+            assert!(
+                gtk::is_initialized_main_thread(),
+                "this integration test requires a GTK display"
+            );
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.realize();
+            assert!(window.window().is_some());
+            for reset in [true, false] {
+                let state = initial_state(Backend::X11, None);
+                arm_body_press(&state, 20.0, 20.0);
+                state.dragging.set(true);
+                state
+                    .drag_motion
+                    .borrow_mut()
+                    .begin_drag(0.0, 0.0, 50.0, 50.0, 0.0);
+                assert_eq!(
+                    state.drag_motion.borrow().phase(),
+                    rust_pill_shared::drag::DragPhase::Held
+                );
+                state.has_saved_position.set(true);
+                state.drag_save_due.set(Some(12.0));
+                *state.x11_drop_owed.borrow_mut() = Some(crate::state::OwedDrop {
+                    x: 50.0,
+                    y: 50.0,
+                    monitor: None,
+                    display_id: None,
+                });
+                state.flash_visible.set(true);
+                *state.flash_action.borrow_mut() = Some("accept".to_string());
+                state
+                    .click_regions
+                    .borrow_mut()
+                    .push(crate::state::ClickRegion::rect(
+                        0.0,
+                        0.0,
+                        100.0,
+                        100.0,
+                        crate::state::ClickAction::FlashAction {
+                            token: "accept".to_string(),
+                            generation: state.flash_generation.get(),
+                        },
+                    ));
+                if reset {
+                    on_reset_position(ResetStrategy::Current, None, &state, &window);
+                } else {
+                    on_forget_position(None, &state, &window);
+                }
+                assert!(!state.dragging.get() && !state.pointer_down.get());
+                assert!(state.drag_cancelled.get() && state.x11_release_persisted.get());
+                assert!(!state.has_saved_position.get());
+                assert!(
+                    state.drag_save_due.get().is_none() && state.x11_drop_owed.borrow().is_none()
+                );
+                assert!(!state.drag_motion.borrow().is_settling());
+                // A queued release after a clear is not a drop or a click.
+                clear_pin_if_released(&state, &window, gdk::ModifierType::empty());
+                finish_release(&state, &window, 20.0, 20.0);
+                assert!(
+                    state.flash_visible.get(),
+                    "cancelled gesture clicked: reset={reset}"
+                );
+                assert!(!state.drag_motion.borrow().is_settling());
+                assert!(
+                    state.drag_save_due.get().is_none() && state.x11_drop_owed.borrow().is_none()
+                );
+                assert!(!state.has_saved_position.get());
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn pointer_teardown_preserves_drag_decision_before_backend_flush() {
+        with_gtk(pointer_teardown_preserves_drag_decision_before_backend_flush_on_owner);
+    }
+
+    fn pointer_teardown_preserves_drag_decision_before_backend_flush_on_owner() {
+        for end in [(10.0, 10.0), (200.0, 200.0)] {
+            let state = initial_state(Backend::X11, None);
+            state.press_began_on_body.set(true);
+            state.dragging.set(true);
+            state.drag_cancelled.set(false);
+            let flushed = Cell::new(false);
+            finish_pointer_gesture(&state, || {
+                assert!(
+                    state.dragging.get(),
+                    "the backend receives the live held drag"
+                );
+                flushed.set(true);
+                // Simulate a backend that clears the live flag during its flush.
+                state.dragging.set(false);
+            });
+            assert!(flushed.get());
+            assert!(
+                state.release_was_dragging.get(),
+                "the snapshot precedes the flush"
+            );
+            assert!(state.release_began_on_body.get());
+            assert!(!rust_pill_shared::release_is_a_click(
+                state.release_was_dragging.get(),
+                state.drag_cancelled.get(),
+                state.release_began_on_body.get(),
+                (10.0, 10.0),
+                end,
+            ));
+        }
+        let control = initial_state(Backend::X11, None);
+        control.press_began_on_body.set(false);
+        control.dragging.set(false);
+        finish_pointer_gesture(&control, || panic!("a control press has no drag to flush"));
+        assert!(!control.release_was_dragging.get());
+        assert!(!control.release_began_on_body.get());
+        assert!(rust_pill_shared::release_is_a_click(
+            false,
+            false,
+            false,
+            (10.0, 10.0),
+            (200.0, 200.0)
+        ));
+    }
+
+    /// The queued release reads the snapshot rather than the cleared live flags.
+    #[test]
+    fn click_only_excursion_cannot_return_as_a_click() {
+        with_gtk(click_only_excursion_cannot_return_as_a_click_on_owner);
+    }
+
+    fn click_only_excursion_cannot_return_as_a_click_on_owner() {
+        for tick_first in [false, true] {
+            let state = initial_state(Backend::X11, None);
+            state.phase.set(Phase::Recording);
+            arm_body_press(&state, 100.0, 100.0);
+            assert_eq!(state.press_arm.get(), rust_pill_shared::PressArm::ClickOnly);
+            if tick_first {
+                tick_long_press(&state, 1.0 / 60.0);
+                assert!(!state.long_press_active.get());
+            }
+            arm_drag_if_moved(&state, 130.0, 100.0);
+            arm_drag_if_moved(&state, 100.0, 100.0);
+            assert!(!state.dragging.get());
+            let gesture = snapshot_release_gesture(&state);
+            end_gesture_latches(&state, gesture);
+            assert!(
+                !rust_pill_shared::release_is_a_click(
+                    state.release_was_dragging.get(),
+                    state.drag_cancelled.get(),
+                    state.release_began_on_body.get(),
+                    (100.0, 100.0),
+                    (100.0, 100.0),
+                ),
+                "an observed excursion must remain cancelled after return (tick first: {tick_first})"
+            );
+        }
+        let state = initial_state(Backend::X11, None);
+        state.phase.set(Phase::Recording);
+        arm_body_press(&state, 100.0, 100.0);
+        tick_long_press(&state, 1.0 / 60.0);
+        arm_drag_if_moved(&state, 104.0, 100.0);
+        let gesture = snapshot_release_gesture(&state);
+        end_gesture_latches(&state, gesture);
+        assert!(rust_pill_shared::release_is_a_click(
+            state.release_was_dragging.get(),
+            state.drag_cancelled.get(),
+            state.release_began_on_body.get(),
+            (100.0, 100.0),
+            (104.0, 100.0),
+        ));
+    }
+
+    #[test]
+    fn a_backstop_before_the_release_keeps_the_click_decision() {
+        with_gtk(a_backstop_before_the_release_keeps_the_click_decision_on_owner);
+    }
+
+    fn a_backstop_before_the_release_keeps_the_click_decision_on_owner() {
+        let state = initial_state(Backend::X11, None);
+        // A body press that armed a drag and then travelled past the slop.
+        state.press_began_on_body.set(true);
+        state.dragging.set(true);
+        state.drag_cancelled.set(false);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+
+        // This unit checks the pure state snapshot; the separate GTK/Xvfb test
+        // exercises the window-owning backstop and real release dispatch.
+        let gesture = snapshot_release_gesture(&state);
+        assert!(
+            gesture.was_dragging,
+            "a travelled body press must reach the release as a drag"
+        );
+        assert!(gesture.began_on_body, "and it began on the body");
+
+        // The production teardown, not a hand-written copy of it. A copy stayed green
+        // when the snapshot moved below the clear, because it asserted the order it
+        // was written in. `finish_pointer_gesture` takes the snapshot first and then
+        // clears through `end_gesture_latches`; the flush is a no-op here because a
+        // dragging press flushes a window frame, which the Xvfb test covers.
+        finish_pointer_gesture(&state, || {});
+
+        // What the queued release then asks. This is the half that fails if the
+        // snapshot is taken after the clear: both flags read false and a travelled
+        // body press clicks at its endpoint.
+        let was_dragging = if state.release_decided.get() {
+            state.release_was_dragging.get()
+        } else {
+            state.dragging.get()
+        };
+        let began_on_body = if state.release_decided.get() {
+            state.release_began_on_body.get()
+        } else {
+            state.press_began_on_body.get()
+        };
+        assert!(
+            !rust_pill_shared::release_is_a_click(
+                was_dragging,
+                state.drag_cancelled.get(),
+                began_on_body,
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get()
+                ),
+                (200.0, 200.0),
+            ),
+            "the travelled body press must not click at its endpoint"
+        );
+        // And the fixture is not vacuous: the same release read from the cleared
+        // latches does click, which is the regression.
+        assert!(rust_pill_shared::release_is_a_click(
+            state.dragging.get(),
+            state.drag_cancelled.get(),
+            state.press_began_on_body.get(),
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get()
+            ),
+            (200.0, 200.0),
+        ));
+
+        // Exercise the latch transition itself as well. The separate teardown test
+        // drives the production snapshot and flush ordering without a GTK window.
+        let state = initial_state(Backend::X11, None);
+        state.press_began_on_body.set(true);
+        state.dragging.set(true);
+        state.drag_cancelled.set(false);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+        let gesture = snapshot_release_gesture(&state);
+        end_gesture_latches(&state, gesture);
+
+        // The latches are cleared, as the teardown promises...
+        assert!(
+            !state.dragging.get(),
+            "the teardown must clear the live drag flag"
+        );
+        assert!(
+            !state.press_began_on_body.get(),
+            "the teardown must clear the body-press latch"
+        );
+        // ...and the decision it recorded is the gesture as it was *before* the clear.
+        assert!(
+            state.release_decided.get(),
+            "the teardown must record a decision for the queued release"
+        );
+        assert!(
+            state.release_was_dragging.get(),
+            "the teardown cleared `dragging` before snapshotting it, so a travelled \
+         body press will click at its endpoint"
+        );
+        assert!(
+            state.release_began_on_body.get(),
+            "the teardown cleared the body-press latch before snapshotting it"
+        );
+
+        // And the regression end to end: the queued release, reading what the teardown
+        // left behind, must not click.
+        assert!(
+            !rust_pill_shared::release_is_a_click(
+                state.release_was_dragging.get(),
+                state.drag_cancelled.get(),
+                state.release_began_on_body.get(),
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get()
+                ),
+                (200.0, 200.0),
+            ),
+            "a travelled body press must not click at its endpoint"
+        );
+    }
+
+    /// A control press must not inherit the body press before it.
+    ///
+    /// The mutation this catches: `clear_press_latches(state);` moved below the body
+    /// test in `begin_press`, so a press on a control keeps `press_began_on_body` from
+    /// the last body press and the control's release then runs the drag-slop test
+    /// against an unrelated origin.
+    ///
+    /// This used to `include_str!("pill.rs")` and compare byte offsets, which asserted
+    /// the layout rather than the behaviour: a `cargo fmt` that moved the call changed
+    /// the answer while the release went on deciding the same thing, and a regression
+    /// written in a shape the search still matched passed. `begin_press` needs an
+    /// `Entry` and a `Window`, so the rule lives in `arm_body_press`, which is where
+    /// the body branch actually sets the latches.
+    #[test]
+    fn a_control_press_does_not_inherit_the_previous_body_press() {
+        with_gtk(a_control_press_does_not_inherit_the_previous_body_press_on_owner);
+    }
+
+    fn a_control_press_does_not_inherit_the_previous_body_press_on_owner() {
+        let state = initial_state(Backend::X11, None);
+        // A body press that armed, then a gesture that was torn down without the
+        // release reaching `finish_release` -- the missed-release backstop's case.
+        state.press_began_on_body.set(true);
+        state.dragging.set(true);
+        state.long_press_start_x.set(10.0);
+        state.long_press_start_y.set(10.0);
+        state.release_decided.set(false);
+
+        // The next press is on a control, which is the branch that returns before the
+        // body work. It runs `clear_press_latches` first, exactly as `begin_press`
+        // does at its top.
+        clear_press_latches(&state);
+
+        assert!(
+            !state.press_began_on_body.get(),
+            "a control press inherited the body press's latch, so its release will run \
+         the slop test against the wrong origin and be discarded"
+        );
+        assert!(
+            !state.release_decided.get(),
+            "a new press must clear the previous press's release decision"
+        );
+        // The origin is deliberately *not* cleared: it names the press that ended, and
+        // the release that had not arrived yet still needs it to decide whether it
+        // travelled. This is the half a tidy-up of `clear_press_latches` would remove.
+        assert_eq!(
+            (
+                state.long_press_start_x.get(),
+                state.long_press_start_y.get()
+            ),
+            (10.0, 10.0),
+            "the ended press's origin must survive for the release that has not arrived"
+        );
+    }
+
+    /// The press dip is anticipation in the painted shape, and must not shrink the
+    /// clickable one: `is_on_pill_at` and the compositor's input shape both read the hit
+    /// box, so a dip there rejects a release near the edge.
+    ///
+    /// The mutation this catches: `pill_hit_box` forwarding the dip, i.e. simply
+    /// returning `pill_position`.
+    #[test]
+    fn the_press_dip_does_not_shrink_the_clickable_pill() {
+        with_gtk(the_press_dip_does_not_shrink_the_clickable_pill_on_owner);
+    }
+
+    fn the_press_dip_does_not_shrink_the_clickable_pill_on_owner() {
+        let state = initial_state(Backend::X11, None);
+        state.alloc_width.set(DICTATION_WINDOW_WIDTH as f64);
+        state.alloc_height.set(DICTATION_WINDOW_HEIGHT as f64);
+
+        // No press: the two agree, so the idle clickable area is unchanged.
+        let rest_hit =
+            crate::draw::pill_hit_box(&state, state.draw_width.get(), state.draw_height.get());
+        let rest_drawn =
+            crate::draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        assert_eq!(rest_drawn, rest_hit);
+
+        // Mid-dip the painted pill is smaller than the clickable one, by the amount
+        // the dip takes off.
+        state.long_press_active.set(true);
+        state.long_press_elapsed.set(0.0);
+        state.press_feedback.record_press();
+        state.press_feedback.tick(true, 1.0 / 60.0);
+        let dipped =
+            crate::draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let hit =
+            crate::draw::pill_hit_box(&state, state.draw_width.get(), state.draw_height.get());
+        assert!(
+            dipped.2 < hit.2 && dipped.3 < hit.3,
+            "the dip has to be visible in the painted geometry: {dipped:?} vs {hit:?}"
+        );
+        assert_eq!(
+            hit, rest_hit,
+            "pressing must not move or shrink the clickable rectangle"
+        );
+    }
+
+    /// A recording of a pill pushed into the desk floor, which is the boundary the
+    /// screen-edge work exists for. Kept separate from the window recording so the
+    /// two boundaries each have their own evidence rather than one being inferred
+    /// from the other.
+    #[test]
+    fn record_the_screen_edge_press() {
+        with_gtk(record_the_screen_edge_press_on_owner);
+    }
+
+    fn record_the_screen_edge_press_on_owner() {
+        if let Some(dir) = std::env::var_os("PILL_CAPTURE_DIR") {
+            clear_capture_frames(std::path::Path::new(&dir), "edge").expect("clear edge capture");
+        }
+        use rust_pill_shared::boundary::{
+            compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
+        };
+        let state = recording_state();
+        const FRAME_SECONDS: f64 = 1.0 / 60.0;
+        let mut frame = 0;
+        let mut painted = Vec::new();
+        let mut hold = |state: &Rc<PillState>, frames: usize| {
+            for _ in 0..frames {
+                state
+                    .boundary
+                    .borrow_mut()
+                    .advance(200.0, FRAME_SECONDS, false);
+                painted.push(painted_silhouette(state));
+                dump(state, &format!("edge{frame:03}"));
+                frame += 1;
+            }
+        };
+        hold(&state, 6);
+        // The pointer pushes the pill into the floor: the clamp absorbs the travel
+        // and the shape reports the pressure instead.
+        state.boundary.borrow_mut().set_target(compose_contact(
+            WindowContact::NONE,
+            EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN),
+        ));
+        hold(&state, 26);
+        // Then into the corner, where the floor and a side wall both press.
+        state.boundary.borrow_mut().set_target(compose_contact(
+            WindowContact::NONE,
+            EdgeContact::of_pressure(EDGE_PRESS_SPAN, 0.0, 0.0, EDGE_PRESS_SPAN),
+        ));
+        hold(&state, 20);
+        // And released, back to rest.
+        state.boundary.borrow_mut().set_target(WindowContact::NONE);
+        hold(&state, 30);
+
+        // This must run without PILL_CAPTURE_DIR too: CI verifies the same
+        // painted timeline even when it does not write the optional recording.
+        let rest = painted[5];
+        let floor = painted[31];
+        let corner = painted[51];
+        let released = painted[81];
+        assert!(
+            floor.2 > rest.2 + 2.0 && floor.3 < rest.3,
+            "floor pressure must widen and shorten the pill: rest {rest:?}, floor {floor:?}"
+        );
+        assert!(
+            corner.2 < floor.2 - 2.0,
+            "the side wall must change the floor-pressed shape: floor {floor:?}, corner {corner:?}"
+        );
+        assert!(
+            (released.2 - rest.2).abs() <= 1.0 && (released.3 - rest.3).abs() <= 1.0,
+            "the released shape must return to rest: rest {rest:?}, released {released:?}"
+        );
+        let mut floor_widths: Vec<_> = painted[6..32].iter().map(|frame| frame.2 as i32).collect();
+        floor_widths.sort_unstable();
+        floor_widths.dedup();
+        assert!(
+            floor_widths.len() >= 4,
+            "floor pressure must pass through intermediate painted widths: {floor_widths:?}"
+        );
+        for (index, pair) in painted.windows(2).enumerate() {
+            let corners =
+                |(x, y, width, height): (f64, f64, f64, f64)| [x, y, x + width, y + height];
+            let before = corners(pair[0]);
+            let after = corners(pair[1]);
+            assert!(
+                before.iter().zip(after).all(|(a, b)| (a - b).abs() <= 4.0),
+                "painted bounds jumped between frames {index} and {}: {:?} -> {:?}",
+                index + 1,
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    /// A press on one axis only must still deform.
+    ///
+    /// This is the assertion the screen-edge work was missing, and it caught a real
+    /// bug: `body_rect` decided whether to build any geometry by testing the
+    /// horizontal depth alone, so a pill pressed into the desk floor -- a vertical
+    /// press, and the single most likely one, since that is where the pill lives --
+    /// painted its resting 120x32, indistinguishable from no contact at all. The
+    /// corner case hid it, because a corner has a horizontal component.
+    #[test]
+    fn a_vertical_press_alone_deforms_the_body() {
+        with_gtk(a_vertical_press_alone_deforms_the_body_on_owner);
+    }
+
+    fn a_vertical_press_alone_deforms_the_body_on_owner() {
+        use rust_pill_shared::boundary::{
+            compose_contact, EdgeContact, WindowContact, EDGE_PRESS_SPAN,
+        };
+        let state = recording_state();
+        let (rest_x, _, rest_w, rest_h) = painted_silhouette(&state);
+        // Exactly what the adapter composes for a pill pushed into the floor.
+        settle(
+            &state,
+            compose_contact(
+                WindowContact::NONE,
+                EdgeContact::of_pressure(0.0, 0.0, 0.0, EDGE_PRESS_SPAN),
+            ),
+        );
+        let (x, _, w, h) = painted_silhouette(&state);
+        assert!(
+            w > rest_w + 2.0,
+            "a floor press must push the pill out on the free axis: {w} vs {rest_w}"
+        );
+        assert!(h < rest_h, "and give on the pressed axis: {h} vs {rest_h}");
+        // The bottom edge is the one being pressed, so the pill must stay put at the
+        // bottom and grow upward.
+        assert!(x < rest_x, "it grows about the free axis: {x} vs {rest_x}");
+    }
+
+    /// The screen edge has to be reachable, and by the right side.
+    ///
+    /// The shared tests prove the arithmetic and the flags prove the call exists,
+    /// but neither would notice the sign inverted -- a pill dragged into the floor
+    /// pressing its ceiling -- so this drives the real measurement at real
+    /// geometry. Both axes are covered because the first version read only the
+    /// vertical one.
+    #[test]
+    fn a_pill_dragged_into_a_desk_edge_presses_the_right_side_of_it() {
+        with_gtk(a_pill_dragged_into_a_desk_edge_presses_the_right_side_of_it_on_owner);
+    }
+
+    fn a_pill_dragged_into_a_desk_edge_presses_the_right_side_of_it_on_owner() {
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        let pill = (120.0, 32.0);
+        // Root pixels, unscaled -- the same line the drag map settles the window on.
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP;
+        let (cx, _) = (work.0 + work.2 / 2.0, work.1 + work.3 / 2.0);
+        let bottom_line = work.1 + work.3 - gap - pill.1 / 2.0;
+        let floor = edge_pressure(
+            (cx, bottom_line + gap),
+            pill,
+            work,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(floor.depth_max_y, 1.0, "the floor must press: {floor:?}");
+        assert_eq!(floor.depth_min_y, 0.0, "the ceiling must not: {floor:?}");
+        // The mirror, so an inverted sign cannot pass.
+        let top_line = work.1 + gap + pill.1 / 2.0;
+        let ceiling = edge_pressure(
+            (cx, top_line - gap),
+            pill,
+            work,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(ceiling.depth_min_y, 1.0, "the ceiling must press");
+        assert_eq!(ceiling.depth_max_y, 0.0);
+        // And the horizontal axis, which the first version did not read at all:
+        // the pill is wider than it is tall, so its half-extent matters here.
+        let left_line = work.0 + gap + pill.0 / 2.0;
+        let left = edge_pressure(
+            (left_line - gap, 400.0),
+            pill,
+            work,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(left.depth_min_x, 1.0, "the left wall must press: {left:?}");
+        assert_eq!(left.depth_max_x, 0.0);
+        assert_eq!((left.depth_min_y, left.depth_max_y), (0.0, 0.0));
+        // Sitting on a resting line with nothing pushing is at rest on both axes.
+        let resting = edge_pressure(
+            (cx, bottom_line),
+            pill,
+            work,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(resting, rust_pill_shared::boundary::EdgeContact::NONE);
+        // A work area with no height cannot say where its edges are.
+        assert_eq!(
+            edge_pressure(
+                (cx, 400.0),
+                pill,
+                (0.0, 0.0, 1920.0, 0.0),
+                rust_pill_shared::edge::EdgeMask::ALL
+            ),
+            rust_pill_shared::boundary::EdgeContact::NONE
+        );
+    }
+
+    /// The resting line is one gap from the edge in root pixels, at any scale.
+    ///
+    /// The drag map is handed physical bounds and applies `EDGE_REST_GAP` to them
+    /// verbatim, so the line it settles on is 12 root pixels inside the edge on a 1x
+    /// display and 12 root pixels inside it on a 2x display. The pressure gap used to
+    /// be multiplied by the scale as well, which put its line 24 root pixels out on a
+    /// 2x display: the pill reported a third of full pressure while sitting exactly
+    /// where the clamp had left it, and it could never reach the line that would
+    /// have cleared it.
+    #[test]
+    fn the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale() {
+        with_gtk(the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale_on_owner);
+    }
+
+    fn the_pressure_line_is_one_root_gap_from_the_edge_at_any_scale_on_owner() {
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP;
+        for scale in [1.0, 2.0, 3.0] {
+            let pill = (120.0 * scale, 32.0 * scale);
+            // Exactly where the drag clamp parks the pill: its foot one root gap
+            // inside the floor.
+            let foot_line = work.1 + work.3 - gap;
+            let centre = (work.0 + work.2 / 2.0, foot_line - pill.1 / 2.0);
+            let at_rest = edge_pressure(centre, pill, work, rust_pill_shared::edge::EdgeMask::ALL);
+            assert_eq!(
+                at_rest,
+                rust_pill_shared::boundary::EdgeContact::NONE,
+                "at scale {scale} a pill on its resting line is not pressing: {at_rest:?}"
+            );
+
+            // And the press is still reachable: one gap deeper reads full, so this is
+            // not passing by making pressure impossible.
+            let deeper = (centre.0, centre.1 + gap);
+            let pressed = edge_pressure(deeper, pill, work, rust_pill_shared::edge::EdgeMask::ALL);
+            assert_eq!(
+                pressed.depth_max_y, 1.0,
+                "at scale {scale} one gap into the floor must read full: {pressed:?}"
+            );
+        }
+    }
+
+    /// The X11 centre is measured in root pixels with the offset and the scale.
+    ///
+    /// The report's case: a nonzero content offset and a scale above one, where both
+    /// terms matter and a fixture at scale 1 with a zero offset would pass either way.
+    /// The oracle is the resting line -- a pill whose foot is on the floor's line is
+    /// not pressing, and the same pill measured from the window origin is.
+    #[test]
+    fn the_x11_centre_scales_the_offset_and_the_pill_before_measuring() {
+        with_gtk(the_x11_centre_scales_the_offset_and_the_pill_before_measuring_on_owner);
+    }
+
+    fn the_x11_centre_scales_the_offset_and_the_pill_before_measuring_on_owner() {
+        let scale = 1.5;
+        let work = (0.0, 0.0, 1920.0, 1040.0);
+        let footprint = (120.0, 32.0);
+        let offset = (240.0, 484.0);
+        // The resting line is `EDGE_REST_GAP` root pixels inside the edge at any
+        // scale, because the drag map applies the gap to physical bounds. This fixture
+        // used to scale it too, which made it agree with the scaled pressure gap and
+        // hid the defect it was meant to catch.
+        let gap = rust_pill_shared::edge::EDGE_REST_GAP;
+        let pill = (footprint.0 * scale, footprint.1 * scale);
+
+        // The request that puts the painted pill's foot on the floor's resting line.
+        let foot_line = work.1 + work.3 - gap;
+        let centre_y = foot_line - pill.1 / 2.0;
+        // The helper adds the scaled offset and half the scaled pill, so the request
+        // is the centre less both terms.
+        let request = (
+            work.0 + work.2 / 2.0 - offset.0 * scale - pill.0 / 2.0,
+            centre_y - offset.1 * scale - pill.1 / 2.0,
+        );
+
+        let (centre, size) = x11_centre(request, offset, footprint, scale).expect("a real scale");
+        assert_eq!(size, pill, "the footprint is scaled, not copied");
+        assert!(
+            (centre.1 - centre_y).abs() < 1e-9,
+            "the centre must land on the resting line: {} vs {centre_y}",
+            centre.1
+        );
+        let at_rest = edge_pressure(centre, size, work, rust_pill_shared::edge::EdgeMask::ALL);
+        assert_eq!(
+            at_rest,
+            rust_pill_shared::boundary::EdgeContact::NONE,
+            "a pill on its resting line is not pressing: {at_rest:?}"
+        );
+
+        // One gap deeper is the press the clamp refuses. Dropping the offsets, which
+        // is the defect, measures the canvas corner instead -- a scaled offset up the
+        // screen from the pill -- so the same request reports no press at all. The
+        // press disappearing is the failure, not a phantom one.
+        let deeper = (request.0, request.1 + gap);
+        let pressed = edge_pressure(
+            x11_centre(deeper, offset, footprint, scale)
+                .expect("a real scale")
+                .0,
+            pill,
+            work,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(
+            pressed.depth_max_y, 1.0,
+            "a press one gap into the floor must read full: {pressed:?}"
+        );
+        let from_origin = (deeper.0 + pill.0 / 2.0, deeper.1 + pill.1 / 2.0);
+        let wrong = edge_pressure(
+            from_origin,
+            pill,
+            work,
+            rust_pill_shared::edge::EdgeMask::ALL,
+        );
+        assert_eq!(
+            wrong,
+            rust_pill_shared::boundary::EdgeContact::NONE,
+            "without the offsets the press is lost: {wrong:?}"
+        );
+
+        // And a scale that cannot describe a pixel is not a measurement.
+        assert!(x11_centre(request, offset, footprint, 0.0).is_none());
+        assert!(x11_centre(request, offset, footprint, f64::NAN).is_none());
+    }
+
+    fn settle(state: &PillState, contact: rust_pill_shared::boundary::WindowContact) {
+        state.boundary.borrow_mut().set_target(contact);
+        for _ in 0..600 {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+    }
+
+    #[test]
+    fn the_resting_pill_paints_its_own_layout_and_is_left_alone() {
+        with_gtk(the_resting_pill_paints_its_own_layout_and_is_left_alone_on_owner);
+    }
+
+    fn the_resting_pill_paints_its_own_layout_and_is_left_alone_on_owner() {
+        let state = recording_state();
+        let (_, _, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let (_, _, w, h) = painted_silhouette(&state);
+        // The painted body is the layout rect, to within the 1px border stroke.
+        assert!((w - pw).abs() <= 2.0, "painted width {w} vs layout {pw}");
+        assert!((h - ph).abs() <= 2.0, "painted height {h} vs layout {ph}");
+    }
+
+    /// The silhouette the renderer is required to paint for this state, as the
+    /// `(x, y, width, height)` every painted measurement is compared in.
+    ///
+    /// The painted tests used to compute their expectation from `body_rect` and the
+    /// squeeze constants. That is no longer the shape: the body is a contour, and its
+    /// footprint deliberately differs from the rectangle those numbers describe -- a
+    /// press dents the met side and bulges the free axis, which is the whole point of
+    /// the change. Asking the shared plan for the outline keeps the assertion honest:
+    /// it still fails if the renderer does not paint what the shared model says, which
+    /// is the drift these tests exist to catch, and it no longer fails merely because
+    /// the model deliberately moved.
+    ///
+    /// This returned `outline.bounds()` while the callers destructured it as
+    /// `(_, _, want_w, want_h)`, which is the same shape of mistake the tests below
+    /// exist to catch and made it in the expectation instead: the third slot of a
+    /// bounds tuple is `max_x`, a screen coordinate, so the assertion compared a 114px
+    /// painted width against 156.4 -- a number that is not a width at all. Converting
+    /// here, once, is what stops the next reader destructuring it wrongly too.
+    fn expected_outline(state: &PillState) -> (f64, f64, f64, f64) {
+        let plan = rust_pill_shared::boundary::body_plan_for(
+            draw::pill_paint_transform(state),
+            draw::pill_position(state, state.draw_width.get(), state.draw_height.get()),
+            state.expand_t.get(),
+            state.inflate_t.get(),
+            state.is_typing(),
+        )
+        .expect("a pill that is not typing has a body");
+        let (min_x, min_y, max_x, max_y) = plan.outline.bounds();
+        (min_x, min_y, max_x - min_x, max_y - min_y)
+    }
+
+    #[test]
+    fn meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis() {
+        with_gtk(meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis_on_owner);
+    }
+
+    fn meeting_a_window_edge_paints_a_squeeze_on_the_crossed_axis_on_owner() {
+        use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE};
+        let state = recording_state();
+        let (rx, _, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+
+        settle(&state, WindowContact::on_axes(1.0, 0.0));
+        let (x, _, w, h) = painted_silhouette(&state);
+        let (_, _, want_w, want_h) = expected_outline(&state);
+        assert!(
+            (w - want_w).abs() <= 2.0,
+            "the painted width must be the shared outline's: {w} vs {want_w}"
+        );
+        assert!(
+            (h - want_h).abs() <= 2.0,
+            "and so must the height: {h} vs {want_h}"
+        );
+        // The direction is still asserted independently of the model, so a model and a
+        // renderer that drifted together would not pass: a pressed edge narrows the axis
+        // it was pressed on and pushes the free axis out. The free axis grows by more
+        // than the rectangle would carry, because the contour bulges as well as
+        // stretches, so the bound here is the layout rather than the old percentage.
+        assert!(
+            w < pw * (1.0 - WINDOW_SQUEEZE) + 2.0,
+            "the pressed axis must narrow: {w} vs the layout's {pw}"
+        );
+        // Against the layout height, not the crossed-axis expectation: `h` reaches ~37.7
+        // against a 32px layout, and any threshold between 32 and 37.7 makes the point.
+        assert!(
+            h > ph + 3.0,
+            "the free axis must be pushed out: {h} vs the layout's {ph}"
+        );
+        // Paint-only: the body scales about its own centre, so neither edge wanders
+        // more than the half-squeeze. A transform pushed about the wrong origin
+        // slides the pill sideways, which a scale-only assertion would miss.
+        let centre_before = rx + pw / 2.0;
+        let centre_after = x + w / 2.0;
+        assert!(
+            (centre_after - centre_before).abs() <= 2.0,
+            "the pill must not slide: {centre_after} vs {centre_before}"
+        );
+    }
+
+    #[test]
+    fn a_pill_in_a_corner_compresses_on_both_axes() {
+        with_gtk(a_pill_in_a_corner_compresses_on_both_axes_on_owner);
+    }
+
+    fn a_pill_in_a_corner_compresses_on_both_axes_on_owner() {
+        use rust_pill_shared::boundary::{WindowContact, WINDOW_SQUEEZE};
+        let state = recording_state();
+        let (_, _, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        settle(&state, WindowContact::on_axes(1.0, 1.0));
+        let (_, _, w, h) = painted_silhouette(&state);
+        // Both axes engaged: neither has a free axis to bulge into, so the pill gets
+        // smaller on both. It used to grow by 1% here, because each axis was still
+        // being stretched by the other -- the one place the pill should look most
+        // squeezed was the place it looked least.
+        let (_, _, want_w, want_h) = expected_outline(&state);
+        assert!(
+            (w - want_w).abs() <= 2.0,
+            "the painted width must be the shared outline's: {w} vs {want_w}"
+        );
+        assert!(
+            (h - want_h).abs() <= 2.0,
+            "and so must the height: {h} vs {want_h}"
+        );
+        // The width is the discriminating axis here, and it lands on the layout squeeze
+        // to within the border stroke.
+        assert!(
+            (w - pw * (1.0 - WINDOW_SQUEEZE)).abs() <= 2.0,
+            "corner width {w} vs the layout squeeze {}",
+            pw * (1.0 - WINDOW_SQUEEZE)
+        );
+        // The width is the assertion that discriminates: the contact ring is stroked
+        // inside the body but its width is fixed, so on the 32px axis the ring's
+        // outward edge lands where the squeezed body's edge would have been and the
+        // height reads unchanged. The old "grows in a corner" bug showed up as a
+        // *wider* pill, so width is where it is caught.
+        assert!(w < pw, "a corner press must narrow: {w} vs {pw}");
+        assert!(h <= ph, "a corner press must never grow: {h} vs {ph}");
+    }
+
+    /// The painted silhouette of a *contact*, not of a raw depth.
+    ///
+    /// The old tests drove `WindowContact { depth_x, depth_y }` directly, which is
+    /// only half of what a renderer sees: it skips the side the query reports and
+    /// therefore cannot notice a pinch drawn on the wrong end. This takes the whole
+    /// contact so the side is exercised too.
+    fn paint_contact(
+        state: &PillState,
+        contact: rust_pill_shared::boundary::WindowContact,
+    ) -> (f64, f64, f64, f64) {
+        // Shares `settle` rather than repeating the 600-step loop, so a change to the
+        // spring setup reaches every caller instead of the ones someone remembered.
+        settle(state, contact);
+        painted_silhouette(state)
+    }
+
+    #[test]
+    fn the_press_lands_harder_on_the_side_that_met_the_window() {
+        with_gtk(the_press_lands_harder_on_the_side_that_met_the_window_on_owner);
+    }
+
+    fn the_press_lands_harder_on_the_side_that_met_the_window_on_owner() {
+        // The property that makes the shape read as a dent. The silhouette width is
+        // nearly the same either way, so a test that only measured width would pass
+        // on a purely symmetric shape and prove nothing; what is measured here is how
+        // far each *edge* travelled.
+        let state = recording_state();
+        let (rest_x, _, rest_w, _) = painted_silhouette(&state);
+        let rest_right = rest_x + rest_w;
+
+        let right = paint_contact(
+            &state,
+            rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: rust_pill_shared::boundary::PRESS_RIGHT,
+                toward_y: 0,
+            },
+        );
+        let left = paint_contact(
+            &state,
+            rust_pill_shared::boundary::WindowContact {
+                depth_x: 1.0,
+                depth_y: 0.0,
+                toward_x: rust_pill_shared::boundary::PRESS_LEFT,
+                toward_y: 0,
+            },
+        );
+
+        // Meeting the right edge: the right edge moves in and the left does not
+        // follow it out.
+        //
+        // The second half is not a formality. The opposite edge measures exactly
+        // zero here, so a comparison written as `press > yield * 2.0` is satisfied by
+        // any `yield` at or below zero -- including the one a shape that bulges the
+        // far side outward would produce, which is the failure this test is named
+        // for. Stated as a floor it has to be honest about the sign.
+        let right_press = rest_right - (right.0 + right.2);
+        let right_yield = right.0 - rest_x;
+        assert!(
+            right_press > 1.0,
+            "pressing right must move the right edge in: {right_press}"
+        );
+        assert!(
+            right_yield.abs() <= 0.5,
+            "the far edge must stay put, not travel outward: {right_yield}"
+        );
+        // And the mirror image for the other side, which a side-agnostic shape
+        // cannot produce.
+        let left_press = left.0 - rest_x;
+        let left_yield = rest_right - (left.0 + left.2);
+        assert!(
+            left_press > 1.0,
+            "pressing left must move the left edge in: {left_press}"
+        );
+        assert!(
+            left_yield.abs() <= 0.5,
+            "the far edge must stay put, not travel outward: {left_yield}"
+        );
+        // Both sides still agree with each other, so neither direction is privileged.
+        assert!((right_press - left_press).abs() <= 1.5);
+    }
+
+    #[test]
+    fn the_contact_ring_carries_depth_by_alpha_not_by_width() {
+        with_gtk(the_contact_ring_carries_depth_by_alpha_not_by_width_on_owner);
+    }
+
+    fn the_contact_ring_carries_depth_by_alpha_not_by_width_on_owner() {
+        // The ring used to fatten to 1.5px, half again as heavy as the pill's own
+        // 1px outline, which read as a second border appearing. Its width is now
+        // fixed and its opacity carries the depth, so a shallow contact is a faint
+        // ring rather than a thin one.
+        use rust_pill_shared::boundary::{PillTransform, PRESS_RIGHT, WINDOW_CONTACT_RING_PX};
+        let shallow = PillTransform {
+            scale_x: 1.0,
+            scale_y: 1.0,
+            lift: 0.2,
+            contact: 0.2,
+            toward_x: PRESS_RIGHT,
+            toward_y: 0,
+            depth_x: 0.2,
+            depth_y: 0.0,
+            press_x: 0.2,
+            press_y: 0.0,
+            lean_x: 0.0,
+            lean_y: 0.0,
+            crossing_x: 1.0,
+            crossing_y: 1.0,
+        };
+        // Deeper contact on both channels: `lift` drives the border and `contact`
+        // drives the ring, and leaving `lift` at the shallow value made the first
+        // version of this test compare two transforms that were meant to differ.
+        let deep = PillTransform {
+            lift: 1.0,
+            contact: 1.0,
+            ..shallow
+        };
+        assert_eq!(shallow.contact_ring_px(), WINDOW_CONTACT_RING_PX);
+        assert_eq!(deep.contact_ring_px(), shallow.contact_ring_px());
+        // ...while the depth it carries does grow.
+        assert!(deep.contact_ring_alpha() > shallow.contact_ring_alpha());
+        // The border multiplier travels the other way from the ring: it is the
+        // pill's existing border, brightened, so it is expressed as a factor above 1.
+        assert!(deep.border_lift() > shallow.border_lift());
+        assert!(shallow.border_lift() >= 1.0);
+        // At rest there is no ring at all, so an untouched pill cannot show one.
+        let rest = PillTransform {
+            contact: 0.0,
+            depth_x: 0.0,
+            ..shallow
+        };
+        assert_eq!(rest.contact_ring_px(), 0.0);
+    }
+
+    /// The reduced-motion path has to reach the transform the renderer uses.
+    ///
+    /// `WindowContact::calm` existed and was tested, but nothing called it: the rig
+    /// reset itself under the preference, so this assertion would have failed on
+    /// `calm.scale_x == 1.0` only by accident. Checking the transform rather than the
+    /// contact is what makes the wiring itself the subject.
+    #[test]
+    fn reduced_motion_reaches_the_paint_transform() {
+        with_gtk(reduced_motion_reaches_the_paint_transform_on_owner);
+    }
+
+    fn reduced_motion_reaches_the_paint_transform_on_owner() {
+        use rust_pill_shared::boundary::WindowContact;
+        let state = recording_state();
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(WindowContact::on_axes(1.0, 0.0));
+        for _ in 0..60 {
+            state.boundary.borrow_mut().advance(200.0, 1.0 / 60.0, true);
+        }
+        let calm = draw::pill_paint_transform(&state);
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(WindowContact::on_axes(1.0, 0.0));
+        for _ in 0..60 {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+        let full = draw::pill_paint_transform(&state);
+        assert_eq!(
+            (calm.scale_x, calm.scale_y),
+            (1.0, 1.0),
+            "reduced motion must not deform"
+        );
+        assert!(
+            calm.border_lift() > 1.0,
+            "but it must still lift the border"
+        );
+        assert!(calm.contact_ring_px() > 0.0, "and still show the ring");
+        assert!(full.scale_x < 1.0, "and the elastic path must still deform");
+    }
+
+    /// The contact ring has to be the brightest thing in the pill, not the dullest.
+    ///
+    /// It was 0.22 against a border that lifts to about 0.48 at full contact, so the
+    /// "highlight" drew a dark line inside a bright one. Total ink does not catch
+    /// this on its own -- the bulge tuning is enough to push ink positive while the
+    /// ring is still inverted -- so the hierarchy is asserted directly, which is the
+    /// property that was actually wrong.
+    #[test]
+    fn the_contact_ring_outshines_the_border_it_sits_inside() {
+        with_gtk(the_contact_ring_outshines_the_border_it_sits_inside_on_owner);
+    }
+
+    fn the_contact_ring_outshines_the_border_it_sits_inside_on_owner() {
+        let lifted_border = BORDER_ALPHA * (1.0 + rust_pill_shared::boundary::WINDOW_BORDER_LIFT);
+        let ring = rust_pill_shared::boundary::CONTACT_RING_ALPHA;
+        assert!(
+            ring > lifted_border,
+            "the ring ({ring}) must out-shine the lifted border ({lifted_border})"
+        );
+    }
+
+    /// A press must gain emphasis, not lose it.
+    ///
+    /// Each part was defensible and the sum was wrong: the body shrinks by 6% on
+    /// contact, the border brightens, and the ring was dimmer than the border it sat
+    /// inside, so full contact painted less ink than rest. Total ink is the measure
+    /// because it is what the eye integrates over the whole glyph.
+    #[test]
+    fn a_press_paints_more_ink_than_rest() {
+        with_gtk(a_press_paints_more_ink_than_rest_on_owner);
+    }
+
+    fn a_press_paints_more_ink_than_rest_on_owner() {
+        let state = recording_state();
+        let rest = painted_ink(&state);
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 0.0));
+        for _ in 0..30 {
+            state
+                .boundary
+                .borrow_mut()
+                .advance(200.0, 1.0 / 60.0, false);
+        }
+        let pressed = painted_ink(&state);
+        assert!(
+            pressed > rest,
+            "a press must be more visible than rest: {pressed} vs {rest}"
+        );
+    }
+
+    #[test]
+    fn reduced_motion_still_paints_the_contact_on_screen() {
+        with_gtk(reduced_motion_still_paints_the_contact_on_screen_on_owner);
+    }
+
+    fn reduced_motion_still_paints_the_contact_on_screen_on_owner() {
+        // The regression this is here for: the rig used to reset itself under
+        // reduced motion, which threw the measurement away, so every renderer
+        // painted an untouched pill and the border/ring indication described in
+        // `WindowContact::calm` could never reach a single frame. This drives the
+        // real paint path -- `draw_all` -- and asks for pixels, not model values.
+        let state = recording_state();
+        let bare = painted_silhouette(&state);
+        let bare_ink = painted_ink(&state);
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0));
+        for _ in 0..600 {
+            state.boundary.borrow_mut().advance(200.0, 1.0 / 60.0, true);
+        }
+        assert!(state.boundary.borrow().reduced());
+        let calm = painted_silhouette(&state);
+        // Geometry is frozen...
+        assert!((calm.2 - bare.2).abs() <= 1.0 && (calm.3 - bare.3).abs() <= 1.0);
+        // ...and the frame is not. A brighter border and a ring inside the outline
+        // leave the silhouette alone but change the pixels, which is exactly the
+        // distinction a model-only test cannot make.
+        let ink = painted_ink(&state);
+        assert!(
+            ink > bare_ink + 2.0,
+            "the calm contact must paint more than the bare pill: {ink} vs {bare_ink}"
+        );
+    }
+
+    #[test]
+    fn reduced_motion_paints_the_undeformed_pill() {
+        with_gtk(reduced_motion_paints_the_undeformed_pill_on_owner);
+    }
+
+    fn reduced_motion_paints_the_undeformed_pill_on_owner() {
+        let state = recording_state();
+        let (_, _, pw, ph) =
+            draw::pill_position(&state, state.draw_width.get(), state.draw_height.get());
+        let (_, _, w, h) = painted_silhouette(&state);
+        // Now ask for a full engagement under reduced motion: the shape must not
+        // change, because the preference removes the elastic behaviour entirely.
+        state
+            .boundary
+            .borrow_mut()
+            .set_target(rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0));
+        for _ in 0..600 {
+            state.boundary.borrow_mut().advance(200.0, 1.0 / 60.0, true);
+        }
+        let (_, _, w_rm, h_rm) = painted_silhouette(&state);
+        assert!((w_rm - w).abs() <= 1.0 && (h_rm - h).abs() <= 1.0);
+        assert!((w_rm - pw).abs() <= 2.0 && (h_rm - ph).abs() <= 2.0);
+    }
+
+    /// A Close or Send drawn while review A is pending must not act once B has
+    /// replaced it: the click would otherwise cancel or submit the newer review.
+    #[test]
+    fn owned_assistant_buttons_record_their_review_and_go_stale() {
+        with_gtk(|| {
+            use crate::state::ClickAction;
+            let state = recording_state();
+            state.assistant_active.set(true);
+            state.panel_open_t.set(1.0);
+            let review = |id: &str| -> rust_pill_shared::messages::PillReview {
+                serde_json::from_str(&format!(r#"{{"id":"{id}","text":"hello"}}"#)).unwrap()
+            };
+            *state.assistant_review.borrow_mut() = Some(review("A"));
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 600, 600).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw::draw_all(&cr, &state);
+            let owners: Vec<Option<String>> = state
+                .click_regions_staging
+                .borrow()
+                .iter()
+                .filter_map(|r| match &r.action {
+                    ClickAction::AssistantClose { review } => Some(review.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                owners,
+                vec![Some("A".to_string())],
+                "Close must carry review A"
+            );
+            assert!(crate::input::drawn_for_pending(&state, Some("A")));
+            // B replaces A and its frame fails: A's Close remains presented, but it is
+            // no longer the pending review and must be refused.
+            *state.assistant_review.borrow_mut() = Some(review("B"));
+            assert!(!crate::input::drawn_for_pending(&state, Some("A")));
+            assert!(crate::input::drawn_for_pending(&state, Some("B")));
+            assert!(!crate::input::drawn_for_pending(&state, None));
+        });
+    }
+
+    /// A review that replaces A must make A's presented buttons stale at once, and a
+    /// failed frame for B must leave them stale. Only a frame for B may restore them.
+    #[test]
+    fn replaced_review_stales_presented_buttons_until_its_own_frame_lands() {
+        with_gtk(|| {
+            let state = recording_state();
+            let entry = gtk::Entry::new();
+            let assistant = |id: &str| -> crate::ipc::InMessage {
+                serde_json::from_str(&format!(
+                    r#"{{"type":"assistant_state","active":true,"input_mode":"type","compact":false,"conversation_id":null,"user_prompt":null,"messages":[],"streaming":null,"permissions":[],"review":{{"id":"{id}","text":"hello"}}}}"#
+                ))
+                .unwrap()
+            };
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 600, 600).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+
+            on_assistant_state(assistant("A"), &state, &entry);
+            draw::draw_all(&cr, &state);
+            assert!(record_draw_outcome(Ok(()), &state).is_ok());
+            assert!(state.presented_owner.borrow().is_current());
+
+            // Drop the request the A frame answered, so only the owner change can set it.
+            state.stale.set(false);
+            on_assistant_state(assistant("B"), &state, &entry);
+            assert!(
+                !state.presented_owner.borrow().is_current(),
+                "a replaced review must stale the buttons presented for the old one"
+            );
+            assert!(
+                state.stale.get(),
+                "a replaced review must ask for the frame that presents its owner"
+            );
+            draw::draw_all(&cr, &state);
+            assert!(record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state).is_err());
+            assert!(
+                !state.presented_owner.borrow().is_current(),
+                "a failed frame for the new review must keep the old buttons stale"
+            );
+
+            draw::draw_all(&cr, &state);
+            assert!(record_draw_outcome(Ok(()), &state).is_ok());
+            assert!(state.presented_owner.borrow().is_current());
+        });
+    }
+
+    #[test]
+    fn failed_draw_preserves_presented_hit_regions() {
+        with_gtk(|| {
+            use crate::state::{ClickAction, ClickRegion};
+            let state = recording_state();
+            state.click_regions.borrow_mut().push(ClickRegion::rect(
+                10.0,
+                20.0,
+                30.0,
+                40.0,
+                ClickAction::Pill,
+            ));
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 600, 600).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw::draw_all(&cr, &state);
+            assert!(record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state).is_err());
+            let regions = state.click_regions.borrow();
+            assert_eq!(regions.len(), 1, "failed draw must keep presented regions");
+            let body = &regions[0];
+            assert!(matches!(body.action, ClickAction::Pill));
+            assert_eq!((body.x, body.y, body.w, body.h), (10.0, 20.0, 30.0, 40.0));
+            drop(regions);
+            assert!(record_draw_outcome(Ok(()), &state).is_ok());
+            let regions = state.click_regions.borrow();
+            assert!(
+                regions.iter().any(|r| matches!(r.action, ClickAction::Pill)
+                    && (r.x, r.y, r.w, r.h) != (10.0, 20.0, 30.0, 40.0)),
+                "successful draw must publish its staged regions"
+            );
+        });
+    }
+
+    #[test]
+    fn failed_draw_keeps_presented_offset_and_compositor_shape() {
+        with_gtk(|| {
+            let state = recording_state();
+            let surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 1200, 600).unwrap();
+            let cr = cairo::Context::new(&surface).unwrap();
+            draw::draw_all(&cr, &state);
+            record_draw_outcome(cr.status(), &state).unwrap();
+            let offset = state.presented_content_offset.get();
+            let regions = state.click_regions.borrow();
+            let body = regions
+                .iter()
+                .find(|r| matches!(r.action, crate::state::ClickAction::Pill))
+                .unwrap();
+            let point = (
+                offset.0 + body.x + body.w / 2.0,
+                offset.1 + body.y + body.h / 2.0,
+            );
+            drop(regions);
+            assert!(input::is_on_pill_at(&state, point.0, point.1));
+            let shape = state.presented_input_shape.borrow();
+            let old_idle = shape.as_ref().unwrap().idle.copy();
+            let old_expanded = shape.as_ref().unwrap().expanded.copy();
+            drop(shape);
+            state.alloc_width.set(state.alloc_width.get() + 400.0);
+            assert_ne!(
+                state.content_offset(),
+                offset,
+                "fixture must change the offset"
+            );
+            draw::draw_all(&cr, &state);
+            state.stale.set(false);
+            assert!(record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state).is_err());
+            assert!(state.stale.get(), "failed frame must be retried");
+            assert_eq!(state.presented_content_offset.get(), offset);
+            assert!(input::is_on_pill_at(&state, point.0, point.1));
+            assert!(!input::is_on_pill_at(&state, point.0 + 200.0, point.1));
+            let shape = state.presented_input_shape.borrow();
+            assert_eq!(shape.as_ref().unwrap().idle, old_idle);
+            assert_eq!(shape.as_ref().unwrap().expanded, old_expanded);
+            drop(shape);
+            record_draw_outcome(Ok(()), &state).unwrap();
+            assert_ne!(state.presented_content_offset.get(), offset);
+            assert!(!input::is_on_pill_at(&state, point.0, point.1));
+            assert!(input::is_on_pill_at(&state, point.0 + 200.0, point.1));
+            let shape = state.presented_input_shape.borrow();
+            assert_ne!(shape.as_ref().unwrap().idle, old_idle);
+            assert_ne!(shape.as_ref().unwrap().expanded, old_expanded);
+        });
+    }
+
+    /// A draw that cairo could not perform must neither be recorded as painted
+    /// nor consume the request that asked for it.
+    ///
+    /// Both halves matter to the same frame, in opposite directions. The boundary
+    /// rig's gate is "differs from what was drawn", so recording a failed frame
+    /// tells it the deformed shape is on screen and the redraw is never asked for:
+    /// one transient surface error becomes a permanently wrong shape. The stale
+    /// flag is the opposite -- it is what asks for a paint that no spring would,
+    /// and a tooltip name that is dropped here is a name that never appears.
+    ///
+    /// Exercised through `record_draw_outcome`, which is the whole of both rules.
+    /// It takes the context's status rather than the context because the failure
+    /// arm cannot be reached on a surface this test can build: cairo reports
+    /// errors through a sticky status set by the backend, so a stack of finished
+    /// or resized surfaces would be the only way to produce one, and that would
+    /// be a test of cairo rather than of this rule.
+    #[test]
+    fn a_failed_draw_is_not_recorded_and_keeps_the_frame_it_asked_for() {
+        with_gtk(a_failed_draw_is_not_recorded_and_keeps_the_frame_it_asked_for_on_owner);
+    }
+
+    fn a_failed_draw_is_not_recorded_and_keeps_the_frame_it_asked_for_on_owner() {
+        let state = recording_state();
+        // Ask for a shape the rig has not painted yet, so `mark_painted` is
+        // observable: a fresh rig is due a paint, one that believes it has painted
+        // this shape is not.
+        settle(
+            &state,
+            rust_pill_shared::boundary::WindowContact::on_axes(1.0, 1.0),
+        );
+        assert!(
+            state.boundary.borrow().needs_paint(),
+            "the fixture must be owed a paint, or the assertion below says nothing"
+        );
+        state.stale.set(true);
+        // Make a reduced-motion selector jump pending, which is the third thing a
+        // successful draw retires. A jump is `blend != last_blend`, and reduced
+        // motion assigns the target outright, so one advance with no headroom above
+        // the pill leaves the selector below and the jump standing until a draw
+        // retires it.
+        state.selector_placement.borrow_mut().advance(
+            &rust_pill_shared::placement::PlacementFrame {
+                space_above: 0.0,
+                tooltip_h: 40.0,
+                reduced_motion: true,
+                stiffness: 300.0,
+                dt: 1.0 / 60.0,
+            },
+        );
+        assert!(
+            state.selector_placement.borrow().jumped(),
+            "the fixture must have a jump pending, or the assertion below says nothing"
+        );
+
+        let outcome = record_draw_outcome(Err(cairo::Error::SurfaceFinished), &state);
+        assert!(outcome.is_err(), "a failed draw must report its error");
+        assert!(
+            state.boundary.borrow().needs_paint(),
+            "a frame that never reached the surface must not be recorded as painted"
+        );
+        assert!(
+            state.stale.get(),
+            "the flag that asked for this frame must survive a draw that failed"
+        );
+        // The reduced-motion selector jump is the third thing a draw retires, and it
+        // is the same rule: the tick used to call `note_drawn` as soon as it had
+        // queued the draw, so a frame that never reached the surface retired the jump
+        // and -- when the jump was the only reason the gate was asking -- parked the
+        // selector where it had not been painted.
+        assert!(
+            state.selector_placement.borrow().jumped(),
+            "a failed draw must not retire the selector jump it never painted"
+        );
+
+        // And the success path still does all three, so the test cannot pass by
+        // never consuming anything: a successful draw records the shape, clears the
+        // request, and retires the jump.
+        assert!(record_draw_outcome(Ok(()), &state).is_ok());
+        assert!(
+            !state.selector_placement.borrow().jumped(),
+            "the draw that painted the jump is the one that retires it"
+        );
+        assert!(
+            !state.boundary.borrow().needs_paint(),
+            "a frame that did reach the surface is the record the gate reads"
+        );
+        assert!(
+            !state.stale.get(),
+            "the draw that answered the request is the one that consumes it"
+        );
+    }
+}
+
+/// The gesture lifecycle issue #477 pins down: a hold arms the drag at the full
+/// duration, movement past the slop arms it before the hold completes, and a quick
+/// click leaves no drag state behind while keeping its own press feedback.
 #[cfg(test)]
 mod gesture_tests {
     use super::*;
@@ -2666,6 +7065,10 @@ mod gesture_tests {
     fn long_press_arms_the_drag_only_after_the_full_duration() {
         let state = initial_state(Backend::X11, None);
         state.pointer_down.set(true);
+        state.press_began_on_body.set(true);
+        state
+            .press_arm
+            .set(rust_pill_shared::PressArm::for_press(true, true));
         state.long_press_active.set(true);
         state.long_press_elapsed.set(0.0);
 
@@ -2687,30 +7090,26 @@ mod gesture_tests {
     }
 
     #[test]
-    fn movement_cancels_the_pending_hold_before_it_arms() {
+    fn movement_arms_the_pending_hold_before_it_completes() {
+        // Movement past the slop is the other way into a drag: a hand that pushes
+        // the pill during the hold arms it at once, rather than cancelling the hold.
         let state = initial_state(Backend::X11, None);
         state.long_press_elapsed.set(0.0);
         state.long_press_active.set(true);
         state.pointer_down.set(true);
+        state.press_began_on_body.set(true);
+        state
+            .press_arm
+            .set(rust_pill_shared::PressArm::for_press(true, true));
         state.long_press_start_x.set(100.0);
         state.long_press_start_y.set(100.0);
 
         tick_long_press(&state, 0.1);
         assert!(state.long_press_active.get());
 
-        // Past the movement threshold the hold is cancelled, not armed, and
-        // the cancel flash marks the gesture.
-        cancel_long_press_if_moved(&state, 100.0 + LONG_PRESS_MOVE_THRESHOLD + 1.0, 100.0);
+        arm_drag_if_moved(&state, 100.0 + rust_pill_shared::DRAG_SLOP + 1.0, 100.0);
+        assert!(state.dragging.get());
         assert!(!state.long_press_active.get());
-        assert!(state.drag_cancelled.get());
-        assert!(state.cancel_flash.get() > 0.0);
-
-        // However long the button stays down afterwards, a cancelled hold
-        // never arms the drag.
-        for _ in 0..30 {
-            tick_long_press(&state, 0.04);
-        }
-        assert!(!state.dragging.get());
     }
 
     #[test]

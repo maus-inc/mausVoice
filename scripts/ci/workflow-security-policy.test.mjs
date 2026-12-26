@@ -348,19 +348,153 @@ describe("pull-request workflows", () => {
   });
 });
 
+// This recognizes the direct, single-line `node --test` commands used by these
+// workflows. A command can contain more than one test, including tests outside
+// scripts/ci; inspect every argument before any shell operator or comment.
+// Strips a shell comment from one logical line. A `#` starts a comment only at the
+// start of the line or after whitespace, and only outside single or double quotes.
+const stripShellComment = (line) => {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    // Single quotes are literal: nothing inside them is an escape or a comment.
+    if (quote === "'") {
+      if (c === "'") quote = null;
+      continue;
+    }
+    // Outside single quotes a backslash escapes the next character, so an escaped quote
+    // opens nothing and an escaped hash is not a comment.
+    if (c === "\\") {
+      i += 1;
+      continue;
+    }
+    if (quote === '"') {
+      if (c === '"') quote = null;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+    } else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+};
+
+// Joins backslash-continued physical lines into logical lines, so a command split
+// across lines is read as one command.
+const logicalLines = (source) => {
+  const out = [];
+  let pending = "";
+  for (const raw of source.replace(/\r\n?/g, "\n").split("\n")) {
+    // Bash continues a line only when the backslash is the last character before the
+    // newline, and only outside a comment. `\\  # note` is not a continuation: the
+    // comment runs to the newline and the next line is a new command.
+    const code = stripShellComment(raw);
+    if (code === raw && /\\$/.test(raw)) {
+      pending += raw.slice(0, -1) + " ";
+      continue;
+    }
+    out.push(pending + raw);
+    pending = "";
+  }
+  if (pending) out.push(pending);
+  return out;
+};
+
+const directCiTests = (source) => {
+  const tests = new Set();
+  for (const logical of logicalLines(source)) {
+    const code = stripShellComment(logical);
+    for (const command of code.matchAll(
+      /(?:^|[\s;&|(])node --test\s+([^;&|\n]+)/g,
+    )) {
+      for (const raw of command[1].trim().split(/\s+/)) {
+        const arg = raw.replace(/^["']|["']$/g, "");
+        if (/^scripts\/ci\/[\w.-]+\.test\.mjs$/.test(arg)) tests.add(arg);
+      }
+    }
+  }
+  return tests;
+};
+
 describe("path filters include the guards they run", () => {
   // A workflow that runs `node --test scripts/ci/foo.test.mjs` but does not list
   // that file in its `paths:` filter does not run when the guard changes. The
   // guard can then be weakened in the same pull request that relies on it, and
   // the workflow that would have caught it never starts.
+  it("recognizes every direct test argument without treating comments as commands", () => {
+    const source = [
+      "        # node --test scripts/ci/comment.test.mjs",
+      "        run: node --test scripts/verify/other.test.mjs scripts/ci/first.test.mjs scripts/ci/second.test.mjs # scripts/ci/comment.test.mjs",
+      "          node --test scripts/ci/third.test.mjs && echo scripts/ci/not-a-test.test.mjs && node --test scripts/ci/fourth.test.mjs",
+    ].join("\n");
+    assert.deepEqual(
+      [...directCiTests(source)],
+      [
+        "scripts/ci/first.test.mjs",
+        "scripts/ci/second.test.mjs",
+        "scripts/ci/third.test.mjs",
+        "scripts/ci/fourth.test.mjs",
+      ],
+    );
+  });
+
+  it("recognizes a test command that follows a shell separator with no space", () => {
+    const source = [
+      "        run: node --test scripts/ci/first.test.mjs;node --test scripts/ci/second.test.mjs",
+      "        run: true&&node --test scripts/ci/third.test.mjs",
+      "        run: echo ok||node --test scripts/ci/fourth.test.mjs",
+    ].join("\n");
+    assert.deepEqual(
+      [...directCiTests(source)],
+      [
+        "scripts/ci/first.test.mjs",
+        "scripts/ci/second.test.mjs",
+        "scripts/ci/third.test.mjs",
+        "scripts/ci/fourth.test.mjs",
+      ],
+    );
+  });
+
+  it("does not join a command onto the next line after a backslash that sits in a comment", () => {
+    const source = [
+      "      run: |",
+      "        echo ready \\  # status",
+      "        node --test scripts/ci/example.test.mjs",
+    ].join("\n");
+    assert.deepEqual(
+      [...directCiTests(source)],
+      ["scripts/ci/example.test.mjs"],
+    );
+  });
+
+  it("reads quoted paths, quoted-comment hashes and backslash-continued commands", () => {
+    const source = [
+      '        run: node --test "scripts/ci/quoted.test.mjs" echo "a # b" && node --test scripts/ci/after-quote.test.mjs',
+      "        run: node --test \\",
+      "          scripts/ci/continued.test.mjs \\",
+      "          scripts/ci/continued-two.test.mjs",
+      "        run: echo done # node --test scripts/ci/commented.test.mjs",
+    ].join("\n");
+    assert.deepEqual([...directCiTests(source)].sort(), [
+      "scripts/ci/after-quote.test.mjs",
+      "scripts/ci/continued-two.test.mjs",
+      "scripts/ci/continued.test.mjs",
+      "scripts/ci/quoted.test.mjs",
+    ]);
+  });
+
+  it("reads an escaped quote as literal, so a comment after it hides nothing real", () => {
+    // `\"` is a literal quote, not the start of a string. Read as a string opener it
+    // left the `#` uncommented, so bash's comment reported a test that never runs.
+    const source =
+      '        run: echo \\" # node --test scripts/ci/escaped-quote.test.mjs';
+    assert.deepEqual([...directCiTests(source)], []);
+  });
+
   it("lists every scripts/ci test a workflow executes", () => {
     for (const file of files()) {
       const source = workflow(file);
-      const executed = new Set(
-        [
-          ...source.matchAll(/node --test (scripts\/ci\/[^\s]+\.test\.mjs)/g),
-        ].map((match) => match[1]),
-      );
+      const executed = directCiTests(source);
       if (executed.size === 0) continue;
       // No paths filter means every change runs the job, so the guard cannot be
       // skipped by the filter. Each trigger has its own block: a script listed

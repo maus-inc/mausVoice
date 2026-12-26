@@ -33,6 +33,9 @@
     "scripts/verify/ui-harness.mjs",
     "scripts/verify/pill-harness.mjs",
     "scripts/verify/pill-loading-previews.mjs",
+    "scripts/verify/pill-capture-sheet.mjs",
+    "scripts/verify/pill-capture-sheet.test.mjs",
+    "scripts/verify/pill-display-lock.test.mjs",
     "scripts/ci/npm-security-checks.test.mjs"
   ],
   "usedClassMembers": [

@@ -228,6 +228,10 @@ const leadsWithGlyphProps = (block: string): boolean => {
 const LEADING_MARK_HELPERS = ["leadingGlyph(", "leadingMark("];
 
 /** The element a row passes as its leading mark, when it passes one. */
+// Identity marks are the provider or the account, not a setting's glyph, so a
+// provider may lead more than one row.
+const IDENTITY_MARKS = new Set(["ProviderLogo", "UserAvatar"]);
+
 const glyphOf = (block: string): string | null =>
   /icon=\{\s*<([A-Za-z0-9]+)/.exec(block)?.[1] ?? null;
 
@@ -316,6 +320,28 @@ describe("settings row icon coverage", () => {
         ),
       ),
     ).toBe(true);
+  });
+
+  it("draws each glyph once, so one mark means one setting", () => {
+    // A glyph is the row's whole label at a glance. Two rows that lead with the
+    // same mark in one pane read as the same setting listed twice, which is how
+    // a card starts to look assembled rather than drawn: the pill's edge row
+    // and the visibility row above it both led with `AppWindow` when this check
+    // was written. The identity rows are the exception, because their mark is
+    // the provider or the account, and a provider may legitimately lead two rows.
+    const marks = new Map<string, string[]>();
+    for (const { path, source } of sources) {
+      for (const block of rowBlocks(source)) {
+        const glyph = glyphOf(block);
+        if (glyph === null || IDENTITY_MARKS.has(glyph)) continue;
+        const key = `${path}: ${settingKeyOf(block) ?? "unnamed row"}`;
+        marks.set(glyph, [...(marks.get(glyph) ?? []), key]);
+      }
+    }
+    const repeated = [...marks.entries()]
+      .filter(([, rows]) => rows.length > 1)
+      .map(([glyph, rows]) => `${glyph} leads ${rows.join(", ")}`);
+    expect(repeated).toEqual([]);
   });
 
   it("draws no glyph from a second icon family", () => {

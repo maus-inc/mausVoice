@@ -6,6 +6,8 @@ import {
   readRepoSource,
 } from "../../test/helpers/rust-source.utils";
 
+const SHARED_REVIEW_ACTIONS = "packages/rust_pill_shared/src/review_actions.rs";
+
 /**
  * Contract: the review surface behaves the same on all three native pills.
  *
@@ -56,28 +58,53 @@ describe("native pill review surface", () => {
 
   it("shapes the clickable Linux window around panel ownership", () => {
     const input = readRepoSource("packages/rust_gtk_pill/src/input.rs");
-    const region = extractRustBlock(
+    // The region is built at paint time, then the published snapshot -- not a
+    // later model state -- decides which input shape the window receives.
+    const region = extractRustBlock(input, "fn expanded_input_region(");
+    const capture = extractRustBlock(
       input,
-      "pub(crate) fn set_expanded_input_region(",
+      "pub(crate) fn capture_presented_input_shape(",
     );
-
-    expect(region).toContain("state.owns_panel()");
+    const update = extractRustBlock(
+      input,
+      "pub(crate) fn update_input_region(",
+    );
+    const paint = extractRustBlock(
+      readRepoSource("packages/rust_gtk_pill/src/pill.rs"),
+      "fn record_draw_outcome(",
+    );
+    expect(region).toContain("if state.owns_panel()");
+    expect(capture).toContain("expanded: expanded_input_region(state)");
+    expect(capture).toContain("panel: state.owns_panel()");
+    expect(paint).toContain("input::capture_presented_input_shape(state)");
+    expect(update).toContain("shape.panel || hovered || is_active");
+    expect(update).toContain("&shape.expanded");
   });
 
   it.each(PILL_CRATES)(
     "sends the entry text as typed on $platform",
     ({ crate }) => {
       const input = readRepoSource(`${crate}/src/input.rs`);
-      // The GTK pill factors the decision out so it can be tested against an
-      // injected `send`, so the contract is asserted against whichever function
-      // holds the logic rather than against a fixed name.
-      const submit = extractRustBlock(
-        input,
-        "fn submit_entry_inner(",
-        "pub(crate) fn submit_entry(",
+      // The GTK and Windows pills share one implementation so it can be tested
+      // against an injected `send`. The contract follows the logic to the shared
+      // module and checks that each crate still routes its entry through it.
+      const isMac = crate === "packages/rust_macos_pill";
+      const submit = isMac
+        ? extractRustBlock(input, "fn submit_entry_with(")
+        : extractRustBlock(
+            readRepoSource(SHARED_REVIEW_ACTIONS),
+            "fn submit_entry_inner(",
+          );
+      if (isMac) {
+        const caller = extractRustBlock(input, "pub(crate) fn submit_entry(");
+        expect(caller).toContain("submit_entry_with(");
+        expect(caller).toContain("&state.entry_text");
+      } else {
+        expect(input).toContain("submit_entry_inner");
+      }
+      expect(submit).toContain(
+        isMac ? "entry.borrow().clone()" : "entry_text.borrow().clone()",
       );
-
-      expect(submit).toContain("entry_text.borrow().clone()");
       // Trimming is only allowed to answer "is there anything to send".
       expect(submit).not.toContain("borrow().trim().to_string()");
       expect(submit).toContain("text.trim().is_empty()");
@@ -86,7 +113,11 @@ describe("native pill review surface", () => {
 
   it("clears the GTK entry text only when the desktop received it", () => {
     const input = readRepoSource("packages/rust_gtk_pill/src/input.rs");
-    const submit = extractRustBlock(input, "fn submit_entry_inner(");
+    expect(input).toContain("submit_entry_inner");
+    const submit = extractRustBlock(
+      readRepoSource(SHARED_REVIEW_ACTIONS),
+      "fn submit_entry_inner(",
+    );
 
     // A failed write means the pipe is gone, so the one copy of the user's text
     // must survive: clearing it would destroy a transcript nothing can re-send.
@@ -103,7 +134,11 @@ describe("native pill review surface", () => {
 
   it("clears the Windows entry text only when the desktop received it", () => {
     const input = readRepoSource("packages/rust_windows_pill/src/input.rs");
-    const submit = extractRustBlock(input, "fn submit_entry_inner(");
+    expect(input).toContain("submit_entry_inner");
+    const submit = extractRustBlock(
+      readRepoSource(SHARED_REVIEW_ACTIONS),
+      "fn submit_entry_inner(",
+    );
 
     // The Windows pill used to clear the entry unconditionally, so a write that
     // never reached the desktop destroyed the user's only copy of an edited
@@ -164,10 +199,20 @@ describe("native pill review surface", () => {
     const pill = readRepoSource("packages/rust_windows_pill/src/pill.rs");
     const handler = extractRustBlock(pill, "fn handle_edit_message(msg: &MSG)");
 
-    // Clearing the control has to follow a decision actually leaving the pill,
-    // otherwise a blank-looking entry erases the transcript for nothing.
+    // Only the submit result may clear the editor: an empty or failed send must
+    // leave the user's text intact. The helper also invalidates the native editor
+    // when clearing it fails, so it cannot remain visible with stale contents.
     expect(handler).toMatch(
-      /if sent \{\s*unsafe \{\s*let _ = SetWindowTextW\(edit, w!\(""\)\);/,
+      /let sent = STATE\.with\([\s\S]*?Some\(ref state\) => input::submit_entry\(state\),[\s\S]*?None => false,[\s\S]*?\);\s*if sent \{\s*clear_edit_control\(\);\s*\}/,
+    );
+    expect(handler.match(/clear_edit_control\(\)/g)).toHaveLength(1);
+    const clear = extractRustBlock(pill, "pub(crate) fn clear_edit_control()");
+    expect(clear).toMatch(
+      /if !set_edit_text\(""\) \{\s*invalidate_edit_control\(\);\s*\}/,
+    );
+    const setter = extractRustBlock(pill, "fn set_edit_text(text: &str)");
+    expect(setter).toMatch(
+      /SetWindowTextW\(edit, PCWSTR\(wide\.as_ptr\(\)\)\)\.is_ok\(\)/,
     );
   });
 });

@@ -5,6 +5,7 @@ import {
   existsSync,
   realpathSync,
   mkdirSync,
+  renameSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -92,12 +93,6 @@ export const safeName = (raw, fallback = "capture") => {
 };
 
 /**
- * Resolve an output directory and refuse anything outside the artifact roots.
- *
- * A recording deletes its output directory before writing, so the path is not a
- * preference: it is a delete target reachable from a flag or a flow name.
- */
-/**
  * The path a directory really has, resolving the parts that already exist.
  *
  * A path can sit under an allowed root and still be a symlink pointing out of
@@ -121,6 +116,12 @@ const realish = (target) => {
   }
 };
 
+/**
+ * Resolve an output directory and refuse anything outside the artifact roots.
+ *
+ * A recording deletes its output directory before writing, so the path is not a
+ * preference: it is a delete target reachable from a flag or a flow name.
+ */
 export const resolveArtifactDir = ({
   repoRoot,
   value,
@@ -155,31 +156,61 @@ export const resolveArtifactDir = ({
  * `open(…, "wx")` is the claim: it creates the file only if it does not exist, so
  * two runs cannot both win between a check and a write.
  */
+const processAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Creates the lock if it does not exist yet. Returns false when another run holds it. */
+const tryCreateLock = (lock) => {
+  try {
+    const fd = openSync(lock, "wx");
+    writeFileSync(fd, String(process.pid));
+    closeSync(fd);
+    return true;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    return false;
+  }
+};
+
+/** The lock's contents, or null when another run removed it since our EEXIST. */
+const readLock = (lock) => {
+  try {
+    return readFileSync(lock, "utf8").trim();
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+};
+
+/** Fails when the lock is quarantined or names a live process other than this one. */
+const assertNotHeld = ({ lock, contents, describe, fail }) => {
+  if (contents.startsWith("QUARANTINED:")) {
+    fail(
+      `${describe} is quarantined: ${contents.slice(12).trim()}. Release the button or reset the display, then remove ${lock}.`,
+    );
+  }
+  const holder = Number(contents || "0");
+  if (holder && holder !== process.pid && processAlive(holder)) {
+    fail(
+      `${describe} is held by pid ${holder}. Wait for it, or pass --out / PILL_DISPLAY to record elsewhere.`,
+    );
+  }
+};
+
 export const claimLock = ({ lock, describe, fail }) => {
   mkdirSync(dirname(lock), { recursive: true });
-  const alive = (pid) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const fd = openSync(lock, "wx");
-      writeFileSync(fd, String(process.pid));
-      closeSync(fd);
-      return lock;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-    }
-    const holder = Number(readFileSync(lock, "utf8").trim() || "0");
-    if (holder && holder !== process.pid && alive(holder)) {
-      fail(
-        `${describe} is held by pid ${holder}. Wait for it, or pass --out / PILL_DISPLAY to record elsewhere.`,
-      );
-    }
+    if (tryCreateLock(lock)) return lock;
+    // A null read means the lock vanished under us: loop and try the claim again.
+    const contents = readLock(lock);
+    if (contents === null) continue;
+    assertNotHeld({ lock, contents, describe, fail });
     rmSync(lock, { force: true });
   }
   fail(`could not claim ${describe}: another run keeps taking the lock`);
@@ -223,6 +254,111 @@ export const claimArtifactDir = ({ dir, lockRoot, fail }) => {
     describe: dir,
     fail,
   });
+};
+
+/**
+ * Record on the display lock that a button press is about to start. The record is
+ * written before `mousedown`, in the quarantine form, so a run that ends with the
+ * button down leaves a quarantine that the next run refuses. A PID left in its place
+ * would be taken as stale, and a display of the same size could then start with the
+ * button still held. Throws when the record cannot be written; the caller must not
+ * press, because a press with no record is the state this guards against.
+ */
+export const recordDisplayPress = ({ lock, display }) => {
+  const staged = `${lock}.${process.pid}.tmp`;
+  try {
+    writeFileSync(
+      staged,
+      `QUARANTINED: mouse button press began on ${display}`,
+    );
+    renameSync(staged, lock);
+  } catch (error) {
+    rmSync(staged, { force: true });
+    throw error;
+  }
+  return { lock, quarantinedHere: true };
+};
+
+/**
+ * Replace this run's press record with its PID once the release is confirmed. The
+ * run still owns the display until it stops, so the lock goes back to the PID it
+ * holds; a removed lock would let another run take a display that is still in use.
+ * `releaseArtifactDir` then removes it at the end, as it does for any other run.
+ * Throws when the record cannot be replaced, and the caller keeps the quarantine.
+ */
+export const clearDisplayPress = ({ lock }) => {
+  const staged = `${lock}.${process.pid}.tmp`;
+  try {
+    writeFileSync(staged, String(process.pid));
+    renameSync(staged, lock);
+  } catch (error) {
+    rmSync(staged, { force: true });
+    throw error;
+  }
+  return { lock, quarantinedHere: false };
+};
+
+/**
+ * Whether a failed button release on this display can be ignored, because nothing
+ * is left on the display to hold the button. The display's own answer decides it:
+ *  - `owned` is false for a display another owner started, which is not ours to clear;
+ *  - `probeAvailable` is false when the probe cannot run (no xdotool), so the state is
+ *    unknown and the quarantine stays;
+ *  - `stillAnswers` is the probe's result. An exit recorded by Node is not used: when
+ *    the server is stopped inside a synchronous cleanup, its exit callback has not run
+ *    yet, so the exit can be stale in either direction.
+ */
+export const displayStoppedForRelease = ({
+  owned,
+  probeAvailable,
+  stillAnswers,
+}) => Boolean(owned) && Boolean(probeAvailable) && !stillAnswers;
+
+/**
+ * Settle a display lock when a run ends. `keep` means a button release failed on a
+ * display that still answers, so the lock becomes a quarantine that the next run
+ * refuses to use. `quarantinedHere` says this run wrote that quarantine. When a later
+ * release succeeds, the run removes its own quarantine. Without that the file would
+ * stay, and every later recording would fail as quarantined on a display that is fine.
+ * Returns the lock and quarantine state the run carries forward.
+ */
+export const finishDisplayLock = ({
+  lock,
+  keep,
+  quarantinedHere,
+  display,
+  log = () => {},
+}) => {
+  if (!lock) return { lock: null, quarantinedHere: false };
+  if (keep) {
+    // Stage beside the lock and publish with a rename. Writing the lock in place left
+    // it empty for a moment, and a claimant that read that moment took the display.
+    // A rename on the same directory replaces it in one step, so a reader sees either
+    // the live PID or the complete quarantine.
+    const staged = `${lock}.${process.pid}.tmp`;
+    try {
+      writeFileSync(
+        staged,
+        `QUARANTINED: mouse button release failed on ${display}`,
+      );
+      renameSync(staged, lock);
+      return { lock, quarantinedHere: true };
+    } catch (error) {
+      rmSync(staged, { force: true });
+      log(`could not quarantine display ${display}: ${error.message}`);
+      return { lock, quarantinedHere };
+    }
+  }
+  if (quarantinedHere) {
+    try {
+      rmSync(lock, { force: true });
+    } catch (error) {
+      log(`could not remove quarantine ${lock}: ${error.message}`);
+    }
+  } else {
+    releaseArtifactDir(lock, { log });
+  }
+  return { lock: null, quarantinedHere: false };
 };
 
 export const releaseArtifactDir = (lock, { log = () => {} } = {}) => {
@@ -279,4 +415,73 @@ export const listBundled = ({ dir, noun, say, log, fail }) => {
     log(`    ${flow.description ?? flow.name}`);
   }
   log("");
+};
+
+// A scenario drives one synchronous subprocess per segment while the button is held.
+// Keep malformed or hostile input from extending that gesture without bound.
+export const dragSegments = (value) => {
+  const steps = value === undefined ? 12 : Number(value);
+  if (!Number.isInteger(steps) || steps < 1 || steps > 200) {
+    throw new Error("drag.steps must be an integer from 1 to 200");
+  }
+  return steps;
+};
+
+/** Retry release synchronously; do not assume a failed injection released the button. */
+export const releaseInjectedButton = (
+  { display, xdo, env },
+  run = spawnSync,
+) => {
+  let detail = "unknown failure";
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const result = run(xdo, ["mouseup", "1"], {
+      env,
+      encoding: "utf8",
+      timeout: 2000,
+    });
+    if (result.status === 0) return { ok: true };
+    detail = (
+      result.stderr ||
+      result.error?.message ||
+      `exit ${result.status}`
+    ).slice(0, 200);
+  }
+  return {
+    ok: false,
+    error: `display ${display}: mouseup failed after 3 attempts: ${detail}`,
+  };
+};
+
+/** Fail closed when a movement-only gesture lasted long enough to arm by holding. */
+export const validateHeldDuration = (heldMs, maximumMs) => {
+  if (maximumMs === undefined) return;
+  if (
+    !Number.isFinite(maximumMs) ||
+    maximumMs <= 0 ||
+    !Number.isFinite(heldMs) ||
+    heldMs < 0
+  ) {
+    throw new Error(
+      "drag.maxHeldMs and the measured hold must be finite positive durations",
+    );
+  }
+  if (heldMs >= maximumMs) {
+    throw new Error(
+      `drag held for ${heldMs.toFixed(1)}ms; must be less than ${maximumMs}ms`,
+    );
+  }
+};
+
+/** Select a still after movement started and before release, never during settling. */
+export const movementStillAt = (travelAtWall, releasedAtWall, started) => {
+  if (
+    !Number.isFinite(travelAtWall) ||
+    !Number.isFinite(releasedAtWall) ||
+    !Number.isFinite(started) ||
+    travelAtWall < started ||
+    releasedAtWall <= travelAtWall
+  ) {
+    throw new Error("drag has no measured moving-held interval");
+  }
+  return travelAtWall - started + (releasedAtWall - travelAtWall) / 2;
 };

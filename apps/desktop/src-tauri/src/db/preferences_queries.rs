@@ -83,6 +83,7 @@ const USER_PREFERENCES_COLUMNS: &[&str] = &[
     "voice_activation_retain_samples",
     "voice_activation_samples",
     "pill_loading_indicator",
+    "pill_boundary_deformation",
 ];
 
 /// The conflict key, and therefore the one column the `ON CONFLICT` clause
@@ -239,6 +240,7 @@ pub async fn upsert_user_preferences(
     .bind(preferences.voice_activation_retain_samples)
     .bind(&preferences.voice_activation_samples)
     .bind(&preferences.pill_loading_indicator)
+    .bind(preferences.pill_boundary_deformation)
     .fetch_all(&pool)
     .await?;
 
@@ -508,6 +510,11 @@ fn user_preferences_from_row(row: SqliteRow) -> UserPreferences {
             .try_get::<String, _>("pill_loading_indicator")
             .map(|v| crate::domain::normalize_pill_loading_indicator(&v).to_string())
             .unwrap_or_else(|_| "verbatim".to_string()),
+        // A row written before the column existed, or read through a query that does
+        // not select it, keeps the feature rather than silently losing it.
+        pill_boundary_deformation: row
+            .try_get::<bool, _>("pill_boundary_deformation")
+            .unwrap_or(true),
     }
 }
 
@@ -779,6 +786,124 @@ mod tests {
             .expect("saved preferences must exist");
 
         assert!(loaded.eleven_labs_keyterms_enabled);
+    }
+
+    /// Migration 106 on a database that already holds a user's row. A row written
+    /// before the column existed must read back with the feature on, which is the
+    /// default every older client relied on, and an explicit "off" written after the
+    /// upgrade must persist as written rather than being reset by the column default.
+    #[tokio::test]
+    async fn boundary_deformation_upgrade_keeps_existing_rows_on_and_round_trips_off() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect to in-memory database");
+        let (before, after): (Vec<_>, Vec<_>) = crate::db::migrations()
+            .into_iter()
+            .partition(|migration| migration.version < 106);
+        for migration in before {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("apply migration {}: {error}", migration.version));
+        }
+        sqlx::query("INSERT INTO user_preferences (user_id) VALUES ('upgrade-user')")
+            .execute(&pool)
+            .await
+            .expect("write a row before the column exists");
+        for migration in after {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("apply migration {}: {error}", migration.version));
+        }
+
+        let existing = fetch_user_preferences(pool.clone(), "upgrade-user")
+            .await
+            .expect("load the upgraded row")
+            .expect("the pre-upgrade row must still exist");
+        assert!(
+            existing.pill_boundary_deformation,
+            "a row written before migration 106 keeps the feature on"
+        );
+
+        let off: UserPreferences = serde_json::from_value(serde_json::json!({
+            "userId": "upgrade-user",
+            "pillBoundaryDeformation": false,
+        }))
+        .expect("deserialize preferences");
+        upsert_user_preferences(pool.clone(), &off)
+            .await
+            .expect("save the off choice");
+        let reloaded = fetch_user_preferences(pool, "upgrade-user")
+            .await
+            .expect("reload")
+            .expect("saved preferences must exist");
+        assert!(
+            !reloaded.pill_boundary_deformation,
+            "an explicit off written after the upgrade reads back off"
+        );
+    }
+
+    /// Both pill appearance choices survive a relaunch.
+    ///
+    /// A running app reads its preferences from the database at boot, so the
+    /// reload here reopens the same file on a fresh connection, the way a
+    /// restart would. The two fields are the Appearance pill settings: the
+    /// boundary deformation toggle and the loading indicator.
+    #[tokio::test]
+    async fn pill_appearance_choices_survive_a_relaunch() {
+        let path = std::env::temp_dir().join(format!(
+            "maus-preferences-reload-{}-{}.sqlite",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let url = format!("sqlite://{}?mode=rwc", path.display());
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("open the preferences database");
+        for migration in crate::db::migrations() {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("apply migration {}: {error}", migration.version));
+        }
+        let preferences: UserPreferences = serde_json::from_value(serde_json::json!({
+            "userId": "relaunch-user",
+            "pillBoundaryDeformation": false,
+            "pillLoadingIndicator": "circular-only",
+        }))
+        .expect("deserialize preferences");
+        upsert_user_preferences(pool.clone(), &preferences)
+            .await
+            .expect("save the appearance choices");
+        pool.close().await;
+
+        let relaunched = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("reopen the preferences database");
+        let loaded = fetch_user_preferences(relaunched.clone(), "relaunch-user")
+            .await
+            .expect("load preferences after the relaunch")
+            .expect("saved preferences must exist");
+        assert!(
+            !loaded.pill_boundary_deformation,
+            "the boundary toggle reads back off after a relaunch"
+        );
+        assert_eq!(
+            loaded.pill_loading_indicator, "circular-only",
+            "the loading indicator reads back after a relaunch"
+        );
+        relaunched.close().await;
+        let _ = std::fs::remove_file(&path);
     }
 
     /// A per-style override survives a save and a reload.

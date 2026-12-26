@@ -3,7 +3,82 @@ use crate::ipc::{self, OutMessage, Phase};
 use crate::constants::*;
 use crate::draw::{pill_position, tooltip_rendered_origin};
 use crate::gfx;
-use crate::state::{ClickAction, PillState};
+use crate::state::{ClickAction, ClickRegion, PillState};
+
+/// Geometry used by AppKit hit routing and click dispatch for the latest draw.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PresentedHitGeometry {
+    mapping: rust_pill_shared::surface::HitMapping,
+    panel: bool,
+    size: (f64, f64),
+    pill_area_width: f64,
+    tooltip: Option<(f64, f64, f64, f64)>,
+    side_controls: Option<(f64, f64, f64, f64)>,
+}
+
+impl PresentedHitGeometry {
+    fn local_point(self, x: f64, y: f64) -> (f64, f64) {
+        let (x, y) = self.mapping.canvas_point(x, y);
+        let (ox, oy) = self.mapping.offset();
+        (x - ox, y - oy)
+    }
+
+    fn contains(self, x: f64, y: f64) -> bool {
+        let (dw, dh) = self.size;
+        if self.panel {
+            return x >= 0.0 && x <= dw && y >= 0.0 && y <= dh;
+        }
+        let hit_x = (dw - self.pill_area_width) / 2.0;
+        if x >= hit_x && x <= hit_x + self.pill_area_width && y >= dh - PILL_AREA_HEIGHT && y <= dh
+        {
+            return true;
+        }
+        if let Some((tx, ty, tw, th)) = self.tooltip {
+            if x >= tx && x <= tx + tw && y >= ty && y <= ty + th {
+                return true;
+            }
+        }
+        self.side_controls.is_some_and(|pill| {
+            rust_pill_shared::controls::over_side_control(x, y, pill, CANCEL_BUTTON_SIZE)
+        })
+    }
+}
+
+pub(crate) fn capture_presented_hit_geometry(state: &PillState) {
+    let dw = state.draw_width.get();
+    let dh = state.draw_height.get();
+    let tooltip = if state.tooltip_opacity() > 0.1 {
+        let regions = state.click_regions.borrow();
+        let mut selector = regions.iter().filter(|r| {
+            matches!(
+                r.action,
+                ClickAction::StyleBackward | ClickAction::StyleForward
+            )
+        });
+        selector.next().map(|first| {
+            let (mut left, mut top, mut right, mut bottom) =
+                (first.x, first.y, first.x + first.w, first.y + first.h);
+            for r in selector {
+                left = left.min(r.x);
+                top = top.min(r.y);
+                right = right.max(r.x + r.w);
+                bottom = bottom.max(r.y + r.h);
+            }
+            (left, top, right - left, bottom - top)
+        })
+    } else {
+        None
+    };
+    state.presented_hit_geometry.set(Some(PresentedHitGeometry {
+        mapping: rust_pill_shared::surface::HitMapping::new(state.ui_scale, state.content_offset()),
+        panel: state.owns_panel() || state.panel_open_t.get() > 0.1,
+        size: (dw, dh),
+        pill_area_width: gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, state.expand_t.get()),
+        tooltip,
+        side_controls: (state.phase.get() != Phase::Idle && state.hovered.get())
+            .then(|| pill_position(state, dw, dh)),
+    }));
+}
 
 fn has_flash_action_at(state: &PillState, x: f64, y: f64) -> bool {
     // A toast can carry a reject button with no accept button, and the draw
@@ -26,7 +101,7 @@ fn has_flash_action_at(state: &PillState, x: f64, y: f64) -> bool {
     regions.iter().any(|r| {
         matches!(
             r.action,
-            ClickAction::FlashAction | ClickAction::FlashReject
+            ClickAction::FlashAction { .. } | ClickAction::FlashReject { .. }
         ) && r.contains(x, y)
     })
 }
@@ -75,19 +150,44 @@ pub(crate) fn entry_should_be_cleared(state_text: &str, widget_text: &str) -> bo
 /// Returns true when something was sent, so the caller can clear the platform
 /// text control only then.
 pub(crate) fn submit_entry(state: &PillState) -> bool {
-    // Send the text exactly as the user left it. Spacing at either end can be
-    // deliberate when the transcript lands in a document, so trimming is only
-    // ever used to decide whether there is anything to send.
-    let text = state.entry_text.borrow().clone();
+    let owner = *state.presented_owner.borrow();
+    let review_id = state.pending_review_id();
+    submit_entry_with(
+        &state.entry_text,
+        review_id.as_deref(),
+        owner,
+        state.is_typing(),
+        state.entry_generation.get(),
+        ipc::send,
+    )
+}
+
+fn submit_entry_with(
+    entry: &std::cell::RefCell<String>,
+    review_id: Option<&str>,
+    owner: rust_pill_shared::surface::PresentedOwner,
+    is_typing: bool,
+    entry_generation: Option<u64>,
+    send: impl FnOnce(&OutMessage) -> bool,
+) -> bool {
+    if !owner.owns_editor(is_typing, entry_generation) {
+        return false;
+    }
+    // Preserve surrounding whitespace; trim only to decide whether text exists.
+    let text = entry.borrow().clone();
     if text.trim().is_empty() {
         return false;
     }
-    let sent = match state.pending_review_id() {
-        Some(review_id) => send_review_decision(&review_id, "insert", Some(text)),
-        None => ipc::send(&OutMessage::TypedMessage { text }),
+    let message = match review_id {
+        Some(review_id) => OutMessage::ReviewDecision {
+            review_id: review_id.to_string(),
+            action: "insert".to_string(),
+            text: Some(text),
+        },
+        None => OutMessage::TypedMessage { text },
     };
-    if sent {
-        *state.entry_text.borrow_mut() = String::new();
+    if send(&message) {
+        entry.borrow_mut().clear();
         true
     } else {
         false
@@ -95,11 +195,14 @@ pub(crate) fn submit_entry(state: &PillState) -> bool {
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
-    crate::draw::refresh_selector_click_regions(state);
-    let s = state.ui_scale;
-    let (ox, oy) = state.content_offset();
-    let x = x / s - ox;
-    let y = y / s - oy;
+    // The drawn controls belong to an older review/session until the new draw.
+    if !state.presented_owner.borrow().is_current() {
+        return;
+    }
+    let Some(geometry) = state.presented_hit_geometry.get() else {
+        return;
+    };
+    let (x, y) = geometry.local_point(x, y);
 
     let regions = state.click_regions.borrow();
     for region in regions.iter().rev() {
@@ -189,7 +292,21 @@ fn submit_send_button(state: &PillState) {
     }
 }
 
-fn dismiss_flash(state: &PillState, reject: bool) {
+fn dismiss_flash(state: &PillState, token: &str, generation: u64, reject: bool) {
+    let current = if reject {
+        state.flash_reject_action.borrow()
+    } else {
+        state.flash_action.borrow()
+    };
+    if !rust_pill_shared::flash_banner::is_current_action(
+        generation,
+        state.flash_generation.get(),
+        token,
+        current.as_deref(),
+    ) {
+        return;
+    }
+    drop(current);
     rust_pill_shared::flash_banner::dismiss_flash(state, reject, |action| {
         ipc::send(&OutMessage::ToastAction {
             action: action.to_string(),
@@ -256,8 +373,12 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionDeny(id) => resolve_permission(id, "denied", false),
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
         ClickAction::SendButton => submit_send_button(state),
-        ClickAction::FlashAction => dismiss_flash(state, false),
-        ClickAction::FlashReject => dismiss_flash(state, true),
+        ClickAction::FlashAction { token, generation } => {
+            dismiss_flash(state, token, *generation, false)
+        }
+        ClickAction::FlashReject { token, generation } => {
+            dismiss_flash(state, token, *generation, true)
+        }
     }
 }
 
@@ -282,36 +403,33 @@ pub(crate) fn handle_scroll(state: &PillState, delta_y: f64) {
 /// Returns true if the given point is on the pill body itself
 /// (not on a button or interactive element). Used for long-press detection.
 pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
-    let s = state.ui_scale;
-    let (ox, oy) = state.content_offset();
-    let x = x / s - ox;
-    let y = y / s - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
-
-    if state.owns_panel() || state.panel_open_t.get() > 0.1 {
+    let Some(geometry) = state.presented_hit_geometry.get() else {
+        return false;
+    };
+    let (x, y) = geometry.local_point(x, y);
+    if geometry.panel {
         return false;
     }
 
-    let pill_area_top = dh - PILL_AREA_HEIGHT;
-    let expand_t = state.expand_t.get();
-    let pill_w = gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let hit_x = (dw - pill_w) / 2.0;
+    // Press eligibility and click dispatch both use the published layout
+    // region; boundary deformation does not change interaction geometry.
+    let regions = state.click_regions.borrow();
+    topmost_hit_is_body(&regions, x, y)
+}
 
-    if x >= hit_x && x <= hit_x + pill_w && y >= pill_area_top && y <= dh {
-        let regions = state.click_regions.borrow();
-        for region in regions.iter().rev() {
-            if matches!(region.action, ClickAction::Pill) {
-                continue;
-            }
-            if region.contains(x, y) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    false
+/// Match click dispatch's paint order: `handle_click` answers the topmost region that
+/// contains the point, so a press may only be a body press when that same region is
+/// the body. A control painted over the body takes the press; a control painted under
+/// it does not obscure it. Asking "does any non-body region overlap" disagreed with
+/// dispatch for the under-overlap case: the release clicked the body while the press
+/// had been refused as a control, so the drag could never arm there. Windows already
+/// asks this question, and this is the same rule.
+fn topmost_hit_is_body(regions: &[ClickRegion], x: f64, y: f64) -> bool {
+    regions
+        .iter()
+        .rev()
+        .find(|region| region.contains(x, y))
+        .is_some_and(|region| matches!(region.action, ClickAction::Pill))
 }
 
 /// Hover hit zone padding is shared (`rust_pill_shared::hover`) so the
@@ -321,10 +439,11 @@ pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
 /// both axes share the same pads. See `PILL_EXPAND_STIFFNESS` and
 /// `hover::ARM_DWELL` for companion timing.
 ///
-/// Clicks are not affected: `is_on_pill_at` checks the unpadded pill
-/// rect (and `click_regions`), so the 16/32 px pad only influences
-/// hover intent via `is_in_hover_zone`/`HoverIntent` — widening hover
-/// never swallows a click. The three platforms keep this separation
+/// Clicks are not affected: `is_on_pill_at` asks the `ClickAction::Pill`
+/// region the previous frame registered, so the 16/32 px pad only influences
+/// hover intent via `is_in_hover_zone`/`HoverIntent`. Widening hover never
+/// swallows a click, and shrinking the painted body refuses one on the part
+/// that is no longer drawn. The three platforms keep this separation
 /// identically (Windows `check_hover` vs `WM_LBUTTONDOWN`, macOS
 /// `update_hover` vs `mouse_down` gated on `is_on_pill_at`, GTK
 /// `is_over_pill_area` vs `is_on_pill_at`).
@@ -391,66 +510,132 @@ pub(crate) fn is_in_hover_zone(state: &PillState, x: f64, y: f64) -> bool {
 }
 
 pub(crate) fn is_interactive_at(state: &PillState, x: f64, y: f64) -> bool {
-    let s = state.ui_scale;
-    let (ox, oy) = state.content_offset();
-    let x = x / s - ox;
-    let y = y / s - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
+    let Some(geometry) = state.presented_hit_geometry.get() else {
+        return false;
+    };
+    let (x, y) = geometry.local_point(x, y);
+    geometry.contains(x, y) || has_flash_action_at(state, x, y)
+}
 
-    if state.owns_panel() || state.panel_open_t.get() > 0.1 {
-        return x >= 0.0 && x <= dw && y >= 0.0 && y <= dh;
-    }
+#[cfg(test)]
+mod presented_entry_tests {
+    use super::submit_entry_with;
+    use rust_pill_shared::surface::PresentedOwner;
+    use std::cell::RefCell;
 
-    // Check pill area
-    let expand_t = state.expand_t.get();
-    let pill_w = gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let pill_area_top = dh - PILL_AREA_HEIGHT;
-
-    // Expanded pill hit area
-    let hit_x = (dw - pill_w) / 2.0;
-    if x >= hit_x && x <= hit_x + pill_w && y >= pill_area_top && y <= dh {
-        return true;
-    }
-
-    // Tooltip area
-    if state.tooltip_opacity() > 0.1 {
-        let tooltip_w = state.tooltip_width.get();
-        let blend = state.selector_placement.borrow().blend();
-        let (tooltip_x, tooltip_y) = tooltip_rendered_origin(
-            pill_position(state, dw, dh),
-            tooltip_w,
-            state.tooltip_t.get(),
-            blend,
+    #[test]
+    fn stale_editor_cannot_submit_or_overwrite_a_replacement_review() {
+        let mut owner = PresentedOwner::default();
+        owner.stage();
+        owner.publish();
+        let old_editor = owner.presented();
+        let entry = RefCell::new("  replacement transcript  ".to_string());
+        owner.changed();
+        owner.stage();
+        assert!(!submit_entry_with(
+            &entry,
+            Some("review-b"),
+            owner,
+            true,
+            old_editor,
+            |_| { panic!("a stale editor must not send") }
+        ));
+        assert_eq!(&*entry.borrow(), "  replacement transcript  ");
+        owner.publish();
+        assert!(!submit_entry_with(
+            &entry,
+            Some("review-b"),
+            owner,
+            true,
+            old_editor,
+            |_| { panic!("the field must be reloaded after the draw") }
+        ));
+        let current_editor = owner.presented();
+        let mut sent = None;
+        assert!(submit_entry_with(
+            &entry,
+            Some("review-b"),
+            owner,
+            true,
+            current_editor,
+            |msg| {
+                sent = Some(serde_json::to_string(msg).unwrap());
+                true
+            }
+        ));
+        assert_eq!(
+            sent.as_deref(),
+            Some(
+                r#"{"type":"review_decision","review_id":"review-b","action":"insert","text":"  replacement transcript  "}"#
+            )
         );
-        if x >= tooltip_x
-            && x <= tooltip_x + tooltip_w
-            && y >= tooltip_y
-            && y <= tooltip_y + TOOLTIP_HEIGHT
-        {
-            return true;
-        }
+        assert!(entry.borrow().is_empty());
     }
 
-    // Cancel button
-    if state.phase.get() != Phase::Idle && state.hovered.get() {
-        let (pill_x, pill_y, pw, ph) = pill_position(state, dw, dh);
-        if rust_pill_shared::controls::over_side_control(
-            x,
-            y,
-            (pill_x, pill_y, pw, ph),
-            CANCEL_BUTTON_SIZE,
-        ) {
-            return true;
-        }
+    #[test]
+    fn failed_delivery_preserves_the_current_entry() {
+        let mut owner = PresentedOwner::default();
+        owner.stage();
+        owner.publish();
+        let entry = RefCell::new("keep me".to_string());
+        assert!(!submit_entry_with(
+            &entry,
+            None,
+            owner,
+            true,
+            owner.presented(),
+            |_| false
+        ));
+        assert_eq!(&*entry.borrow(), "keep me");
+    }
+}
+
+#[cfg(test)]
+mod presented_hit_tests {
+    use super::PresentedHitGeometry;
+    use rust_pill_shared::surface::HitMapping;
+
+    #[test]
+    fn body_hit_follows_the_topmost_region_like_dispatch() {
+        use super::{topmost_hit_is_body, ClickAction, ClickRegion};
+        let body = || ClickRegion::rect(0.0, 0.0, 20.0, 20.0, ClickAction::Pill);
+        let control = || ClickRegion::rect(0.0, 0.0, 10.0, 10.0, ClickAction::SendButton);
+        // A control painted over the body takes the press, as it takes the click.
+        assert!(!topmost_hit_is_body(&[body(), control()], 5.0, 5.0));
+        // A control painted under the body does not obscure it.
+        assert!(topmost_hit_is_body(&[control(), body()], 5.0, 5.0));
+        // Outside the control the body is the body either way.
+        assert!(topmost_hit_is_body(&[body(), control()], 15.0, 15.0));
+        assert!(!topmost_hit_is_body(&[], 5.0, 5.0));
     }
 
-    // Flash message with action button
-    if has_flash_action_at(state, x, y) {
-        return true;
+    #[test]
+    fn drawn_mapping_and_targets_survive_later_layout_changes() {
+        let drawn = PresentedHitGeometry {
+            mapping: HitMapping::new(2.0, (30.0, 12.0)),
+            panel: false,
+            size: (300.0, 120.0),
+            pill_area_width: 100.0,
+            tooltip: Some((100.0, 20.0, 100.0, 30.0)),
+            side_controls: None,
+        };
+        // A later layout has moved the content and selector, but the visible frame
+        // still owns its original transform and targets until another draw arrives.
+        let next = PresentedHitGeometry {
+            mapping: HitMapping::new(2.0, (70.0, 12.0)),
+            tooltip: Some((160.0, 20.0, 100.0, 30.0)),
+            ..drawn
+        };
+        let pointer = (2.0 * (30.0 + 110.0), 2.0 * (12.0 + 30.0));
+        assert!(drawn.contains(
+            drawn.local_point(pointer.0, pointer.1).0,
+            drawn.local_point(pointer.0, pointer.1).1
+        ));
+        assert!(!next.contains(
+            next.local_point(pointer.0, pointer.1).0,
+            next.local_point(pointer.0, pointer.1).1
+        ));
     }
-
-    false
 }
 
 #[cfg(test)]

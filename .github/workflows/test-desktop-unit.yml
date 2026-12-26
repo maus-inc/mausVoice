@@ -7,6 +7,7 @@ on:
     paths:
       - "scripts/ci/run-with-diagnostics.sh"
       - "scripts/ci/run-with-diagnostics.test.mjs"
+      - "scripts/ci/desktop-workflow-paths.test.mjs"
       - "apps/desktop/**"
       - "apps/preview/**"
       - "package.json"
@@ -39,6 +40,13 @@ on:
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
       - "scripts/verify/install-chromium.mjs"
+      # The recording encoder and its suite: editing either is exactly the edit
+      # most likely to break the clips this PR publishes.
+      - "scripts/verify/pill-boundary-recordings.mjs"
+      - "scripts/verify/pill-boundary-recordings.test.mjs"
+      # These fixtures are read by the capture-sheet and gesture timing suites.
+      - "docs/visual-verification/pill-sheets/lean.json"
+      - "docs/visual-verification/pill-scenarios/drag-without-hold.json"
       # The ui-capture overlay guard reads the skill's scripts, so a change to
       # any of them is exactly the edit most likely to break it. Name both the
       # suite and the skill it reads, or the guard only runs on unrelated edits.
@@ -121,6 +129,7 @@ on:
     paths:
       - "scripts/ci/run-with-diagnostics.sh"
       - "scripts/ci/run-with-diagnostics.test.mjs"
+      - "scripts/ci/desktop-workflow-paths.test.mjs"
       - "apps/desktop/**"
       - "apps/preview/**"
       - "package.json"
@@ -151,6 +160,11 @@ on:
       - ".gitleaksignore"
       - "scripts/ci/verify-scripts-load.test.mjs"
       - "scripts/ci/install-chromium-cache.test.mjs"
+      # Keep the recording suites and their fixtures on both triggers.
+      - "scripts/verify/pill-boundary-recordings.mjs"
+      - "scripts/verify/pill-boundary-recordings.test.mjs"
+      - "docs/visual-verification/pill-sheets/lean.json"
+      - "docs/visual-verification/pill-scenarios/drag-without-hold.json"
       - "scripts/verify/install-chromium.mjs"
       - "scripts/ci/ui-capture-overlay.test.mjs"
       - "scripts/ci/ui-capture-locale.test.mjs"
@@ -496,11 +510,29 @@ jobs:
           node --test scripts/ci/build-desktop-fork-sync.test.mjs
           node --test scripts/ci/macos-deployment-target.test.mjs
           node --test scripts/ci/verify-sherpa-archives.test.mjs
+      - name: Test the pill capture-sheet converter
+        # `pill-capture-sheet.mjs` turns a recorded frame directory into the
+        # committed contact sheets, and its own header says a renderer change must
+        # not leave a sheet stale unnoticed. Nothing ran that suite: the file had
+        # nineteen tests and no caller, so a broken sheet -- or a stale one -- was
+        # exactly as invisible as the CI gap that let one ship. It is a plain
+        # `node --test` over fixtures with no workspace dependency.
+        run: node --test scripts/verify/pill-capture-sheet.test.mjs
+      - name: Test the pill recording encoder
+        # `pill-boundary-recordings.mjs` writes the two clips the pull request
+        # shows from the frames the GTK paint pass records. Its first version
+        # wrote raw indices where GIF wants LZW, so every clip decoded to a solid
+        # colour while the header still read correctly. The suite is a plain
+        # `node --test` with no workspace dependency, and this step is what keeps
+        # the script reachable rather than dead code.
+        run: node --test scripts/verify/pill-boundary-recordings.test.mjs scripts/verify/pill-gesture-timing.test.mjs scripts/verify/pill-display-lock.test.mjs
       - name: Test workspace hygiene guards
         # This suite reads the repository rather than a build output. It rejects
         # captured transcripts, stale DeepSource exclusions, and a JavaScript
         # parser configuration that treats the Node tooling as classic scripts.
-        run: node --test scripts/ci/check-workspace-hygiene.test.mjs
+        run: |
+          node --test scripts/ci/check-workspace-hygiene.test.mjs
+          node --test scripts/ci/desktop-workflow-paths.test.mjs
       - name: Test that the verify scripts can be loaded
         # The scripts under `scripts/verify` are only run by hand, so nothing in
         # CI executed them and nothing noticed when one could not start. This

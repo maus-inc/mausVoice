@@ -33,6 +33,9 @@ pre-commit:
       env:
         TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
       run: |
+        # Without -e a failed generator is masked: the diff below passes when the
+        # committed file is unchanged, so the hook would report success.
+        set -e
         pnpm gen:bindings
         git diff --exit-code -- packages/desktop-native-apis/src/bindings.ts \
           || { echo "bindings.ts is stale. Commit the output of pnpm gen:bindings."; exit 1; }
@@ -67,8 +70,14 @@ pre-push:
       env:
         TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
       run: |
+        # Any failing command fails the hook. Without this, only the last command's
+        # status counts, so a failed clippy or desktop test could pass.
+        set -e
         cargo clippy --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
         CARGO_BUILD_JOBS=1 cargo test --locked --lib --manifest-path apps/desktop/src-tauri/Cargo.toml
+        # The shared pill crate has its own test target, which CI runs too. Without this line the
+        # gate passes a change that breaks that target (a fake host in its test module did once).
+        cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml
 
 commit-msg:
   jobs:

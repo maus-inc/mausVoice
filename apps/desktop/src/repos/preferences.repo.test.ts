@@ -122,6 +122,19 @@ describe("preferences round-trip", () => {
     const reloaded = fromLocalPreferences(local);
     expect(reloaded).toEqual(populated);
   });
+
+  it("keeps the pill boundary and loading choices across a restart reload", () => {
+    const chosen = {
+      ...createDefaultPreferences(),
+      pillBoundaryDeformation: false,
+      pillLoadingIndicator: "circular-only" as const,
+    };
+
+    const reloaded = fromLocalPreferences(toLocalPreferences(chosen));
+
+    expect(reloaded.pillBoundaryDeformation).toBe(false);
+    expect(reloaded.pillLoadingIndicator).toBe("circular-only");
+  });
 });
 
 describe("fastStyleShortDictationsEnabled preference", () => {
@@ -312,6 +325,38 @@ describe("pillLoadingIndicator preference", () => {
       pillLoadingIndicator: "spinner" as unknown as Nullable<string>,
     });
     expect(loaded.pillLoadingIndicator).toBe("verbatim");
+  });
+});
+
+describe("pillBoundaryDeformation preference", () => {
+  it("defaults to on when the local row omits the field", () => {
+    const { pillBoundaryDeformation: _omitted, ...row } = toLocalPreferences(
+      createDefaultPreferences(),
+    );
+    const loaded = fromLocalPreferences(
+      row as Parameters<typeof fromLocalPreferences>[0],
+    );
+    expect(loaded.pillBoundaryDeformation).toBe(true);
+  });
+
+  it("keeps an explicit off across a round-trip rather than defaulting it on", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillBoundaryDeformation: false,
+    });
+    expect(loaded.pillBoundaryDeformation).toBe(false);
+    expect(toLocalPreferences(loaded).pillBoundaryDeformation).toBe(false);
+  });
+
+  it("keeps an explicit on across a round-trip", () => {
+    const base = toLocalPreferences(createDefaultPreferences());
+    const loaded = fromLocalPreferences({
+      ...base,
+      pillBoundaryDeformation: true,
+    });
+    expect(loaded.pillBoundaryDeformation).toBe(true);
+    expect(toLocalPreferences(loaded).pillBoundaryDeformation).toBe(true);
   });
 });
 

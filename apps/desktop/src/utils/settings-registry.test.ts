@@ -14,6 +14,7 @@ import {
   SETTING_GROUPS,
   SETTINGS_PAGES,
   settingEntryOf,
+  settingTitleKeyOf,
   settingTitleOf,
   type SettingsPageId,
 } from "./settings-registry";
@@ -156,7 +157,10 @@ describe("settings registry", () => {
         ),
         `entry ${entry.key} group ${entry.group}`,
       ).toBe(true);
-      expect(messages[entry.key], `entry title ${entry.key}`).toBeTruthy();
+      expect(
+        messages[settingTitleKeyOf(entry)],
+        `entry title ${entry.key}`,
+      ).toBeTruthy();
       for (const alias of entry.aliases) {
         expect(alias, `alias of ${entry.key}`).toBe(alias.toLowerCase());
       }
@@ -208,6 +212,10 @@ describe("settings registry", () => {
     );
     expect(searchSettings("locate").map((hit) => hit.entry.key)).toContain(
       "show_pill_position_with_modifier_double_tap",
+    );
+    // A query of two words only matches an alias written with both words.
+    expect(searchSettings("pill edge").map((hit) => hit.entry.key)).toContain(
+      "pill_boundary_deformation",
     );
     expect(searchSettings("   ")).toEqual([]);
     expect(

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UserPreferences } from "@maus-inc/types";
-import { setPillLoadingIndicator } from "./user-settings.actions";
+import {
+  setPillBoundaryDeformation,
+  setPillLoadingIndicator,
+} from "./user-settings.actions";
 
 const { updateUserPreferencesMock, pushMock } = vi.hoisted(() => ({
   updateUserPreferencesMock: vi.fn<
@@ -77,5 +80,41 @@ describe("setPillLoadingIndicator", () => {
       "save failed",
     );
     expect(pushMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("setPillBoundaryDeformation", () => {
+  beforeEach(() => {
+    updateUserPreferencesMock.mockReset();
+    updateUserPreferencesMock.mockImplementation(() => Promise.resolve());
+    pushMock.mockReset();
+    pushMock.mockImplementation(() => Promise.resolve());
+  });
+
+  it.each([true, false])(
+    "writes enabled=%s into the preference",
+    async (enabled) => {
+      await setPillBoundaryDeformation(enabled);
+
+      expect(updateUserPreferencesMock).toHaveBeenCalledTimes(1);
+      const [updateCallback] = updateUserPreferencesMock.mock.calls[0];
+      const preferences: Partial<UserPreferences> = {};
+      updateCallback(preferences);
+      expect(preferences.pillBoundaryDeformation).toBe(enabled);
+    },
+  );
+
+  it("does not push natively here, because the preference hook pushes each stored change", async () => {
+    await setPillBoundaryDeformation(false);
+
+    expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  it("propagates a failed save", async () => {
+    updateUserPreferencesMock.mockRejectedValueOnce(new Error("save failed"));
+
+    await expect(setPillBoundaryDeformation(false)).rejects.toThrow(
+      "save failed",
+    );
   });
 });

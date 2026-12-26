@@ -11,27 +11,28 @@ import {
 import {
   Baseline,
   CircleCheck,
-  FileText,
-  Globe,
+  FileOutput,
   Hash,
   Heading1,
+  IdCard,
   Link,
   List,
+  ListMinus,
+  MapPin,
   MessageSquare,
-  Minimize2,
-  Palette,
-  PenLine,
-  Pilcrow,
   Plus,
   Quote,
-  Repeat2,
   Replace,
+  Scale,
+  Scissors,
   ShieldCheck,
+  SlidersHorizontal,
   SpellCheck,
   Split,
   Type,
   Undo2,
   VolumeX,
+  WrapText,
 } from "lucide-react";
 import {
   Fragment,
@@ -387,7 +388,7 @@ const LocalProfileCard = ({
   >
     <SettingRow
       settingKey="local-style-profile"
-      icon={<Palette {...settingGlyphProps} />}
+      icon={<SlidersHorizontal {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Style to tune" />}
       description={
         <FormattedMessage
@@ -412,7 +413,7 @@ const LocalProfileCard = ({
       <>
         <SettingRow
           settingKey="local-style-name"
-          icon={<PenLine {...settingGlyphProps} />}
+          icon={<IdCard {...settingGlyphProps} />}
           title={<FormattedMessage defaultMessage="Name" />}
           control={
             <LocalProfileNameField
@@ -594,7 +595,7 @@ const LocalCorrectionsCard = ({
   <SettingCard surface="flat">
     <SettingRow
       settingKey="local-style-strictness"
-      icon={<ShieldCheck {...settingGlyphProps} />}
+      icon={<Scale {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Correction strictness" />}
       description={
         // Both option names come from the labels the select renders, so a
@@ -645,7 +646,7 @@ const LocalCorrectionsCard = ({
     />
     <SettingToggleRow
       settingKey="local-style-stutters"
-      icon={<Repeat2 {...settingGlyphProps} />}
+      icon={<Scissors {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Remove stutters" />}
       description={
         <FormattedMessage defaultMessage="Repeated words and abandoned phrases." />
@@ -801,7 +802,7 @@ const LocalWritingCard = ({
   <SettingCard surface="flat">
     <SettingRow
       settingKey="local-style-output"
-      icon={<FileText {...settingGlyphProps} />}
+      icon={<FileOutput {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Output" />}
       description={
         <FormattedMessage defaultMessage="Set by the style. Only the options it reads are shown." />
@@ -839,7 +840,7 @@ const LocalWritingCard = ({
     />
     <SettingRow
       settingKey="local-style-concision"
-      icon={<Minimize2 {...settingGlyphProps} />}
+      icon={<ListMinus {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Concision" />}
       description={
         <FormattedMessage defaultMessage="Remove redundant phrasing without dropping meaning." />
@@ -916,7 +917,7 @@ const LocalWritingCard = ({
     />
     <SettingRow
       settingKey="local-style-spelling-variant"
-      icon={<Globe {...settingGlyphProps} />}
+      icon={<MapPin {...settingGlyphProps} />}
       title={<FormattedMessage defaultMessage="Regional spelling" />}
       description={
         <FormattedMessage defaultMessage="American or British conventions." />
@@ -950,7 +951,7 @@ const LocalWritingCard = ({
     {format === "prose" && (
       <SettingRow
         settingKey="local-style-paragraphs"
-        icon={<Pilcrow {...settingGlyphProps} />}
+        icon={<WrapText {...settingGlyphProps} />}
         title={<FormattedMessage defaultMessage="Paragraphs" />}
         description={
           <FormattedMessage defaultMessage="Where line breaks fall in prose." />

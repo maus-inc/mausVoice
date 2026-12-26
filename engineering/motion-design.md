@@ -139,6 +139,49 @@ in place, which is how a visible subtitle once went `inert` while it was still o
 - Do not animate a property that triggers layout on every frame when a transform will
   do. `riseVariants` animates `y` and `scale`, not `top` and `height`.
 
+## Native pill drag
+
+The pill is the only surface that follows a pointer for a living, so it carries the
+clearest version of the rules above. `packages/rust_pill_shared/src/edge.rs` holds two
+maps and `drag.rs` holds one spring.
+
+`drag_point` is the held map: 1:1 with the pointer until the last 12px before an edge,
+where a rubber band runs from `EDGE_REST_GAP` 12px down to `EDGE_DRAG_FLOOR` 6px with
+unit slope at the line and an asymptote at the floor. A pointer on the screen boundary
+puts the window about 6.2px from the edge for a press starting at the resting line (`12 - 6 * tanh(12 / 6)`, the rubber band of `drag_side` at the boundary). A press that
+begins inside this band anchors its own position-only map to the displayed origin:
+movement away follows the grab offset, and movement toward the edge approaches the
+same floor. This prevents a jump when a new press interrupts release settling.
+`rest_point` is where a pill belongs: at least 12px from each exposed edge, _when the axis has
+room for it_. A line needs one `EDGE_REST_GAP` per exposed side, so an axis with two
+exposed edges needs at least 24px of _footprint-adjusted origin span_, and below that the
+two resting lines cannot both exist: `rest_axis_between_edges` falls back to a hard clamp
+between the edges rather than pushing the pill past the far one to honour a line that does
+not fit. (An axis that fits the gaps exactly still has room: the two lines meet in the
+middle.) The held map follows the same rule on `drag_point`: on a span too narrow for
+both gaps the rubber band gives way to the hard clamp, so the pill can reach the edge
+instead of keeping the 6px floor. Footprint-adjusted means the pill's own extent is already subtracted, so the span
+is the range the pill's _origin_ may occupy, not the work area itself -- applying the
+pill's width to the check a second time is the easy mistake here.
+
+There is no positional spring while held: a stationary pointer leaves the native
+window stationary, and moving into free space tracks the grab offset immediately.
+The position-dependent edge map still constrains exposed edges, but open seams do
+not resist. On release, the bounded critically damped settle at
+`SETTLE_STIFFNESS` 220 moves toward `rest_point`. Reduced motion snaps the release.
+
+Build the binary first, so the capture uses the current source. `record` runs the existing
+`target/release` binary and does not rebuild it:
+
+```bash
+node scripts/verify/pill-harness.mjs build
+node scripts/verify/pill-harness.mjs record docs/visual-verification/pill-scenarios/drag-to-edge.json
+```
+
+The record command drives a drag with real pointer events on a headless display, which covers the
+single-display case. It cannot change the display under the pill, so the multi-monitor
+cases still need a real screen.
+
 ## Review checklist
 
 Before calling motion work done:
@@ -150,6 +193,7 @@ Before calling motion work done:
 - [ ] Frequent and keyboard-driven surfaces stayed immediate
 - [ ] A hover-only affordance has a resting state under `noHoverQuery`
 - [ ] The motion is interruptible and retraces on reversal
+- [ ] Held drags track the grab offset directly outside exposed-edge constraints; only release settling moves the native window with a spring
 - [ ] `motion.test.ts` and `motion.noHover.test.ts` still pass, and a new token has a new test
 
 ## Skill routing for motion

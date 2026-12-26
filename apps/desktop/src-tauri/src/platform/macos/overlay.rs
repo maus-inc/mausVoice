@@ -118,7 +118,23 @@ pub fn try_create_native_overlays(
         sender: Mutex::new(Some(in_tx)),
         delivery_failed: AtomicBool::new(false),
     });
-    app.manage(pill);
+    // The app may have asked for a choice before this pill existed. Apply it now. The
+    // snapshot, the sends and publication stay under one delivery so a choice made in
+    // between is either in this snapshot or is sent to the managed pill after it.
+    crate::pill_preferences::with_delivery(|| {
+        let remembered = crate::pill_preferences::snapshot();
+        if let Some(enabled) = remembered.boundary_deformation {
+            if let Err(err) = pill.send(InMessage::BoundaryDeformation { enabled }) {
+                log::warn!("Failed to replay the saved boundary preference: {err}");
+            }
+        }
+        if let Some(style) = remembered.loading_indicator {
+            if let Err(err) = pill.send(InMessage::LoadingIndicator { style }) {
+                log::warn!("Failed to replay the saved loading indicator: {err}");
+            }
+        }
+        app.manage(pill);
+    });
 
     start_out_reader(app.clone(), out_rx);
 
@@ -183,14 +199,33 @@ pub fn notify_pill_placement(_app: &tauri::AppHandle, placement: &str) {
     log::debug!("Pill placement preference received: {placement}");
 }
 
+/// Sends the window-boundary preference to the in-process macOS pill.
+pub fn notify_pill_boundary_deformation(
+    app: &tauri::AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    // Remembered even with no pill, so a pill that starts later applies it.
+    crate::pill_preferences::with_delivery(|| {
+        crate::pill_preferences::remember_boundary_deformation(enabled);
+        match app.try_state::<std::sync::Arc<MacosPill>>() {
+            Some(pill) => pill.send(InMessage::BoundaryDeformation { enabled }),
+            None => Ok(()),
+        }
+    })
+}
+
 /// Sends the loading indicator choice to the in-process macOS pill. The pill
 /// applies it on its next frame, so a change needs no restart.
-pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {
-    if let Some(pill) = app.try_state::<std::sync::Arc<MacosPill>>() {
-        pill.send_or_log(InMessage::LoadingIndicator {
-            style: style.to_string(),
-        });
-    }
+pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) -> Result<(), String> {
+    crate::pill_preferences::with_delivery(|| {
+        crate::pill_preferences::remember_loading_indicator(style);
+        match app.try_state::<std::sync::Arc<MacosPill>>() {
+            Some(pill) => pill.send(InMessage::LoadingIndicator {
+                style: style.to_string(),
+            }),
+            None => Ok(()),
+        }
+    })
 }
 
 /// Logs style info instead of forwarding it: the macOS pill is rendered by

@@ -6,7 +6,9 @@
 //! platform traces the *same* path for the same input rectangle, so the
 //! ring lines up pixel-for-pixel across Linux, macOS and Windows.
 
+pub mod boundary;
 pub mod clock;
+pub mod contour;
 pub mod controls;
 pub mod deform;
 pub mod drag;
@@ -24,9 +26,11 @@ pub mod messages;
 pub mod placement;
 pub mod redraw;
 pub mod restore;
+pub mod review_actions;
 pub mod review_key;
 pub mod spring;
 pub mod stage_label;
+pub mod surface;
 pub mod text_fit;
 
 pub use redraw::{frame_needs_paint, needs_redraw, RedrawLatch, RedrawSignals};
@@ -53,40 +57,85 @@ pub fn rounded_rectangle_perimeter(
     radius: f64,
     arc_steps: RoundedRectArcSteps,
 ) -> Vec<(f64, f64)> {
-    // A zero or negative radius collapses to a plain rectangle; cap the
-    // radius at half the shortest side so the arcs never overlap.
-    let r = radius.max(0.0).min(w.min(h) * 0.5);
+    let (radius, steps) = rounded_perimeter_parameters(w, h, radius, arc_steps);
+    let mut path = Vec::with_capacity(steps * 4 + 5);
+    visit_rounded_perimeter(x, y, w, h, radius, steps, |point| path.push(point));
+    path
+}
+
+fn rounded_perimeter_parameters(
+    w: f64,
+    h: f64,
+    radius: f64,
+    arc_steps: RoundedRectArcSteps,
+) -> (f64, usize) {
+    let radius = radius.max(0.0).min(w.min(h) * 0.5);
     let steps = match arc_steps {
-        RoundedRectArcSteps::Auto => ((r * 0.75).ceil() as usize).clamp(6, 24),
+        RoundedRectArcSteps::Auto => ((radius * 0.75).ceil() as usize).clamp(6, 24),
         RoundedRectArcSteps::Exact(n) => n.max(1),
     };
+    (radius, steps)
+}
 
-    let mut path: Vec<(f64, f64)> = Vec::with_capacity(steps * 4 + 5);
-
-    let corner = |cx: f64, cy: f64, from: f64, path: &mut Vec<(f64, f64)>| {
+fn visit_rounded_perimeter(
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radius: f64,
+    steps: usize,
+    mut visit: impl FnMut((f64, f64)),
+) {
+    fn corner(
+        cx: f64,
+        cy: f64,
+        from: f64,
+        radius: f64,
+        steps: usize,
+        visit: &mut impl FnMut((f64, f64)),
+    ) {
         for i in 1..=steps {
             let angle = from + (i as f64 / steps as f64) * FRAC_PI_2;
-            path.push((cx + angle.cos() * r, cy + angle.sin() * r));
+            visit((cx + angle.cos() * radius, cy + angle.sin() * radius));
         }
-    };
-
-    // Top edge, left -> right (start point doubles as the progress origin).
-    // Always emit both endpoints; consumers already tolerate zero-length segments.
-    path.push((x + r, y));
-    path.push((x + w - r, y));
-    // Top-right corner (-90deg -> 0deg), then the right edge.
-    corner(x + w - r, y + r, -FRAC_PI_2, &mut path);
-    path.push((x + w, y + h - r));
-    // Bottom-right corner (0deg -> 90deg), then the bottom edge, right -> left.
-    corner(x + w - r, y + h - r, 0.0, &mut path);
-    path.push((x + r, y + h));
-    // Bottom-left corner (90deg -> 180deg), then the left edge.
-    corner(x + r, y + h - r, FRAC_PI_2, &mut path);
-    path.push((x, y + r));
-    // Top-left corner (180deg -> 270deg) - closes back at the start point.
-    corner(x + r, y + r, std::f64::consts::PI, &mut path);
-
-    path
+    }
+    visit((x + radius, y));
+    visit((x + w - radius, y));
+    corner(
+        x + w - radius,
+        y + radius,
+        -FRAC_PI_2,
+        radius,
+        steps,
+        &mut visit,
+    );
+    visit((x + w, y + h - radius));
+    corner(
+        x + w - radius,
+        y + h - radius,
+        0.0,
+        radius,
+        steps,
+        &mut visit,
+    );
+    visit((x + radius, y + h));
+    corner(
+        x + radius,
+        y + h - radius,
+        FRAC_PI_2,
+        radius,
+        steps,
+        &mut visit,
+    );
+    visit((x, y + radius));
+    corner(
+        x + radius,
+        y + radius,
+        std::f64::consts::PI,
+        radius,
+        steps,
+        &mut visit,
+    );
 }
 
 /// Cumulative linear distances along a polygon produced by
@@ -97,14 +146,20 @@ pub fn rounded_rectangle_perimeter(
 /// and `total_len` is the total perimeter length.
 pub fn path_distances(path: &[(f64, f64)]) -> (Vec<f64>, f64) {
     let mut distances = Vec::with_capacity(path.len());
+    let total = write_path_distances(path, &mut distances);
+    (distances, total)
+}
+
+fn write_path_distances(path: &[(f64, f64)], distances: &mut Vec<f64>) -> f64 {
+    distances.clear();
+    distances.reserve(path.len());
     distances.push(0.0);
     for i in 1..path.len() {
         let dx = path[i].0 - path[i - 1].0;
         let dy = path[i].1 - path[i - 1].1;
         distances.push(distances[i - 1] + (dx * dx + dy * dy).sqrt());
     }
-    let total = distances.last().copied().unwrap_or(0.0);
-    (distances, total)
+    distances.last().copied().unwrap_or(0.0)
 }
 
 /// Whether a pill-body click may emit interaction feedback and dispatch its
@@ -938,7 +993,7 @@ pub fn ease_out_expo(t: f64) -> f64 {
     }
 }
 
-fn lerp(a: f64, b: f64, t: f64) -> f64 {
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
@@ -1171,6 +1226,34 @@ pub struct RingPaintInput<'a> {
     pub pill_radius: f64,
     pub hold_delay: f64,
     pub hold_duration: f64,
+    /// Optional already-transformed body for a non-affine ring frame.
+    pub body: Option<&'a boundary::BodyPlan>,
+}
+
+/// Body silhouette and the geometry needed to reproduce the ring's start and
+/// distance from it. Borrowed for a single frame, never stored in ring state.
+struct RingAttachment<'a> {
+    outline: &'a contour::Contour,
+    angle: f64,
+    outset: f64,
+}
+
+impl<'a> RingAttachment<'a> {
+    fn new(body: &'a boundary::BodyPlan, outset: f64) -> Option<Self> {
+        let angle = (-body.height / 2.0).atan2(body.radius - body.width / 2.0);
+        if !outset.is_finite()
+            || outset < 0.0
+            || !angle.is_finite()
+            || body.outline.points().len() < 3
+        {
+            return None;
+        }
+        Some(Self {
+            outline: &body.outline,
+            angle,
+            outset,
+        })
+    }
 }
 
 impl RingPaint {
@@ -1210,8 +1293,23 @@ impl RingPaint {
         let oh = input.pill_h + inset * 2.0;
         let r = (input.pill_radius + inset).min(oh / 2.0);
 
-        let path = rounded_rectangle_perimeter(ox, oy, ow, oh, r, RoundedRectArcSteps::Auto);
-        let (distances, total_len) = path_distances(&path);
+        let RingBuffers {
+            mut path,
+            mut distances,
+        } = std::mem::take(&mut *input.ring.paint_buffers.borrow_mut());
+        let attachment = input.body.and_then(|body| RingAttachment::new(body, inset));
+        if let Some(attached) = attachment {
+            attached
+                .outline
+                .write_outset_path(attached.outset, attached.angle, &mut path);
+        } else {
+            path.clear();
+            let (radius, steps) =
+                rounded_perimeter_parameters(ow, oh, r, RoundedRectArcSteps::Auto);
+            path.reserve(steps * 4 + 5);
+            visit_rounded_perimeter(ox, oy, ow, oh, radius, steps, |point| path.push(point));
+        }
+        let total_len = write_path_distances(&path, &mut distances);
         let head_len = total_len * progress.clamp(0.0, 1.0);
 
         Some(Self {
@@ -1244,26 +1342,62 @@ impl RingPaint {
     /// `delay` selects the leading halo (`0.0`) or the trailing echo
     /// ([`RING_PULSE_ECHO_DELAY`]); the echo is half strength.
     pub fn pulse_halo(&self, delay: f64) -> Option<RingHalo> {
+        self.pulse_halo_attached(delay, None)
+    }
+
+    fn pulse_parameters(&self, delay: f64) -> Option<(f64, f64, f64)> {
         let tt = ((self.pulsing - delay) / (1.0 - delay)).clamp(0.0, 1.0);
         if tt <= 0.0 {
             return None;
         }
         let eased = ease_out_cubic(tt);
-        let spread = RING_PULSE_SPREAD * eased;
-        let path = rounded_rectangle_perimeter(
-            self.ox - spread,
-            self.oy - spread,
-            self.ow + spread * 2.0,
-            self.oh + spread * 2.0,
-            self.r + spread,
-            RoundedRectArcSteps::Auto,
-        );
         let echo = if delay > 0.0 { 0.5 } else { 1.0 };
-        Some(RingHalo {
-            path,
-            width: 2.2 + (0.5 - 2.2) * eased,
-            alpha: RING_PULSE_ALPHA * (1.0 - eased).powf(1.8) * echo,
-        })
+        Some((
+            RING_PULSE_SPREAD * eased,
+            2.2 + (0.5 - 2.2) * eased,
+            RING_PULSE_ALPHA * (1.0 - eased).powf(1.8) * echo,
+        ))
+    }
+
+    fn visit_halo_path(
+        &self,
+        spread: f64,
+        attachment: Option<&RingAttachment<'_>>,
+        visit: impl FnMut((f64, f64)),
+    ) {
+        if let Some(attached) = attachment {
+            attached
+                .outline
+                .visit_outset_path(attached.outset + spread, attached.angle, visit);
+        } else {
+            let (x, y) = (self.ox - spread, self.oy - spread);
+            let (w, h) = (self.ow + spread * 2.0, self.oh + spread * 2.0);
+            let (radius, steps) =
+                rounded_perimeter_parameters(w, h, self.r + spread, RoundedRectArcSteps::Auto);
+            visit_rounded_perimeter(x, y, w, h, radius, steps, visit);
+        }
+    }
+
+    fn pulse_halo_attached(
+        &self,
+        delay: f64,
+        attachment: Option<&RingAttachment<'_>>,
+    ) -> Option<RingHalo> {
+        let (spread, width, alpha) = self.pulse_parameters(delay)?;
+        let capacity = if attachment.is_some() {
+            contour::CONTOUR_SAMPLES + 2
+        } else {
+            let (_, steps) = rounded_perimeter_parameters(
+                self.ow + spread * 2.0,
+                self.oh + spread * 2.0,
+                self.r + spread,
+                RoundedRectArcSteps::Auto,
+            );
+            steps * 4 + 5
+        };
+        let mut path = Vec::with_capacity(capacity);
+        self.visit_halo_path(spread, attachment, |point| path.push(point));
+        Some(RingHalo { path, width, alpha })
     }
 }
 
@@ -1311,6 +1445,16 @@ pub fn paint_ring<P: RingPainter>(
     points: &mut Vec<(f64, f64, f64)>,
     outline: (f64, f64, f64),
 ) {
+    paint_ring_attached(painter, plan, points, outline, None);
+}
+
+fn paint_ring_attached<P: RingPainter>(
+    painter: &mut P,
+    plan: &RingPaint,
+    points: &mut Vec<(f64, f64, f64)>,
+    outline: (f64, f64, f64),
+    attachment: Option<&RingAttachment<'_>>,
+) {
     if plan.alpha > 0.0 {
         paint_outline(painter, &plan.path, outline, 0.085 * plan.alpha, 1.0);
     }
@@ -1321,8 +1465,20 @@ pub fn paint_ring<P: RingPainter>(
 
     if plan.pulsing > 0.0 {
         for delay in [0.0, RING_PULSE_ECHO_DELAY] {
-            if let Some(halo) = plan.pulse_halo(delay) {
-                paint_outline(painter, &halo.path, outline, halo.alpha, halo.width);
+            if let Some((spread, width, alpha)) = plan.pulse_parameters(delay) {
+                let mut started = false;
+                plan.visit_halo_path(spread, attachment, |(x, y)| {
+                    if !started {
+                        painter.begin_stroke([outline.0, outline.1, outline.2, alpha], width);
+                        painter.move_to(x, y);
+                        started = true;
+                    } else {
+                        painter.line_to(x, y);
+                    }
+                });
+                if started {
+                    painter.stroke();
+                }
             }
         }
     }
@@ -1441,12 +1597,45 @@ pub fn paint_ring_frame<P: RingPainter, H: RingHost + ?Sized>(
 ) -> bool {
     let inflate = host.inflate();
     let radius = pill_radius(pill.w, pill.h, inflate);
-    let Some(plan) = host.ring_paint(pill, radius, LONG_PRESS_HOLD_DELAY, LONG_PRESS_DURATION)
-    else {
+    let Some(plan) = host.ring_paint(
+        pill,
+        radius,
+        LONG_PRESS_HOLD_DELAY,
+        LONG_PRESS_DURATION,
+        None,
+    ) else {
         return false;
     };
     let mut points = host.ring_points().borrow_mut();
     paint_ring(painter, &plan, &mut points, outline);
+    host.ring().recycle_paint_buffers(plan);
+    true
+}
+
+/// Paint a ring around the already-transformed body contour, including its
+/// travelling head and both pulse halos. Use the ordinary [`paint_ring_frame`]
+/// for rest/box-only frames to preserve the existing resting appearance.
+pub fn paint_ring_frame_on_body<P: RingPainter, H: RingHost + ?Sized>(
+    painter: &mut P,
+    host: &H,
+    pill: PillRect,
+    body: &boundary::BodyPlan,
+    outline: (f64, f64, f64),
+) -> bool {
+    let radius = pill_radius(pill.w, pill.h, host.inflate());
+    let Some(plan) = host.ring_paint(
+        pill,
+        radius,
+        LONG_PRESS_HOLD_DELAY,
+        LONG_PRESS_DURATION,
+        Some(body),
+    ) else {
+        return false;
+    };
+    let attachment = RingAttachment::new(body, pill.x - plan.ox);
+    let mut points = host.ring_points().borrow_mut();
+    paint_ring_attached(painter, &plan, &mut points, outline, attachment.as_ref());
+    host.ring().recycle_paint_buffers(plan);
     true
 }
 
@@ -2075,18 +2264,154 @@ pub trait RingSink {
     fn set_arm_pulse(&self, value: f64);
 }
 
-/// Total hold time before the drag gesture arms. Tuned to the 350-600ms band so
-/// the gesture feels deliberate without making the user wait.
+/// Total hold time after which a still hand arms the drag. Tuned to the
+/// 350-600ms band so the gesture feels deliberate without making the user wait.
+///
+/// It is not a gate in front of the drag: a press that moves is a drag already
+/// at [`DRAG_SLOP`], and the hold is the forgiving way in for a hand that lands
+/// and stays put before pulling.
 pub const LONG_PRESS_DURATION: f64 = 0.45;
 
 /// Grace period before any long-press affordance is drawn. A normal click is
 /// far shorter than this, so quick taps never flash the progress outline.
 pub const LONG_PRESS_HOLD_DELAY: f64 = 0.12;
 
-/// Distance the pointer may travel before the hold stops counting as a press. A
-/// normal click stays far inside this, so a small hand tremor never cancels the
-/// ring.
-pub const LONG_PRESS_MOVE_THRESHOLD: f64 = 8.0;
+/// Distance a press may travel before it is a drag rather than a click.
+///
+/// Eight pixels is the slop GTK itself uses to tell its own drags from clicks,
+/// and it is far more than a hand holding a mouse button still. Past it the
+/// gesture is a drag on every platform, armed there and then instead of waiting
+/// for [`LONG_PRESS_DURATION`]: pressing the pill and pushing it is the everyday
+/// way to move it, and a hand that is still travelling at 200ms has not made a
+/// mistake.
+pub const DRAG_SLOP: f64 = 8.0;
+
+/// Whether a press that started at `start` and is now at `now` has travelled far
+/// enough to be a drag. Both points are in the same space, which each platform
+/// picks (window coordinates), so only the distance matters here.
+pub fn moved_past_drag_slop(start: (f64, f64), now: (f64, f64)) -> bool {
+    let dx = now.0 - start.0;
+    let dy = now.1 - start.1;
+    dx * dx + dy * dy > DRAG_SLOP * DRAG_SLOP
+}
+
+/// Whether a release should run the click action for the press that ended here.
+///
+/// Two separate things can withdraw a click, and they are not the same test:
+///
+/// * the gesture armed as a drag, in which case the release is the end of a drag
+///   and not a click at all; and
+/// * a press that began on the pill body travelled past [`DRAG_SLOP`] but was
+///   released before the frame tick that would have armed it. A fast flick can
+///   begin and end between two ticks, so the tick never runs and the gesture is
+///   still unarmed at release time -- but the user dragged, and firing the click
+///   would run the action at the end of a gesture they do not think of as a
+///   click.
+///
+/// Every platform had the first check and only the first, so all three could
+/// fire a click at the end of a fast drag. Testing the distance as well makes
+/// the release agree with the press that produced it, whichever tick it landed
+/// between.
+///
+/// The distance test only applies when the press began on the body, which the
+/// caller reports as `began_on_body`. The press origin the adapters keep is the
+/// body press origin: it is written in the same branch that sets `pointer_down`,
+/// and those platforms record it only for presses that started on the body. A
+/// control such as Pause or the style selector is pressed outside the body and
+/// never records one, so its origin still holds the previous body press or the
+/// `(0, 0)` initial value. Measuring a control release from that point would
+/// compare it against an unrelated press and could withdraw a click on a control
+/// that never moved. A control press cannot arm a drag at all, so it has nothing
+/// to withhold and the distance test is not asked of it.
+///
+/// `start` and `now` are the same pair [`moved_past_drag_slop`] takes, in the
+/// caller's own fixed space. If a body endpoint is unknown or non-finite, the
+/// distance cannot authorize a click; control presses do not need body coordinates.
+pub fn release_is_a_click(
+    armed_as_drag: bool,
+    cancelled: bool,
+    began_on_body: bool,
+    start: (f64, f64),
+    now: (f64, f64),
+) -> bool {
+    let unknown_body_point = began_on_body
+        && !(start.0.is_finite() && start.1.is_finite() && now.0.is_finite() && now.1.is_finite());
+    !(armed_as_drag
+        || cancelled
+        || unknown_body_point
+        || began_on_body && moved_past_drag_slop(start, now))
+}
+
+/// What a press may do about dragging: move the pill, or only click.
+///
+/// Three states rather than a bool, because the release has to tell "this press
+/// could have been a drag and was refused" from "this press was never a drag at
+/// all". Only the first is a gesture to cancel.
+///
+/// A press that opens while the pill cannot be dragged -- the take is running, the
+/// pill is paused, a panel owns the surface -- is *click-only*. That click is how
+/// the user stops a recording or resumes a paused one, and it has to keep working:
+/// a slow press spans several frame ticks, and the tick used to read "cannot drag"
+/// as "cancel the gesture", so the same click stopped the take when it was quick and
+/// did nothing when it was slow. Nothing was refused, because nothing was offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PressArm {
+    /// The press began on the body while a drag was available.
+    Eligible,
+    /// The press began on the body, but no drag was on offer then.
+    ClickOnly,
+    /// The press was not on the body, so only a control can answer it.
+    NotOnBody,
+}
+
+/// Whether a held press may still turn into a drag.
+///
+/// Answers the same way as [`refuses_the_click`] for every arm: only `Eligible` may
+/// still become a drag, and `NotOnBody` cannot, for the same reason it is never refused
+/// there. Spelled as its own predicate because the two call sites that matter -- GTK's `tick_long_press` and AppKit's
+/// equivalent -- were each asking "is a drag available *now*" instead, which is a
+/// different question. A press that opened during a take is `ClickOnly`, and if the take
+/// ends under the still hand the phase is Idle by the next tick, so "available now" says
+/// yes and the hold arms a drag over a press that was always going to be a click. The
+/// click is then suppressed and the pill moves instead.
+pub fn may_still_arm_a_drag(arm: PressArm) -> bool {
+    arm == PressArm::Eligible
+}
+
+/// Whether a held press should advertise a drag with a closed-hand cursor.
+/// An active drag owns the pointer; an unarmed press can promise a drag only
+/// while its original offer and current ability to arm both remain valid.
+pub fn held_drag_cursor(dragging: bool, pending: bool, arm: PressArm, available: bool) -> bool {
+    dragging || (pending && may_still_arm_a_drag(arm) && available)
+}
+
+/// Whether a press that the tick can no longer drag is a gesture to cancel.
+///
+/// The tick that finds the pill undraggable used to cancel unconditionally, which
+/// suppressed a click that was never a drag -- the ordinary press that stops a take.
+/// The answer depends on what the press was offered, not on what the pill can do now.
+pub fn refuses_the_click(arm: PressArm) -> bool {
+    arm == PressArm::Eligible
+}
+
+impl Default for PressArm {
+    /// The arm that cancels nothing. A state struct that derives `Default` starts
+    /// here, and every press overwrites it before any release can read it.
+    fn default() -> Self {
+        Self::NotOnBody
+    }
+}
+
+impl PressArm {
+    /// What a press starting with this drag availability is.
+    pub fn for_press(on_body: bool, dragging_available: bool) -> Self {
+        match (on_body, dragging_available) {
+            (false, _) => Self::NotOnBody,
+            (true, true) => Self::Eligible,
+            (true, false) => Self::ClickOnly,
+        }
+    }
+}
 
 /// How far the long-press outline has filled, from 0 to 1.
 ///
@@ -2126,6 +2451,12 @@ pub struct RingFrame {
     pub cleared: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+struct RingBuffers {
+    path: Vec<(f64, f64)>,
+    distances: Vec<f64>,
+}
+
 /// The long-press ring and the locate replay, as one shared record.
 ///
 /// Each pill crate used to hold these eight `Cell`s itself and drive them from
@@ -2148,6 +2479,7 @@ pub struct RingState {
     /// animate, and a locate is the one indication whose whole content is the
     /// outline, so it still shows, just without motion.
     locate_still: Cell<bool>,
+    paint_buffers: RefCell<RingBuffers>,
 }
 
 impl Default for RingState {
@@ -2164,6 +2496,7 @@ impl Default for RingState {
             locate_active: Cell::new(false),
             locate_elapsed: Cell::new(0.0),
             locate_still: Cell::new(false),
+            paint_buffers: RefCell::new(RingBuffers::default()),
         }
     }
 }
@@ -2171,6 +2504,28 @@ impl Default for RingState {
 impl RingState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn recycle_paint_buffers(&self, plan: RingPaint) {
+        let RingPaint {
+            mut path,
+            mut distances,
+            ..
+        } = plan;
+        path.clear();
+        distances.clear();
+        // Custom hosts can return arbitrary plans. Do not retain an unbounded
+        // allocation on the pill state when the native path has a fixed limit.
+        const MAX_CACHED_POINTS: usize = (contour::CONTOUR_SAMPLES + 2) * 2;
+        let mut buffers = self.paint_buffers.borrow_mut();
+        if path.capacity() <= MAX_CACHED_POINTS && path.capacity() > buffers.path.capacity() {
+            buffers.path = path;
+        }
+        if distances.capacity() <= MAX_CACHED_POINTS
+            && distances.capacity() > buffers.distances.capacity()
+        {
+            buffers.distances = distances;
+        }
     }
 
     pub fn alpha(&self) -> f64 {
@@ -2607,6 +2962,7 @@ pub trait RingHost {
         pill_radius: f64,
         hold_delay: f64,
         hold_duration: f64,
+        body: Option<&boundary::BodyPlan>,
     ) -> Option<RingPaint>;
 }
 
@@ -2701,6 +3057,7 @@ macro_rules! impl_ring_host {
                 pill_radius: f64,
                 hold_delay: f64,
                 hold_duration: f64,
+                body: Option<&$crate::boundary::BodyPlan>,
             ) -> Option<$crate::RingPaint> {
                 $crate::RingPaint::resolve(&$crate::RingPaintInput {
                     ring: &self.ring,
@@ -2720,6 +3077,7 @@ macro_rules! impl_ring_host {
                     pill_radius,
                     hold_delay,
                     hold_duration,
+                    body,
                 })
             }
         }
@@ -2770,6 +3128,219 @@ pub fn pulse_armed() -> f64 {
 /// True while a confirmation pulse is running, given a raw `arm_pulse`.
 pub fn pulse_is_running(arm_pulse: f64) -> bool {
     arm_pulse >= 0.0
+}
+
+/// The part of a repaint gate the three backends answered identically.
+///
+/// Each crate used to spell this out in its own `needs_frame`/`needs_redraw`: four
+/// separate guards for the ring, the flame, the banner and the transcript, then one
+/// array of spring velocities scanned for a non-zero. Twenty-five lines of that were
+/// byte-identical between GTK and macOS, and the Windows copy differed only in whether
+/// it listed one spring, so the rule was stated three times and could drift three ways.
+///
+/// The host methods are the terms whose *predicates* already match. Springs a crate has
+/// and another does not stay out of this trait, so a backend still lists its own in
+/// `extra_velocity`. That is an honest split: the shared predicate answers everything
+/// the three agree on, and the trait cannot name a field one backend does not have.
+pub trait VisibleMotion {
+    fn phase_busy(&self) -> bool;
+    fn assistant_busy(&self) -> bool;
+    fn gesture_busy(&self) -> bool;
+    /// `ring.alpha()`, non-zero while the press or locate outline is up.
+    fn ring_alpha(&self) -> f64;
+    /// `ring.arm_t()`, the arm-confirmation halo.
+    fn ring_arm_t(&self) -> f64;
+    fn arm_pulse(&self) -> f64;
+    fn flame_active(&self) -> bool;
+    fn fireworks_active(&self) -> bool;
+    fn flash_visible(&self) -> bool;
+    fn flash_blue_active(&self) -> bool;
+    fn transcript_opacity(&self) -> f64;
+    fn transcript_has_message(&self) -> bool;
+    /// The selector's blend, which is its own spring.
+    fn blend_velocity(&self) -> f64;
+
+    /// Whether a reduced-motion blend jump moved the selector since it was last drawn.
+    ///
+    /// Defaulted rather than required so a host that does not place a selector -- or a
+    /// test double that does not care -- compiles unchanged, and answers the safe way.
+    fn selector_jumped(&self) -> bool {
+        false
+    }
+    /// A display seam still easing, or a boundary shape that differs from the one on
+    /// screen or is still settling.
+    fn shape_moving(&self) -> bool;
+    /// Velocities of the springs this backend's tick advances and no other backend has.
+    fn extra_velocity(&self) -> f64 {
+        0.0
+    }
+
+    /// A backend's own sticky "this surface is stale" flags.
+    ///
+    /// Spring motion answers "is something moving"; it cannot answer "did something stop
+    /// moving", and the frame that clears the last of a gesture is exactly that case. The
+    /// shared ring reports the moment it stops pulsing through `ring_cleared`, and a
+    /// surface that only repaints on motion has to be marked stale by hand there or the
+    /// last painted state lingers as a ghost. Each backend lists its flags in
+    /// `impl_visible_motion!`: GTK and macOS `stale`, Windows `dirty`. The default is
+    /// `false` for a host that has none.
+    fn extra_motion(&self) -> bool {
+        false
+    }
+
+    /// Whether the press clock is still easing the compression back.
+    ///
+    /// The press dip decays on its own schedule with no spring velocity to report, so
+    /// without this term the restore after a click would freeze at the last painted
+    /// frame. The threshold is 1e-5 of scale, below anything the eye reads; the frame
+    /// that stops above it is the last one repainted, so the restore ends within that
+    /// margin of rest. Defaulted to `false` for hosts with no press clock.
+    fn press_clock_running(&self) -> bool {
+        false
+    }
+}
+
+/// Emit a backend's [`VisibleMotion`] implementation from its spring list.
+///
+/// The accessors below name fields every `PillState` has, with the same types and the
+/// same meaning; only the list of springs a tick advances differs, and that is passed in
+/// rather than written out. `$idle` is likewise supplied by the caller because `Phase`
+/// lives in each renderer's own `ipc` module -- a hard-coded path here would resolve
+/// against this crate, which is exactly what clippy's `crate_in_macro_def` catches.
+/// Hand-writing the impl instead would mean fifteen one-line bodies repeated per
+/// backend, which is the duplication this change exists to remove.
+#[macro_export]
+macro_rules! impl_visible_motion {
+    // `$subtype` is the springs only some backends advance; `$common` is the ones all
+    // three do, so they are listed once here instead of three times at the call sites.
+    ($ty:ty, $idle:expr, [$($subtype:ident),* $(,)?], [$($stale:ident),* $(,)?]) => {
+        impl $crate::VisibleMotion for $ty {
+            fn press_clock_running(&self) -> bool {
+                self.press_feedback.dip(0.0) > 1e-5
+            }
+
+            fn phase_busy(&self) -> bool {
+                // The phase comparison is passed in: `Phase` lives in each renderer's
+                // own `ipc` module, so a path written here would resolve against this
+                // crate instead of the caller's -- which clippy's `crate_in_macro_def`
+                // exists to catch.
+                self.phase.get() != $idle
+            }
+
+            fn assistant_busy(&self) -> bool {
+                self.assistant_active.get() || self.assistant_review.borrow().is_some()
+            }
+
+            fn gesture_busy(&self) -> bool {
+                self.dragging.get()
+                    || self.long_press_active.get()
+                    || self.ring.locate_active()
+            }
+
+            fn ring_alpha(&self) -> f64 {
+                self.ring.alpha()
+            }
+
+            fn ring_arm_t(&self) -> f64 {
+                self.ring.arm_t()
+            }
+
+            fn arm_pulse(&self) -> f64 {
+                self.ring.arm_pulse()
+            }
+
+            fn flame_active(&self) -> bool {
+                self.flame_active.get()
+            }
+
+            fn fireworks_active(&self) -> bool {
+                self.fireworks_active.get()
+            }
+
+            fn flash_visible(&self) -> bool {
+                self.flash_visible.get()
+            }
+
+            fn flash_blue_active(&self) -> bool {
+                self.flash_blue_active.get()
+            }
+
+            fn transcript_opacity(&self) -> f64 {
+                self.transcript_opacity.get()
+            }
+
+            fn transcript_has_message(&self) -> bool {
+                self.transcript_has_message.get()
+            }
+
+            fn blend_velocity(&self) -> f64 {
+                self.selector_placement.borrow().blend_velocity()
+            }
+
+            fn selector_jumped(&self) -> bool {
+                // Reduced motion writes the blend without a spring, so the velocity above
+                // is zero and this is the only evidence the selector moved.
+                self.selector_placement.borrow().jumped()
+            }
+
+            fn extra_motion(&self) -> bool {
+                // Sticky flags, not springs: a backend lists only the ones it has, and a
+                // backend with none compiles the empty disjunction down to `false`.
+                false $(|| self.$stale.get())*
+            }
+
+            fn shape_moving(&self) -> bool {
+                // The two shape sources: a display seam and a window boundary.
+                self.crossing.borrow().animating() || self.boundary.borrow().needs_frame()
+            }
+
+            fn extra_velocity(&self) -> f64 {
+                // The springs this tick advances, summed so the caller asks one
+                // question. Any one still moving is a frame; these are finite, so the
+                // sum of absolute values is zero exactly when every term is.
+                [
+                    $(self.$subtype.get(),)*
+                    self.panel_open_velocity.get(),
+                    self.kb_button_velocity.get(),
+                    self.pause_velocity.get(),
+                    self.cancel_velocity.get(),
+                    self.flash_velocity.get(),
+                    self.inflate_velocity.get(),
+                    self.draw_w_velocity.get(),
+                    self.draw_h_velocity.get(),
+                    self.drag_label_velocity.get(),
+                ]
+                .iter()
+                .fold(0.0, |sum, velocity| sum + velocity.abs())
+            }
+        }
+    };
+}
+
+/// Whether any of the shared, always-visible motion is still running.
+///
+/// Deliberately permissive: a term missed here shows a stale frame, which is worse than
+/// one wasted frame, so anything that moves the canvas belongs in the list. What it must
+/// *not* be is unconditional -- issue #428 rules out a pill that repaints at rest.
+pub fn visible_motion_is_running<H: VisibleMotion + ?Sized>(host: &H) -> bool {
+    host.press_clock_running()
+        || host.extra_motion()
+        || host.selector_jumped()
+        || host.phase_busy()
+        || host.assistant_busy()
+        || host.gesture_busy()
+        || host.ring_alpha() > 0.0
+        || host.ring_arm_t() > 0.0
+        || pulse_is_running(host.arm_pulse())
+        || host.flame_active()
+        || host.fireworks_active()
+        || host.flash_visible()
+        || host.flash_blue_active()
+        || host.transcript_opacity() > 0.001
+        || host.transcript_has_message()
+        || host.blend_velocity() != 0.0
+        || host.shape_moving()
+        || host.extra_velocity() != 0.0
 }
 
 /// Time the locate outline takes to sweep the pill once. It is longer than the
@@ -2922,6 +3493,178 @@ pub fn advance_ring(anim: &mut RingAnim, tick: RingTick, hold_delay: f64) {
 mod tests {
     use super::*;
 
+    /// Flips one term of a [`MotionHost`], so each case below is one line.
+    type MotionSetter = fn(&mut MotionHost);
+
+    /// A host whose every motion term is switched independently, so a gate that reads
+    /// one of them can be told apart from a gate that reads another.
+    #[derive(Default)]
+    struct MotionHost {
+        phase_busy: bool,
+        ring_alpha: f64,
+        transcript_opacity: f64,
+        extra_velocity: f64,
+        extra_motion: bool,
+        selector_jumped: bool,
+        press_clock: bool,
+    }
+
+    impl VisibleMotion for MotionHost {
+        fn phase_busy(&self) -> bool {
+            self.phase_busy
+        }
+
+        fn assistant_busy(&self) -> bool {
+            false
+        }
+
+        fn gesture_busy(&self) -> bool {
+            false
+        }
+
+        fn ring_alpha(&self) -> f64 {
+            self.ring_alpha
+        }
+
+        fn ring_arm_t(&self) -> f64 {
+            0.0
+        }
+
+        fn arm_pulse(&self) -> f64 {
+            PULSE_IDLE
+        }
+
+        fn flame_active(&self) -> bool {
+            false
+        }
+
+        fn fireworks_active(&self) -> bool {
+            false
+        }
+
+        fn flash_visible(&self) -> bool {
+            false
+        }
+
+        fn flash_blue_active(&self) -> bool {
+            false
+        }
+
+        fn transcript_opacity(&self) -> f64 {
+            self.transcript_opacity
+        }
+
+        fn transcript_has_message(&self) -> bool {
+            false
+        }
+
+        fn blend_velocity(&self) -> f64 {
+            0.0
+        }
+
+        fn selector_jumped(&self) -> bool {
+            self.selector_jumped
+        }
+
+        fn shape_moving(&self) -> bool {
+            false
+        }
+
+        fn extra_velocity(&self) -> f64 {
+            self.extra_velocity
+        }
+
+        fn extra_motion(&self) -> bool {
+            self.extra_motion
+        }
+
+        fn press_clock_running(&self) -> bool {
+            self.press_clock
+        }
+    }
+
+    #[test]
+    fn a_still_pill_with_nothing_pending_asks_for_no_frame() {
+        // The premise of the whole repaint gate (issue #428): a pill at rest must not
+        // repaint. If this ever returns true, every term below is meaningless.
+        assert!(!visible_motion_is_running(&MotionHost::default()));
+    }
+
+    #[test]
+    fn each_shared_term_on_its_own_asks_for_a_frame() {
+        let cases: [(&str, MotionSetter); 4] = [
+            ("phase", |h| h.phase_busy = true),
+            ("ring", |h| h.ring_alpha = 0.01),
+            ("transcript", |h| h.transcript_opacity = 0.5),
+            ("spring", |h| h.extra_velocity = -0.25),
+        ];
+        for (name, set) in cases {
+            let mut host = MotionHost::default();
+            set(&mut host);
+            assert!(
+                visible_motion_is_running(&host),
+                "{name} alone should have asked for a frame"
+            );
+        }
+    }
+
+    /// A selector that jumped under reduced motion is the only term asking for a frame,
+    /// and it must stop asking once that frame has been drawn.
+    ///
+    /// This is the gate side of `placement`'s jump term. The term is sticky by design --
+    /// it compares the blend with what was last drawn -- so a backend that never retires
+    /// it reports motion on every tick forever: the pill repaints at frame rate with a
+    /// settled selector and nothing moving, which issue #428 rules out by name. Each
+    /// backend retires it once the frame reaches the surface, not when the frame is
+    /// requested, so a failed paint keeps asking.
+    #[test]
+    fn a_selector_jump_asks_for_one_frame_and_then_stops() {
+        let mut host = MotionHost {
+            selector_jumped: true,
+            ..MotionHost::default()
+        };
+        assert!(
+            visible_motion_is_running(&host),
+            "a reduced-motion jump is the only evidence the selector moved"
+        );
+        // What `note_drawn` does once the frame has been requested.
+        host.selector_jumped = false;
+        assert!(
+            !visible_motion_is_running(&host),
+            "a retired jump must let the gate close again"
+        );
+    }
+
+    #[test]
+    fn a_backend_stale_flag_asks_for_a_frame_with_every_spring_still() {
+        // Windows' `dirty` (like GTK's and macOS's `stale`) is not motion: it is set by the frame
+        // that clears the last of a gesture, and by IPC. A gate that drops it leaves
+        // that frame unpainted, so this fails a gate that only scans velocities --
+        // which is exactly the regression the shared predicate was extracted through.
+        let mut host = MotionHost {
+            extra_motion: true,
+            ..MotionHost::default()
+        };
+        assert!(visible_motion_is_running(&host));
+        host.extra_motion = false;
+        assert!(!visible_motion_is_running(&host));
+    }
+
+    #[test]
+    fn a_press_clock_still_easing_asks_for_a_frame_with_every_spring_still() {
+        // The press dip decays with no spring velocity, so a gate that reads only the
+        // springs stops repainting mid-restore and freezes the compressed pill. The
+        // frame that stops the clock is the last one painted; this fails a predicate
+        // that drops the term.
+        let mut host = MotionHost {
+            press_clock: true,
+            ..MotionHost::default()
+        };
+        assert!(visible_motion_is_running(&host));
+        host.press_clock = false;
+        assert!(!visible_motion_is_running(&host));
+    }
+
     #[test]
     fn default_and_new_start_the_shared_controllers_idle() {
         for controller in [drag::DragController::default(), drag::DragController::new()] {
@@ -3058,6 +3801,218 @@ mod tests {
             assert!(p >= prev - 1e-12, "regressed at t={t}: {p} < {prev}");
             prev = p;
         }
+    }
+
+    #[test]
+    fn held_cursor_follows_the_press_offer_and_the_live_gesture() {
+        use PressArm::{ClickOnly, Eligible, NotOnBody};
+        assert!(held_drag_cursor(false, true, Eligible, true));
+        assert!(!held_drag_cursor(false, true, Eligible, false));
+        assert!(
+            !held_drag_cursor(false, false, Eligible, true),
+            "a refused press cannot arm again"
+        );
+        for arm in [ClickOnly, NotOnBody] {
+            assert!(
+                !held_drag_cursor(false, true, arm, true),
+                "a later idle phase cannot offer a drag to this press"
+            );
+            assert!(!held_drag_cursor(false, true, arm, false));
+        }
+        assert!(
+            held_drag_cursor(true, false, Eligible, false),
+            "an active drag retains ownership even if availability changes"
+        );
+    }
+
+    #[test]
+    fn a_still_hand_never_crosses_the_drag_slop() {
+        // A click with a tremor is still a click: every offset inside the slop
+        // has to stay on the click side, in any direction.
+        for (dx, dy) in [
+            (0.0, 0.0),
+            (DRAG_SLOP, 0.0),
+            (-DRAG_SLOP, 0.0),
+            (0.0, DRAG_SLOP),
+            (DRAG_SLOP * 0.7, DRAG_SLOP * 0.7),
+        ] {
+            assert!(
+                !moved_past_drag_slop((100.0, 100.0), (100.0 + dx, 100.0 + dy)),
+                "({dx}, {dy}) should still be a press"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pushing_hand_crosses_the_drag_slop_in_any_direction() {
+        // The other side of the same line: the drag must not depend on which
+        // way the hand went, and the diagonal is measured as a distance rather
+        // than per axis (8px right and 8px up is 11.3px of travel).
+        for (dx, dy) in [
+            (DRAG_SLOP + 0.5, 0.0),
+            (-(DRAG_SLOP + 0.5), 0.0),
+            (0.0, -(DRAG_SLOP + 0.5)),
+            (DRAG_SLOP * 0.75, DRAG_SLOP * 0.75),
+        ] {
+            assert!(
+                moved_past_drag_slop((100.0, 100.0), (100.0 + dx, 100.0 + dy)),
+                "({dx}, {dy}) should be a drag"
+            );
+        }
+    }
+
+    /// A fast flick that was released before the tick that would have armed it is
+    /// still a drag, so it must not run the click action.
+    ///
+    /// This was the shared defect: all three platforms suppressed the click on
+    /// `dragging` alone, and `dragging` is only set from the frame tick. A press
+    /// that crossed the slop and came up between two ticks was reported as a
+    /// click at the end of a gesture the user made as a drag. The unarmed-but-
+    /// moved case is the one this predicate exists for; the armed case is kept
+    /// beside it so a regression that dropped either check fails here.
+    #[test]
+    fn a_flick_released_before_it_armed_is_not_a_click() {
+        let start = (100.0, 100.0);
+        let gone = (100.0 + DRAG_SLOP * 4.0, 100.0);
+        // The defect: unarmed, not cancelled, on the body, released past the slop.
+        assert!(
+            !release_is_a_click(false, false, true, start, gone),
+            "a release past the slop must not run the click action"
+        );
+        // Armed as a drag, even released where it started -- the tick may have
+        // armed it before any motion was reported to the release handler.
+        assert!(!release_is_a_click(true, false, true, start, start));
+        // Cancelled.
+        assert!(!release_is_a_click(false, true, true, start, start));
+        // And the case that must still click: an unarmed, uncancelled release
+        // that never moved. Without this the predicate could return false always.
+        assert!(release_is_a_click(false, false, true, start, start));
+        // A release inside the slop is a click, not a drag: the slope is symmetric
+        // and the boundary is what `moved_past_drag_slop` already defines.
+        let inside = (100.0 + DRAG_SLOP * 0.5, 100.0);
+        assert!(release_is_a_click(false, false, true, start, inside));
+    }
+
+    #[test]
+    fn an_unknown_body_press_or_release_cannot_authorize_a_click() {
+        let valid = (100.0, 100.0);
+        for unknown in [(f64::NAN, 100.0), (100.0, f64::NAN), (f64::INFINITY, 100.0)] {
+            assert!(!release_is_a_click(false, false, true, unknown, valid));
+            assert!(!release_is_a_click(false, false, true, valid, unknown));
+            // Controls have no recorded body origin; their click still works.
+            assert!(release_is_a_click(false, false, false, unknown, valid));
+        }
+        assert!(release_is_a_click(false, false, true, valid, valid));
+    }
+
+    /// A press that was never offered a drag cannot acquire one by waiting.
+    ///
+    /// The two platform ticks asked "is a drag available *now*" when deciding whether to
+    /// arm. That is a different question from "was this press offered a drag", and the
+    /// gap between them is a take ending under a still hand: the press opened during the
+    /// take as `ClickOnly`, the phase returns to Idle, and "available now" answers yes.
+    #[test]
+    fn a_click_only_press_never_arms_a_drag() {
+        assert!(!may_still_arm_a_drag(PressArm::ClickOnly));
+        assert!(may_still_arm_a_drag(PressArm::Eligible));
+        // A press that was not on the body is not a drag candidate either, whatever the
+        // pill can do now.
+        assert!(!may_still_arm_a_drag(PressArm::NotOnBody));
+        // The two predicates have to answer the same way for every arm, because a tick
+        // and a release decide about one gesture from two sides: a press may still arm a
+        // drag exactly when ending that press is a refusal rather than a click. They are
+        // *not* complements -- both are true for `Eligible` -- and an earlier version of
+        // this test asserted they were, which failed the moment it ran. The real claim is
+        // coincidence, over the whole enum, so a new variant that breaks it fails here.
+        for arm in [PressArm::Eligible, PressArm::ClickOnly, PressArm::NotOnBody] {
+            assert_eq!(
+                may_still_arm_a_drag(arm),
+                refuses_the_click(arm),
+                "arming and click-refusal must agree for {arm:?}"
+            );
+        }
+    }
+
+    /// A press that opens where no drag is on offer is a click, not a refused drag.
+    ///
+    /// The frame tick used to cancel a press on a recording body simply because a
+    /// drag was unavailable. That suppressed a click held across a tick even though
+    /// no drag had been offered. An eligible press that loses its offer is different:
+    /// the release must not turn that refused gesture into a click.
+    #[test]
+    fn a_press_that_could_never_drag_is_not_a_cancelled_gesture() {
+        let start = (100.0, 100.0);
+        // The press that stops a take: on the body, no drag available.
+        let arm = PressArm::for_press(true, false);
+        assert_eq!(arm, PressArm::ClickOnly);
+        // The tick refuses the hold without cancelling the click.
+        let cancelled = refuses_the_click(arm);
+        assert!(!cancelled, "a click-only press must survive the tick");
+        assert!(
+            release_is_a_click(false, cancelled, true, start, start),
+            "the stationary click has to reach the desktop"
+        );
+        // The press that has to stay suppressed: offered a drag, and the pill began
+        // typing under the still hand.
+        let arm = PressArm::for_press(true, true);
+        assert_eq!(arm, PressArm::Eligible);
+        let cancelled = refuses_the_click(arm);
+        assert!(
+            cancelled,
+            "an eligible press that lost the offer is refused"
+        );
+        assert!(
+            !release_is_a_click(false, cancelled, true, start, start),
+            "an unmoved release must not click the body that was just refused"
+        );
+        // A control press is not a body press at all.
+        assert_eq!(PressArm::for_press(false, true), PressArm::NotOnBody);
+        assert_eq!(PressArm::for_press(false, false), PressArm::NotOnBody);
+        assert!(!refuses_the_click(PressArm::NotOnBody));
+        // A flick on a click-only press is still a flick.
+        let gone = (100.0 + DRAG_SLOP * 4.0, 100.0);
+        assert!(!release_is_a_click(false, false, true, start, gone));
+    }
+
+    /// A press that began on a control, not on the body, is never withheld by the
+    /// distance test.
+    ///
+    /// The adapters keep one press origin and they record it only for presses
+    /// that started on the body. A control such as Pause or the style selector is
+    /// pressed outside the body, so the field still holds the previous body
+    /// press, or `(0, 0)` before any body press has happened. Measuring the
+    /// control release from that unrelated point makes a stationary control click
+    /// look like a flick: with `(0, 0)` it is off by the whole screen distance,
+    /// and a click that never moved withdrew the click action. Every control
+    /// click on all three platforms would have been dead.
+    ///
+    /// The distance test therefore only applies to a press that began on the
+    /// body. A control press cannot arm a drag, so nothing needs withholding.
+    #[test]
+    fn a_control_click_is_not_measured_from_the_body_press() {
+        // A control press never writes the origin, so it reads as (0, 0).
+        let unset = (0.0, 0.0);
+        let pause = (412.0, 96.0);
+        // Where an earlier body press left the field: the value a control press
+        // inherits when one has happened before it.
+        let previous_body_press = (100.0, 100.0);
+        assert!(
+            release_is_a_click(false, false, false, unset, pause),
+            "a stationary control click must not be withheld for being far from (0, 0)"
+        );
+        // Even further than the slop from a *previous* body press, which is the
+        // state a body press leaves behind for the next control press.
+        assert!(release_is_a_click(
+            false,
+            false,
+            false,
+            previous_body_press,
+            pause
+        ));
+        // A control gesture is still withheld when it armed or was cancelled:
+        // `began_on_body` only gates the distance term, not the other two.
+        assert!(!release_is_a_click(true, false, false, unset, pause));
+        assert!(!release_is_a_click(false, true, false, unset, pause));
     }
 
     #[test]
@@ -3831,6 +4786,7 @@ mod tests {
             _pill_radius: f64,
             _hold_delay: f64,
             _hold_duration: f64,
+            _body: Option<&boundary::BodyPlan>,
         ) -> Option<RingPaint> {
             // The preference's effect on the painted plan is covered by the
             // locate tests; this host only drives the frame tick.
@@ -5822,6 +6778,7 @@ mod tests {
             pill_radius: 16.0,
             hold_delay: LONG_PRESS_HOLD_DELAY,
             hold_duration: LONG_PRESS_DURATION,
+            body: None,
         }
     }
 
@@ -5829,6 +6786,429 @@ mod tests {
         RingGesture {
             reduced_motion: true,
             ..RingGesture::default()
+        }
+    }
+
+    #[test]
+    fn attached_ring_progress_and_halos_follow_the_deformed_body() {
+        use crate::boundary::{body_plan_for, pill_transform, WindowContact};
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        ring.release_progress.set(0.45);
+        let mut input = paint_input(&ring, true);
+        let legacy_progress = RingPaint::resolve(&input).unwrap().progress;
+        let contact = WindowContact {
+            depth_x: 1.0,
+            toward_x: 1,
+            ..WindowContact::NONE
+        };
+        let transform = pill_transform((1.0, 1.0), contact.influence()).with_lean(0.5, 0.0);
+        let body = body_plan_for(transform, (10.0, 10.0, 120.0, 32.0), 1.0, 0.0, false).unwrap();
+        input.body = Some(&body);
+        let mut plan = RingPaint::resolve(&input).unwrap();
+        plan.pulsing = 0.5;
+        let attachment = RingAttachment::new(&body, input.pill_x - plan.ox).unwrap();
+        assert_eq!(plan.path.len(), crate::contour::CONTOUR_SAMPLES + 2);
+        assert_eq!(plan.path.first(), plan.path.last());
+        assert_eq!(plan.progress, legacy_progress);
+        assert!((plan.head_len - plan.total_len * legacy_progress).abs() < 1e-9);
+        let offset = body.outline.outset(attachment.outset);
+        let start = attachment.angle.rem_euclid(2.0 * std::f64::consts::PI)
+            / (2.0 * std::f64::consts::PI)
+            * crate::contour::CONTOUR_SAMPLES as f64;
+        let index = start.floor() as usize;
+        assert_eq!(
+            plan.path[1],
+            offset.points()[(index + 1) % crate::contour::CONTOUR_SAMPLES]
+        );
+        for delay in [0.0, RING_PULSE_ECHO_DELAY] {
+            let halo = plan.pulse_halo_attached(delay, Some(&attachment)).unwrap();
+            assert_eq!(halo.path.len(), crate::contour::CONTOUR_SAMPLES + 2);
+            assert_eq!(halo.path.first(), halo.path.last());
+            let tt = ((plan.pulsing - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+            let spread = RING_PULSE_SPREAD * ease_out_cubic(tt);
+            let expected = body.outline.outset(attachment.outset + spread);
+            assert_eq!(
+                halo.path[1],
+                expected.points()[(index + 1) % crate::contour::CONTOUR_SAMPLES]
+            );
+            let old = plan.pulse_halo(delay).unwrap();
+            assert_eq!((halo.alpha, halo.width), (old.alpha, old.width));
+        }
+    }
+
+    #[test]
+    fn painter_strokes_both_pulse_halos_on_the_attached_contour() {
+        use crate::boundary::{body_plan_for, pill_transform, WindowContact};
+        #[derive(Default)]
+        struct Capture {
+            strokes: Vec<Vec<(f64, f64)>>,
+        }
+        impl RingPainter for Capture {
+            fn set_round_caps(&mut self) {}
+            fn begin_stroke(&mut self, _: [f64; 4], _: f64) {
+                self.strokes.push(Vec::new());
+            }
+            fn move_to(&mut self, x: f64, y: f64) {
+                self.strokes.last_mut().unwrap().push((x, y));
+            }
+            fn line_to(&mut self, x: f64, y: f64) {
+                self.strokes.last_mut().unwrap().push((x, y));
+            }
+            fn stroke(&mut self) {}
+            fn fill_circle(&mut self, _: f64, _: f64, _: f64, _: [f64; 4]) {}
+            fn shaded_segments<I: Iterator<Item = RingSegment>>(&mut self, _: I) {}
+        }
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        let contact = WindowContact {
+            depth_x: 1.0,
+            toward_x: 1,
+            ..WindowContact::NONE
+        };
+        let body = body_plan_for(
+            pill_transform((1.0, 1.0), contact.influence()).with_lean(0.5, 0.0),
+            (10.0, 10.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .unwrap();
+        let mut input = paint_input(&ring, true);
+        input.body = Some(&body);
+        let mut plan = RingPaint::resolve(&input).unwrap();
+        plan.alpha = 0.0; // isolate the two pulse strokes from track and comet
+        plan.pulsing = 0.5;
+        let attachment = RingAttachment::new(&body, input.pill_x - plan.ox).unwrap();
+        let mut painter = Capture::default();
+        paint_ring_attached(
+            &mut painter,
+            &plan,
+            &mut Vec::new(),
+            (1.0, 1.0, 1.0),
+            Some(&attachment),
+        );
+        assert_eq!(
+            painter.strokes.len(),
+            2,
+            "leading pulse and echo must both paint"
+        );
+        let start = attachment.angle.rem_euclid(2.0 * std::f64::consts::PI)
+            / (2.0 * std::f64::consts::PI)
+            * crate::contour::CONTOUR_SAMPLES as f64;
+        let index = (start.floor() as usize + 1) % crate::contour::CONTOUR_SAMPLES;
+        for (stroke, delay) in painter.strokes.iter().zip([0.0, RING_PULSE_ECHO_DELAY]) {
+            let tt = ((plan.pulsing - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+            let offset = attachment.outset + RING_PULSE_SPREAD * ease_out_cubic(tt);
+            assert_eq!(stroke.len(), crate::contour::CONTOUR_SAMPLES + 2);
+            assert_eq!(stroke[1], body.outline.outset(offset).points()[index]);
+            assert_eq!(stroke.first(), stroke.last());
+        }
+    }
+
+    #[test]
+    fn ring_buffer_reuse_keeps_owned_plans_independent_and_bounds_retention() {
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        let input = paint_input(&ring, true);
+        let first = RingPaint::resolve(&input).unwrap();
+        let first_path = first.path.clone();
+        let first_distances = first.distances.clone();
+        let second = RingPaint::resolve(&input).unwrap();
+        ring.recycle_paint_buffers(second);
+
+        let cloned_ring = ring.clone();
+        let mut changed = input;
+        changed.pill_w *= 2.0;
+        let third = RingPaint::resolve(&changed).unwrap();
+        assert_ne!(third.path, first_path);
+        assert_eq!(first.path, first_path);
+        assert_eq!(first.distances, first_distances);
+        let cloned_input = paint_input(&cloned_ring, true);
+        let cloned_plan = RingPaint::resolve(&cloned_input).unwrap();
+        assert_eq!(cloned_plan.path, first_path);
+        assert_eq!(cloned_plan.distances, first_distances);
+        ring.recycle_paint_buffers(third);
+        let cached_capacity = ring.paint_buffers.borrow().path.capacity();
+        ring.alpha.set(0.0);
+        assert!(RingPaint::resolve(&input).is_none());
+        assert_eq!(ring.paint_buffers.borrow().path.capacity(), cached_capacity);
+        ring.alpha.set(1.0);
+
+        let mut oversized = RingPaint::resolve(&input).unwrap();
+        oversized.path = Vec::with_capacity((contour::CONTOUR_SAMPLES + 2) * 3);
+        oversized.distances = Vec::with_capacity((contour::CONTOUR_SAMPLES + 2) * 3);
+        ring.recycle_paint_buffers(oversized);
+        let buffers = ring.paint_buffers.borrow();
+        assert!(buffers.path.capacity() <= (contour::CONTOUR_SAMPLES + 2) * 2);
+        assert!(buffers.distances.capacity() <= (contour::CONTOUR_SAMPLES + 2) * 2);
+    }
+
+    #[test]
+    fn recycled_ring_geometry_matches_a_cold_state_across_frame_changes() {
+        use crate::boundary::{body_plan_for, pill_transform, PillTransform, WindowContact};
+
+        let ring = RingState::new();
+        let mut seed = 0x42dd_7021_5d5e_5eed_u64;
+        let mut random = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / ((1_u64 << 53) as f64)
+        };
+        let mut held: Option<(RingPaint, RingPaint)> = None;
+        for frame in 0..256 {
+            ring.alpha.set(if frame % 13 == 0 {
+                0.0
+            } else {
+                0.2 + random() * 0.8
+            });
+            ring.release_progress.set(random());
+            ring.release_elapsed.set(random());
+            ring.arm_t.set(random());
+            let mut input = paint_input(&ring, frame % 5 == 0);
+            input.pill_x = random() * 400.0 - 200.0;
+            input.pill_y = random() * 400.0 - 200.0;
+            input.pill_w = 6.0 + random() * 300.0;
+            input.pill_h = 3.0 + random() * 80.0;
+            input.pill_radius = random() * input.pill_h;
+            input.dragging = frame % 7 == 0;
+            input.long_press_active = frame % 3 == 0;
+            input.long_press_elapsed = random() * 3.0;
+            input.wave_phase = random() * 30.0;
+            let influence = WindowContact {
+                depth_x: random(),
+                depth_y: random(),
+                toward_x: if frame % 4 == 0 { 1 } else { -1 },
+                toward_y: if frame % 8 < 4 { 1 } else { -1 },
+            }
+            .influence();
+            let transform = PillTransform {
+                lean_x: random() * 2.0 - 1.0,
+                lean_y: random() * 2.0 - 1.0,
+                ..pill_transform((1.0, 1.0), influence)
+            };
+            let body = body_plan_for(
+                transform,
+                (input.pill_x, input.pill_y, input.pill_w, input.pill_h),
+                1.0,
+                0.0,
+                false,
+            )
+            .unwrap();
+            input.body = (frame % 2 == 0).then_some(&body);
+
+            let cold = ring.clone();
+            cold.paint_buffers.replace(RingBuffers::default());
+            let mut reference_input = input;
+            reference_input.ring = &cold;
+            let expected = RingPaint::resolve(&reference_input);
+            let actual = RingPaint::resolve(&input);
+            match (actual, expected) {
+                (None, None) => {}
+                (Some(actual), Some(expected)) => {
+                    assert_eq!(actual.path, expected.path, "path at frame {frame}");
+                    assert_eq!(
+                        actual.distances, expected.distances,
+                        "distances at frame {frame}"
+                    );
+                    assert_eq!(
+                        [
+                            actual.alpha,
+                            actual.pulsing,
+                            actual.progress,
+                            actual.ox,
+                            actual.oy,
+                            actual.ow,
+                            actual.oh,
+                            actual.r,
+                            actual.total_len,
+                            actual.head_len,
+                            actual.wave_phase,
+                            actual.arm_t,
+                        ],
+                        [
+                            expected.alpha,
+                            expected.pulsing,
+                            expected.progress,
+                            expected.ox,
+                            expected.oy,
+                            expected.ow,
+                            expected.oh,
+                            expected.r,
+                            expected.total_len,
+                            expected.head_len,
+                            expected.wave_phase,
+                            expected.arm_t,
+                        ],
+                        "plan scalars at frame {frame}"
+                    );
+                    if frame == 7 {
+                        held = Some((actual, expected));
+                    } else {
+                        ring.recycle_paint_buffers(actual);
+                    }
+                }
+                _ => panic!("visibility differed at frame {frame}"),
+            }
+        }
+        let (held, original) = held.expect("frame seven is visible");
+        assert_eq!(held.path, original.path);
+        assert_eq!(held.distances, original.distances);
+    }
+
+    #[test]
+    fn streamed_halos_match_the_public_path_and_stroke_attributes() {
+        use crate::boundary::{body_plan_for, pill_transform, WindowContact};
+
+        #[derive(Debug, PartialEq)]
+        struct Stroke {
+            rgba: [f64; 4],
+            width: f64,
+            moves: usize,
+            finished: bool,
+            points: Vec<(f64, f64)>,
+        }
+        #[derive(Default)]
+        struct Capture(Vec<Stroke>);
+        impl RingPainter for Capture {
+            fn set_round_caps(&mut self) {}
+            fn begin_stroke(&mut self, rgba: [f64; 4], width: f64) {
+                self.0.push(Stroke {
+                    rgba,
+                    width,
+                    moves: 0,
+                    finished: false,
+                    points: Vec::new(),
+                });
+            }
+            fn move_to(&mut self, x: f64, y: f64) {
+                let stroke = self.0.last_mut().unwrap();
+                stroke.moves += 1;
+                stroke.points.push((x, y));
+            }
+            fn line_to(&mut self, x: f64, y: f64) {
+                self.0.last_mut().unwrap().points.push((x, y));
+            }
+            fn stroke(&mut self) {
+                self.0.last_mut().unwrap().finished = true;
+            }
+            fn fill_circle(&mut self, _: f64, _: f64, _: f64, _: [f64; 4]) {}
+            fn shaded_segments<I: Iterator<Item = RingSegment>>(&mut self, _: I) {}
+        }
+
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        let influence = WindowContact {
+            depth_x: 0.8,
+            toward_x: 1,
+            ..WindowContact::NONE
+        }
+        .influence();
+        let body = body_plan_for(
+            pill_transform((1.0, 1.0), influence).with_lean(0.4, 0.0),
+            (10.0, 10.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .unwrap();
+        for attached in [false, true] {
+            let mut input = paint_input(&ring, true);
+            input.body = attached.then_some(&body);
+            let mut plan = RingPaint::resolve(&input).unwrap();
+            plan.alpha = 0.0;
+            let attachment =
+                attached.then(|| RingAttachment::new(&body, input.pill_x - plan.ox).unwrap());
+            for phase in [0.0, 0.1, RING_PULSE_ECHO_DELAY, 0.2, 0.5, 1.0] {
+                plan.pulsing = phase;
+                let expected: Vec<_> = [0.0, RING_PULSE_ECHO_DELAY]
+                    .into_iter()
+                    .filter_map(|delay| plan.pulse_halo_attached(delay, attachment.as_ref()))
+                    .map(|halo| Stroke {
+                        rgba: [0.2, 0.4, 0.8, halo.alpha],
+                        width: halo.width,
+                        moves: 1,
+                        finished: true,
+                        points: halo.path,
+                    })
+                    .collect();
+                let mut actual = Capture::default();
+                paint_ring_attached(
+                    &mut actual,
+                    &plan,
+                    &mut Vec::new(),
+                    (0.2, 0.4, 0.8),
+                    attachment.as_ref(),
+                );
+                assert_eq!(actual.0, expected, "attached={attached}, phase={phase}");
+            }
+        }
+    }
+
+    #[test]
+    fn contour_ring_meets_the_legacy_ring_continuously_at_rest() {
+        use crate::boundary::{body_plan_for, PillTransform};
+        let ring = RingState::new();
+        ring.alpha.set(1.0);
+        ring.release_progress.set(0.5);
+        let mut input = paint_input(&ring, true);
+        let mut legacy = RingPaint::resolve(&input).unwrap();
+        let body = body_plan_for(
+            PillTransform::IDENTITY,
+            (10.0, 10.0, 120.0, 32.0),
+            1.0,
+            0.0,
+            false,
+        )
+        .unwrap();
+        input.body = Some(&body);
+        let mut following = RingPaint::resolve(&input).unwrap();
+        fn at(path: &[(f64, f64)], distances: &[f64], f: f64) -> (f64, f64) {
+            let target = distances.last().unwrap() * f;
+            let end = distances
+                .iter()
+                .position(|d| *d >= target)
+                .unwrap_or(distances.len() - 1)
+                .max(1);
+            let (a, b) = (path[end - 1], path[end]);
+            let length = distances[end] - distances[end - 1];
+            let t = if length > 0.0 {
+                (target - distances[end - 1]) / length
+            } else {
+                0.0
+            };
+            (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+        }
+        for i in 0..=200 {
+            let fraction = i as f64 / 200.0;
+            let a = at(&legacy.path, &legacy.distances, fraction);
+            let b = at(&following.path, &following.distances, fraction);
+            let delta = (a.0 - b.0).hypot(a.1 - b.1);
+            assert!(
+                delta < 0.6,
+                "progress {fraction}: rest path jumps {delta}px"
+            );
+        }
+        legacy.pulsing = 0.5;
+        following.pulsing = 0.5;
+        let attachment = RingAttachment::new(&body, input.pill_x - following.ox).unwrap();
+        for delay in [0.0, RING_PULSE_ECHO_DELAY] {
+            let a = legacy.pulse_halo(delay).unwrap();
+            let b = following
+                .pulse_halo_attached(delay, Some(&attachment))
+                .unwrap();
+            let (ad, _) = path_distances(&a.path);
+            let (bd, _) = path_distances(&b.path);
+            for i in 0..=200 {
+                let fraction = i as f64 / 200.0;
+                let (a, b) = (at(&a.path, &ad, fraction), at(&b.path, &bd, fraction));
+                let delta = (a.0 - b.0).hypot(a.1 - b.1);
+                assert!(
+                    delta < 0.8,
+                    "pulse {delay}, progress {fraction}: rest path jumps {delta}px"
+                );
+            }
         }
     }
 

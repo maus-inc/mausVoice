@@ -1,11 +1,11 @@
 use gtk::cairo;
 use gtk::gdk;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::ipc::{self, OutMessage, Phase};
 
 use crate::constants::*;
-use crate::draw::{pill_position, tooltip_rendered_origin};
+use crate::draw::{pill_hit_box, pill_position, tooltip_rendered_origin};
 use crate::state::{rect_contains, rect_contains_padded, ClickAction, PillState};
 
 pub(crate) fn is_over_pill_area(state: &PillState, x: f64, y: f64) -> bool {
@@ -66,65 +66,261 @@ pub(crate) fn is_over_pill_area(state: &PillState, x: f64, y: f64) -> bool {
 }
 
 pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
-    crate::draw::refresh_selector_click_regions(state);
-    let (ox, oy) = state.content_offset();
+    let (ox, oy) = state.presented_content_offset.get();
     let x = x - ox;
     let y = y - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
 
     if state.owns_panel() || state.panel_open_t.get() > 0.1 {
         return false;
     }
 
-    let (px, py, pw, ph) = pill_position(state, dw, dh);
-    if rect_contains(x, y, px, py, pw, ph) {
-        let regions = state.click_regions.borrow();
-        for region in regions.iter().rev() {
-            if matches!(region.action, ClickAction::Pill) {
-                continue;
-            }
-            if region.contains(x, y) {
-                return false;
-            }
-        }
-        return true;
+    // Press eligibility and click dispatch both use the published layout
+    // region; boundary deformation does not change interaction geometry.
+    let regions = state.click_regions.borrow();
+    let on_body = regions
+        .iter()
+        .any(|region| matches!(region.action, ClickAction::Pill) && region.contains(x, y));
+    if !on_body {
+        return false;
     }
-
-    false
+    // Decide by the topmost region, as `handle_click` does. A control painted over the body
+    // takes the press; one painted under it does not. Asking whether any other region overlaps
+    // refused the press for an under-overlap while the release still clicked the body.
+    regions
+        .iter()
+        .rev()
+        .find(|region| region.contains(x, y))
+        .is_some_and(|region| matches!(region.action, ClickAction::Pill))
 }
 
-/// A23: Dispatch haptic/audio feedback to the desktop process.
-pub(crate) fn send_haptic(kind: &str) {
-    ipc::send(&OutMessage::HapticFeedback {
-        kind: kind.to_string(),
+thread_local! {
+    // The cursor the window is showing, so a burst of motion events does not
+    // re-set the same one on every frame.
+    static DRAG_CURSOR: Cell<DragCursorKind> = const { Cell::new(DragCursorKind::None) };
+}
+
+/// Which cursor the pointer position asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DragCursorKind {
+    /// No hand: the pointer is in the padded hover region but not on the body.
+    None,
+    /// The open hand: the body is a drag handle and nothing is held.
+    Grab,
+    /// The closed hand: the body is held, wherever the pointer happens to be.
+    Grabbing,
+}
+
+impl DragCursorKind {
+    /// The name GDK knows this cursor by, or `None` for the default arrow.
+    fn name(self) -> Option<&'static str> {
+        match self {
+            DragCursorKind::None => None,
+            DragCursorKind::Grab => Some("grab"),
+            DragCursorKind::Grabbing => Some("grabbing"),
+        }
+    }
+}
+
+/// Select a cursor from the unheld body offer or the held gesture's ownership.
+fn drag_cursor_for(
+    on_body: bool,
+    held: bool,
+    held_can_drag: bool,
+    draggable: bool,
+) -> DragCursorKind {
+    if held {
+        if held_can_drag {
+            DragCursorKind::Grabbing
+        } else {
+            DragCursorKind::None
+        }
+    } else if on_body && draggable {
+        DragCursorKind::Grab
+    } else {
+        DragCursorKind::None
+    }
+}
+
+/// Forgets the cached cursor. A realized window starts with none, and so does a
+/// reparented one, so the next event has to name the cursor again.
+pub(crate) fn forget_drag_cursor() {
+    DRAG_CURSOR.with(|state| state.set(DragCursorKind::None));
+}
+
+/// Names a cursor over the pill so the body reads as something to pick up:
+/// a hand that is open at rest and closes while the pill is held.
+///
+/// The window's input shape is the hover region, which is padded past the body
+/// so a dwell can start before the edge, so the cursor cannot be set on the
+/// window once and left there: the padding would show a hand over transparent
+/// canvas. Callers pass the pointer's own position, and the window gets a hand
+/// only over the undeformed interaction body, or while a held gesture can drag.
+fn set_drag_cursor(
+    gdk_window: &gdk::Window,
+    on_body: bool,
+    held: bool,
+    held_can_drag: bool,
+    draggable: bool,
+) {
+    let wanted = drag_cursor_for(on_body, held, held_can_drag, draggable);
+    DRAG_CURSOR.with(|cache| {
+        update_drag_cursor(
+            cache,
+            wanted,
+            |name| gdk::Cursor::from_name(&gdk_window.display(), name),
+            |cursor| gdk_window.set_cursor(cursor),
+        );
     });
 }
 
-/// Report a review decision back to the desktop. The id travels with the
-/// decision so a late click on a card that has already been replaced is
-/// discarded instead of applied to the next transcript.
-///
-/// The sink is a parameter so the decision can be tested without a live desktop
-/// pipe. It returns true when the message reached the desktop, which is what
-/// lets a caller that owns the text clear its copy only then.
-fn send_review_decision_with(
-    review_id: &str,
-    action: &str,
-    text: Option<String>,
-    send: impl FnOnce(&OutMessage) -> bool,
-) -> bool {
-    send(&OutMessage::ReviewDecision {
-        review_id: review_id.to_string(),
-        action: action.to_string(),
-        text,
-    })
+/// Cache only the cursor actually installed on the window.
+fn update_drag_cursor<C>(
+    cache: &Cell<DragCursorKind>,
+    wanted: DragCursorKind,
+    lookup: impl FnOnce(&str) -> Option<C>,
+    apply: impl FnOnce(Option<&C>),
+) {
+    if cache.get() == wanted {
+        return;
+    }
+    let cursor = wanted.name().and_then(lookup);
+    apply(cursor.as_ref());
+    // A failed lookup installs the default, so recording the old cursor would
+    // incorrectly skip a later attempt to restore it.
+    cache.set(if cursor.is_some() {
+        wanted
+    } else {
+        DragCursorKind::None
+    });
 }
 
-/// [`send_review_decision_with`] over the desktop's pipe.
-pub(crate) fn send_review_decision(review_id: &str, action: &str, text: Option<String>) -> bool {
-    send_review_decision_with(review_id, action, text, ipc::send)
+/// Whether a press on the body could become a drag right now.
+///
+/// Named for what the cursor is asking -- "is a drag on offer" -- and defined once,
+/// in the module that owns the press. A second copy here would be the fourth place
+/// that answers it, and Windows already keeps this exact name for this exact reason.
+fn drag_is_available(state: &PillState) -> bool {
+    crate::pill::drag_available(state)
 }
+
+/// Names the cursor for the pointer at `(mx, my)`, reading the button from the
+/// pill's own state.
+///
+/// Every entry and movement path asks the same rule. The button, pending
+/// press and armed drag are distinct states: a pending eligible press already
+/// closes the hand, whereas a click-only or refused press must not promise motion.
+pub(crate) fn refresh_drag_cursor(gdk_window: &gdk::Window, state: &PillState, mx: f64, my: f64) {
+    // The same question the press itself asks. `is_on_pill_at` answers "is the point
+    // on the body"; it does not answer "may the body move", and during a take or a
+    // review the body is still a body and still matches. The cursor promised a drag
+    // the press delivered as a click that stops or resumes the take.
+    set_drag_cursor(
+        gdk_window,
+        is_on_pill_at(state, mx, my),
+        state.pointer_down.get(),
+        rust_pill_shared::held_drag_cursor(
+            state.dragging.get(),
+            state.long_press_active.get(),
+            state.press_arm.get(),
+            drag_is_available(state),
+        ),
+        drag_is_available(state),
+    );
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_tracks_the_gesture_not_just_the_pointer_location() {
+        for on_body in [false, true] {
+            assert_eq!(
+                drag_cursor_for(on_body, true, true, true),
+                DragCursorKind::Grabbing
+            );
+            assert_eq!(
+                drag_cursor_for(on_body, true, true, false),
+                DragCursorKind::Grabbing
+            );
+            assert_eq!(
+                drag_cursor_for(on_body, true, false, true),
+                DragCursorKind::None
+            );
+            assert_eq!(
+                drag_cursor_for(on_body, true, false, false),
+                DragCursorKind::None
+            );
+        }
+        assert_eq!(
+            drag_cursor_for(true, false, false, true),
+            DragCursorKind::Grab
+        );
+        assert_eq!(
+            drag_cursor_for(false, false, false, true),
+            DragCursorKind::None
+        );
+        assert_eq!(
+            drag_cursor_for(true, false, false, false),
+            DragCursorKind::None
+        );
+    }
+
+    #[test]
+    fn a_failed_theme_lookup_does_not_leave_the_old_cursor_cached() {
+        let cache = Cell::new(DragCursorKind::None);
+        let mut applied = Vec::new();
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grab,
+            |_| Some("grab"),
+            |c| applied.push(c.copied()),
+        );
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grabbing,
+            |_| None::<&str>,
+            |c| applied.push(c.copied()),
+        );
+        assert_eq!(
+            cache.get(),
+            DragCursorKind::None,
+            "failure installed the default cursor"
+        );
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grab,
+            |_| Some("grab"),
+            |c| applied.push(c.copied()),
+        );
+        assert_eq!(applied, [Some("grab"), None, Some("grab")]);
+        // A missing grabbing cursor must also be retried when the theme changes.
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grabbing,
+            |_| None::<&str>,
+            |c| applied.push(c.copied()),
+        );
+        update_drag_cursor(
+            &cache,
+            DragCursorKind::Grabbing,
+            |_| Some("grabbing"),
+            |c| applied.push(c.copied()),
+        );
+        assert_eq!(applied.last(), Some(&Some("grabbing")));
+    }
+
+    #[test]
+    fn every_kind_but_none_names_a_cursor_gdk_knows() {
+        assert_eq!(DragCursorKind::Grab.name(), Some("grab"));
+        assert_eq!(DragCursorKind::Grabbing.name(), Some("grabbing"));
+        assert_eq!(DragCursorKind::None.name(), None);
+    }
+}
+
+pub(crate) use rust_pill_shared::review_actions::{
+    send_haptic, send_review_decision, submit_entry_inner,
+};
 
 /// Send whatever the entry holds.
 ///
@@ -159,44 +355,13 @@ pub(crate) fn entry_should_be_cleared(state_text: &str, widget_text: &str) -> bo
     state_text.is_empty() && !widget_text.is_empty()
 }
 
-/// The body of [`submit_entry`], with the entry and the sink as parameters so
-/// the decision can be tested without a `PillState` (which has no constructor)
-/// or a live desktop pipe.
-fn submit_entry_inner(
-    entry_text: &RefCell<String>,
-    review_id: Option<&str>,
-    send: impl FnOnce(&OutMessage) -> bool,
-) -> bool {
-    // Send the text exactly as the user left it. Spacing at either end can be
-    // deliberate when the transcript lands in a document, so trimming is only
-    // ever used to decide whether there is anything to send.
-    let text = entry_text.borrow().clone();
-    if text.trim().is_empty() {
-        return false;
-    }
-    // The insert decision goes out through the one function that builds it, so
-    // the message shape has a single owner: the desktop's action vocabulary
-    // changes here and nowhere else.
-    let sent = match review_id {
-        Some(review_id) => send_review_decision_with(review_id, "insert", Some(text), send),
-        None => send(&OutMessage::TypedMessage { text }),
-    };
-    // Cleared only when the desktop actually received it. This runs in the
-    // entry's activate handler, so there is no retry here: a failed write
-    // means the pipe is gone and nothing would consume one. That is exactly
-    // why the text must stay — the one copy the user has cannot be re-sent
-    // down a pipe that has just failed, so clearing it destroys it outright.
-    if sent {
-        *entry_text.borrow_mut() = String::new();
-        true
-    } else {
-        false
-    }
-}
-
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
-    crate::draw::refresh_selector_click_regions(state);
-    let (ox, oy) = state.content_offset();
+    // The presented regions may belong to a panel owner that has since changed. Such
+    // a button was drawn for something no longer on screen, so it acts on nothing.
+    if !state.presented_owner.borrow().is_current() {
+        return;
+    }
+    let (ox, oy) = state.presented_content_offset.get();
     let x = x - ox;
     let y = y - oy;
 
@@ -237,7 +402,7 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         }
         ClickAction::StyleForward => switch_style("forward"),
         ClickAction::StyleBackward => switch_style("backward"),
-        ClickAction::AssistantClose => close_assistant(state),
+        ClickAction::AssistantClose { review } => close_assistant(state, review.as_deref()),
         ClickAction::ReviewInsert(id) => insert_review(state, id),
         ClickAction::ReviewCopy(id) => {
             send_review_decision(id, "copy", Some(entry_text(state)));
@@ -265,9 +430,17 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionAllow(id) => resolve_permission(id, "allowed", false),
         ClickAction::PermissionDeny(id) => resolve_permission(id, "denied", false),
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
-        ClickAction::SendButton => submit_send_button(state),
-        ClickAction::FlashAction => dismiss_flash(state, false),
-        ClickAction::FlashReject => dismiss_flash(state, true),
+        ClickAction::SendButton { review } => {
+            if drawn_for_pending(state, review.as_deref()) {
+                submit_send_button(state);
+            }
+        }
+        ClickAction::FlashAction { token, generation } => {
+            dismiss_flash(state, token, *generation, false)
+        }
+        ClickAction::FlashReject { token, generation } => {
+            dismiss_flash(state, token, *generation, true)
+        }
     }
 }
 
@@ -282,7 +455,18 @@ fn switch_style(direction: &str) {
     });
 }
 
-fn close_assistant(state: &PillState) {
+/// Whether a button drawn for `drawn_for` still belongs to what is on screen:
+/// the pending review it was drawn for, or no review at all for both.
+pub(crate) fn drawn_for_pending(state: &PillState, drawn_for: Option<&str>) -> bool {
+    drawn_for == pending_review_id(state).as_deref()
+}
+
+fn close_assistant(state: &PillState, drawn_for: Option<&str>) {
+    // A Close drawn for an earlier review must not cancel the one that replaced
+    // it. The click is dropped and the next frame offers the current button.
+    if !drawn_for_pending(state, drawn_for) {
+        return;
+    }
     // Closing the panel while a transcript is under review is a cancel
     // decision, not a silent dismissal: the desktop needs an answer to release
     // the queued reviews.
@@ -357,7 +541,21 @@ fn submit_send_button(state: &PillState) {
     }
 }
 
-fn dismiss_flash(state: &PillState, reject: bool) {
+fn dismiss_flash(state: &PillState, token: &str, generation: u64, reject: bool) {
+    let current = if reject {
+        state.flash_reject_action.borrow()
+    } else {
+        state.flash_action.borrow()
+    };
+    if !rust_pill_shared::flash_banner::is_current_action(
+        generation,
+        state.flash_generation.get(),
+        token,
+        current.as_deref(),
+    ) {
+        return;
+    }
+    drop(current);
     rust_pill_shared::flash_banner::dismiss_flash(state, reject, |action| {
         ipc::send(&OutMessage::ToastAction {
             action: action.to_string(),
@@ -479,25 +677,83 @@ fn input_region(
     region
 }
 
-pub(crate) fn set_expanded_input_region(gdk_window: &gdk::Window, state: &PillState) {
+/// The two routing shapes built from one successfully drawn frame. Hover can
+/// switch between them without consulting geometry from a newer, failed frame.
+#[derive(Debug)]
+pub(crate) struct PresentedInputShape {
+    pub(crate) idle: cairo::Region,
+    pub(crate) expanded: cairo::Region,
+    panel: bool,
+}
+
+fn expanded_input_region(state: &PillState) -> cairo::Region {
     let dw = state.draw_width.get();
     let dh = state.draw_height.get();
     let (ox, oy) = state.content_offset();
-
     if state.owns_panel() {
         let rect =
             cairo::RectangleInt::new(ox as i32, oy as i32, dw.ceil() as i32, dh.ceil() as i32);
-        let region = cairo::Region::create_rectangle(&rect);
-        gdk_window.input_shape_combine_region(&region, 0, 0);
+        cairo::Region::create_rectangle(&rect)
     } else {
-        // Use the SAME live geometry as the draw layer (pill_position
-        // applies drag_draw_offset_* on non-X11 backends), so the input
-        // region follows the pill after a Wayland/LayerShell drag. The
-        // static EXPANDED_* rectangle used to leave the moved pill unable
-        // to receive hover/click once dropped elsewhere.
-        let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, dw, dh);
-        let region = input_region(state, ox, oy, pill_x, pill_y, pill_w, pill_h);
-        gdk_window.input_shape_combine_region(&region, 0, 0);
+        // Follow the painted Wayland drag offset, but not the anticipation dip.
+        let (pill_x, pill_y, pill_w, pill_h) = pill_hit_box(state, dw, dh);
+        input_region(state, ox, oy, pill_x, pill_y, pill_w, pill_h)
+    }
+}
+
+fn idle_input_region(state: &PillState) -> cairo::Region {
+    let dw = state.draw_width.get();
+    let dh = state.draw_height.get();
+    let (ox, oy) = state.content_offset();
+    let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, dw, dh);
+    let pad = rust_pill_shared::hover::HOVER_ENTRY_PAD;
+    let rect = cairo::RectangleInt::new(
+        (ox + pill_x - pad).floor() as i32,
+        (oy + pill_y - pad).floor() as i32,
+        (pill_w + 2.0 * pad).ceil() as i32,
+        (pill_h + 2.0 * pad).ceil() as i32,
+    );
+    let region = cairo::Region::create_rectangle(&rect);
+    union_flash_action(&region, state, ox, oy);
+    region
+}
+
+pub(crate) fn capture_presented_input_shape(state: &PillState) {
+    let shape = PresentedInputShape {
+        idle: idle_input_region(state),
+        expanded: expanded_input_region(state),
+        panel: state.owns_panel(),
+    };
+    *state.presented_input_shape.borrow_mut() = Some(shape);
+}
+
+fn update_cached_input_region(
+    cached: &RefCell<Option<cairo::Region>>,
+    region: &cairo::Region,
+    apply: impl FnOnce(&cairo::Region),
+) {
+    if cached.borrow().as_ref() == Some(region) && region.status().is_ok() {
+        return;
+    }
+    apply(region);
+    // Cairo regions are mutable through shared references. Keep an independent
+    // snapshot so a later mutation cannot make a changed region look unchanged.
+    let snapshot = region.status().is_ok().then(|| region.copy());
+    *cached.borrow_mut() = snapshot.filter(|copy| copy.status().is_ok());
+}
+
+fn apply_input_region(gdk_window: &gdk::Window, state: &PillState, region: &cairo::Region) {
+    update_cached_input_region(&state.applied_input_shape, region, |shape| {
+        gdk_window.input_shape_combine_region(shape, 0, 0);
+    });
+}
+
+pub(crate) fn set_expanded_input_region(gdk_window: &gdk::Window, state: &PillState) {
+    if let Some(shape) = state.presented_input_shape.borrow().as_ref() {
+        apply_input_region(gdk_window, state, &shape.expanded);
+    } else {
+        // Before the first paint, do not intercept clicks for an unseen frame.
+        apply_input_region(gdk_window, state, &state.empty_input_shape);
     }
 }
 
@@ -514,7 +770,7 @@ fn union_flash_action(region: &cairo::Region, state: &PillState, ox: f64, oy: f6
     for r in regions.iter() {
         if matches!(
             r.action,
-            ClickAction::FlashAction | ClickAction::FlashReject
+            ClickAction::FlashAction { .. } | ClickAction::FlashReject { .. }
         ) {
             let rect = cairo::RectangleInt::new(
                 (ox + r.x) as i32,
@@ -561,31 +817,6 @@ fn union_side_controls(
     }
 }
 
-/// The toast buttons' hit rectangles, as the plain numbers
-/// `update_input_region` reads them back out of `click_regions`.
-///
-/// The draw callback clears and re-registers `click_regions` itself, so an input
-/// shape built before a frame describes the previous frame's buttons. The toast
-/// is scaled about its centre from half size up to full, which moves both
-/// buttons every frame of the animation, so for the whole animation the shape
-/// would be one frame behind the painted button and a click on the part the user
-/// can see would miss. Comparing this before and after the draw is how the
-/// callback knows the shape it just built is stale.
-pub(crate) fn flash_click_signature(state: &PillState) -> Vec<(f64, f64, f64, f64)> {
-    state
-        .click_regions
-        .borrow()
-        .iter()
-        .filter(|region| {
-            matches!(
-                region.action,
-                ClickAction::FlashAction | ClickAction::FlashReject
-            )
-        })
-        .map(|region| (region.x, region.y, region.w, region.h))
-        .collect()
-}
-
 pub(crate) fn update_input_region(gdk_window: &gdk::Window, state: &PillState) {
     let hovered = state.hovered.get();
     let is_active = state.phase.get() != Phase::Idle;
@@ -603,32 +834,18 @@ pub(crate) fn update_input_region(gdk_window: &gdk::Window, state: &PillState) {
         ),
         state.ring.locate_active(),
     ) {
-        let empty = cairo::Region::create();
-        gdk_window.input_shape_combine_region(&empty, 0, 0);
+        apply_input_region(gdk_window, state, &state.empty_input_shape);
         return;
     }
-    // A pending review draws buttons in the panel area, so the clickable
-    // region has to cover the panel even when the assistant is not running.
-    if state.owns_panel() || hovered || is_active {
-        set_expanded_input_region(gdk_window, state);
+    if let Some(shape) = state.presented_input_shape.borrow().as_ref() {
+        let region = if shape.panel || hovered || is_active {
+            &shape.expanded
+        } else {
+            &shape.idle
+        };
+        apply_input_region(gdk_window, state, region);
     } else {
-        let dw = state.draw_width.get();
-        let dh = state.draw_height.get();
-        let (ox, oy) = state.content_offset();
-        let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, dw, dh);
-        // Idle input shape must already include the anticipatory entry pad
-        // so the 16 px zone can be probed before the cursor touches the
-        // visual pill — otherwise GTK never delivers the motion event.
-        let pad = rust_pill_shared::hover::HOVER_ENTRY_PAD;
-        let rect = cairo::RectangleInt::new(
-            (ox + pill_x - pad).floor() as i32,
-            (oy + pill_y - pad).floor() as i32,
-            (pill_w + 2.0 * pad).ceil() as i32,
-            (pill_h + 2.0 * pad).ceil() as i32,
-        );
-        let region = cairo::Region::create_rectangle(&rect);
-        union_flash_action(&region, state, ox, oy);
-        gdk_window.input_shape_combine_region(&region, 0, 0);
+        apply_input_region(gdk_window, state, &state.empty_input_shape);
     }
 }
 
@@ -678,12 +895,13 @@ mod entry_submit_tests {
         let source =
             std::fs::read_to_string(format!("{}/src/input.rs", env!("CARGO_MANIFEST_DIR")))
                 .expect("read this module's own source");
-        let arm = source
-            .find("ClickAction::SendButton => {")
-            .expect("the Send-button arm must exist");
+        // Search for the definition, not a call site, so the window is the body.
+        let body = source
+            .find("fn submit_send_button(state: &PillState) {")
+            .expect("submit_send_button must exist");
         assert!(
-            source[arm..arm + 1600].contains("clear_entry()"),
-            "the Send-button arm must call clear_entry(), or a sent message stays on \
+            source[body..body + 1600].contains("clear_entry()"),
+            "submit_send_button must call clear_entry(), or a sent message stays on \
              screen: submit_entry clears state.entry_text, which is the mirror, and \
              nothing else empties the gtk::Entry"
         );
@@ -769,6 +987,44 @@ mod entry_submit_tests {
 mod input_region_tests {
     use super::*;
     use crate::draw::tooltip_origin;
+
+    #[test]
+    fn input_region_cache_skips_only_unchanged_submissions() {
+        let cached = RefCell::new(None);
+        let submissions = Cell::new(0);
+        let submit = |region: &cairo::Region| {
+            update_cached_input_region(&cached, region, |_| submissions.set(submissions.get() + 1));
+        };
+        let region = cairo::Region::create_rectangle(&cairo::RectangleInt::new(4, 5, 20, 10));
+        let equivalent = cairo::Region::create_rectangle(&cairo::RectangleInt::new(4, 5, 20, 10));
+        submit(&region);
+        submit(&equivalent);
+        assert_eq!(submissions.get(), 1);
+
+        region
+            .union_rectangle(&cairo::RectangleInt::new(30, 5, 4, 10))
+            .unwrap();
+        submit(&region);
+        assert_eq!(
+            submissions.get(),
+            2,
+            "in-place changes must reach the compositor"
+        );
+
+        let empty = cairo::Region::create();
+        submit(&empty);
+        submit(&empty);
+        assert_eq!(submissions.get(), 3, "empty regions must also be cached");
+        cached.borrow_mut().take();
+        submit(&empty);
+        assert_eq!(submissions.get(), 4, "a new surface needs the region again");
+        submit(&equivalent);
+        assert_eq!(
+            submissions.get(),
+            5,
+            "leaving click-through must restore the region"
+        );
+    }
 
     #[test]
     fn selector_action_targets_follow_the_live_input_shape_between_paints() {

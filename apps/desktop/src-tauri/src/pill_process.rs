@@ -100,6 +100,19 @@ pub struct PillProcess {
     // nothing removes it -- so this flag, not the presence of the state, is what
     // tells a caller whether a report can still arrive.
     reader_running: std::sync::atomic::AtomicBool,
+    // Set when a control write timed out before any byte reached the pipe. The pill is
+    // still alive and its frame is intact, but it is not reading, so each further send
+    // would otherwise wait the full budget under the delivery lock. While this is set a
+    // send tries once and returns at once; the first send that succeeds clears it.
+    // Only the unix send path reads it, so it exists only there: on Windows nothing
+    // would read it, and `dead_code` under -D warnings fails the Windows lint.
+    #[cfg(unix)]
+    stalled: std::sync::atomic::AtomicBool,
+    // Set when a control write timed out. The newest frame is retried by the
+    // next send so a phase dropped while the child was not reading still
+    // reaches it once the pipe drains. Unix only, like `stalled`.
+    #[cfg(unix)]
+    pending_control: Mutex<Option<String>>,
 }
 
 /// Monotonic sequence number for phase messages. A rapid loading -> idle
@@ -107,8 +120,18 @@ pub struct PillProcess {
 /// duplicate/late write must not regress the rendered phase.
 static PHASE_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// How long one control record may wait for a pill that is not reading its pipe.
+///
+/// Sends run under the delivery lock, so an unbounded wait would stop every other
+/// choice from reaching any pill. A pill that cannot take one short record in this
+/// time fails that send. The writer is kept only when no byte of the record was
+/// written; after a partial frame it is dropped and the next start replays.
+#[cfg(unix)]
+const PILL_WRITE_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// A failed `write_all` can have written a prefix. Closing the channel on
 /// failure prevents either a retry or another sender from appending to it.
+#[cfg_attr(all(unix, not(test)), allow(dead_code))]
 fn write_control_frame<W: Write>(writer: &mut Option<W>, msg: &str) -> std::io::Result<()> {
     rust_pill_shared::ipc::write_complete_line(writer, msg.as_bytes())
 }
@@ -121,8 +144,77 @@ impl PillProcess {
             .stdin
             .lock()
             .map_err(|err| format!("failed to lock pill stdin: {err}"))?;
-        write_control_frame(&mut stdin, msg)
-            .map_err(|err| format!("failed to write to pill process: {err}"))
+        // Windows has no poll() on a pipe here, so its write stays unbounded for now.
+        #[cfg(unix)]
+        let budget = if self.stalled.load(Ordering::Relaxed) {
+            Duration::ZERO
+        } else {
+            PILL_WRITE_BUDGET
+        };
+        #[cfg(unix)]
+        let written =
+            rust_pill_shared::ipc::write_complete_line_within(&mut stdin, msg.as_bytes(), budget);
+        #[cfg(unix)]
+        match &written {
+            Ok(()) => self.stalled.store(false, Ordering::Relaxed),
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                self.stalled.store(true, Ordering::Relaxed);
+                // A phase dropped while the child was not reading is retried by
+                // the next send, so the pill leaves its stale phase once the
+                // pipe drains. The newest frame replaces an older one because
+                // the latest phase wins.
+                if let Ok(mut pending) = self.pending_control.lock() {
+                    *pending = Some(msg.to_string());
+                }
+            }
+            Err(_) => {}
+        }
+        #[cfg(not(unix))]
+        let written = write_control_frame(&mut stdin, msg);
+        written.map_err(|err| format!("failed to write to pill process: {err}"))
+    }
+
+    /// Send a control frame, first replaying one that timed out earlier.
+    ///
+    /// The retry runs before the new frame so the child sees choices in the
+    /// order they were made. It is best effort: if the pipe is still full the
+    /// frame stays pending and [`PillProcess::send`] records the newer one in
+    /// its place.
+    pub fn send_with_retry(&self, msg: &str) -> Result<(), String> {
+        #[cfg(unix)]
+        self.flush_pending_control();
+        self.send(msg)
+    }
+
+    #[cfg(unix)]
+    fn flush_pending_control(&self) {
+        let Ok(mut stdin) = self.stdin.lock() else {
+            return;
+        };
+        let Ok(mut pending) = self.pending_control.lock() else {
+            return;
+        };
+        let Some(queued) = pending.take() else {
+            return;
+        };
+        let budget = if self.stalled.load(Ordering::Relaxed) {
+            Duration::ZERO
+        } else {
+            PILL_WRITE_BUDGET
+        };
+        match rust_pill_shared::ipc::write_complete_line_within(
+            &mut stdin,
+            queued.as_bytes(),
+            budget,
+        ) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                *pending = Some(queued);
+            }
+            // A broken channel cannot take the frame; drop it rather than
+            // replay it into a pipe that will never drain.
+            Err(_) => {}
+        }
     }
 
     /// Levels are replaceable visualization data. Never wait for a busy or
@@ -355,8 +447,23 @@ pub fn try_spawn_pill(
         _child: Mutex::new(child),
         stdin: Mutex::new(Some(stdin)),
         reader_running: AtomicBool::new(true),
+        #[cfg(unix)]
+        stalled: std::sync::atomic::AtomicBool::new(false),
+        #[cfg(unix)]
+        pending_control: std::sync::Mutex::new(None),
     });
-    let published = publish_pill_process(app, process.clone());
+
+    // Replay and publish share one delivery section. A choice made after the snapshot
+    // cannot reach the pill ahead of the older replayed value, and a pill that could
+    // not take its saved choices is never published as the active overlay. The next
+    // start replays them again.
+    let published = crate::pill_preferences::with_delivery(|| {
+        if let Err(err) = replay_remembered_preferences(&process) {
+            log::warn!("Failed to replay saved pill preferences; the pill was not started: {err}");
+            return false;
+        }
+        publish_pill_process(app, process.clone())
+    });
     drop(slot);
     if !published {
         let mut child = process
@@ -366,7 +473,6 @@ pub fn try_spawn_pill(
         kill_and_reap(&mut child);
         return Err(PillFailure::AlreadyManaged);
     }
-
     start_stdout_reader(app.clone(), reader);
 
     log::info!(
@@ -735,7 +841,7 @@ impl PillStartup {
 
 fn send_to_pill(pill: &PillProcess, message: &str, kind: PillMessageKind) -> Result<(), String> {
     match kind {
-        PillMessageKind::Control | PillMessageKind::Snapshot => pill.send(message),
+        PillMessageKind::Control | PillMessageKind::Snapshot => pill.send_with_retry(message),
         PillMessageKind::Levels => {
             #[cfg(target_os = "linux")]
             {
@@ -932,13 +1038,49 @@ pub fn notify_pill_placement(app: &tauri::AppHandle, placement: &str) {
     send_control(app, &msg, "placement");
 }
 
-/// Forwards the user's loading indicator choice (`verbatim`, `circular`,
-/// `circular-only`, `text-only`, or `line-only`) to the native pill. The pill
-/// applies it on its next frame, so a change never needs a restart and does
-/// not touch transcription.
-pub fn notify_pill_loading_indicator(app: &tauri::AppHandle, style: &str) {
-    let msg = serde_json::json!({ "type": "loading_indicator", "style": style }).to_string();
-    send_control(app, &msg, "loading indicator");
+/// Forwards the window-boundary deformation preference to the native pill.
+/// The pill applies the change without restarting or changing transcription.
+///
+/// The choice is remembered either way. With no pill running it is applied when the
+/// pill starts, so the answer is `Ok` and only a failed write to a running pill is an error.
+pub fn notify_pill_boundary_deformation(
+    app: &tauri::AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    crate::pill_preferences::with_delivery(|| {
+        crate::pill_preferences::remember_boundary_deformation(enabled);
+        match app.try_state::<std::sync::Arc<PillProcess>>() {
+            Some(pill) => pill.send(&crate::pill_preferences::boundary_deformation_message(
+                enabled,
+            )),
+            None => Ok(()),
+        }
+    })
+}
+
+/// Forwards the user's loading-indicator choice to the native pill without a restart.
+/// Remembered and replayed on start, the same as the boundary preference.
+pub fn notify_pill_loading_indicator<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    style: &str,
+) -> Result<(), String> {
+    crate::pill_preferences::with_delivery(|| {
+        crate::pill_preferences::remember_loading_indicator(style);
+        match app.try_state::<std::sync::Arc<PillProcess>>() {
+            Some(pill) => pill.send(&crate::pill_preferences::loading_indicator_message(style)),
+            None => Ok(()),
+        }
+    })
+}
+
+/// Sends the remembered choices to a pill that has just started, so it shows what the
+/// user chose rather than its defaults. The first failed write stops the replay and is
+/// returned: a failed write closes the pipe, so the rest could not be delivered either.
+fn replay_remembered_preferences(pill: &PillProcess) -> Result<(), String> {
+    for message in crate::pill_preferences::snapshot().replay_messages() {
+        pill.send(&message)?;
+    }
+    Ok(())
 }
 
 /// Forwards the active writing-style name and total count to the native
@@ -2665,6 +2807,10 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(None),
         }))
     }
 
@@ -2797,6 +2943,137 @@ mod pill_publish_tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_pill_that_stops_reading_fails_one_send_then_fails_fast_until_it_reads_again() {
+        // The child reads nothing for two seconds, then drains its stdin. Records are
+        // 1001 bytes, under PIPE_BUF, so each write is all or nothing: a full pipe leaves
+        // no partial frame, and the channel must still be open afterwards.
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 2; exec cat >/dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let process = ReapOnDrop(Arc::new(PillProcess {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(None),
+        }));
+        let record = format!("{{\"type\":\"pad\",\"data\":\"{}\"}}", "x".repeat(980));
+        let mut first_failure = None;
+        for _ in 0..200 {
+            if process.0.send(&record).is_err() {
+                first_failure = Some(Instant::now());
+                break;
+            }
+        }
+        let first_failure = first_failure.expect("a pipe nobody reads must fill and time out");
+        assert!(
+            process.0.stalled.load(std::sync::atomic::Ordering::Relaxed),
+            "a timed-out send with no bytes written marks the pill as stalled"
+        );
+        let started = Instant::now();
+        assert!(process.0.send(&record).is_err());
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "while stalled a send must not wait the full budget again, took {:?}",
+            started.elapsed()
+        );
+        // Once the child drains the pipe, delivery resumes without a respawn.
+        let deadline = first_failure + Duration::from_secs(10);
+        while process.0.send(&record).is_err() {
+            assert!(Instant::now() < deadline, "delivery never resumed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!process.0.stalled.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_timed_out_phase_is_retained_as_pending_control() {
+        // A child that never reads keeps the pipe full, so a phase write times
+        // out. It must be kept as the newest pending control frame rather than
+        // dropped, so it can be replayed once the child reads again.
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 30"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let process = ReapOnDrop(Arc::new(PillProcess {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(None),
+        }));
+        let pad = format!("{{\"type\":\"pad\",\"data\":\"{}\"}}", "x".repeat(980));
+        for _ in 0..500 {
+            if process.0.send(&pad).is_err() {
+                break;
+            }
+        }
+        // Fill the pipe's last bytes so even a tiny frame cannot be written.
+        for _ in 0..500 {
+            if process.0.send("{}").is_err() {
+                break;
+            }
+        }
+
+        let phase = r#"{"type":"phase","phase":"idle","seq":1}"#;
+        assert!(process.0.send_with_retry(phase).is_err());
+        assert_eq!(
+            process.0.pending_control.lock().unwrap().as_deref(),
+            Some(phase),
+            "the timed-out phase must be retained as the newest pending control frame"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pending_control_frame_is_replayed_before_the_next_send() {
+        // With the child reading again, the next send must flush the frame that
+        // timed out before the new one, so the pill catches up in order.
+        use std::io::{BufRead, BufReader};
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let process = ReapOnDrop(Arc::new(PillProcess {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(Some("queued".to_string())),
+        }));
+
+        process.0.send_with_retry("next").unwrap();
+
+        let mut reader = BufReader::new(stdout);
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        let mut second = String::new();
+        reader.read_line(&mut second).unwrap();
+        assert_eq!(first, "queued\n");
+        assert_eq!(second, "next\n");
+        assert!(process.0.pending_control.lock().unwrap().is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn levels_and_control_frames_remain_separate_lines() {
         use std::io::{BufRead, BufReader};
         let mut child = Command::new("cat")
@@ -2810,6 +3087,10 @@ mod pill_publish_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(None),
         }));
         let level = r#"{"type":"levels","levels":[0.5]}"#;
         let phase = r#"{"type":"phase","phase":"idle"}"#;
@@ -2895,6 +3176,60 @@ mod pill_publish_tests {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn loading_indicator_is_saved_without_a_pill_and_fails_only_on_a_closed_one() {
+        use super::notify_pill_loading_indicator;
+        use std::io::{BufRead, BufReader};
+        use tauri::Manager;
+
+        let app = tauri::test::mock_app();
+        let handle = app.handle();
+        // No pill: the choice is kept for the next start, which is not a failure.
+        assert!(notify_pill_loading_indicator(handle, "text-only").is_ok());
+        assert_eq!(
+            crate::pill_preferences::snapshot()
+                .loading_indicator
+                .as_deref(),
+            Some("text-only")
+        );
+
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let process = ReapOnDrop(Arc::new(PillProcess {
+            _child: Mutex::new(child),
+            stdin: Mutex::new(Some(stdin)),
+            reader_running: std::sync::atomic::AtomicBool::new(true),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(None),
+        }));
+        assert!(handle.manage(process.0.clone()));
+        assert!(notify_pill_loading_indicator(handle, "text-only").is_ok());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(stdout).read_line(&mut line).unwrap();
+            tx.send(line).unwrap();
+        });
+        let line = rx.recv_timeout(Duration::from_secs(2)).expect("no frame");
+        let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            frame,
+            serde_json::json!({"type": "loading_indicator", "style": "text-only"})
+        );
+        reader.join().unwrap();
+
+        process.0.stdin.lock().unwrap().take();
+        assert!(notify_pill_loading_indicator(handle, "verbatim").is_err());
     }
 
     #[test]
@@ -3003,6 +3338,10 @@ mod pill_startup_tests {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             reader_running: AtomicBool::new(true),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(None),
         });
         (process, echo)
     }
@@ -3097,6 +3436,31 @@ mod pill_startup_tests {
         );
         // The pill is gone, so later messages report that rather than queueing
         // for a process that will never exist.
+        assert_eq!(
+            startup.deliver(&handle, "late", PillMessageKind::Control),
+            Routed::NoPill
+        );
+    }
+
+    #[test]
+    fn a_missing_binary_reported_before_any_startup_marks_the_pill_unavailable() {
+        // A missing or unlaunchable binary is detected before `spawn_pill_async`
+        // runs, so `report_pill_unavailable` has to create the startup state
+        // itself and settle it. The app keeps running with the pill disabled
+        // instead of failing the launch.
+        let _turn = crate::pill_position::take_latch();
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+
+        super::report_pill_unavailable(&handle, PillFailure::BinaryMissing);
+
+        let startup = handle
+            .try_state::<Arc<PillStartup>>()
+            .expect("reporting a missing binary must publish a startup state");
+        assert_eq!(
+            startup.phase(),
+            PillPhase::Unavailable(PillFailure::BinaryMissing)
+        );
         assert_eq!(
             startup.deliver(&handle, "late", PillMessageKind::Control),
             Routed::NoPill
@@ -3598,6 +3962,10 @@ mod pill_startup_state_tests {
             // No writer, so the drain's write fails the way a broken pipe does.
             stdin: std::sync::Mutex::new(None),
             reader_running: std::sync::atomic::AtomicBool::new(reader_running),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(None),
         })
     }
 
@@ -3615,6 +3983,10 @@ mod pill_startup_state_tests {
             _child: std::sync::Mutex::new(child),
             stdin: std::sync::Mutex::new(Some(stdin)),
             reader_running: std::sync::atomic::AtomicBool::new(reader_running),
+            #[cfg(unix)]
+            stalled: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(unix)]
+            pending_control: std::sync::Mutex::new(None),
         })
     }
 

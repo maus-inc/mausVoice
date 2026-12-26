@@ -41,15 +41,23 @@ import {
   claimArtifactDir,
   lockRootFor,
   claimLock,
+  clearDisplayPress,
+  recordDisplayPress,
+  finishDisplayLock,
   listBundled,
   positional,
   createLogger,
+  dragSegments,
   printDoctor,
+  releaseInjectedButton,
   probeTool,
   readOption,
   releaseArtifactDir,
+  displayStoppedForRelease,
+  movementStillAt,
   resolveArtifactDir,
   safeName,
+  validateHeldDuration,
 } from "./lib/harness.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -224,14 +232,12 @@ const fetchRawBranchFile = (path, outFile) => {
       return outFile;
     }
     rmSync(partFile, { force: true });
-    lastError =
-      (result.stderr ?? "").slice(0, 200) || `exit ${result.status}`;
+    lastError = (result.stderr ?? "").slice(0, 200) || `exit ${result.status}`;
     if (attempt < 3) say(`retrying ${path}: ${lastError}`);
   }
   fail(`fetching ${path} failed after 3 attempts: ${lastError}`);
 };
 
-/** A file from the vendor branch whose digest the manifest records. */
 /**
  * Fetch a payload and check it, retrying a transfer that arrived damaged.
  *
@@ -279,8 +285,8 @@ const sha256 = (file) =>
   spawnSync("sha256sum", [file], { encoding: "utf8" }).stdout.split(/\s+/)[0] ??
   "";
 
-/** Path as the manifest names it, which is relative to the branch root. */
-/** What is wrong with this file, or an empty string when it matches. */
+/**
+ * What is wrong with this file, or an empty string when it matches. */
 const digestProblem = (file, manifestPath) => {
   const expected = manifest().get(manifestPath);
   if (!expected)
@@ -439,19 +445,13 @@ const installRust = () =>
   // The marker is the fmt component, not `cargo`: a toolchain installed before
   // the fmt/clippy archives joined the list has to run the install again, or
   // the gates that need them stay missing on every later setup.
-  installUnless(
-    join(RUST, "bin", "cargo-fmt"),
-    "fetching Rust 1.88.0",
-    () => {
-      const staging = join(VENDOR, "rust-staging");
-      const archives = RUST_ARCHIVES.map((pkg) =>
-        stageRustArchive(pkg, staging),
-      );
-      void archives;
-      for (const entry of readdirSync(staging))
-        runRustInstaller(join(staging, entry));
-    },
-  );
+  installUnless(join(RUST, "bin", "cargo-fmt"), "fetching Rust 1.88.0", () => {
+    const staging = join(VENDOR, "rust-staging");
+    const archives = RUST_ARCHIVES.map((pkg) => stageRustArchive(pkg, staging));
+    void archives;
+    for (const entry of readdirSync(staging))
+      runRustInstaller(join(staging, entry));
+  });
 
 const RUST_ARCHIVES = [
   "rustc-1.88.0-x86_64-unknown-linux-gnu.tar.xz",
@@ -635,12 +635,21 @@ const build = () => {
 
 const xdotool = () => tool("xdotool");
 
-const displayUp = () =>
-  Boolean(xdotool()) &&
-  spawnSync(xdotool(), ["getdisplaygeometry"], {
+// Three answers, because cleanup must not read a probe that could not finish as proof
+// the display is gone. A timeout or a failed spawn is "unknown", and the caller keeps
+// the quarantine for it.
+const displayState = () => {
+  if (!xdotool()) return "unknown";
+  const probe = spawnSync(xdotool(), ["getdisplaygeometry"], {
     env: xEnv({ DISPLAY }),
     encoding: "utf8",
-  }).status === 0;
+    timeout: 2000,
+  });
+  if (probe.error || probe.signal) return "unknown";
+  return probe.status === 0 ? "up" : "down";
+};
+
+const displayUp = () => displayState() === "up";
 
 const mediaToolOk = (name) => {
   const binary = tool(name);
@@ -767,6 +776,12 @@ const children = new Set();
 // The output and display locks this run holds, released with the children.
 let heldLock = null;
 let displayLock = null;
+// Whether this run wrote the quarantine on `displayLock`. A later successful release
+// in the exit cleanup removes only a quarantine this run wrote.
+let displayQuarantinedHere = false;
+// True when `awaitDisplay` adopted a server this process did not start. Our child
+// exiting then says nothing about the display, which is still running.
+let displayReused = false;
 
 const track = (child) => {
   children.add(child);
@@ -795,6 +810,9 @@ const waitChildren = (pending) => {
 };
 
 const reap = () => {
+  // Release while a display we started is still alive. Whether a failed release
+  // needs a quarantine depends on what happens to that display below.
+  const released = releaseHeldButton();
   const server = xvfb;
   for (const child of children) {
     try {
@@ -812,15 +830,66 @@ const reap = () => {
   waitChildren(pending);
   // The display lock is released only once the server has exited: a display that
   // still answers a probe would be picked up by the next run and then vanish under
-  // it when this one's SIGTERM lands.
+  // it when this one's SIGTERM lands. This wait is synchronous, and Node records a
+  // child's exit from the event loop, which does not run during it. The loop below
+  // can therefore see an exit only if it already happened; otherwise the quarantine
+  // is kept, which is the safe default.
   if (server && server.exitCode === null && server.signalCode === null) {
     for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
   }
+  // A display this process started and that no longer answers cannot keep a button
+  // held, so a failed release there needs no quarantine. The probe decides, not the
+  // child's exit state: see displayStoppedForRelease. A display that still answers, a
+  // display another owner started, or a state that cannot be probed keeps the quarantine.
+  // The probe runs only when a release failed on a display this run owns. A release
+  // that succeeded keeps no quarantine whatever the display does, so it is not probed.
+  const displayGone =
+    !released &&
+    displayStoppedForRelease({
+      owned: server !== null && !displayReused,
+      probeAvailable: Boolean(xdotool()),
+      stillAnswers: displayState() !== "down",
+    });
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
-  releaseArtifactDir(displayLock, { log: say });
-  displayLock = null;
+  const next = finishDisplayLock({
+    lock: displayLock,
+    keep: Boolean(displayLock && !released && !displayGone),
+    quarantinedHere: displayQuarantinedHere,
+    display: DISPLAY,
+    log: say,
+  });
+  displayLock = next.lock;
+  displayQuarantinedHere = next.quarantinedHere;
+};
+
+// The button this process pressed and has not released yet, if any.
+//
+// `reap()` runs from the signal handlers and from `exit`, and neither unwinds
+// through `runDrag`'s `finally` -- the process is gone before it can. A press left
+// down is inherited by every later run on the same display as a drag that never
+// ends, which is worse than a lost recording, so the release is owned here where the
+// cleanup can reach it. `runDrag` sets it on the press and clears it once its own
+// `mouseup` succeeds.
+let heldButton = null;
+
+// Release a press this process still owns. Synchronous on purpose: it runs inside a
+// signal handler, where nothing after it is guaranteed to execute.
+const releaseHeldButton = () => {
+  if (!heldButton) return true;
+  const { display, xdo } = heldButton;
+  const result = releaseInjectedButton({
+    display,
+    xdo,
+    env: xEnv({ DISPLAY: display }),
+  });
+  if (!result.ok) {
+    say(result.error);
+    return false;
+  }
+  heldButton = null;
+  return true;
 };
 
 for (const [signal, code] of [
@@ -881,6 +950,7 @@ const awaitDisplay = async (stderr) => {
     if (xvfb?.exitCode !== null) {
       if (/already active|in use/i.test(stderr()) && displayUp()) {
         say(`display ${DISPLAY} was started concurrently, reusing it`);
+        displayReused = true;
         return;
       }
       fail(
@@ -940,6 +1010,7 @@ const startDisplay = async (width, height) => {
         `display ${DISPLAY} is ${size.width}x${size.height} and is not this harness's Xvfb. Stop it, or record with PILL_DISPLAY=101.`,
       );
   }
+  displayReused = false;
   const stderr = spawnXvfb(width, height);
   await awaitDisplay(stderr);
   say(`display ${DISPLAY} up at ${width}x${height}`);
@@ -1097,7 +1168,7 @@ const levelTriple = (frame) =>
 
 /* -------------------------------- capture ------------------------------- */
 
-const startCapture = (framesDir, width, height, fps) =>
+const startCapture = (framesDir, width, height, fps, cursor = false) =>
   track(
     spawn(
       tool("ffmpeg"),
@@ -1108,8 +1179,11 @@ const startCapture = (framesDir, width, height, fps) =>
         "-y",
         "-f",
         "x11grab",
+        // A gesture clip is about where the pointer went, so a scenario that
+        // drives one asks for the cursor. `import` cannot draw it at all: the
+        // cursor is not part of the root window, so only x11grab has it.
         "-draw_mouse",
-        "0",
+        cursor ? "1" : "0",
         "-framerate",
         String(fps),
         "-video_size",
@@ -1164,6 +1238,167 @@ const PAINT_MS = 250;
  */
 const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
 
+/**
+ * The pointer half of a scenario.
+ *
+ * A step can send messages, but a drag is not a message: it is a press, a hold
+ * past the long press, a path across the screen and a release. `xdotool` drives
+ * all four on the display the capture is reading, so the frames show the pill
+ * answering a real pointer instead of a sequence of states.
+ *
+ * The defaults are the gesture the docs describe by hand: press the pill's body,
+ * hold past the 0.45s long press so the drag arms by the hold, travel at about
+ * the speed a hand does, hold briefly at the boundary, then let go so release
+ * settling can move the pill to the resting line. A `pressHoldMs` below the long press is not a
+ * click on its own: the first travel step crosses `DRAG_SLOP`, which arms the
+ * drag too.
+ */
+const runDrag = async (drag) => {
+  const xdo = tool("xdotool");
+  if (!xdo) fail("a drag step needs xdotool; run doctor");
+  const point = (value, label) => {
+    if (
+      !Array.isArray(value) ||
+      value.length !== 2 ||
+      !value.every(Number.isFinite)
+    )
+      fail(`drag.${label} must be [x, y] in screen pixels`);
+    return value;
+  };
+  const from = point(drag.from, "from");
+  const to = point(drag.to, "to");
+  // A duration is either absent, and the default stands, or a finite number of
+  // milliseconds. Anything else fails with the field named: a coerced `NaN`
+  // reaches `setTimeout` as zero, so the gesture would run with a stage missing
+  // and the clip would be evidence for a drag that never happened.
+  // The bound keeps a scenario from holding the button down for days: a finite
+  // value is still a hold, and `pressHoldMs`, `moveMs` and `dwellMs` run with the
+  // button down. `settleMs` is capped the same way for consistency.
+  const MAX_DRAG_DURATION_MS = 60_000;
+  const duration = (value, fallback, label) => {
+    if (value === undefined) return fallback;
+    const ms = Number(value);
+    if (!Number.isFinite(ms) || ms < 0)
+      fail(`drag.${label} must be a number of milliseconds`);
+    if (ms > MAX_DRAG_DURATION_MS)
+      fail(
+        `drag.${label} must be at most ${MAX_DRAG_DURATION_MS} milliseconds`,
+      );
+    return ms;
+  };
+  const pressHoldMs = duration(drag.pressHoldMs, 700, "pressHoldMs");
+  const moveMs = duration(drag.moveMs, 300, "moveMs");
+  const dwellMs = duration(drag.dwellMs, 220, "dwellMs");
+  const settleMs = duration(drag.settleMs, 900, "settleMs");
+  // Validate before pressing: each segment is a synchronous subprocess while
+  // the button is down, so an unbounded count could leave it held indefinitely.
+  let segments;
+  try {
+    segments = dragSegments(drag.steps);
+  } catch (error) {
+    fail(error.message);
+  }
+  // A failed command while the button is down cannot exit here: the gesture has
+  // to be abandoned through the `finally`, or the pointer stays pressed after
+  // the process is gone and every later run inherits a drag that never ended.
+  // The failure is carried out instead, and raised once the release has run.
+  let buttonDown = false;
+  const run = (...args) => {
+    const result = spawnSync(xdo, args, {
+      env: xEnv({ DISPLAY }),
+      encoding: "utf8",
+      timeout: 2000,
+    });
+    if (result.status !== 0) {
+      const message = `xdotool ${args[0]} failed: ${(result.stderr ?? "").slice(0, 200) || result.error?.message || `exit ${result.status}`}`;
+      if (buttonDown) throw new Error(message);
+      fail(message);
+    }
+  };
+  run("mousemove", String(from[0]), String(from[1]));
+  // The pill picks the pointer up on a motion event: a press delivered on a
+  // pointer that never moved shows no hover state and no press dip.
+  await sleep(120);
+  // Include both subprocess calls in the bound; this conservatively brackets the
+  // time the X server could have held the button, rather than trusting sleep totals.
+  const pressedAt = performance.now();
+  // A timed-out command may have delivered the press before it failed. Retain
+  // cleanup ownership before issuing it, not only after a successful exit.
+  heldButton = { display: DISPLAY, xdo };
+  // The press is recorded on the display lock first. If the record cannot be
+  // written, the button is not pressed: a press no run can find on the lock is the
+  // state this guards against. The record is cleared by the normal settle once a
+  // release is confirmed, and kept as a quarantine when it is not.
+  if (displayLock) {
+    try {
+      displayQuarantinedHere = recordDisplayPress({
+        lock: displayLock,
+        display: DISPLAY,
+      }).quarantinedHere;
+    } catch (error) {
+      fail(`cannot record the press on display ${DISPLAY}: ${error.message}`);
+    }
+  }
+  run("mousedown", "1");
+  buttonDown = true;
+  let gestureError = null;
+  let travelAtWall;
+  let releasedAtWall;
+  try {
+    // Either way in arms the drag: this hold, if it is long enough, and the
+    // first travel step below, which crosses `DRAG_SLOP` whatever the hold was.
+    await sleep(pressHoldMs);
+    for (let index = 1; index <= segments; index += 1) {
+      const t = index / segments;
+      run(
+        "mousemove",
+        String(Math.round(from[0] + (to[0] - from[0]) * t)),
+        String(Math.round(from[1] + (to[1] - from[1]) * t)),
+      );
+      if (index === 1) travelAtWall = Date.now();
+      await sleep(moveMs / segments);
+    }
+    // Hold still at the boundary before releasing; this also exposes held drift.
+    await sleep(dwellMs);
+  } catch (error) {
+    gestureError = error;
+  } finally {
+    // Released on the failure path too: a button left down turns every later run
+    // into a drag that never ends.
+    releasedAtWall = Date.now();
+    buttonDown = false;
+    run("mouseup", "1");
+    // Only now is nothing pressed: the tracker has to outlive the `try` so a signal
+    // arriving mid-gesture can still release it.
+    heldButton = null;
+  }
+  // Reaching this line means the release was confirmed, because a failed release
+  // raises inside the `finally`. The press record is replaced by this run's PID, so
+  // the normal cleanup at the end of the recording removes the lock. Left as it is,
+  // the record would stay after the run forgot the lock path, and the next
+  // recording on this display would refuse to start.
+  if (displayLock && displayQuarantinedHere) {
+    try {
+      displayQuarantinedHere = clearDisplayPress({
+        lock: displayLock,
+      }).quarantinedHere;
+    } catch (error) {
+      say(
+        `could not clear the press record on display ${DISPLAY}: ${error.message}. The display stays locked until it is reset.`,
+      );
+    }
+  }
+  const heldMs = performance.now() - pressedAt;
+  if (gestureError) fail(gestureError.message);
+  try {
+    validateHeldDuration(heldMs, drag.maxHeldMs);
+  } catch (error) {
+    fail(error.message);
+  }
+  await sleep(settleMs);
+  return { heldMs, travelAtWall, releasedAtWall };
+};
+
 /** The xdotool arguments one pointer action needs, or null for an unknown one. */
 const pointerCommand = (action, window) => {
   if (action.action === "move") {
@@ -1173,7 +1408,12 @@ const pointerCommand = (action, window) => {
     const cy = window.Y + window.HEIGHT / 2;
     const px = absolute ? x : cx + dx;
     const py = absolute ? y : cy + dy;
-    return ["mousemove", "--sync", String(Math.round(px)), String(Math.round(py))];
+    return [
+      "mousemove",
+      "--sync",
+      String(Math.round(px)),
+      String(Math.round(py)),
+    ];
   }
   if (action.action === "down") return ["mousedown", "1"];
   if (action.action === "up") return ["mouseup", "1"];
@@ -1225,13 +1465,20 @@ const runStep = async (context, step) => {
   for (const message of step.send ?? []) send(context.pill, message);
   if (step.pointer) await runPointer(step.pointer);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
+  const dragTiming = step.drag ? await runDrag(step.drag) : undefined;
+  const heldMs = dragTiming?.heldMs;
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and
   // the still then show a phase this step never reached. One paint is the floor.
   const hold = holdFor(step);
   if (hold) await sleep(hold);
   const endMs = Date.now() - context.started;
-  context.segments.push({ caption: step.caption ?? "", startMs, endMs });
+  context.segments.push({
+    caption: step.caption ?? "",
+    startMs,
+    endMs,
+    ...(heldMs === undefined ? {} : { heldMs }),
+  });
   // Sample stills inside the step, never at its edge: a frame on the boundary
   // carries the next segment's caption and makes the screenshot contradict the
   // thing it is filed under. `sampleAt` moves the point, because the interesting
@@ -1242,7 +1489,16 @@ const runStep = async (context, step) => {
       // The label names a file inside `screenshots/`; `..` in it would write
       // outside the artefacts directory.
       label: safeName(step.label, `shot-${context.marks.length + 1}`),
-      atMs: startMs + (endMs - startMs) * sampleAt,
+      // Sample only after the first move and before release: the whole step
+      // includes a long settle, while the held interval includes mousedown setup.
+      atMs:
+        dragTiming && step.drag.maxHeldMs !== undefined
+          ? movementStillAt(
+              dragTiming.travelAtWall,
+              dragTiming.releasedAtWall,
+              context.started,
+            )
+          : startMs + (endMs - startMs) * sampleAt,
     });
   say(`${(endMs / 1000).toFixed(1)}s  ${step.caption ?? ""}`);
 };
@@ -1272,8 +1528,26 @@ const escapeAss = (text) =>
  * captions are an ASS track rather than text drawn inline. The text is pure
  * white because the validator looks for luma above 225 and `#F2F2F2` lands at
  * 224, which made the caption check pass or fail by clip.
+ *
+ * `scale` is how much the frames are shrunk on the way to the delivered GIF.
+ * The captions are drawn before that resize, so a 20px style arrives at 10px
+ * when a 1280 capture is delivered at 640 wide: the glyph strokes average down
+ * to grey, and the validator's luma test then reads no caption at all. That
+ * reported `captions: only 5% of frames carry a caption` for a clip whose
+ * captions were on every frame. Authoring the band and the type at the capture
+ * size and letting the whole frame shrink keeps the delivered proportions and
+ * gives every stroke enough pixels to stay white.
  */
-const assScript = ({ segments, width, height, bandHeight, totalMs }) => {
+const FONT_SIZE = 20;
+
+const assScript = ({
+  segments,
+  width,
+  height,
+  bandHeight,
+  scale = 1,
+  totalMs,
+}) => {
   const captioned = segments.filter((segment) => segment.caption);
   const dialogue = captioned.map((segment, index) => {
     // A caption stays up until the next subtitle replaces it, and the validator
@@ -1296,7 +1570,15 @@ const assScript = ({ segments, width, height, bandHeight, totalMs }) => {
     "",
     "[V4+ Styles]",
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-    "Style: Caption,Satoshi,20,&H00FFFFFF,&H00FFFFFF,&H00161617,&H00161617,0,0,0,0,100,100,0,0,1,0,0,2,12,12,8,1",
+    "Style: Caption,Satoshi," +
+      [
+        Math.round(FONT_SIZE * scale),
+        "&H00FFFFFF,&H00FFFFFF,&H00161617,&H00161617,0,0,0,0,100,100,0,0,1,0,0,2",
+        Math.round(12 * scale),
+        Math.round(12 * scale),
+        Math.round(8 * scale),
+        "1",
+      ].join(","),
     "",
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -1324,9 +1606,14 @@ const renderCaptions = ({
   bandHeight,
   captureFps,
   focus,
+  captionScale = 1,
 }) => {
   const width = Math.round(focus.width * focus.scale);
   const height = Math.round(focus.height * focus.scale);
+  // The band is reserved in the capture's own pixels, then shrunk with
+  // everything else, so the delivered clip keeps the same proportions and the
+  // type keeps the pixels it needs to stay white. Returns the band it drew.
+  const band = Math.max(1, Math.round(bandHeight * captionScale));
   // Keyed by display: two concurrent runs must not overwrite each other's
   // subtitle file mid-encode.
   const assDir = join(
@@ -1341,7 +1628,14 @@ const renderCaptions = ({
     1000;
   writeFileSync(
     assFile,
-    assScript({ segments, width, height, bandHeight, totalMs }),
+    assScript({
+      segments,
+      width,
+      height,
+      bandHeight: band,
+      scale: captionScale,
+      totalMs,
+    }),
   );
   const result = spawnSync(
     tool("ffmpeg"),
@@ -1357,7 +1651,7 @@ const renderCaptions = ({
       "-i",
       join(framesRaw, "f%06d.png"),
       "-vf",
-      captionFilters(focus, bandHeight, assFile),
+      captionFilters(focus, band, assFile),
       "-start_number",
       "1",
       join(framesDir, "f%06d.png"),
@@ -1366,6 +1660,7 @@ const renderCaptions = ({
   );
   if (result.status !== 0)
     fail(`caption pass failed: ${(result.stderr ?? "").slice(-500)}`, 1);
+  return band;
 };
 
 /* ------------------------------- artifacts ------------------------------ */
@@ -1391,19 +1686,16 @@ const recordDeliveredTimeline = ({ outDir, facts, segments }) => {
   mkdirSync(gifFramesDir, { recursive: true });
   for (const stale of readdirSync(gifFramesDir))
     rmSync(join(gifFramesDir, stale));
-  // The GIF is a `fps=` resample of these frames, so resampling them the same
-  // way reproduces the frame the reviewer sees at each index. Demuxing the GIF
-  // instead does not work: ffmpeg decodes it at a fixed rate and hands back more
-  // frames than the file has.
+  // Decode the delivered GIF on a regular time grid. Optimized GIF frames can
+  // carry unequal delays, so their frame numbers are not timestamps. Reading
+  // the GIF itself also checks the output rather than its pre-encode source.
   const result = spawnSync(tool("ffmpeg"), [
     "-hide_banner",
     "-loglevel",
     "error",
     "-y",
-    "-framerate",
-    String(facts.captureFps),
     "-i",
-    join(outDir, "frames", "f%06d.png"),
+    join(outDir, file),
     "-vf",
     `fps=${gifFps}`,
     "-q:v",
@@ -1420,25 +1712,22 @@ const recordDeliveredTimeline = ({ outDir, facts, segments }) => {
   const extracted = readdirSync(gifFramesDir).filter((name) =>
     name.endsWith(".jpg"),
   ).length;
-  // gifsicle merges identical consecutive frames into one with a longer delay,
-  // so the delivered clip holds fewer frames than the resampled sequence. The
-  // sequence is what the timeline indexes: a merged frame shows exactly the
-  // pixels of the frame it was merged from.
-  if (extracted < gifFrames) {
-    fail(
-      `${file} reports ${gifFrames} frames but only ${extracted} were extracted`,
-      1,
-    );
-  }
+  // The optimized GIF's frame count is unrelated to the size of this time
+  // grid. A zero-sample decode, however, cannot verify any caption.
+  if (extracted === 0) fail(`no frames could be sampled from ${file}`, 1);
   return {
     ...facts,
     gif: { file, fps: gifFps, frames: gifFrames, sampledFrames: extracted },
-    timeline: segments.map((segment) => ({
-      action: "subtitle",
-      text: segment.caption,
-      startFrame: Math.round((segment.startMs / 1000) * gifFps),
-      endFrame: Math.round((segment.endMs / 1000) * gifFps),
-    })),
+    timeline: segments.map((segment) => {
+      const endFrame = Math.round((segment.endMs / 1000) * gifFps);
+      return {
+        action: "subtitle",
+        text: segment.caption,
+        startFrame: Math.round((segment.startMs / 1000) * gifFps),
+        endFrame,
+        captionEndFrame: endFrame,
+      };
+    }),
   };
 };
 
@@ -1565,6 +1854,13 @@ const record = async () => {
   const scenarioPath = requireRecordInputs();
   const { scenario, name, screen, focus, fps, bandHeight } =
     parseScenario(scenarioPath);
+  // Checked before the display starts, so a bad value fails before the capture
+  // is paid for rather than after the GIF is written.
+  const outWidth = Math.round(focus.width * focus.scale);
+  const widthArg = opt("--width", String(Math.min(outWidth, 640)));
+  if (!Number.isFinite(Number(widthArg))) {
+    fail(`--width must be a number, got "${widthArg}"`);
+  }
   const outDir = artifactDir(opt("--out", null), name);
   const framesRaw = join(outDir, "frames-raw");
   const framesDir = join(outDir, "frames");
@@ -1601,7 +1897,13 @@ const record = async () => {
   // already being written while ffmpeg settles, and a clock started afterwards
   // shifts every caption and every named still about 400ms early.
   const started = Date.now();
-  const capture = startCapture(framesRaw, screen.width, screen.height, fps);
+  const capture = startCapture(
+    framesRaw,
+    screen.width,
+    screen.height,
+    fps,
+    Boolean(scenario.cursor),
+  );
   let captureErr = "";
   // Assigned in the `finally` below, on the success path as well as the failure
   // path: an initial value here would never be read.
@@ -1660,7 +1962,13 @@ const record = async () => {
   const measuredFps =
     span > 0 ? Number(((frameCount - 1) / span).toFixed(1)) : fps;
 
-  renderCaptions({
+  const outHeight = Math.round(focus.height * focus.scale);
+  // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
+  // number: an odd `--width` fails the encode after the GIF is already written.
+  // It is resolved before the captions are drawn, because the type has to be
+  // authored at the size the resize leaves it.
+  const gifWidth = String(Math.max(2, Math.round(Number(widthArg) / 2) * 2));
+  const band = renderCaptions({
     framesRaw,
     framesDir,
     segments: context.segments,
@@ -1670,14 +1978,13 @@ const record = async () => {
     // late.
     captureFps: measuredFps,
     focus,
+    captionScale: Math.max(1, outWidth / Number(gifWidth)),
   });
-  const outWidth = Math.round(focus.width * focus.scale);
-  const outHeight = Math.round(focus.height * focus.scale);
   const facts = {
     name,
     scenario: basename(scenarioPath),
     url: `x11grab:${DISPLAY}`,
-    viewport: { width: outWidth, height: outHeight + bandHeight },
+    viewport: { width: outWidth, height: outHeight + band },
     focus,
     capturedFrames: frameCount,
     captureFps: measuredFps,
@@ -1699,15 +2006,6 @@ const record = async () => {
   });
 
   say("encoding the GIF");
-  // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
-  // number: an odd `--width` fails the encode after the GIF is already written.
-  const gifWidth = String(
-    Math.max(
-      2,
-      Math.round(Number(opt("--width", String(Math.min(outWidth, 640)))) / 2) *
-        2,
-    ),
-  );
   runStage("encode", [
     join(SKILL, "scripts", "encode.mjs"),
     outDir,

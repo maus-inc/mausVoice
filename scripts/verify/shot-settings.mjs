@@ -7,6 +7,13 @@ import { watchPage } from "./page-watch.mjs";
 const OUT = createReportDirectory();
 const EXPECTED_HEADING_ALIGNMENT =
   process.env.EXPECTED_HEADING_ALIGNMENT || "card-edge";
+// An unknown alignment matches neither branch of the heading check below, so it
+// would pass every run without measuring anything. Refuse it up front.
+if (!["card-edge", "row-label"].includes(EXPECTED_HEADING_ALIGNMENT)) {
+  throw new Error(
+    `EXPECTED_HEADING_ALIGNMENT must be card-edge or row-label, got "${EXPECTED_HEADING_ALIGNMENT}"`,
+  );
+}
 const THEME = process.env.THEME || "light";
 
 const HARNESS_BASE =
@@ -181,7 +188,9 @@ for (const { width, height } of SIZES) {
   await page.setViewport(width, height);
 
   for (const id of PAGES) {
-    await page.goto(`${HARNESS_BASE}?page=${id}&theme=${THEME}`);
+    await page.goto(
+      `${HARNESS_BASE}?page=${encodeURIComponent(id)}&theme=${encodeURIComponent(THEME)}`,
+    );
     const readiness = await waitForTruthy({
       evaluate: (expression) => page.evaluate(expression),
       expression: "Boolean(document.querySelector('h1'))",
