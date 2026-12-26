@@ -97,28 +97,45 @@ const entries = (body: string): string[] => {
   return found;
 };
 
+/** A quoted selector or property key, or a bare property key. */
+const KEYED = /^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z]+))\s*:\s*([\s\S]+)$/;
+
+/** A light-scheme helper read inside a dark block, which cannot interpolate. */
+const OTHER_SCHEME =
+  /\b(hairline|premiumSurface|accentSurface|raisedEdge|insetRim|titleBarShadow|switchThumb|switchTrack|keycap|keycapPressed|tooltipSurface)\.light\b/;
+
 /** Every paint entry of a dark block that cannot interpolate, with the reason. */
 const paintOffenders = (body: string): string[] => {
   const offenders: string[] = [];
   for (const entry of entries(body)) {
-    const match = entry.match(/^\s*([A-Za-z]+)\s*:\s*([\s\S]+)$/);
+    const match = entry.match(KEYED);
     if (!match) continue;
-    const [, property, raw] = match;
-    if (!PAINT_PROPERTIES.has(property)) continue;
+    const key = match[1] ?? match[2] ?? match[3];
+    const raw = match[4].trim();
+    if (raw.startsWith("{")) {
+      const close = raw.lastIndexOf("}");
+      offenders.push(...paintOffenders(raw.slice(1, close)));
+      continue;
+    }
+    if (!PAINT_PROPERTIES.has(key)) continue;
     const value = raw.replace(/\s+/g, " ").trim();
     if (!isAnimated(value)) {
-      offenders.push(`${property}: ${value}`);
+      offenders.push(`${key}: ${value}`);
       continue;
     }
     if (SCHEME_TERNARY.test(value)) {
-      offenders.push(`${property}: scheme ternary ${value}`);
+      offenders.push(`${key}: scheme ternary ${value}`);
+      continue;
+    }
+    if (OTHER_SCHEME.test(value)) {
+      offenders.push(`${key}: light-scheme helper in a dark block ${value}`);
       continue;
     }
     for (const name of unregisteredReferences(value)) {
-      offenders.push(`${property}: unregistered ${name}`);
+      offenders.push(`${key}: unregistered ${name}`);
     }
     if (LITERAL_ROLE.test(value)) {
-      offenders.push(`${property}: literal role ${value}`);
+      offenders.push(`${key}: literal role ${value}`);
     }
   }
   return offenders;
@@ -232,6 +249,29 @@ describe("scheme paint", () => {
         color: "var(--app-palette-text-primay)",
       `),
     ).toEqual(["color: unregistered --app-palette-text-primay"]);
+
+    // A nested selector carries its own paint, so it is walked too.
+    expect(
+      paintOffenders(`
+        "&:hover": { border: "1px solid white" },
+      `),
+    ).toEqual(['border: "1px solid white"']);
+
+    // A quoted property key is the same declaration.
+    expect(
+      paintOffenders(`
+        "borderColor": "#ffffff",
+      `),
+    ).toEqual(['borderColor: "#ffffff"']);
+
+    // A light helper read inside a dark block is a literal for this scheme.
+    expect(
+      paintOffenders(`
+        border: \`\${hairline.light(0.1)} !important\`,
+      `),
+    ).toEqual([
+      "border: light-scheme helper in a dark block `${hairline.light(0.1)} !important`",
+    ]);
 
     expect(
       paintOffenders(`
