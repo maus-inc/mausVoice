@@ -108,8 +108,9 @@ export const saveCorrectedTranscript = async ({
     let failedTerms = 0;
     let dictionarySuppressed = false;
     try {
-      // Use one privacy decision for both writes. Reading it after an await could
-      // let the transcript and glossary disagree if the mode changed in between.
+      // The history write and the glossary write decide separately, because a
+      // privacy mode enabled while the history write is awaiting must still
+      // suppress the glossary terms learned from the same correction.
       const persistenceAllowed = isPersistenceAllowed();
 
       // Under incognito mode or an ephemeral session the correction stays in
@@ -123,9 +124,10 @@ export const saveCorrectedTranscript = async ({
 
       const autoLearnEnabled =
         getMyUserPreferences(getAppState())?.autoLearnDictionaryEnabled ?? true;
-      // Learned proper nouns contain text from the correction itself, so the
-      // glossary follows the same persistence decision as the history row.
-      if (autoLearnEnabled && persistenceAllowed) {
+      // Learned proper nouns contain text from the correction itself, so they
+      // are refused under the privacy mode that is active now, not the one that
+      // was active before the history write awaited.
+      if (autoLearnEnabled && isPersistenceAllowed()) {
         const result = await learnTermsFromCorrection(
           previous.transcript,
           normalized,
