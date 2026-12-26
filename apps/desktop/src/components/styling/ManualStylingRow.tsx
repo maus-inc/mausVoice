@@ -293,6 +293,35 @@ const ToneRowTrailing = ({
   );
 };
 
+const SelectionMarker = ({ isSelected }: { isSelected: boolean }) => (
+  <Box
+    aria-hidden="true"
+    sx={{
+      width: 18,
+      height: 18,
+      boxSizing: "border-box",
+      border: 2,
+      borderColor: isSelected ? "primary.main" : "action.active",
+      borderRadius: "50%",
+      display: "grid",
+      placeItems: "center",
+      mr: 1,
+      flexShrink: 0,
+    }}
+  >
+    {isSelected ? (
+      <Box
+        sx={{
+          width: 8,
+          height: 8,
+          borderRadius: "50%",
+          bgcolor: "primary.main",
+        }}
+      />
+    ) : null}
+  </Box>
+);
+
 export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
   const intl = useIntl();
   const tone = useAppStore((state) => getRec(state.toneById, id));
@@ -376,36 +405,7 @@ export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
     >
       <ListTile
         onClick={handleSelect}
-        leading={
-          // The row is already the selection button. Render a visual marker,
-          // not a nested Radio input that assistive technology can still reach.
-          <Box
-            aria-hidden="true"
-            sx={{
-              width: 18,
-              height: 18,
-              boxSizing: "border-box",
-              border: 2,
-              borderColor: isSelected ? "primary.main" : "action.active",
-              borderRadius: "50%",
-              display: "grid",
-              placeItems: "center",
-              mr: 1,
-              flexShrink: 0,
-            }}
-          >
-            {isSelected ? (
-              <Box
-                sx={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: "50%",
-                  bgcolor: "primary.main",
-                }}
-              />
-            ) : null}
-          </Box>
-        }
+        leading={<SelectionMarker isSelected={isSelected} />}
         ariaPressed={isSelected}
         title={tone?.name}
         subtitle={
