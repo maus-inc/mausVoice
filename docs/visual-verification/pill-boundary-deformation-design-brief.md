@@ -181,7 +181,9 @@ card. Each of these is its own small commit with its own screenshot.
 ### 7. How the work is proven
 
 - A still per surface, captured from `#/dashboard/settings/appearance` in both
-  schemes, committed under `docs/visual-verification/`.
+  schemes, pinned in a commit and embedded by raw URL, then removed in the next
+  commit, per section 4 of `docs/visual-verification/README.md`. Do not add
+  per-PR stills under `docs/visual-verification/`.
 - One recording for the toggle itself, because the state changes over time, from
   the ui-capture skill. A still in place of the recording is not evidence.
 - The Stageshow report names the mode, the rule ids and the frames looked at.

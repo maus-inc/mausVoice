@@ -272,11 +272,19 @@ describe("frame reads are bounded before any bytes are taken", () => {
     assert.throws(() => readFrameFile(link));
   });
 
-  it("rejects a FIFO under a frame name instead of blocking", () => {
+  it("rejects a FIFO under a frame name instead of blocking", (t) => {
     const dir = tempDir();
     const fifo = join(dir, "000.bgra");
     const made = spawnSync("mkfifo", [fifo]);
-    if (made.status !== 0) return; // mkfifo not available here
+    if (made.error?.code === "ENOENT") {
+      t.skip("mkfifo not available on this host");
+      return;
+    }
+    assert.equal(
+      made.status,
+      0,
+      "mkfifo failed for a reason other than absence",
+    );
     assert.throws(() => readFrameFile(fifo), /regular file of/);
   });
 });

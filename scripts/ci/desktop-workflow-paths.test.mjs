@@ -40,6 +40,7 @@ const pathsByEvent = (workflow) => {
   const events = {};
   let event = null;
   let inPaths = false;
+  let pathsIndent = -1;
   for (const line of onBlockOf(workflow).split("\n")) {
     const eventHeader = /^ {2}([a-z_]+):\s*$/.exec(line);
     if (eventHeader) {
@@ -47,25 +48,39 @@ const pathsByEvent = (workflow) => {
       inPaths = false;
       continue;
     }
-    if (/^\s+paths:\s*$/.test(line)) {
+    const pathsHeader = /^(\s+)paths:\s*$/.exec(line);
+    if (pathsHeader) {
       inPaths = true;
+      pathsIndent = pathsHeader[1].length;
       continue;
     }
-    if (/^\s+- "/.test(line)) {
-      if (inPaths && event) {
-        (events[event] ??= []).push(
-          line.trim().replace(/^-\s+/, "").replaceAll('"', ""),
-        );
+    if (inPaths) {
+      const item = /^(\s+)- "([^"]*)"\s*$/.exec(line);
+      if (item && item[1].length > pathsIndent) {
+        if (event) (events[event] ??= []).push(item[2]);
+        continue;
       }
-      continue;
+      // A sibling key at the list's own indent ends the list, so a later
+      // `branches:` entry is not read as a path.
+      const sibling = /^(\s+)[a-z_]+:/.exec(line);
+      if (sibling && sibling[1].length <= pathsIndent) inPaths = false;
     }
-    if (inPaths && !/^\s/.test(line)) inPaths = false;
   }
   return events;
 };
 
+// Ordered evaluation, so a later `!pattern` re-excludes an earlier match.
+const includesPath = (paths, required) => {
+  let included = false;
+  for (const pattern of paths) {
+    if (pattern === `!${required}`) included = false;
+    else if (pattern === required) included = true;
+  }
+  return included;
+};
+
 const missingCompilePaths = (paths) =>
-  REQUIRED_COMPILE_PATHS.filter((required) => !paths.includes(required));
+  REQUIRED_COMPILE_PATHS.filter((required) => !includesPath(paths, required));
 
 for (const event of ["push", "pull_request"]) {
   describe(`${WORKFLOW} ${event} trigger`, () => {
