@@ -551,35 +551,7 @@ impl Gfx {
                 self.skip_clip();
                 return;
             };
-            // Same ownership rule as `clip_rounded_rect`: `layer_masks` owns the mask
-            // for as long as the layer borrows it, and `pop_layer` releases it.
-            self.layer_masks.push(geom_id2d1);
-            let mut params = D2D1_LAYER_PARAMETERS {
-                contentBounds: D2D_RECT_F {
-                    left: f32::MIN,
-                    top: f32::MIN,
-                    right: f32::MAX,
-                    bottom: f32::MAX,
-                },
-                // Two references, and they need different lifetimes. This one is
-                // handed *to* `PushLayer`, which borrows it rather than taking it, so
-                // the caller still owns it and has to release it -- after the call,
-                // because the parameters must stay valid through it. `layer_masks`
-                // holds the other, and `pop_layer` releases that one when the layer
-                // stops borrowing.
-                geometricMask: ManuallyDrop::new(self.layer_masks.last().cloned()),
-                maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                maskTransform: Matrix3x2::identity(),
-                opacity: 1.0,
-                opacityBrush: ManuallyDrop::new(None),
-                layerOptions: D2D1_LAYER_OPTIONS_NONE,
-            };
-            self.rt.PushLayer(&params, None);
-            // The parameters' own reference, released now that `PushLayer` has
-            // returned. Leaving it to `ManuallyDrop` was the leak: it stops Rust from
-            // releasing the clone, and nothing else does, so every layer leaked one
-            // native geometry and the draw pass opens five a frame.
-            ManuallyDrop::drop(&mut params.geometricMask);
+            self.push_layer_for_mask(geom_id2d1);
         }
         self.clip_kinds.push(ClipKind::Layer);
         if let Some(s) = self.save_stack.last_mut() {
@@ -611,16 +583,24 @@ impl Gfx {
                 self.skip_clip();
                 return;
             };
-            // `PushLayer` borrows this geometry until the matching `PopLayer`, so
-            // something has to own it for that long: `layer_masks` does, and
-            // `pop_layer` releases it when the borrow ends.
-            //
-            // The parameters get their own reference. `ManuallyDrop` is not there to
-            // leak it: it holds the value still while `PushLayer` borrows it, and the
-            // explicit drop below releases it. What must not happen is handing over
-            // the reference `cast()` took: nothing would release that one, so each
-            // layer leaked one native geometry per frame, and the draw pass opens five
-            // a frame.
+            self.push_layer_for_mask(geom_id2d1);
+        }
+        self.clip_kinds.push(ClipKind::Layer);
+        if let Some(s) = self.save_stack.last_mut() {
+            s.clip_count += 1;
+        }
+    }
+
+    /// Own a geometry mask for one geometric layer and push it.
+    ///
+    /// `PushLayer` borrows the geometry until the matching `PopLayer`, so
+    /// `layer_masks` owns the mask for that long and `pop_layer` releases it. The
+    /// parameters get their own reference: `ManuallyDrop` holds the value still while
+    /// `PushLayer` borrows it, and the explicit drop releases it. Handing over the
+    /// reference `cast()` took would leak one native geometry per layer, and the draw
+    /// pass opens five a frame.
+    fn push_layer_for_mask(&mut self, geom_id2d1: ID2D1Geometry) {
+        unsafe {
             self.layer_masks.push(geom_id2d1);
             let mut params = D2D1_LAYER_PARAMETERS {
                 contentBounds: D2D_RECT_F {
@@ -637,13 +617,7 @@ impl Gfx {
                 layerOptions: D2D1_LAYER_OPTIONS_NONE,
             };
             self.rt.PushLayer(&params, None);
-            // The parameters' own reference, released now that `PushLayer` has
-            // returned; see `clip_contour`.
             ManuallyDrop::drop(&mut params.geometricMask);
-        }
-        self.clip_kinds.push(ClipKind::Layer);
-        if let Some(s) = self.save_stack.last_mut() {
-            s.clip_count += 1;
         }
     }
 
