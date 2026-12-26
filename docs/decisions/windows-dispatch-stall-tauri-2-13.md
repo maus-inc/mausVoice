@@ -67,11 +67,12 @@ it, and the tree would then carry two version stories for one dependency line.
   `--ignore-rust-version` here, because Cargo would then build crates that do not
   compile on the chosen compiler.
 - The vendored payload on `vendor/sandbox-toolchain` still carries Rust 1.88.0, and
-  `setup-toolchain.sh` installs that channel whatever `rust-toolchain.toml` says, so a
-  restricted host fails at the first crate whose `rust-version` exceeds 1.88.0. PR #546
-  adds the comparison and the stop that names both versions. Until it merges and the
-  branch is rebuilt at 1.97.0, that is gap G41, not a workaround to remove. The rebuild
-  recipe is `docs/sandbox-toolchain-vendor-spec.md`.
+  `setup-toolchain.sh` refuses to install it while `rust-toolchain.toml` pins a different
+  channel, naming both versions and the rebuild instruction. That guard landed with PR
+  #546, merged as `00bbb61b`, and the script also selects the compiler and `rust-std`
+  archives by the payload channel, so a rebuilt payload installs without a script change.
+  Until the branch is rebuilt at 1.97.0, that is gap G41, not a workaround to remove. The
+  rebuild recipe is `docs/sandbox-toolchain-vendor-spec.md`.
 - `cargo clippy` on Linux does not compile `#[cfg(windows)]` code. The local proof for
   `platform/windows/dispatch_probe.rs` and the keepalive changes is a cross-target
   `cargo check --target x86_64-pc-windows-gnu` against the vendored mingw toolchain,
