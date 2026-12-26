@@ -48,6 +48,32 @@ Three properties keep the run honest.
   the tests do not execute. It also pins the exact set of Windows `cargo test`
   records against the crate, which is now the gated job's one line.
 
+## What the first native run found
+
+The first run that executed the tests, on head `02fe132a`, failed two of the
+thirty-one `platform::windows::` tests, both in
+`apps/desktop/src-tauri/src/platform/windows/init.rs`, on `windows_quote`. That
+function re-quotes every argument of the running process when the app relaunches
+itself elevated, so a wrong quote changes the arguments the elevated process
+receives.
+
+Two distinct defects sat behind one module.
+
+- The implementation emitted `backslashes + 1` backslashes before an embedded
+  quote. The parser wants `backslashes * 2 + 1`, so `a\"b` came out as `a\\"b`
+  and parsed back as `a\b`. Only the case with no backslash before the quote
+  happened to be correct, which is why the one hand-written test that covered it
+  passed.
+- The third expectation in `doubles_trailing_backslashes_before_closing_quote`
+  was wrong on its own. It expected three trailing backslashes for an input with
+  two, and the implementation was right.
+
+The fix corrects the implementation, corrects the expectation, and adds
+`every_quoted_argument_round_trips_through_command_line_to_argv`, which parses the
+quoted argument with `CommandLineToArgvW` instead of comparing it to another
+hand-written string. The expectations that remain are the parser's contract, not
+a second opinion about it.
+
 ## Consequences
 
 The Windows tests cost one link of the desktop test binary on a Windows runner,

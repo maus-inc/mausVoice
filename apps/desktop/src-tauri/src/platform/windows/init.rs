@@ -324,7 +324,9 @@ fn windows_quote(arg: &str) -> String {
         if ch == '\\' {
             backslashes += 1;
         } else if ch == '"' {
-            quoted.push_str(&"\\".repeat(backslashes + 1));
+            // Backslashes before an embedded quote are doubled, and one more
+            // escapes the quote itself, so `a\"b` becomes `a\\\"b`.
+            quoted.push_str(&"\\".repeat(backslashes * 2 + 1));
             quoted.push('"');
             backslashes = 0;
         } else {
@@ -380,17 +382,56 @@ mod tests {
         );
         assert_eq!(
             windows_quote("C:\\Path With Spaces\\\\"),
-            "\"C:\\Path With Spaces\\\\\\\""
+            "\"C:\\Path With Spaces\\\\\\\\\""
         );
     }
 
+    // The contract `windows_quote` exists for: the elevated relaunch re-quotes
+    // every argument of the current process, so a quoted argument has to parse
+    // back to exactly what it was. The expectations above are hand-written, and
+    // two of them were wrong until this test existed to disagree with them.
     #[test]
-    fn path_with_spaces_ending_in_backslash_round_trips() {
-        // "C:\Path With Spaces\" must keep its trailing backslash after parsing.
-        assert_eq!(
-            windows_quote("C:\\Path With Spaces\\"),
-            "\"C:\\Path With Spaces\\\\\""
-        );
+    fn every_quoted_argument_round_trips_through_command_line_to_argv() {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::CommandLineToArgvW;
+
+        fn parse(argument: &str) -> Vec<String> {
+            let line = format!("app.exe {argument}");
+            let wide: Vec<u16> = line.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut count = 0i32;
+            let argv = unsafe { CommandLineToArgvW(PCWSTR(wide.as_ptr()), &mut count) };
+            assert!(!argv.is_null(), "CommandLineToArgvW rejected {line:?}");
+            // The buffer is owned by the test process and released when it ends.
+            (1..count as isize)
+                .map(|index| {
+                    let start = unsafe { *argv.offset(index) };
+                    let mut length = 0usize;
+                    while unsafe { *start.0.add(length) } != 0 {
+                        length += 1;
+                    }
+                    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(start.0, length) })
+                })
+                .collect()
+        }
+
+        for argument in [
+            "plain",
+            "a b",
+            "C:\\Path With Spaces",
+            "C:\\Path With Spaces\\",
+            "C:\\Path With Spaces\\\\",
+            "a\"b",
+            "a\\\"b",
+            "C:\\Program Files\\mausVoice\\\"quoted\"",
+            "\"",
+            "\\\\server\\share\\path with space\\",
+        ] {
+            assert_eq!(
+                parse(&windows_quote(argument)),
+                vec![argument.to_string()],
+                "round trip for {argument:?}"
+            );
+        }
     }
 
     #[test]
