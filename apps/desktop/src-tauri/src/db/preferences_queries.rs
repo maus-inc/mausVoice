@@ -846,6 +846,68 @@ mod tests {
         );
     }
 
+    /// Both pill appearance choices survive a relaunch.
+    ///
+    /// A running app reads its preferences from the database at boot, so the
+    /// reload here reopens the same file on a fresh connection, the way a
+    /// restart would. The two fields are the Appearance pill settings: the
+    /// boundary deformation toggle and the loading indicator.
+    #[tokio::test]
+    async fn pill_appearance_choices_survive_a_relaunch() {
+        let path = std::env::temp_dir().join(format!(
+            "maus-preferences-reload-{}-{}.sqlite",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let url = format!("sqlite://{}?mode=rwc", path.display());
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("open the preferences database");
+        for migration in crate::db::migrations() {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("apply migration {}: {error}", migration.version)
+                });
+        }
+        let preferences: UserPreferences = serde_json::from_value(serde_json::json!({
+            "userId": "relaunch-user",
+            "pillBoundaryDeformation": false,
+            "pillLoadingIndicator": "circular-only",
+        }))
+        .expect("deserialize preferences");
+        upsert_user_preferences(pool.clone(), &preferences)
+            .await
+            .expect("save the appearance choices");
+        pool.close().await;
+
+        let relaunched = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("reopen the preferences database");
+        let loaded = fetch_user_preferences(relaunched.clone(), "relaunch-user")
+            .await
+            .expect("load preferences after the relaunch")
+            .expect("saved preferences must exist");
+        assert!(
+            !loaded.pill_boundary_deformation,
+            "the boundary toggle reads back off after a relaunch"
+        );
+        assert_eq!(
+            loaded.pill_loading_indicator, "circular-only",
+            "the loading indicator reads back after a relaunch"
+        );
+        relaunched.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// A per-style override survives a save and a reload.
     ///
     /// The column is nullable, so a profile set on one style and left alone on

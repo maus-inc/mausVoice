@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  claimLock,
   displayStoppedForRelease,
   finishDisplayLock,
   clearDisplayPress,
@@ -209,5 +210,28 @@ test("without the clear, the end-of-recording cleanup leaves the press record be
   recordDisplayPress({ lock, display: DISPLAY });
   releaseArtifactDir(lock);
   assert.equal(existsSync(lock), true);
+  assert.match(readFileSync(lock, "utf8"), /^QUARANTINED:/);
+});
+
+test("a quarantined lock refuses a new claim instead of starting a recording", () => {
+  // assertNotHeld is the only gate between a quarantined display and a second run
+  // driving the same mouse button. Without this test, disabling that gate leaves
+  // the suite green.
+  const lock = join(
+    mkdtempSync(join(tmpdir(), "display-lock-")),
+    "display.lock",
+  );
+  writeFileSync(lock, "QUARANTINED: mouse button press began on :99");
+  assert.throws(
+    () =>
+      claimLock({
+        lock,
+        describe: "display :99",
+        fail: (message) => {
+          throw new Error(message);
+        },
+      }),
+    /quarantined/,
+  );
   assert.match(readFileSync(lock, "utf8"), /^QUARANTINED:/);
 });
