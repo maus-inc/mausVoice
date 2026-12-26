@@ -190,7 +190,7 @@ fn property_items<T>(
         unsafe { sys::AudioObjectGetPropertyDataSize(object_id, &address, 0, null(), &mut size) };
     Error::from_os_status(status)?;
     let item_size = mem::size_of::<T>() as u32;
-    if size as usize > MAX_PROPERTY_BYTES || size % item_size != 0 {
+    if size as usize > MAX_PROPERTY_BYTES || !size.is_multiple_of(item_size) {
         return Err(Error::Unspecified);
     }
     if size == 0 {
@@ -214,7 +214,7 @@ fn property_items<T>(
         )
     };
     Error::from_os_status(status)?;
-    if size > capacity || size % item_size != 0 {
+    if size > capacity || !size.is_multiple_of(item_size) {
         return Err(Error::Unspecified);
     }
     items.truncate((size / item_size) as usize);

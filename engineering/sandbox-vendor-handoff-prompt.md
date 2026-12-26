@@ -18,7 +18,7 @@ Rebuild when any of these changes:
 - A `Cargo.lock` in one of the seven Rust workspaces. The vendored crate tree is
   resolved `--locked` against the union of all seven, so one changed lock invalidates
   the tree.
-- `rust-toolchain.toml`. It pins 1.88.0 with the `clippy` and `rustfmt` components.
+- `rust-toolchain.toml`. It pins the channel the payload must carry, currently 1.97.0, with the `clippy` and `rustfmt` components. Read the channel from the file; do not copy the number from this prompt.
 - A native pin in `packages/rust_transcription/build.rs` (ONNX Runtime) or
   `patches/sherpa-onnx-sys-1.13.5/build.rs` (sherpa-onnx).
 - The GTK, Tauri or WebKit link set, which changes the Debian sysroot package list.
@@ -104,7 +104,7 @@ Additional verification checks for the non-Rust payload groups:
 
 - G9. Each media binary runs under `env -i` with a version banner. `ffmpeg -f lavfi -i testsrc=duration=1:size=320x240:rate=30 -f gif -` writes bytes, which proves the encoder is present and not only the demuxer.
 - G10. Each model digest matches `MODELS.txt`, and every delivered model file loads through the loader that will consume it, the sidecar for the ONNX bundles and whisper for the GGML weights. `MODELS.txt` is metadata and loads through nothing, so it is excluded from the load check. A model that loads is not a transcript that is correct, so record only loading.
-- G12. `rustc --print target-list` proves nothing, because it lists targets without their standard libraries. Check `lib/rustlib/<target>/lib/libstd-*.rlib` exists for both `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, run `cargo check --target` for each and confirm it reaches the code instead of failing on `core`, and match the component digests against `channel-rust-1.88.0.toml`.
+- G12. `rustc --print target-list` proves nothing, because it lists targets without their standard libraries. Check `lib/rustlib/<target>/lib/libstd-*.rlib` exists for both `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, run `cargo check --target` for each and confirm it reaches the code instead of failing on `core`, and match the component digests against the payload's own `channel-rust-<version>.toml`.
 - G13. Write the trusted base commit's `gitleaks.toml` to a `.toml` file under `/tmp` (gitleaks dispatches config parsing on filename extension) and confirm `gitleaks detect --log-opts="<base>..<head>" -c /tmp/<dir>/gitleaks.toml` matches the CI scan result, and that `node scripts/ci/test-secret-history-scan.mjs --require-live` passes with the binary installed at `/usr/local/bin/gitleaks`.
 - G11. `WebKitWebDriver` exists in the extracted sysroot at the recorded path, and `tauri-driver --version` runs.
 - G16 through G27. Verify every executable runs under `env -i` from its relocated `/tmp` tree per `FETCH.md`, and verify split binaries (`chromium`, `pandoc`, `trivy`, `libLLVM-14.so.1`, and OpenJDK `lib/modules`) reassemble with executable bits preserved and pass `sha256sum -c MANIFEST.sha256`.
