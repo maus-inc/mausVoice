@@ -1,16 +1,20 @@
 # Runtime overlay instance audit (issue 437)
 
-This is the per-instance interaction audit the overlay queue lacked. It records 43
-audited triggers: 39 overlay instances and 4 status-only triggers, in two capture
-rounds.
+This is the per-instance interaction audit the overlay queue lacked. It records 61
+audited triggers: 55 overlay instances, 4 status-only triggers, 1 inline permission
+bubble and 1 duplicate trigger of an existing overlay, in three capture rounds.
 
 - Core 20: head `acc1d607`, base `6f49a2c2`.
 - Expanded 23: head `273bd0fc`, base `00bbb61b`.
+- State-gated 18 triggers (17 surfaces): head `ceabb562` with the preview capture
+  mode, base `00bbb61b` with the same patch.
 
-The UI code is identical across the two heads and the two bases. `git diff --stat
-acc1d607..273bd0fc -- apps/desktop/src apps/desktop/src-tauri packages apps/preview`
-is empty, and the same diff for `6f49a2c2..00bbb61b` is empty. Both rounds therefore
-describe the same running UI.
+The product UI code is identical across the three heads and the three bases. `git diff
+--stat acc1d607..273bd0fc -- apps/desktop/src apps/desktop/src-tauri packages
+apps/preview` is empty, and the same diff for `6f49a2c2..00bbb61b` is empty. The
+state-gated round adds only `apps/desktop/src/preview/dialog-capture.ts` and the
+capture mounts in `PreviewRoot.tsx`. All three rounds describe the same running
+product UI.
 
 Each instance has dark and light frames, the accessible name the runtime exposes, an
 accessibility-tree snapshot, an Escape result and a focus-return result. Ten
@@ -131,6 +135,41 @@ base control.
 | 22 | `dictionary-delete` | status "" | Dictionary row > Delete | [dark before](../assets/437-runtime-audit/expanded/dictionary-delete-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dictionary-delete-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dictionary-delete-light-after.webp) | 0px (0.00%) / 96px (0.01%) | - | no overlay | No confirm dialog. The row deletes immediately. |
 | 23 | `chats-conversation` | menu "Context menu" | Chats > conversation row right-click | [dark before](../assets/437-runtime-audit/expanded/chats-conversation-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/chats-conversation-dark-after.webp) | [light before](../assets/437-runtime-audit/expanded/chats-conversation-light-before.webp) [light after](../assets/437-runtime-audit/expanded/chats-conversation-light-after.webp) | 7020px (0.90%) / 5330px (0.68%) | menu "Context menu"; menuitem "Delete conversation" | yes | Base menu had no accessible name; head names it Context menu. Focus returns to the conversation row. |
 
+## State-gated dialogs (17 surfaces)
+
+A dialog whose trigger needs an update feed, a declined elevation prompt, a
+connected app or an unsaved form cannot be reached by clicking in the seeded
+preview. The preview accepts `previewDialog=<id>` and sets the state the dialog
+reads, or mounts the dialog with the fixture it expects. The head runs on 1420 and
+the same patch runs on the base worktree on 1421, at 1280 by 800 and device pixel
+ratio 2, in dark and light. Each link is a before and after composite, the base
+frame on the left and the head frame on the right. The changed column is the count
+of pixels that differ by more than 12 of 255, dark then light.
+
+| # | id | accessible name | trigger in the product | dark | light | changed | Escape | note |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `shortcuts` | "Keyboard shortcuts" | Settings > Keyboard > Keyboard shortcuts | [dark](../assets/437-runtime-audit/dialogs/shortcuts-dark.webp) | [light](../assets/437-runtime-audit/dialogs/shortcuts-light.webp) | 11620px (0.28%) / 85655px (2.09%) | second press | The first Escape is recorded as a hotkey. Close closes. |
+| 2 | `style-hotkeys` | "Style hotkeys" | Styles > Style hotkeys | [dark](../assets/437-runtime-audit/dialogs/style-hotkeys-dark.webp) | [light](../assets/437-runtime-audit/dialogs/style-hotkeys-light.webp) | 23498px (0.57%) / 33962px (0.83%) | closes | Content scrolls (732px in a 549px viewport); Local casual is reachable. |
+| 3 | `agent-mode` | "Assistant mode Beta" | Settings > AI and models > Assistant mode | [dark](../assets/437-runtime-audit/dialogs/agent-mode-dark.webp) | [light](../assets/437-runtime-audit/dialogs/agent-mode-light.webp) | 39014px (0.95%) / 49271px (1.20%) | closes | The Beta chip joins the accessible name. |
+| 4 | `dictation-language` | "Dictation language" | Settings > Dictation > Language | [dark](../assets/437-runtime-audit/dialogs/dictation-language-dark.webp) | [light](../assets/437-runtime-audit/dialogs/dictation-language-light.webp) | 59072px (1.44%) / 69289px (1.69%) | closes | Primary select and `Add language`. |
+| 5 | `change-password` | "Change password" | Settings > Account > Change password | [dark](../assets/437-runtime-audit/dialogs/change-password-dark.webp) | [light](../assets/437-runtime-audit/dialogs/change-password-light.webp) | 72117px (1.76%) / 80197px (1.96%) | closes | Email comes from the preview auth fixture. |
+| 6 | `retranscribe` | "Retranscribe" | History > row menu > Retranscribe | [dark](../assets/437-runtime-audit/dialogs/retranscribe-dark.webp) | [light](../assets/437-runtime-audit/dialogs/retranscribe-light.webp) | 68784px (1.68%) / 78687px (1.92%) | closes | Style "Meeting notes", language English. |
+| 7 | `tone-editor` | "Edit style" | Styles > row menu > Edit style | [dark](../assets/437-runtime-audit/dialogs/tone-editor-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-editor-light.webp) | 23499px (0.57%) / 33964px (0.83%) | closes | Save changes stays disabled until a field changes. |
+| 8 | `feature-release` | "A more powerful mausVoice" | First dashboard load after the feature date | [dark](../assets/437-runtime-audit/dialogs/feature-release-dark.webp) | [light](../assets/437-runtime-audit/dialogs/feature-release-light.webp) | 60964px (1.49%) / 76256px (1.86%) | stays open | A stepper; Next and Done move it. No `onClose` by design. |
+| 9 | `elevation-declined` | "Administrator permission declined" | Windows elevation prompt declined | [dark](../assets/437-runtime-audit/dialogs/elevation-declined-dark.webp) | [light](../assets/437-runtime-audit/dialogs/elevation-declined-light.webp) | 76452px (1.87%) / 84648px (2.07%) | closes | Windows-only trigger; rendered from the preview mount. |
+| 10 | `update` | "Update available" | Updater reports an available update | [dark](../assets/437-runtime-audit/dialogs/update-dark.webp) | [light](../assets/437-runtime-audit/dialogs/update-light.webp) | 62630px (1.53%) / 65406px (1.60%) | closes | The preview bridge reports version Unknown. |
+| 11 | `changelog` | "What's new" | Update dialog > What's new, or Settings > About | [dark](../assets/437-runtime-audit/dialogs/changelog-dark.webp) | [light](../assets/437-runtime-audit/dialogs/changelog-light.webp) | 338795px (8.27%) / 534321px (13.04%) | closes | Error state "Could not reach the release history." with Retry, Open releases page and Close. |
+| 12 | `gpu-migration` | "The GPU app is being deprecated" | Header GPU button on a GPU build | [dark](../assets/437-runtime-audit/dialogs/gpu-migration-dark.webp) | [light](../assets/437-runtime-audit/dialogs/gpu-migration-light.webp) | 52219px (1.27%) / 62147px (1.52%) | closes | Rendered from the preview mount; the real trigger is the Header button. |
+| 13 | `prompt-leave` | "Unsaved Changes" | Navigating away from an unsaved form | [dark](../assets/437-runtime-audit/dialogs/prompt-leave-dark.webp) | [light](../assets/437-runtime-audit/dialogs/prompt-leave-light.webp) | 85007px (2.08%) / 89245px (2.18%) | closes | Real `useBlocker`; the preview link to `/dashboard/transcriptions` is blocked. |
+| 14 | `import-audio` | "Import audio" | History > Import audio | [dark](../assets/437-runtime-audit/dialogs/import-audio-dark.webp) | [light](../assets/437-runtime-audit/dialogs/import-audio-light.webp) | 721px (0.02%) / 8685px (0.21%) | closes | Opened by the page button, not the capture mode. |
+| 15 | `restore-backup` | "Restore from a backup" | Settings > Privacy and data > Restore | [dark](../assets/437-runtime-audit/dialogs/restore-backup-dark.webp) | [light](../assets/437-runtime-audit/dialogs/restore-backup-light.webp) | 47405px (1.16%) / 57258px (1.40%) | closes | Settings flag; the real row opens the same dialog. |
+| 16 | `tone-create` | "Create style" | Styles > Add style | [dark](../assets/437-runtime-audit/dialogs/tone-create-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-create-light.webp) | 47378px (1.16%) / 57265px (1.40%) | closes | `toneEditor.mode` is create. |
+| 17 | `tool-permission` | "run_terminal" | A live chat tool request | [dark](../assets/437-runtime-audit/dialogs/tool-permission-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tool-permission-light.webp) | 341907px (8.35%) / 299844px (7.32%) | inline | An inline chat bubble, not a dialog. Deny, Allow and Always allow. |
+
+`AppKeybindingsDialog` is the same `Text insertion options` dialog as
+`dictation-insertion`; the App keybindings row is a second trigger, not a new
+overlay, and its base and head frames are identical to `dictation-insertion`.
+
 ## What the captures show
 
 - Every dialog, menu and listbox at head exposes an accessible name. The base had no
@@ -239,7 +278,7 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-43 instances now have runtime evidence across the core and expanded rounds. The
+61 instances now have runtime evidence across the core, expanded and state-gated rounds. The
 84-file classification below remains the candidate map for the rest: shared
 primitives, callers, form controls and native surfaces.
 
@@ -252,15 +291,11 @@ instance in the table above (`ConfirmDialog` behind `account-delete` and
 
 | Owner | Why no per-instance frame | Evidence |
 | --- | --- | --- |
-| `UpdateDialog`, `ChangelogDialog` | The dialog opens only when an update is available. The preview's Check now returns "Could not check for updates", captured as the status-only `system-check` trigger. | `SystemSettingsPage.tsx` opens it from update state; the `system-check` row above. |
-| `FeatureReleaseDialog` | Opens only when `shouldShowFeatureReleaseDialog` returns true. The preview seeds an onboarded user whose release is already seen. | `FeatureReleaseDialog.tsx:337`. |
-| `GpuMigrationDialog` | The Header button renders only when `isGpuBuild` is true. The preview is a CPU build, so the trigger is absent. | `Header.tsx:96`. |
-| `ElevationDeclinedDialog` | Opens from `settings.elevationDeclinedDialogOpen`, which the native elevation path sets when a Windows elevation prompt is declined. The Linux preview has no elevation prompt. | `settings.state.ts:190`, `native.actions.ts:19`. |
-| `ChangePasswordDialog` | The account row renders only when `changePassword` is available, which requires a logged-in email provider. The preview user is local, so the row is absent. | `settings-availability.ts:77`, `AccountSettingsPage.tsx:74`. |
-| `ToneEditorDialog` | Reached from `ToneSelect` inside app styling, which renders only for a connected app. `/dashboard/apps` has no tone select in the preview. | `AppStylingLayout.tsx:159`, `AppStylingRow.tsx:154`. |
-| `PromptLeave` | Opens on a route change with unsaved prompt text. No preview route holds a dirty prompt. | `PromptLeave.tsx:49`. |
-| `ToolPermissionPrompt` | Opens on a live tool permission request from an AI chat. The preview has no live tool call. | `ToolPermissionPrompt.tsx:111`. |
-| OpenRouter and Ollama model pickers | Open inside a live provider key flow. The preview's Add API key dialog stops at the provider form, captured as `ai-provider` and `ai-postprocessing`. | `ApiKeyList.tsx`. |
+| `OpenRouterModelPicker`, `OllamaModelPicker`, `OpenAICompatibleModelPicker`, `GenericModelPicker` | A live provider key flow with a model list. The preview's Add API key dialog stops at the provider form, which is the `ai-provider` frame. | `ApiKeyList.tsx:677`, `ApiKeyList.tsx:691`, `ApiKeyList.tsx:708`, `ApiKeyList.tsx:722`. |
+| `ToneSelect`, `ToneManagementMenu`, `StylingDialog`, `AppStylingLayout`, `AppStylingRow` | A connected app target. The preview has no connected app, so `/dashboard/styling` renders the empty state. | `AppStylingLayout.tsx:159`, `AppStylingRow.tsx:154`, `ToneSelect.tsx:198`. |
+| `TipToaster`, `TipCard`, `VoiceTypingTipCard`, `TutorialForm`, `GettingStartedList`, `HomeAnalyticsGrid` | A specific tip or tutorial state. The expanded round drove the three dashboard tips and the Home cards; the onboarding tips remain. | `TipToaster.tsx:207`, `TutorialForm.tsx:206`, `GettingStartedList.tsx:62`, `HomeAnalyticsGrid.tsx:169`. |
+| `MultiDeviceDialog` `PairDeviceDialog` and `ImportInviteDialog` | Nested inside the driven Multi-device dialog. Pairing needs a second device; the invite step needs an invite payload. | `MultiDeviceDialog.tsx:1582`, `MultiDeviceDialog.tsx:1596`. |
+| `ManualStylingRow` confirm, `ToneCreateDiscard`, `ToneEditConfirmations`, `ProfileDialog` confirm, `UpdateChannelSetting` confirm, `LocalStyleProfilesSettings` confirm, `PrivacyDataSettingsPage` and `SystemSettingsPage` confirm | Destructive confirmations. The shared `ConfirmDialog` is driven by `account-delete` and `account-clear-data`; each destructive instance needs its own click path and leaves a real record behind in the preview database. | `ConfirmDialog` call sites in the 84-file table below. |
 
 <details><summary>All 84 candidate files</summary>
 
@@ -436,10 +471,12 @@ speaker or microphone was available.
   output stream and the speech path; it does not prove hardware.
 - OS display scaling inside the packaged app at 125 percent. 150 and 200 percent are
   captured above.
-- The remaining dialog owners each have a measured reason in the disposition table;
-  none has a reachable trigger in the preview or on Linux. The queue at
+- The connected-app styling surfaces (`ToneSelect`, `ToneManagementMenu`,
+  `StylingDialog`), the provider model pickers, the onboarding tips and the nested
+  destructive confirmations have no reachable trigger in the preview. The disposition
+  table above names the state each needs. The queue at
   [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the candidate list
-  for the native and platform surfaces this record does not cover.
+  for them and for the native and platform surfaces.
 
 ## Reproduce
 
@@ -455,6 +492,7 @@ ln -sfn "$PWD/apps/desktop/node_modules" ../mausVoice-base437/apps/desktop/node_
 
 npm install --prefix "${TMPDIR:-/tmp}/ui-capture-deps" playwright-core@1.49.1
 npm install --prefix "${TMPDIR:-/tmp}/imgdiff" pngjs pixelmatch
+# state-gated: open ?scenario=populated&previewDialog=<id> on 1420 (head) and 1421 (base)
 # core: node "${TMPDIR:-/tmp}/cap/tour2.mjs" dark|light
 # expanded: node "${TMPDIR:-/tmp}/cap/tour3.mjs" dark|light
 # chats context menu: node "${TMPDIR:-/tmp}/cap/chats1.mjs" dark|light

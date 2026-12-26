@@ -12,11 +12,13 @@ import {
 } from "../utils/global-error-overlay.utils";
 import { getOrCreateReactRoot } from "../utils/react-root.utils";
 import { PreviewApp } from "./PreviewApp";
+import { applyPreviewDialog } from "./dialog-capture";
 import { applyPreviewScenario, previewScenarioFromLocation } from "./runtime";
 
 installGlobalErrorOverlay();
 applyDomMutationGuards();
 applyPreviewScenario(previewScenarioFromLocation(window.location));
+applyPreviewDialog(window.location.search);
 
 const rootElement = document.getElementById("root") as HTMLElement;
 const root = getOrCreateReactRoot(rootElement);
