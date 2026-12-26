@@ -14,6 +14,7 @@ import {
   renderWhenDefined,
   section,
 } from "./custom-streaming-editor-render";
+import { FinalizationSection } from "./custom-streaming-sections";
 
 export type Props = {
   value: string;
@@ -820,44 +821,13 @@ export const StructuredStreamingConfigEditor = ({
           )}
         </>,
       )}
-      {section(
-        format,
-        "Finalization",
-        "Send an optional stop message and wait for the configured completion event or timeout.",
-        <>
-          {jsonInput(
-            "Finalization payload (null sends nothing)",
-            config.finalization.payload,
-            (payload) =>
-              update((current) => ({
-                ...current,
-                finalization: { ...current.finalization, payload },
-              })),
-          )}
-          {input(
-            "Finalization completion event",
-            config.finalization.completionEventValue,
-            (completionEventValue) =>
-              update((current) => ({
-                ...current,
-                finalization: { ...current.finalization, completionEventValue },
-              })),
-          )}
-          {input(
-            "Finalization timeout (ms)",
-            config.finalization.timeoutMs,
-            (raw) =>
-              update((current) => ({
-                ...current,
-                finalization: {
-                  ...current.finalization,
-                  timeoutMs: Number(raw),
-                },
-              })),
-            { type: "number", helperText: format("1,000 to 70,000 ms") },
-          )}
-        </>,
-      )}
+      <FinalizationSection
+        config={config}
+        update={update}
+        input={input}
+        jsonInput={jsonInput}
+        format={format}
+      />
     </Box>
   );
 };
