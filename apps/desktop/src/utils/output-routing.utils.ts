@@ -304,7 +304,13 @@ const resolveLocalInsertResult = (
   // After a final dictation lands in the target app, watch for corrections
   // the user makes there and offer to learn them. Interim streamed segments
   // are excluded: there is no single "final" paste to diff against.
-  if (!args.isInterim && args.mode === "dictation") {
+  // A clipboard-only outcome inserted nothing, so any later edit in the focused
+  // app is the user's own typing, not a correction of this text.
+  if (
+    !args.isInterim &&
+    args.mode === "dictation" &&
+    outcome !== "copied_to_clipboard"
+  ) {
     beginEditWatch(outputText);
   }
 
