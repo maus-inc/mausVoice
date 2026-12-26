@@ -256,3 +256,11 @@ describe("humanizeScrub slop-word variants", () => {
     expect(humanizeScrub("1–3 sentences")).toBe("1–3 sentences");
   });
 });
+
+describe("a single-column table", () => {
+  it("is preserved verbatim instead of being scrubbed as prose", () => {
+    const table = ["| Word |", "| --- |", "| utilize |"].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+});
