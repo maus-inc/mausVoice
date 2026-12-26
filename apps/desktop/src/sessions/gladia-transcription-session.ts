@@ -471,7 +471,6 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
       session,
       providerLabel: "Gladia",
       modelSize: normalizeGladiaModel(this.model),
-      log: console.log,
       getWarnings: () => [...this.warnings, ...session.getWarnings()],
     });
   }
