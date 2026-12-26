@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { setAppState } from "../store";
 import { createDefaultPreferences } from "../actions/user.actions";
+import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
+
+type DictationLanguage = Awaited<
+  ReturnType<typeof loadMyEffectiveDictationLanguage>
+>;
 import {
   isGpuPreferredTranscriptionDevice,
   normalizeLocalWhisperModel,
@@ -17,12 +22,24 @@ const mocks = vi.hoisted(() => ({
   listen: vi.fn(),
   order: [] as string[],
   loggerWarning: vi.fn(),
+  pretranscriberRates: [] as number[],
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 vi.mock("../actions/transcribe.actions", () => ({
   transcribeAudio: mocks.transcribeAudio,
 }));
+vi.mock("./batch-transcription-session", async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import("./batch-transcription-session")>();
+  return {
+    ...original,
+    createActionPretranscriber: (rate: number, options: never) => {
+      mocks.pretranscriberRates.push(rate);
+      return original.createActionPretranscriber(rate, options);
+    },
+  };
+});
 vi.mock("../sidecars", () => ({
   getLocalTranscriptionSidecarManager: () => ({
     getModelStatus: mocks.getModelStatus,
@@ -133,6 +150,7 @@ const setFilter = (enabled: boolean) => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.order.length = 0;
+  mocks.pretranscriberRates.length = 0;
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   setFilter(true);
   modelStatus = { downloaded: true, valid: true, checked: true };
@@ -155,44 +173,6 @@ beforeEach(() => {
 });
 
 describe("LocalTranscriptionSession pretranscription wiring", () => {
-  it("does not recreate startup resources after finalize races model warmup", async () => {
-    let resolveModelStatus!: (status: {
-      downloaded: boolean;
-      valid: boolean;
-      checked: boolean;
-    }) => void;
-    mocks.getModelStatus.mockReturnValue(
-      new Promise((resolve) => {
-        resolveModelStatus = resolve;
-      }),
-    );
-    let resolveTranscription!: (result: ReturnType<typeof spanResult>) => void;
-    mocks.transcribeAudio.mockReturnValue(
-      new Promise((resolve) => {
-        resolveTranscription = resolve;
-      }),
-    );
-    const session = makeSession();
-    const starting = session.onRecordingStart(RATE);
-    await vi.waitFor(() => expect(mocks.getModelStatus).toHaveBeenCalledOnce());
-
-    const finalizing = session.finalize({
-      samples: recording,
-      sampleRate: RATE,
-    });
-    await vi.waitFor(() =>
-      expect(mocks.transcribeAudio).toHaveBeenCalledOnce(),
-    );
-    resolveModelStatus({ downloaded: true, valid: true, checked: true });
-    await starting;
-    expect(mocks.listen).toHaveBeenCalledTimes(1);
-
-    resolveTranscription(spanResult(recording));
-    const result = await finalizing;
-    expect(mocks.unlisten).toHaveBeenCalledTimes(1);
-    expect(result.rawTranscript).toBe(`raw ${recording.length}`);
-  });
-
   it("listens for audio chunks on start and unlistens on cleanup", async () => {
     const session = makeSession();
     await session.onRecordingStart(RATE);
@@ -206,7 +186,70 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.unlisten).toHaveBeenCalledTimes(1);
   });
 
-  it("subscribes before microphone start without waiting for model I/O", async () => {
+  it("prepares the model after it listens, so the first chunks are not lost", async () => {
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+    const settings = INITIAL_APP_STATE.settings.aiTranscription;
+
+    expect(mocks.getModelStatus).toHaveBeenCalledWith({
+      model: normalizeLocalWhisperModel(settings.modelSize),
+      preferGpu: isGpuPreferredTranscriptionDevice(settings.device),
+      validate: false,
+    });
+    expect(mocks.downloadModel).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(mocks.order).toEqual(["listen", "getModelStatus"]),
+    );
+  });
+
+  it("downloads a missing model while the user is still speaking", async () => {
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+
+    await vi.waitFor(() =>
+      expect(mocks.downloadModel).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.order).toEqual(["listen", "getModelStatus", "downloadModel"]);
+  });
+
+  it("returns before a first-run download settles, so a stop is not held behind it", async () => {
+    // The activation gate defers a stop until the start callback returns. A
+    // download awaited inside it kept the microphone open after the user let
+    // go, so the callback returns while the download runs on, and the live
+    // spans attach when it finishes.
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    let releaseDownload: () => void = () => {};
+    mocks.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseDownload = () =>
+            resolve({ downloaded: true, valid: true, checked: true });
+        }),
+    );
+    const session = makeSession();
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.downloadModel).toHaveBeenCalled());
+
+    await expect(
+      Promise.race([
+        starting.then(() => "started" as const),
+        new Promise<"held">((resolve) => {
+          setTimeout(() => resolve("held"), 50);
+        }),
+      ]),
+    ).resolves.toBe("started");
+    expect(mocks.pretranscriberRates).toEqual([]);
+
+    releaseDownload();
+    await vi.waitFor(() => expect(mocks.pretranscriberRates).toEqual([RATE]));
+  });
+
+  it("subscribes without touching the model before the microphone opens", async () => {
+    // The caller holds the microphone shut across this hook. Model work here
+    // would sit in front of `start_recording`, so the pill would stay idle
+    // while the user spoke into nothing, and a first-run download would make
+    // the hotkey look dead for the whole of it. Only the subscription runs.
     const session = makeSession();
     await session.onBeforeRecordingStart();
 
@@ -215,55 +258,287 @@ describe("LocalTranscriptionSession pretranscription wiring", () => {
     expect(mocks.downloadModel).not.toHaveBeenCalled();
   });
 
-  it("keeps Stop independent of a stalled model download", async () => {
-    modelStatus = { downloaded: false, valid: false, checked: false };
-    let resolveDownload!: () => void;
-    mocks.downloadModel.mockReturnValue(
-      new Promise((resolve) => {
-        resolveDownload = () =>
-          resolve({ downloaded: true, valid: true, checked: true });
-      }),
-    );
+  it("does not subscribe for a take that ended during the language read", async () => {
+    // The language read awaits the keyboard layout. A cancel that lands in that
+    // window has already released the hook's listener, so subscribing now would
+    // hold a subscription no cleanup owns for the rest of the session.
     const session = makeSession();
     await session.onBeforeRecordingStart();
-    await session.onRecordingStart(RATE);
+    expect(mocks.listen).toHaveBeenCalledTimes(1);
 
-    expect(mocks.getModelStatus).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(mocks.downloadModel).toHaveBeenCalledOnce());
-    const result = await session.finalize({
-      samples: recording,
-      sampleRate: RATE,
-    });
-    expect(result.rawTranscript).toBe(`raw ${recording.length}`);
-    expect(mocks.transcribeAudio).toHaveBeenCalledOnce();
+    let releaseLanguage: () => void = () => {};
+    vi.mocked(loadMyEffectiveDictationLanguage).mockImplementationOnce(
+      () =>
+        new Promise<DictationLanguage>((resolve) => {
+          releaseLanguage = () => resolve("en");
+        }),
+    );
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() =>
+      expect(loadMyEffectiveDictationLanguage).toHaveBeenCalled(),
+    );
 
-    // A late download belongs to the invalidated start and must not create a
-    // pretranscriber or attach startup audio after finalization.
-    resolveDownload();
-    await Promise.resolve();
+    session.cleanup();
     expect(mocks.unlisten).toHaveBeenCalledTimes(1);
+
+    releaseLanguage();
+    await starting;
+
+    expect(mocks.listen).toHaveBeenCalledTimes(1);
+    expect(mocks.unlisten).toHaveBeenCalledTimes(1);
+    expect(mocks.pretranscriberRates).toEqual([]);
   });
 
-  it("warms and downloads only after capture is allowed to start", async () => {
-    modelStatus = { downloaded: false, valid: false, checked: false };
+  it("drops a subscription that finishes after the take ended", async () => {
     const session = makeSession();
-    await session.onBeforeRecordingStart();
-    expect(mocks.getModelStatus).not.toHaveBeenCalled();
+    const dropped = vi.fn();
+    let releaseListen: (unlisten: () => void) => void = () => {};
+    mocks.listen.mockImplementationOnce(
+      () =>
+        new Promise<() => void>((resolve) => {
+          releaseListen = resolve;
+        }),
+    );
+    const hook = session.onBeforeRecordingStart();
+    await vi.waitFor(() => expect(mocks.listen).toHaveBeenCalled());
+
+    session.cleanup();
+    releaseListen(dropped);
+    await hook;
+
+    expect(dropped).toHaveBeenCalledTimes(1);
+    expect(mocks.unlisten).not.toHaveBeenCalled();
+  });
+
+  it("treats a falsy download rejection as a failure", async () => {
+    // The rejection value is `unknown`, and a rejected promise with no reason
+    // is still a failed download. Attaching anyway would build a pretranscriber
+    // over a model that never arrived.
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    mocks.downloadModel.mockRejectedValueOnce(undefined);
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.loggerWarning).toHaveBeenCalled());
+
+    expect(mocks.pretranscriberRates).toEqual([]);
+    expect(mocks.loggerWarning.mock.calls[0][0]).toContain(
+      "transcribing the whole recording",
+    );
+  });
+
+  it("ignores a superseded take's start failure instead of reporting it on the replacement", async () => {
+    // `readModelStatus` is awaited inside `onRecordingStart`. A later take can
+    // re-arm the scope while it is in flight, and reporting that failure then
+    // would append the warning to the replacement's list and release the
+    // stream the replacement now owns.
+    let rejectStatus: (error: Error) => void = () => {};
+    mocks.getModelStatus.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectStatus = reject;
+        }),
+    );
+    const session = makeSession();
+    const first = session.onRecordingStart(RATE);
+    await vi.waitFor(() =>
+      expect(mocks.getModelStatus).toHaveBeenCalledTimes(1),
+    );
 
     await session.onRecordingStart(RATE);
-    const settings = INITIAL_APP_STATE.settings.aiTranscription;
-    expect(mocks.getModelStatus).toHaveBeenCalledWith({
-      model: normalizeLocalWhisperModel(settings.modelSize),
-      preferGpu: isGpuPreferredTranscriptionDevice(settings.device),
-      validate: false,
-    });
-    await vi.waitFor(() => expect(mocks.downloadModel).toHaveBeenCalledOnce());
-    expect(mocks.order.slice(0, 3)).toEqual([
-      "listen",
-      "getModelStatus",
-      "downloadModel",
-    ]);
+    await vi.waitFor(() => expect(mocks.pretranscriberRates).toEqual([RATE]));
+    mocks.loggerWarning.mockClear();
+    mocks.unlisten.mockClear();
+
+    rejectStatus(new Error("status failed after replacement"));
+    await first;
+
+    expect(mocks.loggerWarning).not.toHaveBeenCalled();
+    expect(mocks.unlisten).not.toHaveBeenCalled();
+  });
+
+  it("ignores a superseded take's download failure instead of tearing down its replacement", async () => {
+    // The download runs detached, so it can reject after the next take armed
+    // its own scope. Reporting that failure on the shared session would append
+    // a warning to the replacement's list and release the stream the
+    // replacement now owns, dropping its startup buffer.
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    let rejectDownload: (error: Error) => void = () => {};
+    mocks.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDownload = reject;
+        }),
+    );
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+    await vi.waitFor(() =>
+      expect(mocks.downloadModel).toHaveBeenCalledTimes(1),
+    );
+
+    modelStatus = { downloaded: true, valid: true, checked: true };
+    await session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.pretranscriberRates).toEqual([RATE]));
+    mocks.loggerWarning.mockClear();
+    mocks.unlisten.mockClear();
+
+    rejectDownload(new Error("download failed after replacement"));
+    // Let the rejected promise settle before judging what it touched.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(mocks.loggerWarning).not.toHaveBeenCalled();
+    expect(mocks.unlisten).not.toHaveBeenCalled();
+    expect(mocks.pretranscriberRates).toEqual([RATE]);
+  });
+
+  it("leaves the next take's listener alone when an aborted take's download settles in its early window", async () => {
+    // `cleanup` aborts a take's scope but leaves it identifying that take, and
+    // the next start installs its listener before it arms a scope of its own.
+    // An outcome judged on identity alone would report a failure into the new
+    // take's window and release the listener and buffer it just installed.
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    let rejectDownload: (error: Error) => void = () => {};
+    mocks.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDownload = reject;
+        }),
+    );
+    const session = makeSession();
+    await session.onRecordingStart(RATE);
+    await vi.waitFor(() =>
+      expect(mocks.downloadModel).toHaveBeenCalledTimes(1),
+    );
+
     session.cleanup();
+    mocks.unlisten.mockClear();
+    mocks.loggerWarning.mockClear();
+    await session.onBeforeRecordingStart();
+    expect(mocks.listen).toHaveBeenCalledTimes(2);
+
+    rejectDownload(new Error("download failed after the take was discarded"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(mocks.unlisten).not.toHaveBeenCalled();
+    expect(mocks.loggerWarning).not.toHaveBeenCalled();
+  });
+
+  it("reports a download failure that lands during finalization in the returned warnings", async () => {
+    // The download runs detached from the start, so it can fail while the take
+    // is already finalizing. The user still needs to know the take falls back
+    // to whole-recording transcription.
+    modelStatus = { downloaded: false, valid: false, checked: false };
+    let rejectDownload: (error: Error) => void = () => {};
+    mocks.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDownload = reject;
+        }),
+    );
+    let finishTranscription: (value: unknown) => void = () => {};
+    mocks.transcribeAudio.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishTranscription = resolve;
+        }),
+    );
+    const session = makeSession();
+    const audio = segment(1, true, 7);
+    await session.onRecordingStart(RATE);
+    streamRecording(audio);
+    await vi.waitFor(() =>
+      expect(mocks.downloadModel).toHaveBeenCalledTimes(1),
+    );
+
+    const finalizing = session.finalize({ samples: audio, sampleRate: RATE });
+    await vi.waitFor(() =>
+      expect(mocks.transcribeAudio).toHaveBeenCalledTimes(1),
+    );
+
+    rejectDownload(new Error("download failed during finalization"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    finishTranscription(spanResult(audio));
+    const result = await finalizing;
+    expect(result.warnings).toEqual([
+      expect.stringContaining("Local pretranscription unavailable"),
+    ]);
+  });
+
+  it("does not build a pretranscriber for a recording that ended during the warm", async () => {
+    // A stop can land while the model warms. Finalize has already cleaned the
+    // session up, so attaching a pretranscriber here would leave one alive for
+    // a take nobody will read.
+    let releaseWarm: () => void = () => {};
+    mocks.getModelStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseWarm = () => resolve(modelStatus);
+        }),
+    );
+    const session = makeSession();
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.getModelStatus).toHaveBeenCalled());
+    session.cleanup();
+    releaseWarm();
+    await starting;
+
+    await vi.waitFor(() => expect(mocks.unlisten).toHaveBeenCalled());
+    expect(mocks.transcribeAudio).not.toHaveBeenCalled();
+    expect(mocks.pretranscriberRates).toEqual([]);
+  });
+
+  it("does not attach a pretranscriber to a take that began finalizing during the warm", async () => {
+    // The warm can outlast the press, and the stop that ends the take starts
+    // its own transcription. A pretranscriber built after that point would cut
+    // spans nobody reads, so the buffered audio must reach only the request the
+    // finalize already made.
+    let releaseWarm: () => void = () => {};
+    mocks.getModelStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseWarm = () => resolve(modelStatus);
+        }),
+    );
+    mocks.transcribeAudio.mockImplementationOnce(() => new Promise(() => {}));
+    const session = makeSession();
+    const starting = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.getModelStatus).toHaveBeenCalled());
+    streamRecording(recording);
+    void session.finalize({ samples: recording, sampleRate: RATE });
+    releaseWarm();
+    await starting;
+
+    await vi.waitFor(() =>
+      expect(requestedAudio()).toEqual([recording.length]),
+    );
+    expect(mocks.pretranscriberRates).toEqual([]);
+  });
+
+  it("leaves a later take's pretranscriber alone when an earlier warm outlives it", async () => {
+    // The session is shared across takes. A warm that was still running when the
+    // next take armed its own scope must not attach a pretranscriber built from
+    // the earlier take's rate, prompt or language, and must not release the
+    // stream the later take now owns.
+    let releaseFirstWarm: () => void = () => {};
+    mocks.getModelStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseFirstWarm = () => resolve(modelStatus);
+        }),
+    );
+    const session = makeSession();
+    const firstTake = session.onRecordingStart(RATE);
+    await vi.waitFor(() => expect(mocks.getModelStatus).toHaveBeenCalled());
+
+    await session.onBeforeRecordingStart();
+    await session.onRecordingStart(RATE * 2);
+
+    releaseFirstWarm();
+    await firstTake;
+
+    await vi.waitFor(() =>
+      expect(mocks.pretranscriberRates).toEqual([RATE * 2]),
+    );
   });
 
   it("drops a chunk with no offset instead of treating it as sample zero", async () => {

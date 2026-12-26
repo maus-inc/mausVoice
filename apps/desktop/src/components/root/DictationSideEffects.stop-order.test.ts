@@ -80,7 +80,7 @@ const publishIdleBody = () =>
 const releaseStopGateBody = () =>
   bodyBetween(
     "const releaseStopGate = useCallback(",
-    "// Idle-reconciliation heartbeat",
+    "// Phase-reconciliation heartbeat",
   );
 const startRecordingBody = () =>
   bodyBetween(
@@ -298,6 +298,81 @@ describe("stop path pill ordering", () => {
     expect(recorded).toBeGreaterThanOrEqual(0);
     expect(awaited).toBeGreaterThanOrEqual(0);
     expect(recorded).toBeLessThan(awaited);
+  });
+});
+
+/**
+ * The start's own ordering. The pill is idle until something tells it
+ * otherwise, and under the default while-active visibility that means it is not
+ * on screen at all, so a press that is being prepared looks identical to one
+ * that was ignored.
+ */
+describe("start path pill ordering", () => {
+  it("announces the start before the microphone is asked to open", () => {
+    const body = startRecordingBody();
+    const label = body.indexOf('defaultMessage: "Starting"');
+    const announce = body.indexOf('sendPhaseToPill("loading")');
+    const preCapture = body.indexOf("await runPreCaptureSetup(session)");
+    const opened = body.indexOf("commitNativeStart(nativeStartOwnerRef");
+    const recording = body.indexOf('"recording"');
+    expect(label).toBeGreaterThanOrEqual(0);
+    expect(announce).toBeGreaterThanOrEqual(0);
+    // Both waits have to exist before they can be compared: an `indexOf` of -1
+    // would satisfy every ordering assertion below while the step it names was
+    // gone.
+    expect(preCapture).toBeGreaterThanOrEqual(0);
+    expect(opened).toBeGreaterThanOrEqual(0);
+    expect(recording).toBeGreaterThanOrEqual(0);
+    // The label is stored before the phase draws it, as it is at stop.
+    expect(label).toBeLessThan(announce);
+    expect(announce).toBeLessThan(preCapture);
+    // The recording phase replaces the start phase, never the other way round,
+    // and it waits for capture to open: the device-open window is the press
+    // being prepared, not a recording.
+    expect(recording).toBeGreaterThan(preCapture);
+    expect(recording).toBeGreaterThan(opened);
+  });
+
+  it("leaves a captured take's session to its own finalize", () => {
+    // The stale branch runs after `onRecordingStart`, which is where a local
+    // model download happens. A stop during it hands the session to a take, and
+    // cleaning the session up there aborts that take's request scope, so the
+    // transcript the user is waiting for comes back discarded.
+    const body = startRecordingBody();
+    const staleStart = body.indexOf("await startedSession.onRecordingStart(");
+    const timers = body.indexOf("replayStartupAudio()", staleStart);
+    expect(staleStart).toBeGreaterThanOrEqual(0);
+    expect(timers).toBeGreaterThan(staleStart);
+    const staleBranch = body.slice(staleStart, timers);
+    expect(staleBranch).toContain("!isCurrentStart()");
+    expect(staleBranch).not.toContain("cleanupStartedSession()");
+  });
+
+  it("cancels a stop that lands before the start reserves its capture", () => {
+    // A press during preparation has no audio behind it and no stop command to
+    // address. Taking it as a take would finalize empty audio and publish idle
+    // from the detached path. A stop after the reservation is a real take on
+    // purpose: the device may already be open, and its audio is kept.
+    const body = captureStopForTakeBody();
+    const liveness = body.indexOf("hasLiveNativeRecording()");
+    const stop = body.indexOf("await captureStopRecordingInfo()");
+    expect(liveness).toBeGreaterThanOrEqual(0);
+    expect(stop).toBeGreaterThanOrEqual(0);
+    expect(liveness).toBeLessThan(stop);
+  });
+
+  it("reconciles the newest issued phase, not only idle", () => {
+    // The heartbeat used to re-send idle alone, so a recording whose phase
+    // write failed twice left the pill idle for the whole take.
+    const heartbeat = bodyBetween(
+      "// Phase-reconciliation heartbeat",
+      "useDictationBacklogDrain(strategyRef",
+    );
+    expect(heartbeat).toContain("resolveHeartbeatPhase({");
+    expect(heartbeat).toContain("getLastIssued()");
+    expect(heartbeat).toContain("isSettled()");
+    expect(heartbeat).toContain("isInFlight()");
+    expect(heartbeat).toContain("sendPhaseToPill(phase)");
   });
 });
 
@@ -816,5 +891,45 @@ describe("stop cue", () => {
     );
     expect(body).not.toContain("tryPlayAudioChime(");
     expect(body).not.toContain("stop_recording_clip");
+  });
+});
+
+/**
+ * The take's own limits start only while this start still owns the recording.
+ *
+ * An abort or a replacement can land while the recording phase write is in
+ * flight. Starting the timers and the volume dim before an ownership recheck
+ * left them running over a teardown that had already cleared the timers and
+ * restored the volume, and the later `return` does not undo them. Both legs
+ * need the guard: the live-streaming leg starts the effects in its own helper,
+ * and the local leg starts them after the session hook. This is an order
+ * assertion because the start has no render-level harness that can cancel it
+ * mid-write; the call order is the observable.
+ */
+describe("recording effects ownership", () => {
+  it("starts the live-streaming effects only after the phase-write recheck", () => {
+    const body = startRecordingBody();
+    const recheck = body.indexOf(
+      "if (!isCurrentStart()) {",
+      body.indexOf("await orderExternalPhaseWrite("),
+    );
+    const effects = body.indexOf("startActiveRecordingEffects();");
+
+    expect(recheck).toBeGreaterThan(-1);
+    expect(effects).toBeGreaterThan(recheck);
+  });
+
+  it("starts the local take's effects only after the session-hook recheck", () => {
+    const body = startRecordingBody();
+    const recheck = body.indexOf(
+      "if (!isCurrentStart()) {",
+      body.indexOf("await startedSession.onRecordingStart("),
+    );
+    const effects = body.lastIndexOf("startActiveRecordingEffects();");
+    const replay = body.lastIndexOf("replayStartupAudio();");
+
+    expect(recheck).toBeGreaterThan(-1);
+    expect(effects).toBeGreaterThan(recheck);
+    expect(replay).toBeGreaterThan(effects);
   });
 });

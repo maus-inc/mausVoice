@@ -23,7 +23,7 @@ import {
   shouldPersistBeforeDelivery,
 } from "../utils/history-persist.utils";
 import { getLogger } from "../utils/log.utils";
-import { sendPillStageText } from "../utils/overlay.utils";
+import { sendPillPhase, sendPillStageText } from "../utils/overlay.utils";
 import {
   routeTranscriptOutput,
   appendToDictationBacklog,
@@ -550,7 +550,7 @@ export class DictationStrategy extends BaseStrategy {
   }
 
   async setPhase(phase: OverlayPhase): Promise<void> {
-    await invoke<void>("set_phase", { phase });
+    await sendPillPhase(phase);
   }
 
   private async handleFinalStreamedTranscript(

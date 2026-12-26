@@ -1,5 +1,4 @@
 import type { Nullable } from "@maus-inc/types";
-import { invoke } from "@tauri-apps/api/core";
 import { createConversation, sendChatMessage } from "../actions/chat.actions";
 import { showToast } from "../actions/toast.actions";
 import { getIntl } from "../i18n";
@@ -13,7 +12,7 @@ import type {
 import { getIsAssistantModeEnabled } from "../utils/assistant-mode.utils";
 import { createId } from "../utils/id.utils";
 import { getLogger } from "../utils/log.utils";
-import { sendPillStageText } from "../utils/overlay.utils";
+import { sendPillPhase, sendPillStageText } from "../utils/overlay.utils";
 import { filterKnownSilenceHallucinations } from "../utils/hallucination.utils";
 import { getMyDictationLanguage } from "../utils/user.utils";
 import { BaseStrategy } from "./base.strategy";
@@ -72,7 +71,7 @@ export class AgentStrategy extends BaseStrategy {
   }
 
   async setPhase(phase: OverlayPhase): Promise<void> {
-    await invoke<void>("set_phase", { phase });
+    await sendPillPhase(phase);
   }
 
   async handleTranscript({

@@ -805,9 +805,11 @@ describe("orderExternalPhaseWrite", () => {
     expect(write).toHaveBeenCalledOnce();
     expect(bookkeeper.isLatest(idle)).toBe(false);
     expect(bookkeeper.getLastSent()).toBe("recording");
-    // A recording is not an idle, so the heartbeat keeps its hands off.
-    expect(bookkeeper.isIdleSettled()).toBe(false);
-    expect(bookkeeper.isIdleInFlight()).toBe(false);
+    // The newest write is the recording and it landed, so the heartbeat has
+    // nothing to repair.
+    expect(bookkeeper.getLastIssued()).toBe("recording");
+    expect(bookkeeper.isSettled()).toBe(true);
+    expect(bookkeeper.isInFlight()).toBe(false);
   });
 
   it("issues before the write so a write that never lands still orders", async () => {
@@ -828,7 +830,7 @@ describe("orderExternalPhaseWrite", () => {
     // A write that never landed is reported as failed, so its sequence does not
     // sit in the in-flight set for the life of the page.
     expect(bookkeeper.getLastSent()).toBeNull();
-    expect(bookkeeper.isIdleInFlight()).toBe(false);
+    expect(bookkeeper.isInFlight()).toBe(false);
   });
 });
 
@@ -867,10 +869,10 @@ describe("createPhaseBookkeeper", () => {
   it("tells the heartbeat an acknowledged idle is settled", () => {
     const bookkeeper = createPhaseBookkeeper();
     const idle = bookkeeper.issue("idle");
-    expect(bookkeeper.isIdleSettled()).toBe(false);
+    expect(bookkeeper.isSettled()).toBe(false);
     bookkeeper.markSent(idle, "idle");
-    expect(bookkeeper.isIdleSettled()).toBe(true);
-    expect(bookkeeper.isIdleInFlight()).toBe(false);
+    expect(bookkeeper.isSettled()).toBe(true);
+    expect(bookkeeper.isInFlight()).toBe(false);
   });
 
   it("tells the heartbeat an idle still on its way is pending", () => {
@@ -879,8 +881,8 @@ describe("createPhaseBookkeeper", () => {
     const bookkeeper = createPhaseBookkeeper();
     bookkeeper.issue("loading");
     bookkeeper.issue("idle");
-    expect(bookkeeper.isIdleInFlight()).toBe(true);
-    expect(bookkeeper.isIdleSettled()).toBe(false);
+    expect(bookkeeper.isInFlight()).toBe(true);
+    expect(bookkeeper.isSettled()).toBe(false);
   });
 
   it("does not read a failed idle as settled, so the heartbeat repairs it", () => {
@@ -891,8 +893,8 @@ describe("createPhaseBookkeeper", () => {
     // Both attempts failed: the pill is still on loading and the acknowledged
     // phase before this one says nothing about it.
     bookkeeper.markFailed(idle);
-    expect(bookkeeper.isIdleSettled()).toBe(false);
-    expect(bookkeeper.isIdleInFlight()).toBe(false);
+    expect(bookkeeper.isSettled()).toBe(false);
+    expect(bookkeeper.isInFlight()).toBe(false);
     expect(bookkeeper.getLastSent()).toBeNull();
   });
 
@@ -908,8 +910,8 @@ describe("createPhaseBookkeeper", () => {
     const idle = bookkeeper.issue("idle");
     bookkeeper.markSent(loading, "loading");
     bookkeeper.markFailed(idle);
-    expect(bookkeeper.isIdleSettled()).toBe(false);
-    expect(bookkeeper.isIdleInFlight()).toBe(false);
+    expect(bookkeeper.isSettled()).toBe(false);
+    expect(bookkeeper.isInFlight()).toBe(false);
   });
 });
 
