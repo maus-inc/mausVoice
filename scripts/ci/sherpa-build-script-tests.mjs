@@ -152,6 +152,9 @@ const REQUIRED_TESTS = [
   // the tree's bytes fixed and moves only a file boundary.
   "tests::a_forged_tree_is_not_accepted_as_the_tree_whose_digest_it_carries",
   "tests::moving_a_byte_across_a_file_boundary_changes_the_digest",
+  // A symlink is what the linker follows, so it has to be in the digest.
+  "tests::digest_covers_a_symlink_target",
+  "tests::digest_does_not_read_a_file_and_a_symlink_as_the_same_entry",
   // The wiring: whether a cache hit is taken at all.
   "tests::a_tampered_extracted_tree_is_not_reused",
   "tests::a_tree_with_no_recorded_digest_is_not_reused",
