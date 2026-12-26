@@ -679,6 +679,8 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         RunEvent::ExitRequested { .. } => {
             save_main_window_state(app_handle);
             release_held_microphone(app_handle);
+            #[cfg(target_os = "windows")]
+            crate::platform::window::stop_webview_keepalive();
             // A pill that is still starting is not published anywhere, and a
             // wedged one never reads the closed pipe, so an exit has to stop it
             // through the handle its startup still holds.
@@ -689,6 +691,8 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         }
         RunEvent::Exit => {
             save_main_window_state(app_handle);
+            #[cfg(target_os = "windows")]
+            crate::platform::window::stop_webview_keepalive();
             // Belt and braces: `ExitRequested` may never fire on a hard quit,
             // and a stream still open here would keep the device lit until the
             // process is gone. The same applies to a pill still starting, which
