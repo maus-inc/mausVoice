@@ -37,10 +37,17 @@ function collectImport(statement, info) {
 }
 
 function collectBindings(bindings, module, info) {
-  if (bindings && ts.isNamespaceImport(bindings)) {
-    if (module === "react") info.reactNamespaces.add(bindings.name.text);
-    if (module === "@mui/material") info.muiNamespaces.add(bindings.name.text);
-  }
+  collectNamespaceBinding(bindings, module, info);
+  collectNamedBindings(bindings, module, info);
+}
+
+function collectNamespaceBinding(bindings, module, info) {
+  if (!bindings || !ts.isNamespaceImport(bindings)) return;
+  if (module === "react") info.reactNamespaces.add(bindings.name.text);
+  if (module === "@mui/material") info.muiNamespaces.add(bindings.name.text);
+}
+
+function collectNamedBindings(bindings, module, info) {
   if (!bindings || !ts.isNamedImports(bindings)) return;
   for (const entry of bindings.elements) {
     if (entry.isTypeOnly) continue;

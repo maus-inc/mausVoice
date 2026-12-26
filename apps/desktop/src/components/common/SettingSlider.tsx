@@ -65,6 +65,31 @@ const keepCompactContextVisible = (
   if (fits) heading.scrollIntoView({ block: "start", inline: "nearest" });
 };
 
+const isVisibleRangeTarget = (
+  target: EventTarget | null,
+): target is HTMLInputElement =>
+  target instanceof HTMLInputElement &&
+  target.type === "range" &&
+  target.matches(":focus-visible");
+
+const usesCompactContext = (
+  compactControlFirst: boolean,
+  heading: HTMLElement | null,
+  control: HTMLElement | null,
+): boolean =>
+  compactControlFirst &&
+  heading !== null &&
+  control !== null &&
+  getComputedStyle(control).order === "1";
+
+const fitsContent = (
+  currentTarget: HTMLElement,
+  content: Element | null,
+): boolean =>
+  content !== null &&
+  currentTarget.getBoundingClientRect().height + 4 <=
+    content.getBoundingClientRect().height;
+
 const keepSliderContextVisible = (
   event: FocusEvent<HTMLDivElement>,
   compactControlFirst: boolean,
@@ -72,29 +97,19 @@ const keepSliderContextVisible = (
   control: HTMLElement | null,
 ): void => {
   const target = event.target;
-  if (
-    !(target instanceof HTMLInputElement) ||
-    target.type !== "range" ||
-    !target.matches(":focus-visible")
-  )
-    return;
+  if (!isVisibleRangeTarget(target)) return;
   const content = event.currentTarget.closest(".MuiDialogContent-root");
   if (
-    compactControlFirst &&
+    usesCompactContext(compactControlFirst, heading, control) &&
     heading &&
-    control &&
-    getComputedStyle(control).order === "1"
+    control
   ) {
     requestAnimationFrame(() =>
       keepCompactContextVisible(target, heading, control, content),
     );
     return;
   }
-  if (
-    content &&
-    event.currentTarget.getBoundingClientRect().height + 4 <=
-      content.getBoundingClientRect().height
-  ) {
+  if (fitsContent(event.currentTarget, content)) {
     event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 };
