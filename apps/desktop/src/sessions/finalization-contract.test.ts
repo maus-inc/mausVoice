@@ -20,6 +20,15 @@ describe("finalization bounds", () => {
     );
   });
 
+  it("reserves time for a partial result after streaming and batch recovery", () => {
+    expect(FINALIZATION_BOUNDS.recoveryReturnReserveMs).toBeGreaterThanOrEqual(
+      10_000,
+    );
+    expect(
+      FINALIZATION_BOUNDS.outerMs - FINALIZATION_BOUNDS.recoveryReturnReserveMs,
+    ).toBeGreaterThanOrEqual(LONGEST_PROVIDER_FINALIZE_BOUND_MS);
+  });
+
   it("keeps the longest provider bound below the outer bound with room left", () => {
     // Not just smaller: the outer guard has to have time to build its result
     // and reach History after the provider gives up.
@@ -35,6 +44,21 @@ describe("finalization bounds", () => {
     expect(FINALIZATION_BOUNDS.assemblyAiMs).toBeGreaterThanOrEqual(10_000);
     expect(FINALIZATION_BOUNDS.elevenLabsMs).toBeGreaterThanOrEqual(10_000);
     expect(FINALIZATION_BOUNDS.azureMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.openAiMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.geminiMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.speechmaticsMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.sonioxMs).toBeGreaterThanOrEqual(10_000);
+    expect(FINALIZATION_BOUNDS.xaiMs).toBeGreaterThanOrEqual(10_000);
+  });
+
+  it("budgets custom WebSocket send waits and completion below the outer stop bound", () => {
+    expect(
+      FINALIZATION_BOUNDS.customWebSocketSendMs * 2 +
+        FINALIZATION_BOUNDS.customWebSocketCompletionMs,
+    ).toBe(FINALIZATION_BOUNDS.customWebSocketMs);
+    expect(
+      FINALIZATION_BOUNDS.outerMs - FINALIZATION_BOUNDS.customWebSocketMs,
+    ).toBeGreaterThanOrEqual(10_000);
   });
 });
 
@@ -119,6 +143,22 @@ describe("finalizeFailedWarning", () => {
   it("does not double the reason's terminal period", () => {
     expect(finalizeFailedWarning(new Error("model failed to load."))).toBe(
       "Transcription failed: model failed to load.",
+    );
+  });
+
+  it("caps a long reason so an error payload cannot fill the row", () => {
+    const long = "x".repeat(500);
+    const out = finalizeFailedWarning(new Error(long));
+    const reason = out
+      .replace(/^Transcription failed: /u, "")
+      .replace(/\.$/u, "");
+    expect(reason.length).toBeLessThanOrEqual(240);
+    expect(reason.endsWith("...")).toBe(true);
+  });
+
+  it("keeps only the first line when the reason contains a line feed", () => {
+    expect(finalizeFailedWarning(new Error("first\nsecond"))).toBe(
+      "Transcription failed: first.",
     );
   });
 });

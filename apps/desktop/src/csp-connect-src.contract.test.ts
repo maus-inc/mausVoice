@@ -84,6 +84,10 @@ const NON_CONNECT_HOSTS = new Map<string, string>([
     "SVG xmlns namespace identifier inside an inline SVG markup string (preview runtime) — never fetched",
   ],
   ["console.groq.com", "openUrl external-browser link / doc comment"],
+  [
+    "your-server.example",
+    "example endpoint in a settings placeholder; connection uses the configured native WebSocket host, not this literal",
+  ],
   ["maus-inc.github.io", "openUrl link + OpenRouter HTTP-Referer header value"],
   // <iframe> embeds are governed by frame-src, asserted separately below.
   ["www.youtube.com", "iframe embed — validated against frame-src"],

@@ -920,6 +920,28 @@ describe("secureFetch", () => {
     expect(response.status).toBe(200);
   });
 
+  it("sends a native-issued request scope with captured-endpoint recovery", async () => {
+    invokeMock.mockResolvedValue({
+      status: 200,
+      headers: { "content-type": "application/json" },
+      bodyBase64: encodeBase64("{}"),
+    });
+
+    const customFetch = createOpenAICompatibleFetch(
+      "custom-key-id",
+      "native-scope-id",
+    );
+    await customFetch("https://speech.example/v1/audio/transcriptions");
+
+    expect(invokeMock).toHaveBeenCalledWith("openai_compatible_http_request", {
+      apiKeyId: "custom-key-id",
+      requestScopeId: "native-scope-id",
+      request: expect.objectContaining({
+        url: "https://speech.example/v1/audio/transcriptions",
+      }),
+    });
+  });
+
   it("preserves a serialised IPC error's own message", async () => {
     invokeMock.mockRejectedValue({ message: "private endpoint denied" });
 

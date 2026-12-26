@@ -4,8 +4,8 @@ use crate::domain::{ApiKey, ApiKeyUpdateRequest};
 
 pub async fn insert_api_key(pool: SqlitePool, api_key: &ApiKey) -> Result<ApiKey, sqlx::Error> {
     sqlx::query(
-        "INSERT INTO api_keys (id, name, provider, created_at, salt, key_hash, key_ciphertext, key_suffix, transcription_model, post_processing_model, openrouter_config, base_url, azure_region, include_v1_path, transcription_path)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        "INSERT INTO api_keys (id, name, provider, created_at, salt, key_hash, key_ciphertext, key_suffix, transcription_model, post_processing_model, openrouter_config, base_url, azure_region, include_v1_path, transcription_path, custom_streaming_config)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
     )
     .bind(&api_key.id)
     .bind(&api_key.name)
@@ -22,6 +22,7 @@ pub async fn insert_api_key(pool: SqlitePool, api_key: &ApiKey) -> Result<ApiKey
     .bind(&api_key.azure_region)
     .bind(api_key.include_v1_path)
     .bind(api_key.transcription_path.as_ref())
+    .bind(&api_key.custom_streaming_config)
     .execute(&pool)
     .await?;
 
@@ -30,7 +31,7 @@ pub async fn insert_api_key(pool: SqlitePool, api_key: &ApiKey) -> Result<ApiKey
 
 pub async fn fetch_api_keys(pool: SqlitePool) -> Result<Vec<ApiKey>, sqlx::Error> {
     let rows = sqlx::query(
-        "SELECT id, name, provider, created_at, salt, key_hash, key_ciphertext, key_suffix, transcription_model, post_processing_model, openrouter_config, base_url, azure_region, include_v1_path, transcription_path
+        "SELECT id, name, provider, created_at, salt, key_hash, key_ciphertext, key_suffix, transcription_model, post_processing_model, openrouter_config, base_url, azure_region, include_v1_path, transcription_path, custom_streaming_config
          FROM api_keys
          ORDER BY created_at DESC",
     )
@@ -55,6 +56,7 @@ pub async fn fetch_api_keys(pool: SqlitePool) -> Result<Vec<ApiKey>, sqlx::Error
             azure_region: row.get::<Option<String>, _>("azure_region"),
             include_v1_path: row.get::<Option<bool>, _>("include_v1_path"),
             transcription_path: row.get::<Option<String>, _>("transcription_path"),
+            custom_streaming_config: row.get::<Option<String>, _>("custom_streaming_config"),
         })
         .collect();
 
@@ -83,6 +85,20 @@ pub async fn update_api_key(
             (false, None)
         };
 
+    let (should_update_custom_config, new_custom_config) =
+        if request.clear_custom_streaming_config == Some(true) {
+            (true, None)
+        } else if let Some(config) = request.custom_streaming_config.as_ref() {
+            let trimmed = config.trim();
+            if trimmed.is_empty() {
+                (true, None)
+            } else {
+                (true, Some(trimmed.to_string()))
+            }
+        } else {
+            (false, None)
+        };
+
     sqlx::query(
         "UPDATE api_keys SET
             name = CASE WHEN ?2 IS NOT NULL THEN ?2 ELSE name END,
@@ -96,7 +112,8 @@ pub async fn update_api_key(
             base_url = CASE WHEN ?10 IS NOT NULL THEN ?10 ELSE base_url END,
             azure_region = CASE WHEN ?11 IS NOT NULL THEN ?11 ELSE azure_region END,
             include_v1_path = CASE WHEN ?12 IS NOT NULL THEN ?12 ELSE include_v1_path END,
-            transcription_path = CASE WHEN ?13 THEN ?14 ELSE transcription_path END
+            transcription_path = CASE WHEN ?13 THEN ?14 ELSE transcription_path END,
+            custom_streaming_config = CASE WHEN ?15 THEN ?16 ELSE custom_streaming_config END
          WHERE id = ?1",
     )
     .bind(&request.id)
@@ -113,6 +130,8 @@ pub async fn update_api_key(
     .bind(request.include_v1_path)
     .bind(should_update_transcription_path)
     .bind(new_transcription_path.as_deref())
+    .bind(should_update_custom_config)
+    .bind(new_custom_config.as_deref())
     .execute(&pool)
     .await?;
 

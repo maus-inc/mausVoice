@@ -1,22 +1,26 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
+const logger = vi.hoisted(() => ({
+  info: vi.fn(),
+  verbose: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
+  stopwatch: vi.fn(),
+}));
+
 vi.mock("../utils/log.utils", () => ({
-  getLogger: () => ({
-    info: vi.fn(),
-    verbose: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    stopwatch: vi.fn(),
-  }),
+  getLogger: () => logger,
   redactQueryParamValues: (url: string) => url,
 }));
 
 const secureFetchMock = vi.hoisted(() =>
-  vi.fn(async () => ({
-    ok: true,
-    json: async () => ({ token: "single-use-token" }),
-    text: async () => "",
-  })),
+  vi.fn(
+    async () =>
+      new Response(JSON.stringify({ token: "single-use-token" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  ),
 );
 
 vi.mock("../utils/secure-fetch.utils", () => ({
@@ -154,6 +158,22 @@ describe("ElevenLabs audio retention across a socket close", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("does not log raw provider transcript events", async () => {
+    logger.verbose.mockClear();
+    const { session, socket } = await startSession();
+    const transcript = "private transcript phrase";
+
+    socket.onmessage?.({
+      data: JSON.stringify({
+        message_type: "partial_transcript",
+        text: transcript,
+      }),
+    });
+
+    expect(JSON.stringify(logger.verbose.mock.calls)).not.toContain(transcript);
+    session.cleanup();
   });
 
   it("sends queued audio once the socket is open", async () => {

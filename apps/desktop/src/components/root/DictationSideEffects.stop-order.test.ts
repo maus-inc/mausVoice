@@ -203,6 +203,39 @@ describe("idle phase publication", () => {
     expect(take).toBeGreaterThan(refusal);
   });
 
+  it("routes unavailable live startup through captured-audio retry preservation", () => {
+    const begin = beginDictationTakeBody();
+    const startupWait = begin.indexOf("await startupCancelledTake(");
+    const unavailableRead = begin.indexOf(
+      "const liveProviderUnavailable = liveProviderUnavailableRef.current;",
+    );
+    const take = begin.indexOf("const take: DictationTake = {");
+    expect(unavailableRead).toBeGreaterThan(startupWait);
+    expect(take).toBeGreaterThan(unavailableRead);
+    expect(begin.slice(take)).toContain("liveProviderUnavailable,");
+
+    const finalize = finalizeCapturedTakeBody();
+    const unavailableBranch = finalize.indexOf(
+      'if (\n        recordingSessionKind === "live-streaming" &&\n        take.liveProviderUnavailable\n      ) {',
+    );
+    const preserve = finalize.indexOf(
+      "await preserveFailedRecording(undefined)",
+      unavailableBranch,
+    );
+    const providerFinalize = finalize.indexOf(
+      "finalizeTakeTranscription(take)",
+      unavailableBranch,
+    );
+    expect(unavailableBranch).toBeGreaterThanOrEqual(0);
+    expect(finalize).toContain("audio,");
+    expect(finalize).toContain(
+      "liveProviderUnavailable: take.liveProviderUnavailable",
+    );
+    expect(preserve).toBeGreaterThan(unavailableBranch);
+    expect(providerFinalize).toBeGreaterThan(preserve);
+    expect(source).toContain("liveProviderUnavailableRef.current = true;");
+  });
+
   it("keeps the stop gate as the only stopping flag", () => {
     // Two flags is how the pill's phase and the start guard drifted apart.
     expect(source).not.toContain("isStoppingRef");
@@ -416,10 +449,9 @@ describe("detached finalize", () => {
     // on a stalled one holds the slot every later take's insert is queued
     // behind, so the wait is bounded and the take goes on without it.
     const body = finalizeCapturedTakeBody();
-    const bounded = body.indexOf("await withTimeout(");
-    const context = body.indexOf("\n        context,\n", bounded);
-    expect(bounded).toBeGreaterThanOrEqual(0);
-    expect(context).toBeGreaterThan(bounded);
+    expect(body).toContain("await withTimeout(");
+    expect(body).toContain("STOP_CONTEXT_TIMEOUT_MS");
+    expect(body).toContain('"stop context"');
     expect(body).toContain("continuing without focus context");
   });
 
@@ -605,14 +637,14 @@ describe("detached finalize", () => {
     // can land inside it, and the older start must not go on to write the mode,
     // the override, its tracking event, or its place in the delivery queue.
     const start = bodyBetween(
-      "const resolvedLanguage =",
-      "trackStartByMode(mode, requestedLanguage);",
+      "const prepareStartStrategy = async (language: string) => {",
+      "const language = resolveDictationLanguage(requestedLanguage, state);",
     );
     expect(start).toContain(
       "await resolveConcreteDictationLanguage(language);",
     );
     const claim = start.indexOf("!claimResolvedLanguage(");
-    const stop = start.indexOf("return;", claim);
+    const stop = start.indexOf("return null;", claim);
     const mode = start.indexOf("draft.activeRecordingMode = mode;");
     const override = start.indexOf(
       "draft.dictationLanguageOverride = language;",
@@ -736,6 +768,40 @@ describe("detached finalize", () => {
     expect(begin).toContain("recordingStillLive(");
     expect(begin).toContain("sessionRef.current");
     expect(begin).toContain("strategyRef.current");
+  });
+
+  it("uses the session's captured kind throughout stop handling", () => {
+    const begin = beginDictationTakeBody();
+    const capture = begin.indexOf(
+      "const captured = await captureStopForTake();",
+    );
+    const session = begin.indexOf("const { session, strategy } = captured;");
+    const sessionKind = begin.indexOf(
+      "recordingSessionKindBySessionRef.current.get(session)",
+    );
+    expect(capture).toBeGreaterThanOrEqual(0);
+    expect(session).toBeGreaterThan(capture);
+    expect(sessionKind).toBeGreaterThan(session);
+
+    const startupContext = bodyBetween(
+      "const recordingStartupContextFor = (",
+      "type RawStopResp =",
+    );
+    expect(startupContext).toContain("sessionKind: resolveSessionKind(prefs)");
+    expect(startupContext).toContain(
+      "getLiveProviderStartupTimeoutMs(recordingOptions)",
+    );
+
+    const start = bodyBetween(
+      "let transcriptPrefs = getTranscriptionPrefs(state);",
+      "recordingAudioDisclosureRef.current =",
+    );
+    expect(start).toContain("recordingStartupContextFor(");
+    expect(start).toContain("sessionKind: takeSessionKind");
+    expect(source).toContain(
+      "shouldForwardInterimSegment(\n                    takeSessionKind,",
+    );
+    expect(source).toContain("const sessionKind = takeSessionKind;");
   });
 
   it("gives a new take the delivery barrier it must not insert past", () => {

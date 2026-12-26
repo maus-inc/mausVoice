@@ -387,7 +387,7 @@ describe("postProcessTranscript fast local style", () => {
     expect(result.metadata.postProcessFailed).toBe(true);
   });
 
-  it("records no fallback flag when no provider call was made", async () => {
+  it("does not locally rewrite a long dictation when no provider is configured", async () => {
     const { postProcessTranscript: run } = await import("./transcribe.actions");
     const repos = await import("../repos");
     const spy = vi.spyOn(repos, "getGenerateTextRepo").mockReturnValueOnce({
@@ -397,19 +397,63 @@ describe("postProcessTranscript fast local style", () => {
       warnings: [],
     } as unknown as ReturnType<typeof repos.getGenerateTextRepo>);
 
-    const result = await run({
-      rawTranscript: "um so I went to the store",
-      toneId: "default",
-    });
+    const rawTranscript =
+      "um so I went to the store and then I walked back to the office. I called my friend about the meeting after lunch. We reviewed the schedule and planned the next steps together.";
+    const result = await run({ rawTranscript, toneId: "default" });
 
     spy.mockRestore();
-    // The fast path was taken by design, not because a provider failed.
-    expect(result.metadata.postProcessMode).toBe("fast");
+    expect(result.transcript).toBe(rawTranscript);
+    expect(result.metadata.postProcessMode).toBe("none");
     expect(result.metadata.postProcessFallback).toBeFalsy();
     expect(result.metadata.postProcessFailed).toBeFalsy();
   });
 
-  it("uses the local style when no provider is configured, and reports no model", async () => {
+  it("does not locally rewrite when no provider is configured and short-dictation routing is off", async () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.fastStyleShortDictationsEnabled = false;
+    setAppState(state, true);
+    const { postProcessTranscript: run } = await import("./transcribe.actions");
+    const repos = await import("../repos");
+    const spy = vi.spyOn(repos, "getGenerateTextRepo").mockReturnValueOnce({
+      repo: null,
+      apiKeyId: null,
+      provider: null,
+      warnings: [],
+    } as unknown as ReturnType<typeof repos.getGenerateTextRepo>);
+
+    const rawTranscript = "send the report by friday";
+    const result = await run({ rawTranscript, toneId: "default" });
+
+    spy.mockRestore();
+    expect(result.transcript).toBe(rawTranscript);
+    expect(result.metadata.postProcessMode).toBe("none");
+  });
+
+  it("does not locally rewrite a short non-English dictation without a provider", async () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.dictationLanguageOverride = "de";
+    setAppState(state, true);
+    const { postProcessTranscript: run } = await import("./transcribe.actions");
+    const repos = await import("../repos");
+    const spy = vi.spyOn(repos, "getGenerateTextRepo").mockReturnValueOnce({
+      repo: null,
+      apiKeyId: null,
+      provider: null,
+      warnings: [],
+    } as unknown as ReturnType<typeof repos.getGenerateTextRepo>);
+
+    const rawTranscript = "wir treffen uns am montag";
+    const result = await run({ rawTranscript, toneId: "default" });
+
+    spy.mockRestore();
+    expect(result.transcript).toBe(rawTranscript);
+    expect(result.metadata.postProcessMode).toBe("none");
+  });
+
+  it("uses local style without a provider only for eligible short prose dictations", async () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.dictationLanguageOverride = "en";
+    setAppState(state, true);
     const { postProcessTranscript: run } = await import("./transcribe.actions");
     const repos = await import("../repos");
     const spy = vi.spyOn(repos, "getGenerateTextRepo").mockReturnValueOnce({
@@ -420,23 +464,17 @@ describe("postProcessTranscript fast local style", () => {
     } as unknown as ReturnType<typeof repos.getGenerateTextRepo>);
 
     const result = await run({
-      rawTranscript: "um so I went to the store",
-      toneId: "bullets",
+      rawTranscript: "send the report by friday",
+      toneId: "default",
     });
 
     spy.mockRestore();
     expect(result.metadata.postProcessMode).toBe("fast");
     expect(result.metadata.postProcessModel).toBeNull();
-    expect(result.transcript).toContain("- ");
+    expect(result.transcript).toBe("Send the report by Friday.");
   });
 
-  // An over-cap dictation used to be sliced to the cap, so these two cases
-  // asserted a dropped-character count and a warning telling the user how much
-  // of their dictation had been thrown away. `applyFastStyle` now styles the
-  // whole input across as many chunks as it takes, so there is no dropped text to
-  // count and no warning to give: claiming a truncation here would tell the user
-  // their words were lost when they were not.
-  it("keeps the whole dictation on the no-provider fast path, with no truncation warning", async () => {
+  it("does not locally rewrite an over-cap dictation when no provider is configured", async () => {
     const { FAST_STYLE_MAX_INPUT_CHARS } =
       await import("../utils/fast-style.utils");
     const TAIL = "zztaillowzz";
@@ -458,11 +496,9 @@ describe("postProcessTranscript fast local style", () => {
     });
 
     spy.mockRestore();
-    expect(result.metadata.postProcessMode).toBe("fast");
-    // The half that used to be discarded, and the reason this test exists.
-    expect(result.transcript.toLowerCase()).toContain(TAIL);
+    expect(result.metadata.postProcessMode).toBe("none");
+    expect(result.transcript).toBe(overCap);
     expect(result.metadata.fastStyleTruncatedChars).toBeUndefined();
-    expect(result.warnings.join(" ")).not.toContain("left unstyled");
   });
 
   it("keeps the whole dictation on the fast fallback path after a provider failure", async () => {

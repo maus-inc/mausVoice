@@ -64,6 +64,9 @@ patchedDependencies:
   '@gladiaio/sdk@1.1.0':
     hash: 484bbdac3e2eba49d80cd4ba9b82a110f207827d3baf7bd4ecbcd70c1ca9d4ae
     path: patches/@gladiaio__sdk@1.1.0.patch
+  '@tauri-apps/plugin-websocket@2.3.1':
+    hash: 20398da1bf2f21a48306f0b59fe706699dac11f71696f290db7497340487e95c
+    path: patches/@tauri-apps__plugin-websocket@2.3.1.patch
 
 importers:
 
@@ -147,6 +150,9 @@ importers:
       '@tauri-apps/plugin-process':
         specifier: ~2.3.1
         version: 2.3.1
+      '@tauri-apps/plugin-websocket':
+        specifier: 2.3.1
+        version: 2.3.1(patch_hash=20398da1bf2f21a48306f0b59fe706699dac11f71696f290db7497340487e95c)
       chroma-js:
         specifier: ^3.2.0
         version: 3.2.0
@@ -3264,6 +3270,9 @@ packages:
 
   '@tauri-apps/plugin-process@2.3.1':
     resolution: {integrity: sha512-nCa4fGVaDL/B9ai03VyPOjfAHRHSBz5v6F/ObsB73r/dA3MHHhZtldaDMIc0V/pnUw9ehzr2iEG+XkSEyC0JJA==}
+
+  '@tauri-apps/plugin-websocket@2.3.1':
+    resolution: {integrity: sha512-7DSXE5ih+14HOiwsOJCBPMO2g8OFHao27mM8DURqZwS28FEtbRv28e0Za7O0A5Eid14iH/yn30e+aRG/KtnMCQ==}
 
   '@testim/chrome-version@1.1.4':
     resolution: {integrity: sha512-kIhULpw9TrGYnHp/8VfdcneIcxKnLixmADtukQRtJUmsVlMg0niMkwV0xZmi8hqa57xqilIHjWFA0GKvEjVU5g==}
@@ -10416,6 +10425,10 @@ snapshots:
       '@tauri-apps/api': 2.13.0
 
   '@tauri-apps/plugin-process@2.3.1':
+    dependencies:
+      '@tauri-apps/api': 2.13.0
+
+  '@tauri-apps/plugin-websocket@2.3.1(patch_hash=20398da1bf2f21a48306f0b59fe706699dac11f71696f290db7497340487e95c)':
     dependencies:
       '@tauri-apps/api': 2.13.0
 

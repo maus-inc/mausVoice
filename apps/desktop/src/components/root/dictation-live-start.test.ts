@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RefObject } from "react";
 
 const mocks = vi.hoisted(() => ({
@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../sessions/provider-startup.utils", () => ({
+  getLiveProviderStartupTimeoutMs: vi.fn(() => 15_000),
   startLiveProviderSession: mocks.startLiveProviderSession,
 }));
 vi.mock("../../utils/log.utils", () => ({
@@ -24,10 +25,12 @@ import {
   LIVE_PROVIDER_UNAVAILABLE_WARNING,
   shouldForwardInterimSegment,
   startLiveProviderRecording,
+  STARTUP_AUDIO_REPLAY_TIMEOUT_MS,
   type LiveProviderStartContext,
   type PendingProviderStartup,
 } from "./dictation-live-start";
 import type { TranscriptionSession } from "../../types/transcription-session.types";
+import { createAudioChunkStartupBuffer } from "../../utils/audio-chunk-startup-buffer";
 
 const buildContext = (
   overrides: Partial<LiveProviderStartContext> = {},
@@ -52,6 +55,10 @@ const buildContext = (
 });
 
 describe("startLiveProviderRecording", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(() => {
     mocks.startLiveProviderSession.mockReset();
     mocks.warningMock.mockClear();
@@ -65,9 +72,82 @@ describe("startLiveProviderRecording", () => {
     await startLiveProviderRecording(ctx);
 
     expect(ctx.replayStartupAudio).toHaveBeenCalledOnce();
+    expect(mocks.startLiveProviderSession).toHaveBeenCalledWith(
+      expect.objectContaining({ timeoutMs: 15_000 }),
+    );
     expect(ctx.sendPillStageText).toHaveBeenCalledWith(null);
     expect(ctx.onLiveProviderUnavailable).not.toHaveBeenCalled();
     expect(ctx.cleanupStartedSession).not.toHaveBeenCalled();
+  });
+
+  it("waits for startup audio backpressure before clearing the connecting stage", async () => {
+    mocks.startLiveProviderSession.mockResolvedValue(undefined);
+    let finishReplay!: () => void;
+    const replayed = new Promise<void>((resolve) => {
+      finishReplay = resolve;
+    });
+    const ctx = buildContext({
+      replayStartupAudio: vi.fn(() => replayed),
+    });
+
+    const startup = startLiveProviderRecording(ctx);
+    await vi.waitFor(() =>
+      expect(ctx.replayStartupAudio).toHaveBeenCalledOnce(),
+    );
+    expect(ctx.sendPillStageText).not.toHaveBeenCalled();
+
+    finishReplay();
+    await startup;
+    expect(ctx.sendPillStageText).toHaveBeenCalledWith(null);
+    expect(ctx.onLiveProviderUnavailable).not.toHaveBeenCalled();
+  });
+
+  it("clears the shared replay deadline after a successful replay", async () => {
+    mocks.startLiveProviderSession.mockResolvedValue(undefined);
+    vi.useFakeTimers();
+
+    await startLiveProviderRecording(buildContext());
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("bounds the complete startup replay and routes a timeout to retry preservation", async () => {
+    mocks.startLiveProviderSession.mockResolvedValue(undefined);
+    vi.useFakeTimers();
+    const buffer = createAudioChunkStartupBuffer();
+    const startedDrains: number[] = [];
+    for (let index = 0; index < 10; index += 1) {
+      buffer.push(new Float32Array([index + 1]), index);
+    }
+    buffer.setSink(vi.fn());
+    const ctx = buildContext({
+      isStopping: () => true,
+      replayStartupAudio: vi.fn((signal: AbortSignal) =>
+        buffer.replayAsync(async (chunk) => {
+          startedDrains.push(chunk[0]);
+          await new Promise<void>((resolve) => setTimeout(resolve, 4_000));
+        }, signal),
+      ),
+    });
+
+    const startup = startLiveProviderRecording(ctx);
+    await vi.waitFor(() =>
+      expect(ctx.replayStartupAudio).toHaveBeenCalledOnce(),
+    );
+    await vi.advanceTimersByTimeAsync(STARTUP_AUDIO_REPLAY_TIMEOUT_MS);
+    await startup;
+
+    expect(startedDrains).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    // The drain already in flight at the deadline may settle later, but its
+    // completion must not resume the buffer loop and dispatch queued chunks.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(startedDrains).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(ctx.cleanupStartedSession).toHaveBeenCalledOnce();
+    expect(ctx.onLiveProviderUnavailable).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringContaining("replay") }),
+      false,
+    );
+    expect(ctx.sendPillStageText).not.toHaveBeenCalled();
   });
 
   it("keeps the recording alive when the provider cannot start", async () => {

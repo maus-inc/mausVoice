@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sockets = vi.hoisted(() => [] as MockSocket[]);
+const logger = vi.hoisted(() => ({
+  error: vi.fn(),
+  verbose: vi.fn(),
+  warning: vi.fn(),
+}));
 
 class MockWebSocket {
   static readonly CONNECTING = 0;
@@ -45,11 +50,7 @@ vi.mock("../utils/deepgram.utils", () => ({
   buildDeepgramWebSocketUrl: () => "wss://deepgram.example.test",
 }));
 vi.mock("../utils/log.utils", () => ({
-  getLogger: () => ({
-    error: vi.fn(),
-    verbose: vi.fn(),
-    warning: vi.fn(),
-  }),
+  getLogger: () => logger,
   redactQueryParamValues: (value: string) => value,
 }));
 vi.mock("../utils/prompt.utils", () => ({
@@ -114,25 +115,32 @@ describe("Deepgram provider startup cancellation", () => {
     expect(socket.close).toHaveBeenCalledOnce();
   });
 
-  it("rejects a socket that closes before the provider session is ready", async () => {
+  it("falls back when the socket closes before the provider session is ready", async () => {
     const session = new DeepgramTranscriptionSession("api-key");
-    const startup = session.onRecordingStart(16_000);
+    const startup = session.onRecordingStart(16_000, undefined, {
+      transcriptionPrefsSnapshot: {
+        mode: "api",
+        provider: "deepgram",
+        apiKeyId: "deepgram-key",
+        apiKeyValue: "api-key",
+        transcriptionModel: null,
+        warnings: [],
+      },
+    });
     const socket = await waitForSocket();
 
     socket.readyState = MockWebSocket.CLOSED;
     socket.onclose?.({ code: 1006, reason: "connection lost" } as CloseEvent);
 
-    await expect(startup).rejects.toThrow(
-      "WebSocket closed before the connection opened",
-    );
+    await expect(startup).resolves.toBeUndefined();
+    expect(session.supportsStreaming()).toBe(false);
     await expect(
       session.finalize({ samples: new Float32Array(), sampleRate: 16_000 }),
     ).resolves.toMatchObject({
       rawTranscript: null,
-      warnings: [
-        expect.stringContaining("streaming session was not established"),
-      ],
+      warnings: [expect.stringContaining("Deepgram streaming could not start")],
     });
+    session.cleanup();
   });
 
   it("closes an established provider socket when the session is cleaned up", async () => {
@@ -168,6 +176,25 @@ describe("Deepgram rejection after startup has settled", () => {
       data: JSON.stringify({ type: "Error", message }),
     } as MessageEvent);
   };
+
+  it("does not log raw provider transcript events", async () => {
+    logger.verbose.mockClear();
+    const { session, socket } = await startLiveSession();
+    const transcript = "private transcript phrase";
+
+    socket.onmessage?.({
+      data: JSON.stringify({
+        type: "Results",
+        is_final: true,
+        channel: { alternatives: [{ transcript }] },
+      }),
+    } as MessageEvent);
+
+    const logged = JSON.stringify(logger.verbose.mock.calls);
+    expect(logged).not.toContain(transcript);
+    expect(logged).toContain("Final transcript received, length:");
+    session.cleanup();
+  });
 
   it("surfaces the rejection as a failed finalization instead of a warning-free empty result", async () => {
     const { session, socket } = await startLiveSession();
@@ -256,13 +283,20 @@ describe("Deepgram stop ordering (issue #398)", () => {
   const sendResults = (
     socket: MockSocket,
     transcript: string,
-    options: { isFinal?: boolean; speechFinal?: boolean } = {},
+    options: {
+      isFinal?: boolean;
+      speechFinal?: boolean;
+      start?: number;
+      duration?: number;
+    } = {},
   ) => {
     socket.onmessage?.({
       data: JSON.stringify({
         type: "Results",
         is_final: options.isFinal ?? true,
         speech_final: options.speechFinal ?? false,
+        start: options.start,
+        duration: options.duration,
         channel: { alternatives: [{ transcript }] },
       }),
     } as MessageEvent);
@@ -313,6 +347,36 @@ describe("Deepgram stop ordering (issue #398)", () => {
       data: JSON.stringify({ type: "Metadata", duration: 3.1 }),
     } as MessageEvent);
     await pending;
+  });
+
+  it("keeps a newer partial when a delayed final for earlier audio arrives", async () => {
+    const { session, socket } = await startLiveSession();
+    sendResults(socket, "first phrase", {
+      isFinal: true,
+      start: 0,
+      duration: 1,
+    });
+    sendResults(socket, "newer phrase still arriving", {
+      isFinal: false,
+      start: 2,
+    });
+    sendResults(socket, "second phrase", {
+      isFinal: true,
+      start: 1.1,
+      duration: 0.6,
+    });
+
+    const pending = session.finalize({
+      samples: new Float32Array(),
+      sampleRate: 16_000,
+    });
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled());
+    sendMetadata(socket);
+
+    await expect(pending).resolves.toMatchObject({
+      rawTranscript: "first phrase second phrase newer phrase still arriving",
+      warnings: [],
+    });
   });
 
   it("keeps the final Results that arrive after CloseStream", async () => {

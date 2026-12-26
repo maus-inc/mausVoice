@@ -1,9 +1,14 @@
 import { mockAssemblyAITranscription } from "../../test/helpers/assemblyai-fetch-mock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as voiceAi from "@maus-inc/voice-ai";
+import * as speachesUtils from "../utils/speaches.utils";
 import { INITIAL_APP_STATE, type AppState } from "../state/app.state";
 import { setAppState } from "../store";
-import { getModelProviderRepo, getTranscribeAudioRepo } from ".";
+import {
+  getModelProviderRepo,
+  getTranscribeAudioRepo,
+  supportsBatchTranscription,
+} from ".";
 
 const transcribeUtilMock = vi.hoisted(() => vi.fn());
 vi.mock("../utils/openai-compatible-transcribe.utils", () => ({
@@ -12,6 +17,7 @@ vi.mock("../utils/openai-compatible-transcribe.utils", () => ({
 }));
 import {
   AssemblyAITranscribeAudioRepo,
+  AzureTranscribeAudioRepo,
   BaseTranscribeAudioRepo,
   DeepgramTranscribeAudioRepo,
   ElevenLabsTranscribeAudioRepo,
@@ -782,6 +788,162 @@ describe("provider capability and transcription dispatch agreement", () => {
   });
 });
 
+describe("batch fallback capability", () => {
+  it("matches the explicit batch routes and excludes streaming-only providers", () => {
+    expect(supportsBatchTranscription("speechmatics")).toBe(true);
+    expect(supportsBatchTranscription("xai")).toBe(true);
+    expect(supportsBatchTranscription("soniox")).toBe(false);
+    expect(supportsBatchTranscription("custom-websocket")).toBe(false);
+  });
+
+  it("does not route Soniox batch requests through an unrelated Groq key", () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.aiTranscription.mode = "api";
+    state.settings.aiTranscription.selectedApiKeyId = "soniox-key";
+    state.apiKeyById["soniox-key"] = {
+      id: "soniox-key",
+      name: "Soniox",
+      provider: "soniox",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      keyFull: "soniox-secret",
+    };
+    state.apiKeyById["groq-key"] = {
+      id: "groq-key",
+      name: "Groq",
+      provider: "groq",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      keyFull: "groq-secret",
+    };
+    setAppState(state, true);
+
+    expect(() => getTranscribeAudioRepo()).toThrow(
+      "Soniox is configured for live transcription and has no batch transcription route in mausVoice.",
+    );
+  });
+});
+
+describe("take-start transcription preferences", () => {
+  it("uses an OpenAI batch-capable model when Realtime-only transcription needs recovery", async () => {
+    const transcribe = vi
+      .spyOn(voiceAi, "openaiTranscribeAudio")
+      .mockResolvedValue({ text: "Recovered with the batch model." } as never);
+    const prefsSnapshot = {
+      mode: "api" as const,
+      provider: "openai" as const,
+      apiKeyId: "take-openai-key",
+      apiKeyValue: "take-openai-secret",
+      transcriptionModel: "gpt-live-transcribe",
+      warnings: [],
+    };
+    const { repo, warnings } = getTranscribeAudioRepo(prefsSnapshot);
+
+    await repo.transcribeAudio({
+      samples: new Float32Array(1_600).fill(0.2),
+      sampleRate: 16_000,
+    });
+
+    expect(transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "gpt-4o-transcribe" }),
+    );
+    expect(warnings).toContain(
+      "gpt-live-transcribe is Realtime-only; OpenAI batch recovery used gpt-4o-transcribe.",
+    );
+    expect(prefsSnapshot.warnings).toEqual([]);
+  });
+
+  it("uses a Gemini batch model when Gemini Live needs recovery", async () => {
+    const transcribe = vi
+      .spyOn(voiceAi, "geminiTranscribeAudio")
+      .mockResolvedValue({
+        text: "Recovered with Gemini batch.",
+        wordsUsed: 4,
+      });
+    const prefsSnapshot = {
+      mode: "api" as const,
+      provider: "gemini" as const,
+      apiKeyId: "take-gemini-key",
+      apiKeyValue: "take-gemini-secret",
+      transcriptionModel: "gemini-3.5-transcribe-live",
+      warnings: [],
+    };
+    const { repo, warnings } = getTranscribeAudioRepo(prefsSnapshot);
+
+    await repo.transcribeAudio({
+      samples: new Float32Array(1_600).fill(0.2),
+      sampleRate: 16_000,
+    });
+
+    expect(transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "gemini-3.5-transcribe" }),
+    );
+    expect(warnings).toContain(
+      "gemini-3.5-transcribe-live is Realtime-only; Gemini batch recovery used gemini-3.5-transcribe.",
+    );
+  });
+
+  it("dispatches fallback transcription using the provider captured when the take began", () => {
+    const changedState = structuredClone(INITIAL_APP_STATE);
+    changedState.settings.aiTranscription.mode = "api";
+    changedState.settings.aiTranscription.selectedApiKeyId = "later-groq-key";
+    changedState.apiKeyById["later-groq-key"] = {
+      id: "later-groq-key",
+      name: "Groq",
+      provider: "groq",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      keyFull: "later-groq-secret",
+    };
+    setAppState(changedState, true);
+
+    const { repo, apiKeyId } = getTranscribeAudioRepo({
+      mode: "api",
+      provider: "openai",
+      apiKeyId: "take-openai-key",
+      apiKeyValue: "take-openai-secret",
+      transcriptionModel: "whisper-1",
+      warnings: [],
+    });
+
+    expect(repo).toBeInstanceOf(OpenAITranscribeAudioRepo);
+    expect(apiKeyId).toBe("take-openai-key");
+  });
+
+  it("uses the Speaches endpoint captured when the take began", async () => {
+    const changedState = structuredClone(INITIAL_APP_STATE);
+    changedState.settings.aiTranscription.mode = "api";
+    changedState.settings.aiTranscription.selectedApiKeyId =
+      "later-speaches-key";
+    changedState.apiKeyById["later-speaches-key"] = {
+      id: "later-speaches-key",
+      name: "Speaches",
+      provider: "speaches",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      baseUrl: "https://later.example/v1",
+    };
+    setAppState(changedState, true);
+    const request = vi
+      .spyOn(speachesUtils, "speachesTranscribeAudio")
+      .mockResolvedValue({ text: "from captured endpoint" });
+
+    const { repo } = getTranscribeAudioRepo({
+      mode: "api",
+      provider: "speaches",
+      apiKeyId: "take-speaches-key",
+      apiKeyValue: "",
+      baseUrl: "https://take.example/v1",
+      transcriptionModel: "take-model",
+      warnings: [],
+    });
+    await repo.transcribeAudio({
+      samples: createSamples(1, 16_000),
+      sampleRate: 16_000,
+    });
+
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ baseUrl: "https://take.example/v1" }),
+    );
+  });
+});
+
 describe("OpenRouter transcription support", () => {
   it("advertises OpenRouter as transcription-capable", () => {
     expect(getModelProviderRepo("openrouter").supportsTranscriptionModels).toBe(
@@ -829,6 +991,48 @@ describe("OpenRouter transcription support", () => {
     expect(
       warnings.some((warning) => warning.includes("OpenRouter transcription")),
     ).toBe(true);
+  });
+});
+
+describe("Azure transcription take-start configuration", () => {
+  it("uses the region captured with the take instead of current key settings", async () => {
+    const transcribe = vi
+      .spyOn(voiceAi, "azureTranscribeAudio")
+      .mockResolvedValue({ text: "Azure words" });
+    const prefsSnapshot = {
+      mode: "api" as const,
+      provider: "azure" as const,
+      apiKeyId: "azure-key",
+      apiKeyValue: "captured-key",
+      azureRegion: "westus2",
+      transcriptionModel: null,
+      warnings: [],
+    };
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.apiKeyById["azure-key"] = {
+      id: "azure-key",
+      name: "Updated Azure key",
+      provider: "azure",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      keyFull: "updated-key",
+      azureRegion: "eastus",
+    };
+    setAppState(state, true);
+
+    const { repo } = getTranscribeAudioRepo(prefsSnapshot);
+    expect(repo).toBeInstanceOf(AzureTranscribeAudioRepo);
+    await repo.transcribeAudio({
+      samples: new Float32Array(1_600).fill(0.5),
+      sampleRate: 16_000,
+      language: "en-US",
+    });
+
+    expect(transcribe).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subscriptionKey: "captured-key",
+        region: "westus2",
+      }),
+    );
   });
 });
 
@@ -890,6 +1094,49 @@ describe("OpenAI-compatible transcription path override", () => {
     expect(transcribeUtilMock).toHaveBeenCalledTimes(1);
     expect(transcribeUtilMock.mock.calls[0]?.[0]).toMatchObject({
       transcriptionPath: "/custom/transcriptions",
+    });
+  });
+
+  it("uses the take-start endpoint and key snapshot for recovery", async () => {
+    transcribeUtilMock.mockClear();
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.settings.aiTranscription.mode = "api";
+    state.settings.aiTranscription.selectedApiKeyId = "compat-key";
+    state.apiKeyById["compat-key"] = {
+      id: "compat-key",
+      name: "Changed endpoint",
+      provider: "openai-compatible",
+      createdAt: "2026-06-03T00:00:00.000Z",
+      keyFull: "later-key",
+      baseUrl: "https://later.example.test",
+      transcriptionModel: "later-model",
+      transcriptionPath: "/later/transcriptions",
+    };
+    setAppState(state, true);
+    transcribeUtilMock.mockResolvedValue({ text: "recovered", segments: [] });
+    const { repo } = getTranscribeAudioRepo({
+      mode: "api",
+      provider: "openai-compatible",
+      apiKeyId: "compat-key",
+      apiKeyValue: "take-key",
+      baseUrl: "https://take.example.test",
+      includeV1Path: false,
+      transcriptionPath: "/take/transcriptions",
+      transcriptionModel: "take-model",
+      warnings: [],
+    });
+
+    await repo.transcribeAudio({
+      samples: new Float32Array(1600).fill(0.5),
+      sampleRate: 16000,
+      language: "en",
+    });
+
+    expect(transcribeUtilMock.mock.calls[0]?.[0]).toMatchObject({
+      baseUrl: "https://take.example.test",
+      apiKey: "take-key",
+      model: "take-model",
+      transcriptionPath: "/take/transcriptions",
     });
   });
 });

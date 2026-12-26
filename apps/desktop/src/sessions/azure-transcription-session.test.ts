@@ -56,6 +56,20 @@ const startSession = async () => {
 };
 
 describe("AzureTranscriptionSession settlement mapping", () => {
+  it("reports committed recognition segments while the recording is active", async () => {
+    streamSession("confirmed");
+    const session = new AzureTranscriptionSession("key", "eastus");
+    const onSegment = vi.fn();
+    session.setInterimResultCallback(onSegment);
+    await session.onRecordingStart(16_000);
+
+    const options = createAzureStreamingSession.mock.calls[0]?.[0];
+    options?.onFinalResult?.("first segment");
+
+    expect(session.supportsStreaming()).toBe(true);
+    expect(onSegment).toHaveBeenCalledWith("first segment");
+  });
+
   it("reports a confirmed stop with no warnings", async () => {
     streamSession("confirmed");
     const session = await startSession();
