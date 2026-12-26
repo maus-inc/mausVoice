@@ -49,6 +49,11 @@ well, because a fixed upstream still has to be observable when it stalls:
   `run_on_main_thread`.
 - `system/dispatch_health.rs` writes the first failure in full, one summary per minute
   with a suppressed count, the recovery line, and a separate report for a probe stall.
+  `the_reported_session_flood_becomes_nineteen_lines` replays the reported 10,241
+  attempts at the keepalive cadence and asserts what reaches the log: one error line, 17
+  minute summaries, and one recovery line naming the total. The stall itself is injected
+  by the test's timestamps rather than produced by a real WebView2 failure, so the test
+  pins the reporting contract at the reported volume and not the platform fault.
 
 Rejected: pinning `tao` directly through `[patch.crates-io]` to keep Tauri 2.10. A patch
 entry would have to keep working against a `tauri-runtime-wry` that was never built for

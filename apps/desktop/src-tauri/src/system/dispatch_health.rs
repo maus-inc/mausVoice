@@ -408,6 +408,39 @@ mod tests {
         assert_eq!(next.level, log::Level::Error);
     }
 
+    /// Issue #542's session produced 10,241 error lines from one stalled
+    /// event loop. Replay that many attempts at the keepalive's cadence and
+    /// count what reaches the log: the first failure in full, one summary per
+    /// elapsed minute, and the recovery line that names the total.
+    #[test]
+    fn the_reported_session_flood_becomes_nineteen_lines() {
+        const ATTEMPTS: u32 = 10_241;
+        const CADENCE: Duration = Duration::from_millis(100);
+        let mut reporter = Reporter::new(Surface::Keepalive);
+        let base = base();
+        let mut written = 0u32;
+        for attempt in 0..ATTEMPTS {
+            if reporter
+                .failure(Cause::Dispatch, "boom", at(base, CADENCE * attempt))
+                .is_some()
+            {
+                written += 1;
+            }
+        }
+        assert_eq!(written, 18, "the first failure plus 17 minute summaries");
+        assert_eq!(
+            reporter.suppressed, 40,
+            "the tail stays counted, not written"
+        );
+
+        let recovery = reporter
+            .success(at(base, CADENCE * ATTEMPTS))
+            .expect("the recovery line closes the run");
+        assert_eq!(recovery.level, log::Level::Info);
+        assert!(recovery.line.contains("recovered after 10241 failures"));
+        assert!(recovery.line.contains("over 1024s"));
+    }
+
     #[test]
     fn a_success_with_no_failures_writes_nothing() {
         let mut reporter = Reporter::new(Surface::EventEmit);
