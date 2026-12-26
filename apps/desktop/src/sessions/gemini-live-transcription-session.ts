@@ -5,6 +5,7 @@ import {
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { createStreamingResampler } from "../utils/gladia.utils";
@@ -100,7 +101,15 @@ const getEphemeralToken = async (
       `Gemini Live credential request failed (${response.status})`,
     );
   }
-  const result = (await response.json()) as GeminiTokenResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage: "Gemini Live returned an invalid temporary credential",
+      oversizeMessage: "Gemini Live credential response exceeded 64 KiB.",
+    },
+  )) as GeminiTokenResponse;
   if (
     typeof result.name !== "string" ||
     result.name.trim().length === 0 ||

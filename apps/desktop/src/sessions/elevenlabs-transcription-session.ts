@@ -12,6 +12,7 @@ import {
   ELEVENLABS_REALTIME_KEYTERMS_BUDGET,
 } from "../utils/prompt.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { drainSamples } from "./audio-buffer.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
 import { createTranscriptAccumulator } from "./transcript-accumulator.utils";
@@ -113,8 +114,23 @@ const getElevenLabsToken = async (
     throw new Error(`Failed to get ElevenLabs token: ${response.status}`);
   }
 
-  const data = await response.json();
-  return data.token;
+  const payload = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage: "ElevenLabs token response was not valid JSON",
+      oversizeMessage: "ElevenLabs token response exceeded 64 KiB.",
+    },
+  )) as { token?: unknown };
+  if (
+    typeof payload.token !== "string" ||
+    !payload.token.trim() ||
+    payload.token.length > 4_096
+  ) {
+    throw new Error("ElevenLabs returned an invalid temporary token");
+  }
+  return payload.token.trim();
 };
 
 const startElevenLabsStreaming = async (

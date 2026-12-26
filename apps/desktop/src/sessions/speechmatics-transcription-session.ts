@@ -3,6 +3,7 @@ import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { toSpeechmaticsLanguageCode } from "../utils/speechmatics.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
@@ -66,7 +67,15 @@ const requestTemporaryKey = async (
       `Speechmatics credential request failed (${response.status})`,
     );
   }
-  const payload = (await response.json()) as TemporaryKeyResponse;
+  const payload = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage: "Speechmatics returned an invalid temporary credential",
+      oversizeMessage: "Speechmatics credential response exceeded 64 KiB.",
+    },
+  )) as TemporaryKeyResponse;
   if (
     typeof payload.key_value !== "string" ||
     !payload.key_value.trim() ||

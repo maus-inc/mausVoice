@@ -3,6 +3,7 @@ import type { OpenAIRealtimeCompatibleConfig } from "@maus-inc/types";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { createStreamingResampler } from "../utils/gladia.utils";
@@ -144,7 +145,16 @@ const getOpenAIClientSecret = async (
       `OpenAI Realtime credential request failed (${response.status})`,
     );
   }
-  const result = (await response.json()) as OpenAIClientSecretResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage:
+        "OpenAI Realtime returned an invalid temporary credential",
+      oversizeMessage: "OpenAI Realtime credential response exceeded 64 KiB.",
+    },
+  )) as OpenAIClientSecretResponse;
   return validateOpenAIClientSecret(result);
 };
 
