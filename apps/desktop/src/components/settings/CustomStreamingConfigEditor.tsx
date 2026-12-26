@@ -3,11 +3,12 @@ import type { CustomWebSocketTranscriptionConfig } from "@maus-inc/types";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../../utils/custom-streaming.utils";
-import { hasSafeEditorShape } from "./custom-streaming-editor-shape";
+
 import {
   StructuredStreamingConfigEditor,
   type Props,
 } from "./StructuredStreamingConfigEditor";
+import { hasSafeEditorShape } from "./custom-streaming-sections";
 import { customStreamingEditorMessagesByCopy } from "./CustomStreamingConfigEditor.messages";
 
 const parse = (value: string): CustomWebSocketTranscriptionConfig | null => {

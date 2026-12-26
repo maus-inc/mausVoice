@@ -1,4 +1,13 @@
-import { Alert, MenuItem, TextField } from "@mui/material";
+import {
+  Accordion,
+  AccordionDetails,
+  AccordionSummary,
+  Alert,
+  MenuItem,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { ChevronDown } from "lucide-react";
 import type {
   CustomStreamingAudioEncoding,
   CustomStreamingAudioMode,
@@ -6,13 +15,201 @@ import type {
 } from "@maus-inc/types";
 import type { CustomWebSocketTranscriptionConfig } from "@maus-inc/types";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import {
-  section,
-  renderAuthType,
-  renderTokenTarget,
-  renderWhen,
-  renderWhenDefined,
-} from "./custom-streaming-editor-render";
+
+// Shape validation for a persisted custom WebSocket streaming configuration.
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const hasOptionalFieldTypes = (
+  value: unknown,
+  fields: Record<string, "string" | "number">,
+): boolean => {
+  if (!isRecord(value)) return false;
+  return Object.entries(fields).every(
+    ([field, type]) => !(field in value) || typeof value[field] === type,
+  );
+};
+
+const isStringRecord = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.values(value).every((entry) => typeof entry === "string");
+
+const hasValidPrimitiveFields = (value: Record<string, unknown>) =>
+  ["displayName", "endpointUrl", "model", "language", "prompt"].every(
+    (field) => !(field in value) || typeof value[field] === "string",
+  ) &&
+  ["connectionTimeoutMs", "sampleRate"].every(
+    (field) => !(field in value) || typeof value[field] === "number",
+  );
+
+const hasValidCollections = (value: Record<string, unknown>) =>
+  (!("keywords" in value) ||
+    (Array.isArray(value.keywords) &&
+      value.keywords.every((entry) => typeof entry === "string"))) &&
+  (!("queryParams" in value) || isStringRecord(value.queryParams)) &&
+  (!("headers" in value) || isStringRecord(value.headers));
+
+const hasValidConnectionOptions = (value: Record<string, unknown>) =>
+  (!("auth" in value) ||
+    (isRecord(value.auth) && typeof value.auth.type === "string")) &&
+  (!("reconnect" in value) ||
+    hasOptionalFieldTypes(value.reconnect, {
+      maxAttempts: "number",
+      delayMs: "number",
+    })) &&
+  (!("keepalive" in value) ||
+    value.keepalive === null ||
+    hasOptionalFieldTypes(value.keepalive, {
+      intervalMs: "number",
+      mode: "string",
+    }));
+
+const hasValidAudioOptions = (value: Record<string, unknown>) =>
+  !("audio" in value) ||
+  hasOptionalFieldTypes(value.audio, {
+    mode: "string",
+    encoding: "string",
+    chunkDurationMs: "number",
+    jsonType: "string",
+    jsonAudioPath: "string",
+  });
+
+const hasValidTranscriptOptions = (value: Record<string, unknown>) =>
+  (!("initialization" in value) || isRecord(value.initialization)) &&
+  (!("transcriptMapping" in value) ||
+    hasOptionalFieldTypes(value.transcriptMapping, {
+      eventTypePath: "string",
+      readyEventValue: "string",
+      interimEventValue: "string",
+      interimTextPath: "string",
+      finalEventValue: "string",
+      finalTextPath: "string",
+      finalMode: "string",
+      segmentIdPath: "string",
+      timestampPath: "string",
+      completionEventValue: "string",
+      errorEventValue: "string",
+      errorMessagePath: "string",
+    })) &&
+  (!("finalization" in value) ||
+    hasOptionalFieldTypes(value.finalization, {
+      completionEventValue: "string",
+      timeoutMs: "number",
+    }));
+
+export const hasSafeEditorShape = (value: unknown): boolean =>
+  isRecord(value) &&
+  value.protocol === "custom-websocket" &&
+  hasValidPrimitiveFields(value) &&
+  hasValidCollections(value) &&
+  hasValidConnectionOptions(value) &&
+  hasValidAudioOptions(value) &&
+  hasValidTranscriptOptions(value);
+
+export const section = (
+  format: (copy: string) => string,
+  title: string,
+  description: string,
+  children: ReactNode,
+  defaultExpanded = false,
+) => (
+  <Accordion
+    disableGutters
+    key={title}
+    defaultExpanded={defaultExpanded}
+    sx={{
+      width: "100%",
+      minWidth: 0,
+      backgroundColor: "transparent",
+      backgroundImage: "none",
+      boxShadow: "none !important",
+      border: "0 !important",
+      borderBottom: (theme) =>
+        `1px solid ${theme.vars?.palette.divider ?? theme.palette.divider} !important`,
+      borderRadius: "0 !important",
+      "&::before": { display: "none" },
+      "&:last-of-type": { borderBottom: 0 },
+      "&.Mui-expanded": { margin: 0 },
+    }}
+  >
+    <AccordionSummary
+      expandIcon={<ChevronDown size={20} strokeWidth={1.9} />}
+      sx={{
+        minHeight: 52,
+        px: 0,
+        py: 0.5,
+        "&.Mui-expanded": { minHeight: 52 },
+        "& .MuiAccordionSummary-content": {
+          my: 0.75,
+          alignItems: "baseline",
+          justifyContent: "space-between",
+          gap: 2,
+        },
+        "& .MuiAccordionSummary-expandIconWrapper": { ml: 1 },
+      }}
+    >
+      <Typography variant="body2" sx={{ flexShrink: 0, fontWeight: 600 }}>
+        {format(title)}
+      </Typography>
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{
+          minWidth: 0,
+          textAlign: "right",
+          display: { xs: "none", sm: "block" },
+        }}
+      >
+        {format(description)}
+      </Typography>
+    </AccordionSummary>
+    <AccordionDetails
+      sx={{
+        display: "grid",
+        gridTemplateColumns: {
+          xs: "minmax(0, 1fr)",
+          sm: "repeat(2, minmax(0, 1fr))",
+        },
+        gap: 1.5,
+        px: 0,
+        pt: 0.5,
+        pb: 2.5,
+      }}
+    >
+      {children}
+    </AccordionDetails>
+  </Accordion>
+);
+
+export const renderWhen = (
+  condition: boolean,
+  render: () => ReactNode,
+): ReactNode => (condition ? render() : null);
+
+export const renderWhenDefined = <T,>(
+  value: T | null | undefined,
+  render: (value: T) => ReactNode,
+): ReactNode => (value === null || value === undefined ? null : render(value));
+
+export const renderAuthType = <T extends CustomStreamingAuth["type"]>(
+  auth: CustomStreamingAuth,
+  type: T,
+  render: (value: Extract<CustomStreamingAuth, { type: T }>) => ReactNode,
+): ReactNode =>
+  auth.type === type
+    ? render(auth as Extract<CustomStreamingAuth, { type: T }>)
+    : null;
+
+export const renderTokenTarget = (
+  auth: CustomStreamingAuth,
+  target: "header" | "query" | "subprotocol",
+  render: (
+    value: Extract<CustomStreamingAuth, { type: "temporary-token" }>,
+  ) => ReactNode,
+): ReactNode =>
+  auth.type === "temporary-token" && auth.tokenTarget === target
+    ? render(auth)
+    : null;
 
 type FieldProps = {
   type?: string;
