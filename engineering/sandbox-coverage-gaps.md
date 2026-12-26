@@ -474,11 +474,13 @@ build this tree at all: 1.88.0 refuses every crate that declares a `rust-version
 it, and the vendor tree does not contain `tauri` 2.13.1, `tao` 0.38 or the other crates the
 migrated lockfiles resolve.
 
-`setup-toolchain.sh` compares the payload's channel with the pin and stops with both
-versions named, which is the intended behaviour rather than a defect. Until the branch is
-rebuilt at 1.97.0, a restricted Linux sandbox cannot run `cargo fmt`, `cargo clippy`,
-`cargo test` or `cargo check --target` for any of the seven workspaces, and must report
-those gates as not run with this gap number.
+`setup-toolchain.sh` installs the payload's 1.88.0 channel whatever `rust-toolchain.toml`
+says, so the failure surfaces hundreds of lines into a build rather than at setup. PR #546
+adds the comparison and the stop that names both versions, which is the intended
+behaviour rather than a defect; until that merges and the branch is rebuilt at 1.97.0, a
+restricted Linux sandbox cannot run `cargo fmt`, `cargo clippy`, `cargo test` or
+`cargo check --target` for any of the seven workspaces, and must report those gates as not
+run with this gap number.
 
 Closing the gap means rebuilding the branch per `docs/sandbox-toolchain-vendor-spec.md`
 at the pinned channel, re-resolving the crate vendor tree against the migrated lockfiles,

@@ -244,8 +244,9 @@ components = ["clippy", "rustfmt"]
 
 → **Ship the channel `rust-toolchain.toml` names, 1.97.0 today**, components `rustc`,
 `rust-std`, `cargo`, `rustfmt`, `clippy`. Read the channel from the file rather than
-copying the number, because `setup-toolchain.sh` compares the payload's channel with that
-pin and stops when they differ.
+copying the number. PR #546 makes `setup-toolchain.sh` compare the payload's channel with
+that pin and stop when they differ; until it merges the script installs the payload's
+channel whatever the pin says.
 
 Correction, 2026-12-25. This section used to say "Ship Rust 1.88.0", and every `1.88.0`
 below is that older value. The Tauri 2.13 migration moved the pin to 1.97.0 and the reason
@@ -269,8 +270,8 @@ only crate demanding 1.89). mausVoice has no `notify-rust` at all. So:
   the pin moves and the payload is rebuilt at the new channel. Record the crate name and
   the required version in `README.md` under "Things the consumer must know". Do not pass
   `--ignore-rust-version`, and do not ship a channel other than the one
-  `rust-toolchain.toml` names, because `setup-toolchain.sh` compares the two and stops on
-  a mismatch.
+  `rust-toolchain.toml` names. PR #546 makes `setup-toolchain.sh` compare the two and stop
+  on a mismatch; until it merges the script installs whatever channel the payload carries.
 
 ### 3.2 The seven Cargo workspaces
 
@@ -1514,8 +1515,12 @@ The §6.8.1 one-liner, then `sha256sum -c MANIFEST.sha256`. Zero failures requir
 ### Step 3 — Rust toolchain
 
 ```bash
+APP=/workspace/project/mausVoice   # the application checkout, not /tmp
 RUST_PREFIX=/tmp/rust-tools; mkdir -p "$RUST_PREFIX"
-V=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+# Read the pin from the checkout. This step runs from /tmp, where a relative
+# rust-toolchain.toml resolves to nothing and V would be empty.
+V=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$APP/rust-toolchain.toml")
+test -n "$V" || { echo "no channel in $APP/rust-toolchain.toml" >&2; exit 1; }
 for t in /tmp/sandbox-vendor/rust/toolchain/*-"$V"-*.tar.xz; do
   d=$(mktemp -d); tar xJf "$t" -C "$d"
   "$d"/*/install.sh --prefix="$RUST_PREFIX" --disable-ldconfig; rm -rf "$d"
@@ -1801,7 +1806,8 @@ currently 1.97.0, and the migrated dependency graph cannot build below it becaus
 `cargo-platform` 0.3.5 declares `rust-version = "1.97"`. Ship the pin, not "current
 stable" and not an older channel. If gate G-4 then fails on an MSRV error, the pin moves
 and the payload is rebuilt at the new channel (§3.1). *Shipping a channel other than the
-pin silently changes clippy output and breaks the comparison `setup-toolchain.sh` makes.*
+pin silently changes clippy output, and the comparison `setup-toolchain.sh` gains in
+PR #546 then refuses to install it.*
 
 **D-2 — Build the browser/driver group (G6)?** Recommended **no**. Measured: no
 Playwright; `test:webdriver` is wired into zero workflows; Linux wdio uses

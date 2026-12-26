@@ -61,19 +61,21 @@ it, and the tree would then carry two version stories for one dependency line.
   declare and the 1.94 floor of `tauri-plugin-dialog` 2.9. Never pass
   `--ignore-rust-version` here, because Cargo would then build crates that do not
   compile on the chosen compiler.
-- The vendored payload on `vendor/sandbox-toolchain` still carries Rust 1.88.0. Until
-  it is rebuilt at 1.97.0, `setup-toolchain.sh` reports the mismatch and stops on a
-  restricted host. That is the intended state, not a workaround to remove. The rebuild
+- The vendored payload on `vendor/sandbox-toolchain` still carries Rust 1.88.0, and
+  `setup-toolchain.sh` installs that channel whatever `rust-toolchain.toml` says, so a
+  restricted host fails at the first crate whose `rust-version` exceeds 1.88.0. PR #546
+  adds the comparison and the stop that names both versions. Until it merges and the
+  branch is rebuilt at 1.97.0, that is gap G40, not a workaround to remove. The rebuild
   recipe is `docs/sandbox-toolchain-vendor-spec.md`.
 - `cargo clippy` on Linux does not compile `#[cfg(windows)]` code. The local proof for
   `platform/windows/dispatch_probe.rs` and the keepalive changes is a cross-target
   `cargo check --target x86_64-pc-windows-gnu` against the vendored mingw toolchain,
   which builds every `cfg(windows)` module under the 1.97.0 type rules. The measured
   recipe and its one payload gap are in `engineering/rust-toolchain.md`. The
-  `rust-windows-gated` job on `windows-2022` stays the msvc proof, and the three Win32
-  unit tests in `dispatch_probe.rs` compile under its `--all-targets` clippy but do not
-  run there, because the desktop test binary links the WebView2 loader that a bare
-  runner does not carry.
+  `rust-windows-gated` job on `windows-2022` stays the msvc proof, and it executes the
+  three Win32 unit tests in `dispatch_probe.rs` along with the keepalive and
+  dispatch-health tests, after provisioning the WebView2 runtime the desktop test binary
+  links. `docs/decisions/windows-gated-tests-run-on-windows.md` records that change.
 - Our own `windows` crate had to move with the line, from 0.61.3 to 0.62.2. `tao` 0.38
   compiles against 0.62, so a keepalive that passed `window.hwnd()` into an API typed by
   0.61 failed to compile with `expected HWND, found windows::Win32::Foundation::HWND`,
