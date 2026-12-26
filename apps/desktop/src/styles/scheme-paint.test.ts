@@ -70,6 +70,60 @@ const unregisteredReferences = (value: string): string[] => {
     .filter((name) => !registered.has(name));
 };
 
+/** A `?` that is not optional chaining and not `??`. */
+const SCHEME_TERNARY = /\?(?![.?])/;
+
+/** A template interpolation that reads a palette role directly, so the value
+ * cannot interpolate. Helper calls such as `hairline.dark(0.1)` do not match. */
+const LITERAL_ROLE =
+  /\$\{(surfaces|text|ink|highlight|accent|gold|onDark|lightSecondary|darkInk|chalkSolid|inkSolid)\b/;
+
+/** Top-level `key: value` entries of an object literal body. */
+const entries = (body: string): string[] => {
+  const found: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const character of body) {
+    if ("{[(".includes(character)) depth += 1;
+    if ("}])".includes(character)) depth -= 1;
+    if (character === "," && depth === 0) {
+      found.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  if (current.trim() !== "") found.push(current);
+  return found;
+};
+
+/** Every paint entry of a dark block that cannot interpolate, with the reason. */
+const paintOffenders = (body: string): string[] => {
+  const offenders: string[] = [];
+  for (const entry of entries(body)) {
+    const match = entry.match(/^\s*([A-Za-z]+)\s*:\s*([\s\S]+)$/);
+    if (!match) continue;
+    const [, property, raw] = match;
+    if (!PAINT_PROPERTIES.has(property)) continue;
+    const value = raw.replace(/\s+/g, " ").trim();
+    if (!isAnimated(value)) {
+      offenders.push(`${property}: ${value}`);
+      continue;
+    }
+    if (SCHEME_TERNARY.test(value)) {
+      offenders.push(`${property}: scheme ternary ${value}`);
+      continue;
+    }
+    for (const name of unregisteredReferences(value)) {
+      offenders.push(`${property}: unregistered ${name}`);
+    }
+    if (LITERAL_ROLE.test(value)) {
+      offenders.push(`${property}: literal role ${value}`);
+    }
+  }
+  return offenders;
+};
+
 const SOURCE_ROOT = resolve(import.meta.dirname, "../..");
 const SKIPPED_DIRECTORIES = new Set(["node_modules", "target", "dist"]);
 
@@ -127,22 +181,8 @@ describe("scheme paint", () => {
       const source = readFileSync(file, "utf8");
       for (const block of darkBlocks(source)) {
         scanned += 1;
-        for (const line of block.body.split("\n")) {
-          const match = line.match(/^\s*([A-Za-z]+):\s*(.+?),?$/);
-          if (!match) continue;
-          const [, property, value] = match;
-          if (!PAINT_PROPERTIES.has(property)) continue;
-          if (!isAnimated(value)) {
-            offenders.push(
-              `${file}:${block.line} ${property}: ${value.trim()}`,
-            );
-            continue;
-          }
-          for (const name of unregisteredReferences(value)) {
-            offenders.push(
-              `${file}:${block.line} ${property}: unregistered ${name}`,
-            );
-          }
+        for (const offender of paintOffenders(block.body)) {
+          offenders.push(`${file}:${block.line} ${offender}`);
         }
       }
     }
@@ -150,6 +190,57 @@ describe("scheme paint", () => {
     // would pass vacuously on a rename of the helper.
     expect(scanned).toBeGreaterThan(15);
     expect(offenders).toEqual([]);
+  });
+
+  it("rejects each shape a paint can snap in, and accepts the animated ones", () => {
+    // A declaration that wraps onto the next line still has to be read whole.
+    expect(
+      paintOffenders(`
+        backgroundColor:
+          surfaces.dark.level1,
+      `),
+    ).toEqual(["backgroundColor: surfaces.dark.level1"]);
+
+    // A ternary over palette roles is not animated at all.
+    expect(
+      paintOffenders(`
+        color: isDark ? surfaces.dark.level1 : surfaces.light.level1,
+      `),
+    ).toEqual(["color: isDark ? surfaces.dark.level1 : surfaces.light.level1"]);
+
+    // A ternary that only reads variables still swaps in one frame.
+    expect(
+      paintOffenders(`
+        color: isDark ? theme.vars.palette.level1 : theme.vars.palette.level2,
+      `),
+    ).toEqual([
+      "color: scheme ternary isDark ? theme.vars.palette.level1 : theme.vars.palette.level2",
+    ]);
+
+    // One registered variable does not make the rest of the gradient animate.
+    expect(
+      paintOffenders(`
+        background: \`linear-gradient(var(--app-solid-fill), \${surfaces.dark.level2})\`,
+      `),
+    ).toEqual([
+      "background: literal role `linear-gradient(var(--app-solid-fill), ${surfaces.dark.level2})`",
+    ]);
+
+    // A name that is not installed paints nothing, so it snaps in silence.
+    expect(
+      paintOffenders(`
+        color: "var(--app-palette-text-primay)",
+      `),
+    ).toEqual(["color: unregistered --app-palette-text-primay"]);
+
+    expect(
+      paintOffenders(`
+        backgroundColor: theme.vars.palette.level3,
+        border: \`\${hairline.dark(0.1)} !important\`,
+        boxShadow: \`\${premiumSurface.dark.rest} !important\`,
+        outline: "none",
+      `),
+    ).toEqual([]);
   });
 
   it("registers every per-scheme variable family for interpolation", () => {
