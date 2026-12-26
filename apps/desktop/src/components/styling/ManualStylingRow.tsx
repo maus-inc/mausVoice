@@ -6,7 +6,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
-import { Box, IconButton, Radio, Stack, Typography } from "@mui/material";
+import { Box, IconButton, Stack, Typography } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
 import type { Tone } from "@maus-inc/types";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
@@ -377,17 +377,36 @@ export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
       <ListTile
         onClick={handleSelect}
         leading={
-          // Decorative selection indicator: the row button carries the
-          // action and semantics, so this must not be a nested control.
-          <Radio
-            checked={isSelected}
-            size="small"
-            disableRipple
-            tabIndex={-1}
+          // The row is already the selection button. Render a visual marker,
+          // not a nested Radio input that assistive technology can still reach.
+          <Box
             aria-hidden="true"
-            sx={{ mr: 1, pointerEvents: "none" }}
-          />
+            sx={{
+              width: 18,
+              height: 18,
+              boxSizing: "border-box",
+              border: 2,
+              borderColor: isSelected ? "primary.main" : "action.active",
+              borderRadius: "50%",
+              display: "grid",
+              placeItems: "center",
+              mr: 1,
+              flexShrink: 0,
+            }}
+          >
+            {isSelected ? (
+              <Box
+                sx={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: "50%",
+                  bgcolor: "primary.main",
+                }}
+              />
+            ) : null}
+          </Box>
         }
+        ariaPressed={isSelected}
         title={tone?.name}
         subtitle={
           <Typography

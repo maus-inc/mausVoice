@@ -3,7 +3,7 @@
 This is a reproducible **candidate list**, not a completed inventory or interaction audit.
 Run `node apps/desktop/scripts/overlay-discovery.mjs` from the repository root after
 installing the workspace dependencies. The command emits JSON; this snapshot records
-169 syntactic candidates across 84 files among 745 non-test TypeScript source files in the refreshed local scan.
+169 syntactic candidates across 84 files among 746 non-test TypeScript source files in the refreshed local scan.
 
 The scan recognizes selected component-name suffixes, named import aliases, MUI
 namespace imports, React createElement calls and literal dialog roles. It deliberately
@@ -67,7 +67,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:45` (jsx) |
 | `apps/desktop/src/components/settings/ChangePasswordDialog.tsx` | `Dialog:102` (jsx) |
 | `apps/desktop/src/components/settings/DeleteAccountDialog.tsx` | `Dialog:275` (jsx) |
-| `apps/desktop/src/components/settings/DiagnosticsDialog.tsx` | `Dialog:210` (jsx) |
+| `apps/desktop/src/components/settings/DiagnosticsDialog.tsx` | `Dialog:211` (jsx) |
 | `apps/desktop/src/components/settings/DictationLanguageDialog.tsx` | `Select:102` (jsx), `Dialog:358` (jsx) |
 | `apps/desktop/src/components/settings/FreeSoloModelAutocomplete.tsx` | `Autocomplete:63` (jsx) |
 | `apps/desktop/src/components/settings/LocalStyleProfilesSettings.tsx` | `SettingSelect:453` (jsx), `SettingSelect:486` (jsx), `SettingSelect:665` (jsx), `SettingSelect:871` (jsx), `SettingSelect:900` (jsx), `SettingSelect:942` (jsx), `SettingSelect:977` (jsx), `SettingSelect:1011` (jsx), `SettingSelect:1043` (jsx), `ConfirmDialog:1954` (jsx) |
@@ -76,6 +76,10 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/OllamaModelPicker.tsx` | `FreeSoloModelAutocomplete:157` (jsx) |
 | `apps/desktop/src/components/settings/OpenAICompatibleModelPicker.tsx` | `FreeSoloModelAutocomplete:249` (jsx) |
 | `apps/desktop/src/components/settings/OpenRouterProviderRouting.tsx` | `Select:152` (jsx) |
+| `apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx` | `PartyPopper:205` (jsx) |
+| `apps/desktop/src/components/settings/pages/DictationSettingsPage.tsx` | `SettingSelect:323` (jsx) |
+| `apps/desktop/src/components/settings/pages/PrivacyDataSettingsPage.tsx` | `ConfirmDialog:253` (jsx) |
+| `apps/desktop/src/components/settings/pages/SystemSettingsPage.tsx` | `ConfirmDialog:273` (jsx) |
 | `apps/desktop/src/components/settings/PillLoadingIndicatorSetting.tsx` | `SettingSelect:137` (jsx) |
 | `apps/desktop/src/components/settings/PillLocateModifierSetting.tsx` | `SettingSelect:95` (jsx) |
 | `apps/desktop/src/components/settings/ProfileDialog.tsx` | `Dialog:306` (jsx), `ConfirmDialog:435` (jsx) |
@@ -86,14 +90,10 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/StyleHotkeysDialog.tsx` | `Dialog:580` (jsx) |
 | `apps/desktop/src/components/settings/UpdateChannelSetting.tsx` | `ConfirmDialog:177` (jsx) |
 | `apps/desktop/src/components/settings/VoiceActivationSettingsSection.tsx` | `ConfirmDialog:1661` (jsx), `SettingSelect:2027` (jsx), `Dialog:2227` (jsx), `VoiceActivationDialog:2478` (jsx) |
-| `apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx` | `PartyPopper:205` (jsx) |
-| `apps/desktop/src/components/settings/pages/DictationSettingsPage.tsx` | `SettingSelect:323` (jsx) |
-| `apps/desktop/src/components/settings/pages/PrivacyDataSettingsPage.tsx` | `ConfirmDialog:253` (jsx) |
-| `apps/desktop/src/components/settings/pages/SystemSettingsPage.tsx` | `ConfirmDialog:273` (jsx) |
 | `apps/desktop/src/components/styling/AppStylingLayout.tsx` | `ToneSelect:159` (jsx) |
 | `apps/desktop/src/components/styling/AppStylingRow.tsx` | `ToneSelect:154` (jsx), `MenuPopoverBuilder:174` (jsx) |
 | `apps/desktop/src/components/styling/ManualAddStyle.tsx` | `MenuPopoverBuilder:146` (jsx) |
-| `apps/desktop/src/components/styling/ManualStylingRow.tsx` | `ConfirmDialog:220` (jsx), `StatusTooltip:259` (jsx), `MenuPopoverBuilder:267` (jsx), `ToneDeleteDialog:410` (jsx) |
+| `apps/desktop/src/components/styling/ManualStylingRow.tsx` | `ConfirmDialog:220` (jsx), `StatusTooltip:259` (jsx), `MenuPopoverBuilder:267` (jsx), `ToneDeleteDialog:429` (jsx) |
 | `apps/desktop/src/components/styling/StylingDialog.tsx` | `Dialog:52` (jsx), `StatusTooltip:76` (jsx), `Tooltip:85` (jsx) |
 | `apps/desktop/src/components/styling/StylingPage.tsx` | `StylingDialog:25` (jsx) |
 | `apps/desktop/src/components/tones/ToneCreateDiscard.tsx` | `ConfirmDialog:17` (jsx) |
@@ -103,12 +103,12 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/tones/ToneEditorDialog.tsx` | `ToneEditDialog:30` (jsx) |
 | `apps/desktop/src/components/tones/ToneSelect.tsx` | `MenuPopoverBuilder:198` (jsx), `Tooltip:204` (jsx), `Select:289` (jsx), `ToneManagementMenu:318` (jsx) |
 | `apps/desktop/src/components/transcriptions/RetranscribeDialog.tsx` | `Dialog:171` (jsx), `Select:188` (jsx), `Select:220` (jsx) |
-| `apps/desktop/src/components/transcriptions/TranscriptRow.tsx` | `TranscriptionOptionsMenu:278` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionDetailsDialog.tsx` | `Dialog:206` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | `Tooltip:706` (jsx), `HistoryActionTooltip:766` (jsx), `HistoryActionTooltip:815` (jsx), `MenuPopoverBuilder:849` (jsx), `HistoryActionTooltip:857` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | `Dialog:293` (jsx), `Select:350` (jsx), `Select:386` (jsx), `ImportAudioDialog:519` (jsx) |
+| `apps/desktop/src/components/transcriptions/TranscriptRow.tsx` | `TranscriptionOptionsMenu:278` (jsx) |
 | `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:132` (jsx), `Tooltip:168` (jsx), `ClearLocalDataDialog:202` (jsx) |
 
 ## Snapshot scope and status
 
-This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `50fd3ae8efb7c316a8f9104eda6ae5a5b53c5a55`: **169 syntactic candidates across 84 files** in **745 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
+This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `50fd3ae8efb7c316a8f9104eda6ae5a5b53c5a55`: **169 syntactic candidates across 84 files** in **746 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.

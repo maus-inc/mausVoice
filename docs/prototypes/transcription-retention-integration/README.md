@@ -2,10 +2,12 @@
 
 This isolated harness exercises the **actual** `enforce_transcription_retention`
 function from `apps/desktop/src-tauri/src/db/transcription_queries.rs`. Its
-build script extracts that function and the checked retention constant at build
+build script extracts that function and the checked retention limits at build
 time; it does not copy a second implementation into the repository. The harness
-constructs minimal `transcriptions` and `pending_audio_deletions` tables in an
-in-memory SQLite database. There are no real audio files or application records.
+constructs minimal `transcriptions` (including the nullable `recovery_pending`
+field used by the current retention query) and `pending_audio_deletions` tables
+in an in-memory SQLite database. There are no real audio files or application
+records.
 
 The tests cover oldest-first eviction and audio queueing, transaction rollback
 on caller request and after an injected queue error, protected IDs and tie

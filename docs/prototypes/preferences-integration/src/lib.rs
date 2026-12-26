@@ -54,7 +54,7 @@ mod integration_tests {
         let versions: Vec<_> = migrations.iter().map(|m| m.version).collect();
         assert!(versions.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(versions.contains(&103));
-        assert_eq!(versions.last(), Some(&104));
+        assert_eq!(versions.last(), Some(&105));
         for migration in migrations.iter().filter(|m| m.version < 103) {
             sqlx::raw_sql(migration.sql)
                 .execute(&pool)
@@ -67,13 +67,12 @@ mod integration_tests {
             .execute(&pool)
             .await
             .unwrap();
-        let upgrade = migrations.iter().find(|m| m.version == 103).unwrap();
-        sqlx::raw_sql(upgrade.sql).execute(&pool).await.unwrap();
-        let following_upgrade = migrations.iter().find(|m| m.version == 104).unwrap();
-        sqlx::raw_sql(following_upgrade.sql)
-            .execute(&pool)
-            .await
-            .unwrap();
+        for migration in migrations.iter().filter(|m| m.version >= 103) {
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("migration {}: {error}", migration.version));
+        }
         let mut preferences = fetch_user_preferences(pool.clone(), "synthetic-user")
             .await
             .unwrap()

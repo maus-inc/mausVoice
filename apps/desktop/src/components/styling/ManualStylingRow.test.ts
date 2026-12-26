@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { User } from "@maus-inc/types";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 
 const { deleteToneMock } = vi.hoisted(() => ({
@@ -86,6 +87,26 @@ const openRowContextMenu = () => {
 };
 
 describe("ManualStylingRow action menu", () => {
+  it("exposes selected state on the row without nesting a Radio input", () => {
+    setAppState({
+      userById: {
+        "local-user-id": {
+          id: "local-user-id",
+          activeToneIds: ["tone1"],
+          selectedToneId: "tone1",
+        } as User,
+      },
+    });
+    act(() => {
+      root.render(createElement(ManualStylingRow, { id: "tone1" }));
+    });
+    const row = container.querySelector<HTMLElement>(
+      '[data-manual-style-row="tone1"] .MuiListItemButton-root',
+    )!;
+    expect(row.getAttribute("aria-pressed")).toBe("true");
+    expect(row.querySelector("input")).toBeNull();
+  });
+
   it("names the rendered menu from its trigger and returns focus after Escape", async () => {
     act(() => {
       root.render(createElement(ManualStylingRow, { id: "tone1" }));

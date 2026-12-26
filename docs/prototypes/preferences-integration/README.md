@@ -12,17 +12,18 @@ rearrangement may require updating the harness.
 
 The imported source tests run on a serial, synthetic **in-memory SQLite** pool.
 An additional test builds the production migration sequence through version
-102, inserts synthetic preferences, applies the actual version 103 and 104 SQL,
-and checks that an existing microphone value survives, the voice-activation
-default remains off, and a local-profile JSON value can be saved and reloaded
-with the actual queries. It also checks strictly increasing migration versions
-through 104. On the current sandbox's offline Rust cache, all 21 tests passed; `cargo clippy
---all-targets -- -D warnings` and `cargo fmt --check` also passed. This is not a
-verified production toolchain or packaged desktop build. A prior
-temporary mutation replacing the `local_style_profiles` bind with another field
-made the imported local-profile round-trip test fail; the actual source was
-restored. Historical counts and toolchain limitations are documented here only
-as context, not as verification of the current tree.
+102, inserts synthetic preferences, applies all registered migrations from
+version 103 onward in order, and checks that an existing microphone value
+survives, the voice-activation default remains off, and a local-profile JSON
+value can be saved and reloaded with the actual queries. It also checks strictly
+increasing migration versions through the current final migration. With the
+migration-105-aware harness, `cargo test --locked --offline -- --test-threads=1`
+passes 21 tests, and `cargo clippy --locked --offline --all-targets -- -D warnings`
+and `cargo fmt --all -- --check` pass. A previous run caught the stale version-104
+expectation before it was corrected. A prior temporary mutation replacing the
+`local_style_profiles` bind with another field made the imported local-profile
+round-trip test fail; the actual source was restored. These harness results are
+not a packaged desktop build.
 
 ```sh
 cargo test --locked --manifest-path docs/prototypes/preferences-integration/Cargo.toml -- --test-threads=1

@@ -165,6 +165,7 @@ type ListTileBodyProps = {
   roleProps: ReturnType<typeof buildRoleProps>;
   ariaChecked: React.AriaAttributes["aria-checked"];
   ariaCurrent: React.AriaAttributes["aria-current"];
+  ariaPressed: React.AriaAttributes["aria-pressed"];
   disableRipple: boolean;
   onClick: ListTileProps["onClick"];
   content: ReactNode;
@@ -185,6 +186,7 @@ const ListTileBody = ({
   roleProps,
   ariaChecked,
   ariaCurrent,
+  ariaPressed,
   disableRipple,
   onClick,
   content,
@@ -225,6 +227,7 @@ const ListTileBody = ({
         {...roleProps}
         aria-checked={ariaChecked}
         aria-current={ariaCurrent}
+        aria-pressed={ariaPressed}
         onClick={onClick}
         onFocus={onRowFocus}
         onBlur={onRowBlur}
@@ -286,6 +289,7 @@ export type ListTileProps<C extends ListTileComponent = "div"> = {
   itemRole?: React.AriaRole;
   ariaChecked?: React.AriaAttributes["aria-checked"];
   ariaCurrent?: React.AriaAttributes["aria-current"];
+  ariaPressed?: React.AriaAttributes["aria-pressed"];
   /**
    * Render as a list item when this tile is a child of a List. The generic
    * parameter is what makes the forwarded ref honest: a `li` tile hands back an
@@ -332,6 +336,7 @@ export const ListTile = forwardRef(function ListTile<
     itemRole,
     ariaChecked,
     ariaCurrent,
+    ariaPressed,
     component = "div" as C,
     sx,
     disabled,
@@ -370,6 +375,7 @@ export const ListTile = forwardRef(function ListTile<
       roleProps={buildRoleProps(itemRole)}
       ariaChecked={ariaChecked}
       ariaCurrent={ariaCurrent}
+      ariaPressed={ariaPressed}
       disableRipple={disableRipple}
       onClick={onClick}
       onRowFocus={() => setRowFocused(true)}

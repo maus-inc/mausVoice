@@ -90,7 +90,7 @@ export const TonePreviewPanel = ({
       onChange={(_, expanded) => setShowTester(expanded)}
     >
       <AccordionSummary>
-        <Typography variant="subtitle2">
+        <Typography component="span" variant="subtitle2">
           <FormattedMessage defaultMessage="Test style" />
         </Typography>
       </AccordionSummary>

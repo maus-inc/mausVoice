@@ -15,7 +15,7 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .unwrap();
-        sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, audio_path TEXT)")
+        sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, audio_path TEXT, recovery_pending INTEGER)")
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE pending_audio_deletions (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)")
             .execute(&pool).await.unwrap();
@@ -23,7 +23,7 @@ mod tests {
     }
 
     pub(super) async fn insert(pool: &SqlitePool, id: &str, timestamp: i64, audio: Option<&str>) {
-        sqlx::query("INSERT INTO transcriptions VALUES (?1, ?2, ?3)")
+        sqlx::query("INSERT INTO transcriptions (id, timestamp, audio_path) VALUES (?1, ?2, ?3)")
             .bind(id)
             .bind(timestamp)
             .bind(audio)
@@ -258,7 +258,7 @@ mod tests {
             .connect_with(options.clone())
             .await
             .unwrap();
-        sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, audio_path TEXT)")
+        sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, audio_path TEXT, recovery_pending INTEGER)")
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE pending_audio_deletions (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)")
             .execute(&pool).await.unwrap();
@@ -305,7 +305,7 @@ mod tests {
                 .connect_with(options)
                 .await
                 .unwrap();
-            sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, audio_path TEXT)")
+            sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, audio_path TEXT, recovery_pending INTEGER)")
                 .execute(&pool).await.unwrap();
             sqlx::query("CREATE TABLE pending_audio_deletions (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)")
                 .execute(&pool).await.unwrap();

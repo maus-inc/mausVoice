@@ -3,7 +3,6 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
 import {
   LOCAL_PROFILE_LIMIT,
   type LocalStyleProfilesConfig,
@@ -1116,6 +1115,234 @@ describe("LocalStyleProfilesSettings", () => {
     // on is not a change, and the dot would point at nothing.
     expect(corrections.textContent).not.toContain("customized");
     expect(grammar.textContent).toContain("customized");
+  });
+
+  it("names each LocalStyleProfilesSettings listbox from its own trigger", async () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "bullets",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    const waitForMenuTransition = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      });
+    const openNamedListbox = async (
+      settingKey: string,
+      expectedName: string,
+    ) => {
+      const row = must(
+        container.querySelector<HTMLElement>(
+          `[data-setting-key="${settingKey}"]`,
+        ),
+        `${settingKey} row`,
+      );
+      const trigger = must(
+        row.querySelector<HTMLElement>('[role="combobox"]'),
+        `${settingKey} combobox`,
+      );
+      expect(trigger.getAttribute("aria-label")).toBe(expectedName);
+      act(() => {
+        trigger.dispatchEvent(
+          new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+        );
+      });
+      await waitForMenuTransition();
+      const listbox = must(
+        document.querySelector<HTMLElement>('[role="listbox"]'),
+        `${settingKey} listbox`,
+      );
+      expect(listbox.getAttribute("aria-label")).toBe(expectedName);
+      const options = Array.from(
+        listbox.querySelectorAll<HTMLElement>('[role="option"]'),
+      );
+      expect(options.length).toBeGreaterThan(1);
+      expect(
+        options.every(
+          (option) =>
+            (
+              option.getAttribute("aria-label") ??
+              option.textContent ??
+              ""
+            ).trim().length > 0,
+        ),
+      ).toBe(true);
+      return options;
+    };
+    const selectAndClose = async (options: HTMLElement[], text?: string) => {
+      const option = must(
+        options.find((candidate) =>
+          text
+            ? candidate.textContent?.includes(text)
+            : candidate.getAttribute("aria-selected") === "true",
+        ) ?? null,
+        text ? `${text} option` : "selected option",
+      );
+      act(() => option.click());
+      await waitForMenuTransition();
+    };
+
+    await selectAndClose(
+      await openNamedListbox("local-style-profile", "Local style to tune"),
+      "My profile",
+    );
+    await selectAndClose(
+      await openNamedListbox("local-style-base", "Base style"),
+    );
+    await selectAndClose(
+      await openNamedListbox("local-style-strictness", "Correction strictness"),
+    );
+
+    const writing = must(
+      Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+        (tab) => tab.textContent?.includes("Writing"),
+      ) ?? null,
+      "Writing tab",
+    );
+    act(() => writing.click());
+
+    for (const [settingKey, label] of [
+      ["local-style-register", "Register"],
+      ["local-style-concision", "Concision"],
+      ["local-style-contractions", "Contractions"],
+      ["local-style-spelling-variant", "Regional spelling"],
+      ["local-style-list-marker", "List marker"],
+    ]) {
+      const options = await openNamedListbox(settingKey, label);
+      const selected = must(
+        options.find(
+          (option) => option.getAttribute("aria-selected") === "true",
+        ) ?? null,
+        `${settingKey} selected option`,
+      );
+      act(() => selected.click());
+      await waitForMenuTransition();
+    }
+  });
+
+  it("names the prose paragraph listbox", async () => {
+    seed((draft) => {
+      draft.settings.localStyleProfiles = {
+        builtIn: {},
+        custom: [
+          {
+            id: "p1",
+            name: "My profile",
+            baseToneId: "default",
+            overrides: {},
+          },
+        ],
+      };
+      draft.toneById["local:p1"] = {
+        id: "local:p1",
+        name: "My profile",
+        promptTemplate: "",
+        isSystem: false,
+        createdAt: 0,
+        sortOrder: 10_000,
+        localProfileId: "p1",
+      };
+    });
+    render();
+
+    const profileRow = must(
+      container.querySelector<HTMLElement>(
+        '[data-setting-key="local-style-profile"]',
+      ),
+      "profile row",
+    );
+    const profileTrigger = must(
+      profileRow.querySelector<HTMLElement>('[role="combobox"]'),
+      "profile combobox",
+    );
+    act(() => {
+      profileTrigger.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    const profileListbox = must(
+      document.querySelector<HTMLElement>('[role="listbox"]'),
+      "profile listbox",
+    );
+    const customProfile = must(
+      Array.from(
+        profileListbox.querySelectorAll<HTMLElement>('[role="option"]'),
+      ).find((option) => option.textContent?.includes("My profile")) ?? null,
+      "custom profile option",
+    );
+    act(() => customProfile.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+
+    const writing = must(
+      Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+        (tab) => tab.textContent?.includes("Writing"),
+      ) ?? null,
+      "Writing tab",
+    );
+    act(() => writing.click());
+    const paragraphRow = must(
+      container.querySelector<HTMLElement>(
+        '[data-setting-key="local-style-paragraphs"]',
+      ),
+      "paragraph row",
+    );
+    const paragraphTrigger = must(
+      paragraphRow.querySelector<HTMLElement>('[role="combobox"]'),
+      "paragraph combobox",
+    );
+    expect(paragraphTrigger.getAttribute("aria-label")).toBe("Paragraphs");
+    act(() => {
+      paragraphTrigger.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+    const paragraphListbox = must(
+      document.querySelector<HTMLElement>('[role="listbox"]'),
+      "paragraph listbox",
+    );
+    expect(paragraphListbox.getAttribute("aria-label")).toBe("Paragraphs");
+    const selectedParagraphOption = must(
+      Array.from(
+        paragraphListbox.querySelectorAll<HTMLElement>('[role="option"]'),
+      ).find((option) => option.getAttribute("aria-selected") === "true") ??
+        null,
+      "selected paragraph option",
+    );
+    expect(
+      (
+        selectedParagraphOption.getAttribute("aria-label") ??
+        selectedParagraphOption.textContent ??
+        ""
+      ).trim(),
+    ).not.toBe("");
+    act(() => selectedParagraphOption.click());
   });
 
   it("names the strictness options in the description the reader sees", () => {

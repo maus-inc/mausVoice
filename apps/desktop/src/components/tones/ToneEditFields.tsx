@@ -41,7 +41,7 @@ export const ToneEditFields = ({
   return (
     <Stack spacing={3}>
       <Box>
-        <Typography variant="subtitle2" gutterBottom>
+        <Typography component="h3" variant="subtitle2" gutterBottom>
           <FormattedMessage defaultMessage="Basics" />
         </Typography>
         <Stack spacing={2}>
@@ -55,7 +55,7 @@ export const ToneEditFields = ({
       </Box>
 
       <Box>
-        <Typography variant="subtitle2" gutterBottom>
+        <Typography component="h3" variant="subtitle2" gutterBottom>
           <FormattedMessage defaultMessage="Behavior" />
         </Typography>
         <Stack spacing={2}>
@@ -92,7 +92,7 @@ export const ToneEditFields = ({
       </Box>
 
       <Box>
-        <Typography variant="subtitle2" gutterBottom>
+        <Typography component="h3" variant="subtitle2" gutterBottom>
           <FormattedMessage defaultMessage="Examples" />
         </Typography>
         <TextField

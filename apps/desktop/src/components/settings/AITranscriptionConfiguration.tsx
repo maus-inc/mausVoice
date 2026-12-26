@@ -956,7 +956,7 @@ export const AITranscriptionConfiguration = ({
             </FormControl>
 
             <Stack spacing={1.25} sx={{ width: "100%" }}>
-              <Typography variant="subtitle2">
+              <Typography component="h3" variant="subtitle2">
                 <FormattedMessage defaultMessage="Model downloads" />
               </Typography>
               {LOCAL_MODEL_OPTIONS.map(renderModelDownloadRow)}

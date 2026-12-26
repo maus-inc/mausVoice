@@ -1257,10 +1257,13 @@ describe("ApiKeyList", () => {
     seedApiKeys([openRouterKey]);
     await renderList("post-processing", "key-openrouter");
 
-    const captions = [...document.querySelectorAll("h6, p")].map(
+    const captions = [...document.querySelectorAll("h3, h6, p")].map(
       (el) => el.textContent,
     );
     expect(captions).toContain("Post-processing model");
+    expect(document.querySelector("h3")?.textContent).toBe(
+      "Post-processing model",
+    );
     expect(document.querySelector('[data-picker="openrouter"]')).not.toBeNull();
   });
 

@@ -315,6 +315,11 @@ describe("ToneEditorDialog create wizard", () => {
     });
     expect(document.body.textContent).toContain("Test and review");
     expect(document.body.textContent).toContain("Styled sample!");
+    expect(
+      [...document.querySelectorAll('[role="dialog"] h3')].map((heading) =>
+        heading.textContent?.trim(),
+      ),
+    ).toEqual(["Try it", "Review"]);
 
     // Back returns to Tune with fields intact, and completed steps stay
     // clickable buttons for keyboard and pointer users alike.
@@ -493,6 +498,16 @@ describe("ToneEditorDialog create wizard", () => {
 });
 
 describe("ToneEditorDialog edit mode", () => {
+  it("uses level-three headings for the dialog's editor sections", () => {
+    seedEdit();
+    renderDialog();
+    expect(
+      [...document.querySelectorAll('[role="dialog"] h3')].map((heading) =>
+        heading.textContent?.trim(),
+      ),
+    ).toEqual(["Basics", "Behavior", "Examples", "Test style"]);
+  });
+
   it("does not confirm a queued discard after Save takes write ownership", async () => {
     seedEdit();
     renderDialog();

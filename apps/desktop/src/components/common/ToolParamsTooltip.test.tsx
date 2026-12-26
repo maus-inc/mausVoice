@@ -47,7 +47,10 @@ it("opens parameters for keyboard and touch, and Escape restores focus", async (
     act(() => button.click());
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog.textContent).toContain("/notes.txt");
+    expect(dialog.textContent).toContain("Tool parameters");
     expect(dialog.textContent).not.toContain("Already visible");
+    expect(dialog.getAttribute("aria-labelledby")).toBe(`${dialog.id}-title`);
+    expect(document.getElementById(`${dialog.id}-title`)?.tagName).toBe("H2");
     expect(button.getAttribute("aria-controls")).toBe(dialog.id);
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(dialog);

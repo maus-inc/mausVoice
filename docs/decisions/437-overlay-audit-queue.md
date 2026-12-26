@@ -7,7 +7,7 @@ other extensions and conditional routes hidden behind abstractions. The separate
 [expanded TypeScript candidate snapshot](437-overlay-expanded-discovery.md) was
 regenerated from the current working tree including the resolved merge of base
 `50fd3ae8efb7c316a8f9104eda6ae5a5b53c5a55`
-and reports 169 syntactic candidates in 84 files across 745 non-test TS/TSX
+and reports 169 syntactic candidates in 84 files across 746 non-test TS/TSX
 files. Reconcile both sources with the issue,
 shared selects, custom overlays and actual routes before claiming completeness.
 A row can contain several instances; create per-instance evidence before closing it.
@@ -168,6 +168,41 @@ page that accepts Deepgram/Groq credentials and separately opens a skip
 `ConfirmDialog`. These are candidate-related workflows, not an assumed one-to-one
 replacement for the missing issue name. Confirm their product/route relationship during the live
 inventory; do not count the onboarding form page as a dialog.
+
+### Source candidates absent from the naming matrix: first runtime-owner pass
+
+The component-level visual matrix does not have a standalone row for these 22
+expanded-scan paths. This first pass reconciles what each path represents in the
+render tree so a wrapper, implementation, and caller are not counted as three
+independent popups. It does **not** complete the instance/state audit: each
+resulting surface still needs its own trigger, route, conditions, and interaction
+states checked. A reference to a detailed queue section records evidence, not
+closure.
+
+| Candidate source | Source-to-runtime relationship | Still open / disposition |
+| --- | --- | --- |
+| `common/useContextMenu.tsx` | Shared hook creates a body-portal `ContextMenu` only after a caller's context-menu event; one possible surface per mounted caller/row, not one global menu. | Reconcile each caller instance (chat message, conversation, composer, dictionary, history, style rows, and onboarding); do not multiply the hook definition into a runtime count. |
+| `dashboard/DashboardPage.tsx` | Authenticated shell mounts Feature Release, Permissions, Transcription Details, and `TipToaster`; `DashboardMenu` is a persistent navigation rail, not a popup despite the name. | Dialogs and tip stack remain separate instance families; inspect each trigger/condition rather than counting the shell once. |
+| `dictionary/DictionaryPage.tsx` | Owns one AddTermDialog, conditionally opened from the page action or empty-state action; both triggers reach the same dialog instance. | AddTerm's replacement/glossary states are separately queued above; verify route trigger variants and focus return. |
+| `onboarding/PersonalCredentialsForm.tsx` | Credential page owns a skip-confirmation `ConfirmDialog`; the form itself is not a dialog. | Confirm onboarding reachability, skip/cancel/error states and focus return; distinguish from the absent `PersonalApiKeyDialog` issue name. |
+| `onboarding/TipToaster.tsx` | Dashboard-mounted portal stack can display multiple route-specific `TipCard`s plus one conditional `VoiceTypingTipCard`; cards are anchored fixed overlays, not MUI Tooltip instances. | Treat each card type, route/content variant, stack/scroll mode, and bottom-left re-dock as distinct checks. Existing compact/zoom evidence is partial; no whole-stack sign-off. |
+| `root/AppWithLoading.tsx` | Root shell mounts Elevation Declined and (main window only) Clear Local Data; UpdateDialog is mounted only after elevation startup is ready. | Separate dialog workflows and gate transitions; the root wrapper is not another overlay. Verify composer/main-window and startup conditions individually. |
+| `root/RootDialogs.tsx` | Global host mounts 18 independently state-driven dialog components, one potential active instance per controller; it is not a single dialog. | Enumerate each component under its own source row and test simultaneous/nested ownership boundaries; no host-level interaction can stand in for the 18 workflows. |
+| `settings/BackupDialogShell.tsx` | Shared shell renders two distinct runtime dialogs: Create Backup and Restore Backup. | Create/restore progression and failure states remain separate; see the `DialogTitleWithClose` runtime table and each flow's evidence. |
+| `settings/LocalStyleProfilesSettings.tsx` | Nine SettingSelect popups across the editor's profile/base/strictness and format-dependent writing controls, plus the delete confirmation. | Nine select popup names/options now have JSDOM interaction coverage, including prose and list-based format variants; visual geometry/theme/localization and delete-confirm runtime states remain open. |
+| `settings/PillLoadingIndicatorSetting.tsx` | One SettingSelect popup on the Dictation settings route; option rows include animated/still previews. | Existing tests cover five named options, reduced-motion assets and selection; compact visual geometry and packaged/native behavior remain open. |
+| `settings/PillLocateModifierSetting.tsx` | One conditional SettingSelect popup for the pill locate modifier on Appearance settings. | Existing tests cover listener-available/unavailable conditions, four named options, selection and now popup naming; visual/theme/native route checks remain open. |
+| `settings/UpdateChannelSetting.tsx` | One update-channel confirmation workflow invoked when a channel change requires confirmation; it is not a persistent menu instance. | Inspect current/alternate channel, cancel/confirm, update availability, error and focus restoration separately. |
+| `settings/VoiceActivationSettingsSection.tsx` | Dictation settings route owns one Configure dialog, a conditional sensitivity select when enabled, and a separate delete-recordings confirmation when saved recordings exist. `VoiceActivationDialog` is an internal dialog renderer, not a second dialog. | Sensitivity popup name/options/High callback now have JSDOM coverage; dialog enabled/error/sample/retention variants and destructive confirm remain open. |
+| `settings/pages/AppearanceSettingsPage.tsx` | Scanner's `PartyPopper` candidate is a Lucide icon used as a SettingRow glyph, not an overlay. | Explicit false positive; no popup to audit at this source site. Other Appearance overlays/selects have separate source owners. |
+| `settings/pages/DictationSettingsPage.tsx` | Owns the Dictation Language SettingSelect; Audio and Microphone dialogs are state requests rendered by the app's global dialog host, not nested in this page. | Language popup name/options/French callback now have JSDOM coverage. Audio/Microphone dialogs stay separate instance families; remaining route and visual states are open. |
+| `settings/pages/PrivacyDataSettingsPage.tsx` | One page-owned ConfirmDialog for its privacy/data action. | Inspect the selected operation's exact destructive copy, cancel/confirm, pending/error and focus return. |
+| `settings/pages/SystemSettingsPage.tsx` | One page-owned ConfirmDialog for a system-setting change. | Inspect the setting-specific warning, cancel/confirm, pending/error and focus return. |
+| `styling/AppStylingLayout.tsx` | One default/global ToneSelect listbox in the styling layout; per-app ToneSelect is a separate caller in AppStylingRow. | Keep global and per-app selection/read-only contexts distinct; see ToneSelect and AppStylingRow rows. |
+| `styling/StylingPage.tsx` | Styling route mounts one StylingDialog controller; the component itself supplies the dialog. | Reconcile open/edit/close and managed/read-only variants against StylingDialog's own row. |
+| `tones/ToneCreateDiscard.tsx` | One ConfirmDialog guarding discard from the create wizard; it is nested within, but distinct from, the create dialog. | Inspect dirty/clean, cancel/discard and focus handoff; do not count it as another create wizard. |
+| `tones/ToneEditConfirmations.tsx` | Two independently triggered ConfirmDialog surfaces in the tone edit flow. | Keep each confirmation as a separate instance and inspect its own destructive copy/actions, pending/error and focus return. |
+| `transcriptions/TranscriptRow.tsx` | One TranscriptionOptionsMenu trigger per rendered History row; action tooltips are separate overlays. | Exercise no-audio, pending, repeated rows and each action; see the TranscriptionOptionsMenu evidence, which does not close every row variant. |
 
 ### Microphone selector runtime instances
 
@@ -612,7 +647,7 @@ mapping, not a claim that every dropdown instance has been visually driven.
 | `TranscriptionsPage.tsx` | Two selects in the Import audio dialog: style and language. | Trigger labels are visible `InputLabel`/`labelId`; dialog route, option set, repeated imports, compact view and native popup behavior remain part of the Import audio row. |
 | `RetranscribeDialog.tsx` | Style (conditional on available styles) and language selects. | Both use visible label associations; inspect the no-style and populated states, selection outcomes, dialog focus, compact geometry and native behavior per route. |
 | `ToneSelect.tsx` | One style listbox; instantiated by `AppStylingLayout` for the default style and `AppStylingRow` for app-specific styles. | Existing tests cover label/list association, Escape containment, style selection and separate management menu. Each caller context and its read-only/disabled/AI-off states still require individual geometry and localization review. |
-| `SettingRowControls.tsx` → `SettingSelect` | One shared MUI Select implementation with **13** caller JSX sites: 9 in `LocalStyleProfilesSettings`, plus `VoiceActivationSettingsSection`, `DictationSettingsPage`, `PillLocateModifierSetting` and `PillLoadingIndicatorSetting`. | Type-required trigger label and the new same-name popup helper apply to every caller. Existing `LocalStyleProfilesSettings` profile option test and `PillLoadingIndicatorSetting` options test now assert that the opened listbox name matches the trigger name. The other eleven callsites' actual values/long options, validation/disabled state and route placement remain unsampled; tests of the shared wrapper alone do not reconcile all thirteen. |
+| `SettingRowControls.tsx` → `SettingSelect` | One shared MUI Select implementation with **13** caller JSX sites: 9 in `LocalStyleProfilesSettings`, plus `VoiceActivationSettingsSection`, `DictationSettingsPage`, `PillLocateModifierSetting` and `PillLoadingIndicatorSetting`. | Type-required trigger labels and the same-name popup helper apply to every caller. Current caller tests open all thirteen `SettingSelect` callsites in their relevant route/conditional configurations, assert each listbox name and non-empty option names, and exercise a selection or selected-option close: nine instances in `LocalStyleProfilesSettings` across prose/list-based profiles, plus voice-activation sensitivity, dictation language, pill-position modifier and pill loading indicator. Voice activation verifies High reaches the setting callback while its dialog stays open; dictation verifies French reaches the preference callback; pill placement and loading verify their selected values. These JSDOM tests verify popup naming and interaction wiring only, not visual layout or complete states. Each caller still needs visual geometry, theme, localization, long-option and native-WebView inspection; shared-wrapper tests do not complete those audits. |
 | `OpenRouterProviderRouting.tsx` | One “Add provider” select, shown when providers are available to add; can repeat per API-key card. | Visible InputLabel and `labelId`; loading/error/empty, per-card configuration, and selection/write result remain open. |
 | `MultiDeviceDialog.tsx` | Device role and platform in Pair device; Active receiver in sender settings. | A single real route test opens Role and Platform in the Pair device dialog, asserts their individual popup names and Escape containment, then separately opens Active receiver and checks its popup name/long option. Device-form persistence boundaries are covered separately. Pair/invite route combinations, short-window menu positioning, write failures, native UI and AT remain open. |
 | `DictationLanguageDialog.tsx` | One language Select for each configured language row; rows can be added/removed. | The numbered names are unique; current test opens Language 2, confirms listbox label, Escape and focus-safe row removal. Exercise more than two rows, available-language option geometry, reordering/conflict/deletion and compact/native cases. |
@@ -632,8 +667,16 @@ The real `AppKeybindingsDialog` component test opens all four default/per-app
 insertion and paste selector variants (including a second app target), verifies
 each popup listbox's accessible name matches its distinct combobox purpose,
 dismisses with Escape, and confirms the containing dialog stays open. The
-repeatable LocalStyleProfiles and PillLoadingIndicator Select tests also assert
-that each open popup listbox name matches its combobox name. The expanded combined focused run covering Select-name,
+`LocalStyleProfilesSettings` DOM interaction tests exercise all nine `SettingSelect`
+callsites over prose and list-based profile variants, assert the open listbox
+name and non-empty option names, and dismiss by selecting the selected option.
+The other four `SettingSelect` callsites now have mounted-context popup tests:
+`PillLoadingIndicatorSetting` checks all five named previews and selection,
+`PillLocateModifierSetting` checks all four named modifiers and selection,
+`DictationSettingsPage` checks the French option and saved-language callback, and
+`VoiceActivationSettingsSection` checks the High sensitivity callback without
+closing its parent dialog. These are JSDOM interaction checks, not
+visual/browser accessibility-tree evidence. The expanded combined focused run covering Select-name,
 dialog-name, keybindings, dictionary-language, multi-device, ToneSelect,
 microphone selectors, ApiKeyList and both free-solo provider pickers passed
 **198/198** tests across sixteen files; desktop and WebDriver TypeScript passed.
@@ -787,7 +830,7 @@ The reproducible TypeScript parser at `apps/desktop/scripts/overlay-discovery.mj
 now scans `.ts` and `.tsx`, recognizes named import aliases and MUI namespaces,
 recognizes React `createElement` and literal dialog roles, and includes selected
 custom wrapper names. The [expanded snapshot](437-overlay-expanded-discovery.md)
-now contains 169 syntactic candidates in 84 files across 745 non-test TS/TSX source files. It
+now contains 169 syntactic candidates in 84 files across 746 non-test TS/TSX source files. It
 includes false positives and multiple layers of some surfaces, and still misses
 dynamic or differently named overlays. It is a triage aid, not the complete
 inventory required by the issue or proof of individual inspection. The desktop scripts suite passed 92 tests in

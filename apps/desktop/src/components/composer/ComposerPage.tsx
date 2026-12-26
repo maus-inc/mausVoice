@@ -135,7 +135,7 @@ const ComposerTranscriptSection = ({
     {sessionOriginal !== "" && (
       <Accordion disableGutters>
         <AccordionSummary>
-          <Typography variant="subtitle2">
+          <Typography component="span" variant="subtitle2">
             <FormattedMessage
               defaultMessage="Original transcript ({count, plural, one {# word} other {# words}})"
               values={{ count: countWords(sessionOriginal) }}

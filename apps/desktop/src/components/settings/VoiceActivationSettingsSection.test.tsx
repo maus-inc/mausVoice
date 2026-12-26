@@ -76,6 +76,7 @@ import {
   setVoiceActivationEnabled,
   setVoiceActivationPhrases,
   setVoiceActivationRetainSamples,
+  setVoiceActivationSensitivity,
   setVoiceActivationVisualFeedback,
   undoVoiceActivationSampleDeletes,
 } from "../../actions/voice-activation.actions";
@@ -250,6 +251,50 @@ describe("VoiceActivationSettingsSection", () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "Sensitivity",
     );
+  });
+
+  it("names the sensitivity listbox and applies its selected value", async () => {
+    setPrefs({ voiceActivationEnabled: true });
+    openDialog();
+
+    const row = document.querySelector<HTMLElement>(
+      '[data-setting-key="voice_activation_sensitivity"]',
+    );
+    const trigger = row?.querySelector<HTMLElement>('[role="combobox"]');
+    expect(trigger?.getAttribute("aria-label")).toBe(
+      "Voice activation sensitivity",
+    );
+    act(() => {
+      trigger?.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+
+    const listbox = document.querySelector<HTMLElement>('[role="listbox"]');
+    expect(listbox?.getAttribute("aria-label")).toBe(
+      "Voice activation sensitivity",
+    );
+    const highOption = Array.from(
+      listbox?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
+    ).find((option) => option.textContent?.includes("High"));
+    expect(highOption).toBeTruthy();
+    expect(
+      (
+        highOption?.getAttribute("aria-label") ??
+        highOption?.textContent ??
+        ""
+      ).trim(),
+    ).not.toBe("");
+    act(() => highOption?.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    });
+
+    expect(setVoiceActivationSensitivity).toHaveBeenCalledWith("high");
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
   it("expands the phrase editor in place instead of opening another dialog", () => {

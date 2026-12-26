@@ -645,7 +645,7 @@ const ModelSetupSection = ({
     <>
       <Divider sx={{ mx: -2 }} />
       <Stack spacing={1} sx={{ width: "100%", pt: 0.25 }}>
-        <Typography id={titleId} variant="subtitle2">
+        <Typography id={titleId} component="h3" variant="subtitle2">
           {modelSetupLabel(intl, context)}
         </Typography>
         {children}

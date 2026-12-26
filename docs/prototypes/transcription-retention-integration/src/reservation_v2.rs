@@ -272,7 +272,7 @@ async fn competing_undo_and_commit_report_one_terminal_outcome() {
             .connect_with(options)
             .await
             .unwrap();
-        sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, audio_path TEXT)")
+        sqlx::query("CREATE TABLE transcriptions (id TEXT PRIMARY KEY, timestamp INTEGER NOT NULL, audio_path TEXT, recovery_pending INTEGER)")
             .execute(&pool).await.unwrap();
         sqlx::query("CREATE TABLE pending_audio_deletions (id TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0)")
             .execute(&pool).await.unwrap();

@@ -106,6 +106,9 @@ describe("DiagnosticsDialog", () => {
       "Logs that are not valid UTF-8 are omitted from the bundle.",
     );
     expect(region.tabIndex).toBe(0);
+    expect(
+      [...region.querySelectorAll("h3")].map((heading) => heading.textContent),
+    ).toEqual(["Version", "User", "Processing"]);
     expect(region.getAttribute("aria-labelledby")).toBe(
       dialog.getAttribute("aria-labelledby"),
     );

@@ -62,7 +62,7 @@ export const AppStylingRow = ({ id }: AppStylingRowProps) => {
       kind: "genericItem",
       builder: () => (
         <Box sx={{ px: 2, py: 1.5, maxWidth: 280 }}>
-          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+          <Typography component="p" variant="subtitle2" sx={{ mb: 0.5 }}>
             <FormattedMessage defaultMessage="Paste Keybind" />
           </Typography>
           <Typography

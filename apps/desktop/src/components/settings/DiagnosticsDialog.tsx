@@ -149,6 +149,7 @@ const InfoRow = ({ label, value }: InfoRowProps) => (
 
 const SectionTitle = ({ children }: { children: React.ReactNode }) => (
   <Typography
+    component="h3"
     variant="subtitle2"
     sx={{
       fontWeight: 700,

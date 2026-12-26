@@ -69,7 +69,7 @@ export const ToolParamsTooltip = ({
           paper: {
             id,
             role: "dialog",
-            "aria-label": label,
+            "aria-labelledby": `${id}-title`,
             tabIndex: 0,
             sx: chromeMenuPaperSx,
           },
@@ -89,7 +89,9 @@ export const ToolParamsTooltip = ({
               bgcolor: "background.paper",
             }}
           >
-            <Typography variant="subtitle2">{label}</Typography>
+            <Typography id={`${id}-title`} component="h2" variant="subtitle2">
+              {label}
+            </Typography>
             <IconButton
               size="small"
               aria-label={intl.formatMessage({ defaultMessage: "Close" })}
