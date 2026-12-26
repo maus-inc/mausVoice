@@ -179,11 +179,12 @@ export PKG_CONFIG="$SV/tools/bin/pkg-config"
 export PKG_CONFIG_PATH="$SV/gtk-sysroot/usr/lib/x86_64-linux-gnu/pkgconfig"
 export LIBCLANG_PATH="$SV/gtk-sysroot/usr/lib/llvm-14/lib"
 # The desktop crate's build script resolves the sidecar binaries named in
-# tauri.conf.json, which a fresh checkout has not built. CI overrides the list.
-export TAURI_CONFIG='{"bundle":{"externalBin":[]}}'
+# tauri.conf.json, which a fresh checkout has not built. Scope the override to
+# each command, because an exported empty list would make a later desktop build
+# in the same shell skip copying the sidecars.
 
-cd apps/desktop/src-tauri && cargo clippy --locked -- -D warnings
-CARGO_BUILD_JOBS=1 cargo test --locked --lib
+cd apps/desktop/src-tauri && TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo clippy --locked -- -D warnings
+TAURI_CONFIG='{"bundle":{"externalBin":[]}}' CARGO_BUILD_JOBS=1 cargo test --locked --lib
 ```
 
 Read the real paths out of `FETCH.md` rather than trusting the names above. The branch

@@ -86,12 +86,6 @@ paths = [
   '''^packages/utilities/src/error\.test\.ts$''',
   '''^packages/voice-ai/src/provider-error\.utils\.test\.ts$''',
 
-  # A root scratch file that only ever held a note quoting the generic-api-key
-  # false positive it was written to explain, added by 87b143d and deleted
-  # again. It exists only in the PR range history, which `detect --log-opts`
-  # scans. Named exactly because it is one throwaway root file, not a tree.
-  '''^msg\.txt$''',
-
   # Narrow exemptions so scanning the whole repo does not self-detect the detector
   # that names it. NOT a broad workflow exemption, and not a secret-shaped value being
   # hidden: the minisign preamble is a fixed public string, so what these files would
@@ -134,31 +128,6 @@ regexes = [
   # apps/desktop/test/integration/transcription.test.ts: a model name passed to a
   # constructor parameter called apiKey.
   '''apiKey, "whisper-large-v3-turbo"''',
-]
-
-# Two more history-only false positives, matched against the whole line so the
-# detector's own self-tests and a loopback doc example stop reporting without
-# exempting the files they sit in. Each regex names the exact fixture text or a
-# loopback host, none of which can hide a real credential.
-[[allowlists]]
-description = "Scanner self-test fixtures and a loopback doc example"
-regexTarget = "line"
-regexes = [
-  # .github/workflows/secret-scan.yml, commit 98315de: the fake updater key the
-  # workflow writes to prove the updater detector fires. The payload base64
-  # decodes to a string ending in "fake...updater-2", not a key.
-  '''RWQ5aGF1c2VmaWtlc2VjcmV0a2V5bWF0ZXJpYWxmb3J1cHRlci0y''',
-  # .github/workflows/secret-scan.yml, commit 0b1b342: the earlier fixture that
-  # base64-encodes the public preamble only.
-  '''PREAMBLE_B64=\$\(printf 'untrusted comment: rsign' ''',
-  # packages/voice-ai/src/azure.utils.test.ts, commit 9224696: a deliberately
-  # opaque credential fixture asserted against the authorization-redaction rule.
-  '''const credential = "7d41b0c9a3e6f582"''',
-  # apps/docs/.../docker-ollama.md, commit 0b1b342: documented calls to the local
-  # Ollama gateway on loopback. The auth variant uses a literal placeholder,
-  # `test-api-key-12345`, and both hosts are loopback, so neither is a credential.
-  '''curl http://localhost:[0-9]+/api/tags''',
-  '''test-api-key-12345''',
 ]
 
 

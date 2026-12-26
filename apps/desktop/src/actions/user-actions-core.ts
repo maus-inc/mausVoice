@@ -64,19 +64,29 @@ const setSavedUserKeepingLiveSelection = (
   draft: AppState,
   saved: User,
   payload: User,
+  preserveActiveToneIds: boolean,
 ): void => {
   const live = getMyUser(draft);
-  const selectionMoved = live?.selectedToneId !== payload.selectedToneId;
-  setCurrentUser(
-    draft,
-    live && selectionMoved
-      ? {
-          ...saved,
-          selectedToneId: live.selectedToneId,
-          activeToneIds: live.activeToneIds ?? saved.activeToneIds,
-        }
-      : saved,
-  );
+  if (!live || live.selectedToneId === payload.selectedToneId) {
+    setCurrentUser(draft, saved);
+    return;
+  }
+  // A failed write must not keep its optimistic activations, but the newer
+  // selection has to stay usable, so recovery starts from the reloaded list.
+  let activeToneIds = saved.activeToneIds;
+  if (preserveActiveToneIds) {
+    activeToneIds = live.activeToneIds ?? saved.activeToneIds;
+  } else if (
+    live.selectedToneId &&
+    !(saved.activeToneIds ?? []).includes(live.selectedToneId)
+  ) {
+    activeToneIds = [...(saved.activeToneIds ?? []), live.selectedToneId];
+  }
+  setCurrentUser(draft, {
+    ...saved,
+    selectedToneId: live.selectedToneId,
+    activeToneIds,
+  });
 };
 
 const recoverUserAfterFailedWrite = async (
@@ -92,7 +102,8 @@ const recoverUserAfterFailedWrite = async (
     });
   if (reloaded) {
     produceAppState(
-      (draft) => setSavedUserKeepingLiveSelection(draft, reloaded, payload),
+      (draft) =>
+        setSavedUserKeepingLiveSelection(draft, reloaded, payload, false),
       lease,
     );
     return;
@@ -145,7 +156,8 @@ export const updateUser = (
         getLogger().verbose(`Saving user (id=${payload.id})`);
         const saved = await repo.setMyUser(payload, lease);
         produceAppState(
-          (draft) => setSavedUserKeepingLiveSelection(draft, saved, payload),
+          (draft) =>
+            setSavedUserKeepingLiveSelection(draft, saved, payload, true),
           lease,
         );
         getLogger().verbose("User saved successfully");
