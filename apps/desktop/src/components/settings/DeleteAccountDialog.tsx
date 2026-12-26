@@ -9,6 +9,7 @@ import {
 } from "@mui/material";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
+import { getLogger } from "../../utils/log.utils";
 import { showSnackbar } from "../../actions/app.actions";
 import { resetAutoLearnSessionState } from "../../actions/edit-watch.actions";
 import { getAuthRepo } from "../../repos";
@@ -75,7 +76,7 @@ const signOutAfterAccountDeletion = async () => {
   try {
     await getAuthRepo().signOut();
   } catch (error) {
-    console.error("Failed to sign out after account deletion", error);
+    getLogger().error("Failed to sign out after account deletion", error);
   }
 };
 
@@ -186,7 +187,7 @@ const useDeleteAccountDialog = () => {
       clearMarkerWasPreexistingRef.current = false;
     } catch (cleanupError) {
       // Keep writes blocked if the durable marker cannot be removed.
-      console.error(
+      getLogger().error(
         "Failed to release local-data clear after account deletion failed",
         cleanupError,
       );
@@ -222,7 +223,7 @@ const useDeleteAccountDialog = () => {
       // local data after the reset.
       window.location.reload();
     } catch (error) {
-      console.error("Failed to finish account deletion cleanup", error);
+      getLogger().error("Failed to finish account deletion cleanup", error);
       reportDeleteFailure(
         intl,
         accountDeletedRef.current,
