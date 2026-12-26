@@ -9,6 +9,7 @@ import {
   type Theme,
 } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
+import headerEdgeGrain from "../../assets/header-edge-grain.png";
 import { collapsingHeaderDisabledQuery } from "../../styles/motion";
 import { ScrollArea } from "./ScrollArea";
 import { SCROLLBAR_LANE_WIDTH } from "./overlayScrollbar";
@@ -16,6 +17,8 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   COLLAPSE_ANIM_ATTR,
   COLLAPSING_ATTR,
+  HEADER_EDGE_HEIGHT,
+  HEADER_EDGE_VAR,
   SUBTITLE_HIDDEN_ATTR,
   INITIAL_HEADER_METRICS,
   attachCollapsingHeader,
@@ -78,6 +81,80 @@ const titleRowSx: SxProps<Theme> = {
 const titleTypographySx: SxProps<Theme> = {
   fontWeight: 700,
   display: "block",
+};
+
+/**
+ * The page surface. The band and the soft edge under it both take it from
+ * here, so the edge can never read as a differently tinted strip glued to the
+ * band.
+ */
+const bandSurface = (theme: Theme): string =>
+  theme.vars?.palette.level0 ?? theme.palette.background.default;
+
+/**
+ * The band's own contents stay clipped to the measured band, and the soft edge
+ * paints outside it, so the clip lives on this box rather than on the sticky
+ * band. `height: 100%` against the band's measured height clips; against the
+ * band's first-paint `auto` height it stays content-sized, so the header is
+ * never hidden before the clones have been measured.
+ */
+const bandClipSx: SxProps<Theme> = {
+  height: "100%",
+  overflow: "hidden",
+  overflowAnchor: "none",
+};
+
+/**
+ * The soft edge: the band's own surface, progressively dissolved downward, over
+ * a blurred backdrop of the body passing under it.
+ *
+ * One backdrop-filter layer with one alpha mask is the whole effect. The mask
+ * is what makes it progressive: it cuts the element's alpha to zero at the
+ * bottom, so the filtered backdrop is mixed out into the sharp content instead
+ * of ending on a hard line. The surface colour is painted solid at the top
+ * edge, which is exactly the band above it, so the boundary between the two
+ * does not exist as a line at all.
+ *
+ * `opacity` is the engine's scroll ramp, not a transition: the scrollbar stays
+ * the clock, and nothing here eases or lags.
+ *
+ * An engine without `backdrop-filter` drops the blur and keeps the masked
+ * surface, which is the same dissolve with sharp content behind it: a smooth
+ * theme-aware transition, never a rectangle or a fresh hard edge.
+ */
+const headerEdgeSx: SxProps<Theme> = (theme) => ({
+  position: "absolute",
+  top: "100%",
+  left: 0,
+  right: 0,
+  height: HEADER_EDGE_HEIGHT,
+  pointerEvents: "none",
+  opacity: `var(${HEADER_EDGE_VAR}, 0)`,
+  backgroundColor: bandSurface(theme),
+  WebkitBackdropFilter: "blur(16px)",
+  backdropFilter: "blur(16px)",
+  // Declared prefixed first: WebKit engines take `-webkit-mask-image`, and the
+  // standard property follows so a browser that knows both keeps the last one.
+  WebkitMaskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
+  maskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
+});
+
+/**
+ * Static grain over the fade, so the dissolve carries texture instead of
+ * reading as a flat wash. It ramps in and out inside the edge: a texture that
+ * started at full strength on the band's lower edge would draw the very line
+ * the treatment exists to remove. The tile carries its own calibrated
+ * amplitude, so there is no opacity to tune here.
+ */
+const headerEdgeGrainSx: SxProps<Theme> = {
+  position: "absolute",
+  inset: 0,
+  backgroundImage: `url(${headerEdgeGrain})`,
+  backgroundRepeat: "repeat",
+  WebkitMaskImage:
+    "linear-gradient(to bottom, transparent 0%, black 45%, transparent 100%)",
+  maskImage:
+    "linear-gradient(to bottom, transparent 0%, black 45%, transparent 100%)",
 };
 
 const measureRootSx: SxProps<Theme> = {
@@ -243,6 +320,10 @@ const useCollapsingHeader = ({
     if (scrollerRef.current) {
       scrollerRef.current.scrollTop = 0;
     }
+    // The scroll event for that move lands on the next frame, so write the
+    // state for the position the pane is at now. Otherwise the first painted
+    // frame of a new page keeps the old page's collapse and edge.
+    collapseRef.current?.syncScroll();
   }, [resetKey]);
 
   return {
@@ -275,6 +356,7 @@ export function CollapsingHeaderPage({
 
   const scaleRange = titleScaleRange(metrics.titleScale);
   const headerHeight = headerHeightExpr(metrics);
+  const scrollInset = headerHeightExpr(metrics, HEADER_EDGE_HEIGHT);
   const titleHeight = titleHeightExpr(metrics);
   const collapseSpacer = collapseSpacerExpr(metrics.collapseDistance);
   // MUI's Container defaults to `lg`; the list pages this shell came from
@@ -296,6 +378,7 @@ export function CollapsingHeaderPage({
         viewportProps={{ "data-collapsing-header-scroller": "" }}
         viewportSx={{
           "--p": 0,
+          [HEADER_EDGE_VAR]: 0,
           // A tall expanded header can cover every focused row in a short
           // window. In that case, let it scroll away instead of shrinking
           // and sticking over the page.
@@ -310,11 +393,18 @@ export function CollapsingHeaderPage({
           overflowX: "hidden",
           overscrollBehavior: "contain",
           // Focus scrolling and scrollIntoView stop below the band at every
-          // collapse state, the same expression the band's height uses.
-          scrollPaddingTop: headerHeight,
-          [`&[${COLLAPSING_ATTR}]`]: {
-            overflowAnchor: "none",
-          },
+          // collapse state, the same expression the band's height uses, plus
+          // the soft edge: a row parked at the band's own edge would sit
+          // inside the treatment with its focus ring washed out.
+          scrollPaddingTop: scrollInset,
+          // The band's height is a function of this pane's scroll offset, so
+          // scroll anchoring has nothing stable to hold: it reads the band's
+          // own shrink as a content shift and drags the pane back to the top,
+          // which makes the pane unscrollable. It stays off for the whole
+          // range the band can collapse through, not only while it is
+          // mid-collapse, because the first step out of either end is the one
+          // that gets absorbed.
+          ...(metrics.collapseDistance > 0 ? { overflowAnchor: "none" } : {}),
           [`&[${COLLAPSING_ATTR}] [${COLLAPSE_ANIM_ATTR}]`]: {
             willChange: "transform, opacity",
           },
@@ -333,8 +423,7 @@ export function CollapsingHeaderPage({
           sx={(theme) => ({
             // The page canvas is `level0`, so the sticky band must sit on the
             // same tier or it reads as an off-colour seam over the page.
-            backgroundColor:
-              theme.vars?.palette.level0 ?? theme.palette.background.default,
+            backgroundColor: bandSurface(theme),
             position: "sticky",
             [`@media ${collapsingHeaderDisabledQuery}`]: {
               position: "relative",
@@ -342,50 +431,57 @@ export function CollapsingHeaderPage({
             top: 0,
             zIndex: theme.zIndex.appBar,
             height: headerHeight,
-            overflow: "hidden",
+            // Deliberately not `overflow: hidden`. The band's own contents are
+            // clipped by `bandClipSx`, which leaves the soft edge below the
+            // band free to paint over the body it is dissolving.
             overflowAnchor: "none",
           })}
         >
-          <Container {...bandContainerProps} sx={expandedBandSx}>
-            <Stack spacing={1.5}>
-              <Stack direction="row" spacing={2} sx={titleRowSx}>
-                <Box sx={{ height: titleHeight, flex: 1, minWidth: 0 }}>
+          <Box sx={bandClipSx}>
+            <Container {...bandContainerProps} sx={expandedBandSx}>
+              <Stack spacing={1.5}>
+                <Stack direction="row" spacing={2} sx={titleRowSx}>
+                  <Box sx={{ height: titleHeight, flex: 1, minWidth: 0 }}>
+                    <Typography
+                      component="h1"
+                      variant="h5"
+                      {...{ [COLLAPSE_ANIM_ATTR]: "" }}
+                      sx={{
+                        ...titleTypographySx,
+                        transformOrigin: "top left",
+                        transform: `scale(calc(1 + ${scaleRange} * (1 - var(--p, 0))))`,
+                      }}
+                    >
+                      {title}
+                    </Typography>
+                  </Box>
+                  {action}
+                </Stack>
+                {hasSubtitle ? (
                   <Typography
-                    component="h1"
-                    variant="h5"
+                    ref={refs.subtitle}
+                    data-subtitle=""
+                    variant="subtitle1"
+                    component="div"
                     {...{ [COLLAPSE_ANIM_ATTR]: "" }}
                     sx={{
-                      ...titleTypographySx,
+                      color: "text.secondary",
+                      ...subtitleSx,
+                      opacity: "clamp(0, calc(1 - var(--p, 0) * 2), 1)",
                       transformOrigin: "top left",
-                      transform: `scale(calc(1 + ${scaleRange} * (1 - var(--p, 0))))`,
+                      transform:
+                        "scale(calc(1 - 0.1 * var(--p, 0))) translateY(calc(-4px * var(--p, 0)))",
                     }}
                   >
-                    {title}
+                    {subtitle}
                   </Typography>
-                </Box>
-                {action}
+                ) : null}
               </Stack>
-              {hasSubtitle ? (
-                <Typography
-                  ref={refs.subtitle}
-                  data-subtitle=""
-                  variant="subtitle1"
-                  component="div"
-                  {...{ [COLLAPSE_ANIM_ATTR]: "" }}
-                  sx={{
-                    color: "text.secondary",
-                    ...subtitleSx,
-                    opacity: "clamp(0, calc(1 - var(--p, 0) * 2), 1)",
-                    transformOrigin: "top left",
-                    transform:
-                      "scale(calc(1 - 0.1 * var(--p, 0))) translateY(calc(-4px * var(--p, 0)))",
-                  }}
-                >
-                  {subtitle}
-                </Typography>
-              ) : null}
-            </Stack>
-          </Container>
+            </Container>
+          </Box>
+          <Box aria-hidden data-header-edge="" sx={headerEdgeSx}>
+            <Box sx={headerEdgeGrainSx} />
+          </Box>
         </Box>
         {children}
         {collapseSpacer ? (
@@ -403,7 +499,7 @@ export function CollapsingHeaderPage({
           />
         ) : null}
       </ScrollArea>
-      <Box aria-hidden sx={measureRootSx}>
+      <Box aria-hidden data-header-measure="" sx={measureRootSx}>
         <Container
           {...bandContainerProps}
           ref={refs.expandedHeader}
