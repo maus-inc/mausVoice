@@ -66,7 +66,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:71` (jsx) |
 | `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:45` (jsx) |
 | `apps/desktop/src/components/settings/ChangePasswordDialog.tsx` | `Dialog:102` (jsx) |
-| `apps/desktop/src/components/settings/DeleteAccountDialog.tsx` | `Dialog:275` (jsx) |
+| `apps/desktop/src/components/settings/DeleteAccountDialog.tsx` | `Dialog:276` (jsx) |
 | `apps/desktop/src/components/settings/DiagnosticsDialog.tsx` | `Dialog:211` (jsx) |
 | `apps/desktop/src/components/settings/DictationLanguageDialog.tsx` | `Select:102` (jsx), `Dialog:358` (jsx) |
 | `apps/desktop/src/components/settings/FreeSoloModelAutocomplete.tsx` | `Autocomplete:63` (jsx) |

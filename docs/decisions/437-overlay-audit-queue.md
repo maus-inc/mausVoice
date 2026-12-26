@@ -6,9 +6,11 @@ and shared implementations rather than separate runtime surfaces. It omits
 other extensions and conditional routes hidden behind abstractions. The separate
 [expanded TypeScript candidate snapshot](437-overlay-expanded-discovery.md) was
 regenerated from the current working tree including the resolved merge of base
-`50fd3ae8efb7c316a8f9104eda6ae5a5b53c5a55`
-and reports 169 syntactic candidates in 84 files across 746 non-test TS/TSX
-files. Reconcile both sources with the issue,
+`6f49a2c2d3b7d86cc46c60aa971308b32b9452ec`
+and reports 169 syntactic candidates in 84 files across 754 non-test TS/TSX
+files. The snapshot table was regenerated again on 2026-12-26 to match the
+current source line numbers after later source edits; the candidate count did
+not change. Reconcile both sources with the issue,
 shared selects, custom overlays and actual routes before claiming completeness.
 A row can contain several instances; create per-instance evidence before closing it.
 
