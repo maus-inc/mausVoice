@@ -9,7 +9,7 @@ in four capture rounds.
 - Expanded 23: head `273bd0fc`, base `00bbb61b`.
 - State-gated 18 triggers (17 surfaces): head `ceabb562` with the preview capture
   mode, base `00bbb61b` with the same patch.
-- State-gated II 15 surfaces: head `<ROUND_SHA>` with the `styling-app`,
+- State-gated II 15 surfaces: head `fbf40e07`, base `1e6ad235`, with the `styling-app`,
   `openrouter-picker`, `multi-device`, `tone-editor-custom` and `styling-view-tone`
   drivers added to `dialog-capture.ts`. The product UI code is unchanged; the round
   adds capture drivers and assets only.
@@ -19,7 +19,9 @@ The product UI code is identical across the three heads and the three bases. `gi
 apps/preview` is empty, and the same diff for `6f49a2c2..00bbb61b` is empty. The
 state-gated round adds only `apps/desktop/src/preview/dialog-capture.ts` and the
 capture mounts in `PreviewRoot.tsx`. All three rounds describe the same running
-product UI.
+product UI. The fourth round changes `apps/desktop/src/preview/dialog-capture.ts`
+only, so `git diff --stat c3eff36a..fbf40e07 -- apps/desktop/src
+apps/desktop/src-tauri packages apps/preview` lists that file alone.
 
 Each instance has dark and light frames, the accessible name the runtime exposes, an
 accessibility-tree snapshot, an Escape result and a focus-return result. Ten
@@ -179,7 +181,7 @@ overlay, and its base and head frames are identical to `dictation-insertion`.
 
 The earlier rounds left five classes without a per-instance frame: provider model
 pickers, connected-app style menus, onboarding tips, nested multi-device dialogs and
-destructive confirmations. This round drives fifteen surfaces at head `<ROUND_SHA>`,
+destructive confirmations. This round drives fifteen surfaces at head `fbf40e07`,
 scenario Populated, 1280 by 900 and device pixel ratio 2, in dark and light. Five
 capture drivers open state the seeded preview cannot reach (`styling-app`,
 `openrouter-picker`, `multi-device`, `tone-editor-custom`, `styling-view-tone`); the
