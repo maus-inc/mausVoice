@@ -248,8 +248,13 @@ const isMarkdownTableDelimiter = (line: string): boolean => {
     .trim()
     .replace(/^\||\|\r?$/g, "")
     .split("|");
+  // A single-column table is valid GFM, and its delimiter row still needs a
+  // pipe. Without that test a bare `---` would read as a table and shield the
+  // prose after it.
   return (
-    cells.length > 1 && cells.every((cell) => /^:?-+:?$/.test(cell.trim()))
+    line.includes("|") &&
+    cells.length > 0 &&
+    cells.every((cell) => /^:?-+:?$/.test(cell.trim()))
   );
 };
 
