@@ -729,7 +729,7 @@ extern "C" fn draw_rect(this: &Object, _sel: Sel, _dirty: NSRect) {
         // change costs exactly one frame and the resting pill goes quiet again.
         ctx.state.stale.set(false);
         // Retire the reduced-motion selector jump here, beside the two records above,
-        // and not at the `needs_frame()` gate that queues the frame. The jump can be
+        // and not at the `needs_redraw()` gate that queues the frame. The jump can be
         // the only reason that gate is asking -- `advance` writes the blend straight to
         // its target under reduced motion and zeroes the velocity, so nothing else
         // says the selector moved. Retiring it when the draw was merely requested
@@ -1241,6 +1241,7 @@ fn perform_tick() {
 /// A message whose arm carries its own branching lives in its own function, so
 /// this match stays one arm per message and each decision is read on its own.
 fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
+    ctx.state.redraw.dirty.set(true);
     match msg {
         InMessage::Phase { phase, seq } => {
             // A phase change owes a frame even when every spring is settled: `Loading`
@@ -1660,10 +1661,14 @@ fn finish_frame(ctx: &AppContext, dt: f64, elapsed: f64, now: f64) {
         ctx.state.flash_visible.get(),
     );
     unsafe {
+        let was_visible: BOOL = msg_send![ctx.window, isVisible];
         if should_show {
             let _: () = msg_send![ctx.window, orderFront:nil];
         } else {
             let _: () = msg_send![ctx.window, orderOut:nil];
+        }
+        if should_show && was_visible == NO {
+            ctx.state.redraw.dirty.set(true);
         }
     }
 
@@ -1680,11 +1685,10 @@ fn finish_frame(ctx: &AppContext, dt: f64, elapsed: f64, now: f64) {
     // Reset/rehome must finish before the detector seeds its next sample.
     tick_spatial_feedback(ctx.window, &ctx.state, dt, elapsed, now);
 
-    // Request a redraw only when the frame has something new to show. The display
-    // link ticks at the refresh rate, so asking every time repainted a resting pill
-    // sixty times a second; the predicate names every animation this tick advances, so
-    // gate it rather than the individual call sites.
-    if ctx.state.needs_frame() {
+    // Request a redraw only when the frame can differ from the last painted
+    // one. The frame tick still runs so springs and the pointer poll sample.
+    if ctx.state.needs_redraw() {
+        ctx.state.redraw.dirty.set(false);
         unsafe {
             let _: () = msg_send![ctx.view, setNeedsDisplay:YES];
         }
@@ -2740,16 +2744,19 @@ fn tick_spatial_feedback(window: id, state: &PillState, dt: f64, elapsed: f64, n
             None => local_top,
         }
     };
-    state
-        .selector_placement
-        .borrow_mut()
-        .advance(&rust_pill_shared::placement::PlacementFrame {
+    let changed = rust_pill_shared::placement::advance_selector_placement(
+        &mut state.selector_placement.borrow_mut(),
+        &rust_pill_shared::placement::PlacementFrame {
             space_above,
             tooltip_h: TOOLTIP_HEIGHT,
             stiffness: SPRING_STIFFNESS,
             dt,
             reduced_motion: reduced_motion(),
-        });
+        },
+    );
+    if changed {
+        state.redraw.dirty.set(true);
+    }
 }
 
 fn tick(state: &PillState, window: id, dt: f64) {
@@ -2925,7 +2932,7 @@ fn tick_flash_blue(state: &PillState, dt: f64) {
         state.flash_blue_active.set(false);
         state.flash_blue_elapsed.set(0.0);
         // The frame that ends the flash has to be drawn, and this tick is also
-        // what removes the last reason `needs_frame()` had to be true. Marking
+        // what removes the last reason `needs_redraw()` had to be true. Marking
         // the surface stale is what asks for that one frame; without it the
         // link is gated shut and the blue tint stays until something else
         // repaints. Cleared by the draw, not here.

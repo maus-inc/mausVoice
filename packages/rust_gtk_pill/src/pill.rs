@@ -60,6 +60,7 @@ fn drain_messages(
 ) {
     let rx = receiver.borrow();
     while let Ok(msg) = rx.try_recv() {
+        state_tick.redraw.dirty.set(true);
         match msg {
             InMessage::Phase { phase, seq } => {
                 // A phase change is a frame that is owed even when nothing is moving:
@@ -326,14 +327,14 @@ fn on_reset_position(
     // through its missed-release fallback after this reset.
     state_tick.x11_release_persisted.set(true);
     // The offsets are what the canvas draws the pill at, and zeroing them is a
-    // change that moves no spring -- so `needs_frame` cannot see it, and after a
+    // change that moves no spring -- so `needs_redraw` cannot see it, and after a
     // drop has settled they can be the only state this reset changes. Without the
-    // request the reset paints nothing: `needs_frame` stays false, the frame gate
+    // request the reset paints nothing: `needs_redraw` stays false, the frame gate
     // skips `queue_draw`, and `update_input_region` below has already moved the
     // clickable shape to the reset position. The visible pill then sits at the old
     // place with no input target that matches it, until some unrelated motion
     // happens to ask for a frame. `stale` is the existing request for exactly this
-    // kind of change, and it is what `needs_frame` reads.
+    // kind of change, and it is what `needs_redraw` reads.
     let offsets_moved =
         state_tick.drag_draw_offset_x.get() != 0.0 || state_tick.drag_draw_offset_y.get() != 0.0;
     state_tick.drag_draw_offset_x.set(0.0);
@@ -743,22 +744,24 @@ fn frame_tick(
         state_tick.ring.locate_active(),
         state_tick.flash_visible.get(),
     );
+    let was_visible = gtk::prelude::WidgetExt::is_visible(win_tick);
     if should_show {
         win_tick.show();
     } else {
         win_tick.hide();
     }
+    if should_show && !was_visible {
+        state_tick.redraw.dirty.set(true);
+    }
 
     if let Some(gdk_win) = win_tick.window() {
         input::update_input_region(&gdk_win, state_tick);
     }
-    // This timer is the only thing that repaints what `tick` advances: the audio
-    // meter, the flame, the banner spring and the scroll offset all move here and
-    // none of them reach GTK any other way. So the gate has to name every one of
-    // them, which is what `needs_frame` does; gating on the boundary shape alone left
-    // them stale, and drawing unconditionally repainted a resting pill at frame rate
-    // forever. Issue #428 rules out the second one by name.
-    if state_tick.needs_frame() {
+    if state_tick.drag_motion.borrow().is_settling() {
+        state_tick.redraw.dirty.set(true);
+    }
+    if state_tick.needs_redraw() {
+        state_tick.redraw.dirty.set(false);
         da.queue_draw();
     }
     ControlFlow::Continue
@@ -2721,16 +2724,19 @@ fn selector_headroom(window: &gtk::Window, state: &PillState) -> f64 {
 /// every frame, so both track the animation.
 fn tick_selector_placement(window: &gtk::Window, state: &PillState, dt: f64) {
     let space_above = selector_headroom(window, state);
-    state
-        .selector_placement
-        .borrow_mut()
-        .advance(&rust_pill_shared::placement::PlacementFrame {
+    let changed = rust_pill_shared::placement::advance_selector_placement(
+        &mut state.selector_placement.borrow_mut(),
+        &rust_pill_shared::placement::PlacementFrame {
             space_above,
             tooltip_h: TOOLTIP_HEIGHT,
             stiffness: SPRING_STIFFNESS,
             dt,
             reduced_motion: reduced_motion(),
-        });
+        },
+    );
+    if changed {
+        state.redraw.dirty.set(true);
+    }
 }
 
 /// Center coordinates in the supplied X11 scale space.
@@ -3495,7 +3501,7 @@ fn tick_flash_blue(state: &PillState) {
     if elapsed >= FLASH_BLUE_DURATION {
         state.flash_blue_active.set(false);
         state.flash_blue_elapsed.set(0.0);
-        // This tick is also what removes the last reason `needs_frame()` had to be
+        // This tick is also what removes the last reason `needs_redraw()` had to be
         // true, so without this the gate closes and the blue tint stays painted.
         state.stale.set(true);
     } else {
@@ -5633,10 +5639,11 @@ mod painted_deformation_tests {
         // motion gate is open, so clearing the ring has to open it once.
         let state = initial_state(Backend::X11, None);
         state.stale.set(false);
-        assert!(!state.needs_frame());
+        state.redraw.dirty.set(false);
+        assert!(!state.needs_redraw());
         rust_pill_shared::RingHost::ring_cleared(&*state);
         assert!(state.stale.get());
-        assert!(state.needs_frame());
+        assert!(state.needs_redraw());
     }
 
     #[test]
@@ -7145,5 +7152,33 @@ mod gesture_tests {
         assert!(state.press_feedback.dip(0.0) < 1e-6);
         assert!(!state.dragging.get());
         assert!(!state.long_press_active.get());
+    }
+}
+
+#[cfg(test)]
+mod redraw_tests {
+    use super::*;
+
+    /// The idle gate: a still surface asks for no frames, a live spring asks,
+    /// and the settle latch paints exactly one final frame before it stops.
+    /// This is the behavior that ends the idle repaint the issue reported.
+    #[test]
+    fn an_idle_pill_requests_no_redraw() {
+        let state = initial_state(Backend::X11, None);
+        state.redraw.dirty.set(false);
+        assert!(!state.needs_redraw(), "an at-rest pill must not repaint");
+
+        state.expand_velocity.set(0.5);
+        assert!(state.needs_redraw(), "a live spring must repaint");
+
+        state.expand_velocity.set(0.0);
+        assert!(
+            state.needs_redraw(),
+            "the settle latch paints one final frame"
+        );
+        assert!(!state.needs_redraw(), "then the surface goes quiet");
+
+        state.redraw.dirty.set(true);
+        assert!(state.needs_redraw(), "a discrete change must repaint");
     }
 }

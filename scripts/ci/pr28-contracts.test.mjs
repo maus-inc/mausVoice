@@ -127,8 +127,9 @@ function routesPhase(raw, owner, bannerOwner, flag = "stale") {
   // and the banner keeps its flash -- and it used to be on this list, so the guard
   // passed on the one body it exists to reject. Negative fixture below, in
   // `rejects a phase arm that only sets the stale flag`.
-  // `flag` is the platform's own redraw flag: `stale` on GTK and macOS, `dirty` on Windows,
-  // whose state has no `stale` field.
+  // `flag` is the platform's own redraw flag: `stale` on GTK and macOS, `redraw.dirty` on
+  // Windows, whose state keeps its dirty bit on the shared redraw latch and has no `stale`
+  // field.
   const guarded = `if${call}{${owner}.${flag}.set(true);}`;
   return body === `{${guarded}}`;
 }
@@ -303,8 +304,8 @@ const PATHS = [
   ["tray", "apps/desktop/src-tauri/src/system/tray.rs"],
   ["effects", "apps/desktop/src/components/root/AppSideEffects.tsx"],
   ["macOverlay", "apps/desktop/src-tauri/src/platform/macos/overlay.rs"],
-  ["linuxOverlay", "apps/desktop/src-tauri/src/platform/linux/overlay.rs"],
-  ["windowsOverlay", "apps/desktop/src-tauri/src/platform/windows/overlay.rs"],
+  ["processPill", "apps/desktop/src-tauri/src/platform/process_pill.rs"],
+  ["platformMod", "apps/desktop/src-tauri/src/platform/mod.rs"],
   ["commonPlatform", "apps/desktop/src-tauri/src/platform/common.rs"],
   ["macPill", "packages/rust_macos_pill/src/app.rs"],
   ["gtkPill", "packages/rust_gtk_pill/src/pill.rs"],
@@ -327,6 +328,7 @@ const PATHS = [
   ["gtkState", "packages/rust_gtk_pill/src/state.rs"],
   ["windowsState", "packages/rust_windows_pill/src/state.rs"],
   ["sharedPill", "packages/rust_pill_shared/src/lib.rs"],
+  ["sharedRedraw", "packages/rust_pill_shared/src/redraw.rs"],
   ["sharedIndicator", "packages/rust_pill_shared/src/indicator.rs"],
   ["sharedMessages", "packages/rust_pill_shared/src/messages.rs"],
   ["sharedHover", "packages/rust_pill_shared/src/hover.rs"],
@@ -674,16 +676,19 @@ const assertSecretsStayInsideTheGuardedJob = (workflowText, secret) => {
 // name left off the list, both read the same. Two tests below depend on this
 // route, so it is asserted once, here, rather than copied into each.
 const assertGlobReexportCarriesReset = () => {
-  for (const [platform, overlay] of [
-    ["linux", source.linuxOverlay],
-    ["windows", source.windowsOverlay],
-  ]) {
-    assert.match(
-      overlay,
-      /pub use crate::platform::common::notifications::\*/,
-      `the ${platform} overlay must re-export the shared reset notifier`,
-    );
-  }
+  assert.match(
+    source.processPill,
+    /pub use crate::platform::common::notifications::\*/,
+    "the process pill overlay must re-export the shared reset notifier",
+  );
+  // The adapter is one module for both platforms, so the route reaches each of
+  // them only through the re-export in `platform/mod.rs`. Asserting the module
+  // body alone would pass even if neither platform resolved to it.
+  assert.match(
+    source.platformMod,
+    /#\[cfg\(any\(target_os = "linux", target_os = "windows"\)\)\]\s*pub use process_pill as overlay;/,
+    "both process-pill platforms must resolve `platform::overlay` to the shared adapter",
+  );
   assert.match(
     source.commonPlatform,
     /pub use crate::pill_process::\{[^}]*\bnotify_reset_position\b[^}]*\};/,
@@ -2570,7 +2575,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
     const tail = draw.slice(markAt);
     assert.match(
       tail,
-      /else \{\s*state\.dirty\.set\(true\);/,
+      /else \{\s*state\.redraw\.dirty\.set\(true\);/,
       "a rejected frame is not retried",
     );
     // A lost target returns its size instead of presenting, so the caller can
@@ -2777,18 +2782,19 @@ describe("PR28 ring-alpha render-loop policy", () => {
       source.sharedPill,
       /if alpha <= 0\.0 && pulsing <= 0\.0 \{\s*return None;/,
     );
-    // The liveness check itself now lives in one shared predicate rather than in
-    // three gates. The property the loop above was protecting is unchanged and is
-    // asserted where it now lives: the predicate reads the pulse through the named
-    // `pulse_is_running` rather than comparing the sentinel by hand.
+    // The pulse liveness lives in one shared predicate. It reads the pulse through
+    // the named `pulse_is_running`, and every backend reaches it through
+    // `needs_redraw_method!`, so a pulse is never culled mid-flight on a backend
+    // that forgot its own check. The draw paths keep an explicit pulse check too.
     assert.match(
       source.sharedPill,
       /\|\| pulse_is_running\(host\.arm_pulse\(\)\)/,
     );
-    // And every backend's own gate has to reach that predicate, or the pulse is
-    // culled mid-flight on whichever one forgot. Windows is the strictest case.
+    assert.match(source.sharedRedraw, /visible_motion_is_running\(self\)/);
+    assert.match(source.windowsDraw, /pulse_is_running\(/);
+    assert.match(source.macDraw, /pulse_is_running\(/);
     for (const src of [source.windowsState, source.gtkState, source.macState]) {
-      assert.match(src, /visible_motion_is_running\(/);
+      assert.match(src, /needs_redraw_method!\(/);
     }
   });
 
@@ -2825,7 +2831,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
       "advance runs before the repaint gate, so it must not retire the jump",
     );
     // And each gated backend has to retire it -- but on the *surface*, not on the
-    // queue. This contract used to require `note_drawn()` inside the `needs_frame()`
+    // queue. This contract used to require `note_drawn()` inside the `needs_redraw()`
     // guard, which is what queued the draw: a draw that then failed retired the jump
     // it never painted, and when the jump was the only reason the gate was asking the
     // selector stayed where it was drawn while its input target had moved. GTK records
@@ -2836,7 +2842,7 @@ describe("PR28 ring-alpha render-loop policy", () => {
       ["gtkPill", source.gtkPill],
       ["macApp", source.macApp],
     ]) {
-      const guard = /if\s+[\w.]+\s*\.\s*needs_frame\(\)\s*\{/.exec(src);
+      const guard = /if\s+[\w.]+\s*\.\s*needs_redraw\(\)\s*\{/.exec(src);
       assert.ok(guard, `${label}: the repaint guard is not recognisable`);
       assert.doesNotMatch(
         src.slice(guard.index, guard.index + 600),
@@ -4393,7 +4399,7 @@ describe("native gesture adapter contracts", () => {
   it("measures Windows headroom from the current visible pill", () => {
     const tick = source.windowsPill
       .split("fn tick_selector_placement(")[1]
-      .split("fn advance_selector_placement(")[0];
+      .split("fn monitor_geometry_at(")[0];
     // The tick reads the footprint the renderer draws, and answers the headroom
     // from the pill's own top edge rather than the window's.
     assert.match(tick, /live_pill_footprint\(state\)/);
@@ -4966,8 +4972,11 @@ describe("native gesture adapter contracts", () => {
 
   it("invalidates Windows painting when selector placement changes without velocity", () => {
     const body = scope("windowsPill", "fn tick_selector_placement(");
-    assert.match(body, /let changed = advance_selector_placement/);
-    assert.match(body, /if changed \{\s*state\.dirty\.set\(true\)/);
+    assert.match(
+      body,
+      /let changed = (?:rust_pill_shared::placement::)?advance_selector_placement/,
+    );
+    assert.match(body, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
   });
 
   it("uses the created Windows height for initial placement", () => {
@@ -6006,7 +6015,7 @@ describe("native gesture adapter contracts", () => {
       .split("fn tick_crossing(")[1]
       .split("fn tick_long_press(")[0];
     assert.match(tick, /let \(out, changed\) = advance_crossing\(/);
-    assert.match(tick, /if changed \{\s*state\.dirty\.set\(true\)/);
+    assert.match(tick, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
     assert.match(tick, /before != \(output\.scale_x, output\.scale_y\)/);
   });
 
@@ -7600,9 +7609,13 @@ describe("pill position persistence gate", () => {
         `${name}: a reset that only moves the pill leaves the next launch restoring the old spot`,
       );
       // The clear comes first: the pill republishes the corner it lands on, and
-      // that republish must not be what the next launch restores.
+      // that republish must not be what the next launch restores. The delivery
+      // site is either a direct `send` or the router that queues while the pill
+      // starts, and both must follow the clear.
+      const delivered = reset.search(/\.send\(|deliver_message\(/);
+      assert.ok(delivered !== -1, `${name}: the reset must deliver the move`);
       assert.ok(
-        reset.indexOf("clear_saved_position") < reset.search(/\.send\(/),
+        reset.indexOf("clear_saved_position") < delivered,
         `${name}: the stored record must be cleared before the pill re-homes`,
       );
     }
@@ -7858,7 +7871,7 @@ describe("native pill loading animation behind stage text", () => {
           text,
           owner,
           bannerOwner,
-          label === "windows" ? "dirty" : "stale",
+          label === "windows" ? "redraw.dirty" : "stale",
         ),
         `${label}: phase IPC must update this window's indicator and banner`,
       );

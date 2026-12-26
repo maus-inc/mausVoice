@@ -9,8 +9,19 @@
 //! a fix to the rule from having to be made three times.
 
 use crate::domain::{MonitorAtCursor, OverlayAnchor, PermissionState, PermissionStatus};
-use crate::pill_process;
-use crate::platform::{NativeSetupResult, NativeSetupStatus};
+use crate::pill_process::{self, PillFailure, PillPhase};
+use crate::platform::{
+    NativeSetupResult, NativeSetupStatus, OverlayStart, PillSurface, PillSurfaceStatus,
+};
+use crate::system::diagnostics::StartupTimeline;
+
+/// How long a pill-surface question waits for the readiness handshake.
+///
+/// Slightly longer than the handshake's own deadline, so a pill that fails at
+/// the deadline has already reported and the caller gets the real reason rather
+/// than the "still starting" answer.
+pub const PILL_SURFACE_WAIT: std::time::Duration =
+    crate::pill_process::READY_TIMEOUT.saturating_add(std::time::Duration::from_secs(5));
 
 // ── Overlay placement geometry ──────────────────────────────────────────
 
@@ -192,10 +203,10 @@ pub fn native_setup_result() -> NativeSetupResult {
 /// which binary they spawn.
 pub mod notifications {
     pub use crate::pill_process::{
-        notify_assistant_state, notify_audio_levels, notify_forget_position, notify_phase,
-        notify_pill_boundary_deformation, notify_pill_loading_indicator, notify_pill_placement,
-        notify_pill_window_size, notify_request_position, notify_reset_position, notify_style_info,
-        notify_visibility, pill_is_running,
+        deliver_outcome, notify_assistant_state, notify_audio_levels, notify_forget_position,
+        notify_phase, notify_pill_boundary_deformation, notify_pill_loading_indicator,
+        notify_pill_placement, notify_pill_window_size, notify_request_position,
+        notify_reset_position, notify_style_info, notify_visibility, pill_is_running,
     };
 }
 
@@ -223,20 +234,113 @@ pub fn resolve_pill_binary(
     })
 }
 
-/// Spawns the pill subprocess, reporting `false` so the caller can fall back to
-/// the Tauri overlays. A missing binary is logged by name rather than panicking:
-/// a release build that somehow ships without the sidecar should still run.
-pub fn try_spawn_native_overlays(app: &tauri::AppHandle, overlay: &PillOverlay) -> bool {
+/// Spawns the pill subprocess and returns as soon as it has been started.
+///
+/// The readiness handshake runs on its own thread, so this never waits for the
+/// sidecar. The outcome reaches the app through [`crate::pill_process::PillStartup`],
+/// and a failure is reported once there instead of being discarded here. A
+/// missing binary is still detected synchronously: there is nothing to wait for.
+pub fn try_spawn_native_overlays(
+    app: &tauri::AppHandle,
+    overlay: &PillOverlay,
+    timeline: &StartupTimeline,
+) -> OverlayStart {
     let Some(pill_path) = resolve_pill_binary(app, overlay) else {
         log::warn!("{}", overlay.missing_label);
-        return false;
+        return OverlayStart::Unavailable(PillFailure::BinaryMissing);
     };
 
-    if pill_process::try_spawn_pill(app, &pill_path) {
-        log::info!("{}", overlay.active_label);
-        true
-    } else {
-        log::warn!("Native overlay not available, falling back to Tauri overlays");
-        false
+    log::info!(
+        "{} (waiting for the readiness report)",
+        overlay.active_label
+    );
+    crate::pill_process::spawn_pill_async(app, pill_path, timeline.clone());
+    OverlayStart::Started
+}
+
+/// The pill surface for a platform whose pill runs as a child process.
+///
+/// Waits for the readiness handshake to settle, because a caller asking this
+/// question is choosing where to open a review: a "still starting" answer would
+/// send every review to the composer for the rest of the session.
+pub fn process_pill_surface_status(app: &tauri::AppHandle) -> PillSurfaceStatus {
+    surface_for(
+        crate::pill_process::wait_for_pill_phase(app, PILL_SURFACE_WAIT),
+        crate::pill_process::pill_is_running(app),
+    )
+}
+
+/// The decision behind [`process_pill_surface_status`], separated from the two
+/// reads that feed it so every arm can be checked without a running app.
+fn surface_for(phase: Option<PillPhase>, running: bool) -> PillSurfaceStatus {
+    match phase {
+        // The phase alone cannot answer this: a pill that reported ready and
+        // then exited leaves it at `Ready` while the reader stops, and the
+        // renderer caches the first answer for the session.
+        Some(PillPhase::Ready) if running => PillSurfaceStatus {
+            surface: PillSurface::Native,
+            reason: None,
+        },
+        Some(PillPhase::Ready) => PillSurfaceStatus {
+            surface: PillSurface::Composer,
+            reason: Some("the native pill stopped after it reported ready".to_string()),
+        },
+        Some(PillPhase::Unavailable(failure)) => PillSurfaceStatus {
+            surface: PillSurface::Composer,
+            reason: Some(failure.to_string()),
+        },
+        // Only reachable if the readiness thread itself is stuck, which the
+        // deadline in `wait_for_ready_with_timeout` cannot cover. The composer
+        // is the safe answer: it is the surface that always works.
+        Some(PillPhase::Starting) => PillSurfaceStatus {
+            surface: PillSurface::Composer,
+            reason: Some("the native pill is still starting".to_string()),
+        },
+        None => PillSurfaceStatus {
+            surface: PillSurface::Composer,
+            reason: Some("this launch did not start a native pill".to_string()),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::surface_for;
+    use crate::pill_process::{PillFailure, PillPhase};
+    use crate::platform::PillSurface;
+
+    fn reason_of(phase: Option<PillPhase>, running: bool) -> Option<String> {
+        surface_for(phase, running).reason
+    }
+
+    #[test]
+    fn only_a_running_pill_keeps_the_native_surface() {
+        let status = surface_for(Some(PillPhase::Ready), true);
+        assert_eq!(status.surface, PillSurface::Native);
+        assert_eq!(status.reason, None);
+    }
+
+    #[test]
+    fn every_other_phase_names_the_composer_and_its_reason() {
+        let stopped = surface_for(Some(PillPhase::Ready), false);
+        assert_eq!(stopped.surface, PillSurface::Composer);
+        assert_eq!(
+            stopped.reason.as_deref(),
+            Some("the native pill stopped after it reported ready")
+        );
+
+        let failed = PillFailure::BinaryMissing;
+        let unavailable = surface_for(Some(PillPhase::Unavailable(failed.clone())), false);
+        assert_eq!(unavailable.surface, PillSurface::Composer);
+        assert_eq!(unavailable.reason, Some(failed.to_string()));
+
+        assert_eq!(
+            reason_of(Some(PillPhase::Starting), true).as_deref(),
+            Some("the native pill is still starting")
+        );
+        assert_eq!(
+            reason_of(None, false).as_deref(),
+            Some("this launch did not start a native pill")
+        );
     }
 }

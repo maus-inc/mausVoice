@@ -2590,6 +2590,24 @@ pub fn get_screen_visible_area() -> crate::domain::ScreenVisibleArea {
     crate::platform::monitor::get_screen_visible_area()
 }
 
+/// Which surface renders the pill on this launch, once that is settled.
+///
+/// The renderer chooses between the native pill and the composer from this
+/// answer, so it waits for the sidecar's readiness handshake instead of
+/// guessing. Blocking, so it runs off the async runtime's worker: the wait is
+/// bounded by the handshake deadline, but it is still seconds, not microseconds.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_pill_surface_status(app: AppHandle) -> crate::platform::PillSurfaceStatus {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::overlay::pill_surface_status(&handle))
+        .await
+        .unwrap_or_else(|err| crate::platform::PillSurfaceStatus {
+            surface: crate::platform::PillSurface::Composer,
+            reason: Some(format!("the pill surface check failed: {err}")),
+        })
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn check_microphone_permission() -> Result<crate::domain::PermissionStatus, String> {
@@ -5866,7 +5884,7 @@ pub fn sync_native_pill_assistant(app: AppHandle, payload: String) {
 #[tauri::command]
 #[specta::specta]
 pub fn deliver_pill_outcome(app: AppHandle, payload: String) -> Result<(), String> {
-    crate::platform::overlay::notify_assistant_state(&app, &payload)
+    crate::platform::overlay::deliver_outcome(&app, &payload)
 }
 
 #[tauri::command]

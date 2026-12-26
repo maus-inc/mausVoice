@@ -220,7 +220,7 @@ pub(crate) struct PillState {
     /// Set by a change that only alters what is painted, so the frame gate asks
     /// for one more frame and the last painted state does not linger.
     ///
-    /// `needs_frame()` answers "is something still moving" and cannot cover
+    /// `needs_redraw()` answers "is something still moving" and cannot cover
     /// "something stopped" or "something was replaced". Two cases fall in that
     /// gap: the tick that ends the blue flash, after which nothing reports
     /// motion, and a `StyleInfo` message that changes only the style name, which
@@ -435,6 +435,8 @@ pub(crate) struct PillState {
 }
 
 impl PillState {
+    rust_pill_shared::needs_redraw_method!(cancel_flash);
+
     /// Shared paint/input visibility during a selector side transition.
     pub(crate) fn tooltip_opacity(&self) -> f64 {
         rust_pill_shared::placement::tooltip_opacity(
@@ -503,25 +505,6 @@ impl PillState {
         } else {
             0.0
         }
-    }
-
-    /// Whether this frame has anything new to show.
-    ///
-    /// The GTK frame timer used to queue a draw unconditionally, because gating on the
-    /// boundary shape alone left the audio meter, the flame, the banner spring and the
-    /// scroll offset stale: none of them reaches the canvas any other way. That made
-    /// the pill repaint at frame rate forever, including at rest, which is the cost
-    /// issue #428 rules out ("no unnecessary redraw after deformation finishes").
-    ///
-    /// This is the accurate version of that gate: every animation the tick advances,
-    /// plus the boundary shape, plus the phase-driven loops that never stop while they
-    /// run. It is deliberately permissive. A missed term costs a stale frame, which is
-    /// the bug the unconditional redraw was papering over, so anything that moves the
-    /// canvas belongs here and the tests below name what does.
-    pub(crate) fn needs_frame(&self) -> bool {
-        // The terms every backend answers the same way live in the shared predicate,
-        // so the rule is stated once. This crate supplies the springs it ticks.
-        rust_pill_shared::visible_motion_is_running(self)
     }
 
     pub(crate) fn content_offset(&self) -> (f64, f64) {

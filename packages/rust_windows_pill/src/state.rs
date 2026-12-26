@@ -397,10 +397,6 @@ pub(crate) struct PillState {
     pub(crate) ring: rust_pill_shared::RingState,
     /// The click's own press clock, kept beside the ring because the Win32 frame tick advances both and the two must not share a flag.
     pub(crate) press_feedback: rust_pill_shared::PressFeedback,
-    /// One frame is owed after the press clock crosses below the readable
-    /// threshold, so the surface paints the uncompressed state before the
-    /// frame loop culls.
-    pub(crate) press_paint_pending: Cell<bool>,
     /// Scratch buffer for the Direct2D ring painter's stroked path. The painter
     /// borrows it, so a fresh Vec is not allocated on every paint while the
     /// pill is held or loading.
@@ -461,9 +457,6 @@ pub(crate) struct PillState {
     pub(crate) ring_points: RefCell<Vec<(f64, f64, f64)>>,
 
     pub(crate) indicator: DictationIndicator<Phase>,
-    // Dirty flag — when false, the rendered output is identical to the previous
-    // frame so we can skip draw + UpdateLayeredWindow entirely.
-    pub(crate) dirty: Cell<bool>,
 }
 
 impl PillState {
@@ -572,29 +565,7 @@ impl PillState {
         )
     }
 
-    pub(crate) fn needs_redraw(&self) -> bool {
-        // The click's press clock decays on its own schedule with no spring
-        // velocity to report here, so without this check the restore after
-        // release would freeze at the last painted frame. The threshold is
-        // below anything the eye can read: 1e-5 of scale, reached well before
-        // the curve's tail would otherwise keep an idle pill repainting. The
-        // frame that crosses the threshold draws once more so the last
-        // painted state is the uncompressed one. This check runs first so
-        // every frame painted while the dip is still readable arms that final
-        // paint, even when an earlier condition below ends on the crossing
-        // tick and would otherwise return before the clock was seen.
-        if self.press_feedback.dip(0.0) > 1e-5 {
-            self.press_paint_pending.set(true);
-            return true;
-        }
-        if self.press_paint_pending.replace(false) {
-            return true;
-        }
-
-        // The terms every backend answers the same way live in the shared predicate,
-        // so the rule is stated once. This crate supplies the springs it ticks.
-        rust_pill_shared::visible_motion_is_running(self)
-    }
+    rust_pill_shared::needs_redraw_method!();
 }
 
 rust_pill_shared::impl_ring_host!(
@@ -604,7 +575,7 @@ rust_pill_shared::impl_ring_host!(
     /// that clears the ring has to be dirtied by hand or the last painted
     /// state lingers as a ghost.
     fn ring_cleared(&self) {
-        self.dirty.set(true);
+        self.redraw.dirty.set(true);
     },
     fn reduced_motion(&self) -> bool {
         crate::pill::reduced_motion()
@@ -627,5 +598,5 @@ rust_pill_shared::impl_visible_motion!(
     PillState,
     Phase::Idle,
     [expand_velocity, tooltip_velocity],
-    [dirty]
+    []
 );

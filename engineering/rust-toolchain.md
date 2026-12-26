@@ -89,6 +89,40 @@ for the `ferrous-focus` git dependency, and `directory = "/tmp/cargo-vendor"`.
 - `CARGO_BUILD_JOBS=1` is required for `cargo test` in the Arena agent sandbox. Parallel
   linking peaks above the 3,939 MB it has, and the linker dies with `signal 9`. CI does
   not set it, and the hosted runners have the memory to link in parallel.
+- The desktop lib test link fails with `undefined reference to gst_*`, `icu*`,
+  `avif*`, `secret_item*` and `manette_*` from `libwebkit2gtk-4.1.so` when the linker
+  cannot find that library's own dependencies. Rust invokes `/tmp/vend/system/tools/bin/ld`
+  directly, so `LIBRARY_PATH` has no effect because gcc alone reads it. Pass the
+  directories to the linker instead, and expect a full rebuild because `RUSTFLAGS` is
+  part of the fingerprint:
+
+  ```bash
+  export RUSTFLAGS="-C link-arg=-Wl,-rpath-link,/tmp/sysroot/usr/lib/x86_64-linux-gnu \
+    -C link-arg=-Wl,-rpath-link,/tmp/vend/system/tools/lib"
+  ```
+
+  Measured in the Arena agent sandbox on 2026-12-22 after `/tmp` had been wiped and
+  re-provisioned. Two more things follow from the same run. The link succeeds, then the
+  binary requires `GLIBC_2.39` because the host `/lib` wins the `-L` order, so the
+  payload's Debian 12 loader refuses it with `version GLIBC_2.39 not found`. Putting the
+  whole sysroot on `LD_LIBRARY_PATH` instead swaps the host `libc` for Debian's and the
+  test binary dies with `*** stack smashing detected ***`. Run it on the host loader with
+  only the libraries the host lacks:
+
+  ```bash
+  unset CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER   # cargo rejects an empty value
+  mkdir -p /tmp/runlibs
+  # Symlink, from /tmp/sysroot/usr/lib/x86_64-linux-gnu, each name `ldd` reports as not
+  # found on the binary and on every lib already linked into /tmp/runlibs, until nothing
+  # is missing. 69 names for this crate on 2026-12-22, starting with `libwebkit2gtk-4.1`,
+  # `libjavascriptcoregtk-4.1`, `libsoup-3.0` and `libxdo`, and pulling in Debian's
+  # `libicu72`, `libgst*`, `libavif` and `libsecret`.
+  export LD_LIBRARY_PATH=/tmp/runlibs
+  ```
+
+  With that, `cargo test --locked --lib` ran 1299 tests with 0 failures in this sandbox.
+  CI needs none of it, because the Ubuntu runner has the system packages.
+
 - `cargo --config <path> clippy` does not work. Cargo does not forward the global
   `--config` flag to external subcommands, so clippy resolves against crates.io and
   fails. Built-in commands such as `metadata` and `check` do honour the flag. Put the

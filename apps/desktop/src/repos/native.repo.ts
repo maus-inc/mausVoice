@@ -2,16 +2,21 @@ import {
   CaptureStartupStage,
   commands,
   NativeSetupResult,
+  PillSurfaceStatus,
 } from "@maus-inc/desktop-native-apis";
 import { invoke } from "@tauri-apps/api/core";
 import { BaseRepo } from "./base.repo";
 
-export abstract class BaseNativeRepo extends BaseRepo {
+abstract class BaseNativeRepo extends BaseRepo {
   abstract requestAdminRelaunch(): Promise<NativeSetupResult>;
   abstract prepareMicrophone(preferred: string | null): Promise<string>;
   abstract quitApp(): Promise<void>;
   /** Replays the pill's locate outline. */
   abstract locatePill(): Promise<void>;
+  /** Which surface draws the pill this session, and why the composer was chosen. */
+  abstract pillSurfaceStatus(): Promise<PillSurfaceStatus>;
+  /** Asks the native pill to publish its geometry on `pill-position-changed`. */
+  abstract requestPillPosition(): Promise<void>;
   /** One line describing the capture path, for a diagnostics export. */
   abstract microphoneReadinessReport(): Promise<string>;
   /** The stage timing of the most recent capture start, oldest first. */
@@ -41,6 +46,15 @@ export class LocalNativeRepo extends BaseNativeRepo {
     });
   }
 
+  async pillSurfaceStatus(): Promise<PillSurfaceStatus> {
+    return commands.getPillSurfaceStatus();
+  }
+
+  async requestPillPosition(): Promise<void> {
+    const result = await commands.requestPillPosition();
+    if (result.status === "error") throw new Error(result.error);
+  }
+
   async microphoneReadinessReport(): Promise<string> {
     return commands.microphoneReadinessReport();
   }
@@ -54,3 +68,5 @@ export class LocalNativeRepo extends BaseNativeRepo {
     if (result.status === "error") throw new Error(result.error);
   }
 }
+
+export const getNativeRepo = (): BaseNativeRepo => new LocalNativeRepo();

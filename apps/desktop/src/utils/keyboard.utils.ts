@@ -8,11 +8,13 @@ import {
 import { useAppStore } from "../store";
 import { getEffectiveStylingMode } from "./feature.utils";
 import { getPlatform } from "./platform.utils";
+import { orderShortcutKeysForDisplay as orderKeysForPlatform } from "./shortcut-order";
 import {
   getLocalDataClearGeneration,
   isLocalDataClearRequested,
 } from "./local-data-write-gate";
 import { getIsDictationUnlocked } from "./user.utils";
+import { memoizeSelector } from "./selector-memo.utils";
 
 export const DICTATE_HOTKEY = "dictate";
 export const AGENT_DICTATE_HOTKEY = "agent-dictate";
@@ -147,16 +149,14 @@ export const getHotkeyCombosForAction = (
     : getDefaultHotkeyCombosForAction(actionName);
 };
 
-export type SwitchToStyleEntry = {
+type SwitchToStyleEntry = {
   actionName: string;
   toneId: string;
   toneName: string;
   hotkeyCombos: string[][];
 };
 
-export const getSwitchToStyleEntries = (
-  state: AppState,
-): SwitchToStyleEntry[] =>
+const computeSwitchToStyleEntries = (state: AppState): SwitchToStyleEntry[] =>
   Object.values(state.toneById)
     .filter((tone) => !tone.isDeprecated)
     .sort((a, b) => a.sortOrder - b.sortOrder)
@@ -169,6 +169,11 @@ export const getSwitchToStyleEntries = (
         getSwitchToStyleActionName(tone.id),
       ),
     }));
+
+export const getSwitchToStyleEntries = memoizeSelector(
+  computeSwitchToStyleEntries,
+  (state: AppState) => [state.toneById, state.hotkeyById],
+);
 
 /**
  * Action-name prefixes for style-switch hotkeys. The hotkey spam filter may
@@ -241,6 +246,16 @@ export const isModifierOnlyCombo = (combo: string[]): boolean => {
   return combo.length > 0 && combo.every((key) => isModifierLikeKey(key));
 };
 
+/**
+ * Keys of one combo in the order every shortcut surface should draw them.
+ *
+ * Reads the platform here so a caller cannot forget it, and so the component
+ * tests can mock this module and still exercise the real ordering helper.
+ */
+export const orderShortcutKeysForDisplay = (
+  keys: readonly string[],
+): string[] => orderKeysForPlatform(keys, getPlatform());
+
 const MODIFIER_SIDE_RE = /(Left|Right)$/i;
 
 const appendSideLabel = (base: string, key: string): string => {
@@ -301,7 +316,6 @@ export type KeycapLegend = {
  * the inline form reads like two separate keys.
  */
 const KEYCAP_LABELS: Readonly<Record<string, string>> = {
-  Space: "SPC",
   Escape: "Esc",
   "⌘": "Cmd",
   "⊞": "Win",
@@ -426,13 +440,13 @@ export const getKeycapLegend = (key: string): KeycapLegend => {
   };
 };
 
-export type AdditionalLanguageEntry = {
+type AdditionalLanguageEntry = {
   actionName: string;
   language: string;
   hotkeyCombos: string[][];
 };
 
-export const getAdditionalLanguageEntries = (
+const computeAdditionalLanguageEntries = (
   state: AppState,
 ): AdditionalLanguageEntry[] => {
   return Object.values(state.hotkeyById)
@@ -457,6 +471,11 @@ export const getAdditionalLanguageEntries = (
     })
     .filter((entry): entry is AdditionalLanguageEntry => Boolean(entry));
 };
+
+export const getAdditionalLanguageEntries = memoizeSelector(
+  computeAdditionalLanguageEntries,
+  (state: AppState) => [state.hotkeyById],
+);
 
 /**
  * Fire-style shortcuts (cancel/switch style) are handled on key release in TS and should not

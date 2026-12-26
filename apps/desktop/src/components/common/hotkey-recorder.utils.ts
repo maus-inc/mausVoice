@@ -6,6 +6,7 @@ import { setSnackbar } from "../../utils/app.utils";
 import {
   getPrettyKeyName,
   isModifierOnlyCombo,
+  orderShortcutKeysForDisplay,
 } from "../../utils/keyboard.utils";
 
 /** Only the recorder that owns focus may release the global shortcut guard. */
@@ -117,7 +118,12 @@ export const describeRecorderLabel = (
   }
   const combo = value ?? [];
   return combo.length > 0
-    ? { tone: "strong", label: combo.map(getPrettyKeyName).join(" + ") }
+    ? {
+        tone: "strong",
+        label: orderShortcutKeysForDisplay(combo)
+          .map(getPrettyKeyName)
+          .join(" + "),
+      }
     : {
         tone: "muted",
         label: intl.formatMessage({ defaultMessage: "Set hotkey" }),

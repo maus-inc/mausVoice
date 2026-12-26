@@ -24,6 +24,13 @@ vi.mock("../actions/toast.actions", () => ({
 vi.mock("./log.utils", () => ({
   getLogger: () => ({ warning: vi.fn(), error: vi.fn() }),
 }));
+// The pill probes go through the native repo. This test drives the composer
+// window, so the repo answers as it does in a session without a native pill.
+vi.mock("../repos/native.repo", () => ({
+  getNativeRepo: () => ({
+    requestPillPosition: () => Promise.reject(new Error("no native pill")),
+  }),
+}));
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;

@@ -79,6 +79,12 @@ pub struct DictationIndicator<P: RecordingPhase> {
     /// one. A zero means the sender does not number its outcomes, and every
     /// zero is accepted for compatibility with older desktops.
     pub outcome_sequence: Cell<u64>,
+    /// The idle gate's dirty flag and settle latch.
+    ///
+    /// It lives on the shared indicator rather than on each pill's own state
+    /// because three declarations of the same field, initialised with the same
+    /// literal, was three chances for the gate to drift apart.
+    pub redraw: crate::redraw::RedrawLatch,
 }
 
 impl<P: RecordingPhase> Default for DictationIndicator<P> {
@@ -107,6 +113,7 @@ impl<P: RecordingPhase> Default for DictationIndicator<P> {
             banner_lines: Cell::new(crate::flash_banner::BANNER_LINES_AT_REST),
             keeps_strip: Cell::default(),
             outcome_sequence: Cell::default(),
+            redraw: crate::redraw::RedrawLatch::dirty(),
         }
     }
 }

@@ -205,7 +205,7 @@ pub(crate) struct PillState {
     /// Set by a tick that ends a paint-only effect, so the frame gate asks for
     /// one more frame and the last painted state does not linger.
     ///
-    /// `needs_frame()` answers "is something still moving", which cannot cover
+    /// `needs_redraw()` answers "is something still moving", which cannot cover
     /// "something stopped". The display link is gated on that predicate, so the
     /// tick that clears `flash_blue_active` -- after which nothing reports motion
     /// -- would otherwise leave the blue tint on screen until some unrelated
@@ -400,6 +400,8 @@ pub(crate) struct PillState {
 }
 
 impl PillState {
+    rust_pill_shared::needs_redraw_method!();
+
     /// Shared paint/input visibility during a selector side transition.
     pub(crate) fn tooltip_opacity(&self) -> f64 {
         rust_pill_shared::placement::tooltip_opacity(
@@ -465,21 +467,6 @@ impl PillState {
     pub(crate) fn is_typing(&self) -> bool {
         (self.assistant_active.get() && *self.assistant_input_mode.borrow() == "type")
             || self.assistant_review.borrow().is_some()
-    }
-
-    /// Whether this frame has anything new to show.
-    ///
-    /// The display link ticks at the refresh rate and asked for a redraw every time,
-    /// so a resting pill repainted sixty times a second for nothing. Issue #428 rules
-    /// that out by name ("no unnecessary redraw after deformation finishes"), and the
-    /// same predicate gates the GTK and Windows loops so the three agree.
-    ///
-    /// Deliberately permissive: a term missed here shows a stale frame, which is worse
-    /// than a wasted frame, so anything that moves the canvas belongs in the list.
-    pub(crate) fn needs_frame(&self) -> bool {
-        // The terms every backend answers the same way live in the shared predicate,
-        // so the rule is stated once. This crate supplies the springs it ticks.
-        rust_pill_shared::visible_motion_is_running(self)
     }
 
     pub(crate) fn content_offset(&self) -> (f64, f64) {

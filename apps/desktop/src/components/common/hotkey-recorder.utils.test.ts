@@ -165,6 +165,26 @@ describe("describeRecorderLabel", () => {
     expect(label.tone).toBe("strong");
     expect(label.label).toBe(["Shift", "A"].map(getPrettyKeyName).join(" + "));
   });
+
+  it("announces a combo in its presentation order, not the captured order", () => {
+    const first = describeRecorderLabel(
+      intlStub,
+      ["AltLeft", "KeyZ", "ShiftLeft"],
+      false,
+      true,
+    );
+    const second = describeRecorderLabel(
+      intlStub,
+      ["ShiftLeft", "KeyZ", "AltLeft"],
+      false,
+      true,
+    );
+    expect(first.label).toBe(second.label);
+    // macOS order puts Option before Shift before the ordinary key.
+    expect(first.label).toBe(
+      ["AltLeft", "ShiftLeft", "KeyZ"].map(getPrettyKeyName).join(" + "),
+    );
+  });
 });
 
 describe("describeRecorderA11y", () => {
