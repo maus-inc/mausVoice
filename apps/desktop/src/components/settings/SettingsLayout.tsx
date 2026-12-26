@@ -414,8 +414,7 @@ export const SettingsLayout = () => {
     focusSetting,
     requestFocus,
     cancelPendingFocus,
-    closedByHit,
-    closedByClear,
+    markClosedWithoutRestore,
   } = useSettingsAnchor(
     location.hash,
     activePage?.id,
@@ -429,7 +428,7 @@ export const SettingsLayout = () => {
   const clearSearchAndFocus = useClearSearchFocus(
     setQuery,
     searchInput,
-    closedByClear,
+    markClosedWithoutRestore,
   );
   useRememberLastSettingsPage(activePage);
   useSearchShortcut(searchInput);
@@ -443,7 +442,7 @@ export const SettingsLayout = () => {
 
   const openHit = (hit: SettingHit) => {
     requestFocus(hit.entry.key);
-    closedByHit();
+    markClosedWithoutRestore();
     setQuery("");
     const target = `${settingsPagePath(hit.entry.page)}#${settingAnchorId(
       hit.entry.key,

@@ -103,10 +103,7 @@ export const useSearchCloseAnchor = (
       focusSetting(key);
     }
   }, [hash, searching, focusSetting]);
-  return {
-    closedByHit: markClosedWithoutRestore,
-    closedByClear: markClosedWithoutRestore,
-  };
+  return markClosedWithoutRestore;
 };
 
 /** Scroll and highlight only once the requested row has actually mounted. */
@@ -192,7 +189,7 @@ export const useSettingsAnchor = (
     },
     [clearQuery],
   );
-  const { closedByHit, closedByClear } = useSearchCloseAnchor(
+  const markClosedWithoutRestore = useSearchCloseAnchor(
     hash,
     searching,
     focusSetting,
@@ -245,7 +242,6 @@ export const useSettingsAnchor = (
     focusSetting,
     requestFocus,
     cancelPendingFocus,
-    closedByHit,
-    closedByClear,
+    markClosedWithoutRestore,
   };
 };

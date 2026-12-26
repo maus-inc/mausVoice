@@ -16,22 +16,18 @@ const Probe = ({
   searching: boolean;
   focus: (key: string) => void;
 }) => {
-  const { closedByHit, closedByClear } = useSearchCloseAnchor(
-    hash,
-    searching,
-    focus,
-  );
+  const markClosedWithoutRestore = useSearchCloseAnchor(hash, searching, focus);
   return createElement(
     "div",
     null,
     createElement(
       "button",
-      { onClick: closedByHit, type: "button" },
+      { onClick: markClosedWithoutRestore, type: "button" },
       "open a hit",
     ),
     createElement(
       "button",
-      { onClick: closedByClear, type: "button", "data-clear": "" },
+      { onClick: markClosedWithoutRestore, type: "button", "data-clear": "" },
       "clear search",
     ),
   );
