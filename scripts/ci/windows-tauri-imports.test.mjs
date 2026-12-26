@@ -274,18 +274,19 @@ describe("windows-only Rust modules import what they call", () => {
 });
 
 describe("Windows-gated coverage is recorded, not silent", () => {
-  // The desktop crate's `cfg(windows)` unit tests are compiled by clippy on the
-  // Windows runner and executed nowhere: the test binary links the whole lib,
-  // which reaches `tauri` -> `wry` -> `webview2-com` -> `WebView2Loader.dll`,
-  // and a GitHub `windows-2022` image ships no WebView2 runtime, so the process
-  // fails to load before libtest can report anything. The four `#[cfg(test)]`
-  // modules themselves need nothing but the code under test, so the gap is a
-  // loader, not the tests -- which makes it worth stating here, because "no job
-  // runs them" and "no job can run them" call for different responses.
+  // The desktop crate's `cfg(windows)` unit tests are compiled and executed on
+  // the Windows runner. The test binary links the whole lib, which reaches
+  // `tauri` -> `wry` -> `webview2-com` -> `WebView2Loader.dll`, so the job
+  // provisions the Evergreen runtime before running them. While the runtime was
+  // missing the process failed to load before libtest could report anything, and
+  // the record here said the tests executed nowhere; it now pins the four halves
+  // that keep that from silently regressing: the compile step, the runtime
+  // provisioning, the two filters that name the executed modules, and the count
+  // check that refuses a filter which matched nothing.
   //
-  // Pin all three halves. A compile step that stops covering `cfg(test)` must
-  // not pass unnoticed, and a `cargo test` that is added without the record
-  // being updated fails instead of quietly making the comment wrong.
+  // A compile step that stops covering `cfg(test)` must not pass unnoticed, and
+  // dropping the runtime step must fail here rather than turn the run into a
+  // loader error nobody reads.
   const windowsJobBody = (() => {
     const lines = read(WINDOWS_JOB_WORKFLOW).split("\n");
     const job = jobBlocks(lines.join("\n")).find(
@@ -327,12 +328,43 @@ describe("Windows-gated coverage is recorded, not silent", () => {
     );
   });
 
-  it("executes none of them, and says why in the workflow", () => {
-    assert.doesNotMatch(
+  it("executes them natively, with the runtime provisioned first", () => {
+    // Executing through `cargo test` needs the WebView2 runtime, because the
+    // test binary links the whole lib. The provisioning step comes before the
+    // tests, and either an existing runtime or a completed install is required,
+    // so a runner without one fails at the install rather than inside libtest.
+    const provision = windowsJobBody.text.indexOf(
+      "Provision the WebView2 runtime",
+    );
+    const runTests = windowsJobBody.text.indexOf(
+      "Run the Windows-gated keepalive",
+    );
+    assert.ok(provision > -1, "the job must provision the WebView2 runtime");
+    assert.ok(
+      runTests > provision,
+      "the runtime must be provisioned before the run",
+    );
+    assert.match(
       windowsJobBody.text,
-      /cargo test\b/,
-      "cargo test on this runner cannot start; if the WebView2 runtime is ever " +
-        "provisioned, add the step and delete the note above the job",
+      /webview2setup\.exe" \/silent \/install/,
+      "the install has to be the silent Evergreen installer",
+    );
+    assert.match(
+      windowsJobBody.text,
+      /the WebView2 runtime did not install/,
+      "an install that produced no runtime must fail the job",
+    );
+    for (const filter of ["platform::windows::", "system::dispatch_health::"]) {
+      assert.ok(
+        windowsJobBody.text.includes(`'${filter}'`),
+        `${filter} names a module whose tests execute on Windows; dropping it ` +
+          "would leave that module covered by compilation alone again",
+      );
+    }
+    assert.match(
+      windowsJobBody.text,
+      /test result: ok\\. \[1-9\]\[0-9\]\* passed/,
+      "a filter that matched no test must fail the step instead of passing it",
     );
     // The note sits above the job, where a reader of the workflow meets it.
     let above = windowsJobBody.start - 1;
@@ -345,7 +377,12 @@ describe("Windows-gated coverage is recorded, not silent", () => {
     assert.match(
       note.join("\n"),
       /WebView2/,
-      "the compile-only record has to live in the workflow, not in a commit message",
+      "the note above the job has to name the runtime it depends on",
+    );
+    assert.doesNotMatch(
+      note.join("\n"),
+      /It does not execute those tests/,
+      "the old compile-only claim must not survive the step that executes them",
     );
   });
 
@@ -465,13 +502,21 @@ describe("Windows-gated coverage is recorded, not silent", () => {
     );
   });
 
-  it("has no other job running the desktop crate's Windows tests", () => {
+  it("runs the desktop crate's Windows tests in that job and nowhere else", () => {
+    // The executed coverage is one record: the gated job's two filters. A
+    // second `cargo test` against this crate on any Windows runner would be a
+    // different claim about where the tests run, so it fails here and the reader
+    // decides whether it belongs.
     const elsewhere = windowsRunnerCargoTests(`${repoRoot}/.github/workflows`);
     assert.deepEqual(
       elsewhere,
-      [],
-      "a `cargo test` on a Windows runner is exactly the step this record says " +
-        "does not exist; if it was added, the note above the job is now wrong",
+      [
+        "test-desktop-unit.yml:rust-windows-gated: cargo test --locked " +
+          '--manifest-path apps/desktop/src-tauri/Cargo.toml --lib -- "$filter" ' +
+          '>"$log" 2>&1',
+      ],
+      "the only Windows `cargo test` against the desktop crate is the gated " +
+        "job's filtered run; anything else has to be recorded here on purpose",
     );
   });
 

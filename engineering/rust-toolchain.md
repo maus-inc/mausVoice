@@ -120,7 +120,10 @@ handle now crosses as its address and is rebuilt with `HWND(raw as *mut c_void)`
 `cargo check --target x86_64-pc-windows-msvc` needs the MSVC CRT and Windows SDK headers
 and import libraries, which the payload does not carry. Either run it through
 `cargo-xwin`, which downloads them, or treat `rust-windows-gated` on `windows-2022` as the
-msvc proof and say so in the PR body. The gnu check above type-checks the same
+msvc proof and say so in the PR body. That job lints with `--all-targets` and also
+executes the Windows-gated tests, `platform::windows::` and `system::dispatch_health::`,
+after provisioning the WebView2 runtime the test binary links against.
+`docs/decisions/windows-gated-tests-run-on-windows.md` records why. The gnu check above type-checks the same
 `cfg(windows)` modules under the same compiler version, so it catches version-mismatch and
 missing-feature errors before CI sees them, and it is what found the duplicate `windows`
 crate that the Tauri 2.13 upgrade left behind.
