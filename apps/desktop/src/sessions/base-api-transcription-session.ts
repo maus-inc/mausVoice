@@ -20,6 +20,7 @@ import {
   TranscriptionSessionResult,
   InterimResultCallback,
 } from "../types/transcription-session.types";
+import { recoveredTranscriptSuffix } from "./recovered-transcript";
 
 export type BaseApiTranscriptionSessionOptions = {
   providerLabel: string;
@@ -508,30 +509,17 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
   private deliverRecoveredTranscript(
     recoveredTranscript: string,
   ): RecoveryTranscriptDelivery {
-    const delivered = this.deliveredInterimTranscript.trimEnd();
-    if (!delivered) {
-      return {
-        warning: null,
-        delivered: this.emitInterimResult(recoveredTranscript),
-      };
+    const outcome = recoveredTranscriptSuffix(
+      this.deliveredInterimTranscript,
+      recoveredTranscript,
+    );
+    if (outcome.kind === "conflict") {
+      return { warning: recoveryTranscriptConflictWarning(), delivered: false };
     }
-    if (!recoveredTranscript.startsWith(delivered)) {
-      return {
-        warning: recoveryTranscriptConflictWarning(),
-        delivered: false,
-      };
+    if (outcome.kind === "emit") {
+      return { warning: null, delivered: this.emitInterimResult(outcome.text) };
     }
-    // Interim insertion already leaves a trailing word separator in the
-    // focused field. Strip only the recovered transcript's horizontal join
-    // separator so the callback doesn't paste a second space; keep newlines,
-    // which can represent intentional spoken structure.
-    const suffix = recoveredTranscript
-      .slice(delivered.length)
-      .replace(/^[ \t]+/u, "");
-    return {
-      warning: null,
-      delivered: suffix.trim() ? this.emitInterimResult(suffix) : false,
-    };
+    return { warning: null, delivered: false };
   }
 
   private batchRecoveryFailureResult(

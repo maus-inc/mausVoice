@@ -39,6 +39,7 @@ import {
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { BatchTranscriptionSession } from "./batch-transcription-session";
 import { getStartupAbortReason } from "./provider-startup.utils";
+import { recoveredTranscriptSuffix } from "./recovered-transcript";
 
 const GLADIA_SAFE_LIVE_LIMIT_MS = 179 * 60 * 1000;
 const STARTUP_BUFFER_SECONDS = 30;
@@ -626,18 +627,14 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   private deliverRecoveredTranscript(
     recoveredTranscript: string,
   ): string | null {
-    const delivered = this.deliveredInterimTranscript.trimEnd();
-    if (!delivered) {
-      this.emitInterimResult(recoveredTranscript);
-      return null;
-    }
-    if (!recoveredTranscript.startsWith(delivered)) {
+    const outcome = recoveredTranscriptSuffix(
+      this.deliveredInterimTranscript,
+      recoveredTranscript,
+    );
+    if (outcome.kind === "conflict") {
       return recoveryTranscriptConflictWarning();
     }
-    const suffix = recoveredTranscript
-      .slice(delivered.length)
-      .replace(/^[\t ]+/u, "");
-    if (suffix.trim()) this.emitInterimResult(suffix);
+    if (outcome.kind === "emit") this.emitInterimResult(outcome.text);
     return null;
   }
 
