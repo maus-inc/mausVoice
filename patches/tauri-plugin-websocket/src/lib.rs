@@ -9,7 +9,7 @@
     html_favicon_url = "https://github.com/tauri-apps/tauri/raw/dev/app-icon.png"
 )]
 
-use futures_util::{stream::SplitSink, SinkExt, StreamExt, TryStreamExt};
+use futures_util::{stream::SplitSink, SinkExt, StreamExt};
 use http::header::{HeaderName, HeaderValue};
 use serde::{ser::Serializer, Deserialize, Serialize};
 use tauri::{
@@ -20,7 +20,7 @@ use tauri::{
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tokio::{
     net::TcpStream,
-    sync::{oneshot, Mutex, RwLock},
+    sync::{oneshot, watch, Mutex, RwLock},
 };
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
 use tokio_tungstenite::connect_async_tls_with_config;
@@ -75,6 +75,7 @@ struct ActiveConnection {
     // connection, including sends that already cloned this entry and are
     // waiting to acquire the writer lock.
     writer: Arc<Mutex<Option<WebSocketWriter>>>,
+    reader_cancel: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -84,6 +85,7 @@ async fn discard_connection(manager: &ConnectionManager, id: Id) {
     let connection = manager.0.lock().await.remove(&id);
     if let Some(connection) = connection {
         drop(connection.writer.lock().await.take());
+        connection.reader_cancel.send_replace(true);
     }
 }
 
@@ -267,6 +269,8 @@ pub async fn clear_session_authorizations<R: Runtime>(app: &AppHandle<R>) {
             .await;
         }
         drop(writer.take());
+        drop(writer);
+        connection.reader_cancel.send_replace(true);
     }))
     .await;
 }
@@ -426,6 +430,7 @@ async fn connect<R: Runtime>(
     // stream is dropped with this future.
     let registration_window = window.clone();
     let connection_origin = origin.clone();
+    let (reader_cancel, mut reader_cancel_rx) = watch::channel(false);
     let read = allowed_hosts
         .register_connection(connection_epoch, &origin, move || async move {
             let (write, read) = ws_stream.split();
@@ -435,6 +440,7 @@ async fn connect<R: Runtime>(
                 ActiveConnection {
                     origin: connection_origin,
                     writer: Arc::new(Mutex::new(Some(write))),
+                    reader_cancel,
                 },
             );
             read
@@ -442,45 +448,49 @@ async fn connect<R: Runtime>(
         .await?;
 
     tauri::async_runtime::spawn(async move {
-        let reader_window = window.clone();
-        let reader_channel = on_message.clone();
-        let result = read
-            .try_for_each(move |message| {
-                let window_ = reader_window.clone();
-                let on_message_ = reader_channel.clone();
-                async move {
-                    if let Message::Close(_) = &message {
-                        discard_connection(&window_.state::<ConnectionManager>(), id).await;
-                    }
-                    let response = match message {
-                        Message::Text(t) => {
-                            serde_json::to_value(WebSocketMessage::Text(t.to_string())).unwrap()
-                        }
-                        Message::Binary(t) => {
-                            serde_json::to_value(WebSocketMessage::Binary(t.to_vec())).unwrap()
-                        }
-                        Message::Ping(t) => {
-                            serde_json::to_value(WebSocketMessage::Ping(t.to_vec())).unwrap()
-                        }
-                        Message::Pong(t) => {
-                            serde_json::to_value(WebSocketMessage::Pong(t.to_vec())).unwrap()
-                        }
-                        Message::Close(t) => {
-                            serde_json::to_value(WebSocketMessage::Close(t.map(|v| CloseFrame {
-                                code: v.code.into(),
-                                reason: v.reason.to_string(),
-                            })))
-                            .unwrap()
-                        }
-                        Message::Frame(_) => serde_json::Value::Null,
-                    };
-                    let _ = on_message_.send(response);
-                    Ok::<(), tokio_tungstenite::tungstenite::Error>(())
+        let mut read = read;
+        loop {
+            let incoming = tokio::select! {
+                _ = reader_cancel_rx.changed() => break,
+                incoming = read.next() => incoming,
+            };
+            let Some(incoming) = incoming else {
+                break;
+            };
+            let message = match incoming {
+                Ok(message) => message,
+                Err(error) => {
+                    let _ = on_message.send(serde_json::to_value(Error::from(error)).unwrap());
+                    break;
                 }
-            })
-            .await;
-        if let Err(error) = result {
-            let _ = on_message.send(serde_json::to_value(Error::from(error)).unwrap());
+            };
+            let is_close = matches!(&message, Message::Close(_));
+            let response = match message {
+                Message::Text(t) => {
+                    serde_json::to_value(WebSocketMessage::Text(t.to_string())).unwrap()
+                }
+                Message::Binary(t) => {
+                    serde_json::to_value(WebSocketMessage::Binary(t.to_vec())).unwrap()
+                }
+                Message::Ping(t) => {
+                    serde_json::to_value(WebSocketMessage::Ping(t.to_vec())).unwrap()
+                }
+                Message::Pong(t) => {
+                    serde_json::to_value(WebSocketMessage::Pong(t.to_vec())).unwrap()
+                }
+                Message::Close(t) => {
+                    serde_json::to_value(WebSocketMessage::Close(t.map(|v| CloseFrame {
+                        code: v.code.into(),
+                        reason: v.reason.to_string(),
+                    })))
+                    .unwrap()
+                }
+                Message::Frame(_) => serde_json::Value::Null,
+            };
+            let _ = on_message.send(response);
+            if is_close {
+                break;
+            }
         }
         discard_connection(&window.state::<ConnectionManager>(), id).await;
     });
@@ -495,6 +505,7 @@ async fn send(
     id: Id,
     message: WebSocketMessage,
 ) -> Result<()> {
+    let closes_connection = matches!(&message, WebSocketMessage::Close(_));
     let message = match message {
         WebSocketMessage::Text(t) => Message::Text(t.into()),
         WebSocketMessage::Binary(t) => Message::Binary(t.into()),
@@ -525,6 +536,15 @@ async fn send(
         tokio::time::timeout(std::time::Duration::from_secs(10), writer.send(message)).await
     };
     match sent {
+        Ok(Ok(())) if closes_connection => {
+            // A client Close is terminal for this native connection. Disable
+            // queued writers and cancel the reader even if the peer never
+            // answers the close handshake.
+            drop(writer_guard.take());
+            drop(writer_guard);
+            discard_connection(&manager, id).await;
+            Ok(())
+        }
         Ok(Ok(())) => Ok(()),
         Ok(Err(error)) => {
             drop(writer_guard.take());

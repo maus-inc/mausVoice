@@ -59,6 +59,51 @@ describe("NativeWebSocketAdapter", () => {
     expect(disconnect).not.toHaveBeenCalled();
   });
 
+  it("waits for queued native sends to drain before releasing startup audio", async () => {
+    let releaseSend!: () => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSend = resolve;
+        }),
+    );
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN));
+    socket.send(new Uint8Array([1, 2, 3]));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+
+    let drainSettled = false;
+    const draining = socket.waitForDrain(1_000).then((drained) => {
+      drainSettled = true;
+      return drained;
+    });
+    await Promise.resolve();
+    expect(drainSettled).toBe(false);
+
+    releaseSend();
+    await expect(draining).resolves.toBe(true);
+  });
+
+  it("returns false when native sends miss the bounded drain deadline", async () => {
+    let releaseSend!: () => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSend = resolve;
+        }),
+    );
+    const socket = new NativeWebSocketAdapter("wss://speech.example.test", {});
+    socket.connect();
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN));
+    socket.send(new Uint8Array([1, 2, 3]));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+
+    await expect(socket.waitForDrain(5)).resolves.toBe(false);
+    releaseSend();
+    await vi.waitFor(() => expect(socket.bufferedAmount).toBe(0));
+  });
+
   it("drops queued audio frames when cancellation interrupts a pending send", async () => {
     let releaseFirstSend!: () => void;
     send.mockImplementationOnce(

@@ -2,6 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sockets = vi.hoisted(() => [] as MockSocket[]);
 const secureFetch = vi.hoisted(() => vi.fn());
+const nativeSocket = vi.hoisted(() => ({
+  connect: vi.fn(),
+  send: vi.fn(),
+  disconnect: vi.fn(),
+  addListener: vi.fn(),
+}));
+let nativeListener: ((message: unknown) => void) | null = null;
 
 class MockWebSocket {
   static readonly CONNECTING = 0;
@@ -32,6 +39,9 @@ class MockWebSocket {
 
 type MockSocket = InstanceType<typeof MockWebSocket>;
 
+vi.mock("@tauri-apps/plugin-websocket", () => ({
+  default: { connect: nativeSocket.connect },
+}));
 vi.mock("../store", () => ({ getAppState: () => ({ dictionaryEntries: [] }) }));
 vi.mock("../utils/secure-fetch.utils", () => ({ secureFetch }));
 vi.mock("../utils/log.utils", () => ({
@@ -92,6 +102,19 @@ const establish = async (model: string | null = "gpt-live-transcribe") => {
 
 beforeEach(() => {
   sockets.length = 0;
+  nativeListener = null;
+  nativeSocket.connect.mockReset();
+  nativeSocket.send.mockReset().mockResolvedValue(undefined);
+  nativeSocket.disconnect.mockReset().mockResolvedValue(undefined);
+  nativeSocket.addListener.mockReset().mockImplementation((callback) => {
+    nativeListener = callback;
+    return vi.fn();
+  });
+  nativeSocket.connect.mockResolvedValue({
+    addListener: nativeSocket.addListener,
+    send: nativeSocket.send,
+    disconnect: nativeSocket.disconnect,
+  });
   secureFetch.mockReset().mockResolvedValue(
     new Response(
       JSON.stringify({
@@ -162,6 +185,51 @@ describe("OpenAI Realtime transcription session", () => {
     );
     sendEvent(socket, { type: "session.updated" });
     await startup;
+  });
+
+  it("drains queued native OpenAI-compatible audio before replaying the next chunk", async () => {
+    const realtimeConfig = {
+      protocol: "openai-realtime" as const,
+      endpointUrl: "wss://speech.example.test/realtime",
+      model: "gpt-live-transcribe",
+      sampleRate: 24_000 as const,
+      auth: { type: "bearer" as const },
+      connectionTimeoutMs: 10_000,
+    };
+    const session = new OpenAIRealtimeTranscriptionSession(
+      "secret-api-key",
+      "gpt-live-transcribe",
+      realtimeConfig,
+    );
+    const startup = session.onRecordingStart(24_000);
+    await vi.waitFor(() => expect(nativeSocket.connect).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(nativeSocket.send).toHaveBeenCalledOnce());
+    nativeListener?.({
+      type: "Text",
+      data: JSON.stringify({ type: "session.updated" }),
+    });
+    await startup;
+
+    let releaseSend!: () => void;
+    nativeSocket.send.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSend = resolve;
+        }),
+    );
+    session.writeAudioChunk(new Float32Array(2_400));
+    await vi.waitFor(() => expect(nativeSocket.send).toHaveBeenCalledTimes(2));
+
+    let drainSettled = false;
+    const draining = session.waitForAudioDrain().then((drained) => {
+      drainSettled = true;
+      return drained;
+    });
+    await Promise.resolve();
+    expect(drainSettled).toBe(false);
+    releaseSend();
+    await expect(draining).resolves.toBe(true);
+    session.cleanup();
   });
 
   it("configures the session on open when the initial server event is missed", async () => {

@@ -26,6 +26,7 @@ type OpenAIRealtimeSession = {
   finalize: () => Promise<FinalizationOutcome>;
   cleanup: () => void;
   writeAudioChunk: (chunk: Float32Array) => void;
+  waitForAudioDrain: () => Promise<boolean>;
 };
 
 type OpenAIClientSecretResponse = {
@@ -409,18 +410,28 @@ const createOpenAIRealtimeSession = async (args: {
     }
   };
 
+  let nativeAdapter: NativeWebSocketAdapter | null = null;
   return new Promise<OpenAIRealtimeSession>((resolve, reject) => {
     const settler = createStartupSettler<OpenAIRealtimeSession>({
       signal,
       cleanup,
       resolve,
       reject,
-      session: { finalize, cleanup, writeAudioChunk },
+      session: {
+        finalize,
+        cleanup,
+        writeAudioChunk,
+        waitForAudioDrain: () =>
+          nativeAdapter
+            ? nativeAdapter.waitForDrain(
+                FINALIZATION_BOUNDS.customWebSocketSendMs,
+              )
+            : Promise.resolve(true),
+      },
     });
     if (settler.settled) return;
 
     resampler = createStreamingResampler(sampleRate, AUDIO_SAMPLE_RATE);
-    let nativeAdapter: NativeWebSocketAdapter | null = null;
     try {
       if (customConnection) {
         nativeAdapter = new NativeWebSocketAdapter(
@@ -690,6 +701,10 @@ export class OpenAIRealtimeTranscriptionSession extends BaseApiTranscriptionSess
 
   supportsStreaming(): boolean {
     return !this.isUsingBatchFallback;
+  }
+
+  waitForAudioDrain(): Promise<boolean> {
+    return this.streamSession?.waitForAudioDrain?.() ?? Promise.resolve(true);
   }
 
   async onRecordingStart(

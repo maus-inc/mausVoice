@@ -238,6 +238,34 @@ export class NativeWebSocketAdapter {
       });
   }
 
+  /** Wait for queued native sends to finish before replaying more audio. */
+  async waitForDrain(timeoutMs = 5_000): Promise<boolean> {
+    if (this.readyState !== WebSocket.OPEN) return false;
+
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let drained = false;
+    try {
+      drained = await Promise.race([
+        this.sendQueue.then(
+          () => true,
+          () => false,
+        ),
+        new Promise<boolean>((resolve) => {
+          timeout = setTimeout(() => resolve(false), Math.max(0, timeoutMs));
+        }),
+      ]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
+
+    return (
+      drained &&
+      !this.canceled &&
+      this.readyState === WebSocket.OPEN &&
+      this.bufferedAmount === 0
+    );
+  }
+
   /** Stop pending queued writes immediately when a recording is discarded. */
   cancel(code = 1000, reason = "Recording canceled"): void {
     if (this.readyState === WebSocket.CLOSED || this.canceled) return;
