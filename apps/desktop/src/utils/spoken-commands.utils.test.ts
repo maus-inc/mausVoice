@@ -182,6 +182,7 @@ describe("applySpokenCommands", () => {
     "The observation period",
     "The quarter period",
     "The registration period",
+    "The retention period",
     "The exercise period",
     "The correction period",
     "We are in a hold period",
