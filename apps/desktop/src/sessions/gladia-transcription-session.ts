@@ -40,6 +40,7 @@ import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { BatchTranscriptionSession } from "./batch-transcription-session";
 import { getStartupAbortReason } from "./provider-startup.utils";
 import { recoveredTranscriptSuffix } from "./recovered-transcript";
+import { raceRecoveryDeadline } from "./recovery-deadline";
 
 const GLADIA_SAFE_LIVE_LIMIT_MS = 179 * 60 * 1000;
 const STARTUP_BUFFER_SECONDS = 30;
@@ -568,26 +569,7 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     ) {
       return { timedOut: true };
     }
-    const operation = startOperation();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let abortListener: (() => void) | undefined;
-    return Promise.race([
-      operation.then((value) => ({ timedOut: false as const, value })),
-      new Promise<{ timedOut: true }>((resolve) => {
-        timer = setTimeout(
-          () => resolve({ timedOut: true }),
-          Math.max(0, deadline - performance.now()),
-        );
-      }),
-      new Promise<{ timedOut: true }>((resolve) => {
-        abortListener = () => resolve({ timedOut: true });
-        if (signal.aborted) abortListener();
-        else signal.addEventListener("abort", abortListener, { once: true });
-      }),
-    ]).finally(() => {
-      if (timer) clearTimeout(timer);
-      if (abortListener) signal.removeEventListener("abort", abortListener);
-    });
+    return raceRecoveryDeadline(startOperation(), deadline, signal);
   }
 
   private recoveryTimeoutResult(

@@ -21,6 +21,7 @@ import {
   InterimResultCallback,
 } from "../types/transcription-session.types";
 import { recoveredTranscriptSuffix } from "./recovered-transcript";
+import { raceRecoveryDeadline } from "./recovery-deadline";
 
 export type BaseApiTranscriptionSessionOptions = {
   providerLabel: string;
@@ -417,45 +418,19 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
     deadline: number,
     signal: AbortSignal,
   ): Promise<TranscriptionSessionResult | null> {
-    const startup = await this.runWithinRecoveryDeadline(
+    const startup = await raceRecoveryDeadline(
       fallback.onRecordingStart(sampleRate, signal, options),
       deadline,
       signal,
     );
     if (startup.timedOut) return null;
 
-    const recovery = await this.runWithinRecoveryDeadline(
+    const recovery = await raceRecoveryDeadline(
       fallback.finalize(audio, options),
       deadline,
       signal,
     );
     return recovery.timedOut ? null : recovery.value;
-  }
-
-  private async runWithinRecoveryDeadline<T>(
-    operation: Promise<T>,
-    deadline: number,
-    signal: AbortSignal,
-  ): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
-    let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
-    let abortHandler: (() => void) | undefined;
-    return Promise.race([
-      operation.then((value) => ({ timedOut: false as const, value })),
-      new Promise<{ timedOut: true }>((resolve) => {
-        recoveryTimer = setTimeout(
-          () => resolve({ timedOut: true }),
-          Math.max(0, deadline - performance.now()),
-        );
-      }),
-      new Promise<{ timedOut: true }>((resolve) => {
-        abortHandler = () => resolve({ timedOut: true });
-        if (signal.aborted) abortHandler();
-        else signal.addEventListener("abort", abortHandler, { once: true });
-      }),
-    ]).finally(() => {
-      if (recoveryTimer !== undefined) clearTimeout(recoveryTimer);
-      if (abortHandler) signal.removeEventListener("abort", abortHandler);
-    });
   }
 
   private batchRecoveryTimeoutResult(
