@@ -13,11 +13,17 @@ import {
   setMatchMedia,
 } from "../../../test/helpers/jsdom-ui-harness";
 
-vi.mock("../../utils/keyboard.utils", () => ({
-  getPrettyKeyName: (key: string) => key,
-  getKeycapLegend: (key: string) =>
-    key === "ShiftLeft" ? { label: "⇧", sublabel: "Left" } : { label: key },
-}));
+vi.mock("../../utils/keyboard.utils", async () => {
+  const { orderShortcutKeysForDisplay } =
+    await import("../../utils/shortcut-order");
+  return {
+    getPrettyKeyName: (key: string) => key,
+    getKeycapLegend: (key: string) =>
+      key === "ShiftLeft" ? { label: "⇧", sublabel: "Left" } : { label: key },
+    orderShortcutKeysForDisplay: (keys: readonly string[]) =>
+      orderShortcutKeysForDisplay(keys, "windows"),
+  };
+});
 import { HotkeyBadge } from "./HotkeyBadge";
 
 ensureUiHarness();
@@ -92,9 +98,10 @@ it("renders the optional 3D dashboard caps inside one named button", () => {
   );
   expect(caps).toHaveLength(2);
   expect(caps[0].closest('[aria-hidden="true"]')).not.toBeNull();
-  expect(
-    caps[0].querySelector('[data-keycap-part="sublabel"]')?.textContent,
-  ).toBe("Left");
+  const sideLabel = caps[0].querySelector('[data-keycap-part="sublabel"]');
+  // The 34px dashboard cap abbreviates the side so it stays legible.
+  expect(sideLabel?.textContent).toBe("L");
+  expect(sideLabel?.getAttribute("data-keycap-compact")).toBe("true");
   expect(caps[0].querySelector('[data-keycap-part="glyph"]')?.textContent).toBe(
     "⇧",
   );
@@ -120,8 +127,51 @@ it("preserves keycap identity when another modifier is inserted or reordered", (
   render(["ControlLeft", "KeyK"]);
   const [control, letter] = caps();
   render(["ShiftLeft", "KeyK", "ControlLeft"]);
-  expect(caps()[1]).toBe(letter);
-  expect(caps()[2]).toBe(control);
+  // Presentation order puts Control first, so Control keeps its node at index
+  // 0 and the letter keeps its node where the new order places it.
+  expect(caps()[0]).toBe(control);
+  expect(caps()[2]).toBe(letter);
+});
+
+it("draws a shortcut the same way whatever order its keys arrive in", () => {
+  render(["AltLeft", "KeyZ", "ShiftLeft"]);
+  const firstOrder = Array.from(
+    container.querySelectorAll('[role="group"]'),
+  )[0]?.getAttribute("aria-label");
+  const firstCaps = caps();
+  render(["ShiftLeft", "KeyZ", "AltLeft"]);
+  expect(
+    container.querySelector('[role="group"]')?.getAttribute("aria-label"),
+  ).toBe(firstOrder);
+  expect(firstOrder).toBe("AltLeft + ShiftLeft + KeyZ");
+  const secondCaps = caps();
+  firstCaps.forEach((cap, index) => expect(secondCaps[index]).toBe(cap));
+});
+
+it("draws the spacebar as a graphic while keeping its name Space", () => {
+  render(["Space"]);
+  const group = container.querySelector('[role="group"]');
+  expect(group?.getAttribute("aria-label")).toBe("Space");
+  expect(group?.querySelector("svg path")?.getAttribute("d")).toMatch(
+    /^M16\.5 1H25/,
+  );
+  expect(group?.textContent ?? "").not.toContain("SPC");
+});
+
+it("keeps the spacebar graphic in the classic presentation", () => {
+  act(() => {
+    root.render(
+      <ThemeProvider theme={theme}>
+        <HotkeyBadge keys={["Space"]} appearance="classic" />
+      </ThemeProvider>,
+    );
+  });
+  const group = container.querySelector('[role="group"]');
+  expect(group?.getAttribute("aria-label")).toBe("Space");
+  expect(group?.querySelector("svg path")?.getAttribute("d")).toMatch(
+    /^M16\.5 1H25/,
+  );
+  expect(group?.textContent ?? "").not.toContain("SPC");
 });
 
 it("keeps repeated key identities unique without tying them to other keys' positions", () => {
