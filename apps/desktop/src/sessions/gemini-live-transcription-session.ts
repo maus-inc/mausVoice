@@ -18,6 +18,10 @@ import {
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
+import {
+  MAX_TRANSCRIPT_CHARACTERS,
+  MAX_SOCKET_BUFFERED_BYTES,
+} from "./streaming-limits";
 
 const MODEL = GEMINI_LIVE_TRANSCRIPTION_MODEL;
 const TOKEN_URL =
@@ -27,8 +31,6 @@ const SOCKET_URL =
 const SAMPLE_RATE = 16_000;
 const MAX_AUDIO_BUFFER_SAMPLES = SAMPLE_RATE * 5;
 const MAX_TOKEN_LENGTH = 4_096;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
 const INPUT_TRANSCRIPTION_SETTLE_MS = 500;
 export const GEMINI_LIVE_MAX_RECORDING_MS = 9 * 60 * 1_000;
 

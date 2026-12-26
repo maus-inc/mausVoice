@@ -16,14 +16,16 @@ import {
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
+import {
+  MAX_TRANSCRIPT_CHARACTERS,
+  MAX_SOCKET_BUFFERED_BYTES,
+} from "./streaming-limits";
 
 const LOGGER_PREFIX = "Speechmatics WebSocket";
 const TEMPORARY_KEY_URL = "https://mp.speechmatics.com/v1/jwts?type=rt";
 const REALTIME_SOCKET_URL = "wss://global.rt.speechmatics.com/v2/";
 const MAX_TEMPORARY_KEY_LENGTH = 8_192;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
 const MAX_BUFFERED_AUDIO_SAMPLES = 5 * 48_000;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
 
 export const SPEECHMATICS_LIVE_MAX_RECORDING_MS = 47 * 60 * 60 * 1_000;
 

@@ -24,6 +24,7 @@ import type { FinalizationOutcome } from "./streaming-session.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import { getStartupAbortReason } from "./provider-startup.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { MAX_TRANSCRIPT_CHARACTERS } from "./streaming-limits";
 
 type NativeSocket = Awaited<ReturnType<typeof NativeWebSocket.connect>>;
 type NativeMessage = Parameters<Parameters<NativeSocket["addListener"]>[0]>[0];
@@ -35,7 +36,6 @@ type CustomStreamingSession = {
 };
 
 const MAX_AUDIO_QUEUE_BYTES = 512 * 1_024;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
 const MAX_SEGMENTS = 4_096;
 const MAX_MESSAGE_CHARACTERS = 256 * 1_024;
 

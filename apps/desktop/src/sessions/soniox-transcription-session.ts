@@ -13,15 +13,17 @@ import {
   type FinalizationOutcome,
 } from "./streaming-session.utils";
 import { getStartupAbortReason } from "./provider-startup.utils";
+import {
+  MAX_TRANSCRIPT_CHARACTERS,
+  MAX_SOCKET_BUFFERED_BYTES,
+} from "./streaming-limits";
 
 const LOGGER_PREFIX = "Soniox WebSocket";
 const TOKEN_URL = "https://api.soniox.com/v1/auth/temporary-api-key";
 const SOCKET_URL = "wss://stt-rt.soniox.com/transcribe-websocket";
 const DEFAULT_MODEL = "stt-rt-v6";
 const MAX_TEMP_KEY_LENGTH = 4_096;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
 const MAX_AUDIO_BUFFER_SAMPLES = 5 * 48_000;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
 export const SONIOX_LIVE_MAX_RECORDING_MS = 19 * 60 * 1_000;
 
 type SonioxTokenResponse = { api_key?: unknown };

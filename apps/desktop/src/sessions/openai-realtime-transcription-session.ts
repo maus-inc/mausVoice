@@ -21,6 +21,10 @@ import {
   buildOpenAIRealtimeConnectArgs,
   type StreamingTemplateContext,
 } from "../utils/custom-streaming.utils";
+import {
+  MAX_TRANSCRIPT_CHARACTERS,
+  MAX_SOCKET_BUFFERED_BYTES,
+} from "./streaming-limits";
 
 type OpenAIRealtimeSession = {
   finalize: () => Promise<FinalizationOutcome>;
@@ -61,11 +65,9 @@ const redactSessionCredential = (
   return safe.slice(0, 240);
 };
 const MAX_TEMP_CREDENTIAL_LENGTH = 4_096;
-const MAX_TRANSCRIPT_CHARACTERS = 200_000;
 const MAX_ITEM_TRANSCRIPT_CHARACTERS = 20_000;
 const MAX_COMMITTED_ITEMS = 4_096;
 const MAX_EVENT_ID_LENGTH = 256;
-const MAX_SOCKET_BUFFERED_BYTES = 512 * 1_024;
 const COMMIT_INTERVAL_SAMPLES = AUDIO_SAMPLE_RATE * 3;
 
 const requestOpenAIClientSecret = async (
