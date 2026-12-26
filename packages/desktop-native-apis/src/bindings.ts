@@ -508,6 +508,17 @@ async getScreenContext() : Promise<Result<ScreenContextInfo, string>> {
 async getScreenVisibleArea() : Promise<ScreenVisibleArea> {
     return await TAURI_INVOKE("get_screen_visible_area");
 },
+/**
+ * Which surface renders the pill on this launch, once that is settled.
+ * 
+ * The renderer chooses between the native pill and the composer from this
+ * answer, so it waits for the sidecar's readiness handshake instead of
+ * guessing. Blocking, so it runs off the async runtime's worker: the wait is
+ * bounded by the handshake deadline, but it is still seconds, not microseconds.
+ */
+async getPillSurfaceStatus() : Promise<PillSurfaceStatus> {
+    return await TAURI_INVOKE("get_pill_surface_status");
+},
 async getSelectedText() : Promise<Result<string | null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("get_selected_text") };
@@ -1727,6 +1738,26 @@ export type PermissionKind = "microphone" | "accessibility"
 export type PermissionState = "authorized" | "denied" | "restricted" | "not-determined"
 export type PermissionStatus = { kind: PermissionKind; state: PermissionState; promptShown: boolean }
 export type PickedBackupDestination = { path: string; replaceExisting: boolean }
+/**
+ * Which surface renders the recording and assistant pill on this launch.
+ */
+export type PillSurface = 
+/**
+ * The native pill renders the overlay.
+ */
+"native" | 
+/**
+ * No native pill. Reviews open in the composer window instead.
+ */
+"composer"
+/**
+ * The settled pill surface, with the reason when it is not native.
+ */
+export type PillSurfaceStatus = { surface: PillSurface; 
+/**
+ * Why the native pill is not the surface, when it is not.
+ */
+reason: string | null }
 export type PillWindowSize = "dictation" | "assistant_compact" | "assistant_expanded" | "assistant_typing"
 export type PrivateHttpRequest = { requestId: string; url: string; method: string; redirect?: HttpRedirectMode | null; headers: Partial<{ [key in string]: string }>; 
 /**

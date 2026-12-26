@@ -7,6 +7,7 @@
  * ships, so a fresh load shows the production cap.
  */
 import { Box, Paper, Stack, Typography } from "@mui/material";
+import { HotkeyBadge } from "@desktop/components/common/HotkeyBadge";
 import { Keycap3d } from "@desktop/components/common/Keycap3d";
 import {
   ANGLE_VIEW,
@@ -191,7 +192,7 @@ export const Keycap3dDemo = () => {
 
       <DemoSection
         title="Side legend"
-        hint="A key with a side stacks the side above the glyph, so AltLeft reads as Left over Alt and never as one long word."
+        hint="A key with a side stacks the side above the glyph. On the compact dashboard cap the side becomes L or R so it stays readable instead of shrinking to an unreadable word."
       >
         <Stack
           direction="row"
@@ -214,10 +215,20 @@ export const Keycap3dDemo = () => {
             />
           ))}
         </Stack>
-        <Box sx={{ mt: 2 }}>
+        <Box sx={{ mt: 2, display: "flex", gap: 3, flexWrap: "wrap" }}>
           <State label="Left Shift at dashboard size">
             <Keycap3d
               label="⇧"
+              sublabel="Left"
+              size={keycapDashboardSize}
+              view="front"
+              grain={grain}
+              ratios={ratios}
+            />
+          </State>
+          <State label="Left Ctrl at dashboard size">
+            <Keycap3d
+              label="Ctrl"
               sublabel="Left"
               size={keycapDashboardSize}
               view="front"
@@ -315,6 +326,23 @@ export const Keycap3dDemo = () => {
               </Stack>
             )),
           )}
+        </Stack>
+      </DemoSection>
+
+      <DemoSection
+        title="Real HotkeyBadge"
+        hint="The real badge draws the combo in presentation order whatever order the keys arrive in, and the spacebar is a drawn glyph rather than an SPC abbreviation."
+      >
+        <Stack spacing={2} sx={{ alignItems: "flex-start" }}>
+          <State label="scrambled input: Shift, Z, Alt">
+            <HotkeyBadge keys={["ShiftLeft", "KeyZ", "AltLeft"]} />
+          </State>
+          <State label="Ctrl, Alt, Space">
+            <HotkeyBadge keys={["Space", "AltLeft", "ControlLeft"]} />
+          </State>
+          <State label="classic appearance with Space">
+            <HotkeyBadge keys={["Space"]} appearance="classic" />
+          </State>
         </Stack>
       </DemoSection>
 
