@@ -1140,15 +1140,16 @@ the same per-instance treatment:
 
 ### Per-instance Chromium before/after audit, 2026-12-26
 
-[437-runtime-instance-audit.md](437-runtime-instance-audit.md) drives 42 audited
-triggers in two rounds: 38 overlays and 4 status-only triggers. The core round ran at
+[437-runtime-instance-audit.md](437-runtime-instance-audit.md) drives 43 audited
+triggers in two rounds: 39 overlays and 4 status-only triggers. The core round ran at
 head `acc1d607` and base `6f49a2c2`. The expanded round ran at head `273bd0fc` and base
 `00bbb61b`. Each instance has dark and light frames,
 the accessible name the runtime exposes, an accessibility-tree snapshot, an Escape
 result and a focus-return result. Ten overlays also have 150 and 200 percent scaling
 measurements. The audit moves these rows from source-level candidates to per-instance
-Chromium evidence. It does not close them, because native WebView, a real screen
-reader and real audio remain unverified.
+Chromium evidence. The packaged Linux app, its 150 and 200 percent scaling, the
+packaged AT-SPI tree and Orca speech are recorded there. Windows and macOS packaged
+WebView, physical audio and Orca's focus speech remain unverified.
 
 | Instance | Owner | Added by the audit | Interaction | Still open |
 | --- | --- | --- | --- | --- |
