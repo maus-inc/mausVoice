@@ -1,3 +1,4 @@
+import { openAssistantModeDialog } from "../actions/assistant-mode.actions";
 import { produceAppState } from "../store";
 
 const openers: Record<string, () => void> = {
@@ -12,9 +13,7 @@ const openers: Record<string, () => void> = {
     });
   },
   "agent-mode": () => {
-    produceAppState((draft) => {
-      draft.settings.agentModeDialogOpen = true;
-    });
+    openAssistantModeDialog();
   },
   "dictation-language": () => {
     produceAppState((draft) => {

@@ -3,7 +3,7 @@
 This is a reproducible **candidate list**, not a completed inventory or interaction audit.
 Run `node apps/desktop/scripts/overlay-discovery.mjs` from the repository root after
 installing the workspace dependencies. The command emits JSON; this snapshot records
-169 syntactic candidates across 84 files among 754 non-test TypeScript source files in the refreshed local scan.
+173 syntactic candidates across 84 files among 755 non-test TypeScript source files in the refreshed local scan.
 
 The scan recognizes selected component-name suffixes, named import aliases, MUI
 namespace imports, React createElement calls and literal dialog roles. It deliberately
@@ -107,8 +107,8 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/transcriptions/TranscriptionDetailsDialog.tsx` | `Dialog:206` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | `Tooltip:706` (jsx), `HistoryActionTooltip:766` (jsx), `HistoryActionTooltip:815` (jsx), `MenuPopoverBuilder:849` (jsx), `HistoryActionTooltip:857` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | `Dialog:293` (jsx), `Select:350` (jsx), `Select:386` (jsx), `ImportAudioDialog:519` (jsx) |
-| `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:132` (jsx), `Tooltip:168` (jsx), `ClearLocalDataDialog:202` (jsx) |
+| `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:139` (jsx), `Tooltip:175` (jsx), `ChangelogDialog:231` (jsx), `GpuMigrationDialog:236` (jsx), `ClearLocalDataDialog:252` (jsx), `ElevationDeclinedDialog:253` (jsx), `UpdateDialog:254` (jsx) |
 
 ## Snapshot scope and status
 
-This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `6f49a2c2d3b7d86cc46c60aa971308b32b9452ec`: **169 syntactic candidates across 84 files** in **754 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
+This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `6f49a2c2d3b7d86cc46c60aa971308b32b9452ec`: **173 syntactic candidates across 84 files** in **755 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
