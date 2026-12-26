@@ -126,12 +126,10 @@ mod imp {
         &STARTED
     }
 
-    /// The console display state this pump has seen, for classifying
-    /// `PBT_POWERSETTINGCHANGE`.
-    ///
-    /// A `thread_local` rather than a `Mutex` because only the pump thread runs
-    /// `wndproc`, and a lock on the message path would serialise a broadcast
-    /// against nothing.
+    // The console display state this pump has seen, for classifying
+    // `PBT_POWERSETTINGCHANGE`. A `thread_local` rather than a `Mutex` because
+    // only the pump thread runs `wndproc`, and a lock on the message path would
+    // serialise a broadcast against nothing.
     thread_local! {
         static DISPLAY: RefCell<DisplayPowerTracker> = RefCell::new(DisplayPowerTracker::default());
     }
