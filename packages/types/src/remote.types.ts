@@ -54,11 +54,46 @@ export type RouteTranscriptOutputArgs = {
   text: string;
   mode: "dictation";
   currentAppId: Nullable<string>;
+  /**
+   * Realtime interim segments must bypass the hands-free output delay:
+   * the documented contract applies the wait "when you stop recording",
+   * i.e. to final delivery only. Applying it per interim segment would
+   * queue each behind the full delay and destroy realtime behavior.
+   */
+  isInterim?: boolean;
+  /**
+   * When true, the text is delivered without routing through the
+   * review-before-insert composer. Used for streaming interim segments, which
+   * must never spawn a blocking review popout on every token.
+   */
+  skipReview?: boolean;
+  /**
+   * Live cancellation answer for the take being delivered, when the caller has
+   * one. Routing waits -- the review, the hands-free delay -- and the insert
+   * itself happen after the caller's own checks, so a cancel that lands inside
+   * them would otherwise still type the text. A cancelled request delivers
+   * nothing.
+   */
+  isCancelled?: () => boolean;
+  /**
+   * True when the caller's utterance must not draw a progress label: the
+   * router publishes "Inserting" itself, and a take that no longer owns the
+   * pill would put that text on whichever recording does.
+   */
+  suppressProgressLabel?: boolean;
+  /**
+   * Called only for the review pill's Open action. It must return true only
+   * after the edited text is durable, so the pill can safely settle and route
+   * the user to History without losing an edit.
+   */
+  onReviewOpen?: (editedText: string) => Promise<boolean>;
 };
 
 export type RouteTranscriptOutputResult = {
   delivered: boolean;
   remote: boolean;
+  /** Text actually delivered to the local or paired target, if any. */
+  deliveredText: Nullable<string>;
 };
 
 export type PairingRequest = {

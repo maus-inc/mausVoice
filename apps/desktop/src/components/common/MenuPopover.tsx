@@ -11,32 +11,46 @@ import {
   Stack,
   type SxProps,
 } from "@mui/material";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { chromeMenuPaperSx } from "./chromeMenu";
 import { ListTile } from "./ListTile";
+import { keyboardMenuSx, useMenuNavigation } from "./use-menu-navigation";
 
 export type MenuPopoverCallbackArgs = {
   close: () => void;
+  closeThen: (action: () => void) => void;
   event: React.MouseEvent<HTMLElement>;
 };
 
 export type MenuPopoverListItem = {
+  id: string;
   kind: "listItem";
   title?: React.ReactNode;
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
+  /** A separate focusable action alongside the primary menu item. */
+  endAction?:
+    | React.ReactNode
+    | ((args: { closeThen: (action: () => void) => void }) => React.ReactNode);
+  checked?: boolean;
+  /** Dims the item and removes it from pointer and keyboard activation. */
+  disabled?: boolean;
   onClick?: (args: MenuPopoverCallbackArgs) => void;
 };
 
 export type MenuPopoverDivider = {
+  id: string;
   kind: "divider";
 };
 
 export type MenuPopoverGenericItem = {
+  id: string;
   kind: "genericItem";
   builder: (args: { close: () => void }) => React.ReactNode;
 };
 
 export type MenuPopoverSubMenu = {
+  id: string;
   kind: "subMenu";
   title?: React.ReactNode;
   leading?: React.ReactNode;
@@ -53,90 +67,161 @@ export type MenuPopoverItem =
 type MenuPopoverItemRendProps = {
   item: MenuPopoverItem;
   close: () => void;
+  closeThen: (action: () => void) => void;
 };
 
 type MenuPopoverSubMenuItemProps = {
   item: MenuPopoverSubMenu;
   close: () => void;
+  closeThen: (action: () => void) => void;
 };
 
-const MenuPopoverSubMenuItem = ({
+function MenuPopoverSubMenuItem({
   item,
   close,
-}: MenuPopoverSubMenuItemProps) => {
+  closeThen,
+}: Readonly<MenuPopoverSubMenuItemProps>) {
   const [submenuOpen, setSubmenuOpen] = useState(false);
-  const [coords, setCoords] = useState({ top: 0, left: 0 });
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const buttonRef = useRef<HTMLDivElement>(null);
   const hideTimerRef = useRef<number | null>(null);
 
-  const openSubmenu = (): void => {
+  const menuNavigation = useMenuNavigation(
+    submenuOpen,
+    close,
+    keyboardOpen,
+    () => {
+      setSubmenuOpen(false);
+      setKeyboardOpen(false);
+    },
+  );
+
+  const openSubmenu = (keyboard = false): void => {
+    if (keyboard) setKeyboardOpen(true);
     if (hideTimerRef.current) {
       window.clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
-    }
-    if (buttonRef.current) {
-      const rect = buttonRef.current.getBoundingClientRect();
-      setCoords({ top: rect.top, left: rect.right });
     }
     setSubmenuOpen(true);
   };
 
   const closeSubmenu = (): void => {
-    setSubmenuOpen(false);
+    hideTimerRef.current = window.setTimeout(() => {
+      setSubmenuOpen(false);
+      setKeyboardOpen(false);
+    }, 80);
   };
+
+  useEffect(() => {
+    return () => {
+      if (hideTimerRef.current) {
+        window.clearTimeout(hideTimerRef.current);
+      }
+    };
+  }, []);
 
   return (
     <>
       <div
         ref={buttonRef}
-        onMouseEnter={openSubmenu}
+        onMouseEnter={() => openSubmenu()}
         onMouseLeave={closeSubmenu}
       >
-        <ListItemButton>
+        <ListItemButton
+          role="menuitem"
+          tabIndex={-1}
+          aria-haspopup="menu"
+          aria-expanded={submenuOpen}
+          onClick={(event) => openSubmenu(event.detail === 0)}
+          onKeyDown={(event) => {
+            if (
+              event.key === "Enter" ||
+              event.key === " " ||
+              event.key === "ArrowRight"
+            ) {
+              event.preventDefault();
+              openSubmenu(true);
+            }
+          }}
+        >
           {item.leading && <ListItemIcon>{item.leading}</ListItemIcon>}
           <ListItemText primary={item.title} />
           {item.trailing}
         </ListItemButton>
       </div>
-      {submenuOpen && (
-        <Box
-          onMouseEnter={openSubmenu}
-          onMouseLeave={closeSubmenu}
-          sx={{
-            position: "fixed",
-            top: coords.top,
-            left: coords.left,
-            zIndex: 1300,
-            backgroundColor: "background.paper",
-            overflow: "hidden",
-            borderRadius: (t) => t.shape.borderRadius,
-          }}
+      <Popover
+        open={submenuOpen}
+        anchorEl={buttonRef.current}
+        onClose={() => {
+          setSubmenuOpen(false);
+          setKeyboardOpen(false);
+        }}
+        disableScrollLock
+        disableAutoFocus={!keyboardOpen}
+        disableEnforceFocus={!keyboardOpen}
+        disableRestoreFocus={!keyboardOpen}
+        anchorOrigin={{ vertical: "top", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "left" }}
+        slotProps={{
+          paper: {
+            onMouseEnter: () => openSubmenu(),
+            onMouseLeave: closeSubmenu,
+            sx: chromeMenuPaperSx,
+          },
+        }}
+      >
+        <Stack
+          role="menu"
+          ref={menuNavigation.ref}
+          data-keyboard-navigation={menuNavigation.keyboardNavigation}
+          onKeyDown={menuNavigation.onKeyDown}
+          onMouseMove={menuNavigation.onMouseMove}
+          sx={keyboardMenuSx}
         >
-          <Stack>
-            {item.children.map((child, index) => (
-              <Box key={index} role="menuitem">
-                <MenuPopoverItemRend item={child} close={close} />
-              </Box>
-            ))}
-          </Stack>
-        </Box>
-      )}
+          {item.children.map((child) => (
+            <Box key={child.id}>
+              <MenuPopoverItemRend
+                item={child}
+                close={close}
+                closeThen={closeThen}
+              />
+            </Box>
+          ))}
+        </Stack>
+      </Popover>
     </>
   );
-};
+}
 
-const MenuPopoverItemRend = ({
+function MenuPopoverItemRend({
   item,
   close,
-}: MenuPopoverItemRendProps): React.ReactNode => {
+  closeThen,
+}: Readonly<MenuPopoverItemRendProps>): React.ReactNode {
   if (item.kind === "listItem") {
-    return (
+    const tile = (
       <ListTile
+        itemRole={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+        ariaChecked={item.checked}
         leading={item.leading}
         title={item.title}
         trailing={item.trailing}
-        onClick={(e) => item.onClick && item.onClick({ close, event: e })}
+        disabled={item.disabled}
+        onClick={(e) => item.onClick?.({ close, closeThen, event: e })}
+        sx={
+          item.endAction ? { flex: 1, minWidth: 0, width: "auto" } : undefined
+        }
       />
+    );
+    return item.endAction ? (
+      <Stack direction="row" sx={{ alignItems: "center" }}>
+        {tile}
+        {typeof item.endAction === "function"
+          ? item.endAction({ closeThen })
+          : item.endAction}
+      </Stack>
+    ) : (
+      tile
     );
   }
 
@@ -149,11 +234,13 @@ const MenuPopoverItemRend = ({
   }
 
   if (item.kind === "subMenu") {
-    return <MenuPopoverSubMenuItem item={item} close={close} />;
+    return (
+      <MenuPopoverSubMenuItem item={item} close={close} closeThen={closeThen} />
+    );
   }
 
   return null;
-};
+}
 
 type MenuPopoverProps = {
   open: boolean;
@@ -165,6 +252,7 @@ type MenuPopoverProps = {
   transformOrigin?: PopoverOrigin;
   anchorReference?: PopoverReference;
   anchorPosition?: PopoverPosition;
+  disableScrollLock?: boolean;
 };
 
 type SharedProps = Omit<MenuPopoverProps, "open" | "anchorEl" | "onClose">;
@@ -177,8 +265,18 @@ export const MenuPopover = ({
   sx,
   anchorOrigin,
   transformOrigin,
+  disableScrollLock = true,
   ...rest
 }: MenuPopoverProps) => {
+  const menuNavigation = useMenuNavigation(open, onClose);
+  const afterClose = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (open) afterClose.current = null;
+  }, [open]);
+  const closeThen = (action: () => void) => {
+    afterClose.current = action;
+    onClose();
+  };
   const handleClose = (event: React.MouseEvent<HTMLElement>): void => {
     event.stopPropagation();
     onClose?.();
@@ -194,6 +292,7 @@ export const MenuPopover = ({
       anchorEl={anchorEl}
       onClose={handleClose}
       onMouseDown={stopPropagation}
+      disableScrollLock={disableScrollLock}
       anchorOrigin={
         anchorOrigin ?? {
           vertical: "bottom",
@@ -206,12 +305,33 @@ export const MenuPopover = ({
           horizontal: "center",
         }
       }
+      slotProps={{
+        paper: { sx: chromeMenuPaperSx },
+        transition: {
+          onExited: () => {
+            const action = afterClose.current;
+            afterClose.current = null;
+            action?.();
+          },
+        },
+      }}
       {...rest}
     >
-      <Stack sx={sx}>
-        {items.map((item, index) => (
-          <Box key={index} role="menuitem">
-            <MenuPopoverItemRend item={item} close={onClose} />
+      <Stack
+        sx={[...(Array.isArray(sx) ? sx : [sx ?? {}]), keyboardMenuSx]}
+        role="menu"
+        ref={menuNavigation.ref}
+        data-keyboard-navigation={menuNavigation.keyboardNavigation}
+        onKeyDown={menuNavigation.onKeyDown}
+        onMouseMove={menuNavigation.onMouseMove}
+      >
+        {items.map((item) => (
+          <Box key={item.id}>
+            <MenuPopoverItemRend
+              item={item}
+              close={onClose}
+              closeThen={closeThen}
+            />
           </Box>
         ))}
       </Stack>
@@ -222,35 +342,66 @@ export const MenuPopover = ({
 export type MenuPopoverBuilderArgs = {
   ref: React.RefCallback<HTMLElement | null>;
   isOpen: boolean;
-  open: () => void;
+  open: (
+    eventOrElement?: React.SyntheticEvent<HTMLElement> | HTMLElement,
+  ) => void;
   close: () => void;
 };
 
 export type MenuPopoverBuilderProps = SharedProps & {
   children?: (args: MenuPopoverBuilderArgs) => React.ReactNode;
+  onOpenChange?: (isOpen: boolean) => void;
 };
 
 export const MenuPopoverBuilder = ({
   children,
   items,
+  onOpenChange,
   ...rest
 }: MenuPopoverBuilderProps) => {
+  const triggerRef = useRef<HTMLElement | null>(null);
   const [ref, setRef] = useState<HTMLElement | null>(null);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const isOpen = Boolean(anchorEl);
 
-  const handleOpen = (): void => {
-    setAnchorEl(ref);
-  };
+  const setRefCallback = useCallback((node: HTMLElement | null) => {
+    triggerRef.current = node;
+    setRef(node);
+  }, []);
 
-  const handleClose = (): void => {
+  const handleOpen = useCallback(
+    (
+      eventOrElement?: React.SyntheticEvent<HTMLElement> | HTMLElement,
+    ): void => {
+      let target: HTMLElement | null = null;
+      if (
+        eventOrElement &&
+        "currentTarget" in eventOrElement &&
+        eventOrElement.currentTarget instanceof HTMLElement
+      ) {
+        target = eventOrElement.currentTarget;
+      } else if (eventOrElement instanceof HTMLElement) {
+        target = eventOrElement;
+      } else {
+        target = triggerRef.current ?? ref;
+      }
+      setAnchorEl(target);
+      if (target) {
+        onOpenChange?.(true);
+      }
+    },
+    [ref, onOpenChange],
+  );
+
+  const handleClose = useCallback((): void => {
     setAnchorEl(null);
-  };
+    onOpenChange?.(false);
+  }, [onOpenChange]);
 
   return (
     <>
       {children?.({
-        ref: setRef,
+        ref: setRefCallback,
         open: handleOpen,
         isOpen,
         close: handleClose,

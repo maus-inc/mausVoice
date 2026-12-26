@@ -1,0 +1,14 @@
+{
+  "quality_gate": {
+    "enabled": true,
+    "conditions": [
+      {
+        "metric": "secrets",
+        "operator": "GREATER_THAN",
+        "value": "0",
+        "scope": ["commit", "pull_request"],
+        "exclude_files": ["apps/desktop/src/i18n/locales/**"]
+      }
+    ]
+  }
+}

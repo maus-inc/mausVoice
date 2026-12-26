@@ -14,11 +14,15 @@ import {
   isGpuPreferredTranscriptionDevice,
   LOCAL_WHISPER_MODELS,
   type LocalWhisperModel,
+  normalizeLocalWhisperModel,
   normalizeTranscriptionDevice,
 } from "../utils/local-transcription.utils";
 import { getEffectiveTranscriptionMode } from "../utils/user.utils";
 import { showErrorSnackbar } from "./app.actions";
-import { setPreferredTranscriptionDevice } from "./user.actions";
+import {
+  setPreferredTranscriptionDevice,
+  setPreferredTranscriptionModelSize,
+} from "./user.actions";
 
 const getPreferGpu = (state: AppState): boolean =>
   isGpuPreferredTranscriptionDevice(state.settings.aiTranscription.device);
@@ -89,6 +93,61 @@ export const refreshLocalTranscriptionDevices = async ({
   }
 };
 
+let modelStatusRefreshGeneration = 0;
+
+const applyModelStatusRefresh = (
+  generation: number,
+  update: (
+    management: AppState["settings"]["aiTranscription"]["localModelManagement"],
+  ) => void,
+): boolean => {
+  if (generation !== modelStatusRefreshGeneration) {
+    return false;
+  }
+  produceAppState((draft) =>
+    update(draft.settings.aiTranscription.localModelManagement),
+  );
+  return true;
+};
+
+const notifyModelStatusError = (error: unknown, showErrors: boolean): void => {
+  if (showErrors) {
+    showErrorSnackbar(`Unable to load local model status: ${error}`);
+  }
+};
+
+const followSelectedModelValidation = async (
+  selectedModel: LocalWhisperModel,
+  validateModel: (model: LocalWhisperModel) => Promise<void>,
+  generation: number,
+): Promise<void> => {
+  // The selection can change while a validation is in flight, and each change
+  // must not be replaced by the unchecked entry the list returned. Follow the
+  // selection until it settles or repeats a checked model. A newer refresh
+  // owns the selection once it starts, so a superseded refresh stops instead
+  // of validating the same model a second time.
+  const checked = new Set<LocalWhisperModel>();
+  const superseded = () => generation !== modelStatusRefreshGeneration;
+  let modelToValidate = selectedModel;
+  while (!checked.has(modelToValidate)) {
+    if (superseded()) {
+      break;
+    }
+    checked.add(modelToValidate);
+    await validateModel(modelToValidate);
+    if (superseded()) {
+      break;
+    }
+    const nextModel = normalizeLocalWhisperModel(
+      getAppState().settings.aiTranscription.modelSize,
+    );
+    if (nextModel === modelToValidate) {
+      break;
+    }
+    modelToValidate = nextModel;
+  }
+};
+
 export const refreshLocalTranscriptionModelStatuses = async ({
   showErrors = true,
 }: {
@@ -98,6 +157,10 @@ export const refreshLocalTranscriptionModelStatuses = async ({
   if (getEffectiveTranscriptionMode(state) !== "local") {
     return null;
   }
+  // Only a local refresh owns the loading lifecycle, so only it may supersede
+  // an earlier one. An API-mode call returns before this point and leaves the
+  // in-flight local refresh able to clear `modelStatusesLoading`.
+  const refreshGeneration = (modelStatusRefreshGeneration += 1);
 
   const preferGpu = getPreferGpu(state);
   const sidecarManager = getLocalTranscriptionSidecarManager();
@@ -107,33 +170,52 @@ export const refreshLocalTranscriptionModelStatuses = async ({
   });
 
   try {
+    // Validate only the model the user actually selected. Loading every
+    // downloaded model at once is what made a settings refresh compete with an
+    // active dictation for CPU and memory on a small machine.
+    const selectedModel = normalizeLocalWhisperModel(
+      state.settings.aiTranscription.modelSize,
+    );
     const statuses = await sidecarManager.listModelStatuses({
       preferGpu,
-      validate: true,
+      validate: false,
       models: LOCAL_WHISPER_MODELS,
     });
+    const validateModel = async (model: LocalWhisperModel) => {
+      statuses[model] = await sidecarManager.getModelStatus({
+        model,
+        preferGpu,
+        validate: true,
+      });
+    };
+    await followSelectedModelValidation(
+      selectedModel,
+      validateModel,
+      refreshGeneration,
+    );
 
-    produceAppState((draft) => {
-      draft.settings.aiTranscription.localModelManagement.modelStatuses =
-        statuses;
-      draft.settings.aiTranscription.localModelManagement.modelStatusesLoaded = true;
-    });
+    if (
+      !applyModelStatusRefresh(refreshGeneration, (management) => {
+        management.modelStatuses = statuses;
+        management.modelStatusesLoaded = true;
+      })
+    ) {
+      return null;
+    }
 
     return statuses;
   } catch (error) {
-    produceAppState((draft) => {
-      draft.settings.aiTranscription.localModelManagement.modelStatuses =
-        createEmptyLocalTranscriptionModelStatusMap();
-      draft.settings.aiTranscription.localModelManagement.modelStatusesLoaded = false;
+    const current = applyModelStatusRefresh(refreshGeneration, (management) => {
+      management.modelStatuses = createEmptyLocalTranscriptionModelStatusMap();
+      management.modelStatusesLoaded = false;
     });
-
-    if (showErrors) {
-      showErrorSnackbar(`Unable to load local model status: ${error}`);
+    if (current) {
+      notifyModelStatusError(error, showErrors);
     }
     return null;
   } finally {
-    produceAppState((draft) => {
-      draft.settings.aiTranscription.localModelManagement.modelStatusesLoading = false;
+    applyModelStatusRefresh(refreshGeneration, (management) => {
+      management.modelStatusesLoading = false;
     });
   }
 };
@@ -287,3 +369,57 @@ export const deleteLocalTranscriptionModel = async (
     });
   }
 };
+
+/**
+ * Picks the first downloaded model that validates, after the active model is
+ * deleted. The status list leaves every non-selected model unchecked, so a
+ * damaged file reports `valid` until it is loaded. Validating here keeps a
+ * damaged model from becoming the selected one.
+ */
+const findFirstValidLocalModel = async ({
+  statuses,
+  sidecarManager,
+  preferGpu,
+}: {
+  statuses: LocalTranscriptionModelStatusMap;
+  sidecarManager: ReturnType<typeof getLocalTranscriptionSidecarManager>;
+  preferGpu: boolean;
+}): Promise<LocalWhisperModel | null> => {
+  for (const model of LOCAL_WHISPER_MODELS) {
+    if (!statuses[model]?.downloaded) {
+      continue;
+    }
+    const status = await sidecarManager.getModelStatus({
+      model,
+      preferGpu,
+      validate: true,
+    });
+    if (status.downloaded && status.valid) {
+      return model;
+    }
+  }
+  return null;
+};
+
+export const selectValidLocalTranscriptionFallbackModel =
+  async (): Promise<void> => {
+    const state = getAppState();
+    if (getEffectiveTranscriptionMode(state) !== "local") {
+      return;
+    }
+    const selectionAtStart = state.settings.aiTranscription.modelSize;
+    const model = await findFirstValidLocalModel({
+      statuses:
+        state.settings.aiTranscription.localModelManagement.modelStatuses,
+      sidecarManager: getLocalTranscriptionSidecarManager(),
+      preferGpu: getPreferGpu(state),
+    });
+    if (!model) {
+      return;
+    }
+    // A user choice made while validation awaited must win over the fallback.
+    if (getAppState().settings.aiTranscription.modelSize !== selectionAtStart) {
+      return;
+    }
+    await setPreferredTranscriptionModelSize(model);
+  };

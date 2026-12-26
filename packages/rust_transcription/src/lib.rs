@@ -1,6 +1,8 @@
 mod api;
+mod audio;
 mod compute;
 mod config;
+mod cpu_requirements;
 mod downloads;
 mod errors;
 mod models;
@@ -8,6 +10,7 @@ mod onnx_inference;
 mod state;
 mod streaming_sessions;
 mod transcription;
+mod voice_activation;
 
 pub use compute::ComputeMode;
 pub use models::WhisperModel;
@@ -22,6 +25,11 @@ use crate::config::SidecarConfig;
 use crate::state::AppState;
 
 pub async fn run_server(mode: ComputeMode) -> Result<(), String> {
+    // Before anything allocates, binds, or loads a model: a CPU that cannot
+    // execute the shipped kernels must fail here, with the reason, rather than
+    // fault later while the desktop waits on a request.
+    cpu_requirements::check()?;
+
     let config = SidecarConfig::from_env(mode)?;
 
     tokio::fs::create_dir_all(&config.models_dir)
@@ -47,6 +55,7 @@ pub async fn run_server(mode: ComputeMode) -> Result<(), String> {
     // bind succeeds: on a failed bind `run_server` returns while the sweeper
     // task (and the registry it retains) would outlive the startup attempt.
     state.transcription_sessions.spawn_sweeper();
+    state.voice_activation_sessions.spawn_sweeper();
 
     let router = api::create_router(state);
 

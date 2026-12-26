@@ -1,0 +1,52 @@
+{
+  "name": "desktop-theme-reduced-motion",
+  "url": "http://127.0.0.1:1420/",
+  "colorScheme": "light",
+  "reducedMotion": "reduce",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36",
+  "viewport": {
+    "width": 1000,
+    "height": 640
+  },
+  "deviceScaleFactor": 1,
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "steps": [
+    {
+      "action": "subtitle",
+      "text": "Reduced motion on: a pointer choice must snap"
+    },
+    {
+      "action": "move",
+      "selector": "button[aria-label=\"Theme settings\"]",
+      "ms": 600
+    },
+    {
+      "action": "click",
+      "selector": "button[aria-label=\"Theme settings\"]",
+      "ms": 400
+    },
+    {
+      "action": "move",
+      "selector": "[role=\"menu\"] [role=\"menuitem\"]:nth-child(2)",
+      "ms": 500,
+      "waitMs": 300
+    },
+    {
+      "action": "subtitle",
+      "text": "Pointer: choose Dark. No crossfade"
+    },
+    {
+      "action": "click",
+      "selector": "[role=\"menu\"] [role=\"menuitem\"]:nth-child(2)",
+      "ms": 300,
+      "waitMs": 900
+    },
+    {
+      "action": "screenshot",
+      "label": "dark-after-reduced"
+    }
+  ]
+}

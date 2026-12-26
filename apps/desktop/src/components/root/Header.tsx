@@ -1,19 +1,14 @@
-import { AccountCircleOutlined } from "@mui/icons-material";
 import { getIdentifier } from "@tauri-apps/api/app";
-import { Avatar, Box, Button, Stack, Typography } from "@mui/material";
-import { useMemo, useState } from "react";
-import { FormattedMessage } from "react-intl";
+import { Box, Button, Stack, Typography } from "@mui/material";
+import { useState } from "react";
+import { FormattedMessage, useIntl } from "react-intl";
 import { useAsyncData } from "../../hooks/async.hooks";
-import { useHeaderPortal } from "../../hooks/header.hooks";
-import { useIsOnboarded } from "../../hooks/user.hooks";
+import { useIsOnboarded, useMyProfileImage } from "../../hooks/user.hooks";
 import { produceAppState, useAppStore } from "../../store";
+import { visuallyHidden } from "../../styles/a11y";
 import { getEffectivePlan, planToDisplayName } from "../../utils/member.utils";
-import { getInitials } from "../../utils/string.utils";
-import { getMyUser } from "../../utils/user.utils";
-import {
-  MenuPopoverBuilder,
-  type MenuPopoverItem,
-} from "../common/MenuPopover";
+import { getMyUser, getMyUserFirstName } from "../../utils/user.utils";
+import { UserAvatar } from "../common/UserAvatar";
 import { GpuMigrationDialog } from "./GpuMigrationDialog";
 import { SenderReceiverChip } from "./SenderReceiverChip";
 
@@ -55,37 +50,37 @@ export const BaseHeader = ({
 };
 
 export const AppHeader = () => {
-  const { leftContent } = useHeaderPortal();
+  const intl = useIntl();
   const isOnboarded = useIsOnboarded();
   const planName = useAppStore((state) =>
     planToDisplayName(getEffectivePlan(state)),
   );
 
-  const myName = useAppStore((state) => {
+  const myFullName = useAppStore((state) => {
     const user = getMyUser(state);
-    return user?.name ?? "Unknown";
+    return user?.name || "";
   });
+  const myName = useAppStore(getMyUserFirstName);
 
-  const myInitials = useMemo(() => getInitials(myName), [myName]);
+  // Use a single fallback for both the chip label and the avatar initials so
+  // they never disagree (e.g. "Guest" / "G", not "Guest" / "U" from the old
+  // "Unknown" fallback). It goes through intl because it is rendered as
+  // user-facing header text, not an internal identifier.
+  const guestName = intl.formatMessage({ defaultMessage: "Guest" });
+  const displayName = myName || myFullName || guestName;
+  const initialsSource = myFullName || displayName;
+  const profileImage = useMyProfileImage();
   const identifierData = useAsyncData(getIdentifier, []);
   const isGpuBuild =
     identifierData.state === "success" &&
     identifierData.data.split(".").includes("gpu");
   const [gpuMigrationDialogOpen, setGpuMigrationDialogOpen] = useState(false);
 
-  const sharedRightMenuItems: MenuPopoverItem[] = [
-    {
-      kind: "listItem",
-      title: <FormattedMessage defaultMessage="My profile" />,
-      onClick: ({ close }) => {
-        produceAppState((draft) => {
-          draft.settings.profileDialogOpen = true;
-        });
-        close();
-      },
-      leading: <AccountCircleOutlined />,
-    },
-  ];
+  const openProfile = () => {
+    produceAppState((draft) => {
+      draft.settings.profileDialogOpen = true;
+    });
+  };
 
   let rightContent: React.ReactNode;
   if (isOnboarded) {
@@ -111,61 +106,56 @@ export const AppHeader = () => {
             <FormattedMessage defaultMessage="GPU App Deprecation | Upgrade Now" />
           </Button>
         )}
-        <MenuPopoverBuilder
-          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
-          transformOrigin={{ vertical: "top", horizontal: "right" }}
-          items={sharedRightMenuItems}
+        <Button
+          aria-haspopup="dialog"
+          onClick={openProfile}
+          sx={{
+            display: { xs: "none", sm: "flex" },
+            flexShrink: 1,
+            minWidth: 0,
+            maxWidth: "min(320px, 40vw)",
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 1.5,
+          }}
         >
-          {({ ref, open }) => (
-            <Button
-              ref={ref}
-              onClick={open}
+          {/* The initials repeat the name beside them, so they stay out of the
+              control's accessible name. */}
+          <Box component="span" aria-hidden sx={{ display: "inline-flex" }}>
+            <UserAvatar name={initialsSource} src={profileImage} size={24} />
+          </Box>
+          <Stack
+            spacing={0.5}
+            sx={{
+              textAlign: "left",
+              minWidth: 0,
+            }}
+          >
+            <Typography
+              noWrap
+              variant="subtitle1"
               sx={{
-                display: { xs: "none", sm: "flex" },
-                flexShrink: 0,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 1.5,
+                fontWeight: 500,
+                fontFamily: "var(--font-display)",
+                fontSize: "0.85rem",
+                letterSpacing: "0.01em",
+                lineHeight: 1,
               }}
             >
-              <Avatar
-                sx={{
-                  width: 24,
-                  height: 24,
-                  fontSize: 12,
-                }}
-              >
-                {myInitials}
-              </Avatar>
-              <Stack
-                spacing={0.5}
-                sx={{
-                  textAlign: "left",
-                }}
-              >
-                <Typography
-                  variant="subtitle1"
-                  sx={{
-                    fontWeight: 500,
-                    fontFamily: "var(--font-display)",
-                    fontSize: "0.85rem",
-                    letterSpacing: "0.01em",
-                    lineHeight: 1,
-                  }}
-                >
-                  {myName}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  color="textSecondary"
-                  sx={{ fontSize: "0.68rem", lineHeight: 1 }}
-                >
-                  {planName}
-                </Typography>
-              </Stack>
-            </Button>
-          )}
-        </MenuPopoverBuilder>
+              {displayName}
+            </Typography>
+            <Typography
+              variant="caption"
+              color="textSecondary"
+              sx={{ fontSize: "0.68rem", lineHeight: 1 }}
+            >
+              {planName}
+            </Typography>
+          </Stack>
+          <Typography component="span" sx={visuallyHidden}>
+            <FormattedMessage defaultMessage="Edit profile" />
+          </Typography>
+        </Button>
       </Stack>
     );
   }
@@ -180,7 +170,6 @@ export const AppHeader = () => {
       }}
     >
       <SenderReceiverChip />
-      {leftContent}
     </Stack>
   );
 

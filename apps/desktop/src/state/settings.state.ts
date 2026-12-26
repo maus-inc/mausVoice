@@ -1,3 +1,4 @@
+import type { LocalStyleProfilesConfig } from "../utils/local-style/local-style.types";
 import {
   ApiKey,
   ApiKeyProvider,
@@ -21,6 +22,10 @@ import {
   type TranscriptionMode,
 } from "../types/ai.types";
 import { ActionStatus } from "../types/state.types";
+import {
+  INITIAL_BACKUP_DIALOGS_STATE,
+  type BackupDialogsState,
+} from "./backup.state";
 
 export type SettingsApiKeyProvider = ApiKeyProvider;
 
@@ -70,23 +75,51 @@ export type SettingsState = {
   audioDialogOpen: boolean;
   shortcutsDialogOpen: boolean;
   clearLocalDataDialogOpen: boolean;
+  createBackupDialogOpen: boolean;
+  restoreBackupDialogOpen: boolean;
+  backupDialogs: BackupDialogsState;
   profileDialogOpen: boolean;
   aiTranscriptionDialogOpen: boolean;
   aiPostProcessingDialogOpen: boolean;
   agentModeDialogOpen: boolean;
-  moreSettingsDialogOpen: boolean;
   multiDeviceDialogOpen: boolean;
   dictationLanguageDialogOpen: boolean;
+  styleHotkeysDialogOpen: boolean;
   appKeybindingsDialogOpen: boolean;
   elevationDeclinedDialogOpen: boolean;
+  /**
+   * True until the Windows startup-elevation gate resolves. Defaults true so
+   * heavy init (auth, dashboard) cannot race ahead of the elevation check on
+   * first paint; cleared immediately on non-Windows / non-main windows, or
+   * once the UAC decision is settled (including "Launch normally").
+   */
+  elevationStartupPending: boolean;
   diagnosticsDialogOpen: boolean;
   aiTranscription: SettingsTranscriptionState;
   aiPostProcessing: SettingsGenerativeState;
   agentMode: SettingsAgentModeState;
+  inDictationStyleSwitchingEnabled: boolean;
+  hallucinationFilterEnabled: boolean;
+  fastStyleShortDictationsEnabled: boolean;
+  /** Local style profiles for the on-device writing engine. */
+  localStyleProfiles: LocalStyleProfilesConfig;
+  /**
+   * Whether the stored profile payload could be read. An unreadable payload
+   * reads as an empty config, and an empty config is not proof that a profile
+   * was deleted, so every sweep checks this before it clears an assignment.
+   */
+  localStyleProfilesReadable: boolean;
+  reviewBeforeInsert: boolean;
+  agentEnabledTools: string[] | null;
+  agentMaxIterations: number;
+  agentPermissionTimeoutMs: number;
   apiKeys: SettingsApiKey[];
   apiKeysStatus: ActionStatus;
   hotkeyIds: string[];
   hotkeysStatus: ActionStatus;
+  /** A complete snapshot has loaded in this renderer, including an empty one. */
+  hotkeysHaveLoaded: boolean;
+  hotkeysRequestId: string | null;
   autoLaunchEnabled: boolean;
   autoLaunchStatus: ActionStatus;
   openRouterModels: OpenRouterModel[];
@@ -94,6 +127,13 @@ export type SettingsState = {
   openRouterSearchQuery: string;
   openRouterProviders: OpenRouterProvider[];
   openRouterProvidersStatus: ActionStatus;
+  /**
+   * Whether the backend reports a capture stream held right now.
+   *
+   * `null` until it has been read. The switch reflects the preference; this
+   * reflects the device, and the two disagree whenever an open failed.
+   */
+  microphoneHeld: boolean | null;
 };
 
 export const createEmptyLocalTranscriptionModelStatusMap =
@@ -119,7 +159,12 @@ export const isLocalTranscriptionModelSelectable = (
   model: LocalWhisperModel,
 ): boolean => {
   const status = transcription.localModelManagement.modelStatuses[model];
-  return !!status?.downloaded && !!status?.valid;
+  // An unchecked model is selectable because selecting it triggers validation.
+  // A model that was checked and failed is not.
+  if (!status?.downloaded) {
+    return false;
+  }
+  return !status.checked || status.valid;
 };
 
 export const INITIAL_SETTINGS_STATE: SettingsState = {
@@ -129,15 +174,19 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   audioDialogOpen: false,
   shortcutsDialogOpen: false,
   clearLocalDataDialogOpen: false,
+  createBackupDialogOpen: false,
+  restoreBackupDialogOpen: false,
+  backupDialogs: INITIAL_BACKUP_DIALOGS_STATE,
   profileDialogOpen: false,
   aiTranscriptionDialogOpen: false,
   aiPostProcessingDialogOpen: false,
   agentModeDialogOpen: false,
-  moreSettingsDialogOpen: false,
   multiDeviceDialogOpen: false,
   dictationLanguageDialogOpen: false,
+  styleHotkeysDialogOpen: false,
   appKeybindingsDialogOpen: false,
   elevationDeclinedDialogOpen: false,
+  elevationStartupPending: true,
   diagnosticsDialogOpen: false,
   aiTranscription: {
     mode: null,
@@ -165,10 +214,21 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
     openclawGatewayUrl: null,
     openclawToken: null,
   },
+  inDictationStyleSwitchingEnabled: false,
+  hallucinationFilterEnabled: true,
+  fastStyleShortDictationsEnabled: true,
+  localStyleProfiles: { builtIn: {}, custom: [] },
+  localStyleProfilesReadable: true,
+  reviewBeforeInsert: false,
+  agentEnabledTools: null,
+  agentMaxIterations: 20,
+  agentPermissionTimeoutMs: 60_000,
   apiKeys: [],
   apiKeysStatus: "idle",
   hotkeyIds: [],
   hotkeysStatus: "idle",
+  hotkeysHaveLoaded: false,
+  hotkeysRequestId: null,
   autoLaunchEnabled: false,
   autoLaunchStatus: "idle",
   openRouterModels: [],
@@ -176,4 +236,5 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   openRouterSearchQuery: "",
   openRouterProviders: [],
   openRouterProvidersStatus: "idle",
+  microphoneHeld: null,
 };

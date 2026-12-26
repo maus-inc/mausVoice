@@ -7,87 +7,8 @@ import {
   TranscribeSegmentInput,
 } from "../../src/repos/transcribe-audio.repo";
 import { getStringSimilarity } from "../../src/utils/string.utils";
-import { getGroqApiKey } from "../helpers/env.utils";
-
-/**
- * Parses a WAV file buffer and returns audio samples as Float32Array.
- * Assumes 16-bit PCM format.
- */
-function parseWavFile(buffer: Buffer): {
-  samples: Float32Array;
-  sampleRate: number;
-} {
-  const view = new DataView(
-    buffer.buffer,
-    buffer.byteOffset,
-    buffer.byteLength,
-  );
-
-  // Verify RIFF header
-  const riff = String.fromCharCode(
-    view.getUint8(0),
-    view.getUint8(1),
-    view.getUint8(2),
-    view.getUint8(3),
-  );
-  if (riff !== "RIFF") {
-    throw new Error("Invalid WAV file: missing RIFF header");
-  }
-
-  // Verify WAVE format
-  const wave = String.fromCharCode(
-    view.getUint8(8),
-    view.getUint8(9),
-    view.getUint8(10),
-    view.getUint8(11),
-  );
-  if (wave !== "WAVE") {
-    throw new Error("Invalid WAV file: missing WAVE format");
-  }
-
-  // Parse chunks to find fmt and data
-  let sampleRate = 0;
-  let bitsPerSample = 0;
-  let dataOffset = 0;
-  let dataSize = 0;
-
-  let offset = 12;
-  while (offset < buffer.length) {
-    const chunkId = String.fromCharCode(
-      view.getUint8(offset),
-      view.getUint8(offset + 1),
-      view.getUint8(offset + 2),
-      view.getUint8(offset + 3),
-    );
-    const chunkSize = view.getUint32(offset + 4, true);
-
-    if (chunkId === "fmt ") {
-      sampleRate = view.getUint32(offset + 12, true);
-      bitsPerSample = view.getUint16(offset + 22, true);
-    } else if (chunkId === "data") {
-      dataOffset = offset + 8;
-      dataSize = chunkSize;
-      break;
-    }
-
-    offset += 8 + chunkSize;
-  }
-
-  if (bitsPerSample !== 16) {
-    throw new Error(`Unsupported bits per sample: ${bitsPerSample}`);
-  }
-
-  // Convert 16-bit PCM to Float32
-  const numSamples = dataSize / 2;
-  const samples = new Float32Array(numSamples);
-
-  for (let i = 0; i < numSamples; i++) {
-    const int16 = view.getInt16(dataOffset + i * 2, true);
-    samples[i] = int16 / 32768;
-  }
-
-  return { samples, sampleRate };
-}
+import { getGroqApiKey, hasGroqApiKey } from "../helpers/env.utils";
+import { parseWavFile } from "../helpers/wav.utils";
 
 // Normalize both texts for comparison (lowercase, collapse whitespace, remove punctuation)
 const normalize = (text: string) =>
@@ -108,7 +29,9 @@ class TestGroqTranscribeAudioRepo extends GroqTranscribeAudioRepo {
   private durArgs: DurArgs;
 
   constructor(apiKey: string, durArgs: DurArgs) {
-    super(apiKey, "whisper-large-v3-turbo");
+    // Let the Groq SDK use its Node transport in integration tests. Production
+    // construction defaults to the Tauri-native secure transport.
+    super(apiKey, "whisper-large-v3-turbo", null);
     this.durArgs = durArgs;
   }
 
@@ -132,7 +55,7 @@ class TestGroqTranscribeAudioRepo extends GroqTranscribeAudioRepo {
   }
 }
 
-describe("Groq Transcription Integration", () => {
+describe.skipIf(!hasGroqApiKey())("Groq Transcription Integration", () => {
   const assetsDir = resolve(__dirname, "../assets");
   const audioPath = resolve(assetsDir, "transcript-0.wav");
   const expectedTextPath = resolve(assetsDir, "transcript-0.txt");

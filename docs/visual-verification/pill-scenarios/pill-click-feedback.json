@@ -1,0 +1,159 @@
+{
+  "name": "pill-click-feedback",
+  "description": "Ordinary clicks press and restore without the drag-label flicker; holds still outline, arm, settle and cancel",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 320,
+    "height": 200,
+    "scale": 2
+  },
+  "fps": 30,
+  "steps": [
+    {
+      "caption": "Idle pill at rest, pointer away",
+      "label": "01-idle",
+      "pointer": [
+        {
+          "action": "move",
+          "after": 100,
+          "x": 100,
+          "y": 100
+        }
+      ],
+      "holdMs": 500,
+      "sampleAt": 0.8
+    },
+    {
+      "caption": "Pointer arrives and the pill expands under it",
+      "label": "02-hover",
+      "pointer": [
+        {
+          "action": "move",
+          "after": 350,
+          "x": 320,
+          "y": 375
+        }
+      ],
+      "holdMs": 100,
+      "sampleAt": 0.8
+    },
+    {
+      "caption": "Pointer down: the pill compresses, no drag label",
+      "label": "03-press",
+      "pointer": [
+        {
+          "action": "down",
+          "after": 75
+        },
+        {
+          "action": "up",
+          "after": 15
+        }
+      ],
+      "holdMs": 150,
+      "sampleAt": 0.25
+    },
+    {
+      "caption": "Release eases the compression back with no label flash",
+      "label": "04-release",
+      "pointer": [],
+      "holdMs": 300,
+      "sampleAt": 0.5
+    },
+    {
+      "caption": "A hold past the delay draws the outline, not before",
+      "label": "05-outline",
+      "pointer": [
+        {
+          "action": "down",
+          "after": 30
+        }
+      ],
+      "holdMs": 270,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Holding on arms the drag: inflation and halo",
+      "label": "06-armed",
+      "pointer": [
+        {
+          "action": "wait",
+          "ms": 250
+        }
+      ],
+      "holdMs": 80,
+      "sampleAt": 0.7
+    },
+    {
+      "caption": "Release settles the drag back to rest",
+      "label": "07-settle",
+      "pointer": [
+        {
+          "action": "up",
+          "after": 40
+        }
+      ],
+      "holdMs": 400,
+      "sampleAt": 0.85
+    },
+    {
+      "caption": "Movement past the threshold cancels the pending hold",
+      "label": "08-cancel",
+      "pointer": [
+        {
+          "action": "down",
+          "after": 30
+        },
+        {
+          "action": "wait",
+          "ms": 120
+        },
+        {
+          "action": "move",
+          "after": 40,
+          "x": 360,
+          "y": 375
+        }
+      ],
+      "holdMs": 60,
+      "sampleAt": 0.6
+    },
+    {
+      "caption": "After the cancel the pill is back at rest",
+      "label": "09-recover",
+      "pointer": [
+        {
+          "action": "up",
+          "after": 40
+        }
+      ],
+      "holdMs": 300,
+      "sampleAt": 0.7
+    },
+    {
+      "caption": "A plain click again, clean both ways",
+      "label": "10-click",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 320,
+          "y": 375,
+          "after": 60
+        },
+        {
+          "action": "down",
+          "after": 30
+        },
+        {
+          "action": "up",
+          "after": 60
+        }
+      ],
+      "holdMs": 250,
+      "sampleAt": 0.5
+    }
+  ]
+}

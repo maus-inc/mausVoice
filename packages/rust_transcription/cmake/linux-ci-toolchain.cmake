@@ -1,2 +1,34 @@
 # Disable -march=native so the binary runs on any x86-64 CPU, not just the CI runner's.
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+
+# GGML_NATIVE=OFF does not select a portable baseline on its own: ggml then
+# enables SSE4.2, AVX, AVX2, BMI2, FMA and F16C by default, and this static
+# build has no runtime dispatch between instruction-set variants. A binary
+# built that way executes AVX2 in the first quantized kernel it reaches and
+# faults with an illegal instruction on pre-Haswell CPUs, which the desktop
+# can only observe as a sidecar that vanished mid-request. Pin the shipped
+# baseline to AVX plus F16C, the level Intel Ivy Bridge and AMD Piledriver
+# introduced in 2012, and leave every wider extension off so the same binary
+# runs on any supported CPU.
+#
+# F16C is the one extension worth raising the floor for. Whisper's weights are
+# f16, so every dot product converts them, and without F16C ggml falls back to
+# a scalar bit-twiddle per element. Measured on a 2 core, 4 thread host against
+# an otherwise identical release build: Tiny on a 2.8 s clip 7.50 s -> 1.08 s,
+# Tiny on a 40.7 s clip 18.96 s -> 2.91 s, Base on a 2.8 s clip 18.33 s ->
+# 2.31 s. That is the difference between a dictation that never finishes inside
+# the finalization bound and one that does. src/cpu_requirements.rs checks the
+# feature at startup, so a CPU that has AVX but not F16C, which is Sandy Bridge
+# and Bulldozer only, is refused with a message instead of faulting mid-request.
+set(GGML_AVX2 OFF CACHE BOOL "" FORCE)
+set(GGML_AVX_VNNI OFF CACHE BOOL "" FORCE)
+set(GGML_BMI2 OFF CACHE BOOL "" FORCE)
+set(GGML_FMA OFF CACHE BOOL "" FORCE)
+set(GGML_F16C ON CACHE BOOL "" FORCE)
+set(GGML_AVX512 OFF CACHE BOOL "" FORCE)
+set(GGML_AVX512_VBMI OFF CACHE BOOL "" FORCE)
+set(GGML_AVX512_VNNI OFF CACHE BOOL "" FORCE)
+set(GGML_AVX512_BF16 OFF CACHE BOOL "" FORCE)
+set(GGML_AMX_TILE OFF CACHE BOOL "" FORCE)
+set(GGML_AMX_INT8 OFF CACHE BOOL "" FORCE)
+set(GGML_AMX_BF16 OFF CACHE BOOL "" FORCE)

@@ -1,0 +1,23 @@
+{
+  "name": "Restrict release tag creation",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": [
+        "refs/tags/v*",
+        "refs/tags/mausVoice-v*",
+        "refs/tags/desktop-v*"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [{ "type": "creation" }],
+  "bypass_actors": [
+    {
+      "actor_id": 151057755,
+      "actor_type": "User",
+      "bypass_mode": "always"
+    }
+  ]
+}

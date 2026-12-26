@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub struct WindowTargetInfo {
     pub class_name: Option<String>,
     pub title: Option<String>,
+    pub hwnd: Option<isize>,
 }
 
 pub(crate) fn paste_text_into_focused_field(
@@ -51,7 +52,7 @@ pub(crate) fn paste_text_into_focused_field(
 fn is_console_window() -> bool {
     let target_info = get_foreground_window_target_info();
     if let Some(class_name) = target_info.class_name {
-        log::debug!("foreground window class: {}", class_name);
+        log::debug!("foreground window class: {class_name}");
         return class_name == "ConsoleWindowClass";
     }
     false
@@ -64,6 +65,7 @@ pub(crate) fn get_foreground_window_target_info() -> WindowTargetInfo {
             return WindowTargetInfo {
                 class_name: None,
                 title: None,
+                hwnd: None,
             };
         }
 
@@ -88,7 +90,11 @@ pub(crate) fn get_foreground_window_target_info() -> WindowTargetInfo {
             None
         };
 
-        WindowTargetInfo { class_name, title }
+        WindowTargetInfo {
+            class_name,
+            title,
+            hwnd: Some(hwnd.0 as isize),
+        }
     }
 }
 

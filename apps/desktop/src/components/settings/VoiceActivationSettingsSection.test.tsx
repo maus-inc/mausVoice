@@ -1,0 +1,646 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { IntlProvider } from "react-intl";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlWithIdsModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlWithIdsModule(importOriginal);
+});
+
+vi.mock("../../actions/app.actions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../actions/app.actions")>()),
+  showErrorSnackbar: vi.fn(),
+  showSnackbar: vi.fn(),
+}));
+
+// The store is imported after the mock factory is hoisted, so the factory
+// reaches it through a holder the test fills in below.
+const storeBridge = vi.hoisted(() => ({
+  setAppState: null as null | ((updater: (state: never) => unknown) => void),
+}));
+
+vi.mock("../../actions/voice-activation.actions", () => ({
+  clearVoiceActivationSamples: vi.fn(async () => {}),
+  deleteVoiceActivationSample: vi.fn(async () => {}),
+  getVoiceActivationModelStatus: vi.fn(async () => ({
+    downloaded: true,
+    valid: true,
+  })),
+  getVoiceActivationStatus: vi.fn(async () => "Armed"),
+  loadVoiceActivationSampleAudio: vi.fn(async () => ""),
+  stageVoiceActivationSample: vi.fn(async () => ({
+    recorded: { id: null, heard: "" },
+    phrase: "",
+  })),
+  commitVoiceActivationSample: vi.fn(async () => true),
+  discardVoiceActivationSample: vi.fn(async () => {}),
+  replaceVoiceActivationSample: vi.fn(async () => {}),
+  resetVoiceActivationPhrases: vi.fn(async () => {}),
+  retagVoiceActivationSamples: vi.fn(async () => {}),
+  setVoiceActivationAudibleFeedback: vi.fn(async () => {}),
+  setVoiceActivationDisableFailure: vi.fn((failure: string | null) => {
+    storeBridge.setAppState?.(
+      (state: { voiceActivationRuntime: Record<string, unknown> }) => ({
+        voiceActivationRuntime: {
+          ...state.voiceActivationRuntime,
+          disableFailure: failure,
+        },
+      }),
+    );
+  }),
+  setVoiceActivationEnabled: vi.fn(async () => true),
+  setVoiceActivationPhrases: vi.fn(async () => {}),
+  setVoiceActivationRetainSamples: vi.fn(async () => {}),
+  setVoiceActivationSensitivity: vi.fn(async () => {}),
+  setVoiceActivationVisualFeedback: vi.fn(async () => {}),
+  RESTART_FAILED_FLAG: "voiceActivationRestartFailed",
+  VOICE_ACTIVATION_STOPPED_FLAG: "voiceActivationStoppedNotSaved",
+  testVoiceActivationPhrase: vi.fn(async () => ({
+    detected: true,
+    heard: "hey maus",
+  })),
+  undoVoiceActivationSampleDeletes: vi.fn(async () => true),
+}));
+
+import { showSnackbar } from "../../actions/app.actions";
+import {
+  VOICE_ACTIVATION_STOPPED_FLAG,
+  clearVoiceActivationSamples,
+  commitVoiceActivationSample,
+  deleteVoiceActivationSample,
+  setVoiceActivationAudibleFeedback,
+  setVoiceActivationEnabled,
+  setVoiceActivationPhrases,
+  setVoiceActivationRetainSamples,
+  setVoiceActivationVisualFeedback,
+  undoVoiceActivationSampleDeletes,
+} from "../../actions/voice-activation.actions";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { setAppState } from "../../store";
+
+storeBridge.setAppState = setAppState as never;
+import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
+import en from "../../i18n/locales/en.json";
+import { VoiceActivationSettingsSection } from "./VoiceActivationSettingsSection";
+
+ensureUiHarness();
+
+const LOCAL_UID = "local-user";
+
+const basePrefs = {
+  userId: LOCAL_UID,
+  voiceActivationEnabled: false,
+  voiceActivationStartPhrase: "Hey Maus",
+  voiceActivationStopPhrase: "Stop listening",
+  voiceActivationSamples: "[]",
+};
+
+describe("VoiceActivationSettingsSection", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  const render = () => {
+    act(() => {
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ["/dashboard/settings/dictation"] },
+            createElement(VoiceActivationSettingsSection),
+          ),
+        ),
+      );
+    });
+  };
+
+  const setPrefs = (overrides: Record<string, unknown> = {}) => {
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    setAppState((state) => ({
+      ...state,
+      userPrefs: {
+        ...basePrefs,
+        ...overrides,
+      } as unknown as typeof state.userPrefs,
+    }));
+  };
+
+  const openDialog = () => {
+    render();
+    const row = document.getElementById("setting-voice_activation");
+    expect(row).not.toBeNull();
+    act(() => row?.click());
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    setPrefs();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it("stacks the phrases, then the switch, then the recordings", () => {
+    openDialog();
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const text = dialog?.textContent ?? "";
+    const start = text.indexOf("Start phrase");
+    const stop = text.indexOf("Stop phrase");
+    const enable = text.indexOf("Hands-free voice activation");
+    const recordings = text.indexOf("Keep recordings on this device");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(stop).toBeGreaterThan(start);
+    expect(enable).toBeGreaterThan(stop);
+    expect(recordings).toBeGreaterThan(enable);
+  });
+
+  it("disables Cancel while the staged clip is being committed", async () => {
+    let finishCommit!: (accepted: boolean) => void;
+    vi.mocked(commitVoiceActivationSample).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finishCommit = resolve;
+        }),
+    );
+    openDialog();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    const recordPhrase = Array.from(
+      dialog?.querySelectorAll("button") ?? [],
+    ).find((button) => button.textContent === "Record phrase");
+    expect(recordPhrase).toBeTruthy();
+    await act(async () => recordPhrase?.click());
+
+    const panel = document.querySelector<HTMLElement>('[role="region"]');
+    const recordSample = Array.from(
+      panel?.querySelectorAll("button") ?? [],
+    ).find((button) => button.textContent === "Record sample");
+    expect(recordSample).toBeTruthy();
+    await act(async () => {
+      recordSample?.click();
+      await Promise.resolve();
+    });
+
+    const cancel = Array.from(panel?.querySelectorAll("button") ?? []).find(
+      (button) => button.textContent === "Cancel",
+    );
+    expect(cancel?.disabled).toBe(true);
+
+    await act(async () => {
+      finishCommit(true);
+      await Promise.resolve();
+    });
+    expect(panel?.textContent).toContain("Recorded 1 of 3 samples");
+    expect(cancel?.disabled).toBe(false);
+  });
+
+  it("counts saved samples after a phrase retag clears detection", () => {
+    setPrefs({
+      voiceActivationSamples: JSON.stringify([
+        {
+          id: "a",
+          kind: "start",
+          phrase: "hey maus",
+          durationMs: 1_000,
+          createdAt: 1,
+        },
+        {
+          id: "b",
+          kind: "start",
+          phrase: "hey maus",
+          durationMs: 1_000,
+          createdAt: 2,
+        },
+        {
+          id: "c",
+          kind: "start",
+          phrase: "hey maus",
+          durationMs: 1_000,
+          createdAt: 3,
+        },
+      ]),
+    });
+    openDialog();
+
+    const panel = document.querySelector<HTMLElement>('[role="region"]');
+    expect(panel?.textContent).toContain("Recorded 3 of 3 samples");
+    expect(panel?.textContent).not.toContain("Confirmed");
+  });
+
+  it("hides the behavior settings until the feature is on", () => {
+    openDialog();
+    expect(
+      document.querySelector('[role="dialog"]')?.textContent,
+    ).not.toContain("Sensitivity");
+  });
+
+  it("shows the behavior settings once the feature is on", () => {
+    setPrefs({ voiceActivationEnabled: true });
+    openDialog();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Sensitivity",
+    );
+  });
+
+  it("expands the phrase editor in place instead of opening another dialog", () => {
+    openDialog();
+    expect(document.querySelectorAll('[role="dialog"]').length).toBe(1);
+    const summary = Array.from(
+      document.querySelectorAll<HTMLElement>("[aria-expanded]"),
+    ).find((node) => node.textContent?.includes("Start phrase"));
+    expect(summary).toBeTruthy();
+    act(() => summary?.click());
+    expect(
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Start phrase"]',
+      ),
+    ).not.toBeNull();
+    expect(document.querySelectorAll('[role="dialog"]').length).toBe(1);
+  });
+
+  it("marks only the phrase that fails validation", () => {
+    setPrefs({ voiceActivationStartPhrase: "" });
+    openDialog();
+    const start = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Start phrase"]',
+    );
+    const stop = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Stop phrase"]',
+    );
+    expect(start).not.toBeNull();
+    expect(stop).not.toBeNull();
+    // Open the disclosure before typing, the state the user reaches first.
+    const summary = Array.from(
+      document.querySelectorAll<HTMLElement>("[aria-expanded]"),
+    ).find((node) => node.textContent?.includes("Start phrase"));
+    act(() => summary?.click());
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(start, "a");
+      start?.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    act(() => {
+      start?.dispatchEvent(
+        new window.FocusEvent("focusout", { bubbles: true }),
+      );
+    });
+    expect(start?.getAttribute("aria-invalid")).toBe("true");
+    expect(stop?.getAttribute("aria-invalid")).not.toBe("true");
+  });
+
+  it("disables the turn-on switch while a phrase is unusable", () => {
+    setPrefs({ voiceActivationStartPhrase: "a" });
+    openDialog();
+    const dialog = document.querySelector('[role="dialog"]');
+    const toggle = dialog?.querySelector<HTMLInputElement>(
+      'input[type="checkbox"]',
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle?.disabled).toBe(true);
+    // The reason sits in the phrases card directly above the switch, so the
+    // disabled control never needs a tooltip to explain itself.
+    expect(dialog?.textContent).toContain("Use at least two characters.");
+  });
+
+  it("keeps the turn-on switch enabled for a valid saved pair", () => {
+    openDialog();
+    const toggle = document
+      .querySelector('[role="dialog"]')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(toggle?.disabled).toBe(false);
+  });
+
+  it("keeps the turn-on switch disabled after a failed phrase save", async () => {
+    // Regression: the switch used to depend only on draft validity, so a
+    // failed save let the worker start with the previous saved phrases while
+    // the dialog showed the new ones.
+    vi.mocked(setVoiceActivationPhrases).mockRejectedValueOnce(
+      new Error("preference write failed"),
+    );
+    openDialog();
+    const summary = Array.from(
+      document.querySelectorAll<HTMLElement>("[aria-expanded]"),
+    ).find((node) => node.textContent?.includes("Start phrase"));
+    act(() => summary?.click());
+    const field = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Start phrase"]',
+    );
+    expect(field).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      setter?.call(field, "Hey Robot");
+      field?.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+    act(() => {
+      field?.dispatchEvent(
+        new window.FocusEvent("focusout", { bubbles: true }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const toggle = document
+      .querySelector('[role="dialog"]')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(toggle?.disabled).toBe(true);
+  });
+
+  it("shows the could-not-start alert when enabling rejects", async () => {
+    // Regression: a thrown enable failure bypassed the `.then`, so the switch
+    // reported no outcome and the rejection went unhandled. The catch now
+    // surfaces the same alert a `false` result does.
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      new Error("preference write failed"),
+    );
+    openDialog();
+    const toggle = document
+      .querySelector('[role="dialog"]')
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Voice activation could not be enabled",
+    );
+  });
+
+  it("handles a rejected recordings toggle instead of leaking it", async () => {
+    // Regression: the tab setters were fire-and-forget with no catch, so a
+    // failed preference write rejected unhandled. The shared toggle wrapper
+    // must consume the rejection.
+    vi.mocked(setVoiceActivationRetainSamples).mockRejectedValueOnce(
+      new Error("preference write failed"),
+    );
+    openDialog();
+    const retain = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_retain_samples input[type="checkbox"]',
+    );
+    expect(retain).not.toBeNull();
+    await act(async () => {
+      retain?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(setVoiceActivationRetainSamples).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the could-not-disable alert when turning off fails", async () => {
+    // A failed stop must be reported: the worker may still be listening even
+    // though the switch shows off.
+    setPrefs({ voiceActivationEnabled: true });
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      new Error("the microphone is busy"),
+    );
+    openDialog();
+    const toggle = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_enabled input[type="checkbox"]',
+    );
+    expect(toggle?.checked).toBe(true);
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Voice activation could not be turned off",
+    );
+  });
+
+  it("keeps the stop warning when the user leaves Settings and returns", async () => {
+    // The saved preference is off while the microphone may still be listening,
+    // so the warning cannot live in the panel's own state and vanish with it.
+    setPrefs({ voiceActivationEnabled: true });
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      new Error("the microphone is busy"),
+    );
+    openDialog();
+    const toggle = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_enabled input[type="checkbox"]',
+    );
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Voice activation could not be turned off",
+    );
+
+    // Leave the screen entirely and come back with a fresh root.
+    act(() => root.unmount());
+    root = createRoot(container);
+    openDialog();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "Voice activation could not be turned off",
+    );
+  });
+
+  it("offers a retry that asks to stop again after a second stop fails", async () => {
+    // The off preference is already saved when the second stop fails, so the
+    // switch reads off and its next click asks to enable. The alert must offer
+    // a way to ask for a stop, not leave the person clicking "on".
+    setPrefs({ voiceActivationEnabled: true });
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      new Error("the microphone is busy"),
+    );
+    openDialog();
+    const toggle = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_enabled input[type="checkbox"]',
+    );
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    const retry = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Retry stopping",
+    );
+    expect(retry).toBeDefined();
+    vi.mocked(setVoiceActivationEnabled).mockClear();
+    await act(async () => {
+      retry?.click();
+      await Promise.resolve();
+    });
+    expect(setVoiceActivationEnabled).toHaveBeenCalledWith(false);
+  });
+
+  it("reports a stopped microphone when only the setting failed to save", async () => {
+    // The stop succeeded and the write failed, so the microphone is off. The
+    // alert must not claim it may still be listening.
+    setPrefs({ voiceActivationEnabled: true });
+    vi.mocked(setVoiceActivationEnabled).mockRejectedValueOnce(
+      Object.assign(new Error("disk full"), {
+        [VOICE_ACTIVATION_STOPPED_FLAG]: true,
+      }),
+    );
+    openDialog();
+    const toggle = document.querySelector<HTMLInputElement>(
+      '#setting-voice_activation_enabled input[type="checkbox"]',
+    );
+    expect(toggle?.checked).toBe(true);
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    const text = document.querySelector('[role="dialog"]')?.textContent;
+    expect(text).toContain(
+      "Voice activation stopped listening, but the change was not saved",
+    );
+    expect(text).not.toContain("could not be turned off");
+  });
+
+  // The behavior setters are the same fire-and-forget pattern as the
+  // recordings toggle, reached through a different control, so each must
+  // attach a catch too.
+  const expectBehaviorToggleToCatch = async (
+    setter: { mockReturnValueOnce: (value: Promise<void>) => unknown },
+    settingKey: string,
+  ) => {
+    const rejecting = Promise.reject(new Error("preference write failed"));
+    // Handle it for the runner first, then observe the catch the production
+    // setter attaches to the same promise.
+    rejecting.catch(() => undefined);
+    const catchSpy = vi.spyOn(rejecting, "catch");
+    setter.mockReturnValueOnce(rejecting);
+    setPrefs({ voiceActivationEnabled: true });
+    openDialog();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const toggle = document.querySelector<HTMLInputElement>(
+      `#setting-${settingKey} input[type="checkbox"]`,
+    );
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(catchSpy).toHaveBeenCalled();
+  };
+
+  it("handles a rejected visual-feedback toggle instead of leaking it", async () => {
+    await expectBehaviorToggleToCatch(
+      vi.mocked(setVoiceActivationVisualFeedback),
+      "voice_activation_visual_feedback",
+    );
+  });
+
+  it("handles a rejected audible-feedback toggle instead of leaking it", async () => {
+    await expectBehaviorToggleToCatch(
+      vi.mocked(setVoiceActivationAudibleFeedback),
+      "voice_activation_audible_feedback",
+    );
+  });
+
+  // The recordings section is stacked in the dialog rather than behind a tab.
+  const openRecordingsTab = () => openDialog();
+
+  const lastSnackbar = () =>
+    vi.mocked(showSnackbar).mock.calls.at(-1) as
+      [string, { action?: { label: string; onClick: () => void } }] | undefined;
+
+  it("offers undo after removing a saved recording", async () => {
+    vi.mocked(deleteVoiceActivationSample).mockResolvedValueOnce(true);
+    setPrefs({
+      voiceActivationEnabled: true,
+      voiceActivationSamples: JSON.stringify([
+        {
+          id: "clip-1",
+          kind: "start",
+          durationMs: 1200,
+          createdAt: 0,
+          detected: true,
+        },
+      ]),
+    });
+    openRecordingsTab();
+    const remove = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Delete start recording"]',
+    );
+    expect(remove).not.toBeNull();
+    await act(async () => {
+      remove?.click();
+    });
+    const snackbar = lastSnackbar();
+    expect(snackbar?.[0]).toBe(
+      "Recording removed. Undo available for 5 seconds.",
+    );
+    expect(snackbar?.[1].action?.label).toBe("Undo");
+    await act(async () => {
+      snackbar?.[1].action?.onClick();
+      await Promise.resolve();
+    });
+    expect(undoVoiceActivationSampleDeletes).toHaveBeenCalledWith(["clip-1"]);
+  });
+
+  it("offers one undo for a bulk removal", async () => {
+    vi.mocked(clearVoiceActivationSamples).mockResolvedValueOnce([
+      "clip-1",
+      "clip-2",
+    ]);
+    setPrefs({
+      voiceActivationEnabled: true,
+      voiceActivationSamples: JSON.stringify([
+        {
+          id: "clip-1",
+          kind: "start",
+          durationMs: 1200,
+          createdAt: 0,
+          detected: true,
+        },
+        {
+          id: "clip-2",
+          kind: "stop",
+          durationMs: 900,
+          createdAt: 0,
+          detected: true,
+        },
+      ]),
+    });
+    openRecordingsTab();
+    const deleteAll = Array.from(
+      document.querySelectorAll<HTMLButtonElement>("button"),
+    ).find((node) => node.textContent?.includes("Delete all"));
+    expect(deleteAll).toBeDefined();
+    await act(async () => {
+      deleteAll?.click();
+    });
+    const confirm = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ).find((node) => node.textContent === "Delete recordings");
+    expect(confirm).toBeDefined();
+    await act(async () => {
+      confirm?.click();
+      await Promise.resolve();
+    });
+    const snackbar = lastSnackbar();
+    expect(snackbar?.[0]).toBe(
+      "Recordings removed. Undo available for 5 seconds.",
+    );
+    await act(async () => {
+      snackbar?.[1].action?.onClick();
+      await Promise.resolve();
+    });
+    expect(undoVoiceActivationSampleDeletes).toHaveBeenCalledWith([
+      "clip-1",
+      "clip-2",
+    ]);
+  });
+});

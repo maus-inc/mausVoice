@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>mausVoice · UI Preview &amp; Specs</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        background-color: var(--app-palette-level0, #0c0c0d);
+      }
+      @media (prefers-color-scheme: light) {
+        body {
+          background-color: var(--app-palette-level0, #f3f4f6);
+        }
+      }
+      html[data-mui-color-scheme="dark"] body {
+        background-color: var(--app-palette-level0, #0c0c0d);
+      }
+      html[data-mui-color-scheme="light"] body {
+        background-color: var(--app-palette-level0, #f3f4f6);
+      }
+    </style>
+    <script>
+      // Keep this key and selector aligned with THEME_MODE_STORAGE_KEY and
+      // THEME_COLOR_SCHEME_SELECTOR in src/theme.ts.
+      (function () {
+        var stored;
+        try {
+          // Read the legacy key as a fallback without migrating it here. The
+          // guarded MUI storage manager reads the same fallback after mount;
+          // writing during bootstrap would bypass the local-data clear gate.
+          stored = localStorage.getItem("mui-mode");
+          if (stored !== "light" && stored !== "dark" && stored !== "system") {
+            var legacy = localStorage.getItem("mode");
+            if (
+              legacy === "light" ||
+              legacy === "dark" ||
+              legacy === "system"
+            ) {
+              stored = legacy;
+            }
+          }
+        } catch {
+          stored = null;
+        }
+
+        var mode =
+          stored === "light" || stored === "dark" || stored === "system"
+            ? stored
+            : "system";
+        var resolved = mode;
+        if (mode === "system") {
+          var prefersDark = window.matchMedia
+            ? window.matchMedia("(prefers-color-scheme: dark)").matches
+            : true;
+          resolved = prefersDark ? "dark" : "light";
+        }
+
+        document.documentElement.dataset.muiColorScheme = resolved;
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

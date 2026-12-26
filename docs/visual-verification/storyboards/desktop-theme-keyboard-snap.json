@@ -1,0 +1,48 @@
+{
+  "name": "desktop-theme-keyboard-snap",
+  "url": "http://127.0.0.1:1420/",
+  "colorScheme": "light",
+  "reducedMotion": "no-preference",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36",
+  "viewport": {
+    "width": 1000,
+    "height": 640
+  },
+  "deviceScaleFactor": 1,
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "steps": [
+    {
+      "action": "subtitle",
+      "text": "Start: light. Keyboard choice must snap, not animate"
+    },
+    {
+      "action": "click",
+      "selector": "button[aria-label=\"Theme settings\"]",
+      "ms": 500
+    },
+    {
+      "action": "press",
+      "key": "ArrowDown"
+    },
+    {
+      "action": "press",
+      "key": "ArrowDown"
+    },
+    {
+      "action": "subtitle",
+      "text": "Keyboard: ArrowDown to Dark, then Enter. No animation"
+    },
+    {
+      "action": "press",
+      "key": "Enter",
+      "waitMs": 900
+    },
+    {
+      "action": "screenshot",
+      "label": "dark-after-keyboard"
+    }
+  ]
+}

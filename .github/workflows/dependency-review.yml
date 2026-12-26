@@ -1,0 +1,47 @@
+name: Dependency Review
+
+on:
+  pull_request:
+permissions: {}
+
+# trigger-manual: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Review dependency changes
+    runs-on: ubuntu-latest
+    # Read-only: the action reads the dependency graph diff for the pull request
+    # and fails the check on a vulnerable addition. It does not need to write to
+    # the pull request, and a pull_request run must not hold a write scope.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The action reads the API, not the checkout, so there is no checkout here.
+      # A repository with the dependency graph disabled cannot answer the query
+      # the action makes; without this probe the check fails with an opaque
+      # "Forbidden" that looks like a code problem. Fail closed with the setting
+      # named instead.
+      - name: Require the dependency graph
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" >/dev/null 2>&1; then
+            echo "::error::The dependency graph is not enabled for $GITHUB_REPOSITORY, so this pull request cannot be compared. Enable Settings -> Security -> Dependency graph and re-run. This is a repository setting, not a code change; the check fails closed rather than reporting a pass it did not earn."
+            exit 1
+          fi
+      - name: Dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          # Fail on a newly introduced high or critical advisory. The job reads
+          # the repository's dependency graph, which must be enabled in settings;
+          # the audit notes record that prerequisite.
+          fail-on-severity: high
+          # A pull request from a fork has no write token, so the action cannot
+          # post a summary comment there. Keep the same behaviour everywhere so
+          # the check does not change shape by source.
+          comment-summary-in-pr: never

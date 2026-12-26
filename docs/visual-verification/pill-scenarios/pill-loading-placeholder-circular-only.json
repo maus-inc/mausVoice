@@ -1,0 +1,40 @@
+{
+  "name": "pill-loading-placeholder-circular-only",
+  "description": "Placeholder capture for the Appearance pill loading indicator choice. Circular only: the circular arc alone, looping. Recorded from the real GTK pill; the placeholder is cut from the raw frames with the background removed.",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 320,
+    "height": 200,
+    "scale": 2
+  },
+  "fps": 30,
+  "tailMs": 0,
+  "steps": [
+    {
+      "caption": "Placeholder, circular-only",
+      "label": "placeholder-circular-only",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "persistent"
+        },
+        {
+          "type": "loading_indicator",
+          "style": "circular-only"
+        },
+        {
+          "type": "stage_text",
+          "text": "Transcribing"
+        },
+        {
+          "type": "phase",
+          "phase": "loading"
+        }
+      ],
+      "holdMs": 4000
+    }
+  ]
+}

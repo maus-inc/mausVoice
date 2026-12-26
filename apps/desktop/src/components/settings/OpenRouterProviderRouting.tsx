@@ -1,10 +1,7 @@
-import AddIcon from "@mui/icons-material/Add";
-import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
-import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
-import CloseIcon from "@mui/icons-material/Close";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import { ArrowDown, ArrowUp, ChevronDown, Plus, X } from "lucide-react";
 import {
   Box,
+  Button,
   Checkbox,
   Collapse,
   FormControl,
@@ -21,17 +18,150 @@ import {
 } from "@mui/material";
 import { OpenRouterProviderRouting as ProviderRoutingType } from "@maus-inc/types";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
 import {
   getOpenRouterConfigForKey,
   loadOpenRouterProviders,
   updateOpenRouterProviderRouting,
 } from "../../actions/openrouter.actions";
+import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 import { useAppStore } from "../../store";
+import { cssTransition, duration } from "../../styles/motion";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+
+const useReducedCollapseTimeout = (): number | "auto" =>
+  usePrefersReducedMotion() ? 0 : "auto";
 
 type OpenRouterProviderRoutingProps = {
   apiKeyId: string;
   disabled?: boolean;
+};
+
+const ProviderOrderRow = ({
+  providerName,
+  isFirst,
+  isLast,
+  onMoveUp,
+  onMoveDown,
+  onRemove,
+}: {
+  providerName: string;
+  isFirst: boolean;
+  isLast: boolean;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onRemove: () => void;
+}) => {
+  const intl = useIntl();
+  return (
+    <Paper
+      variant="outlined"
+      sx={{
+        px: 1.5,
+        py: 0.75,
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+      }}
+    >
+      <Stack direction="row" spacing={0.25}>
+        <IconButton
+          size="small"
+          aria-label={intl.formatMessage({ defaultMessage: "Move up" })}
+          disabled={isFirst}
+          onClick={onMoveUp}
+          sx={{ p: 0.25 }}
+        >
+          <ArrowUp size={20} strokeWidth={1.9} />
+        </IconButton>
+        <IconButton
+          size="small"
+          aria-label={intl.formatMessage({ defaultMessage: "Move down" })}
+          disabled={isLast}
+          onClick={onMoveDown}
+          sx={{ p: 0.25 }}
+        >
+          <ArrowDown size={20} strokeWidth={1.9} />
+        </IconButton>
+      </Stack>
+      <Typography variant="body2" sx={{ flex: 1 }}>
+        {providerName}
+      </Typography>
+      <IconButton
+        size="small"
+        aria-label={intl.formatMessage({ defaultMessage: "Remove provider" })}
+        onClick={onRemove}
+        sx={{ p: 0.25 }}
+      >
+        <X size={20} strokeWidth={1.9} />
+      </IconButton>
+    </Paper>
+  );
+};
+
+const ProviderAddControl = ({
+  hasLoadedProviders,
+  providersStatus,
+  availableToAdd,
+  onAddProvider,
+}: {
+  hasLoadedProviders: boolean;
+  providersStatus: "idle" | "loading" | "success" | "error";
+  availableToAdd: Array<{ slug: string; name: string }>;
+  onAddProvider: (slug: string) => void;
+}) => {
+  const intl = useIntl();
+  const barSx = useSkeletonBarSx();
+  if (!hasLoadedProviders && providersStatus === "loading") {
+    return (
+      <Box
+        role="status"
+        aria-busy="true"
+        aria-label={intl.formatMessage({ defaultMessage: "Loading providers" })}
+        data-testid="openrouter-providers-skeleton"
+        sx={{ ...barSx, width: 200, height: 40, borderRadius: 1.5 }}
+      />
+    );
+  }
+  if (!hasLoadedProviders && providersStatus === "error") {
+    return (
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+        <Typography variant="body2" color="text.secondary" role="status">
+          <FormattedMessage defaultMessage="Couldn't load providers." />
+        </Typography>
+        <Button size="small" onClick={() => void loadOpenRouterProviders()}>
+          <FormattedMessage defaultMessage="Try again" />
+        </Button>
+      </Stack>
+    );
+  }
+  if (availableToAdd.length === 0) return null;
+  return (
+    <FormControl size="small" sx={{ minWidth: 200 }}>
+      <InputLabel id="add-provider-label">
+        <FormattedMessage defaultMessage="Add provider" />
+      </InputLabel>
+      <Select
+        labelId="add-provider-label"
+        value=""
+        label={<FormattedMessage defaultMessage="Add provider" />}
+        onChange={(e) => onAddProvider(e.target.value)}
+        startAdornment={
+          <Plus
+            size={20}
+            strokeWidth={1.9}
+            style={{ marginRight: 4, flexShrink: 0 }}
+          />
+        }
+      >
+        {availableToAdd.map((provider) => (
+          <MenuItem key={provider.slug} value={provider.slug}>
+            {provider.name}
+          </MenuItem>
+        ))}
+      </Select>
+    </FormControl>
+  );
 };
 
 export const OpenRouterProviderRouting = ({
@@ -40,6 +170,7 @@ export const OpenRouterProviderRouting = ({
 }: OpenRouterProviderRoutingProps) => {
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const collapseTimeout = useReducedCollapseTimeout();
 
   // Get providers from state
   const providers = useAppStore((state) => state.settings.openRouterProviders);
@@ -171,6 +302,10 @@ export const OpenRouterProviderRouting = ({
     <Box sx={{ mt: 1.5 }}>
       {/* Collapsed header */}
       <Box
+        component="button"
+        type="button"
+        disabled={disabled}
+        aria-expanded={expanded}
         onClick={handleToggleExpand}
         sx={{
           display: "flex",
@@ -179,6 +314,23 @@ export const OpenRouterProviderRouting = ({
           cursor: disabled ? "default" : "pointer",
           opacity: disabled ? 0.5 : 1,
           py: 0.5,
+          px: 0,
+          border: 0,
+          background: "transparent",
+          font: "inherit",
+          textAlign: "left",
+          borderRadius: 1,
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+            outlineOffset: 2,
+          },
+          // The chevron rests muted and lifts to the title's tone on hover, so
+          // the header answers the pointer. Without the resting colour it would
+          // inherit `text.primary` and the hover rule would change nothing.
+          "& .expand-icon": {
+            color: disabled ? "action.disabled" : "text.secondary",
+          },
           "&:hover": {
             "& .expand-icon": {
               color: disabled ? "action.disabled" : "text.primary",
@@ -186,12 +338,12 @@ export const OpenRouterProviderRouting = ({
           },
         }}
       >
-        <ExpandMoreIcon
+        <ChevronDown
           className="expand-icon"
-          fontSize="small"
-          color="action"
-          sx={{
-            transition: "transform 0.2s ease",
+          size={20}
+          strokeWidth={1.9}
+          style={{
+            transition: cssTransition("transform", duration.base),
             transform: expanded ? "rotate(180deg)" : "rotate(0deg)",
           }}
         />
@@ -218,7 +370,7 @@ export const OpenRouterProviderRouting = ({
       </Box>
 
       {/* Expanded content */}
-      <Collapse in={expanded}>
+      <Collapse in={expanded} timeout={collapseTimeout}>
         <Paper
           variant="outlined"
           sx={{
@@ -254,72 +406,25 @@ export const OpenRouterProviderRouting = ({
               {providerOrder.length > 0 && (
                 <Stack spacing={0.5} sx={{ mb: 1.5 }}>
                   {providerOrder.map((provider, index) => (
-                    <Paper
+                    <ProviderOrderRow
                       key={provider}
-                      variant="outlined"
-                      sx={{
-                        px: 1.5,
-                        py: 0.75,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 1,
-                      }}
-                    >
-                      <Stack direction="row" spacing={0.25}>
-                        <IconButton
-                          size="small"
-                          disabled={index === 0}
-                          onClick={() => handleMoveProvider(index, "up")}
-                          sx={{ p: 0.25 }}
-                        >
-                          <ArrowUpwardIcon fontSize="small" />
-                        </IconButton>
-                        <IconButton
-                          size="small"
-                          disabled={index === providerOrder.length - 1}
-                          onClick={() => handleMoveProvider(index, "down")}
-                          sx={{ p: 0.25 }}
-                        >
-                          <ArrowDownwardIcon fontSize="small" />
-                        </IconButton>
-                      </Stack>
-                      <Typography variant="body2" sx={{ flex: 1 }}>
-                        {getProviderName(provider)}
-                      </Typography>
-                      <IconButton
-                        size="small"
-                        onClick={() => handleRemoveProvider(index)}
-                        sx={{ p: 0.25 }}
-                      >
-                        <CloseIcon fontSize="small" />
-                      </IconButton>
-                    </Paper>
+                      providerName={getProviderName(provider)}
+                      isFirst={index === 0}
+                      isLast={index === providerOrder.length - 1}
+                      onMoveUp={() => handleMoveProvider(index, "up")}
+                      onMoveDown={() => handleMoveProvider(index, "down")}
+                      onRemove={() => handleRemoveProvider(index)}
+                    />
                   ))}
                 </Stack>
               )}
 
-              {availableToAdd.length > 0 && (
-                <FormControl size="small" sx={{ minWidth: 200 }}>
-                  <InputLabel id="add-provider-label">
-                    <FormattedMessage defaultMessage="Add provider" />
-                  </InputLabel>
-                  <Select
-                    labelId="add-provider-label"
-                    value=""
-                    label={<FormattedMessage defaultMessage="Add provider" />}
-                    onChange={(e) => handleAddProvider(e.target.value)}
-                    startAdornment={
-                      <AddIcon fontSize="small" sx={{ mr: 0.5 }} />
-                    }
-                  >
-                    {availableToAdd.map((provider) => (
-                      <MenuItem key={provider.slug} value={provider.slug}>
-                        {provider.name}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              )}
+              <ProviderAddControl
+                hasLoadedProviders={providers.length > 0}
+                providersStatus={providersStatus}
+                availableToAdd={availableToAdd}
+                onAddProvider={handleAddProvider}
+              />
             </Box>
 
             {/* Allow Fallbacks */}

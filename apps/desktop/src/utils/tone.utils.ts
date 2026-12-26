@@ -1,15 +1,39 @@
 import { Nullable, Tone } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getIntl } from "../i18n/intl";
+import type { ToneSnapshot } from "./dictation-style.utils";
 import { AppState } from "../state/app.state";
 import { getEffectiveStylingMode } from "./feature.utils";
 import { getMyUser, getMyUserPreferences } from "./user.utils";
 
-export const POLISHED_TONE_ID = "default";
-export const VERBATIM_TONE_ID = "verbatim";
-export const EMAIL_TONE_ID = "email";
-export const CHAT_TONE_ID = "chat";
-export const FORMAL_TONE_ID = "formal";
+import {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  CONCISE_TONE_ID,
+  EMAIL_TONE_ID,
+  FORMAL_TONE_ID,
+  LOCAL_CASUAL_TONE_ID,
+  LOCAL_CLEAN_TONE_ID,
+  LOCAL_CUSTOM_TONE_ID,
+  LOCAL_PROFESSIONAL_TONE_ID,
+  LOCAL_STANDARD_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+  VERBATIM_TONE_ID,
+} from "./tone-ids";
+
+export {
+  BULLETS_TONE_ID,
+  CHAT_TONE_ID,
+  CONCISE_TONE_ID,
+  EMAIL_TONE_ID,
+  FORMAL_TONE_ID,
+  NOTES_TONE_ID,
+  POLISHED_TONE_ID,
+  PROMPT_TONE_ID,
+  VERBATIM_TONE_ID,
+};
 
 export const getDefaultSystemTones = (): Tone[] => {
   const intl = getIntl();
@@ -140,6 +164,170 @@ Do NOT use em-dash symbols (—) in your response.
       createdAt: 0,
       sortOrder: 4,
     },
+    {
+      id: PROMPT_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Prompt" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Turn a rambling dictation into a concise, intent-preserving prompt.",
+      }),
+      promptTemplate: `
+Rewrite the speaker's rambling or fragmented dictation as a concise, self-contained prompt that is ready to paste into an AI assistant.
+The prompt is simply the task the speaker wants done, phrased as a direct instruction or request: return that task content itself and nothing else.
+Never return a description of the prompt, an instruction to write one (e.g. "Write a prompt that..."), or an explanation of your edits.
+Do not add references to the transcript, the speaker, an AI assistant, or this being a prompt; those words may appear only when they are part of the task the speaker dictated.
+If the dictation is already phrased as a command or request, keep it as that command, only cleaned up.
+Preserve the speaker's intent, constraints, important names, numbers, and requested action.
+Return one to three sentences. Do not invent details or add a greeting.
+If the input is already concise, make only the smallest necessary cleanup.
+Do NOT use em-dash symbols (—) in your response.
+      `.trim(),
+      category: "prompt",
+      outputLength: "1–3 sentences",
+      exampleInputOutput: [
+        "Input: Hey so, um, can you summarize the key points of this Q3 report? Like under one page, and, uh, I need it by tomorrow morning.\nOutput: Summarize the key points of this Q3 report in under one page by tomorrow morning.",
+        "Input: Fix the login bug, it, uh, just kicks people out every time they, like, switch apps.\nOutput: Fix the login bug that logs users out every time they switch apps.",
+      ].join("\n\n"),
+      isSystem: true,
+      createdAt: 0,
+      sortOrder: 5,
+    },
+    {
+      id: BULLETS_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Bullets" }),
+      description: intl.formatMessage({
+        defaultMessage: "Organize the dictation into clear, scannable bullets.",
+      }),
+      promptTemplate: `
+Rewrite the transcript as a clear bulleted list.
+Keep every meaningful idea and preserve the speaker's intent. Use nested bullets only when they clarify structure.
+Remove filler, repetitions, and false starts. Do not add facts or an introductory sentence.
+      `.trim(),
+      category: "formatting",
+      outputLength: "one bullet per idea",
+      isSystem: true,
+      createdAt: 0,
+      sortOrder: 6,
+    },
+    {
+      id: CONCISE_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Concise" }),
+      description: intl.formatMessage({
+        defaultMessage: "Say the same thing with fewer, sharper words.",
+      }),
+      promptTemplate: `
+Rewrite the transcript to be direct and concise while preserving all important meaning and intent.
+Remove filler, repetition, hedging, and unnecessary words. Do not omit decisions, requirements, or qualifiers.
+Do not add information or change the speaker's tone more than necessary.
+      `.trim(),
+      category: "writing",
+      outputLength: "as short as possible without losing meaning",
+      isSystem: true,
+      createdAt: 0,
+      sortOrder: 7,
+    },
+    {
+      id: NOTES_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Notes" }),
+      description: intl.formatMessage({
+        defaultMessage: "Capture organized notes, decisions, and next steps.",
+      }),
+      promptTemplate: `
+Turn the transcript into useful notes.
+Group related ideas, preserve decisions and important details, and include action items when the speaker states them.
+Use short headings or bullets when helpful. Never invent a decision or task that was not dictated.
+      `.trim(),
+      category: "notes",
+      outputLength: "compact structured notes",
+      isSystem: true,
+      createdAt: 0,
+      sortOrder: 8,
+    },
+    {
+      id: LOCAL_STANDARD_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local standard" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up the dictation on this computer and format it as prose.",
+      }),
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer. Cleans up speech, spelling, grammar and punctuation, then formats the result as prose. No provider request is made.",
+      }),
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 9,
+    },
+    {
+      id: LOCAL_CLEAN_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local cleanup" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Fix speech, spelling and grammar on this computer without changing the wording.",
+      }),
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer. Fixes speech, spelling and grammar but keeps your wording and does not rewrite sentences.",
+      }),
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 10,
+    },
+    {
+      id: LOCAL_CASUAL_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local casual" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up a message on this computer and keep it casual and short.",
+      }),
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer. Cleans up the dictation and formats it as a casual chat message.",
+      }),
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 11,
+    },
+    {
+      id: LOCAL_PROFESSIONAL_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local professional" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Clean up the dictation on this computer in a professional register.",
+      }),
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer. Cleans up the dictation, expands contractions and rewrites casual wording in a professional register.",
+      }),
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 12,
+    },
+    {
+      id: LOCAL_CUSTOM_TONE_ID,
+      name: intl.formatMessage({ defaultMessage: "Local custom" }),
+      description: intl.formatMessage({
+        defaultMessage:
+          "Your own on-device style. Change its options in AI post processing settings.",
+      }),
+      promptTemplate: intl.formatMessage({
+        defaultMessage:
+          "Runs on this computer with the cleanup, register and format options you choose in AI post processing settings.",
+      }),
+      category: "local",
+      isSystem: true,
+      isLocalStyle: true,
+      createdAt: 0,
+      sortOrder: 13,
+    },
     ...getDeprecatedSystemTones(),
   ];
 };
@@ -242,15 +430,56 @@ export const getToneById = (
   return getRec(state.toneById, id) ?? null;
 };
 
+/**
+ * Whether a style runs on this machine. A synthesized local profile and a
+ * built-in local style both promise that, so a take that captured one must not
+ * reach a provider.
+ */
+export const isLocalStyleTone = (
+  tone: Nullable<Pick<Tone, "localProfileId" | "isLocalStyle">>,
+): boolean => Boolean(tone?.localProfileId) || tone?.isLocalStyle === true;
+
+const toneKind = (tone: Nullable<Tone>): ToneSnapshot["kind"] => {
+  if (tone === null) return "missing";
+  return isLocalStyleTone(tone) ? "local" : "cloud";
+};
+
+/** The tone's id and what it named, captured at one instant. */
+export const toneSnapshot = (
+  state: AppState,
+  id: Nullable<string>,
+): ToneSnapshot => {
+  return {
+    id: id ?? null,
+    kind: toneKind(getToneById(state, id)),
+  };
+};
+
+/**
+ * Whether a tone can be opened in the prompt editor. A local profile is
+ * synthesized from preferences and has no prompt or database row, so editing
+ * it through the tone editor would write to nothing. It is edited in the local
+ * profiles panel instead.
+ */
+export const isToneReadOnly = (
+  tone: Pick<Tone, "isSystem" | "isGlobal" | "localProfileId">,
+): boolean => Boolean(tone.isSystem || tone.isGlobal || tone.localProfileId);
+
 export type TemplateToneConfig = {
   kind: "template";
   promptTemplate: string;
   systemPromptTemplate?: string;
+  category?: string;
+  outputLength?: string;
+  exampleInputOutput?: string;
 };
 
 export type StyleToneConfig = {
   kind: "style";
   stylePrompt: string;
+  category?: string;
+  outputLength?: string;
+  exampleInputOutput?: string;
 };
 
 export type ToneConfig = TemplateToneConfig | StyleToneConfig;
@@ -261,31 +490,49 @@ const toneToConfig = (tone: Tone): ToneConfig => {
       kind: "template",
       promptTemplate: tone.promptTemplate,
       systemPromptTemplate: tone.systemPromptTemplate,
+      category: tone.category,
+      outputLength: tone.outputLength,
+      exampleInputOutput: tone.exampleInputOutput,
     };
   }
 
   return {
     kind: "style",
     stylePrompt: tone.promptTemplate,
+    category: tone.category,
+    outputLength: tone.outputLength,
+    exampleInputOutput: tone.exampleInputOutput,
   };
 };
+
+/** The style a dictation takes when the caller named none. */
+const DEFAULT_TONE_ID = "default";
+
+/**
+ * The tone a request actually styles with. A request that names no tone takes
+ * the default one, the same way `getToneConfig` reads it, while a tone that is
+ * named and missing stays missing so a caller can report it rather than
+ * silently styling with a different one.
+ */
+export const resolveEffectiveToneId = (id: Nullable<string>): string =>
+  id ?? DEFAULT_TONE_ID;
 
 export const getToneConfig = (
   state: AppState,
   id: Nullable<string>,
-): ToneConfig => {
-  const tone = getToneById(state, id) ?? getToneById(state, "default");
-  if (!tone) {
-    throw new Error("Default tone not found in state");
-  }
-  return toneToConfig(tone);
+): ToneConfig | null => {
+  // Only an unnamed request takes the default. A named tone that is missing
+  // answers null, because styling with a different style than the one asked
+  // for is a substitution the caller has to report rather than make.
+  const tone = getToneById(state, id ?? DEFAULT_TONE_ID);
+  return tone ? toneToConfig(tone) : null;
 };
 
 export const getActiveManualToneIds = (state: AppState): string[] => {
   const user = getMyUser(state);
   const toneIds = user?.activeToneIds ?? [];
   const validToneIds = toneIds.filter((id) => Boolean(getToneById(state, id)));
-  return validToneIds.length > 0 ? validToneIds : ["default"];
+  return validToneIds.length > 0 ? validToneIds : [DEFAULT_TONE_ID];
 };
 
 export const getManuallySelectedToneId = (state: AppState): string => {
@@ -298,7 +545,7 @@ export const getManuallySelectedToneId = (state: AppState): string => {
     return tone.id;
   }
 
-  return activeIds.at(0) || "default";
+  return activeIds.at(0) || DEFAULT_TONE_ID;
 };
 
 const toneGroupOrder = (tone: Tone): number => {
@@ -341,3 +588,20 @@ export const getToneIdToUse = (
     return opts?.currentAppToneId ?? null;
   }
 };
+
+/**
+ * The manual style the live selection names right now, captured with what it
+ * named.
+ *
+ * The start seed and the stop snapshot both read this, and it reads the same
+ * live selection the pill names, so the style on screen is the style a take
+ * opens and closes with. Nothing may derive the recording's style from a second
+ * source.
+ */
+export const snapshotLiveManualTone = (state: AppState): ToneSnapshot =>
+  toneSnapshot(
+    state,
+    getToneIdToUse(state, {
+      currentAppToneId: null,
+    }),
+  );

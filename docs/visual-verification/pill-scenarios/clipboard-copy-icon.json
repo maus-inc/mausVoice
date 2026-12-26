@@ -1,0 +1,68 @@
+{
+  "name": "pill-clipboard-copy-icon",
+  "description": "The clipboard-fallback toast on a Hidden pill: an icon-only Copy button, then the checkmark that confirms the click, then the toast dismissing itself.",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 480,
+    "height": 220,
+    "scale": 1.25
+  },
+  "fps": 30,
+  "tailMs": 700,
+  "steps": [
+    {
+      "caption": "Hidden pill notices a copied transcript with an icon-only Copy button",
+      "label": "01-copy-icon",
+      "send": [
+        {
+          "type": "visibility",
+          "visibility": "hidden"
+        },
+        {
+          "type": "phase",
+          "phase": "idle"
+        },
+        {
+          "type": "toast",
+          "message": "Copied to clipboard",
+          "toast_type": "info",
+          "duration": 4.5,
+          "action": "copy_transcript_to_clipboard#one",
+          "action_label": "Copy"
+        }
+      ],
+      "levelsMs": 1600
+    },
+    {
+      "caption": "After the click the button becomes a checkmark",
+      "label": "02-checkmark",
+      "send": [
+        {
+          "type": "dismiss_toast"
+        },
+        {
+          "type": "toast",
+          "message": "Copied to clipboard",
+          "toast_type": "info",
+          "duration": 0.6,
+          "action": "copied_checkmark#two",
+          "action_label": "Copied"
+        }
+      ],
+      "levelsMs": 700
+    },
+    {
+      "caption": "The confirmation dismisses and the hidden pill leaves",
+      "label": "03-dismissed",
+      "send": [
+        {
+          "type": "dismiss_toast"
+        }
+      ],
+      "levelsMs": 1200
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+drift:
+  ignore:
+    - type: hardcoded-color
+      file: guide-markers.css
+      value: "3"
+      reason: "Ignored via PR #349"
+    - type: hardcoded-color
+      file: TipToaster.tsx
+      value: "1100"
+      reason: "Ignored via PR #394"
+    - type: hardcoded-color
+      file: TipToaster.tsx
+      value: "1100"
+      reason: "Ignored via PR #394"
+    - type: hardcoded-border-width
+      file: apps/desktop/src/components/settings/SettingRow.tsx
+      value: 2px
+      reason: "Ignored via PR #425"

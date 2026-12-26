@@ -1,7 +1,6 @@
 # mausVoice Homebrew tap
 
-A [Homebrew](https://brew.sh) tap that installs the **mausVoice** macOS app from
-the official GitHub Releases.
+A [Homebrew](https://brew.sh) tap that installs the stable **mausVoice** macOS app from the official GitHub Releases.
 
 ## Install
 
@@ -20,77 +19,61 @@ brew upgrade --cask mausvoice-desktop
 > (`maus-inc/homebrew-mausvoice`). The cask pulls the universal `.dmg` straight
 > from the `maus-inc/mausVoice` GitHub Releases page.
 
-## Version tracking (auto-resolve latest)
+## Stable releases only
 
-The cask uses a `livecheck` against
-`https://github.com/maus-inc/mausVoice/releases.atom`, which includes
-pre-releases. This means:
+The tap serves stable releases. The release workflow skips the cask jobs for a prerelease. The publishing job also re-reads the GitHub release and refuses to update the tap when the release is marked pre-release. A beta build reaches the app through the in-app beta update channel, not through Homebrew.
 
-- `brew livecheck mausvoice-desktop` and `brew outdated --cask` automatically
-  report the newest published release (including pre-releases).
-- The download URL is templated on the release `tag` and asset `version`. A
-  published cask is rendered from the repo template with the exact `version`,
-  `tag`, and `sha256` (see "How the tap is published" below) — it is not edited
-  by hand.
+There is no separate beta cask. A beta cask would need a second bundle identifier, a second asset name and a second set of install instructions, while the in-app channel already covers beta testers. The single stable cask is the simplest architecture that matches the release process.
 
-Why not fully "latest" URL: the release asset is named with its version
-(`mausVoice_<version>_universal.dmg`), and because every release is currently a
-pre-release, GitHub's `releases/latest` redirect 404s. Homebrew casks therefore
-need a concrete `version`; `livecheck` handles the "auto-detect latest" half.
+## Version tracking
 
-## How the tap is published (automated)
+The cask uses `strategy :github_latest`, which reads GitHub's latest non-prerelease release. `brew livecheck` discovers the newest stable upstream release. `brew outdated --cask` compares the installed version with the version in the published tap cask, so it reports an update only after the tap has moved. The download URL is templated on the release tag and the version.
 
-The `release.yml` workflow in `maus-inc/mausVoice` publishes the cask
-automatically on every release:
+## How the tap is published
 
-1. The `publish-cask` job downloads the freshly released macOS DMG and computes
-   its SHA-256.
-2. `scripts/ci/render-cask.mjs` stamps the `version`, the release `tag`, and the
-   `sha256` into the cask (source of truth lives here in `mausVoice`). It fails
-   if the rendered cask still contains `:no_check`, so a checksum-less cask is
-   never published.
-3. The job commits and pushes `Casks/mausvoice-desktop.rb` to this repository.
+The `release.yml` workflow in `maus-inc/mausVoice` publishes the cask after a stable release:
 
-It authenticates with the `RELEASE_TOKEN` secret (the same maintainer token the
-release job uses), so it must have `Contents: write` on
-`maus-inc/homebrew-mausvoice`.
+1. The `publish` job requires exactly one `mausVoice_<version>_universal.dmg` in the release artifacts and records its SHA-256.
+2. The `validate-cask` job renders the cask and runs `ruby -c`, `brew audit --cask --online`, `brew style`, `brew fetch`, `hdiutil verify`, a real install and uninstall in a throwaway app directory, and `brew livecheck`.
+3. The `publish-cask` job verifies the release is stable and latest, downloads the published DMG, and compares its SHA-256 with the build artifact.
+4. `scripts/ci/publish-cask.mjs` fetches the tap, refuses a downgrade or a different digest for the same version, writes the cask and this README, commits, pushes with retry, and reads the remote tip back to verify the result.
+
+The job authenticates with `RELEASE_TOKEN`, a PAT with `Contents: write` on `maus-inc/homebrew-mausvoice`. The token reaches git through an ephemeral credential helper, never a remote URL. The job checks the token's push permission before it downloads anything.
+
+The cask and this README live in `maus-inc/mausVoice` under `homebrew-mausvoice/`. That directory is the source of truth. Do not edit the files in this repository by hand; the next release overwrites them.
 
 ## First-time setup (one-off, manual)
 
-Create the tap repository and seed it with just this README; the `publish-cask`
-job adds `Casks/mausvoice-desktop.rb` (with a real checksum) on the first
-release:
+Create the tap repository and seed it with this README and an empty `Casks/` directory. Do not publish a cask from a prerelease. The first stable release creates it through `publish-cask.mjs`.
 
 ```bash
 git clone https://github.com/maus-inc/mausVoice.git && cd mausVoice
 git checkout <branch with homebrew-mausvoice/>
 cd homebrew-mausvoice
 git init -b main
-git add README.md
-git commit -m "Add mausVoice tap"
+mkdir -p Casks
+touch Casks/.gitkeep
+git add Casks/.gitkeep README.md
+git commit -m "Seed the mausvoice tap"
 git remote add origin https://github.com/maus-inc/homebrew-mausvoice.git
 git push -u origin main
 ```
 
-The cask is not committed here — it is rendered from the repo template on every
-release. `render-cask.mjs` refuses to emit a cask that still contains
-`:no_check`, so a checksum-less cask is never published.
+`prepareTap` accepts a tap with `README.md` and `Casks/`. The first stable release writes the cask, pins its checksum and replaces this README. Until then, `brew install --cask mausvoice-desktop` reports that the cask does not exist, which is the intended state for a tap that serves stable releases only.
 
-Verify (after the first release has published the cask):
+Verify after the first stable release has published the cask:
 
 ```bash
 brew tap maus-inc/mausvoice
 brew install --cask mausvoice-desktop
 brew audit --cask mausvoice-desktop
+brew livecheck --cask mausvoice-desktop
 ```
+
+The template in `homebrew-mausvoice/Casks/mausvoice-desktop.rb` is the source for the renderer. It is not published directly. The renderer replaces `{{tag}}`, requires a real `sha256`, and refuses `:no_check`, so a checksum-less cask is never published.
 
 ## Notes
 
-- The cask installs the **universal** build (`mausVoice_<version>_universal.dmg`),
-  which runs on both Apple silicon and Intel Macs.
-- The app is currently **unsigned / not notarized**. Gatekeeper shows an
-  "unidentified developer" warning on first launch; right-click the app and
-  choose **Open** to proceed. See the caveats in the cask.
-- There is no separate dev-channel artifact today (the `dev` channel is just
-  release cadence on the `main` branch), so there is no `-dev` cask. Add one
-  only if a distinct dev build with a different bundle identifier is published.
+- The cask installs the **universal** build (`mausVoice_<version>_universal.dmg`), which runs on both Apple silicon and Intel Macs.
+- The app is currently **unsigned / not notarized**. Gatekeeper shows an "unidentified developer" warning on first launch; right-click the app and choose **Open** to proceed. See the caveats in the cask.
+- `zap` removes app-specific data under `~/Library/` that carries the `com.mausinc.desktop` identifier. It does not remove the legacy `com.voquill.desktop` directory, which may belong to a separate installed app.

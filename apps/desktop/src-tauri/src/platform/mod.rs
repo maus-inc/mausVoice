@@ -28,6 +28,60 @@ pub enum PasteKeybindSupport {
     Global,
 }
 
+/// What starting the native overlay did.
+///
+/// `Started` is not "ready": the sidecar reports readiness through its own
+/// handshake, which runs off the event loop. A caller that needs the settled
+/// answer asks [`PillSurfaceStatus`] instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OverlayStart {
+    /// The overlay is running, or is starting and will report readiness itself.
+    Started,
+    /// The overlay cannot be used on this launch, for the stated reason.
+    Unavailable(crate::pill_process::PillFailure),
+}
+
+/// Which surface renders the recording and assistant pill on this launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum PillSurface {
+    /// The native pill renders the overlay.
+    Native,
+    /// No native pill. Reviews open in the composer window instead.
+    Composer,
+}
+
+/// The settled pill surface, with the reason when it is not native.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PillSurfaceStatus {
+    pub surface: PillSurface,
+    /// Why the native pill is not the surface, when it is not.
+    pub reason: Option<String>,
+}
+
+pub mod common;
+pub mod event_dispatch;
+pub mod latest_dispatch;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod process_pill;
+pub mod recording_ownership;
+
+// Deliberately not `cfg`-gated. The decision the Windows resume watcher makes
+// from a `PBT_POWERSETTINGCHANGE` payload is pure data, and no CI job runs
+// `cargo test` on Windows, so it lives where it is tested on every platform.
+pub mod power_broadcast;
+
+// HRESULT classification for optional Windows UIA text metadata is pure data,
+// so its expected-result tests run on every platform.
+pub mod uia_text_field;
+
+pub mod audio_stage;
+
+// The surfacing rule is pure data and is tested on every platform, so it is not
+// `cfg`-gated either.
+pub mod window_surface;
+
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "linux")]
@@ -113,12 +167,10 @@ pub use macos::supports_paste_keybinds;
 #[cfg(target_os = "windows")]
 pub use windows::supports_paste_keybinds;
 
-#[cfg(target_os = "linux")]
-pub use linux::overlay;
 #[cfg(target_os = "macos")]
 pub use macos::overlay;
-#[cfg(target_os = "windows")]
-pub use windows::overlay;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub use process_pill as overlay;
 
 #[cfg(target_os = "linux")]
 pub use linux::volume;
@@ -139,11 +191,50 @@ pub fn find_pid_by_window_title(title_substring: &str) -> Option<i32> {
     }
 }
 
+/// Put the dashboard on screen, finishing the surface directly when the
+/// platform call reports that the window never got there.
+///
+/// Every caller that must end with a visible dashboard goes through here. The
+/// platform call is the path that raises the window, and it can lose a race
+/// with the window manager mapping it, so a failure is followed by the shared
+/// tail: unminimize, show, focus, then the same on-screen verdict the platform
+/// adapters use. A window the person cannot see is not a state they can act on,
+/// so an error from here means both attempts failed and carries both reasons.
+pub fn surface_dashboard_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    match window::surface_main_window(window) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            log::warn!("Platform surface failed ({err}); finishing the surface directly");
+            window_surface::finish_surface(window)
+                .map_err(|tail| format!("{err}; the direct surface also failed: {tail}"))?;
+            // Windows needs one more check, because its platform path treats a
+            // minimized window as a failed surface and `IsIconic` reads the live
+            // state that the restore above has already changed. Linux reports a
+            // flag a later window state event writes, so it cannot prove anything
+            // here, and the Linux and macOS tails judge visibility alone.
+            #[cfg(target_os = "windows")]
+            if window.is_minimized().unwrap_or(false) {
+                return Err(format!(
+                    "{err}; the direct surface left the window minimized"
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
 pub mod app_info;
 
 pub mod audio;
 
+/// Why a device could not be opened, kept separate from "it is missing".
+pub mod mic_usage;
+
+/// What an error from a running capture stream means.
+pub mod stream_fault;
+
 pub mod paste_keybind;
+pub mod typing_tip;
 
 #[cfg(desktop)]
 pub mod keyboard;
@@ -181,7 +272,230 @@ impl SavedClipboard {
 }
 
 pub type LevelCallback = Arc<dyn Fn(Vec<f32>) + Send + Sync>;
-pub type ChunkCallback = Arc<dyn Fn(Vec<f32>) + Send + Sync>;
+/// Maximum PCM batch accepted by the live-audio event dispatcher.
+pub(crate) const MAX_CHUNK_EVENT_SAMPLES: usize = 256 * 1024;
+
+/// Receives a batch of samples plus the absolute index of the batch's first
+/// sample in the recording, so consumers can place audio on an absolute
+/// timeline instead of assuming every batch is contiguous.
+pub type ChunkCallback = Arc<dyn Fn(Vec<f32>, u64) + Send + Sync>;
+
+/// A native consumer of captured audio, called on the capture thread with the
+/// block, the absolute index of its first sample, and the sample rate the block
+/// was captured at.
+///
+/// Voice activation uses this to feed a recognition worker without routing idle
+/// microphone audio through React or Tauri events. It runs on the audio thread,
+/// so an implementation must only hand the block to a bounded queue and must not
+/// block, allocate heavily, or run inference.
+///
+/// One block handed to a native tap. Carries the sink's generation and whether a
+/// recording was subscribed when the block was captured, so a consumer can tell a
+/// rebuilt device apart from a continuous stream, and can exclude audio that
+/// belonged to a recording. The rate travels with every block because the capture
+/// device can be reopened under a long-lived tap.
+pub struct AudioTapBlock<'a> {
+    /// The delivered samples.
+    pub samples: &'a [f32],
+    /// Absolute index of the first sample on the sink's timeline.
+    pub offset: u64,
+    /// The sink's capture rate.
+    pub rate: u32,
+    /// The sink's generation, bumped each time the sink is rebuilt.
+    pub generation: u64,
+    /// True when a recording was subscribed when this block was captured.
+    pub recording: bool,
+}
+
+pub type AudioTap = Arc<dyn Fn(&AudioTapBlock<'_>) + Send + Sync>;
+
+/// The pre-warm surface: holding a capture device open between dictations.
+///
+/// Separate from [`Recorder`] rather than folded into it, because recording and
+/// holding are different lifetimes. A recorder is asked to capture and then to
+/// stop; this asks for a device to be opened and left open. Folding them would
+/// put "open without recording" on every recorder implementation, including any
+/// that cannot express it, and every recorder would have to answer for a policy
+/// it does not implement.
+pub trait WarmCapture: Send + Sync {
+    /// Applies a warm request in one worker task, including promotion to a hold.
+    fn configure_warm(
+        &self,
+        preroll: std::time::Duration,
+        linger_ms: Option<u64>,
+        hold: bool,
+        preferred: Option<String>,
+    ) -> Result<(), String>;
+
+    /// Opens a capture device and holds it, without recording.
+    ///
+    /// `preroll` is how much audio from before a press to keep.
+    fn warm_open(&self, preroll: std::time::Duration) -> Result<(), String>;
+
+    /// Changes how much pre-press audio is kept, resizing a held ring rather
+    /// than reopening the device.
+    fn set_preroll(&self, preroll: std::time::Duration);
+
+    /// Resolves the device a press would use, without opening it.
+    fn prepare(&self, preferred: Option<&str>) -> Result<String, String>;
+
+    /// Tells the warm path which device the user prefers, before it opens one.
+    ///
+    /// A hold opens a device without a press, so it cannot inherit the
+    /// preference the way a press does: `start_recording` passes it in and the
+    /// stream it opens is the preferred device. Without this, a hold opened the
+    /// automatic device and the first press then replaced it, paying exactly the
+    /// cold open the hold exists to avoid.
+    fn set_preferred_device(&self, preferred: Option<String>);
+
+    /// Reopens the held stream if a better device appeared.
+    ///
+    /// A stream is bound to the device it was built on, so it cannot follow a
+    /// headset being plugged in; the only way to use the new device is to close
+    /// and reopen.
+    fn refresh_device(&self) {}
+
+    /// Keeps the stream that is already open until it is closed.
+    ///
+    /// Separate from `set_linger` because a linger of zero closes a stream. A
+    /// caller that has just opened one, or has just been handed one by a stop,
+    /// needs to keep it without passing through the value that would close it.
+    fn promote_to_hold(&self) {}
+
+    /// Closes the held stream and stops holding it, leaving the post-recording
+    /// window alone.
+    ///
+    /// Distinct from setting the window to zero: this is the app releasing the
+    /// device for its own reasons, and the window is a preference the user chose.
+    /// Conflating them turned the window off whenever anything released the
+    /// microphone.
+    fn release_hold(&self);
+
+    /// Closes the held stream.
+    fn warm_close(&self);
+
+    /// Whether a stream is held right now *and usable*, which is what "ready"
+    /// means to the user and what the dialog reports.
+    ///
+    /// Deliberately not the same question as [`Self::has_held_stream`]: a stream
+    /// that opened and delivered nothing is held but not ready. Use this one for
+    /// anything the user reads, and `has_held_stream` for anything that has to
+    /// release the device.
+    fn is_ready(&self) -> bool;
+
+    /// The capture rate of the held stream, if one is open.
+    ///
+    /// The voice activation worker resamples from this rate to 16 kHz, so a
+    /// wrong value would pitch-shift every phrase it recognises. A held stream
+    /// is already running, so its rate is the one a press will record at, and
+    /// it is the correct source before any recording has started.
+    fn warm_sample_rate(&self) -> Option<u32> {
+        None
+    }
+
+    /// Whether a stream is held right now, usable or not.
+    ///
+    /// This is the structural question, and the exit path is why it exists: a
+    /// held stream keeps the OS microphone indicator lit whether or not it can
+    /// serve a press, so releasing it at exit must not ask `is_ready`, which
+    /// answers `false` for exactly the broken stream that most needs closing.
+    fn has_held_stream(&self) -> bool {
+        self.is_ready()
+    }
+
+    /// Sets the hold policy, in milliseconds: 0 closes at stop, a finite value
+    /// is a window, and `u64::MAX` holds until closed.
+    fn set_linger(&self, linger_ms: u64);
+
+    /// Applies a policy snapshot only if the policy generation is unchanged.
+    ///
+    /// A stop captures the generation alongside the persisted preference so a
+    /// newer `set_microphone_linger` that lands between the read and the
+    /// worker application cannot be overwritten by the stale snapshot.
+    fn set_linger_if_current(&self, linger_ms: u64, _expected_generation: u64) {
+        self.set_linger(linger_ms);
+    }
+
+    /// The current policy generation, as last bumped by a policy change.
+    ///
+    /// A stop reads this alongside the persisted preference to detect a newer
+    /// `set_microphone_linger` that landed after the read.
+    fn linger_policy_generation(&self) -> u64 {
+        0
+    }
+
+    /// Installs or clears the native voice-activation tap.
+    ///
+    /// The tap is applied to the live stream, and to every stream this manager
+    /// builds afterwards, so a rebuilt device does not silently stop feeding
+    /// recognition. `None` removes it and releases the worker.
+    fn set_audio_tap(&self, _tap: Option<AudioTap>) {}
+
+    /// Installs the tap, waiting at most `timeout` for the capture worker to
+    /// confirm. A start that cannot attach must fail within its deadline rather
+    /// than hold the service lock behind a wedged device operation, so the
+    /// failure comes back as an error the caller reports.
+    fn install_audio_tap(&self, tap: AudioTap, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.set_audio_tap(Some(tap));
+        Ok(())
+    }
+
+    /// Removes the tap, waiting at most `timeout` for the capture worker to
+    /// confirm. A wedged device operation must not block a caller that has to
+    /// finish anyway, such as a local-data wipe, so the failure comes back as an
+    /// error the caller can report instead of waiting it out.
+    fn detach_audio_tap(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.set_audio_tap(None);
+        Ok(())
+    }
+
+    /// Drops any unused wake seed and closes the held stream, waiting at most
+    /// `timeout` for the capture worker to confirm.
+    fn finish_capture_teardown(&self, timeout: std::time::Duration) -> Result<(), String> {
+        let _ = timeout;
+        self.clear_wake_seed();
+        self.warm_close();
+        Ok(())
+    }
+
+    /// Drop a wake seed that will never be used.
+    fn clear_wake_seed(&self) {}
+
+    /// One readable line of policy and last-start state.
+    fn status_line(&self) -> String;
+
+    /// The stage timing of the most recent capture start, oldest first.
+    fn last_startup(&self) -> Option<Vec<(String, u64)>> {
+        None
+    }
+}
+
+/// What the capture layer knows about the stream the activation tap is on.
+///
+/// A voice worker that stops receiving blocks has to decide whether the
+/// microphone died or the device simply went quiet. The host reports a fatal
+/// stream error through cpal's error callback, and a dropped stream removes the
+/// object, so those two cases are distinguishable from an open stream that has
+/// no audio to deliver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureHealth {
+    /// The stream object is open and the host has not reported a fault.
+    Live,
+    /// The stream is open and the host has reported nothing, but it has
+    /// delivered audio and then gone silent past the staleness window. A
+    /// running input stream delivers blocks continuously, so this is a stalled
+    /// stream rather than a quiet room.
+    Stalled,
+    /// The host reported an error that ended the stream.
+    Faulted(String),
+    /// No stream is open, so nothing can deliver audio.
+    Absent,
+    /// The capture layer could not answer in time, so nothing proves it is
+    /// delivering.
+    Unknown,
+}
 
 pub trait Recorder: Send + Sync {
     fn start(
@@ -189,7 +503,42 @@ pub trait Recorder: Send + Sync {
         level_callback: Option<LevelCallback>,
         chunk_callback: Option<ChunkCallback>,
     ) -> Result<(), Box<dyn std::error::Error>>;
+    /// Start a recording, dropping samples before `keep_from_sample`, an offset
+    /// in capture-rate samples on the sink's native stream timeline (not the
+    /// 16 kHz recognition timeline).
+    ///
+    /// A pending wake seed is drained here. A warm adoption keeps only a
+    /// same-generation seed, because a different generation means the stream was
+    /// replaced under it. A cold reopen may resample a seed from an earlier
+    /// generation, since it is the speech between the wake phrase and the device
+    /// open.
+    fn start_with_trim(
+        &self,
+        level_callback: Option<LevelCallback>,
+        chunk_callback: Option<ChunkCallback>,
+        _keep_from_sample: Option<u64>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.start(level_callback, chunk_callback)
+    }
     fn stop(&self) -> Result<crate::domain::RecordingResult, Box<dyn std::error::Error>>;
+    /// A successful result must contain a sealed buffer. Implementations may
+    /// return an explicitly failed capture while physical release is pending.
+    fn stop_for_handoff(
+        &self,
+    ) -> Result<crate::domain::RecordingResult, Box<dyn std::error::Error>> {
+        let result = self.stop();
+        if self.is_recording() {
+            return Err("Recording is still active after stop".into());
+        }
+        result
+    }
+    /// Seal a normal recording using the persisted hold policy, not a webview's cache.
+    fn stop_for_handoff_with_linger(
+        &self,
+        _linger: std::time::Duration,
+    ) -> Result<crate::domain::RecordingResult, Box<dyn std::error::Error>> {
+        self.stop_for_handoff()
+    }
     fn pause(&self) -> Result<(), Box<dyn std::error::Error>>;
     fn resume(&self) -> Result<(), Box<dyn std::error::Error>>;
     fn set_preferred_input_device(&self, _name: Option<String>) {}
@@ -197,4 +546,43 @@ pub trait Recorder: Send + Sync {
     fn current_sample_rate(&self) -> Option<u32> {
         None
     }
+    fn is_recording(&self) -> bool;
+    /// Whether a start has been accepted and the recording is running at a
+    /// known rate, as opposed to a device that is still opening.
+    ///
+    /// `is_recording` is deliberately conservative and stays true while the
+    /// device opens, so it cannot confirm that a take exists. The voice worker
+    /// uses this to decide when a wake has become a real recording. Release and
+    /// shutdown decisions keep using `is_recording`, because they must also
+    /// cover a start that never completed.
+    fn is_take_confirmed(&self) -> bool {
+        self.current_sample_rate().is_some()
+    }
+    /// The wake boundary this take was started from, or `None` for a manual
+    /// take. The voice worker uses it to bind a deferred stop to its take.
+    fn wake_origin(&self) -> Option<u64> {
+        None
+    }
+    /// Provide audio captured after the wake phrase but before the recorder
+    /// starts, on the capture timeline at `sample_rate`. `generation` identifies
+    /// the sink the samples came from. The next `start_with_trim` drains it.
+    ///
+    /// Two rules govern the drain. A warm-sink adoption rejects a seed from
+    /// another generation, because the stream was replaced under it. A cold
+    /// reopen consumes a seed across generations, resampling it to the rate the
+    /// new sink opened at. Changing generation alone therefore does not
+    /// invalidate a pending cold seed.
+    fn set_wake_seed(&self, _origin: u64, _sample_rate: u32, _generation: u64, _samples: Vec<f32>) {
+    }
+    /// What the capture layer knows about the stream the activation tap is on.
+    ///
+    /// The voice worker asks this before it treats a quiet stream as a dead
+    /// one. Implementations that cannot answer return `Unknown`, which the
+    /// worker treats as a stop, so a silent implementation never hides a
+    /// microphone that went away.
+    fn capture_health(&self) -> CaptureHealth {
+        CaptureHealth::Unknown
+    }
+    /// Drop a wake seed that will never be used.
+    fn clear_wake_seed(&self) {}
 }

@@ -1,0 +1,91 @@
+name: Rust Security
+
+# OSV advisory scan over every committed Cargo.lock.
+#
+# `dependency-review` compares a pull request's dependency-graph diff and fails
+# on a newly introduced high or critical advisory. It cannot see an advisory
+# published after a crate already landed, and it does not run on a schedule.
+# This does both, over the crates the shipped binaries link.
+#
+# On a pull request the scan compares against the base commit and fails only on
+# an advisory the base does not already carry. The tree carried a backlog when
+# this gate landed, and blocking every pull request on debt none of them
+# introduced would have made the gate the thing people work around. Scheduled
+# runs print the full inventory to the job summary so newly published advisories
+# surface without turning unrelated branches red.
+
+on:
+  pull_request:
+    paths:
+      - "**/Cargo.lock"
+      - "**/Cargo.toml"
+      - "rust-toolchain.toml"
+      - "scripts/ci/check-rust-advisories.mjs"
+      - "scripts/ci/check-rust-advisories.test.mjs"
+      - "scripts/ci/rust-advisory-suppressions.json"
+      - ".github/workflows/rust-security.yml"
+  schedule:
+    # Weekly. OSV publishes advisories continuously; a pull request only sees
+    # the ones that already existed when it ran.
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  advisories:
+    name: Rust advisory scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Read-only: the scan reads lockfiles, queries api.osv.dev and reads the base
+    # blob listing. Nothing here writes to the repository.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Test the advisory scanner
+        # The guard and the scan are one step apart on purpose: a scanner whose
+        # own tests fail must not go on to report a clean range.
+        run: node --test scripts/ci/check-rust-advisories.test.mjs
+      - name: Collect the base commit's lockfiles
+        # Reads the blob listing through the API rather than `git fetch`, so the
+        # checkout token is never persisted into `.git/config`.
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_DIR: ${{ runner.temp }}/base-lockfiles
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$BASE_DIR"
+          # The blob endpoint returns base64 at any size the API serves. The
+          # contents endpoint swaps the body for an empty string above 1 MiB, and
+          # an empty lockfile would read as a parse failure rather than as a
+          # truncated read. A lockfile this pull request adds is absent from the
+          # base listing, which is correct: every advisory it carries is new.
+          gh api "repos/${GITHUB_REPOSITORY}/git/trees/${BASE_SHA}?recursive=1" \
+            --jq '.tree[] | select(.type == "blob") | select(.path | endswith("Cargo.lock")) | "\(.sha)\t\(.path)"' |
+            while IFS=$'\t' read -r sha file; do
+              mkdir -p "$BASE_DIR/$(dirname "$file")"
+              gh api "repos/${GITHUB_REPOSITORY}/git/blobs/${sha}" \
+                --jq .content | base64 -d > "$BASE_DIR/$file"
+            done
+      - name: Fail on an advisory this change introduces
+        if: github.event_name == 'pull_request'
+        run: node scripts/ci/check-rust-advisories.mjs --base "$RUNNER_TEMP/base-lockfiles"
+      - name: Report the full inventory
+        if: github.event_name != 'pull_request'
+        run: node scripts/ci/check-rust-advisories.mjs --report

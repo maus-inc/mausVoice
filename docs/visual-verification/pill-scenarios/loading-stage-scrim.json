@@ -1,0 +1,36 @@
+{
+  "name": "pill-loading-stage-scrim",
+  "description": "Loading pill with short and long stage labels while the indeterminate indicator sweeps behind the text, exercising the feathered contrast scrim added for #411.",
+  "screen": { "width": 640, "height": 400 },
+  "focus": { "width": 320, "height": 200, "scale": 2 },
+  "fps": 30,
+  "tailMs": 700,
+  "steps": [
+    {
+      "caption": "Loading, short stage label",
+      "label": "01-loading-short",
+      "send": [
+        { "type": "visibility", "visibility": "persistent" },
+        { "type": "stage_text", "text": "Queued" },
+        { "type": "phase", "phase": "loading" }
+      ],
+      "holdMs": 2400
+    },
+    {
+      "caption": "Loading, long stage label elided to the pill",
+      "label": "02-loading-long",
+      "send": [
+        { "type": "stage_text", "text": "Finalizing audio and preparing your transcript" }
+      ],
+      "holdMs": 2400
+    },
+    {
+      "caption": "Loading finished, idle again",
+      "label": "03-idle",
+      "send": [
+        { "type": "phase", "phase": "idle" }
+      ],
+      "holdMs": 1000
+    }
+  ]
+}

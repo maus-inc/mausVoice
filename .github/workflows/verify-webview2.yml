@@ -1,0 +1,91 @@
+name: Verify WebView2 password reveal
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/preview/**"
+      - "apps/desktop/src/components/settings/**"
+      - "apps/desktop/src/theme.ts"
+      - "apps/desktop/src/styles/**"
+      - "packages/shared-fonts/**"
+      - "scripts/verify/webview2/**"
+      - ".github/workflows/verify-webview2.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+  # No branches filter: this repo stacks PRs onto feature branches, so a
+  # main-targeted filter would skip exactly the changes that need checking.
+  pull_request:
+    paths:
+      - "apps/preview/**"
+      - "apps/desktop/src/components/settings/**"
+      - "apps/desktop/src/theme.ts"
+      - "apps/desktop/src/styles/**"
+      - "packages/shared-fonts/**"
+      - "scripts/verify/webview2/**"
+      - ".github/workflows/verify-webview2.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+  workflow_dispatch:
+
+permissions: {}
+
+# trigger-manual: true
+
+# Hosts the real preview app inside the Windows WebView2 runtime and checks the
+# backup password field there. The Edge renderer draws the native reveal control,
+# so this is the only run that observes the suppression on the platform the issue
+# reports. It runs when the preview, the backup settings components or this
+# workflow change, and on manual request. The other desktop jobs run on Linux and
+# macOS and never load the WebView2 runtime.
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  webview2:
+    name: WebView2 probe
+    runs-on: windows-2022
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install dependencies
+        env:
+          CHROMEDRIVER_SKIP_DOWNLOAD: "true"
+        run: pnpm install --frozen-lockfile
+      - name: Build workspaces
+        # The preview renders desktop components that import every shared
+        # package, including ones the preview does not declare, so the whole
+        # workspace has to be built before it can bundle.
+        run: pnpm run build
+      - name: Report .NET SDK
+        run: dotnet --version
+      - name: Run WebView2 probe
+        working-directory: ${{ github.workspace }}
+        run: dotnet run --project scripts/verify/webview2 -c Release
+      - name: Upload captures
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: webview2-captures
+          path: scripts/verify/webview2/bin/Release/net8.0-windows/captures/*.png
+          if-no-files-found: warn

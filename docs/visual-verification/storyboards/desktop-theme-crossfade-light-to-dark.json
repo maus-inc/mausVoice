@@ -1,0 +1,60 @@
+{
+  "name": "desktop-theme-crossfade-light-to-dark",
+  "url": "http://127.0.0.1:1420/",
+  "colorScheme": "light",
+  "reducedMotion": "no-preference",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36",
+  "viewport": {
+    "width": 1000,
+    "height": 640
+  },
+  "deviceScaleFactor": 1,
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 900,
+  "tailMs": 900,
+  "steps": [
+    {
+      "action": "subtitle",
+      "text": "Start: light, mode follows the system (macOS user agent)"
+    },
+    {
+      "action": "screenshot",
+      "label": "light-before"
+    },
+    {
+      "action": "move",
+      "selector": "button[aria-label=\"Theme settings\"]",
+      "ms": 600
+    },
+    {
+      "action": "click",
+      "selector": "button[aria-label=\"Theme settings\"]",
+      "ms": 400
+    },
+    {
+      "action": "subtitle",
+      "text": "Pointer: open the theme menu"
+    },
+    {
+      "action": "move",
+      "selector": "[role=\"menu\"] [role=\"menuitem\"]:nth-child(2)",
+      "ms": 500,
+      "waitMs": 300
+    },
+    {
+      "action": "subtitle",
+      "text": "Pointer: choose Dark. Crossfade over 150 ms"
+    },
+    {
+      "action": "click",
+      "selector": "[role=\"menu\"] [role=\"menuitem\"]:nth-child(2)",
+      "ms": 300,
+      "waitMs": 900
+    },
+    {
+      "action": "screenshot",
+      "label": "dark-after"
+    }
+  ]
+}

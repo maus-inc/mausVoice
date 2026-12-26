@@ -9,6 +9,9 @@ else
   webkit_pkg="libwebkit2gtk-4.0-dev"
 fi
 
+# The AppImage bundler copies /usr/bin/xdg-open into the bundle and fails when
+# it is absent. The x64 image happens to ship xdg-utils and the ARM64 image does
+# not, so install it rather than depend on what the image carries.
 sudo apt-get install -y \
   build-essential \
   pkg-config \
@@ -28,5 +31,6 @@ sudo apt-get install -y \
   gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad \
   libfuse2 \
+  xdg-utils \
   wtype \
   rpm

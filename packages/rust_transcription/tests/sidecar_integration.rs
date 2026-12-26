@@ -30,6 +30,7 @@ struct HealthResponse {
 struct ModelStatusResponse {
     downloaded: bool,
     valid: bool,
+    checked: bool,
     validation_error: Option<String>,
 }
 
@@ -125,6 +126,23 @@ struct DevicesResponse {
     devices: Vec<DeviceDetails>,
 }
 
+/// Copies a bundle into the sidecar's private directory. A link would not do:
+/// the tests rewrite and delete model paths, and a write through a link lands in
+/// the seeded tree.
+fn copy_tree(source: &Path, dest: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dest)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let target = dest.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
 struct RunningSidecar {
     child: Child,
     client: Client,
@@ -140,12 +158,45 @@ impl RunningSidecar {
     async fn start_cpu_with_env(
         extra_env: &[(&str, &str)],
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-cpu"), extra_env).await
+        Self::spawn(
+            env!("CARGO_BIN_EXE_rust-transcription-cpu"),
+            extra_env,
+            None,
+        )
+        .await
+    }
+
+    /// For the ONNX end-to-end tests, which need real weights and must not
+    /// download. `RUST_TRANSCRIPTION_TEST_MODELS_DIR` names a root holding one
+    /// directory per model slug, seeded from vendor/sandbox-toolchain. Only the
+    /// requested bundle is copied, into a private directory, so the seeded tree
+    /// stays untouched and parallel tests never share a file.
+    async fn start_cpu_seeded(
+        slug: &str,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        let root = match std::env::var("RUST_TRANSCRIPTION_TEST_MODELS_DIR") {
+            Ok(dir) if !dir.trim().is_empty() => dir.trim().to_string(),
+            _ => return Self::start_cpu().await,
+        };
+        let source = std::fs::canonicalize(&root)?.join(slug);
+        if !source.is_dir() {
+            return Err(format!(
+                "{} is missing; seed {slug} from vendor/sandbox-toolchain",
+                source.display()
+            )
+            .into());
+        }
+        Self::spawn(
+            env!("CARGO_BIN_EXE_rust-transcription-cpu"),
+            &[],
+            Some((&source, slug)),
+        )
+        .await
     }
 
     #[cfg(feature = "gpu")]
     async fn start_gpu() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-gpu"), &[]).await
+        Self::spawn(env!("CARGO_BIN_EXE_rust-transcription-gpu"), &[], None).await
     }
 
     // Both CPU and GPU sidecars share the same spawn + health-ready lifecycle;
@@ -156,8 +207,12 @@ impl RunningSidecar {
     async fn spawn(
         binary_path: &str,
         extra_env: &[(&str, &str)],
+        seed: Option<(&Path, &str)>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let models_dir = tempfile::tempdir()?;
+        if let Some((source, slug)) = seed {
+            copy_tree(source, &models_dir.path().join(slug))?;
+        }
         let mut command = Command::new(binary_path);
         command
             .env("RUST_TRANSCRIPTION_HOST", "127.0.0.1")
@@ -328,24 +383,30 @@ async fn cpu_sidecar_rejects_invalid_device_id(
     let sidecar = RunningSidecar::start_cpu().await?;
     tokio::fs::write(sidecar.model_path(TINY_MODEL_FILENAME), b"fake model bytes").await?;
 
-    let response = sidecar
-        .client
-        .post(sidecar.url("/v1/transcriptions"))
-        .json(&TranscribeRequest {
-            model: "tiny".to_string(),
-            samples: vec![0.1_f32, -0.1_f32, 0.0_f32],
-            sample_rate: 16_000,
-            language: Some("en".to_string()),
-            initial_prompt: None,
-            device_id: Some("cpu:999".to_string()),
-        })
-        .send()
-        .await?;
+    for device_id in ["cpu:999", "timed out", "cancelled"] {
+        let response = sidecar
+            .client
+            .post(sidecar.url("/v1/transcriptions"))
+            .json(&TranscribeRequest {
+                model: "tiny".to_string(),
+                samples: vec![0.1_f32, -0.1_f32, 0.0_f32],
+                sample_rate: 16_000,
+                language: Some("en".to_string()),
+                initial_prompt: None,
+                device_id: Some(device_id.to_string()),
+            })
+            .send()
+            .await?;
 
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body = response.json::<ApiErrorEnvelope>().await?;
-    assert_eq!(body.error.code, "invalid_device");
-    assert!(body.error.message.contains("unsupported deviceId"));
+        assert_eq!(
+            response.status(),
+            StatusCode::BAD_REQUEST,
+            "device id {device_id}"
+        );
+        let body = response.json::<ApiErrorEnvelope>().await?;
+        assert_eq!(body.error.code, "invalid_device");
+        assert!(body.error.message.contains("unsupported deviceId"));
+    }
 
     Ok(())
 }
@@ -444,6 +505,7 @@ async fn cpu_sidecar_delete_model_removes_model_and_partial_fragments(
     let status = response.json::<ModelStatusResponse>().await?;
     assert!(!status.downloaded);
     assert!(!status.valid);
+    assert!(!status.checked);
 
     assert!(!model_path.exists(), "expected model file to be deleted");
     assert!(
@@ -506,6 +568,101 @@ async fn cpu_sidecar_end_to_end_download_and_transcribe(
     run_model_end_to_end(&sidecar, "tiny").await
 }
 
+#[tokio::test]
+#[ignore = "downloads tiny model and forces the inference deadline"]
+async fn cpu_sidecar_inference_timeout_returns_504(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let sidecar =
+        RunningSidecar::start_cpu_with_env(&[("RUST_TRANSCRIPTION_INFERENCE_TIMEOUT_MS", "1000")])
+            .await?;
+    download_model_and_wait(&sidecar, "tiny").await?;
+
+    let (clip, sample_rate) = load_wav_as_f32_mono(&audio_asset_path("test.wav")?, 10)?;
+    // Repeat the clip so the decoder cannot finish inside the one second
+    // deadline on a fast machine.
+    let samples: Vec<f32> = clip.iter().copied().cycle().take(clip.len() * 10).collect();
+
+    let response = sidecar
+        .client
+        .post(sidecar.url("/v1/transcriptions"))
+        .timeout(TRANSCRIPTION_TIMEOUT)
+        .json(&TranscribeRequest {
+            model: "tiny".to_string(),
+            samples,
+            sample_rate,
+            language: Some("en".to_string()),
+            initial_prompt: None,
+            device_id: None,
+        })
+        .send()
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    let body = response.json::<ApiErrorEnvelope>().await?;
+    assert_eq!(body.error.code, "inference_timeout");
+    assert!(body.error.message.contains("timed out"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "downloads tiny model and forces the finalize inference deadline"]
+async fn cpu_sidecar_finalize_inference_timeout_returns_504(
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let sidecar =
+        RunningSidecar::start_cpu_with_env(&[("RUST_TRANSCRIPTION_INFERENCE_TIMEOUT_MS", "1000")])
+            .await?;
+    download_model_and_wait(&sidecar, "tiny").await?;
+
+    let (clip, sample_rate) = load_wav_as_f32_mono(&audio_asset_path("test.wav")?, 10)?;
+    let samples: Vec<f32> = clip.iter().copied().cycle().take(clip.len() * 10).collect();
+
+    let session = sidecar
+        .client
+        .post(sidecar.url("/v1/transcriptions/sessions"))
+        .json(&CreateTranscriptionSessionRequest {
+            model: "tiny".to_string(),
+            sample_rate,
+            language: Some("en".to_string()),
+            initial_prompt: None,
+            device_id: Some("cpu:0".to_string()),
+        })
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<CreateTranscriptionSessionResponse>()
+        .await?;
+
+    sidecar
+        .client
+        .post(sidecar.url(&format!(
+            "/v1/transcriptions/sessions/{}/chunks",
+            session.session_id
+        )))
+        .header("Content-Type", "application/octet-stream")
+        .body(encode_f32le_samples(&samples))
+        .send()
+        .await?
+        .error_for_status()?;
+
+    // This is the exact route the desktop uses at stop. The one-shot test above
+    // covers the deadline, and this one proves finalize inherits it.
+    let response = sidecar
+        .client
+        .post(sidecar.url(&format!(
+            "/v1/transcriptions/sessions/{}/finalize",
+            session.session_id
+        )))
+        .timeout(TRANSCRIPTION_TIMEOUT)
+        .send()
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    let body = response.json::<ApiErrorEnvelope>().await?;
+    assert_eq!(body.error.code, "inference_timeout");
+    assert!(body.error.message.contains("timed out"));
+    Ok(())
+}
+
 /// Regression test for the fabricated-ONNX defect: synthetic bytes that are
 /// not a valid ONNX graph must be rejected by model validation (which now runs
 /// through ONNX Runtime). Previously any non-empty file was reported valid and
@@ -537,10 +694,17 @@ async fn cpu_sidecar_rejects_invalid_onnx_model(
         .json::<ModelStatusResponse>()
         .await?;
 
-    assert!(status.downloaded, "complete artifact set should be reported downloaded");
+    assert!(
+        status.downloaded,
+        "complete artifact set should be reported downloaded"
+    );
     assert!(
         !status.valid,
         "synthetic bytes must NOT be reported valid once validation runs through ONNX Runtime"
+    );
+    assert!(
+        status.checked,
+        "validate=true must report the model as checked"
     );
     assert!(status.validation_error.is_some());
 
@@ -574,10 +738,7 @@ async fn download_model_and_wait(
     while Instant::now() < deadline {
         let progress = sidecar
             .client
-            .get(sidecar.url(&format!(
-                "/v1/models/{slug}/download/{}",
-                download.job_id
-            )))
+            .get(sidecar.url(&format!("/v1/models/{slug}/download/{}", download.job_id)))
             .send()
             .await?
             .error_for_status()?
@@ -622,7 +783,11 @@ async fn download_model_and_wait(
         .json::<ModelStatusResponse>()
         .await?;
 
-    assert!(status.downloaded, "expected {} to be downloaded", slug);
+    assert!(status.downloaded, "expected {slug} to be downloaded");
+    assert!(
+        status.checked,
+        "validate=true must report the model as checked"
+    );
     assert!(
         status.valid,
         "expected {} to be valid: {:?}",
@@ -639,8 +804,7 @@ async fn run_model_end_to_end(
     download_model_and_wait(sidecar, slug).await?;
 
     let max_seconds = if slug == "tiny" { 10 } else { 30 };
-    let (samples, sample_rate) =
-        load_wav_as_f32_mono(&audio_asset_path("test.wav")?, max_seconds)?;
+    let (samples, sample_rate) = load_wav_as_f32_mono(&audio_asset_path("test.wav")?, max_seconds)?;
     assert!(!samples.is_empty());
 
     let device_id = if slug == "tiny" {
@@ -683,8 +847,7 @@ async fn run_model_end_to_end(
     assert_eq!(response.inference_device, "CPU");
     assert!(
         !response.text.trim().is_empty(),
-        "{} produced an empty transcript",
-        slug
+        "{slug} produced an empty transcript"
     );
     Ok(())
 }
@@ -699,7 +862,7 @@ async fn cpu_sidecar_parakeet_ctc_end_to_end(
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded("parakeet-ctc-0.6b").await?;
     run_model_end_to_end(&sidecar, "parakeet-ctc-0.6b").await
 }
 
@@ -713,7 +876,7 @@ async fn cpu_sidecar_parakeet_tdt_end_to_end(
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded("parakeet-tdt-0.6b").await?;
     run_model_end_to_end(&sidecar, "parakeet-tdt-0.6b").await
 }
 
@@ -725,7 +888,7 @@ async fn cpu_sidecar_canary_end_to_end() -> Result<(), Box<dyn std::error::Error
         eprintln!("skipping large ONNX e2e; set MAUSVOICE_RUN_ONNX_E2E=1 to run it");
         return Ok(());
     }
-    let sidecar = RunningSidecar::start_cpu().await?;
+    let sidecar = RunningSidecar::start_cpu_seeded("canary-1b").await?;
     run_model_end_to_end(&sidecar, "canary-1b").await
 }
 
@@ -796,8 +959,7 @@ async fn read_announced_port(
                 Ok(0) => break, // EOF
                 Ok(_) => {
                     if !announced {
-                        if let Some(captured) =
-                            line.strip_prefix("RUST_TRANSCRIPTION_BOUND_PORT=")
+                        if let Some(captured) = line.strip_prefix("RUST_TRANSCRIPTION_BOUND_PORT=")
                         {
                             if let Ok(port) = captured.trim().parse::<u16>() {
                                 announced = true;
@@ -913,7 +1075,7 @@ async fn start_slow_download_server(
 }
 
 fn encode_f32le_samples(values: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(values.len() * std::mem::size_of::<f32>());
+    let mut bytes = Vec::with_capacity(std::mem::size_of_val(values));
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
     }
