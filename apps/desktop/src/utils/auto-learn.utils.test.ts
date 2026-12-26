@@ -190,3 +190,13 @@ describe("tokenizeForComparison", () => {
     expect(performance.now() - start).toBeLessThan(1000);
   });
 });
+
+describe("a decomposed accent", () => {
+  it("keeps the combining mark so the name is learned whole", () => {
+    const corrected = "Jose\u0301";
+    expect(tokenizeForComparison(corrected)).toEqual([corrected]);
+    expect(learn("Jose said hello", `${corrected} said hello`)).toEqual([
+      corrected,
+    ]);
+  });
+});
