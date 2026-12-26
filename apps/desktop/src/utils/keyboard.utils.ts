@@ -17,10 +17,10 @@ import { getIsDictationUnlocked } from "./user.utils";
 import { memoizeSelector } from "./selector-memo.utils";
 
 import { ADDITIONAL_LANGUAGE_HOTKEY_PREFIX } from "./additional-language-hotkeys";
-import { getAdditionalLanguageEntries as computeAdditionalLanguageEntries } from "./additional-language-hotkeys";
 export {
   ADDITIONAL_LANGUAGE_HOTKEY_PREFIX,
   getAdditionalLanguageActionName,
+  getAdditionalLanguageEntries,
 } from "./additional-language-hotkeys";
 
 export const DICTATE_HOTKEY = "dictate";
@@ -433,11 +433,6 @@ export const getKeycapLegend = (key: string): KeycapLegend => {
     sublabel: side.charAt(0).toUpperCase() + side.slice(1).toLowerCase(),
   };
 };
-
-export const getAdditionalLanguageEntries = memoizeSelector(
-  computeAdditionalLanguageEntries,
-  (state: AppState) => [state.hotkeyById],
-);
 
 /**
  * Fire-style shortcuts (cancel/switch style) are handled on key release in TS and should not

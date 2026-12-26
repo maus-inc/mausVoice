@@ -1,4 +1,5 @@
 import type { AppState } from "../state/app.state";
+import { memoizeSelector } from "./selector-memo.utils";
 
 export const ADDITIONAL_LANGUAGE_HOTKEY_PREFIX = "additional-language:";
 
@@ -19,7 +20,7 @@ type AdditionalLanguageEntry = {
   hotkeyCombos: string[][];
 };
 
-export const getAdditionalLanguageEntries = (
+const computeAdditionalLanguageEntries = (
   state: AppState,
 ): AdditionalLanguageEntry[] => {
   return Object.values(state.hotkeyById)
@@ -44,3 +45,13 @@ export const getAdditionalLanguageEntries = (
     })
     .filter((entry): entry is AdditionalLanguageEntry => Boolean(entry));
 };
+
+/**
+ * Cached on the identity of `hotkeyById` so the per-row mapping runs only when
+ * bindings change. Re-exported by `keyboard.utils`, so both importers share one
+ * cache and one canonical implementation.
+ */
+export const getAdditionalLanguageEntries = memoizeSelector(
+  computeAdditionalLanguageEntries,
+  (state: AppState) => [state.hotkeyById],
+);

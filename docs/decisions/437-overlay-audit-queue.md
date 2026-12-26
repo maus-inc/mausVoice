@@ -1015,3 +1015,119 @@ No real screen-reader run occurred. Per-instance content/state, nested
 confirmation surfaces, close/focus policy, title length, compact layout,
 locales, themes, native WebView and AT remain in the queue. Do not treat source
 name wiring or DOM assertions as runtime accessibility sign-off.
+
+## Runtime inventory reconciliation, 2026-12-26
+
+This section reconciles the issue #437 starter list, the expanded source scan and
+the historical queue against the actual runtime tree. It is keyed by the surface
+a person meets, together with its trigger and owner, not by component file. It is
+a reconciliation record, not a completion claim. A surface marked partial has
+fixture or jsdom evidence only; a surface marked open has candidate discovery and
+no per-instance interaction record.
+
+Scan refresh on the merged tree: `node apps/desktop/scripts/overlay-discovery.mjs`
+reports **169 syntactic candidates in 84 files among 754 non-test TypeScript
+files**. The scan is candidate discovery. The following real surfaces are absent
+from it, which is why absence is not exclusion:
+
+- `common/ContextMenu.tsx` re-exports `common/ContextMenuSurface.tsx`. The runtime
+  overlay is `ContextMenuSurface`, and the app-wide clipboard menu reaches it
+  through `useContextMenu`.
+- `settings/OpenRouterModelPicker.tsx` wraps `GenericModelPicker` and has no
+  `<Dialog>` or `<Popover>` of its own. It is one picker family reached from
+  `settings/ApiKeyList.tsx:677`.
+- `settings/ClearLocalDataDialog.tsx` mounts from the root host
+  `root/AppWithLoading.tsx`, not from a settings page.
+- `common/DialogTitleWithClose.tsx` is a dialog title subcomponent, not an overlay.
+
+### Issue starter list reconciliation
+
+Status values: `partial` means fixture or jsdom evidence exists and native,
+device or assistive-technology coverage does not. `shared` means a primitive whose
+consumers still need per-instance checks. `renamed` means the named component no
+longer exists. `open` means candidate discovery only.
+
+| Issue surface | Runtime owner and trigger | In scan | Status |
+| --- | --- | --- | --- |
+| `AudioDialog` | Dictation settings, Audio row | yes | partial: [audio short window](437-audio-short-window-evidence.md), [native smoke](437-native-webdriver-smoke.md) |
+| `MicrophoneDialog` | Dictation settings, microphone row | yes | partial: [compact evidence](437-microphone-dialog-compact-evidence.md) |
+| `AITranscriptionDialog` | Settings provider configuration | yes | partial: shared provider dialog |
+| `AIPostProcessingDialog` | Settings provider configuration | yes | partial: shared provider dialog |
+| `AIAgentModeDialog` | Settings provider configuration | yes | partial: shared provider dialog |
+| `AppKeybindingsDialog` | Settings, shortcuts | yes | partial: [interaction evidence](overlay-interaction-evidence.md) |
+| `ShortcutsDialog` | Settings, shortcuts | yes | open |
+| `StyleHotkeysDialog` | Settings, writing styles | yes | partial: save-focus and error sections |
+| `DictationLanguageDialog` | Settings, dictation language | yes | partial: save-focus section |
+| `PersonalApiKeyDialog` | Renamed. Provider API keys now live in `settings/ApiKeyList.tsx:1700`, reached from the transcription, post-processing, agent mode and Your Models surfaces | no | renamed: partial via `ApiKeyList` |
+| `ProfileDialog` | Root header profile button | yes | partial: profile focus and compact editor |
+| `ChangePasswordDialog` | Profile, change password | yes | partial: pending focus and reset error |
+| `ClearLocalDataDialog` | Root host `root/AppWithLoading.tsx` | no | partial: clear-dialog string errors |
+| `DeleteAccountDialog` | Profile, delete account | yes | partial: pending focus and failure feedback |
+| `DiagnosticsDialog` | Settings, diagnostics | yes | partial: scroll and in-flight export |
+| `MultiDeviceDialog` | Settings, multi-device | yes | partial: save, pairing and restart sections |
+| `OllamaModelPicker` | `ApiKeyList` provider row | yes | partial: picker section |
+| `OpenAICompatibleModelPicker` | `ApiKeyList` provider row | yes | partial: timeout section |
+| `OpenRouterModelPicker` | `ApiKeyList.tsx:677`, wraps `GenericModelPicker` | no | partial: routing and complexity note |
+| `AddTermDialog` | Dictionary header action and empty-state CTA | yes | partial: [compact evidence](437-add-term-compact-evidence.md), native smoke |
+| `StylingDialog` | Styles page | yes | partial: per-app styling sections |
+| `ToneEditorDialog` | Tones editor | yes | partial: tone confirmations |
+| `RetranscribeDialog` | History row actions | yes | partial: retention and cache sections |
+| `TranscriptionDetailsDialog` | History details | yes | partial: pending save and reopened editor |
+| `FeatureReleaseDialog` | Dashboard feature release | yes | open |
+| `PermissionsDialog` | Dashboard permissions | yes | partial: narrow rows and keyboard access |
+| `ChangelogDialog` | Root, changelog | yes | partial: short-window action |
+| `UpdateDialog` | Root host, update | yes | partial: release notes keyboard scroll |
+| `GpuMigrationDialog` | Root host, GPU migration | yes | partial: short-window keyboard scroll |
+| `ElevationDeclinedDialog` | Root host, elevation declined | yes | partial: keyboard access to explanation |
+| `MenuPopover` | Shared popover and menu builder | yes | shared: keyboard and naming tests, consumers open |
+| `ContextMenu` | Re-exports `ContextMenuSurface`; app-wide clipboard menu | no | shared: focus model section, consumers open |
+| `ConfirmDialog` | Shared confirmation | yes | shared: nested confirmation sections |
+| `ConditionalTooltip` | Shared conditional tooltip | yes | shared: hoverability and source reconciliation |
+| `ToolParamsTooltip` | Tool parameter info button | yes | partial: info button target |
+| `DialogTitleWithClose` | Shared dialog title | no | shared: runtime reconciliation section |
+
+### Families the starter list did not name
+
+The scan surfaced these families that the issue starter list omits. Each needs
+the same per-instance treatment:
+
+- Backup flows: `CreateBackupDialog`, `RestoreBackupDialog`.
+- Pairing and invite flows: `PairDeviceDialog`, `ImportInviteDialog`.
+- Voice activation: `VoiceActivationDialog`.
+- Tones: `ToneDeleteDialog`, `ToneEditDialog`, `ToneManagementMenu`, `ToneSelect`.
+- History actions: `TranscriptionOptionsMenu`, `HistoryActionTooltip`,
+  `StatusTooltip`.
+- Import and transcription: `ImportAudioDialog`, `TranscriptionOptionsMenu`.
+- Onboarding tips: `TipToaster`, `TipCard`, `VoiceTypingTipCard`, `BouncyTooltip`.
+- Pickers: `GenericModelPicker`, `FreeSoloModelAutocomplete`,
+  `MenuPopoverBuilder`.
+- Dashboard: `DashboardMenu`.
+- Settings selects: 13 `SettingSelect` sites and 19 `Select` sites.
+
+### Root and global dialog hosts
+
+- `root/AppWithLoading.tsx` mounts `ElevationDeclinedDialog`, `ClearLocalDataDialog`
+  and `UpdateDialog`. These are global instances, not route-specific dialogs.
+- `root/Root.tsx` mounts the app-wide clipboard `ContextMenu` through
+  `useContextMenu`.
+- `preview/PreviewRoot.tsx` mounts preview-only instances of `Select`, `Tooltip`
+  and `ClearLocalDataDialog`. These are fixtures, not product runtime.
+
+### Exclusions and false positives
+
+- `PartyPopper` matches the icon-style candidate pattern and is an icon, not an
+  overlay.
+- A component declaration and its caller can both appear as sites. For example
+  `MenuPopover` declares a `Popover` and its consumers open it. Count sites by
+  runtime instance, not by declaration.
+
+### Residual limitations
+
+- This reconciliation does not complete the per-instance interaction matrix. It
+  maps ownership and scan coverage; it does not prove the states of each
+  instance.
+- Native WebView, real audio devices, real pairing, OS display scaling and
+  screen-reader output remain unverified here. Those gaps are recorded in the
+  individual evidence notes and in
+  [merge blockers and next cycle](437-merge-blockers-and-next-cycle.md).
+- Line numbers move on every edit and are not stable identifiers.
