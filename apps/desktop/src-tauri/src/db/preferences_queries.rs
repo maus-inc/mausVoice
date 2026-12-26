@@ -872,9 +872,7 @@ mod tests {
             sqlx::raw_sql(migration.sql)
                 .execute(&pool)
                 .await
-                .unwrap_or_else(|error| {
-                    panic!("apply migration {}: {error}", migration.version)
-                });
+                .unwrap_or_else(|error| panic!("apply migration {}: {error}", migration.version));
         }
         let preferences: UserPreferences = serde_json::from_value(serde_json::json!({
             "userId": "relaunch-user",
