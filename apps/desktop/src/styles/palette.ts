@@ -82,17 +82,20 @@ export const surfaceAlpha = (hex: HexColor, alpha: number) =>
 export const ink = (alpha: number) => `rgba(${LIGHT_INK}, ${alpha})`;
 
 /**
- * {@link surfaceAlpha} over a registered colour variable. A gradient built from
- * a literal surface swaps in one frame when the scheme changes; one built from
- * this follows the variable.
+ * A registered colour variable at partial opacity, as a color-mix expression.
+ * A gradient built from a literal surface swaps in one frame when the scheme
+ * changes; one built from this follows the variable.
  */
-export const surfaceAlphaVar = (
-  variable: ColorVariable,
-  alpha: number,
-): string =>
+export const paletteMixVar = (variable: string, alpha: number): string =>
   `color-mix(in srgb, var(${variable}) ${Number(
     (alpha * 100).toFixed(2),
   )}%, transparent)`;
+
+/** {@link paletteMixVar} restricted to a registered custom property name. */
+export const surfaceAlphaVar = (
+  variable: ColorVariable,
+  alpha: number,
+): string => paletteMixVar(variable, alpha);
 
 /**
  * The scheme ink at partial alpha, resolved through the registered
@@ -100,11 +103,6 @@ export const surfaceAlphaVar = (
  * palette; a static `ink()` or `onDark()` string snaps when the scheme flips.
  * Keep those two for theme tokens MUI parses itself.
  */
-export const paletteMixVar = (variable: string, alpha: number): string =>
-  `color-mix(in srgb, var(${variable}) ${Number(
-    (alpha * 100).toFixed(2),
-  )}%, transparent)`;
-
 /** {@link paletteMixVar} over the scheme ink. */
 export const inkVar = (alpha: number): string =>
   paletteMixVar("--app-palette-text-primary", alpha);
