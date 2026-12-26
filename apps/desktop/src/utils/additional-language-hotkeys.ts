@@ -24,10 +24,8 @@ const computeAdditionalLanguageEntries = (
   state: AppState,
 ): AdditionalLanguageEntry[] => {
   return Object.values(state.hotkeyById)
-    .filter(
-      (hotkey) =>
-        hotkey &&
-        hotkey.actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX),
+    .filter((hotkey) =>
+      hotkey?.actionName.startsWith(ADDITIONAL_LANGUAGE_HOTKEY_PREFIX),
     )
     .map((hotkey) => {
       const language = getAdditionalLanguageCode(hotkey.actionName);
