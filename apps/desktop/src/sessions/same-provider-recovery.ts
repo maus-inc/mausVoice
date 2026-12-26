@@ -10,8 +10,62 @@ import {
   realtimeBatchRecoveryAttemptWarning,
   recoveryTranscriptConflictWarning,
 } from "./finalization-contract";
-import { recoveredTranscriptSuffix } from "./recovered-transcript";
-import { raceRecoveryDeadline } from "./recovery-deadline";
+
+export type RecoveredSuffix =
+  { kind: "emit"; text: string } | { kind: "conflict" } | { kind: "none" };
+
+/**
+ * Lines a recovered transcript up with what was already streamed. Returns the
+ * part not yet shown, flags a conflict when the recovery does not continue the
+ * streamed text, and strips only the recovered transcript's leading horizontal
+ * separator so the callback does not paste a second space. Newlines are kept
+ * because they can represent intentional spoken structure.
+ */
+export const recoveredTranscriptSuffix = (
+  deliveredInterim: string,
+  recoveredTranscript: string,
+): RecoveredSuffix => {
+  const delivered = deliveredInterim.trimEnd();
+  if (!delivered) return { kind: "emit", text: recoveredTranscript };
+  if (!recoveredTranscript.startsWith(delivered)) return { kind: "conflict" };
+  const suffix = recoveredTranscript
+    .slice(delivered.length)
+    .replace(/^[ \t]+/u, "");
+  return suffix.trim() ? { kind: "emit", text: suffix } : { kind: "none" };
+};
+
+export type RecoveryDeadlineOutcome<T> =
+  { timedOut: true } | { timedOut: false; value: T };
+
+/**
+ * Settles `operation` against a wall-clock deadline and an abort signal, and
+ * reports a timeout instead of rejecting when either fires first.
+ */
+const raceRecoveryDeadline = <T>(
+  operation: Promise<T>,
+  deadline: number,
+  signal: AbortSignal,
+): Promise<RecoveryDeadlineOutcome<T>> => {
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  let abortHandler: (() => void) | undefined;
+  return Promise.race([
+    operation.then((value) => ({ timedOut: false as const, value })),
+    new Promise<RecoveryDeadlineOutcome<T>>((resolve) => {
+      recoveryTimer = setTimeout(
+        () => resolve({ timedOut: true }),
+        Math.max(0, deadline - performance.now()),
+      );
+    }),
+    new Promise<RecoveryDeadlineOutcome<T>>((resolve) => {
+      abortHandler = () => resolve({ timedOut: true });
+      if (signal.aborted) abortHandler();
+      else signal.addEventListener("abort", abortHandler, { once: true });
+    }),
+  ]).finally(() => {
+    if (recoveryTimer !== undefined) clearTimeout(recoveryTimer);
+    if (abortHandler) signal.removeEventListener("abort", abortHandler);
+  });
+};
 
 export type RecoveryRace<T> =
   | { status: "timed_out" }
