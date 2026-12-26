@@ -289,20 +289,26 @@ impl Backoff {
 mod tests {
     use super::*;
 
-    fn at(offset: Duration) -> Instant {
-        // One base instant for every assertion, so the tests never depend on
-        // how long the machine took to run them.
-        Instant::now() + offset
+    /// The origin of a test's timestamps, read once so an assertion about a
+    /// 59-second offset cannot drift past the 60-second window because the
+    /// runner paused between calls.
+    fn base() -> Instant {
+        Instant::now()
+    }
+
+    fn at(base: Instant, offset: Duration) -> Instant {
+        base + offset
     }
 
     #[test]
     fn the_first_failure_is_written_in_full() {
+        let base = base();
         let mut reporter = Reporter::new(Surface::Keepalive);
         let report = reporter
             .failure(
                 Cause::Dispatch,
                 "runtime error: failed to send message to the webview",
-                at(Duration::ZERO),
+                at(base, Duration::ZERO),
             )
             .expect("the first failure must be written");
         assert_eq!(report.level, log::Level::Error);
@@ -317,13 +323,14 @@ mod tests {
     #[test]
     fn repeats_inside_the_summary_window_are_counted_not_written() {
         let mut reporter = Reporter::new(Surface::Keepalive);
-        let first = reporter.failure(Cause::Dispatch, "boom", at(Duration::ZERO));
+        let base = base();
+        let first = reporter.failure(Cause::Dispatch, "boom", at(base, Duration::ZERO));
         assert!(first.is_some());
         for second in 1..=100u32 {
             let offset = Duration::from_millis(500) * second;
             assert!(
                 reporter
-                    .failure(Cause::Dispatch, "boom", at(offset))
+                    .failure(Cause::Dispatch, "boom", at(base, offset))
                     .is_none(),
                 "repeat {second} inside the window must stay quiet"
             );
@@ -334,15 +341,16 @@ mod tests {
     #[test]
     fn one_summary_is_written_per_interval_with_the_suppressed_count() {
         let mut reporter = Reporter::new(Surface::EventEmit);
-        reporter.failure(Cause::Dispatch, "boom", at(Duration::ZERO));
+        let base = base();
+        reporter.failure(Cause::Dispatch, "boom", at(base, Duration::ZERO));
         for second in 1..=59u32 {
             let offset = Duration::from_secs(second.into());
             assert!(reporter
-                .failure(Cause::Dispatch, "boom", at(offset))
+                .failure(Cause::Dispatch, "boom", at(base, offset))
                 .is_none());
         }
         let first_summary = reporter
-            .failure(Cause::Dispatch, "boom", at(Duration::from_secs(60)))
+            .failure(Cause::Dispatch, "boom", at(base, Duration::from_secs(60)))
             .expect("the interval elapsed, so a summary is due");
         assert_eq!(first_summary.level, log::Level::Warn);
         assert!(first_summary.line.contains("61 failures over 60s"));
@@ -352,11 +360,11 @@ mod tests {
         for second in 61..=119u32 {
             let offset = Duration::from_secs(second.into());
             assert!(reporter
-                .failure(Cause::Dispatch, "boom", at(offset))
+                .failure(Cause::Dispatch, "boom", at(base, offset))
                 .is_none());
         }
         let second_summary = reporter
-            .failure(Cause::Dispatch, "boom", at(Duration::from_secs(120)))
+            .failure(Cause::Dispatch, "boom", at(base, Duration::from_secs(120)))
             .expect("a second interval elapsed");
         assert!(second_summary.line.contains("121 failures over 120s"));
         assert!(second_summary.line.contains("59 repeats suppressed"));
@@ -365,12 +373,13 @@ mod tests {
     #[test]
     fn a_different_cause_is_written_at_once() {
         let mut reporter = Reporter::new(Surface::Keepalive);
-        reporter.failure(Cause::Dispatch, "boom", at(Duration::ZERO));
+        let base = base();
+        reporter.failure(Cause::Dispatch, "boom", at(base, Duration::ZERO));
         let report = reporter
             .failure(
                 Cause::TargetGone,
                 "no window",
-                at(Duration::from_millis(500)),
+                at(base, Duration::from_millis(500)),
             )
             .expect("a different fault must not wait for the summary window");
         assert!(report.line.contains("window gone"));
@@ -380,16 +389,21 @@ mod tests {
     #[test]
     fn recovery_is_written_once_and_resets_the_run() {
         let mut reporter = Reporter::new(Surface::Keepalive);
-        reporter.failure(Cause::Dispatch, "boom", at(Duration::ZERO));
-        reporter.failure(Cause::Dispatch, "boom", at(Duration::from_secs(1)));
+        let base = base();
+        reporter.failure(Cause::Dispatch, "boom", at(base, Duration::ZERO));
+        reporter.failure(Cause::Dispatch, "boom", at(base, Duration::from_secs(1)));
         let recovery = reporter
-            .success(at(Duration::from_secs(5)))
+            .success(at(base, Duration::from_secs(5)))
             .expect("a recovery after failures is news");
         assert_eq!(recovery.level, log::Level::Info);
         assert!(recovery.line.contains("recovered after 2 failures over 5s"));
-        assert!(reporter.success(at(Duration::from_secs(6))).is_none());
+        assert!(reporter.success(at(base, Duration::from_secs(6))).is_none());
         let next = reporter
-            .failure(Cause::Dispatch, "boom again", at(Duration::from_secs(7)))
+            .failure(
+                Cause::Dispatch,
+                "boom again",
+                at(base, Duration::from_secs(7)),
+            )
             .expect("a new run reports its first failure in full");
         assert_eq!(next.level, log::Level::Error);
     }
@@ -397,7 +411,8 @@ mod tests {
     #[test]
     fn a_success_with_no_failures_writes_nothing() {
         let mut reporter = Reporter::new(Surface::EventEmit);
-        assert!(reporter.success(at(Duration::ZERO)).is_none());
+        let base = base();
+        assert!(reporter.success(at(base, Duration::ZERO)).is_none());
     }
 
     #[test]

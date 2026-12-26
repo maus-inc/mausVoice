@@ -640,7 +640,10 @@ jobs:
             exit 0
           fi
           curl -fsSL -o "$RUNNER_TEMP/webview2setup.exe" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
-          "$RUNNER_TEMP/webview2setup.exe" /silent /install
+          # Git Bash rewrites a bare `/switch` into a Windows path before it starts
+          # a native program, so the installer would receive `C:/Program
+          # Files/Git/silent` and never run silently.
+          MSYS_NO_PATHCONV=1 "$RUNNER_TEMP/webview2setup.exe" /silent /install
           present=$(powershell -NoProfile -Command "(Get-ItemProperty '$key' -ErrorAction SilentlyContinue).pv")
           test -n "$present" || {
             echo "::error::the WebView2 runtime did not install, so the tests cannot start"

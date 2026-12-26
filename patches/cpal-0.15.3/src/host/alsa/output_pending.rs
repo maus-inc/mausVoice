@@ -9,7 +9,7 @@ pub(super) struct PendingOutput {
 
 impl PendingOutput {
     pub(super) fn new(buffer_len: usize, frame_bytes: usize) -> Option<Self> {
-        if frame_bytes == 0 || buffer_len == 0 || !buffer_len.is_multiple_of(frame_bytes) {
+        if frame_bytes == 0 || buffer_len == 0 || buffer_len % frame_bytes != 0 {
             return None;
         }
         Some(Self {
@@ -27,7 +27,7 @@ impl PendingOutput {
 
     /// The requested range is frame-aligned and derived from this pending buffer.
     pub(super) fn advance(&mut self, requested_bytes: usize, written: usize) -> Option<bool> {
-        if !requested_bytes.is_multiple_of(self.frame_bytes)
+        if requested_bytes % self.frame_bytes != 0
             || requested_bytes / self.frame_bytes > self.total_frames - self.written_frames
             || written > requested_bytes / self.frame_bytes
         {

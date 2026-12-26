@@ -51,10 +51,13 @@ The orphan branch `vendor/sandbox-toolchain` on `maus-inc/mausVoice` carries a R
 The payload carries Rust 1.88.0 and its vendor tree was resolved against the pre-2.13
 lockfiles, so it no longer matches this repository. `setup-toolchain.sh` installs that
 channel whatever the pin says, so a build on a restricted host fails at the first crate
-whose `rust-version` exceeds 1.88.0. PR #546 adds the comparison and the stop that names
-both versions; until it merges and the branch is rebuilt at the pinned channel, this stays
-the open gap G40 in `engineering/sandbox-coverage-gaps.md`. A host with direct network access
-uses rustup and the crates.io registry instead and does not need the payload.
+whose `rust-version` exceeds 1.88.0. G41 in `engineering/sandbox-coverage-gaps.md` stays
+open until three things are true: PR #546 merges, the payload is rebuilt at the pinned
+channel, and `setup-toolchain.sh` selects that channel's archives. The script currently
+matches `*-1.88.0-*.tar.xz` for the compiler and unpacks `rust-std-1.88.0.tar.xz`, so a
+1.97.0 payload fails at the unpack until the script reads the pin. A host with direct
+network access uses rustup and the crates.io registry instead and does not need the
+payload.
 
 Download the tarball via `codeload.github.com` into `/tmp`, reassemble `.part-*` files preserving executable bits, verify `sha256sum -c MANIFEST.sha256`, and follow `FETCH.md` on the branch. Exact versions, digests, and gate verification records live in `README.md` and `FETCH.md` on `vendor/sandbox-toolchain`.
 
@@ -97,13 +100,17 @@ dpkg-deb -x mingw-w64-x86-64-dev_12.0.0-5_all.deb /tmp/mingw-hdr
 dpkg-deb -x mingw-w64-common_14.0.0-1_all.deb /tmp/mingw-hdr
 mkdir -p "$M/usr/share" && cp -r /tmp/mingw-hdr/usr/share/mingw-w64 "$M/usr/share/"
 cp -rf /tmp/mingw-hdr/usr/share/mingw-w64/include/. "$M/usr/x86_64-w64-mingw32/include/"
+# No mirror access? The payload carries no headers either, so skip the gnu check and
+# treat `rust-windows-gated` (which also runs the Windows-gated tests) as the proof,
+# and say in the PR body that the local gnu check did not run.
 
 export CARGO_TARGET_DIR=/tmp/target-win CARGO_BUILD_JOBS=1
 export PATH="$M/usr/bin:$M/bin:$PATH"
 export CC_x86_64_pc_windows_gnu="$M/usr/bin/x86_64-w64-mingw32-gcc"
 export AR_x86_64_pc_windows_gnu="$M/usr/bin/x86_64-w64-mingw32-ar"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$M/usr/bin/x86_64-w64-mingw32-gcc"
-cargo check --all-targets --target x86_64-pc-windows-gnu
+cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets \
+  --target x86_64-pc-windows-gnu
 ```
 
 The header copy is not optional. Without it the first C dependency (`ring`) fails on

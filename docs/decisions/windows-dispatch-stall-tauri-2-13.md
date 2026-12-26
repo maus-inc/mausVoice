@@ -65,7 +65,7 @@ it, and the tree would then carry two version stories for one dependency line.
   `setup-toolchain.sh` installs that channel whatever `rust-toolchain.toml` says, so a
   restricted host fails at the first crate whose `rust-version` exceeds 1.88.0. PR #546
   adds the comparison and the stop that names both versions. Until it merges and the
-  branch is rebuilt at 1.97.0, that is gap G40, not a workaround to remove. The rebuild
+  branch is rebuilt at 1.97.0, that is gap G41, not a workaround to remove. The rebuild
   recipe is `docs/sandbox-toolchain-vendor-spec.md`.
 - `cargo clippy` on Linux does not compile `#[cfg(windows)]` code. The local proof for
   `platform/windows/dispatch_probe.rs` and the keepalive changes is a cross-target
@@ -109,9 +109,9 @@ it, and the tree would then carry two version stories for one dependency line.
   call on exactly the stall it exists to report. The handle is captured once during
   setup, on the main thread while the loop still answers, and the worker receives its
   address because `HWND` is not `Send`. `IsWindow` stays ahead of every timed probe so
-  a closed window still reports `TargetGone`. No local Rust toolchain was available in
-  this sandbox after a restart, so the compile proof for this change is the
-  `rust-windows-gated` job and the Windows `Lint Desktop` job on the PR head.
+  a closed window still reports `TargetGone`. The compile proof for any change on this
+  path is `rust-windows-gated` and the Windows half of `Lint Desktop`, because a Linux
+  host never compiles `cfg(windows)` code.
 - A later dependency bump that moves `tao` again should be checked against this record
   first. The probe, the backoff and the reporter stay valuable even with the upstream
   fix in place, because they are what makes the next stall diagnosable instead of a

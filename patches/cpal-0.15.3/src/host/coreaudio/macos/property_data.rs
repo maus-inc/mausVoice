@@ -4,7 +4,7 @@ pub(super) fn element_count(
     capacity: usize,
     element_size: usize,
 ) -> Option<usize> {
-    if element_size == 0 || returned > capacity || !returned.is_multiple_of(element_size) {
+    if element_size == 0 || returned > capacity || returned % element_size != 0 {
         return None;
     }
     Some(returned / element_size)
