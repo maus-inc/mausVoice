@@ -1026,3 +1026,57 @@ describe("dictation backlog lease", () => {
     expect(state.dictationBacklog).toEqual(["take 2 words"]);
   });
 });
+
+describe("a clipboard-only paste", () => {
+  const baseState = {
+    appTargetById: {},
+    supportsPasteKeybinds: "none",
+    dictationBacklog: [],
+    dictationBacklogNonce: 0,
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invokeMock.mockReset();
+    produceAppStateMock.mockReset();
+    reviewTranscriptBeforeInsertMock.mockReset();
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    beginClipboardFallbackOutputMock.mockImplementation(() => 1);
+    showClipboardFallbackNotificationMock.mockReset();
+    showClipboardFallbackNotificationMock.mockResolvedValue(undefined);
+    getAppStateMock.mockReturnValue(baseState);
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      typingSpeedMs: 5,
+      handsFreeDelayMs: 3000,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const route = async (): Promise<void> => {
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    await routing;
+  };
+
+  it("does not start an edit watch, because nothing was inserted", async () => {
+    invokeMock.mockResolvedValue("copied_to_clipboard");
+    await route();
+    expect(produceAppStateMock).not.toHaveBeenCalled();
+  });
+
+  it("starts the edit watch after a real paste", async () => {
+    invokeMock.mockResolvedValue("pasted");
+    await route();
+    expect(produceAppStateMock).toHaveBeenCalled();
+  });
+});
