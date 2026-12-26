@@ -48,8 +48,8 @@ touched. Full detail and the measured results are in `engineering/rust-toolchain
 `CARGO_BUILD_JOBS=1` stays on the test steps. Parallel linking peaks above the memory
 a 3.9 GB Arena agent sandbox has and the linker dies with `signal 9`.
 
-The pin is 1.88.0 and no crate in the tree declares a `rust-version` floor, so
-`--ignore-rust-version` is never needed. Do not add it.
+The pin is 1.97.0, the floor the locked graph enforces through `cargo-platform` 0.3.5.
+`--ignore-rust-version` is never the fix for a resolve failure. Do not add it.
 
 ## Blocked sandbox
 
