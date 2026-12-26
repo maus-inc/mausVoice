@@ -29,18 +29,16 @@ import {
   sessionMissingResult,
 } from "../utils/streaming-session.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
-import {
-  batchRecoveryFailedWarning,
-  batchRecoveryTimedOutWarning,
-  realtimeBatchRecoveryAttemptWarning,
-  recoveryTranscriptConflictWarning,
-  streamingStartupBatchFallbackWarning,
-} from "./finalization-contract";
+import { streamingStartupBatchFallbackWarning } from "./finalization-contract";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { BatchTranscriptionSession } from "./batch-transcription-session";
 import { getStartupAbortReason } from "./provider-startup.utils";
-import { recoveredTranscriptSuffix } from "./recovered-transcript";
-import { raceRecoveryDeadline } from "./recovery-deadline";
+import {
+  composeRecoveredResult,
+  composeRecoveryFailureResult,
+  composeRecoveryTimeoutResult,
+  runSameProviderRecovery,
+} from "./same-provider-recovery";
 
 const GLADIA_SAFE_LIVE_LIMIT_MS = 179 * 60 * 1000;
 const STARTUP_BUFFER_SECONDS = 30;
@@ -504,48 +502,30 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     this.recoverySession = fallback;
     this.recoveryAbortController = recoveryController;
     try {
-      const startup = await this.runWithinRecoveryDeadline(
-        () =>
-          fallback.onRecordingStart(
-            audio.sampleRate!,
-            recoveryController.signal,
-            fallbackOptions,
-          ),
-        recoveryDeadline,
-        recoveryController.signal,
-        finalizeGeneration,
-      );
-      if (this.generation !== finalizeGeneration) return streamed;
-      if (startup.timedOut) return this.recoveryTimeoutResult(streamed);
-
-      const recovery = await this.runWithinRecoveryDeadline(
-        () => fallback.finalize(audio, fallbackOptions),
-        recoveryDeadline,
-        recoveryController.signal,
-        finalizeGeneration,
-      );
-      if (this.generation !== finalizeGeneration) return streamed;
-      if (recovery.timedOut) return this.recoveryTimeoutResult(streamed);
-      const recoveredTranscript = recovery.value.rawTranscript?.trim();
-      const deliveryWarning = recoveredTranscript
-        ? this.deliverRecoveredTranscript(recoveredTranscript)
-        : null;
-      return this.combineRecoveryResult(
+      const race = await runSameProviderRecovery(fallback, {
+        audio,
+        sampleRate: audio.sampleRate!,
+        options: fallbackOptions,
+        deadline: recoveryDeadline,
+        signal: recoveryController.signal,
+        isCurrent: () => this.generation === finalizeGeneration,
+      });
+      if (race.status === "cancelled") return streamed;
+      if (race.status === "timed_out") {
+        return composeRecoveryTimeoutResult(streamed, "Gladia");
+      }
+      return composeRecoveredResult({
         streamed,
-        recovery.value,
-        deliveryWarning,
-      );
+        recovered: race.value,
+        providerLabel: "Gladia",
+        deliveredInterim: this.deliveredInterimTranscript,
+        deliver: (text) => this.emitInterimResult(text),
+        recoveredMetadata: { modelSize: normalizeGladiaModel(this.model) },
+      }).result;
     } catch (error) {
       if (this.generation !== finalizeGeneration) return streamed;
       getLogger().warning("Gladia batch recovery failed", error);
-      return {
-        ...streamed,
-        warnings: [
-          realtimeBatchRecoveryAttemptWarning("Gladia"),
-          ...streamed.warnings,
-          batchRecoveryFailedWarning("Gladia"),
-        ],
-      };
+      return composeRecoveryFailureResult(streamed, "Gladia");
     } finally {
       recoveryController.abort();
       if (this.recoveryAbortController === recoveryController) {
@@ -554,35 +534,6 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
       fallback.cleanup();
       if (this.recoverySession === fallback) this.recoverySession = null;
     }
-  }
-
-  private async runWithinRecoveryDeadline<T>(
-    startOperation: () => Promise<T>,
-    deadline: number,
-    signal: AbortSignal,
-    expectedGeneration: number,
-  ): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
-    if (
-      signal.aborted ||
-      this.generation !== expectedGeneration ||
-      performance.now() >= deadline
-    ) {
-      return { timedOut: true };
-    }
-    return raceRecoveryDeadline(startOperation(), deadline, signal);
-  }
-
-  private recoveryTimeoutResult(
-    streamed: TranscriptionSessionResult,
-  ): TranscriptionSessionResult {
-    return {
-      ...streamed,
-      warnings: [
-        realtimeBatchRecoveryAttemptWarning("Gladia"),
-        ...streamed.warnings,
-        batchRecoveryTimedOutWarning("Gladia"),
-      ],
-    };
   }
 
   private shouldRecoverIncompleteStream(
@@ -604,46 +555,6 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
       Boolean(prefs) &&
       supportsBatchTranscription(prefs!.provider)
     );
-  }
-
-  private deliverRecoveredTranscript(
-    recoveredTranscript: string,
-  ): string | null {
-    const outcome = recoveredTranscriptSuffix(
-      this.deliveredInterimTranscript,
-      recoveredTranscript,
-    );
-    if (outcome.kind === "conflict") {
-      return recoveryTranscriptConflictWarning();
-    }
-    if (outcome.kind === "emit") this.emitInterimResult(outcome.text);
-    return null;
-  }
-
-  private combineRecoveryResult(
-    streamed: TranscriptionSessionResult,
-    recovered: TranscriptionSessionResult,
-    deliveryWarning: string | null,
-  ): TranscriptionSessionResult {
-    const notice = realtimeBatchRecoveryAttemptWarning("Gladia");
-    if (recovered.rawTranscript?.trim()) {
-      return {
-        ...recovered,
-        metadata: {
-          ...recovered.metadata,
-          modelSize: normalizeGladiaModel(this.model),
-        },
-        warnings: [
-          notice,
-          ...(deliveryWarning ? [deliveryWarning] : []),
-          ...recovered.warnings,
-        ],
-      };
-    }
-    return {
-      ...streamed,
-      warnings: [notice, ...streamed.warnings, ...recovered.warnings],
-    };
   }
 
   cancel(): void {

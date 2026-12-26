@@ -5,11 +5,7 @@ import { getStartupAbortReason } from "./provider-startup.utils";
 import { FINALIZATION_BOUNDS } from "./finalization-bounds";
 import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import {
-  batchRecoveryFailedWarning,
-  batchRecoveryTimedOutWarning,
   isUnconfirmedSettlement,
-  realtimeBatchRecoveryAttemptWarning,
-  recoveryTranscriptConflictWarning,
   streamingStartupBatchFallbackWarning,
   unconfirmedFinalizationWarning,
 } from "./finalization-contract";
@@ -20,22 +16,16 @@ import {
   TranscriptionSessionResult,
   InterimResultCallback,
 } from "../types/transcription-session.types";
-import { recoveredTranscriptSuffix } from "./recovered-transcript";
-import { raceRecoveryDeadline } from "./recovery-deadline";
+import {
+  composeRecoveredResult,
+  composeRecoveryFailureResult,
+  composeRecoveryTimeoutResult,
+  runSameProviderRecovery,
+} from "./same-provider-recovery";
 
 export type BaseApiTranscriptionSessionOptions = {
   providerLabel: string;
   inferenceDevice: string;
-};
-
-type RecoveredTranscriptDelivery = {
-  result: TranscriptionSessionResult;
-  delivered: boolean;
-};
-
-type RecoveryTranscriptDelivery = {
-  warning: string | null;
-  delivered: boolean;
 };
 
 class PartialTranscriptionError extends Error {
@@ -311,41 +301,39 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
         ...options,
         transcriptionPrefsSnapshot: prefs,
       };
-      const recoveryWarning = realtimeBatchRecoveryAttemptWarning(
-        this.providerLabel,
-      );
       const recoveryAbortController = new AbortController();
       this.recoverySession = fallback;
       this.recoveryAbortController = recoveryAbortController;
       try {
-        const recovered = await this.runBatchRecovery(
-          fallback,
+        const race = await runSameProviderRecovery(fallback, {
           audio,
           sampleRate,
-          fallbackOptions,
-          recoveryDeadline,
-          recoveryAbortController.signal,
-        );
-        if (!this.isCurrentRecovery(fallback, recoveryGeneration))
-          return streamed;
-        if (!recovered) {
-          return this.batchRecoveryTimeoutResult(streamed, recoveryWarning);
+          options: fallbackOptions,
+          deadline: recoveryDeadline,
+          signal: recoveryAbortController.signal,
+          isCurrent: () => this.isCurrentRecovery(fallback, recoveryGeneration),
+        });
+        if (race.status === "cancelled") return streamed;
+        if (race.status === "timed_out") {
+          return composeRecoveryTimeoutResult(streamed, this.providerLabel);
         }
-        const delivery = this.mergeRecoveredTranscript(
-          recovered,
+        const delivery = composeRecoveredResult({
           streamed,
-          recoveryWarning,
-        );
+          recovered: race.value,
+          providerLabel: this.providerLabel,
+          deliveredInterim: this.deliveredInterimTranscript,
+          deliver: (text) => this.emitInterimResult(text),
+        });
         recoveredTranscriptDelivered = delivery.delivered;
         return delivery.result;
       } catch (error) {
         if (!this.isCurrentRecovery(fallback, recoveryGeneration))
           return streamed;
-        return this.batchRecoveryFailureResult(
+        getLogger().warning(
+          `[${this.providerLabel}] Same-provider batch recovery failed`,
           error,
-          streamed,
-          recoveryWarning,
         );
+        return composeRecoveryFailureResult(streamed, this.providerLabel);
       } finally {
         recoveryAbortController.abort();
         if (this.recoveryAbortController === recoveryAbortController) {
@@ -408,112 +396,6 @@ export abstract class BaseApiTranscriptionSession implements TranscriptionSessio
       this.lifecycleGeneration === recoveryGeneration &&
       this.recoverySession === fallback
     );
-  }
-
-  private async runBatchRecovery(
-    fallback: BatchTranscriptionSession,
-    audio: StopRecordingResponse,
-    sampleRate: number,
-    options: RecordingSessionOptions,
-    deadline: number,
-    signal: AbortSignal,
-  ): Promise<TranscriptionSessionResult | null> {
-    const startup = await raceRecoveryDeadline(
-      fallback.onRecordingStart(sampleRate, signal, options),
-      deadline,
-      signal,
-    );
-    if (startup.timedOut) return null;
-
-    const recovery = await raceRecoveryDeadline(
-      fallback.finalize(audio, options),
-      deadline,
-      signal,
-    );
-    return recovery.timedOut ? null : recovery.value;
-  }
-
-  private batchRecoveryTimeoutResult(
-    streamed: TranscriptionSessionResult,
-    recoveryWarning: string,
-  ): TranscriptionSessionResult {
-    return {
-      ...streamed,
-      warnings: [
-        recoveryWarning,
-        batchRecoveryTimedOutWarning(this.providerLabel),
-        ...streamed.warnings,
-      ],
-    };
-  }
-
-  private mergeRecoveredTranscript(
-    recovered: TranscriptionSessionResult,
-    streamed: TranscriptionSessionResult,
-    recoveryWarning: string,
-  ): RecoveredTranscriptDelivery {
-    const recoveredTranscript = recovered.rawTranscript?.trim();
-    if (!recoveredTranscript) {
-      return {
-        result: {
-          ...streamed,
-          warnings: [
-            recoveryWarning,
-            ...streamed.warnings,
-            ...recovered.warnings,
-          ],
-        },
-        delivered: false,
-      };
-    }
-
-    const delivery = this.deliverRecoveredTranscript(recoveredTranscript);
-    return {
-      result: {
-        ...recovered,
-        warnings: [
-          recoveryWarning,
-          ...(delivery.warning ? [delivery.warning] : []),
-          ...recovered.warnings,
-        ],
-      },
-      delivered: delivery.delivered,
-    };
-  }
-
-  private deliverRecoveredTranscript(
-    recoveredTranscript: string,
-  ): RecoveryTranscriptDelivery {
-    const outcome = recoveredTranscriptSuffix(
-      this.deliveredInterimTranscript,
-      recoveredTranscript,
-    );
-    if (outcome.kind === "conflict") {
-      return { warning: recoveryTranscriptConflictWarning(), delivered: false };
-    }
-    if (outcome.kind === "emit") {
-      return { warning: null, delivered: this.emitInterimResult(outcome.text) };
-    }
-    return { warning: null, delivered: false };
-  }
-
-  private batchRecoveryFailureResult(
-    error: unknown,
-    streamed: TranscriptionSessionResult,
-    recoveryWarning: string,
-  ): TranscriptionSessionResult {
-    getLogger().warning(
-      `[${this.providerLabel}] Same-provider batch recovery failed`,
-      error,
-    );
-    return {
-      ...streamed,
-      warnings: [
-        recoveryWarning,
-        batchRecoveryFailedWarning(this.providerLabel),
-        ...streamed.warnings,
-      ],
-    };
   }
 
   private notEstablishedResult(): TranscriptionSessionResult {
