@@ -1092,16 +1092,27 @@ const redactJsonIfPossible = (message: string): string => {
   }
 };
 
+// `String(error)` is itself able to throw, through a `toString` or a getter that
+// raises, so the fallback that exists because traversal failed can fail too and
+// take the caller's logging path with it.
+const stringifyRedacted = (error: unknown): string => {
+  try {
+    return redactSensitiveTokens(String(error));
+  } catch {
+    return REDACTED;
+  }
+};
+
 const messageFromUnknown = (error: unknown): string => {
   if (typeof error === "string") return redactJsonIfPossible(error);
   if (error instanceof Error) return redactJsonIfPossible(error.message);
   try {
     return (
       JSON.stringify(redactUnknown(error, 0, new WeakSet())) ??
-      redactSensitiveTokens(String(error))
+      stringifyRedacted(error)
     );
   } catch {
-    return redactSensitiveTokens(String(error));
+    return stringifyRedacted(error);
   }
 };
 

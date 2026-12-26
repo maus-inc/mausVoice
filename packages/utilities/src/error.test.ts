@@ -1614,3 +1614,17 @@ describe("a credential that runs past its first token", () => {
     );
   });
 });
+
+describe("an error that cannot be stringified", () => {
+  it("returns the marker instead of throwing from the logging path", () => {
+    const hostile = {
+      get secret() {
+        throw new Error("getter");
+      },
+      toString() {
+        throw new Error("toString");
+      },
+    };
+    expect(unknownToMessage(hostile)).toBe("[redacted]");
+  });
+});
