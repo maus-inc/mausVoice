@@ -18,7 +18,15 @@ This repository has seven Rust workspaces:
 | `packages/rust_windows_pill`       | yes        | Windows pill overlay, fmt only on Linux     |
 | `packages/rust_pill_shared`        | yes        | shared pill logic                           |
 
-`rust-toolchain.toml` pins `channel = "1.88.0"` with the `clippy` and `rustfmt` components. Newer stable toolchains fail `cargo clippy -- -D warnings` and `cargo test --lib` on the desktop crate. No `Cargo.toml` in the tree declares a `rust-version` floor above 1.88.0, so never pass `--ignore-rust-version` or bump the pin for sandbox convenience.
+`rust-toolchain.toml` is the single source of truth for the compiler channel, and the
+vendored payload must carry that same channel. `setup-toolchain.sh` reads the channel
+from the payload's `rust/toolchain/rustc-<version>-*.tar.xz` and compares it with the
+pin before it installs anything. A mismatch stops the script with both versions named
+and the rebuild instruction, because the alternative is a host that installs an older
+compiler and then fails every crate with `requires rustc 1.NN`, or an offline host
+where rustup cannot fetch the pinned channel at all.
+
+`rust-toolchain.toml` currently pins `channel = "1.88.0"` with the `clippy` and `rustfmt` components. Newer stable toolchains fail `cargo clippy -- -D warnings` and `cargo test --lib` on the desktop crate. No `Cargo.toml` in the tree declares a `rust-version` floor above 1.88.0, so never pass `--ignore-rust-version` or bump the pin for sandbox convenience.
 
 ## Source 1, the vendor branch
 
