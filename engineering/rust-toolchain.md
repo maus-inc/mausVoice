@@ -130,29 +130,34 @@ after provisioning the WebView2 runtime the test binary links against.
 missing-feature errors before CI sees them, and it is what found the duplicate `windows`
 crate that the Tauri 2.13 upgrade left behind.
 
-## Source 2, npm, format only
+## Source 2, rustup, when the sandbox can reach the Rust hosts
 
-`registry.npmjs.org` is reachable and the `@rustbin/*` packages publish rustc, cargo,
-rustfmt and clippy. They stop at 1.88.0, which is now below this repo's 1.97.0 pin, so the
-version is not sufficient for anything that resolves dependencies. Resolution is also
-blocked on its own: cargo cannot reach `crates.io` from a restricted sandbox, so
-`cargo clippy` and `cargo test` cannot run from this source no matter which toolchain
-version it provides. Use it for `cargo fmt --check` only, which does not resolve
-dependencies, and say in the PR body that this is what it proved.
-
-Install into a prefix under `/tmp` and never into the repo:
+Measured on an Arena agent sandbox on 2026-12-26: `static.rust-lang.org` answers 200,
+`index.crates.io` answers 200, and `static.crates.io` serves a crate archive, so rustup can
+install the pinned channel and cargo can resolve and download. This contradicts the older
+note that said a restricted sandbox cannot reach `crates.io`; measure before repeating it,
+because the block is a property of one host and not of the repository. The `@rustbin/*`
+packages this section used to name are gone from `registry.npmjs.org` (404), so there is no
+npm path any more.
 
 ```bash
-mkdir -p /tmp/rust-tools && cd /tmp/rust-tools
-npm init -y >/dev/null
-npm install --no-save --ignore-scripts \
-  @rustbin/rustc@1.88.0 @rustbin/cargo@1.88.0 @rustbin/rustfmt@1.88.0
+export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo-home-tmp
+curl -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
+sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path \
+  --default-toolchain "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" \
+  --component rustfmt --component clippy
+export PATH=/tmp/cargo-home-tmp/bin:$PATH
 ```
 
-Keep the two sources in separate prefixes. The vendor branch runs each component's own
-`install.sh`, which puts binaries flat in `$PREFIX/bin`. An npm install nests them
-under `node_modules/@rustbin/*/bin`. Point one source's environment at the other's
-directory and the tools are simply not found. Pick one source per shell.
+Read the channel from `rust-toolchain.toml` rather than copying the number, so a pin move
+needs no edit here. `cargo fmt --check` needs nothing beyond the toolchain and is the gate
+this source proves; `cargo clippy` and `cargo test` additionally need the system libraries
+the desktop crate links, so treat them as CI's job unless the host has them.
+
+Keep this prefix and the vendor payload's `/tmp/rust-tools` apart. The vendor branch runs
+each component's own `install.sh`, which puts binaries flat in `$PREFIX/bin`, while rustup
+puts them in `$CARGO_HOME/bin`. Point one source's environment at the other's directory and
+the tools are simply not found. Pick one source per shell.
 
 ## Offline cargo environment
 
