@@ -7,6 +7,10 @@ import { buildWaveFile } from "./audio.utils";
 import { secureFetch } from "./secure-fetch.utils";
 import { isSecureFetchDestinationAllowed } from "./secure-fetch-allowed-hosts.utils";
 import { FINALIZATION_BOUNDS } from "../sessions/finalization-bounds";
+import {
+  cancelResponseBody,
+  readBoundedJsonResponse,
+} from "./bounded-response";
 
 const MAX_ENDPOINT_LENGTH = 2_048;
 const MAX_JSON_BYTES = 64 * 1_024;
@@ -275,101 +279,6 @@ export const getJsonPath = (value: unknown, path: string): unknown => {
     }
   }
   return current;
-};
-
-const cancelResponseBody = (response: Response): void => {
-  try {
-    // Native fetch implementations may not settle cancellation while a body
-    // read is stalled. Cleanup is best-effort and must not outlive the request
-    // deadline or delay reporting an already-known response error.
-    void response.body?.cancel().catch(() => undefined);
-  } catch {
-    // A consumed or already-aborted response has nothing left to release.
-  }
-};
-
-const readAbortableChunk = async (
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  signal: AbortSignal,
-): Promise<ReadableStreamReadResult<Uint8Array>> => {
-  if (signal.aborted) throw signal.reason;
-  let onAbort: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      reader.read(),
-      new Promise<never>((_, reject) => {
-        onAbort = () => {
-          void reader.cancel(signal.reason).catch(() => undefined);
-          reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-        };
-        signal.addEventListener("abort", onAbort, { once: true });
-        if (signal.aborted) onAbort();
-      }),
-    ]);
-  } finally {
-    if (onAbort) signal.removeEventListener("abort", onAbort);
-  }
-};
-
-const readBoundedChunks = async (
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  signal: AbortSignal,
-): Promise<{ chunks: Uint8Array[]; byteLength: number }> => {
-  const chunks: Uint8Array[] = [];
-  let byteLength = 0;
-  try {
-    while (true) {
-      const { done, value } = await readAbortableChunk(reader, signal);
-      if (signal.aborted) throw signal.reason;
-      if (done) break;
-      byteLength += value.byteLength;
-      if (byteLength > MAX_JSON_BYTES) {
-        void reader.cancel().catch(() => undefined);
-        throw new Error("Token endpoint response exceeded 64 KiB.");
-      }
-      chunks.push(value);
-    }
-    return { chunks, byteLength };
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // A pending native read may still be settling after cancellation.
-    }
-  }
-};
-
-const joinResponseChunks = (
-  chunks: Uint8Array[],
-  byteLength: number,
-): Uint8Array => {
-  const bytes = new Uint8Array(byteLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-};
-
-const readBoundedJsonResponse = async (
-  response: Response,
-  signal: AbortSignal,
-): Promise<unknown> => {
-  const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > MAX_JSON_BYTES) {
-    cancelResponseBody(response);
-    throw new Error("Token endpoint response exceeded 64 KiB.");
-  }
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("Token endpoint returned invalid JSON.");
-  const { chunks, byteLength } = await readBoundedChunks(reader, signal);
-  const body = new TextDecoder().decode(joinResponseChunks(chunks, byteLength));
-  try {
-    return JSON.parse(body) as unknown;
-  } catch {
-    throw new Error("Token endpoint returned invalid JSON.");
-  }
 };
 
 const hasSafeEndpointComponents = (parsed: URL): boolean =>
@@ -1106,7 +1015,11 @@ const fetchTemporaryToken = async (
     cancelResponseBody(response);
     throw new Error(`Token endpoint returned HTTP ${response.status}.`);
   }
-  const responseBody = await readBoundedJsonResponse(response, signal);
+  const responseBody = await readBoundedJsonResponse(response, signal, {
+    maxBytes: MAX_JSON_BYTES,
+    invalidMessage: "Token endpoint returned invalid JSON.",
+    oversizeMessage: "Token endpoint response exceeded 64 KiB.",
+  });
   const token = getJsonPath(responseBody, auth.tokenPath);
   if (typeof token !== "string" || !token.trim() || token.length > 4_096) {
     throw new Error("Token endpoint response did not contain a usable token.");

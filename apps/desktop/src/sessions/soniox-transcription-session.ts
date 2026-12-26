@@ -2,6 +2,7 @@ import { convertFloat32ToPCM16 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
+import { readBoundedJsonResponse } from "../utils/bounded-response";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
 import { BaseApiTranscriptionSession } from "./base-api-transcription-session";
@@ -68,7 +69,15 @@ const getTemporaryApiKey = async (
   if (!response.ok) {
     throw new Error(`Soniox credential request failed (${response.status})`);
   }
-  const result = (await response.json()) as SonioxTokenResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal ?? new AbortController().signal,
+    {
+      maxBytes: 64 * 1024,
+      invalidMessage: "Soniox returned an invalid temporary credential",
+      oversizeMessage: "Soniox credential response exceeded 64 KiB.",
+    },
+  )) as SonioxTokenResponse;
   if (
     typeof result.api_key !== "string" ||
     !result.api_key.trim() ||
