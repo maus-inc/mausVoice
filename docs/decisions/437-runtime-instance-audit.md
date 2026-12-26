@@ -1,11 +1,11 @@
 # Runtime overlay instance audit (issue 437)
 
-This is the per-instance interaction audit the overlay queue lacked. It records 42
-audited triggers: 38 overlay instances and 4 status-only triggers, in two capture
+This is the per-instance interaction audit the overlay queue lacked. It records 43
+audited triggers: 39 overlay instances and 4 status-only triggers, in two capture
 rounds.
 
 - Core 20: head `acc1d607`, base `6f49a2c2`.
-- Expanded 22: head `273bd0fc`, base `00bbb61b`.
+- Expanded 23: head `273bd0fc`, base `00bbb61b`.
 
 The UI code is identical across the two heads and the two bases. `git diff --stat
 acc1d607..273bd0fc -- apps/desktop/src apps/desktop/src-tauri packages apps/preview`
@@ -49,7 +49,7 @@ measurements and the exact gap are at the end.
   packages, so shared package code is head while `apps/desktop/src` is base. Every
   overlay audited here lives in `apps/desktop/src`.
 
-## Core instances (19)
+## Core instances (20)
 
 | # | Instance | Surface | Trigger | Dark before and after | Light before and after | Pixel delta dark / light |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -99,9 +99,9 @@ measurements and the exact gap are at the end.
 | 19 | `styles-add` | yes | Add Style button | 0 | New style picker with the style list. |
 | 20 | `ai-provider` | yes | Add API key button | 0 | Opened by Add API key; titled AI post processing. |
 
-## Expanded instances (22 triggers, 19 overlays)
+## Expanded instances (23 triggers, 20 overlays)
 
-These cover the remaining reachable routes in `apps/desktop/src/router.tsx`: 19
+These cover the remaining reachable routes in `apps/desktop/src/router.tsx`: 20
 overlays and 3 status-only triggers. Three dashboard tips are new at head and have no
 base control.
 
@@ -129,13 +129,15 @@ base control.
 | 20 | `styling-more-email` | menu "View full promptView full promptDeselect sty" | Styles > More options for Email | [dark before](../assets/437-runtime-audit/expanded/styling-more-email-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/styling-more-email-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/styling-more-email-light-after.webp) | 4982px (0.64%) / 5010px (0.64%) | menu "More options for Email" | yes | Same menu family as styles-more, for the Email row. |
 | 21 | `styling-more-notes` | menu "View full promptView full promptDeselect sty" | Styles > More options for Notes | [dark before](../assets/437-runtime-audit/expanded/styling-more-notes-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/styling-more-notes-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/styling-more-notes-light-after.webp) | 4982px (0.64%) / 5010px (0.64%) | menu "More options for Notes" | yes | Same menu family as styles-more, for the Notes row. |
 | 22 | `dictionary-delete` | status "" | Dictionary row > Delete | [dark before](../assets/437-runtime-audit/expanded/dictionary-delete-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dictionary-delete-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dictionary-delete-light-after.webp) | 0px (0.00%) / 96px (0.01%) | - | no overlay | No confirm dialog. The row deletes immediately. |
+| 23 | `chats-conversation` | menu "Context menu" | Chats > conversation row right-click | [dark before](../assets/437-runtime-audit/expanded/chats-conversation-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/chats-conversation-dark-after.webp) | [light before](../assets/437-runtime-audit/expanded/chats-conversation-light-before.webp) [light after](../assets/437-runtime-audit/expanded/chats-conversation-light-after.webp) | 7020px (0.90%) / 5330px (0.68%) | menu "Context menu"; menuitem "Delete conversation" | yes | Base menu had no accessible name; head names it Context menu. Focus returns to the conversation row. |
 
 ## What the captures show
 
 - Every dialog, menu and listbox at head exposes an accessible name. The base had no
-  name on three listboxes: Dictation language, Pill position modifier and Loading
-  indicator. The head mirrors the trigger's `aria-label` onto the listbox, so the
-  name survives the portalled menu.
+  name on three listboxes (Dictation language, Pill position modifier and Loading
+  indicator) and on the chats conversation context menu. The head mirrors the
+  trigger's `aria-label` onto the portalled surface, so the listbox and the context
+  menu carry the trigger's name.
 - Three dashboard tip controls are new at head. The base dashboard has no More
   information control beside those rows.
 - Escape closes every dialog, menu and listbox and returns focus to the trigger.
@@ -178,6 +180,7 @@ expose menuitems.
 | `dictionary-context` | menu "Context menu"; menuitem "Cut Ctrl+X" disabled; menuitem "Copy Ctrl+C" disabled; menuitem "Paste Ctrl+V" |
 | `styles-more` | menu "More options for Polished"; menuitem "View full prompt"; menuitem "Deselect style" |
 | `styles-add` | menu "Add Style"; menuitem "Edit style: Meeting notes"; menuitem "New style" |
+| `chats-conversation` | menu "Context menu"; menuitem "Delete conversation" |
 
 `system-terms` is a status-only trigger, so it is not in the table. Its tree is the
 System page, not an overlay. The expanded instances have their key nodes in the table
@@ -236,15 +239,34 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-42 instances now have runtime evidence across the core and expanded rounds. The
+43 instances now have runtime evidence across the core and expanded rounds. The
 84-file classification below remains the candidate map for the rest: shared
 primitives, callers, form controls and native surfaces.
+
+The remaining dialog owners have no per-instance frame for one of the reasons below.
+Each row names the condition that keeps the surface closed and the code that sets it.
+Shared primitives and callers are not listed: their mounted surface is the driven
+instance in the table above (`ConfirmDialog` behind `account-delete` and
+`account-clear-data`, `MenuPopover` behind the theme, History and Styles menus,
+`RootDialogs` behind the nineteen settings dialogs).
+
+| Owner | Why no per-instance frame | Evidence |
+| --- | --- | --- |
+| `UpdateDialog`, `ChangelogDialog` | The dialog opens only when an update is available. The preview's Check now returns "Could not check for updates", captured as the status-only `system-check` trigger. | `SystemSettingsPage.tsx` opens it from update state; the `system-check` row above. |
+| `FeatureReleaseDialog` | Opens only when `shouldShowFeatureReleaseDialog` returns true. The preview seeds an onboarded user whose release is already seen. | `FeatureReleaseDialog.tsx:337`. |
+| `GpuMigrationDialog` | The Header button renders only when `isGpuBuild` is true. The preview is a CPU build, so the trigger is absent. | `Header.tsx:96`. |
+| `ElevationDeclinedDialog` | Opens from `settings.elevationDeclinedDialogOpen`, which the native elevation path sets when a Windows elevation prompt is declined. The Linux preview has no elevation prompt. | `settings.state.ts:190`, `native.actions.ts:19`. |
+| `ChangePasswordDialog` | The account row renders only when `changePassword` is available, which requires a logged-in email provider. The preview user is local, so the row is absent. | `settings-availability.ts:77`, `AccountSettingsPage.tsx:74`. |
+| `ToneEditorDialog` | Reached from `ToneSelect` inside app styling, which renders only for a connected app. `/dashboard/apps` has no tone select in the preview. | `AppStylingLayout.tsx:159`, `AppStylingRow.tsx:154`. |
+| `PromptLeave` | Opens on a route change with unsaved prompt text. No preview route holds a dirty prompt. | `PromptLeave.tsx:49`. |
+| `ToolPermissionPrompt` | Opens on a live tool permission request from an AI chat. The preview has no live tool call. | `ToolPermissionPrompt.tsx:111`. |
+| OpenRouter and Ollama model pickers | Open inside a live provider key flow. The preview's Add API key dialog stops at the provider form, captured as `ai-provider` and `ai-postprocessing`. | `ApiKeyList.tsx`. |
 
 <details><summary>All 84 candidate files</summary>
 
 | File | Sites | Class | Audited |
 | --- | --- | --- | --- |
-| `components/chats/ConversationListItem.tsx` | MenuPopoverBuilder:172 | menu or tip caller | no |
+| `components/chats/ConversationListItem.tsx` | MenuPopoverBuilder:172 | menu or tip caller | yes |
 | `components/common/ConditionalTooltip.tsx` | Tooltip:17 | shared primitive | no |
 | `components/common/ConfirmDialog.tsx` | Dialog:318 | shared primitive | no |
 | `components/common/MenuPopover.tsx` | Popover:156, Popover:301, MenuPopover:451 | shared primitive | no |
@@ -341,7 +363,7 @@ Measured on this Debian 13 Arena sandbox on 2026-12-26.
   installed with apt. The two transcription sidecar binaries were stubbed with
   ignored executables because the sidecar is not built here, and clippy does not
   execute them.
-- Native WebView, Linux: `cargo build --locked` produced a debug binary. It ran
+- Native WebView, Linux debug: `cargo build --locked` produced a debug binary. It ran
   under Xvfb 1280 by 800 with `WEBKIT_DISABLE_COMPOSITING_MODE=1` and
   `GDK_BACKEND=x11`. The binary loaded the built frontend over the Tauri asset
   protocol and seeded the preview scenario. xdotool clicks opened the Getting
@@ -355,32 +377,69 @@ Measured on this Debian 13 Arena sandbox on 2026-12-26.
 
   ![Native Diagnostics dialog, dark](../assets/437-runtime-audit/native-dark-diagnostics.webp)
 
-  This is a debug build, not a packaged installer, and the data is the preview
-  scenario. Windows and macOS native WebView are not covered.
+  This is a debug build over `http://localhost` with preview-seeded data.
+- Packaged Linux installer: `tauri build --bundles deb` produced
+  `mausVoice_0.1.6_amd64.deb` at 28,761,254 bytes. `dpkg -i` installed
+  `/usr/bin/mausVoice` and `/usr/lib/mausVoice`; the only missing dependency was
+  `libgtk-layer-shell0`, installed with apt. The packaged release binary ran under
+  Xvfb and loaded `tauri://localhost/assets/index-BfrImSWT.js`:
+
+  ![Packaged app at 100 percent](../assets/437-runtime-audit/native-packaged-100.webp)
+
+  ![Packaged app at 150 percent text scale](../assets/437-runtime-audit/native-packaged-150.webp)
+
+  ![Packaged app at 200 percent UI scale](../assets/437-runtime-audit/native-packaged-200.webp)
+
+  The 150 percent run set `GDK_DPI_SCALE=1.5`; the 200 percent run set `GDK_SCALE=2`
+  on a 2560 by 1600 Xvfb display. The onboarding form, the Continue button and the
+  illustration stayed inside the window at both scales.
+- Packaged AT-SPI: with `NO_AT_BRIDGE=0`, `GTK_MODULES=gail:atk-bridge`, and
+  `AT_SPI_BUS_ADDRESS` set to the address from `org.a11y.Bus.GetAddress`, the
+  packaged app exposed `application mausVoice > frame mausVoice > document web
+  mausVoice > heading "Welcome"`, `entry "First name"`, `entry "Last name"`,
+  `button "Continue"`, `image "Illustration"` and `combo box "Theme settings"`.
+  Without the explicit bus address the web process registered on a different bus and
+  the probe saw only the frame. The bus alignment is a sandbox harness requirement.
+- Screen reader, Orca 48.1: Orca started with speech-dispatcher and spoke "Screen
+  reader on." and "mausVoice frame". `org.a11y.Status IsEnabled` returned true.
+  When the Diagnostics dialog opened, Orca's event manager logged
+  `object:children-changed:add for [dialog: 'Diagnostics']` with
+  `attributes='tag:div, toolkit:WebKitGTK, computed-role:dialog, xml-roles:dialog'`
+  and `[button: ' Download']`. Orca's focus manager reported `Locus of focus is
+  None`, so it did not speak the dialog's name or its controls. The sandbox has no
+  desktop session or compositor, which is the measured reason. The AT-SPI tree
+  itself carries the dialog role and names.
+- Audio: PulseAudio 17 runs on a null sink `mvtest` with a remap source `mvmic`
+  because `/dev/snd` and a sound card are absent. `spd-say "diagnostics dialog
+  test"` produced a 5.0 second WAV with maximum amplitude 0.596 and RMS 0.163 on
+  `mvtest.monitor`. The packaged app opened `ALSA plug-in [mausVoice]` on sink 1.
+  The app's own chime did not fire: the native pill binary is absent in this build
+  ("GTK pill binary not found"), so no pill press exists, and there is no
+  microphone to start a recording. This is a virtual audio device, not a speaker.
 - Native drivers: `tauri-driver`, `WebKitWebDriver` and `chromedriver` were absent,
   so the WebDriver suite was not run.
-- Screen reader: `orca` and `espeak-ng` were absent.
-- Audio: `aplay -l` reports "no soundcards found", `pactl info` reports "Connection
-  refused", and `/dev/snd` is absent. The native app logged "Failed to create audio
-  output: The requested device is no longer available", which matches.
 
-The Audio dialog's controls, states and names are audited. Real audio output cannot
-be produced here.
+The Audio dialog's controls, states and names are audited. The null sink proves the
+app opens an output stream and the speech path produces samples, but no physical
+speaker or microphone was available.
 
 ## Remaining gaps
 
-- A packaged native WebView run on Linux, macOS and Windows. The Linux native
-  WebView ran here as a debug build with preview-seeded data. A packaged installer
-  per platform, and the Windows and macOS WebView runs, remain open.
+- Packaged native WebView on macOS and Windows. The Linux `.deb` ran here; the
+  Windows and macOS installers and WebView runs remain open. Linux is the only
+  platform with a packaged run.
 - The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
-- A real screen reader, meaning speech output from Orca, Narrator or VoiceOver.
-- Real audio output through a sound card.
-- OS display scaling inside a packaged app at 125, 150 and 200 percent. The browser
-  logical-scaling measurements above are the closest proxy here.
-- The remaining caller files reuse the audited primitives but carry their own
-  content. They are classified, not individually driven.
-- The queue at [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the
-  candidate list for the native and platform surfaces this record does not cover.
+- Orca speaking the focused dialog's name and controls. Orca 48.1 receives the dialog
+  events and the AT-SPI tree carries the names, but its focus locus is None in this
+  desktop-less sandbox.
+- A physical sound card, speaker and microphone. The null sink proves the app's
+  output stream and the speech path; it does not prove hardware.
+- OS display scaling inside the packaged app at 125 percent. 150 and 200 percent are
+  captured above.
+- The remaining dialog owners each have a measured reason in the disposition table;
+  none has a reachable trigger in the preview or on Linux. The queue at
+  [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the candidate list
+  for the native and platform surfaces this record does not cover.
 
 ## Reproduce
 
@@ -398,8 +457,38 @@ npm install --prefix "${TMPDIR:-/tmp}/ui-capture-deps" playwright-core@1.49.1
 npm install --prefix "${TMPDIR:-/tmp}/imgdiff" pngjs pixelmatch
 # core: node "${TMPDIR:-/tmp}/cap/tour2.mjs" dark|light
 # expanded: node "${TMPDIR:-/tmp}/cap/tour3.mjs" dark|light
+# chats context menu: node "${TMPDIR:-/tmp}/cap/chats1.mjs" dark|light
 # accessibility tree: node "${TMPDIR:-/tmp}/cap/ax20.mjs" dark
 # scaling: node "${TMPDIR:-/tmp}/cap/scaling.mjs"
+```
+
+Packaged, AT-SPI and audio:
+
+```bash
+pnpm --filter desktop tauri build --bundles deb
+sudo apt-get install -y libgtk-layer-shell0
+sudo dpkg -i apps/desktop/src-tauri/target/release/bundle/deb/mausVoice_0.1.6_amd64.deb
+
+# 100 percent, 150 percent text and 200 percent UI under Xvfb
+GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 /usr/bin/mausVoice
+GDK_BACKEND=x11 GDK_DPI_SCALE=1.5 WEBKIT_DISABLE_COMPOSITING_MODE=1 /usr/bin/mausVoice
+Xvfb :98 -screen 0 2560x1600x24
+DISPLAY=:98 GDK_BACKEND=x11 GDK_SCALE=2 WEBKIT_DISABLE_COMPOSITING_MODE=1 /usr/bin/mausVoice
+
+# AT-SPI tree. Start the app once, read org.a11y.Bus.GetAddress, restart the app
+# with AT_SPI_BUS_ADDRESS set to that address, then run the probe.
+/usr/bin/python3 /tmp/atspi_deep.py
+
+# Orca 48.1 with speech-dispatcher
+orca --debug-file /tmp/orca.log
+grep "SPEECH OUTPUT" /tmp/orca.log
+
+# Virtual audio device
+pulseaudio --start --exit-idle-time=-1
+pactl load-module module-null-sink sink_name=mvtest
+pactl load-module module-remap-source master=mvtest.monitor source_name=mvmic
+parec -d mvtest.monitor --raw --rate=44100 --channels=2 --format=s16le > /tmp/audio.raw
+sox -t raw -r 44100 -e signed -b 16 -c 2 /tmp/audio.raw -n stat
 ```
 
 The core frames come from `acc1d607` and `6f49a2c2`. The expanded frames come from
