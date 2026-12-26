@@ -1681,6 +1681,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
       // the fetch and then fail on the missing source, and every later run repeated
       // that failure instead of refetching.
       "$SV/rust/cargo-config.toml",
+      // The channel the installed binaries came from. Every other check passes on
+      // an install of an earlier delivery, so without this the cached toolchain is
+      // reused and the build fails later on `rust-version`.
+      "/tmp/.payload-rust-stamp",
     ]) {
       assert.ok(
         readiness.includes(marker),
@@ -1834,6 +1838,81 @@ assert_payload_matches_pin
       mismatch.stderr,
       /ships rust 1\.88\.0 but rust-toolchain\.toml pins 1\.97\.0/,
       "the refusal does not name both versions, so it cannot be acted on",
+    );
+
+    // A cached payload from an earlier delivery is a reason to refresh, not a
+    // reason to stop. The quiet comparison is what lets the preamble warn and fall
+    // through to the fetch, the copy and the install, and the loud one is kept for
+    // the delivery that has already been unpacked and still carries the wrong
+    // channel. Both read the same comparison, so they cannot disagree.
+    assert.ok(
+      functions.includes("payload_matches_pin() {"),
+      "the quiet pin comparison is gone, so the cached payload can only be refused",
+    );
+    const quietRoot = mkdtempSync(join(tmpdir(), "toolchain-pin-quiet-"));
+    try {
+      mkdirSync(join(quietRoot, "payload", "rust", "toolchain"), {
+        recursive: true,
+      });
+      writeFileSync(
+        join(
+          quietRoot,
+          "payload",
+          "rust",
+          "toolchain",
+          "rustc-1.88.0-x86_64-unknown-linux-gnu.tar.xz",
+        ),
+        "",
+      );
+      writeFileSync(
+        join(quietRoot, "rust-toolchain.toml"),
+        `[toolchain]\nchannel = "1.97.0"\ncomponents = ["clippy"]\n`,
+      );
+      const quiet = spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -eu
+SV="$1/payload"
+REPO="$1"
+_fail() { echo "setup-toolchain: $1" >&2; }
+${functions}
+PAYLOAD_RUST=$(payload_rust_version || true)
+payload_matches_pin
+`,
+          "bash",
+          quietRoot,
+        ],
+        { encoding: "utf8" },
+      );
+      assert.notEqual(
+        quiet.status,
+        0,
+        "the quiet comparison accepts a payload older than the pin",
+      );
+      assert.equal(
+        quiet.stderr,
+        "",
+        `the quiet comparison reports instead of returning, so a cached mismatch still stops the refresh: ${quiet.stderr}`,
+      );
+    } finally {
+      rmSync(quietRoot, { recursive: true, force: true });
+    }
+
+    // And the preamble asks it, rather than the loud check that stops the run.
+    const preamble = script.slice(
+      script.indexOf("PAYLOAD_RUST=$(payload_rust_version || true)"),
+      script.indexOf("if ! toolchain_installed; then"),
+    );
+    assert.match(
+      preamble,
+      /payload_matches_pin/,
+      "the cached payload is compared with the loud check again, so a stale /tmp/vend blocks the refresh",
+    );
+    assert.doesNotMatch(
+      preamble,
+      /assert_payload_matches_pin/,
+      "the cached payload stops setup before it can fetch or copy a matching one",
     );
   });
 
