@@ -26,6 +26,7 @@ import { getStartupAbortReason } from "./provider-startup.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import {
   MAX_SOCKET_BUFFERED_BYTES,
+  MAX_SOCKET_MESSAGE_BYTES,
   MAX_TRANSCRIPT_CHARACTERS,
 } from "./streaming-limits";
 
@@ -39,7 +40,6 @@ type CustomStreamingSession = {
 };
 
 const MAX_SEGMENTS = 4_096;
-const MAX_MESSAGE_CHARACTERS = 256 * 1_024;
 
 const delay = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve, reject) => {
@@ -72,8 +72,8 @@ const connectWithTimeout = async (
     headers,
     writeBufferSize: 0,
     maxWriteBufferSize: MAX_SOCKET_BUFFERED_BYTES,
-    maxMessageSize: MAX_MESSAGE_CHARACTERS,
-    maxFrameSize: MAX_MESSAGE_CHARACTERS,
+    maxMessageSize: MAX_SOCKET_MESSAGE_BYTES,
+    maxFrameSize: MAX_SOCKET_MESSAGE_BYTES,
   });
   try {
     const timeout = new Promise<never>((_, reject) => {
@@ -469,7 +469,7 @@ export class CustomWebSocketTranscriptionSession extends BaseApiTranscriptionSes
     };
 
     const handleTextMessage = (data: string): void => {
-      if (data.length > MAX_MESSAGE_CHARACTERS) {
+      if (data.length > MAX_SOCKET_MESSAGE_BYTES) {
         setError("Custom provider response exceeded the message size limit.");
         return;
       }

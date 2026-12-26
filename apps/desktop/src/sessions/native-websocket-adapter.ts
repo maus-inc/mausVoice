@@ -1,6 +1,9 @@
 import NativeWebSocket from "@tauri-apps/plugin-websocket";
 import type { Message as NativeMessage } from "@tauri-apps/plugin-websocket";
-import { MAX_SOCKET_BUFFERED_BYTES } from "./streaming-limits";
+import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_SOCKET_MESSAGE_BYTES,
+} from "./streaming-limits";
 
 const toMessageData = (message: NativeMessage): string | ArrayBuffer | null => {
   if (message.type === "Text") return message.data;
@@ -86,8 +89,8 @@ export class NativeWebSocketAdapter {
         headers: this.headers,
         writeBufferSize: 0,
         maxWriteBufferSize: MAX_SOCKET_BUFFERED_BYTES,
-        maxMessageSize: 256 * 1_024,
-        maxFrameSize: 256 * 1_024,
+        maxMessageSize: MAX_SOCKET_MESSAGE_BYTES,
+        maxFrameSize: MAX_SOCKET_MESSAGE_BYTES,
       });
       if (this.canceled) {
         await nativeSocket.disconnect().catch(() => undefined);

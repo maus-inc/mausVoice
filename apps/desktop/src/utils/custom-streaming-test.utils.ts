@@ -7,7 +7,10 @@ import {
   shouldSendCustomInitialization,
   validateCustomWebSocketConfig,
 } from "./custom-streaming.utils";
-import { MAX_SOCKET_BUFFERED_BYTES } from "../sessions/streaming-limits";
+import {
+  MAX_SOCKET_BUFFERED_BYTES,
+  MAX_SOCKET_MESSAGE_BYTES,
+} from "../sessions/streaming-limits";
 
 export const testCustomWebSocketConnection = async (
   config: CustomWebSocketTranscriptionConfig,
@@ -35,8 +38,8 @@ export const testCustomWebSocketConnection = async (
       headers: args.headers,
       writeBufferSize: 0,
       maxWriteBufferSize: MAX_SOCKET_BUFFERED_BYTES,
-      maxMessageSize: 256 * 1_024,
-      maxFrameSize: 256 * 1_024,
+      maxMessageSize: MAX_SOCKET_MESSAGE_BYTES,
+      maxFrameSize: MAX_SOCKET_MESSAGE_BYTES,
     });
     let connectionTimer: ReturnType<typeof setTimeout> | null = null;
     try {
