@@ -1598,3 +1598,16 @@ describe("a value that renders itself through toJSON", () => {
     );
   });
 });
+
+describe("an error object that contains a BigInt", () => {
+  it("keeps the sibling fields instead of collapsing to [object Object]", () => {
+    const message = unknownToMessage({
+      amount: 10n,
+      apiKey: "sk-live-abcdef",
+    });
+    expect(message).toContain("amount");
+    expect(message).toContain("10");
+    expect(message).not.toContain("[object Object]");
+    expect(message).not.toContain("sk-live-abcdef");
+  });
+});
