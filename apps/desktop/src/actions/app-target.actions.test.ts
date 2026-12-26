@@ -819,6 +819,20 @@ describe("loadManualStyleForCurrentApp", () => {
     expect(getAppState().local.explicitManualStyleToneId).toBe("email");
   });
 
+  it("ignores a protection left by a previous account", async () => {
+    seedTestApp("default");
+    seededUser().selectedToneId = "email";
+    produceAppState((draft) => {
+      draft.local.explicitManualStyleToneId = "email";
+      draft.local.explicitManualStyleUserId = "previous-account";
+    });
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("default");
+    expect(getAppState().local.explicitManualStyleToneId).toBeNull();
+  });
+
   it("stops protecting a choice the app already holds", async () => {
     seedTestApp("email");
     selectManualStyleNow("email", "explicit");

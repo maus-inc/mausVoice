@@ -22,6 +22,12 @@ export type LocalState = {
    */
   explicitManualStyleToneId: string | null;
   /**
+   * The account the explicit choice marker belongs to. A choice made by a
+   * previous account on this installation must not protect a style for the next
+   * one, so a marker whose owner is not the current user is ignored.
+   */
+  explicitManualStyleUserId: string | null;
+  /**
    * Bumped on every explicit choice. A write that finishes after a newer choice
    * compares this before clearing, so it cannot erase that newer choice.
    */
@@ -67,6 +73,7 @@ export const INITIAL_LOCAL_STATE: LocalState = {
   hasHiddenTrialExtensionCard: false,
   disableAutoStyleLoading: false,
   explicitManualStyleToneId: null,
+  explicitManualStyleUserId: null,
   explicitManualStyleChoiceVersion: 0,
   ephemeralSessionActive: false,
   onboardingFlowVersion: 0,

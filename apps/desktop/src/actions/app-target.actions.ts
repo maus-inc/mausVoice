@@ -18,7 +18,10 @@ import {
   getActiveManualToneIds,
   getManuallySelectedToneId,
 } from "../utils/tone.utils";
-import { getMyUserPreferences } from "../utils/user.utils";
+import {
+  getMyEffectiveUserId,
+  getMyUserPreferences,
+} from "../utils/user.utils";
 import {
   type LocalDataWriteLease,
   beginLocalDataWrite,
@@ -557,11 +560,17 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
   }
 
   const state = getAppState();
+  // A marker left by a previous account on this installation is not this
+  // person's choice, so it must not keep their style instead of the app's.
+  const explicitToneId =
+    state.local.explicitManualStyleUserId === getMyEffectiveUserId(state)
+      ? (state.local.explicitManualStyleToneId ?? null)
+      : null;
   const decision = resolveManualStyleAtStart({
     appToneId: getRec(state.appTargetById, appTargetId)?.toneId ?? null,
     activeToneIds: getActiveManualToneIds(state),
     liveToneId: getManuallySelectedToneId(state),
-    explicitToneId: state.local.explicitManualStyleToneId ?? null,
+    explicitToneId,
   });
   if (decision.kind === "keep") {
     if (decision.clearExplicitChoice) clearExplicitManualStyleChoice();

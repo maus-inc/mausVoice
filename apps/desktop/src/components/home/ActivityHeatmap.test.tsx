@@ -672,6 +672,27 @@ describe("ActivityHeatmap", () => {
     expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
   });
 
+  it("lets a real mouse hover work right after a tap", () => {
+    vi.useFakeTimers();
+    renderActivity([{ localDate: "2026-10-08", wordCount: 120 }]);
+    const oct8 = getActivityCell("2026-10-08");
+    expect(oct8).not.toBeNull();
+    if (!oct8) return;
+
+    act(() => {
+      oct8.dispatchEvent(new Event("touchstart", { bubbles: true }));
+      vi.advanceTimersByTime(120);
+      oct8.dispatchEvent(new Event("touchend", { bubbles: true }));
+      // The tap's emulated mouseover is the only one swallowed.
+      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      // A real mouse arrives well inside the old 1,500 ms blanket window.
+      vi.advanceTimersByTime(400);
+      oct8.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      vi.advanceTimersByTime(0);
+    });
+    expect(openTooltipTexts()).toEqual(["Oct 8, 2026: 120 words"]);
+  });
+
   it("updates an open tooltip count when activity refreshes", () => {
     vi.useFakeTimers();
     renderActivity([{ localDate: "2026-10-08", wordCount: 120 }]);

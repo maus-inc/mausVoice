@@ -8,8 +8,10 @@ import { useCallback, type RefObject } from "react";
 export const useClearSearchFocus = (
   setQuery: (value: string) => void,
   field: RefObject<HTMLInputElement | null>,
+  onClear?: () => void,
 ) =>
   useCallback(() => {
+    onClear?.();
     setQuery("");
     field.current?.focus();
-  }, [field, setQuery]);
+  }, [field, onClear, setQuery]);

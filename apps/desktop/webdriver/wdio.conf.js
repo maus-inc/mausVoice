@@ -1,8 +1,8 @@
-import fs from "fs";
-import http from "http";
-import path from "path";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "url";
+import { fileURLToPath } from "node:url";
 import chromedriver from "chromedriver";
 import { preview as createPreviewServer } from "vite";
 import { createChromeDriverProcess } from "./chromedriver-process.js";

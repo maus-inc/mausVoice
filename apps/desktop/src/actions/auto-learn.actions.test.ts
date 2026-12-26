@@ -230,6 +230,27 @@ describe("saveCorrectedTranscript glossary gate", () => {
     expect(result.dictionarySuppressed).toBe(false);
   });
 
+  it("suppresses the glossary when a privacy mode is enabled during the history write", async () => {
+    seed();
+    getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
+    updateTranscription.mockImplementationOnce(
+      async (payload: Transcription) => {
+        const prefs = createDefaultPreferences();
+        prefs.incognitoModeEnabled = true;
+        setAppState({ ...getAppState(), userPrefs: prefs }, true);
+        return payload;
+      },
+    );
+
+    const result = await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: learnable,
+    });
+
+    expect(createGlossaryTerms).not.toHaveBeenCalled();
+    expect(result.dictionarySuppressed).toBe(true);
+  });
+
   it("does not claim a suppression when auto-learn was never wanted", async () => {
     // The flag describes a refused write, not a disabled feature. Reporting it
     // for an auto-learn-off user would put an Incognito explanation on a
