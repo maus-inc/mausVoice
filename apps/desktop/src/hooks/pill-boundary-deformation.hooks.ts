@@ -16,11 +16,17 @@ const requestPush = createLatestNativePush(
 );
 
 export const usePushPillBoundaryDeformation = (isMainWindow: boolean) => {
+  // `null` means the saved preferences have not loaded yet. Pushing the default
+  // here would turn deformation on for a user who saved it off, so wait for the
+  // real value.
+  const hasPreferences = useAppStore(
+    (state) => getMyUserPreferences(state) != null,
+  );
   const enabled = useAppStore(
     (state) => getMyUserPreferences(state)?.pillBoundaryDeformation ?? true,
   );
   useEffect(() => {
-    if (!isMainWindow) return;
+    if (!isMainWindow || !hasPreferences) return;
     requestPush(enabled);
-  }, [isMainWindow, enabled]);
+  }, [isMainWindow, hasPreferences, enabled]);
 };

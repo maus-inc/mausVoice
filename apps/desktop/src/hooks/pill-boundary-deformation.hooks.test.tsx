@@ -98,6 +98,22 @@ describe("pushing the boundary deformation preference to the pill", () => {
     expect(mocks.push).toHaveBeenCalledWith(true);
   });
 
+  it("waits for saved preferences before pushing", async () => {
+    mocks.prefs = undefined;
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    await flush();
+    expect(mocks.push).not.toHaveBeenCalled();
+
+    mocks.prefs = { pillBoundaryDeformation: false };
+    await act(async () => {
+      root.render(<Probe isMainWindow />);
+    });
+    await flush();
+    expect(mocks.push).toHaveBeenCalledWith(false);
+  });
+
   it("does not push from a secondary window", async () => {
     await act(async () => {
       root.render(<Probe isMainWindow={false} />);

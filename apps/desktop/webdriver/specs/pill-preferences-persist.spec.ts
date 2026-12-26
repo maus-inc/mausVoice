@@ -4,6 +4,16 @@ import { browser } from "@wdio/globals";
 // preference through the real command layer, refreshes the webview, and reads
 // the value back from the same SQLite database the app opens at boot.
 describe("pill appearance preferences survive a webview reload", () => {
+  // The macOS WebDriver config serves the renderer in Chrome, where there is no
+  // Tauri bridge. This spec drives real commands, so skip it on that surface
+  // rather than waiting 20 seconds for a bridge that cannot appear.
+  before(async function (this: { skip: () => void }) {
+    const isTauri = await browser.execute(() =>
+      Boolean((window as any).__TAURI_INTERNALS__?.invoke),
+    );
+    if (!isTauri) this.skip();
+  });
+
   const waitForBridge = async () => {
     await browser.waitUntil(
       async () =>
