@@ -165,74 +165,27 @@ export const DEFAULT_CUSTOM_WEBSOCKET_CONFIG = (
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const addSerializedValueToBudget = (
-  serialized: string,
-  budget: { bytes: number },
-): boolean => {
-  const bytes = new TextEncoder().encode(serialized).byteLength;
-  if (bytes > MAX_JSON_BYTES - budget.bytes) return false;
-  budget.bytes += bytes;
-  return true;
-};
-
-const walkJsonArray = (
-  entries: unknown[],
-  depth: number,
-  budget: { bytes: number },
-): boolean => {
+const walkJsonArray = (entries: unknown[], depth: number): boolean => {
   if (entries.length > 512) return false;
-  if (!addSerializedValueToBudget("[]", budget)) return false;
-  for (let index = 0; index < entries.length; index += 1) {
-    if (index > 0 && !addSerializedValueToBudget(",", budget)) return false;
-    if (!walkJson(entries[index], depth + 1, budget)) return false;
-  }
-  return true;
-};
-
-const walkJsonObjectEntry = (
-  key: string,
-  value: unknown,
-  index: number,
-  depth: number,
-  budget: { bytes: number },
-): boolean => {
-  if (index > 0 && !addSerializedValueToBudget(",", budget)) return false;
-  if (FORBIDDEN_PATH_SEGMENTS.has(key)) return false;
-  if (!addSerializedValueToBudget(JSON.stringify(key), budget)) return false;
-  if (!addSerializedValueToBudget(":", budget)) return false;
-  return walkJson(value, depth + 1, budget);
+  return entries.every((entry) => walkJson(entry, depth + 1));
 };
 
 const walkJsonObject = (
   value: Record<string, unknown>,
   depth: number,
-  budget: { bytes: number },
 ): boolean => {
   const entries = Object.entries(value);
-  if (entries.length > 512 || !addSerializedValueToBudget("{}", budget))
-    return false;
-  return entries.every(([key, entry], index) =>
-    walkJsonObjectEntry(key, entry, index, depth, budget),
-  );
+  if (entries.length > 512) return false;
+  return entries.every(([key, entry]) => {
+    if (FORBIDDEN_PATH_SEGMENTS.has(key)) return false;
+    return walkJson(entry, depth + 1);
+  });
 };
 
-const walkJsonPrimitive = (
-  value: string | number | boolean | null,
-  budget: { bytes: number },
-): boolean => {
-  if (typeof value === "number" && !Number.isFinite(value)) return false;
-  const serialized = JSON.stringify(value);
-  return (
-    typeof serialized === "string" &&
-    addSerializedValueToBudget(serialized, budget)
-  );
-};
+const walkJsonPrimitive = (value: unknown): boolean =>
+  !(typeof value === "number" && !Number.isFinite(value));
 
-const walkJson = (
-  value: unknown,
-  depth: number,
-  budget: { bytes: number },
-): boolean => {
+const walkJson = (value: unknown, depth: number): boolean => {
   if (depth > MAX_TEMPLATE_DEPTH) return false;
   if (
     typeof value === "string" ||
@@ -240,10 +193,10 @@ const walkJson = (
     typeof value === "boolean" ||
     typeof value === "number"
   ) {
-    return walkJsonPrimitive(value, budget);
+    return walkJsonPrimitive(value);
   }
-  if (Array.isArray(value)) return walkJsonArray(value, depth, budget);
-  if (isPlainObject(value)) return walkJsonObject(value, depth, budget);
+  if (Array.isArray(value)) return walkJsonArray(value, depth);
+  if (isPlainObject(value)) return walkJsonObject(value, depth);
   return false;
 };
 
@@ -261,8 +214,7 @@ const hasCredentialField = (value: unknown): boolean => {
 };
 
 const isWithinSerializedJsonLimit = (value: unknown): boolean => {
-  const budget = { bytes: 0 };
-  if (!walkJson(value, 0, budget)) return false;
+  if (!walkJson(value, 0)) return false;
   try {
     const serialized = JSON.stringify(value);
     return (
@@ -968,121 +920,29 @@ const templateValue = (
   }
 };
 
-const addRenderedStringSize = (
-  value: string,
-  context: StreamingTemplateContext,
-  budget: { bytes: number },
-): boolean => {
-  if (!validateTemplate(value)) return false;
-  let cursor = 0;
-  let bytes = 2; // JSON quotes around the rendered string.
-  for (const match of value.matchAll(TEMPLATE_VARIABLE)) {
-    const index = match.index ?? 0;
-    const literal = value.slice(cursor, index);
-    const replacement = templateValue(match[1]!, context);
-    bytes += new TextEncoder().encode(
-      JSON.stringify(literal).slice(1, -1),
-    ).byteLength;
-    bytes += new TextEncoder().encode(
-      JSON.stringify(replacement).slice(1, -1),
-    ).byteLength;
-    if (bytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
-    cursor = index + match[0].length;
+const assertWithinRenderedLimit = (serialized: string | undefined): void => {
+  if (
+    typeof serialized !== "string" ||
+    new TextEncoder().encode(serialized).byteLength > MAX_RENDERED_JSON_BYTES
+  ) {
+    throw new Error(
+      "Rendered initialization exceeds the 256 KiB WebSocket message limit.",
+    );
   }
-  const trailing = value.slice(cursor);
-  bytes += new TextEncoder().encode(
-    JSON.stringify(trailing).slice(1, -1),
-  ).byteLength;
-  if (bytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
-  budget.bytes += bytes;
-  return true;
-};
-
-const addRenderedBytes = (
-  bytes: number,
-  budget: { bytes: number },
-): boolean => {
-  if (bytes > MAX_RENDERED_JSON_BYTES - budget.bytes) return false;
-  budget.bytes += bytes;
-  return true;
-};
-
-const measureRenderedPrimitive = (
-  value: null | boolean | number,
-  budget: { bytes: number },
-): boolean => {
-  const serialized = JSON.stringify(value);
-  return addRenderedBytes(
-    new TextEncoder().encode(serialized ?? "").byteLength,
-    budget,
-  );
-};
-
-const measureRenderedArray = (
-  entries: unknown[],
-  context: StreamingTemplateContext,
-  budget: { bytes: number },
-): boolean => {
-  const punctuation = entries.length === 0 ? 2 : entries.length + 1;
-  return (
-    addRenderedBytes(punctuation, budget) &&
-    entries.every((entry) => measureRenderedJson(entry, context, budget))
-  );
-};
-
-const measureRenderedObjectEntry = (
-  key: string,
-  entry: unknown,
-  index: number,
-  context: StreamingTemplateContext,
-  budget: { bytes: number },
-): boolean => {
-  const commaBytes = index === 0 ? 0 : 1;
-  const keyBytes = new TextEncoder().encode(JSON.stringify(key)).byteLength + 1;
-  return (
-    addRenderedBytes(commaBytes + keyBytes, budget) &&
-    measureRenderedJson(entry, context, budget)
-  );
-};
-
-const measureRenderedObject = (
-  value: Record<string, unknown>,
-  context: StreamingTemplateContext,
-  budget: { bytes: number },
-): boolean =>
-  addRenderedBytes(2, budget) &&
-  Object.entries(value).every(([key, entry], index) =>
-    measureRenderedObjectEntry(key, entry, index, context, budget),
-  );
-
-const measureRenderedJson = (
-  value: unknown,
-  context: StreamingTemplateContext,
-  budget: { bytes: number },
-): boolean => {
-  if (typeof value === "string")
-    return addRenderedStringSize(value, context, budget);
-  if (value === null || typeof value === "boolean" || typeof value === "number")
-    return measureRenderedPrimitive(value, budget);
-  if (Array.isArray(value)) return measureRenderedArray(value, context, budget);
-  if (isPlainObject(value))
-    return measureRenderedObject(value, context, budget);
-  return false;
 };
 
 export const renderStreamingTemplate = (
   value: string,
   context: StreamingTemplateContext,
 ): string => {
-  const budget = { bytes: 0 };
-  if (!addRenderedStringSize(value, context, budget)) {
-    throw new Error(
-      "Rendered initialization exceeds the 256 KiB WebSocket message limit.",
-    );
+  if (!validateTemplate(value)) {
+    throw new Error("Unsupported template variable.");
   }
-  return value.replace(TEMPLATE_VARIABLE, (_match, name: string) =>
+  const rendered = value.replace(TEMPLATE_VARIABLE, (_match, name: string) =>
     templateValue(name, context),
   );
+  assertWithinRenderedLimit(JSON.stringify(rendered));
+  return rendered;
 };
 
 const renderJson = (
@@ -1107,12 +967,9 @@ export const renderStreamingJson = (
   value: unknown,
   context: StreamingTemplateContext,
 ): unknown => {
-  if (!measureRenderedJson(value, context, { bytes: 0 })) {
-    throw new Error(
-      "Rendered initialization exceeds the 256 KiB WebSocket message limit.",
-    );
-  }
-  return renderJson(value, context);
+  const rendered = renderJson(value, context);
+  assertWithinRenderedLimit(JSON.stringify(rendered));
+  return rendered;
 };
 
 /** An empty object or null means the provider has no initialization frame. */
