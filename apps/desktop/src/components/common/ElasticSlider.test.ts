@@ -15,7 +15,7 @@ import {
 
 // The style builders take resolved values; the component supplies them from the
 // palette. A test passes its own so an expectation never depends on the theme.
-const TEST_SHADOW = "0 1px 3px var(--app-shadow-slider-thumb-1)";
+const TEST_SHADOW = "0px 1px 3px var(--app-shadow-slider-thumb-1)";
 
 const TEST_HALO = {
   hover: "rgba(0, 0, 0, 0.16)",

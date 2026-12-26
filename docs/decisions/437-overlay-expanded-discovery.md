@@ -24,7 +24,7 @@ call site is not an inspected surface.
 
 | File | Candidate sites (component:line, kind) |
 | --- | --- |
-| `apps/desktop/src/components/chats/ConversationListItem.tsx` | `MenuPopoverBuilder:172` (jsx) |
+| `apps/desktop/src/components/chats/ConversationListItem.tsx` | `MenuPopoverBuilder:171` (jsx) |
 | `apps/desktop/src/components/common/ConditionalTooltip.tsx` | `Tooltip:17` (jsx) |
 | `apps/desktop/src/components/common/ConfirmDialog.tsx` | `Dialog:318` (jsx) |
 | `apps/desktop/src/components/common/MenuPopover.tsx` | `Popover:156` (jsx), `Popover:301` (jsx), `MenuPopover:451` (jsx) |
@@ -41,8 +41,9 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | `ConfirmDialog:494` (jsx), `Dialog:656` (jsx) |
 | `apps/desktop/src/components/dictionary/DictionaryPage.tsx` | `AddTermDialog:236` (jsx) |
 | `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | `StatusTooltip:24` (jsx) |
+| `apps/desktop/src/components/home/ActivityHeatmap.tsx` | `Tooltip:624` (jsx), `HeatmapTooltip:703` (jsx) |
 | `apps/desktop/src/components/home/GettingStartedList.tsx` | `Tooltip:62` (jsx) |
-| `apps/desktop/src/components/home/HomeAnalyticsGrid.tsx` | `Tooltip:169` (jsx) |
+| `apps/desktop/src/components/home/HomeAnalyticsGrid.tsx` | `Tooltip:165` (jsx) |
 | `apps/desktop/src/components/microphone/MicrophoneSelector.tsx` | `Select:203` (jsx) |
 | `apps/desktop/src/components/onboarding/PersonalCredentialsForm.tsx` | `ConfirmDialog:192` (jsx) |
 | `apps/desktop/src/components/onboarding/SignInAccountStep.tsx` | `Dialog:112` (jsx), `ConfirmDialog:132` (jsx) |

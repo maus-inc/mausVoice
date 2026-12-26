@@ -109,7 +109,7 @@ native WebView, assistive technology and OS-scaling verification.
 ## Reconciliation between the two discovery snapshots
 
 The historical textual queue above has 74 file rows. The refreshed TypeScript
-parser has candidates in 84 files. A path-set comparison is useful only as a
+parser has candidates in 85 files. A path-set comparison is useful only as a
 source-discovery reconciliation; it is not a runtime audit because the two scans
 recognize different syntactic patterns and both include false positives. Keep
 all of these rows open until the current source is tied to an actual instance,
@@ -140,7 +140,7 @@ Expanded-scan paths not represented in the historical queue (22):
 - `apps/desktop/src/components/styling/StylingPage.tsx`
 - `apps/desktop/src/components/tones/ToneEditorDialog.tsx`
 
-Historical-queue paths not found in the expanded scan (12):
+Historical-queue paths not found in the expanded scan (11):
 
 - `apps/desktop/src/components/chats/ChatMessageBubble.tsx`
 - `apps/desktop/src/components/chats/ChatMessageContent.tsx`
@@ -149,16 +149,14 @@ Historical-queue paths not found in the expanded scan (12):
 - `apps/desktop/src/components/common/ContextMenuSurface.tsx`
 - `apps/desktop/src/components/composer/ComposerPage.tsx`
 - `apps/desktop/src/components/dictionary/DictionaryRow.tsx`
-- `apps/desktop/src/components/home/ActivityHeatmap.tsx`
 - `apps/desktop/src/components/onboarding/SignInNameStep.tsx`
 - `apps/desktop/src/components/root/Root.tsx`
 - `apps/desktop/src/components/settings/ClearLocalDataDialog.tsx`
 - `apps/desktop/src/components/tones/ToneBasicsFields.tsx`
 
-`ActivityHeatmap.tsx` remains in the historical textual queue above, but its
-expanded-scan tooltip candidate was removed after the overlapping popup was
-replaced by an inline persistent detail surface. Keep the historical row visible
-for provenance; do not treat it as a current tooltip candidate.
+`ActivityHeatmap.tsx` is back in the expanded scan. The base theme work added
+`HeatmapTooltip` and a MUI `Tooltip` around the grid, so the historical row is a
+current candidate again and stays in both lists' reconciliation.
 
 These lists need inspection: absence from one scan is not evidence that a
 runtime surface was removed, and presence in the other is not evidence that the
