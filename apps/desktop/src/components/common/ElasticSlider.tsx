@@ -131,21 +131,13 @@ export const DISABLED_RAIL_OPACITY = 0.7;
 const DISABLED_TRACK_OPACITY = 0.45;
 
 /** Builds the MUI Slider `sx` for the ElasticSlider look. */
-export type ElasticSliderThumbShadow = { light: string; dark: string };
-
 export const buildElasticSliderSx = (
   fill: string,
   rail: string,
   thumbFill: string,
   halo: ElasticSliderHalo,
-  thumbShadow: ElasticSliderThumbShadow,
-  /**
-   * The active theme, required because the thumb's two shadows are plain
-   * literals with no CSS variable to resolve per scheme, so they are emitted as
-   * two declarations and one has to carry the dark selector. `applyStyles` is
-   * how the rest of the tree does that (`ContextMenuSurface`, `Keycap`).
-   */
-  themeRef: Pick<Theme, "applyStyles">,
+  /** The registered `--app-shadow-slider-thumb` token, which flips with the scheme. */
+  thumbShadow: string,
 ): SxProps<Theme> => ({
   "& .MuiSlider-rail": {
     height: ELASTIC_TRACK_HEIGHT,
@@ -166,31 +158,21 @@ export const buildElasticSliderSx = (
     height: ELASTIC_THUMB_SIZE,
     backgroundColor: thumbFill,
     border: `${ELASTIC_THUMB_RING}px solid ${fill}`,
-    boxShadow: thumbShadow.light,
-    ...themeRef.applyStyles("dark", { boxShadow: thumbShadow.dark }),
+    boxShadow: thumbShadow,
     transition: [
       cssTransition("transform", duration.fast, easeOutQuint),
       cssTransition("box-shadow", duration.fast, easeOutQuint),
     ].join(", "),
     "&:hover": {
       transform: `${THUMB_CENTER_TRANSFORM} scale(1.15)`,
-      boxShadow: `${thumbShadow.light}, 0 0 0 6px ${halo.hover}`,
-      ...themeRef.applyStyles("dark", {
-        boxShadow: `${thumbShadow.dark}, 0 0 0 6px ${halo.hover}`,
-      }),
+      boxShadow: `${thumbShadow}, 0 0 0 6px ${halo.hover}`,
     },
     "&.Mui-active": {
       transform: `${THUMB_CENTER_TRANSFORM} scale(1.25)`,
-      boxShadow: `${thumbShadow.light}, 0 0 0 8px ${halo.active}`,
-      ...themeRef.applyStyles("dark", {
-        boxShadow: `${thumbShadow.dark}, 0 0 0 8px ${halo.active}`,
-      }),
+      boxShadow: `${thumbShadow}, 0 0 0 8px ${halo.active}`,
     },
     "&.Mui-focusVisible": {
-      boxShadow: `${thumbShadow.light}, 0 0 0 3px ${halo.focus}`,
-      ...themeRef.applyStyles("dark", {
-        boxShadow: `${thumbShadow.dark}, 0 0 0 3px ${halo.focus}`,
-      }),
+      boxShadow: `${thumbShadow}, 0 0 0 3px ${halo.focus}`,
     },
     // The thumb carries `Mui-disabled` itself: MUI lists `disabled` in both the
     // root's and the thumb's class composition, which a rendered disabled slider
@@ -289,19 +271,7 @@ const elasticSliderPaint = (theme: Theme) => ({
     theme.vars?.palette.background.paper ?? theme.palette.background.paper,
   // Shadow colours live in `styles/shadows.ts` and follow each scheme's ink.
   //
-  // Both are emitted, each under its own scheme, rather than picking one from
-  // `theme.palette.mode`. This theme declares its colours through CSS
-  // `colorSchemes`, so `theme.palette` is always the default (light) palette and
-  // only `theme.vars` follows the active scheme. Reading `palette.mode` here
-  // therefore selected the light shadow in dark mode too, which is measurable:
-  // the thumb's `box-shadow` came back as the light `ink` in both. They are
-  // plain literals with no var() to resolve per scheme, so unlike the halo they
-  // have to be switched by the generated `[data-mui-color-scheme="dark"]` rule
-  // that `applyStyles` emits.
-  thumbShadow: {
-    light: sliderThumb.light,
-    dark: sliderThumb.dark,
-  },
+  thumbShadow: sliderThumb.light,
 });
 
 /**
@@ -647,7 +617,6 @@ export const ElasticSlider = ({
               paint.thumbFill,
               paint.halo,
               paint.thumbShadow,
-              theme,
             ),
             buildElasticSliderValueLabelSx(paint.bubble, paint.bubbleText),
             // Caller overrides go last so they win, and on the slider rather

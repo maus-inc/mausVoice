@@ -2,7 +2,6 @@ import { Box, type BoxProps } from "@mui/material";
 import appLogo32 from "../../assets/app-logo-32.png";
 import appLogo64 from "../../assets/app-logo-64.png";
 import appLogo192 from "../../assets/app-logo-192.png";
-import { darkInk, highlight } from "../../styles/palette";
 
 export type LogoProps = BoxProps & {
   width?: number | string;
@@ -41,14 +40,19 @@ export const Logo = ({
           userSelect: "none",
           flexShrink: 0,
         },
-        (theme) =>
-          theme.applyStyles("dark", {
-            // The mark is a dark charcoal tile, so on the onyx canvas its
-            // silhouette dissolves into the background. A hairline halo traced
-            // from the artwork's own alpha edge lifts it back off the surface
-            // without recolouring or inverting the brand.
-            filter: `drop-shadow(0 0 1px ${highlight(0.22)}) drop-shadow(0 1px 3px ${darkInk(0.55)})`,
-          }),
+        {
+          // The mark is a dark charcoal tile, so on the onyx canvas its
+          // silhouette dissolves into the background. A hairline halo traced
+          // from the artwork's own alpha edge lifts it back off the surface
+          // without recolouring or inverting the brand.
+          //
+          // The halo is painted in both schemes from registered colour
+          // variables, and the light scheme sets them fully transparent. That
+          // way a scheme flip fades the halo in with the palette instead of
+          // dropping it in on the frame dark lands.
+          filter:
+            "drop-shadow(0 0 1px var(--app-logo-halo)) drop-shadow(0 1px 3px var(--app-logo-lift))",
+        },
         ...(Array.isArray(sx) ? sx : [sx]),
       ]}
       {...rest}

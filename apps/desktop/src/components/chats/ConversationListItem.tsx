@@ -5,7 +5,6 @@ import { useIntl } from "react-intl";
 import { Conversation } from "@maus-inc/types";
 import { formatShortDate, formatShortTime } from "../../utils/date.utils";
 import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
-import { surfaces, text } from "../../styles/palette";
 import {
   MenuPopoverBuilder,
   type MenuPopoverItem,
@@ -196,15 +195,12 @@ export const ConversationListItem = ({
               e.stopPropagation();
               open(e);
             }}
-            sx={(theme) => ({
+            sx={{
               position: "absolute",
               right: 4,
               top: "50%",
               transform: "translateY(-50%)",
-              color: selected ? surfaces.light.level1 : undefined,
-              ...theme.applyStyles("dark", {
-                color: selected ? text.dark.primary : undefined,
-              }),
+              color: selected ? "var(--app-selected-row-fg)" : undefined,
               opacity: hovered || selected || isOpen ? 1 : 0,
               pointerEvents: hovered || selected || isOpen ? "auto" : "none",
               "@media (hover: hover)": {
@@ -221,7 +217,7 @@ export const ConversationListItem = ({
               "@media (prefers-reduced-motion: reduce)": {
                 transition: "none",
               },
-            })}
+            }}
           >
             <Ellipsis size={16} strokeWidth={1.9} />
           </IconButton>

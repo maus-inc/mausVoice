@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Theme } from "@mui/material/styles";
 import { theme } from "../../theme";
 import { OVERLAY_RADIUS } from "../../styles/overlay";
+import { shadowColorVariables, sliderThumb } from "../../styles/shadows";
 import {
   DISABLED_RAIL_OPACITY,
   ELASTIC_THUMB_SIZE,
@@ -15,21 +15,7 @@ import {
 
 // The style builders take resolved values; the component supplies them from the
 // palette. A test passes its own so an expectation never depends on the theme.
-const TEST_SHADOW = {
-  light: "0 1px 3px rgba(26, 23, 18, 0.25)",
-  dark: "0 1px 3px rgba(0, 0, 0, 0.45)",
-};
-
-/**
- * The smallest stand-in for `theme.applyStyles`. The real one returns a rule
- * keyed by the generated dark-scheme selector; what the assertions below read is
- * that both declarations were emitted, so the key only has to be identifiable.
- */
-const TEST_THEME = {
-  applyStyles: (scheme: string, styles: Record<string, unknown>) => ({
-    [`[data-mui-color-scheme="${scheme}"] &`]: styles,
-  }),
-} as unknown as Pick<Theme, "applyStyles">;
+const TEST_SHADOW = "0 1px 3px var(--app-shadow-slider-thumb-1)";
 
 const TEST_HALO = {
   hover: "rgba(0, 0, 0, 0.16)",
@@ -56,7 +42,6 @@ describe("ElasticSlider thumb centering", () => {
     "#fdfbf8",
     TEST_HALO,
     TEST_SHADOW,
-    TEST_THEME,
   ) as ThumbSx;
   const thumb = sx["& .MuiSlider-thumb"];
 
@@ -154,14 +139,10 @@ describe("ElasticSlider thumb fill", () => {
 
 describe("ElasticSlider thumb shadow follows the active scheme", () => {
   /**
-   * This theme declares colours through CSS `colorSchemes`, so `theme.palette` is
-   * always the default (light) palette and only `theme.vars` follows the active
-   * scheme. A shadow picked with `theme.palette.mode` therefore selected the
-   * light value in dark mode too, and the rendered thumbs in both schemes came
-   * back with the same `rgba(26, 23, 18, 0.25)`.
-   *
-   * The shadows are plain literals with no var() to resolve per scheme, so both
-   * have to be emitted and the dark one has to carry the scheme selector.
+   * The thumb shadow is a registered `--app-shadow-*` token: geometry stays
+   * literal and each layer's colour is a `<color>` custom property, so a scheme
+   * flip fades the shadow with the rest of the palette. A second dark
+   * declaration would freeze it and skip that fade.
    */
   const sx = buildElasticSliderSx(
     "#166bbf",
@@ -169,38 +150,33 @@ describe("ElasticSlider thumb shadow follows the active scheme", () => {
     "#fdfbf8",
     TEST_HALO,
     TEST_SHADOW,
-    TEST_THEME,
   ) as Record<string, any>;
   const thumb = sx["& .MuiSlider-thumb"] as Record<string, any>;
 
-  it("emits the light shadow as the base declaration", () => {
-    expect(thumb.boxShadow).toBe(TEST_SHADOW.light);
+  it("emits the registered token as the only shadow declaration", () => {
+    expect(thumb.boxShadow).toBe(TEST_SHADOW);
+    expect(thumb['[data-mui-color-scheme="dark"] &']).toBeUndefined();
   });
 
-  it("emits the dark shadow under the dark-scheme selector", () => {
-    const darkRule = thumb['[data-mui-color-scheme="dark"] &'] as {
-      boxShadow?: string;
-    };
-    expect(darkRule?.boxShadow).toBe(TEST_SHADOW.dark);
+  it("uses a token whose colour is registered for the crossfade", () => {
+    expect(TEST_SHADOW).toContain("var(--app-shadow-slider-thumb-1)");
+    expect(shadowColorVariables.map((entry) => entry.name)).toContain(
+      "--app-shadow-slider-thumb-1",
+    );
+    expect(sliderThumb.light).toBe(TEST_SHADOW);
+    expect(sliderThumb.dark).toBe(TEST_SHADOW);
   });
 
-  it("re-emits the dark base under each halo so hover does not fall back", () => {
-    // A hover halo is `shadow, ring`. If the dark override only covered the base
-    // declaration, hovering a disabled-dark thumb would snap back to the light
-    // shadow.
+  it("carries the token into every halo state", () => {
     for (const [state, size] of [
       ["&:hover", "6px"],
       ["&.Mui-active", "8px"],
       ["&.Mui-focusVisible", "3px"],
     ] as const) {
       const rule = thumb[state] as Record<string, any>;
-      expect(rule.boxShadow).toContain(TEST_SHADOW.light);
-      expect(rule['[data-mui-color-scheme="dark"] &'].boxShadow).toContain(
-        TEST_SHADOW.dark,
-      );
-      expect(rule['[data-mui-color-scheme="dark"] &'].boxShadow).toContain(
-        size,
-      );
+      expect(rule.boxShadow).toContain(TEST_SHADOW);
+      expect(rule.boxShadow).toContain(size);
+      expect(rule['[data-mui-color-scheme="dark"] &']).toBeUndefined();
     }
   });
 });
@@ -212,7 +188,6 @@ describe("ElasticSlider state sizing", () => {
     "#fdfbf8",
     TEST_HALO,
     TEST_SHADOW,
-    TEST_THEME,
   ) as Record<string, any>;
 
   it("gives the built thumb the token's diameter, not a literal", () => {

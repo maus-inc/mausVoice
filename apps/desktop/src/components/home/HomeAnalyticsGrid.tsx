@@ -8,8 +8,7 @@ import type {
 } from "../../types/home.types";
 import type { DictationSpeed } from "../../utils/user.utils";
 import { activityHeatmapGeometry } from "../../styles/activity-heatmap";
-import { activityHeatmap } from "../../styles/palette";
-import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { activityHeatmapVar } from "../../styles/palette";
 import type { HomeMetricValues } from "../../state/home.state";
 import { RollingNumber } from "../common/RollingNumber";
 import { ActivityHeatmap } from "./ActivityHeatmap";
@@ -80,10 +79,7 @@ export const HomeAnalyticsGrid = ({
   const intl = useIntl();
   const speedRef = useRef<HTMLDivElement>(null);
   const [speedHelpOpen, setSpeedHelpOpen] = useState(false);
-  const isDark = useIsDarkMode();
-  const streakFlame = isDark
-    ? activityHeatmap.dark[4]
-    : activityHeatmap.light[4];
+  const streakFlame = activityHeatmapVar(4);
 
   const current = metricValues(
     streak,

@@ -731,7 +731,7 @@ const titleBarSx = (
     // Same wash as the navigation rail, so the bar and the rail read as one
     // material. They share that paint but are not contiguous: the page header
     // sits between them, and the content area carries none of it.
-    background: dark ? chromeWash.dark : chromeWash.light,
+    background: chromeWash,
     backdropFilter: "blur(18px) saturate(1.2)",
     WebkitBackdropFilter: "blur(18px) saturate(1.2)",
     borderBottom: dark ? hairline.dark(0.05) : hairline.light(0.06),
