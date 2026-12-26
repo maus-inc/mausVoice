@@ -1,13 +1,18 @@
 # Runtime overlay instance audit (issue 437)
 
-This is the per-instance interaction audit the overlay queue lacked. It records 61
-audited triggers: 55 overlay instances, 4 status-only triggers, 1 inline permission
-bubble and 1 duplicate trigger of an existing overlay, in three capture rounds.
+This is the per-instance interaction audit the overlay queue lacked. It records 76
+audited triggers: 65 overlay instances, 5 inline onboarding tips, 4 status-only
+triggers, 1 inline permission bubble and 1 duplicate trigger of an existing overlay,
+in four capture rounds.
 
 - Core 20: head `acc1d607`, base `6f49a2c2`.
 - Expanded 23: head `273bd0fc`, base `00bbb61b`.
 - State-gated 18 triggers (17 surfaces): head `ceabb562` with the preview capture
   mode, base `00bbb61b` with the same patch.
+- State-gated II 15 surfaces: head `<ROUND_SHA>` with the `styling-app`,
+  `openrouter-picker`, `multi-device`, `tone-editor-custom` and `styling-view-tone`
+  drivers added to `dialog-capture.ts`. The product UI code is unchanged; the round
+  adds capture drivers and assets only.
 
 The product UI code is identical across the three heads and the three bases. `git diff
 --stat acc1d607..273bd0fc -- apps/desktop/src apps/desktop/src-tauri packages
@@ -170,6 +175,39 @@ of pixels that differ by more than 12 of 255, dark then light.
 `dictation-insertion`; the App keybindings row is a second trigger, not a new
 overlay, and its base and head frames are identical to `dictation-insertion`.
 
+## State-gated surfaces, round four (15)
+
+The earlier rounds left five classes without a per-instance frame: provider model
+pickers, connected-app style menus, onboarding tips, nested multi-device dialogs and
+destructive confirmations. This round drives fifteen surfaces at head `<ROUND_SHA>`,
+scenario Populated, 1280 by 900 and device pixel ratio 2, in dark and light. Five
+capture drivers open state the seeded preview cannot reach (`styling-app`,
+`openrouter-picker`, `multi-device`, `tone-editor-custom`, `styling-view-tone`); the
+menus and confirmations open by clicking the control the product ships.
+
+The parent frame is the before for each nested surface: `multidevice-dark` before the
+nested dialogs, `app-styling-dark` before the style menus, and
+`openrouter-picker-dark` before the catalog. These frames are head only. The base
+worktree does not carry the drivers, so this round has no changed-pixel column.
+
+| # | id | accessible name | trigger in the product | dark | light | Escape | note |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `tip-generative-provider` | "Add an AI provider for polishing" | Settings > AI and models, text-generation tip | [dark](../assets/437-runtime-audit/dialogs/tip-generative-provider-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tip-generative-provider-light.webp) | not modal | Card bottom-right with the pattern image, body and a Dismiss X. The `data-tip-card` frame carries `aria-labelledby` pointing at the title. |
+| 2 | `tip-writing-styles` | "Teach mausVoice how you write" | Styles page, first visit | [dark](../assets/437-runtime-audit/dialogs/tip-writing-styles-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tip-writing-styles-light.webp) | not modal | Sits over the manual style list. The page behind stays interactive. |
+| 3 | `tip-assistant-mode` | "Talk to the assistant" | Chats page, first visit | [dark](../assets/437-runtime-audit/dialogs/tip-assistant-mode-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tip-assistant-mode-light.webp) | not modal | Same frame shape and dismiss control as the other tips. |
+| 4 | `tip-review-before-insert` | "Review before it inserts" | History page, first visit | [dark](../assets/437-runtime-audit/dialogs/tip-review-before-insert-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tip-review-before-insert-light.webp) | not modal | Renders beside the transcript list. |
+| 5 | `tip-update-channel` | "Try beta builds early" | Settings > System, update channel tip | [dark](../assets/437-runtime-audit/dialogs/tip-update-channel-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tip-update-channel-light.webp) | not modal | Anchored to the update channel row. |
+| 6 | `multidevice-pair` | "Add trusted device" | Multi-device > Add device | [dark](../assets/437-runtime-audit/dialogs/multidevice-pair-dark.webp) | [light](../assets/437-runtime-audit/dialogs/multidevice-pair-light.webp) | closes nested only | Layers over the Multi-device dialog. Escape leaves the parent open (one dialog remains). Device name, Device ID, Receiver device, platform, Receiver address and Shared secret. |
+| 7 | `multidevice-import` | "Import pairing invite" | Multi-device > Import invite | [dark](../assets/437-runtime-audit/dialogs/multidevice-import-dark.webp) | [light](../assets/437-runtime-audit/dialogs/multidevice-import-light.webp) | closes nested only | Layers over the Multi-device dialog and leaves the parent open on Escape. |
+| 8 | `app-styling-default-menu` | "Default style" select | Styles > Default style | [dark](../assets/437-runtime-audit/dialogs/app-styling-default-menu-dark.webp) | [light](../assets/437-runtime-audit/dialogs/app-styling-default-menu-light.webp) | closes | Lists meeting notes, Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets and the local styles. |
+| 9 | `app-styling-row-menu` | Notion row style select | Styles > connected app row | [dark](../assets/437-runtime-audit/dialogs/app-styling-row-menu-dark.webp) | [light](../assets/437-runtime-audit/dialogs/app-styling-row-menu-light.webp) | closes | Same option set as the default select, anchored to the Notion row. The Slack row renders Chat. |
+| 10 | `tone-management-menu` | "Manage styles" | Styles > pencil beside a select | [dark](../assets/437-runtime-audit/dialogs/tone-management-menu-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-management-menu-light.webp) | closes | Menu holds New style and a Meeting notes entry. Three triggers render on the connected-app page. |
+| 11 | `styling-view-tone` | "Meeting notes" | Styles > a custom style | [dark](../assets/437-runtime-audit/dialogs/styling-view-tone-dark.webp) | [light](../assets/437-runtime-audit/dialogs/styling-view-tone-light.webp) | closes | Dialog shows the style prompt, an Edit control and Close. |
+| 12 | `tone-delete-confirm` | "Delete style" | Edit style > Delete | [dark](../assets/437-runtime-audit/dialogs/tone-delete-confirm-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-delete-confirm-light.webp) | closes nested only | Layers over Edit style. Cancel and a red Delete. Escape leaves the editor open (one dialog remains). |
+| 13 | `tone-discard-confirm` | "Discard changes?" | Edit style > change a field > Cancel | [dark](../assets/437-runtime-audit/dialogs/tone-discard-confirm-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-discard-confirm-light.webp) | not pressed | Names the loss and offers Cancel and Discard. |
+| 14 | `tone-create-discard` | "Discard changes?" | Create style > type a name > Cancel | [dark](../assets/437-runtime-audit/dialogs/tone-create-discard-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-create-discard-light.webp) | not pressed | Same shared confirmation as the edit path, over the Define step. |
+| 15 | `openrouter-picker-open` | "AI post processing" > "Post-processing model" | Settings > AI and models > AI post processing > OpenRouter key > Model | [dark](../assets/437-runtime-audit/dialogs/openrouter-picker-open-dark.webp) | [light](../assets/437-runtime-audit/dialogs/openrouter-picker-open-light.webp) | closes catalog | Search field and "All Models (2)" listing OpenAI GPT-4o mini (selected) and Anthropic Claude 3.5 Haiku. The model list comes from the seeded `settings.openRouterModels`; a click selects. |
+
 ## What the captures show
 
 - Every dialog, menu and listbox at head exposes an accessible name. The base had no
@@ -191,6 +229,13 @@ overlay, and its base and head frames are identical to `dictation-insertion`.
   delete has no confirm dialog.
 - `Terms & conditions` is a status page, not a dialog. It is excluded from the
   overlay table even though the scanner counts it.
+- The five onboarding tips render at head with `dismissedTipIds` empty. Each `data-tip-card`
+  frame exposes its title through `aria-labelledby`, and each carries a Dismiss control.
+- The nested multi-device dialogs and the two style confirmations layer over their
+  parent surface. Escape closes the top layer and leaves the parent open.
+- The OpenRouter catalog renders from the seeded model list rather than a provider
+  request. It is the one provider picker reachable without a network endpoint; the
+  Ollama and OpenAI-compatible pickers fetch their endpoint from the renderer.
 
 ## Accessibility tree evidence
 
@@ -278,9 +323,11 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-61 instances now have runtime evidence across the core, expanded and state-gated rounds. The
-84-file classification below remains the candidate map for the rest: shared
-primitives, callers, form controls and native surfaces.
+76 instances now have runtime evidence across the four capture rounds. The 84-file
+classification below remains the candidate map for the rest: shared primitives,
+callers, form controls and native surfaces. It is a classification, not a per-file
+runtime proof; a complete pass would open each owner's site and record the frame or
+the code fact that keeps it closed.
 
 The remaining dialog owners have no per-instance frame for one of the reasons below.
 Each row names the condition that keeps the surface closed and the code that sets it.
@@ -291,11 +338,9 @@ instance in the table above (`ConfirmDialog` behind `account-delete` and
 
 | Owner | Why no per-instance frame | Evidence |
 | --- | --- | --- |
-| `OpenRouterModelPicker`, `OllamaModelPicker`, `OpenAICompatibleModelPicker`, `GenericModelPicker` | A live provider key flow with a model list. The preview's Add API key dialog stops at the provider form, which is the `ai-provider` frame. | `ApiKeyList.tsx:677`, `ApiKeyList.tsx:691`, `ApiKeyList.tsx:708`, `ApiKeyList.tsx:722`. |
-| `ToneSelect`, `ToneManagementMenu`, `StylingDialog`, `AppStylingLayout`, `AppStylingRow` | A connected app target. The preview has no connected app, so `/dashboard/styling` renders the empty state. | `AppStylingLayout.tsx:159`, `AppStylingRow.tsx:154`, `ToneSelect.tsx:198`. |
-| `TipToaster`, `TipCard`, `VoiceTypingTipCard`, `TutorialForm`, `GettingStartedList`, `HomeAnalyticsGrid` | A specific tip or tutorial state. The expanded round drove the three dashboard tips and the Home cards; the onboarding tips remain. | `TipToaster.tsx:207`, `TutorialForm.tsx:206`, `GettingStartedList.tsx:62`, `HomeAnalyticsGrid.tsx:169`. |
-| `MultiDeviceDialog` `PairDeviceDialog` and `ImportInviteDialog` | Nested inside the driven Multi-device dialog. Pairing needs a second device; the invite step needs an invite payload. | `MultiDeviceDialog.tsx:1582`, `MultiDeviceDialog.tsx:1596`. |
-| `ManualStylingRow` confirm, `ToneCreateDiscard`, `ToneEditConfirmations`, `ProfileDialog` confirm, `UpdateChannelSetting` confirm, `LocalStyleProfilesSettings` confirm, `PrivacyDataSettingsPage` and `SystemSettingsPage` confirm | Destructive confirmations. The shared `ConfirmDialog` is driven by `account-delete` and `account-clear-data`; each destructive instance needs its own click path and leaves a real record behind in the preview database. | `ConfirmDialog` call sites in the 84-file table below. |
+| `OllamaModelPicker`, `OpenAICompatibleModelPicker`, `GenericModelPicker` | A live provider endpoint. OpenRouter is driven from the seeded model list (`openrouter-picker-open`); these three fetch their endpoint from the renderer, so the preview needs a route mock or a reachable server. | `ApiKeyList.tsx:691`, `ApiKeyList.tsx:708`, `ApiKeyList.tsx:722`, `OllamaModelPicker.tsx`, `OpenAICompatibleModelPicker.tsx`. |
+| `VoiceTypingTipCard`, `TutorialForm`, `GettingStartedList`, `HomeAnalyticsGrid` | The five onboarding tips are driven. The voice-typing tip needs a sustained typing session, the tutorial needs its step, and the Home cards were driven in the expanded round. | `TipToaster.tsx:207`, `TutorialForm.tsx:206`, `GettingStartedList.tsx:62`, `HomeAnalyticsGrid.tsx:169`. |
+| `ManualStylingRow` confirm, `ProfileDialog` confirm, `UpdateChannelSetting` confirm, `LocalStyleProfilesSettings` confirm, `PrivacyDataSettingsPage` and `SystemSettingsPage` confirm | Destructive confirmations. The three tone confirmations are driven; these six need their own click path and leave a real record behind in the preview database. | `ConfirmDialog` call sites in the 84-file table below. |
 
 <details><summary>All 84 candidate files</summary>
 
