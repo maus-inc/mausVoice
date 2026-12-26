@@ -26,9 +26,9 @@ call site is not an inspected surface.
 | --- | --- |
 | `apps/desktop/src/components/chats/ConversationListItem.tsx` | `MenuPopoverBuilder:172` (jsx) |
 | `apps/desktop/src/components/common/ConditionalTooltip.tsx` | `Tooltip:17` (jsx) |
-| `apps/desktop/src/components/common/ConfirmDialog.tsx` | `Dialog:313` (jsx) |
+| `apps/desktop/src/components/common/ConfirmDialog.tsx` | `Dialog:318` (jsx) |
 | `apps/desktop/src/components/common/MenuPopover.tsx` | `Popover:156` (jsx), `Popover:301` (jsx), `MenuPopover:451` (jsx) |
-| `apps/desktop/src/components/common/OverflowTypography.tsx` | `Tooltip:74` (jsx) |
+| `apps/desktop/src/components/common/OverflowTypography.tsx` | `Tooltip:79` (jsx) |
 | `apps/desktop/src/components/common/PromptLeave.tsx` | `Dialog:49` (jsx) |
 | `apps/desktop/src/components/common/Section.tsx` | `Tooltip:77` (jsx) |
 | `apps/desktop/src/components/common/StatusTooltip.tsx` | `Tooltip:16` (jsx) |

@@ -3,6 +3,11 @@ import { Box, type SxProps } from "@mui/system";
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
+const toSxArray = (sx: SxProps | undefined) => {
+  if (sx == null) return [];
+  return Array.isArray(sx) ? sx : [sx];
+};
+
 type OverflowTypographyProps = Omit<
   React.ComponentProps<typeof Typography>,
   "noWrap" | "classes" | "sx"
@@ -89,7 +94,7 @@ export const OverflowTypography = forwardRef<
         ref={triggerRef}
         tabIndex={isOverflow && parentFocus === undefined ? 0 : undefined}
         sx={[
-          ...(Array.isArray(sx) ? sx : sx ? [sx] : []),
+          ...toSxArray(sx),
           {
             "&:focus-visible": {
               outline: `${FOCUS_OUTLINE_WIDTH} solid`,

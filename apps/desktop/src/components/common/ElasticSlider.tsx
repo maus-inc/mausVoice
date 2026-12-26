@@ -357,7 +357,7 @@ const sliderValueOf = (next: number | number[], fallback: number): number =>
 /** Decimal places needed to represent a finite step/min/max value. */
 const decimalPlaces = (value: number): number => {
   const [, fraction = "", exponent = "0"] =
-    value.toString().match(/^-?(?:\d+)?(?:\.(\d+))?(?:e([+-]?\d+))?$/i) ?? [];
+    /^-?(?:\d+)?(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(value.toString()) ?? [];
   return Math.max(0, fraction.length - Number(exponent));
 };
 
@@ -520,8 +520,12 @@ const useSliderCommitQueue = ({
   return { interactionRef, getCommitQueue };
 };
 
-const normalizeSliderSx = (sx: SxProps<Theme> | undefined): SxProps<Theme>[] =>
-  sx == null ? [] : Array.isArray(sx) ? [...sx] : [sx];
+const normalizeSliderSx = (
+  sx: SxProps<Theme> | undefined,
+): SxProps<Theme>[] => {
+  if (sx == null) return [];
+  return Array.isArray(sx) ? [...sx] : [sx];
+};
 
 export const ElasticSlider = ({
   value,

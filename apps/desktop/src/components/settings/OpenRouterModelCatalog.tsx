@@ -338,17 +338,20 @@ const ModelSearchHeader = ({
   );
 };
 
-type OpenRouterModelCatalogProps = {
+type OpenRouterCatalogDataProps = {
   listItems: OpenRouterModelListItem[];
   modelsStatus: "idle" | "loading" | "error" | "success";
   selectedModel: string | null;
   searchQuery: string;
   disabled: boolean;
-  onSearchChange: (event: ChangeEvent<HTMLInputElement>) => void;
-  onCollapse: () => void;
   onModelSelect: (modelId: string) => void;
   onToggleFavorite: (modelId: string) => void;
   onRetry: () => void;
+};
+
+type OpenRouterModelCatalogProps = OpenRouterCatalogDataProps & {
+  onSearchChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  onCollapse: () => void;
 };
 
 const findNextModelIndex = (
@@ -598,6 +601,7 @@ const VirtualizedModelList = ({
         style={{ height: "100%" }}
         data={listItems}
         itemContent={(itemIndex, item) => (
+          // NOSONAR S6478 Virtuoso render prop, not a nested component
           <ModelListItem
             item={item}
             itemIndex={itemIndex}
@@ -614,7 +618,7 @@ const VirtualizedModelList = ({
   );
 };
 
-type ModelResultsProps = OpenRouterModelCatalogProps & {
+type ModelResultsProps = OpenRouterCatalogDataProps & {
   pendingFocus: PendingModelFocus | null;
   virtuosoRef: RefObject<VirtuosoHandle | null>;
   listRef: RefObject<HTMLDivElement | null>;

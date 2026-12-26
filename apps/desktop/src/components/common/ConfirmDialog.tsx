@@ -8,8 +8,13 @@ import {
   DialogTitle,
 } from "@mui/material";
 import { useForkRef } from "@mui/material/utils";
-import { ReactNode, useId, useRef, type Ref } from "react";
-import type { MouseEventHandler } from "react";
+import {
+  type MouseEventHandler,
+  type ReactNode,
+  useId,
+  useRef,
+  type Ref,
+} from "react";
 import type { SxProps, Theme } from "@mui/material/styles";
 import { FormattedMessage, useIntl } from "react-intl";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";

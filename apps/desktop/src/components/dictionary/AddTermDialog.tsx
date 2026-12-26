@@ -30,6 +30,8 @@ import {
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
 
+type SaveStatus = "idle" | "saving" | "uncertain";
+
 type AddTermDialogProps = {
   open: boolean;
   onClose: () => void;
@@ -266,9 +268,7 @@ const useAddTermForm = ({
   const [glossaryText, setGlossaryText] = useState("");
   const [sourceValue, setSourceValue] = useState("");
   const [destinationValue, setDestinationValue] = useState("");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "uncertain">(
-    "idle",
-  );
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const inFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const session = useRef(0);

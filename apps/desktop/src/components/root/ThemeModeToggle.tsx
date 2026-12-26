@@ -170,12 +170,12 @@ export const ThemeModeToggle = () => {
   const ariaLabel = intl.formatMessage({
     defaultMessage: "Theme settings",
   });
-  const choiceLabel =
-    activeChoice === "light"
-      ? intl.formatMessage({ defaultMessage: "Light" })
-      : activeChoice === "dark"
-        ? intl.formatMessage({ defaultMessage: "Dark" })
-        : intl.formatMessage({ defaultMessage: "System" });
+  const choiceLabels: Record<ThemeChoice, string> = {
+    light: intl.formatMessage({ defaultMessage: "Light" }),
+    dark: intl.formatMessage({ defaultMessage: "Dark" }),
+    system: intl.formatMessage({ defaultMessage: "System" }),
+  };
+  const choiceLabel = choiceLabels[activeChoice];
   const tooltipTitle = intl.formatMessage(
     { defaultMessage: "Theme: {mode}" },
     { mode: choiceLabel },

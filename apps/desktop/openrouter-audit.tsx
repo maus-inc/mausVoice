@@ -16,14 +16,13 @@ const state = structuredClone(INITIAL_APP_STATE);
 const params = new URLSearchParams(window.location.search);
 const provider = params.get("provider") ?? "openrouter";
 const locale = matchSupportedLocale(params.get("locale")) ?? "en";
+const isFixtureProvider = (
+  value: string,
+): value is "ollama" | "openai-compatible" =>
+  value === "ollama" || value === "openai-compatible";
 const fixtureKey = {
   id: `fixture-${provider}-key`,
-  provider:
-    provider === "ollama"
-      ? ("ollama" as const)
-      : provider === "openai-compatible"
-        ? ("openai-compatible" as const)
-        : ("openrouter" as const),
+  provider: isFixtureProvider(provider) ? provider : ("openrouter" as const),
   name: `Fixture ${provider}`,
   keyFull: "fixture-provider-key",
   keySuffix: "fixture",

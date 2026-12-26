@@ -1,5 +1,5 @@
 import { Box, Stack, Typography, useTheme } from "@mui/material";
-import { keyframes } from "@mui/material/styles";
+import { keyframes, type Theme } from "@mui/material/styles";
 import {
   useLayoutEffect,
   useMemo,
@@ -34,6 +34,15 @@ import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 
 const CELL_BORDER_RADIUS = 0.15;
+const cellOutline = (
+  isSelected: boolean,
+  isToday: boolean,
+  theme: Theme,
+): string => {
+  if (isSelected) return `2px solid ${theme.palette.text.primary}`;
+  if (isToday) return `1px solid ${theme.palette.text.secondary}`;
+  return "none";
+};
 const LEGEND_LABEL_PLACEHOLDER_HEIGHT = 6;
 const LEGEND_LABEL_SX = {
   fontFamily: "var(--font-data)",
@@ -450,15 +459,10 @@ const ActivityHeatmapGrid = ({
       return;
     event.preventDefault();
     const current = cells.findIndex((cell) => cell.localDate === keyboardDate);
-    const index =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? cells.length - 1
-          : Math.min(
-              cells.length - 1,
-              Math.max(0, (current < 0 ? cells.length - 1 : current) + step!),
-            );
+    const base = current < 0 ? cells.length - 1 : current;
+    let index = Math.min(cells.length - 1, Math.max(0, base + step!));
+    if (event.key === "Home") index = 0;
+    else if (event.key === "End") index = cells.length - 1;
     setKeyboardDate(cells[index]?.localDate ?? null);
   };
 
@@ -520,12 +524,11 @@ const ActivityHeatmapGrid = ({
                   bgcolor: cell.isFuture
                     ? "transparent"
                     : colors[compactIntensity(cell.intensity)],
-                  outline:
-                    cell.localDate === keyboardDate
-                      ? `2px solid ${theme.palette.text.primary}`
-                      : cell.isToday
-                        ? `1px solid ${theme.palette.text.secondary}`
-                        : "none",
+                  outline: cellOutline(
+                    cell.localDate === keyboardDate,
+                    cell.isToday,
+                    theme,
+                  ),
                   outlineOffset: 1,
                   pointerEvents: cell.isFuture ? "none" : "auto",
                   transformOrigin: "center",
