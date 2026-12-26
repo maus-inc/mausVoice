@@ -74,9 +74,12 @@ export const useSearchCloseAnchor = (
   searching: boolean,
   focusSetting: (key: string) => void,
 ) => {
-  const state = useRef({ open: false, hash: "", byHit: false });
-  const closedByHit = useCallback(() => {
-    state.current.byHit = true;
+  // A close that carries its own destination skips the anchor restore: a hit
+  // navigates, and the clear control hands focus back to the search field. Only
+  // an unexplained close brings the addressed row back.
+  const state = useRef({ open: false, hash: "", skipRestore: false });
+  const markClosedWithoutRestore = useCallback(() => {
+    state.current.skipRestore = true;
   }, []);
   useEffect(() => {
     const current = state.current;
@@ -84,7 +87,7 @@ export const useSearchCloseAnchor = (
       if (!current.open) {
         current.open = true;
         current.hash = hash;
-        current.byHit = false;
+        current.skipRestore = false;
       }
       return;
     }
@@ -92,7 +95,7 @@ export const useSearchCloseAnchor = (
       return;
     }
     current.open = false;
-    if (current.byHit || hash !== current.hash) {
+    if (current.skipRestore || hash !== current.hash) {
       return;
     }
     const key = settingKeyOf(hash);
@@ -100,7 +103,10 @@ export const useSearchCloseAnchor = (
       focusSetting(key);
     }
   }, [hash, searching, focusSetting]);
-  return closedByHit;
+  return {
+    closedByHit: markClosedWithoutRestore,
+    closedByClear: markClosedWithoutRestore,
+  };
 };
 
 /** Scroll and highlight only once the requested row has actually mounted. */
@@ -186,7 +192,11 @@ export const useSettingsAnchor = (
     },
     [clearQuery],
   );
-  const closedByHit = useSearchCloseAnchor(hash, searching, focusSetting);
+  const { closedByHit, closedByClear } = useSearchCloseAnchor(
+    hash,
+    searching,
+    focusSetting,
+  );
 
   const requestFocus = useCallback((key: string) => {
     requestedFocus.current = { key, origin: document.activeElement };
@@ -236,5 +246,6 @@ export const useSettingsAnchor = (
     requestFocus,
     cancelPendingFocus,
     closedByHit,
+    closedByClear,
   };
 };

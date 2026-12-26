@@ -407,7 +407,6 @@ export const SettingsLayout = () => {
   );
 
   const clearQuery = useCallback(() => setQuery(""), []);
-  const clearSearchAndFocus = useClearSearchFocus(setQuery, searchInput);
   const searching = query.trim().length > 0;
   const {
     highlight,
@@ -416,6 +415,7 @@ export const SettingsLayout = () => {
     requestFocus,
     cancelPendingFocus,
     closedByHit,
+    closedByClear,
   } = useSettingsAnchor(
     location.hash,
     activePage?.id,
@@ -423,6 +423,13 @@ export const SettingsLayout = () => {
     clearQuery,
     location.pathname,
     searching,
+  );
+  // The clear control hands focus back to the field, so it must not also let the
+  // anchor restore scroll the pane back to the row named in the address.
+  const clearSearchAndFocus = useClearSearchFocus(
+    setQuery,
+    searchInput,
+    closedByClear,
   );
   useRememberLastSettingsPage(activePage);
   useSearchShortcut(searchInput);

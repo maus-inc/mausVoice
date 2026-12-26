@@ -1,6 +1,7 @@
 import { User, UserPreferences } from "@maus-inc/types";
 import { getIntl } from "../i18n";
 import { getUserPreferencesRepo, getUserRepo } from "../repos";
+import type { AppState } from "../state/app.state";
 import { getAppState, produceAppState } from "../store";
 import { DEFAULT_DICTATION_LIMIT_MINUTES } from "../utils/dictation-limit.utils";
 import { DEFAULT_HANDS_FREE_DELAY_MS } from "../utils/hands-free-delay.utils";
@@ -56,6 +57,28 @@ const reconcileUser = async (lease: LocalDataWriteLease): Promise<void> => {
   userNeedsReconciliation = false;
 };
 
+// A style pick writes the row synchronously, outside this queue, so the save
+// reply or a reloaded row can hold an older selection than the live one. Keep
+// the live pick so neither reply rewinds a choice made while the write ran.
+const setSavedUserKeepingLiveSelection = (
+  draft: AppState,
+  saved: User,
+  payload: User,
+): void => {
+  const live = getMyUser(draft);
+  const selectionMoved = live?.selectedToneId !== payload.selectedToneId;
+  setCurrentUser(
+    draft,
+    live && selectionMoved
+      ? {
+          ...saved,
+          selectedToneId: live.selectedToneId,
+          activeToneIds: live.activeToneIds ?? saved.activeToneIds,
+        }
+      : saved,
+  );
+};
+
 const recoverUserAfterFailedWrite = async (
   existing: User,
   payload: User,
@@ -68,7 +91,10 @@ const recoverUserAfterFailedWrite = async (
       return null;
     });
   if (reloaded) {
-    produceAppState((draft) => setCurrentUser(draft, reloaded), lease);
+    produceAppState(
+      (draft) => setSavedUserKeepingLiveSelection(draft, reloaded, payload),
+      lease,
+    );
     return;
   }
   userNeedsReconciliation = true;
@@ -118,24 +144,10 @@ export const updateUser = (
       try {
         getLogger().verbose(`Saving user (id=${payload.id})`);
         const saved = await repo.setMyUser(payload, lease);
-        produceAppState((draft) => {
-          // A style pick writes the row synchronously and does not wait for this
-          // queue, so the row can hold a newer selection than the payload this
-          // save sent. Applying the reply wholesale would rewind the pick.
-          const live = getMyUser(draft);
-          const selectionMoved =
-            live?.selectedToneId !== payload.selectedToneId;
-          setCurrentUser(
-            draft,
-            live && selectionMoved
-              ? {
-                  ...saved,
-                  selectedToneId: live.selectedToneId,
-                  activeToneIds: live.activeToneIds ?? saved.activeToneIds,
-                }
-              : saved,
-          );
-        }, lease);
+        produceAppState(
+          (draft) => setSavedUserKeepingLiveSelection(draft, saved, payload),
+          lease,
+        );
         getLogger().verbose("User saved successfully");
       } catch (error) {
         getLogger().error(`Failed to update user: ${error}`);
