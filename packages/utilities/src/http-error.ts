@@ -1,7 +1,8 @@
 /**
  * Client statuses that another identical attempt cannot fix: a malformed
  * request, a missing or exhausted credential, a forbidden or absent resource,
- * or a payload the service refuses to process. Resending the same call only
+ * a method the endpoint does not accept, or a payload the service refuses to
+ * process. Resending the same call only
  * repeats the same rejection, so the shared `retry` helper treats these as
  * terminal by default.
  *
@@ -10,7 +11,7 @@
  * change a call site that already rejected these statuses.
  */
 export const TERMINAL_CLIENT_STATUSES: ReadonlySet<number> = new Set([
-  400, 401, 402, 403, 404, 422,
+  400, 401, 402, 403, 404, 405, 422,
 ]);
 
 /**
