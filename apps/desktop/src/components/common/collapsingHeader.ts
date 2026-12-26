@@ -21,6 +21,19 @@ export const INITIAL_HEADER_METRICS: HeaderMetrics = {
 
 export const COLLAPSING_ATTR = "data-collapsing";
 /**
+ * Height of the soft edge the band's surface dissolves into, in px. The
+ * treatment is drawn below the band, so the scroller's focus inset and the
+ * edge's own visibility ramp both read it from here.
+ */
+export const HEADER_EDGE_HEIGHT = 32;
+/**
+ * The custom property the edge treatment's opacity reads. The engine writes
+ * it beside `--p`; the shell also zeroes it when it returns the pane to the
+ * top, so a page change cannot paint a stale edge over content that is no
+ * longer under the band.
+ */
+export const HEADER_EDGE_VAR = "--header-edge";
+/**
  * Set once the subtitle has faded out, at half the collapse. Anything in the
  * subtitle must leave the tab order and the pointer by then, since it is
  * clipped and invisible but still in the tree.
@@ -95,6 +108,13 @@ export type CollapsingHeaderHandle = {
    * which can happen with no scroll to follow.
    */
   syncSubtitle: () => void;
+  /**
+   * Writes progress and the edge state for the scroll position the scroller
+   * holds now, without re-measuring. The shell calls it after it moves the
+   * pane itself, so the frame that paints a new page cannot show the previous
+   * page's collapse or edge.
+   */
+  syncScroll: () => void;
   /** Increments on every measure so callers can skip a redundant refresh. */
   readonly generation: number;
 };
@@ -121,6 +141,30 @@ export function collapseProgress(
     return scrollTop > 0 ? 1 : 0;
   }
   return Math.min(Math.max(scrollTop, 0) / collapseDistance, 1);
+}
+
+/**
+ * How much of the soft edge under the band is showing, in [0, 1].
+ *
+ * Driven by `scrollTop` rather than by the collapse progress, because the
+ * quantity that matters is how far the body has sunk under the band's lower
+ * edge, and that is `scrollTop` itself at every collapse state. The ramp is
+ * one edge height long, so the treatment is at full strength once content has
+ * moved a full edge under the band and does not wait for a tall band to finish
+ * collapsing. A band that must not collapse shows no edge at all.
+ */
+export function headerEdgeVisibility(
+  scrollTop: number,
+  reducedMotion = false,
+  disabled = false,
+): number {
+  if (disabled) {
+    return 0;
+  }
+  if (reducedMotion) {
+    return scrollTop > 0 ? 1 : 0;
+  }
+  return Math.min(Math.max(scrollTop, 0) / HEADER_EDGE_HEIGHT, 1);
 }
 
 /**
@@ -230,11 +274,20 @@ export function sameHeaderMetrics(
   );
 }
 
-export function headerHeightExpr(metrics: HeaderMetrics): string | undefined {
+/**
+ * The band's height at the current collapse state, optionally extended by an
+ * inset below it. The scroller's focus inset passes the soft edge's height, so
+ * a focused row stops below the treatment rather than inside it.
+ */
+export function headerHeightExpr(
+  metrics: HeaderMetrics,
+  insetPx = 0,
+): string | undefined {
   if (metrics.collapseDistance <= 0 && metrics.collapsedHeight <= 0) {
     return undefined;
   }
-  return `calc(${metrics.collapsedHeight}px + ${metrics.collapseDistance}px * (1 - var(--p, 0)))`;
+  const inset = insetPx > 0 ? ` + ${insetPx}px` : "";
+  return `calc(${metrics.collapsedHeight}px + ${metrics.collapseDistance}px * (1 - var(--p, 0))${inset})`;
 }
 
 export function titleHeightExpr(metrics: HeaderMetrics): string | undefined {
@@ -335,6 +388,9 @@ export function attachCollapsingHeader({
   const progress = lastWritten<number>((value) => {
     scroller.style.setProperty("--p", `${value}`);
   });
+  const edge = lastWritten<number>((value) => {
+    scroller.style.setProperty(HEADER_EDGE_VAR, `${value}`);
+  });
   const collapsing = lastWritten<boolean>((value) => {
     if (value) {
       scroller.setAttribute(COLLAPSING_ATTR, "true");
@@ -373,13 +429,16 @@ export function attachCollapsingHeader({
   };
 
   const writeProgress = () => {
+    const reducedMotion = prefersReducedMotion();
+    const disabled = disabledQuery?.matches === true;
     const next = collapseProgress(
       scroller.scrollTop,
       collapseDistance,
-      prefersReducedMotion(),
-      disabledQuery?.matches === true,
+      reducedMotion,
+      disabled,
     );
     progress.set(next);
+    edge.set(headerEdgeVisibility(scroller.scrollTop, reducedMotion, disabled));
     collapsing.set(next > 0 && next < 1);
     // The subtitle's opacity is clamp(0, 1 - 2p, 1), so it is fully gone at
     // the midpoint. The same threshold that fades it out takes it out of
@@ -455,6 +514,7 @@ export function attachCollapsingHeader({
   return {
     refresh: measure,
     syncSubtitle,
+    syncScroll: writeProgress,
     get generation() {
       return generation;
     },

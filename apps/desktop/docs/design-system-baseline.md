@@ -85,6 +85,13 @@ disabled, and loading where relevant.
 - **Each route owns its scroll.** A surface that needs room puts
   `overflow-y: auto` on a box that is already constrained. Never re-enable the
   document scroller to make one page fit.
+- **A sticky band that content scrolls under owns a soft lower edge.** The
+  band's surface dissolves over `HEADER_EDGE_HEIGHT` with the shared grain
+  tile, and its strength follows the scroll offset, so a page at its top shows
+  no treatment. Never leave a hard horizontal cut where a band meets the
+  content passing beneath it, and never tint the edge with a raw colour: it
+  takes the band's own surface, which is what makes it invisible against the
+  band in both themes.
 - **Settings layout responds to its own content width.** At a 680px
   container width, use a 208px side rail and a 32px gap, leaving 416px for the
   reading column after the 24px outer inset. Below that threshold, wrap the

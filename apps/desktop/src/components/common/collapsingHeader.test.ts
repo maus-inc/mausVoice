@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   COLLAPSING_ATTR,
+  HEADER_EDGE_HEIGHT,
+  HEADER_EDGE_VAR,
   SUBTITLE_HIDDEN_ATTR,
   attachCollapsingHeader,
   collapseProgress,
   collapseSpacerExpr,
   collapseSpacerPx,
+  headerEdgeVisibility,
   headerHeightExpr,
   headerHeightPx,
   measureHeaderMetrics,
@@ -56,6 +59,35 @@ describe("collapseProgress", () => {
     expect(collapseProgress(0, 80, true)).toBe(0);
     expect(collapseProgress(1, 80, true)).toBe(1);
     expect(collapseProgress(40, 80, true)).toBe(1);
+  });
+});
+
+describe("headerEdgeVisibility", () => {
+  it("is clear at the top and ramps over one edge height", () => {
+    expect(headerEdgeVisibility(0)).toBe(0);
+    expect(headerEdgeVisibility(HEADER_EDGE_HEIGHT / 2)).toBe(0.5);
+    expect(headerEdgeVisibility(HEADER_EDGE_HEIGHT)).toBe(1);
+    // Content a full edge under the band is fully inside the treatment, and
+    // further scrolling does not strengthen it.
+    expect(headerEdgeVisibility(HEADER_EDGE_HEIGHT * 4)).toBe(1);
+  });
+
+  it("treats an overscroll bounce as the top", () => {
+    expect(headerEdgeVisibility(-12)).toBe(0);
+  });
+
+  it("snaps for prefers-reduced-motion", () => {
+    expect(headerEdgeVisibility(0, true)).toBe(0);
+    expect(headerEdgeVisibility(1, true)).toBe(1);
+    expect(headerEdgeVisibility(HEADER_EDGE_HEIGHT / 2, true)).toBe(1);
+  });
+
+  it("stays clear whenever the band must not stick", () => {
+    // Below the short-window threshold the band scrolls away with the page,
+    // so a treatment pinned to its lower edge would paint over the body.
+    expect(headerEdgeVisibility(0, false, true)).toBe(0);
+    expect(headerEdgeVisibility(HEADER_EDGE_HEIGHT, false, true)).toBe(0);
+    expect(headerEdgeVisibility(HEADER_EDGE_HEIGHT, true, true)).toBe(0);
   });
 });
 
@@ -177,6 +209,23 @@ describe("header geometry", () => {
       headerHeightExpr({ ...metrics, collapsedHeight: 0, collapseDistance: 0 }),
     ).toBeUndefined();
     expect(collapseSpacerExpr(0)).toBeUndefined();
+  });
+
+  it("extends the band's height by an inset when one is asked for", () => {
+    const metrics = sampleMetrics();
+    // The scroll inset is the band's own expression plus the soft edge, so a
+    // focused row stops below the treatment rather than inside it.
+    expect(headerHeightExpr(metrics, 32)).toBe(
+      "calc(60px + 80px * (1 - var(--p, 0)) + 32px)",
+    );
+    expect(headerHeightExpr(metrics, 0)).toBe(headerHeightExpr(metrics));
+    // No geometry means no band, so there is nothing to inset from.
+    expect(
+      headerHeightExpr(
+        { ...metrics, collapsedHeight: 0, collapseDistance: 0 },
+        32,
+      ),
+    ).toBeUndefined();
   });
 
   it("treats identical metrics as unchanged so React can bail out", () => {
@@ -440,6 +489,86 @@ describe("attachCollapsingHeader", () => {
     scroller.emitScroll();
     expect(scroller.getProperty("--p")).toBe("0");
     expect(scroller.isCollapsing()).toBe(false);
+
+    cleanup.disconnect();
+  });
+
+  it("ramps the edge from the scroll offset, not from the collapse progress", () => {
+    // The band collapses over 80px here while the edge is one edge height
+    // deep, so the two quantities diverge: the edge is full long before the
+    // band has finished collapsing.
+    const scroller = createScroller(0);
+    const cleanup = attach({ scroller });
+
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("0");
+
+    scroller.scrollTop = HEADER_EDGE_HEIGHT / 2;
+    scroller.emitScroll();
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("0.5");
+
+    scroller.scrollTop = HEADER_EDGE_HEIGHT;
+    scroller.emitScroll();
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("1");
+    expect(scroller.getProperty("--p")).toBe(String(HEADER_EDGE_HEIGHT / 80));
+
+    // Scrolling on with the band already collapsed keeps the edge, and
+    // returning to the top clears it.
+    scroller.scrollTop = 400;
+    scroller.emitScroll();
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("1");
+
+    scroller.scrollTop = 0;
+    scroller.emitScroll();
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("0");
+
+    cleanup.disconnect();
+  });
+
+  it("snaps the edge for reduced motion and clears it when the band cannot stick", () => {
+    const scroller = createScroller(1);
+    const mediaQuery = createMediaQuery(false);
+    const disabledQuery = createMediaQuery(false);
+    const cleanup = attach({ scroller, mediaQuery, disabledQuery });
+
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe(
+      String(1 / HEADER_EDGE_HEIGHT),
+    );
+    mediaQuery.setMatches(true);
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("1");
+
+    disabledQuery.setMatches(true);
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("0");
+    expect(scroller.getProperty("--p")).toBe("0");
+
+    cleanup.disconnect();
+  });
+
+  it("syncs progress and edge without re-measuring when the shell moves the pane", () => {
+    const scroller = createScroller(0);
+    let measurements = 0;
+    const cleanup = attachCollapsingHeader({
+      scroller,
+      measureElements: [],
+      readMetrics: () => {
+        measurements += 1;
+        return sampleMetrics();
+      },
+      onMetrics: () => undefined,
+      resizeObserver: MockResizeObserver,
+      requestFrame: syncFrame,
+      cancelFrame: () => undefined,
+    });
+    const afterMeasure = measurements;
+
+    // A page change moves the pane itself: the scroll event for that move
+    // lands a frame later, so the shell writes the state for where the pane
+    // is now instead of leaving the previous page's collapse painted.
+    scroller.scrollTop = 0;
+    cleanup.syncScroll();
+
+    expect(measurements).toBe(afterMeasure);
+    expect(scroller.getProperty("--p")).toBe("0");
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("0");
 
     cleanup.disconnect();
   });

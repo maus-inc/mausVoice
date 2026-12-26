@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { requireElement } from "../../../test/helpers/dom";
+import { HEADER_EDGE_HEIGHT, HEADER_EDGE_VAR } from "./collapsingHeader";
 import { CollapsingHeaderPage } from "./CollapsingHeaderPage";
 
 ensureUiHarness();
@@ -105,6 +106,22 @@ describe("CollapsingHeaderPage", () => {
       "the pane scroller",
     );
 
+  // Emotion inserts one rule per styled element, keyed by the generated class
+  // the element carries. The band and the spacer set their own
+  // `overflow-anchor`, so a rule has to be matched to the scroller's class to
+  // say anything about the pane.
+  const scrollerRules = () => {
+    const name = [...scroller().classList].find((entry) =>
+      entry.startsWith("css-"),
+    );
+    if (!name) {
+      throw new Error("the pane scroller carries no generated class");
+    }
+    return emittedRules(container).filter((rule) =>
+      rule.slice(0, rule.indexOf("{")).includes(`.${name}`),
+    );
+  };
+
   beforeEach(() => {
     container = document.createElement("div");
     document.body.append(container);
@@ -130,9 +147,10 @@ describe("CollapsingHeaderPage", () => {
     // at. They are spans, so a screen reader never hears the page named three
     // times, and nothing in them can take a heading slot.
     const cloneRoot = requireElement(
-      container.querySelector('[aria-hidden="true"]'),
+      container.querySelector("[data-header-measure]"),
       "the measure clones",
     );
+    expect(cloneRoot.getAttribute("aria-hidden")).toBe("true");
     expect(cloneRoot.querySelectorAll("h1,h2,h3,h4,h5,h6")).toHaveLength(0);
     expect(cloneRoot.querySelectorAll(".MuiTypography-h4")).toHaveLength(1);
     expect(cloneRoot.querySelectorAll(".MuiTypography-h5")).toHaveLength(1);
@@ -162,8 +180,14 @@ describe("CollapsingHeaderPage", () => {
     expect(rules.some((rule) => rule.includes(`height:${heightExpr}`))).toBe(
       true,
     );
+    // The scroll inset is the band plus the soft edge, so a focused row parks
+    // below the treatment instead of inside it.
     expect(
-      rules.some((rule) => rule.includes(`scroll-padding-top:${heightExpr}`)),
+      rules.some((rule) =>
+        rule.includes(
+          `scroll-padding-top:calc(48px+74px*(1-var(--p,0))+${HEADER_EDGE_HEIGHT}px)`,
+        ),
+      ),
     ).toBe(true);
     expect(
       rules.some((rule) => rule.includes("height:calc(74px*var(--p,0))")),
@@ -171,6 +195,79 @@ describe("CollapsingHeaderPage", () => {
     expect(
       rules.some((rule) =>
         rule.includes("transform:scale(calc(1+0.3125*(1-var(--p,0))))"),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps scroll anchoring off for as long as the band can collapse", () => {
+    stubHeaderGeometry();
+    render();
+
+    // The band's height follows the pane's scroll offset, so anchoring reads
+    // its shrink as a content shift and drags the pane back to the top. Left
+    // on, the first step out of the top is absorbed and the pane never
+    // scrolls.
+    expect(
+      scrollerRules().some((rule) => rule.includes("overflow-anchor:none")),
+    ).toBe(true);
+  });
+
+  it("leaves scroll anchoring alone when the band has no height to give", () => {
+    // Expanded and collapsed measure the same: nothing moves with the scroll,
+    // so the pane is an ordinary list and keeps the browser's anchoring.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return {
+          height: this.classList.contains("MuiContainer-root") ? 48 : 32,
+          width: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      },
+    );
+    render();
+
+    expect(
+      scrollerRules().some((rule) => rule.includes("overflow-anchor:none")),
+    ).toBe(false);
+  });
+
+  it("paints the soft edge inside the sticky band and out of the pointer's reach", () => {
+    stubHeaderGeometry();
+    render();
+
+    const layers = scroller().querySelectorAll("[data-header-edge]");
+    expect(layers).toHaveLength(1);
+    const edge = requireElement(layers[0], "the soft edge");
+    // One sticky owner: the edge is the band's own last child, so it follows
+    // the band's geometry and cannot outlive it.
+    expect(edge.parentElement).toBe(scroller().firstElementChild);
+    expect(edge.getAttribute("aria-hidden")).toBe("true");
+    expect(getComputedStyle(edge).pointerEvents).toBe("none");
+
+    const rules = emittedRules(container);
+    expect(rules.some((rule) => rule.includes("top:100%"))).toBe(true);
+    expect(
+      rules.some((rule) => rule.includes(`height:${HEADER_EDGE_HEIGHT}px`)),
+    ).toBe(true);
+    // Opacity is the engine's scroll ramp, with a zero fallback so a band
+    // whose engine has not written yet paints no treatment at all.
+    expect(
+      rules.some((rule) => rule.includes(`opacity:var(${HEADER_EDGE_VAR},0)`)),
+    ).toBe(true);
+  });
+
+  it("declares the edge clear so the first paint carries no treatment", () => {
+    render();
+
+    expect(
+      emittedRules(container).some((rule) =>
+        rule.includes(`${HEADER_EDGE_VAR}:0`),
       ),
     ).toBe(true);
   });
@@ -340,9 +437,10 @@ describe("CollapsingHeaderPage", () => {
     render();
 
     const cloneRoot = requireElement(
-      container.querySelector('[aria-hidden="true"]'),
+      container.querySelector("[data-header-measure]"),
       "the measure clones",
     );
+    expect(cloneRoot.getAttribute("aria-hidden")).toBe("true");
     // Visibility is inherited, so a descendant can undo it: a 3D keycap
     // legend does, and one showed through the clone over the page below the
     // band. Opacity groups the subtree, and nothing inside can lift that.
