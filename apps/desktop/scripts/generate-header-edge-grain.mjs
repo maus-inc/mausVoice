@@ -35,11 +35,12 @@ const OUTPUT = join(here, "..", "src", "assets", "header-edge-grain.png");
 export const GRAIN_SIZE = 64;
 /** Peak alpha of one speckle, out of 255. Calibrated against the reference
  * capture: at this peak the rendered edge measures a luminance standard
- * deviation near 2 levels, the same as the reference's fade region, which reads
- * as texture at 1:1 and disappears at reading distance. */
+ * deviation of about 1.5 levels, the same as the reference's fade region, which
+ * reads as texture at 1:1 and disappears at reading distance. */
 export const GRAIN_PEAK_ALPHA = 22;
-/** Share of pixels that carry any speckle at all. A dense field reads as
- * dithering; a sparse one reads as grain. */
+/** Share of pixels that receive a speckle; the rest stay fully transparent.
+ * Most speckles land below the peak because the alpha is squared-random, so
+ * the field reads as grain rather than as dithering. */
 const GRAIN_COVERAGE = 0.95;
 const SEED = 0x9e3779b9;
 

@@ -530,7 +530,9 @@ describe("attachCollapsingHeader", () => {
     const disabledQuery = createMediaQuery(false);
     const cleanup = attach({ scroller, mediaQuery, disabledQuery });
 
-    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe(String(1 / 32));
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe(
+      String(1 / HEADER_EDGE_HEIGHT),
+    );
     mediaQuery.setMatches(true);
     expect(scroller.getProperty(HEADER_EDGE_VAR)).toBe("1");
 

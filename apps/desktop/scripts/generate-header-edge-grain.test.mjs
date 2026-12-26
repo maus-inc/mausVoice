@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  GRAIN_PEAK_ALPHA,
   GRAIN_SIZE,
   buildGrainPixels,
   buildGrainPng,
@@ -33,7 +34,7 @@ describe("header edge grain", () => {
     expect([...inks].sort()).toEqual([0, 255]);
   });
 
-  it("stays transparent where it has no speckle and never exceeds its peak", () => {
+  it("stays transparent where it has no speckle and within the declared peak", () => {
     const pixels = buildGrainPixels();
     let transparent = 0;
     for (let offset = 0; offset < pixels.length; offset += 4) {
@@ -41,7 +42,7 @@ describe("header edge grain", () => {
       if (alpha === 0) {
         transparent += 1;
       }
-      expect(alpha).toBeLessThanOrEqual(22);
+      expect(alpha).toBeLessThanOrEqual(GRAIN_PEAK_ALPHA);
     }
     expect(transparent).toBeGreaterThan(0);
     expect(pixels).toHaveLength(GRAIN_SIZE * GRAIN_SIZE * 4);
