@@ -21,6 +21,7 @@ import { getStartupAbortReason } from "./provider-startup.utils";
 import {
   MAX_TRANSCRIPT_CHARACTERS,
   MAX_SOCKET_BUFFERED_BYTES,
+  maxAudioBufferSamples,
 } from "./streaming-limits";
 
 const MODEL = GEMINI_LIVE_TRANSCRIPTION_MODEL;
@@ -29,7 +30,7 @@ const TOKEN_URL =
 const SOCKET_URL =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
 const SAMPLE_RATE = 16_000;
-const MAX_AUDIO_BUFFER_SAMPLES = SAMPLE_RATE * 5;
+const MAX_AUDIO_BUFFER_SAMPLES = maxAudioBufferSamples(SAMPLE_RATE);
 const MAX_TOKEN_LENGTH = 4_096;
 const INPUT_TRANSCRIPTION_SETTLE_MS = 500;
 export const GEMINI_LIVE_MAX_RECORDING_MS = 9 * 60 * 1_000;

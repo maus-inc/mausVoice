@@ -24,6 +24,7 @@ import {
 import {
   MAX_TRANSCRIPT_CHARACTERS,
   MAX_SOCKET_BUFFERED_BYTES,
+  maxAudioBufferSamples,
 } from "./streaming-limits";
 
 type OpenAIRealtimeSession = {
@@ -52,7 +53,7 @@ const REALTIME_CLIENT_SECRET_URL =
   "https://api.openai.com/v1/realtime/client_secrets";
 const AUDIO_SAMPLE_RATE = 24_000;
 const LOGGER_PREFIX = "OpenAI Realtime transcription";
-const MAX_AUDIO_BUFFER_SAMPLES = AUDIO_SAMPLE_RATE * 5;
+const MAX_AUDIO_BUFFER_SAMPLES = maxAudioBufferSamples(AUDIO_SAMPLE_RATE);
 
 const redactSessionCredential = (
   message: string,
