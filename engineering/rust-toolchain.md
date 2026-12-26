@@ -21,12 +21,14 @@ This repository has seven Rust workspaces:
 `rust-toolchain.toml` is the single source of truth for the compiler channel, and the
 vendored payload must carry that same channel. `setup-toolchain.sh` reads the channel from
 the payload's `rust/toolchain/rustc-<version>-*.tar.xz` and compares it with the pin before
-it installs anything. A mismatch stops the script with both versions named and the rebuild
-instruction, because the alternative is a host that installs an older compiler and then
-fails every crate with `requires rustc 1.NN`, or an offline host where rustup cannot fetch
-the pinned channel at all. That guard lands with #546. Until it merges, a payload that
-lags the pin fails on the first crate whose `rust-version` exceeds the payload's compiler
-instead of at the first line of setup.
+it installs anything. A cached payload that carries another channel is a reason to refresh
+rather than a reason to stop, so the script warns, fetches or copies a matching payload,
+and only then compares again. A delivery that still carries the wrong channel stops the
+script with both versions named and the rebuild instruction, because the alternative is a
+host that installs an older compiler and then fails every crate with `requires rustc 1.NN`,
+or an offline host where rustup cannot fetch the pinned channel at all. The install writes
+`/tmp/.payload-rust-stamp`, and the retry check requires that stamp to equal the pin, so an
+install of an earlier channel is never mistaken for a ready toolchain.
 
 `rust-toolchain.toml` pins `channel = "1.97.0"` with the `clippy` and `rustfmt` components.
 The pin is a floor, not a preference. The Tauri 2.13 line carries the tao 0.38 Windows
