@@ -15,10 +15,7 @@ import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { handleClipboardFallbackToastAction } from "../../actions/clipboard-fallback.actions";
 import { openAssistantModeSettings } from "../../actions/assistant-mode.actions";
 import { createGlossaryTerms } from "../../actions/dictionary.actions";
-import {
-  pushPillPlacementToNative,
-  restartKeyboardListenerOnResume,
-} from "../../actions/windows-sync.actions";
+import { pushPillPlacementToNative } from "../../actions/windows-sync.actions";
 import {
   canRunPostElevationInit,
   runStartupElevationPreflight,
@@ -66,6 +63,10 @@ import {
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { AuthUser } from "../../types/auth.types";
 import { OverlayPhase } from "../../types/overlay.types";
+import {
+  DESKTOP_RECOVERY_EVENT,
+  type DesktopRecoveryPayload,
+} from "../../utils/desktop-lifecycle";
 import {
   buildAnalyticsIdentity,
   buildFirstTouchProperties,
@@ -502,30 +503,28 @@ export const AppSideEffects = () => {
     },
   );
 
-  // A23 (Windows): rdev's low-level hook is torn down across sleep/wake and
-  // session-unlock. The Rust lifecycle watcher emits `desktop_resume`; this
-  // listener is the frontend half of that handshake and re-grabs the hook.
-  // State is read at fire time so a stale closure can never restart the
-  // listener after the strategy or permission flips.
-  useTauriListen<void>("desktop_resume", () => {
-    const resumeState = getAppState();
-    restartKeyboardListenerOnResume({
-      hotkeyStrategy: resumeState.hotkeyStrategy,
-      isMainWindow,
-      keyPermAuthorized: isPermissionAuthorized(
-        getRec(resumeState.permissions, "accessibility")?.state,
-      ),
-    })
-      .then((restarted) => {
-        if (restarted) {
-          getLogger().info("Restarted keyboard listener after desktop resume");
-        }
-      })
-      .catch((error: unknown) => {
-        getLogger().warning(
-          `Failed to restart keyboard listener after desktop resume: ${error}`,
-        );
-      });
+  // A23 (Windows): the resume recovery episode is owned by Rust
+  // (`platform::resume`), because the renderer may not be mounted when the wake
+  // arrives and because one wake used to produce several teardown-and-spawn
+  // cycles of the keyboard listener from here. This listener only records the
+  // outcome, so the renderer log a diagnostic report is built from can say which
+  // subsystem failed and how long it took.
+  useTauriListen<DesktopRecoveryPayload>(DESKTOP_RECOVERY_EVENT, (payload) => {
+    const steps = payload.steps
+      .map(
+        (step) =>
+          `${step.subsystem}=${step.outcome} (${step.detail}, ${step.duration_ms}ms)`,
+      )
+      .join("; ");
+    if (payload.status === "recovered") {
+      getLogger().info(
+        `Desktop recovery episode ${payload.episode} recovered in ${payload.duration_ms}ms: ${steps}`,
+      );
+      return;
+    }
+    getLogger().warning(
+      `Desktop recovery episode ${payload.episode} ended ${payload.status} in ${payload.duration_ms}ms: ${steps}`,
+    );
   });
 
   useTauriListen<RemoteFinalTextReceivedPayload & { receiptEvent?: string }>(

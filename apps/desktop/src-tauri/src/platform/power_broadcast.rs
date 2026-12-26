@@ -105,12 +105,71 @@ pub fn console_display_power(
     }
 }
 
+/// How long the console display has to stay off before the display coming back
+/// on counts as a wake.
+///
+/// `GUID_CONSOLE_DISPLAY_STATE` changes on every monitor power transition, not
+/// only on a system suspend: a monitor entering DPMS, a KVM switching inputs and
+/// a manual display toggle all produce one. A wake from sleep, hibernation or a
+/// closed lid keeps the display off for minutes. Two seconds separates the two
+/// without depending on how long a particular panel takes to blank.
+pub const MIN_DISPLAY_OFF: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What one console-display power message means for the watcher.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayTransition {
+    /// The display was off and came back on. This is a wake signal.
+    Woke,
+    /// The display is on and was already on, or the message carried no display
+    /// state. Nothing happened that this watcher should act on.
+    Unchanged,
+}
+
+/// The console display state as the watcher has seen it, so a display-on can be
+/// told apart from a display that never went off.
+///
+/// Start with no state recorded: a display-on with no observed off before it is
+/// not evidence that the machine was ever suspended, so it is not a wake. The
+/// APM resume and session-unlock messages remain independent signals, which is
+/// what a machine that never reports the display-off state relies on.
+#[derive(Debug, Default)]
+pub struct DisplayPowerTracker {
+    off_since: Option<std::time::Instant>,
+}
+
+impl DisplayPowerTracker {
+    /// Records one message and answers whether it is a wake.
+    pub fn observe(
+        &mut self,
+        power: ConsoleDisplayPower,
+        now: std::time::Instant,
+    ) -> DisplayTransition {
+        match power {
+            ConsoleDisplayPower::Off => {
+                self.off_since = Some(now);
+                DisplayTransition::Unchanged
+            }
+            ConsoleDisplayPower::On => match self.off_since.take() {
+                Some(off_since) if now.duration_since(off_since) >= MIN_DISPLAY_OFF => {
+                    DisplayTransition::Woke
+                }
+                _ => DisplayTransition::Unchanged,
+            },
+            ConsoleDisplayPower::OtherSetting | ConsoleDisplayPower::NoData => {
+                DisplayTransition::Unchanged
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         console_display_power, console_display_state_guid_bytes, ConsoleDisplayPower,
-        CONSOLE_DISPLAY_ON, CONSOLE_DISPLAY_STATE_DATA_LENGTH, CONSOLE_DISPLAY_STATE_GUID,
+        DisplayPowerTracker, DisplayTransition, CONSOLE_DISPLAY_ON,
+        CONSOLE_DISPLAY_STATE_DATA_LENGTH, CONSOLE_DISPLAY_STATE_GUID, MIN_DISPLAY_OFF,
     };
+    use std::time::{Duration, Instant};
 
     fn console_display_guid() -> [u8; 16] {
         console_display_state_guid_bytes()
@@ -219,6 +278,86 @@ mod tests {
                 0x6F, 0xE6, 0x95, 0x56, 0x70, 0x4A, 0x47, 0xA0, 0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F,
                 0xDA, 0x47,
             ],
+        );
+    }
+
+    #[test]
+    fn a_display_that_was_off_for_a_while_is_a_wake() {
+        let mut tracker = DisplayPowerTracker::default();
+        let start = Instant::now();
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::Off, start),
+            DisplayTransition::Unchanged,
+        );
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::On, start + Duration::from_secs(30)),
+            DisplayTransition::Woke,
+        );
+    }
+
+    /// A display that is already on and reports on again is a duplicate, not a
+    /// wake. Windows repeats the setting's current value, and acting on that is
+    /// a full recovery for a machine that never slept.
+    #[test]
+    fn a_display_that_never_went_off_is_not_a_wake() {
+        let mut tracker = DisplayPowerTracker::default();
+        let start = Instant::now();
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::On, start),
+            DisplayTransition::Unchanged,
+        );
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::On, start + Duration::from_secs(600)),
+            DisplayTransition::Unchanged,
+        );
+    }
+
+    /// A monitor entering DPMS and coming straight back changes the setting
+    /// twice in a second or two. Treating that as a resume would tear down a
+    /// working keyboard hook mid-session.
+    #[test]
+    fn a_brief_display_flicker_is_not_a_wake() {
+        let mut tracker = DisplayPowerTracker::default();
+        let start = Instant::now();
+        let flicker = MIN_DISPLAY_OFF - Duration::from_millis(1);
+        tracker.observe(ConsoleDisplayPower::Off, start);
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::On, start + flicker),
+            DisplayTransition::Unchanged,
+        );
+    }
+
+    /// The off is consumed by the on it produces, so one display-off cannot
+    /// make every later display-on a wake.
+    #[test]
+    fn the_same_display_off_only_produces_one_wake() {
+        let mut tracker = DisplayPowerTracker::default();
+        let start = Instant::now();
+        tracker.observe(ConsoleDisplayPower::Off, start);
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::On, start + Duration::from_secs(30)),
+            DisplayTransition::Woke,
+        );
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::On, start + Duration::from_secs(60)),
+            DisplayTransition::Unchanged,
+        );
+    }
+
+    /// A message this watcher cannot read says nothing about the display, so it
+    /// must not clear a recorded off and lose the wake that follows it.
+    #[test]
+    fn an_unreadable_message_keeps_the_recorded_off() {
+        let mut tracker = DisplayPowerTracker::default();
+        let start = Instant::now();
+        tracker.observe(ConsoleDisplayPower::Off, start);
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::NoData, start + Duration::from_secs(5)),
+            DisplayTransition::Unchanged,
+        );
+        assert_eq!(
+            tracker.observe(ConsoleDisplayPower::On, start + Duration::from_secs(30)),
+            DisplayTransition::Woke,
         );
     }
 }

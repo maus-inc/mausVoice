@@ -15,4 +15,14 @@ If the binding works only with mausVoice focused, global capture is blocked or n
 
 ## Global hotkey stops working after sleep or unlock (Windows)
 
-The Windows low-level keyboard hook used for global capture is torn down when the workstation sleeps or the session is locked. mausVoice installs a hidden top-level tool window that subscribes to `WM_POWERBROADCAST` and `WM_WTSSESSION_CHANGE` and re-registers the hook on resume or unlock. If a hotkey still does not work after waking the machine, file a diagnostic report; the listener may have entered a degraded `listen()` fallback and needs a fresh attempt.
+The Windows low-level keyboard hook used for global capture is torn down when the workstation sleeps or the session is locked. mausVoice installs a hidden top-level tool window that subscribes to `WM_POWERBROADCAST` and `WM_WTSSESSION_CHANGE`, and a native recovery episode re-registers the hook and reopens the held microphone when the machine comes back.
+
+One wake can arrive as three notifications, an APM resume, the display returning to on, and a session unlock, and they are folded into a single recovery within three seconds. Recovery also checks before it acts: a capture stream that survived the suspend is left open rather than being rebuilt, and the microphone the user chose is the one that gets reopened.
+
+mausVoice writes one log line per recovery, for example:
+
+```
+resume episode 3 (apm_resume,display_on) recovered in 690ms: keyboard=ok, audio=skipped
+```
+
+`skipped` means that subsystem had nothing to recover, such as no held capture stream. `failed` means it did not come back, and the line says why. If a hotkey still does not work after waking, include that line in a diagnostic report.
