@@ -249,8 +249,8 @@ const PATHS = [
   ["tray", "apps/desktop/src-tauri/src/system/tray.rs"],
   ["effects", "apps/desktop/src/components/root/AppSideEffects.tsx"],
   ["macOverlay", "apps/desktop/src-tauri/src/platform/macos/overlay.rs"],
-  ["linuxOverlay", "apps/desktop/src-tauri/src/platform/linux/overlay.rs"],
-  ["windowsOverlay", "apps/desktop/src-tauri/src/platform/windows/overlay.rs"],
+  ["processPill", "apps/desktop/src-tauri/src/platform/process_pill.rs"],
+  ["platformMod", "apps/desktop/src-tauri/src/platform/mod.rs"],
   ["commonPlatform", "apps/desktop/src-tauri/src/platform/common.rs"],
   ["macPill", "packages/rust_macos_pill/src/app.rs"],
   ["gtkPill", "packages/rust_gtk_pill/src/pill.rs"],
@@ -583,16 +583,19 @@ const assertSecretsStayInsideTheGuardedJob = (workflowText, secret) => {
 // name left off the list, both read the same. Two tests below depend on this
 // route, so it is asserted once, here, rather than copied into each.
 const assertGlobReexportCarriesReset = () => {
-  for (const [platform, overlay] of [
-    ["linux", source.linuxOverlay],
-    ["windows", source.windowsOverlay],
-  ]) {
-    assert.match(
-      overlay,
-      /pub use crate::platform::common::notifications::\*/,
-      `the ${platform} overlay must re-export the shared reset notifier`,
-    );
-  }
+  assert.match(
+    source.processPill,
+    /pub use crate::platform::common::notifications::\*/,
+    "the process pill overlay must re-export the shared reset notifier",
+  );
+  // The adapter is one module for both platforms, so the route reaches each of
+  // them only through the re-export in `platform/mod.rs`. Asserting the module
+  // body alone would pass even if neither platform resolved to it.
+  assert.match(
+    source.platformMod,
+    /#\[cfg\(any\(target_os = "linux", target_os = "windows"\)\)\]\s*pub use process_pill as overlay;/,
+    "both process-pill platforms must resolve `platform::overlay` to the shared adapter",
+  );
   assert.match(
     source.commonPlatform,
     /pub use crate::pill_process::\{[^}]*\bnotify_reset_position\b[^}]*\};/,
@@ -4729,9 +4732,13 @@ describe("pill position persistence gate", () => {
         `${name}: a reset that only moves the pill leaves the next launch restoring the old spot`,
       );
       // The clear comes first: the pill republishes the corner it lands on, and
-      // that republish must not be what the next launch restores.
+      // that republish must not be what the next launch restores. The delivery
+      // site is either a direct `send` or the router that queues while the pill
+      // starts, and both must follow the clear.
+      const delivered = reset.search(/\.send\(|deliver_message\(/);
+      assert.ok(delivered !== -1, `${name}: the reset must deliver the move`);
       assert.ok(
-        reset.indexOf("clear_saved_position") < reset.search(/\.send\(/),
+        reset.indexOf("clear_saved_position") < delivered,
         `${name}: the stored record must be cleared before the pill re-homes`,
       );
     }

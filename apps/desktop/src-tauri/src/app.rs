@@ -679,6 +679,10 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         RunEvent::ExitRequested { .. } => {
             save_main_window_state(app_handle);
             release_held_microphone(app_handle);
+            // A pill that is still starting is not published anywhere, and a
+            // wedged one never reads the closed pipe, so an exit has to stop it
+            // through the handle its startup still holds.
+            crate::pill_process::kill_pending_pill(app_handle);
             if let Err(err) = crate::platform::keyboard::stop_key_listener() {
                 log::error!("Failed to stop keyboard listener on exit: {err}");
             }
@@ -687,8 +691,11 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
             save_main_window_state(app_handle);
             // Belt and braces: `ExitRequested` may never fire on a hard quit,
             // and a stream still open here would keep the device lit until the
-            // process is gone.
+            // process is gone. The same applies to a pill still starting, which
+            // dropping the child would leave running as an orphan. The kill
+            // takes the child out of its slot, so the second call is a no-op.
             release_held_microphone(app_handle);
+            crate::pill_process::kill_pending_pill(app_handle);
         }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
@@ -696,6 +703,26 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
             activate_dashboard(app_handle);
         }
         _ => {}
+    }
+}
+
+/// The navigation URL as a log may record it: scheme, host and path only.
+///
+/// A floating window's URL is validated before it is loaded, but the query is
+/// not part of that validation, so it never reaches the log. Startup
+/// diagnostics should stay shareable without recording what the user was
+/// looking at. The origin alone is not enough: userinfo is caller-supplied and
+/// a floating window may load a `data:` URL, which carries the whole document,
+/// so only the schemes the app itself loads keep their host and path.
+fn navigation_url_for_log(url: &tauri::Url) -> String {
+    match url.scheme() {
+        "http" | "https" | "tauri" | "asset" => format!(
+            "{}://{}{}",
+            url.scheme(),
+            url.host_str().unwrap_or_default(),
+            url.path()
+        ),
+        scheme => format!("{scheme}:"),
     }
 }
 
@@ -789,13 +816,16 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // auto-launch marker is the only thing that separates an operating-system
     // launch from one the person started, so both readings must agree.
     let autostart_launch = autostart_requested(std::env::args_os());
+    let timeline = crate::system::diagnostics::StartupTimeline::new();
     log::info!("Primary launch (autostart={autostart_launch})");
+    timeline.begin("setup-backup-recovery");
     crate::system::backup::cleanup_stale_staging(app.handle());
     if let Err(error) = crate::system::backup::recover_interrupted_restore(app.handle()) {
         log::error!("Could not recover an interrupted profile restore: {error}");
         return Err(error.into());
     }
 
+    timeline.begin("setup-clear-recovery");
     // A clear can be interrupted after this process has deleted some
     // local data. Restore the native barrier before opening the DB or
     // accepting renderer commands; the clear dialog will retry and
@@ -838,12 +868,14 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         crate::platform::windows::lifecycle::start_watcher(app.handle());
     }
 
+    timeline.begin("setup-diagnostics");
     // Purge old log files, keeping the latest 10
     crate::system::diagnostics::purge_old_logs(app.handle());
 
     // Write startup diagnostics for debugging
     crate::system::diagnostics::write_startup_diagnostics(app.handle(), autostart_launch);
 
+    timeline.begin("setup-database-gate");
     // `database_path` may copy a legacy database, and `open_app_database`
     // runs data-moving SQL migrations. Hold the native write mutex across
     // both. During clear recovery, this special startup lease does not open
@@ -859,6 +891,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // before any new data is admitted). Fail closed if migration directories
     // cannot be resolved so we never initialize a fresh DB that would mask a
     // legacy profile or bypass unrestored pre-retry backup checks.
+    timeline.begin("setup-voquill-migration");
     if !clear_recovery_pending {
         let migration_dirs = crate::system::voquill_migration::MigrationDirs::from_app(
             app.handle(),
@@ -898,6 +931,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         })?;
     }
 
+    timeline.begin("setup-database-open");
     let db_path = {
         let handle = app.handle();
         crate::system::paths::database_path(handle)
@@ -918,6 +952,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             message.into()
         })?;
 
+    timeline.begin("setup-retention");
     // History has a hard limit, and an installation that predates it can hold
     // more rows than the limit allows. This runs while the startup write guard
     // is still held, so the cleanup finishes before the renderer can read
@@ -937,7 +972,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     drop(_startup_database_write_guard);
-
+    timeline.begin("setup-state");
     app.manage(crate::state::OptionKeyDatabase::new(pool.clone()));
     // Setup runs before any command, so no recording can be writing a clip now.
     sweep_orphaned_voice_samples(app.handle(), pool.clone());
@@ -945,12 +980,12 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(crate::state::RemoteReceiverState::new());
     app.manage(crate::state::FloatingWindowState::new());
     app.manage(crate::voice_activation::service::VoiceActivationState::default());
-
     #[cfg(desktop)]
     {
         // Whether startup itself put the dashboard on screen. A launch request
         // that arrived during startup is already answered in that case.
         let mut dashboard_on_screen = false;
+        timeline.begin("setup-window");
         if let Some(main_window) = app.get_webview_window("main") {
             sanitize_restored_main_window(&main_window);
             // The preferences are read here rather than from the renderer
@@ -995,6 +1030,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_os = "windows")]
         crate::platform::window::start_webview_keepalive(app.handle());
 
+        timeline.begin("setup-tray");
         crate::system::tray::setup_tray(app)
             .map_err(|err| -> Box<dyn std::error::Error> { Box::new(err) })?;
 
@@ -1003,6 +1039,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         // One manager, registered under two capabilities. The press adopts the
         // held stream inside the recorder's start path, so a second manager
         // would open a second device and defeat the hold entirely.
+        timeline.begin("setup-audio");
         let (recorder, warm) = crate::platform::audio::new_audio_backends();
         app.manage(recorder);
         app.manage(warm);
@@ -1012,16 +1049,25 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
         // Pre-warm audio output for instant chime playback
         crate::system::audio_feedback::warm_audio_output();
-
-        crate::overlay::try_create_native_overlays(app_handle);
+        timeline.begin("setup-native-pill");
+        // The result is acted on: a pill that cannot even be attempted settles
+        // the pill surface to the composer straight away, and one that fails
+        // later reports through `PillStartup`. Either way setup continues, so a
+        // missing or unresponsive optional sidecar never blocks the dashboard.
+        // The readiness wait finishes on its own thread, so the spawn takes a
+        // clone of this timeline rather than borrowing the setup stack.
+        let overlay_start = crate::overlay::try_create_native_overlays(app_handle, &timeline);
+        if let crate::platform::OverlayStart::Unavailable(failure) = overlay_start {
+            crate::pill_process::report_pill_unavailable(app_handle, failure);
+        }
     }
 
+    timeline.begin("setup-background-services");
     if crate::platform::get_hotkey_strategy() == "bridge" {
         crate::platform::init::ensure_background_services();
         crate::system::bridge_server::start(app.handle().clone());
         crate::platform::compositor::deploy_trigger_script(app.handle());
     }
-
     // The capability itself is omitted from stable binaries. Keeping this
     // behind the same compile-time feature makes the environment variable
     // intentionally ineffective if it is set for a release build.
@@ -1033,6 +1079,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    timeline.begin("setup-complete");
     Ok(())
 }
 
@@ -1262,6 +1309,19 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
                 .build(),
         )
         .on_page_load(|webview, payload| {
+            // Navigation is the last thing between a started process and a
+            // painted dashboard, so both ends are logged. A blank window with
+            // no "finished" line names the navigation as the stall instead of
+            // leaving the whole window layer unaccounted for.
+            log::info!(
+                "startup stage=webview-navigation result={} label={} url={}",
+                match payload.event() {
+                    tauri::webview::PageLoadEvent::Started => "started",
+                    tauri::webview::PageLoadEvent::Finished => "finished",
+                },
+                webview.label(),
+                navigation_url_for_log(payload.url())
+            );
             if payload.event() == tauri::webview::PageLoadEvent::Started {
                 // Wry emits Started at document commit (WKWebView/WebKitGTK)
                 // or ContentLoading (WebView2), not at provisional navigation.
@@ -1391,6 +1451,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::set_pill_loading_indicator,
             crate::commands::notify_pill_style_info,
             crate::commands::sync_native_pill_assistant,
+            crate::commands::get_pill_surface_status,
             crate::commands::deliver_pill_outcome,
             crate::commands::start_key_listener,
             crate::commands::stop_key_listener,
@@ -1476,9 +1537,9 @@ mod tests {
     use super::{
         autostart_requested, default_main_physical_size, infer_maximized_from_work_area,
         is_maximized_session, is_normal_window_size, is_work_area_window_size,
-        secondary_launch_action, startup_visibility, startup_visibility_after_read, Activation,
-        ActivationGate, SecondaryLaunch, StartupVisibility, AUTOSTART_HIDDEN_ARG,
-        WINDOW_STATE_FLAGS,
+        navigation_url_for_log, secondary_launch_action, startup_visibility,
+        startup_visibility_after_read, Activation, ActivationGate, SecondaryLaunch,
+        StartupVisibility, AUTOSTART_HIDDEN_ARG, WINDOW_STATE_FLAGS,
     };
     use crate::db::preferences_queries::StartupSurfacePreferences;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1811,5 +1872,32 @@ mod tests {
 
         assert_eq!(default_main_physical_size(1.0), one_x);
         assert_eq!(default_main_physical_size(2.0), two_x);
+    }
+
+    #[test]
+    fn the_navigation_log_keeps_only_the_origin_and_path() {
+        let url = tauri::Url::parse("https://user:secret@example.com:8443/window?token=abc#part")
+            .expect("probe URL parses");
+        assert_eq!(
+            navigation_url_for_log(&url),
+            "https://example.com/window",
+            "userinfo, the port, the query and the fragment are not shareable"
+        );
+    }
+
+    #[test]
+    fn the_navigation_log_reduces_other_schemes_to_their_name() {
+        // A floating window may load a `data:` URL, which carries a whole
+        // document rather than an address.
+        let url = tauri::Url::parse("data:text/html,<p>private</p>").expect("probe URL parses");
+        assert_eq!(navigation_url_for_log(&url), "data:");
+    }
+
+    #[test]
+    fn the_navigation_log_keeps_the_brackets_of_an_ipv6_host() {
+        // `host_str` keeps the brackets the authority needs, so rebuilding the
+        // origin does not turn `http://[::1]/` into the malformed `http://::1/`.
+        let url = tauri::Url::parse("http://[::1]:1420/window").expect("probe URL parses");
+        assert_eq!(navigation_url_for_log(&url), "http://[::1]/window");
     }
 }
