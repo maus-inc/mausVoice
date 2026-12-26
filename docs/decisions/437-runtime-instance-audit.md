@@ -475,6 +475,28 @@ Measured on this Debian 13 Arena sandbox on 2026-12-26.
   The 150 percent run set `GDK_DPI_SCALE=1.5`; the 200 percent run set `GDK_SCALE=2`
   on a 2560 by 1600 Xvfb display. The onboarding form, the Continue button and the
   illustration stayed inside the window at both scales.
+
+- Packaged installers from CI run 52007139849 at `897c5895`. All five matrix
+  artifacts were downloaded and inspected on this Linux sandbox on 2026-12-26.
+  Windows and macOS were not executed; those rows are byte-level checks of what CI
+  produced.
+
+  | Target | Artifact | Bytes | SHA-256 | What the bytes show |
+  | --- | --- | --- | --- | --- |
+  | Linux x64 | `.deb` | 73,079,656 | `dfebab33c2ab93365f58a36522e0fdec6307bbd788438c72d434ed1e21acaca7` | `maus-voice` 0.1.6 amd64, depends on WebKitGTK 4.1 and gtk-layer-shell, ships `mausVoice` and both sidecars, desktop entry runs `mausVoice` |
+  | Linux x64 | `.rpm` | 73,081,589 | `3475a29fd289cb911fd0b70a2cc38a9f2c010f1083746e11008a14bc93f21ded` | RPM payload, version 0.1.6 |
+  | Linux x64 | AppImage | 128,252,408 | `e10f1ddbd656812f49a3058eb72dbb160caa6d754e9ff162100c0e61bf3e3af9` | extracts to AppRun, `usr/bin/mausVoice` and both sidecars |
+  | Windows x64 | `.msi` | 39,485,440 | `ed82439ad540260962811d46d580dfac69ab37a3885a3fed33b163efa6bd77c1` | SummaryInformation `x64;0`, cab entry `Path` is PE machine 0x8664, version resource 0.1.6, no Authenticode |
+  | Windows x64 | NSIS `.exe` | 30,147,490 | `5bc329764f01623a54b6d3deab09b6953b61a36a82e9727fed99adac4b7c8eaf` | NSIS 3 Unicode, payload `mausVoice.exe` 59,754,496 bytes, ONNX and sherpa DLLs, pill exe, both sidecars, WebView2 bootstrapper |
+  | Windows ARM64 | `.msi` | 38,080,512 | `5022a0f77f19de441d26c78b8014312c58a64966bd313ddd1ef3fe088f674ed5` | SummaryInformation `Arm64;0`, cab entry `Path` is PE machine 0xAA64 |
+  | Windows ARM64 | NSIS `.exe` | 28,016,691 | `d8c8a4bf62471c9207ea449cd10419383e7d754ca391a1e50e18ceeaacbfd9d2` | payload `mausVoice.exe` is PE machine 0xAA64 |
+  | macOS universal | `.dmg` | 127,850,945 | `126ee0140fcb577cf675da3dd242e9468f7b2990774c68cbb943995523e99778` | UDIF with ZLIB chunks and an HFS volume, `mausVoice.app` `com.mausinc.desktop` 0.1.6, minimum macOS 13.4, fat Mach-O with x86_64 and arm64, microphone and accessibility usage strings |
+
+  The Windows and macOS installers are unsigned. The build workflow says it signs
+  nothing, and `release.yml` states there is no OS code signing or notarization. The
+  macOS binary carries no `LC_CODE_SIGNATURE` and the bundle has no `_CodeSignature`;
+  both PE files have an empty certificate directory. Gatekeeper and SmartScreen will
+  warn on first launch until signing exists.
 - Packaged AT-SPI: with `NO_AT_BRIDGE=0`, `GTK_MODULES=gail:atk-bridge`, and
   `AT_SPI_BUS_ADDRESS` set to the address from `org.a11y.Bus.GetAddress`, the
   packaged app exposed `application mausVoice > frame mausVoice > document web
@@ -507,9 +529,9 @@ speaker or microphone was available.
 
 ## Remaining gaps
 
-- Packaged native WebView on macOS and Windows. The Linux `.deb` ran here; the
-  Windows and macOS installers and WebView runs remain open. Linux is the only
-  platform with a packaged run.
+- Packaged native WebView runs on macOS and Windows. Their installers are inspected
+  above, byte for byte, but neither was executed. Linux is the only platform with a
+  packaged run.
 - The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
 - Orca speaking the focused dialog's name and controls. Orca 48.1 receives the dialog
   events and the AT-SPI tree carries the names, but its focus locus is None in this
@@ -518,12 +540,11 @@ speaker or microphone was available.
   output stream and the speech path; it does not prove hardware.
 - OS display scaling inside the packaged app at 125 percent. 150 and 200 percent are
   captured above.
-- The connected-app styling surfaces (`ToneSelect`, `ToneManagementMenu`,
-  `StylingDialog`), the provider model pickers, the onboarding tips and the nested
-  destructive confirmations have no reachable trigger in the preview. The disposition
-  table above names the state each needs. The queue at
-  [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the candidate list
-  for them and for the native and platform surfaces.
+- The provider pickers that need a reachable endpoint (Ollama, OpenAI-compatible and
+  Generic), the voice-typing tip and tutorial, and six destructive confirmations
+  still have no driven frame. The disposition table above names each condition. The
+  queue at [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the
+  candidate list for them and for the native and platform surfaces.
 
 ## Reproduce
 
