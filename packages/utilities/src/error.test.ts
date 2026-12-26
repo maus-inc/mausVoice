@@ -1598,3 +1598,33 @@ describe("a value that renders itself through toJSON", () => {
     );
   });
 });
+
+describe("a credential that runs past its first token", () => {
+  it("redacts every Digest parameter when the header uses an equals sign", () => {
+    expect(
+      redactSensitiveTokens(
+        'authorization=Digest nonce="abc123", response="def456"',
+      ),
+    ).toBe("authorization= Digest [redacted]");
+  });
+
+  it("redacts an unterminated quoted passphrase to the end of the message", () => {
+    expect(redactSensitiveTokens('password="unterminated secret here')).toBe(
+      "password=[redacted]",
+    );
+  });
+});
+
+describe("an error that cannot be stringified", () => {
+  it("returns the marker instead of throwing from the logging path", () => {
+    const hostile = {
+      get secret() {
+        throw new Error("getter");
+      },
+      toString() {
+        throw new Error("toString");
+      },
+    };
+    expect(unknownToMessage(hostile)).toBe("[redacted]");
+  });
+});
