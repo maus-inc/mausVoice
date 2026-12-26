@@ -59,6 +59,19 @@ describe("Gladia configuration", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("sends the probe through the injected transport", async () => {
+    const customFetch = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    const globalFetch = vi.spyOn(globalThis, "fetch");
+
+    await expect(
+      gladiaTestIntegration({ apiKey: "key", customFetch }),
+    ).resolves.toBe(true);
+    expect(customFetch).toHaveBeenCalledTimes(1);
+    expect(globalFetch).not.toHaveBeenCalled();
+  });
+
   it("validates credentials with a non-billable authenticated list request", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
