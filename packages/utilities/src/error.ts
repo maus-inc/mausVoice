@@ -1058,6 +1058,9 @@ const redactUnknown = (
   };
 
   if (typeof value === "string") return redactSensitiveTokens(value);
+  // JSON.stringify throws on a BigInt, and the fallback then collapses the whole
+  // error to `[object Object]`, losing every sibling field. Render the digits.
+  if (typeof value === "bigint") return value.toString();
   if (value === null || typeof value !== "object") return value;
   // Resolved at every depth, not only at the top: a nested `toJSON` leaked too,
   // under an ordinary key, and a top-level-only guard would have left that one.
