@@ -249,8 +249,8 @@ const PATHS = [
   ["tray", "apps/desktop/src-tauri/src/system/tray.rs"],
   ["effects", "apps/desktop/src/components/root/AppSideEffects.tsx"],
   ["macOverlay", "apps/desktop/src-tauri/src/platform/macos/overlay.rs"],
-  ["linuxOverlay", "apps/desktop/src-tauri/src/platform/linux/overlay.rs"],
-  ["windowsOverlay", "apps/desktop/src-tauri/src/platform/windows/overlay.rs"],
+  ["processPill", "apps/desktop/src-tauri/src/platform/process_pill.rs"],
+  ["platformMod", "apps/desktop/src-tauri/src/platform/mod.rs"],
   ["commonPlatform", "apps/desktop/src-tauri/src/platform/common.rs"],
   ["macPill", "packages/rust_macos_pill/src/app.rs"],
   ["gtkPill", "packages/rust_gtk_pill/src/pill.rs"],
@@ -272,6 +272,7 @@ const PATHS = [
   ["gtkState", "packages/rust_gtk_pill/src/state.rs"],
   ["windowsState", "packages/rust_windows_pill/src/state.rs"],
   ["sharedPill", "packages/rust_pill_shared/src/lib.rs"],
+  ["sharedRedraw", "packages/rust_pill_shared/src/redraw.rs"],
   ["sharedIndicator", "packages/rust_pill_shared/src/indicator.rs"],
   ["sharedMessages", "packages/rust_pill_shared/src/messages.rs"],
   ["sharedHover", "packages/rust_pill_shared/src/hover.rs"],
@@ -582,16 +583,19 @@ const assertSecretsStayInsideTheGuardedJob = (workflowText, secret) => {
 // name left off the list, both read the same. Two tests below depend on this
 // route, so it is asserted once, here, rather than copied into each.
 const assertGlobReexportCarriesReset = () => {
-  for (const [platform, overlay] of [
-    ["linux", source.linuxOverlay],
-    ["windows", source.windowsOverlay],
-  ]) {
-    assert.match(
-      overlay,
-      /pub use crate::platform::common::notifications::\*/,
-      `the ${platform} overlay must re-export the shared reset notifier`,
-    );
-  }
+  assert.match(
+    source.processPill,
+    /pub use crate::platform::common::notifications::\*/,
+    "the process pill overlay must re-export the shared reset notifier",
+  );
+  // The adapter is one module for both platforms, so the route reaches each of
+  // them only through the re-export in `platform/mod.rs`. Asserting the module
+  // body alone would pass even if neither platform resolved to it.
+  assert.match(
+    source.platformMod,
+    /#\[cfg\(any\(target_os = "linux", target_os = "windows"\)\)\]\s*pub use process_pill as overlay;/,
+    "both process-pill platforms must resolve `platform::overlay` to the shared adapter",
+  );
   assert.match(
     source.commonPlatform,
     /pub use crate::pill_process::\{[^}]*\bnotify_reset_position\b[^}]*\};/,
@@ -1895,8 +1899,10 @@ describe("PR28 ring-alpha render-loop policy", () => {
       source.sharedPill,
       /if alpha <= 0\.0 && pulsing <= 0\.0 \{\s*return None;/,
     );
+    // The liveness check now lives once in the shared redraw predicate that
+    // every backend calls, and the draw paths keep their own checks.
     for (const src of [
-      source.windowsState,
+      source.sharedRedraw,
       source.windowsDraw,
       source.macDraw,
     ]) {
@@ -3113,7 +3119,7 @@ describe("native gesture adapter contracts", () => {
   it("measures Windows headroom from the current visible pill", () => {
     const tick = source.windowsPill
       .split("fn tick_selector_placement(")[1]
-      .split("fn advance_selector_placement(")[0];
+      .split("fn monitor_geometry_at(")[0];
     // The tick reads the footprint the renderer draws, and answers the headroom
     // from the pill's own top edge rather than the window's.
     assert.match(tick, /live_pill_footprint\(state\)/);
@@ -3289,8 +3295,11 @@ describe("native gesture adapter contracts", () => {
 
   it("invalidates Windows painting when selector placement changes without velocity", () => {
     const body = scope("windowsPill", "fn tick_selector_placement(");
-    assert.match(body, /let changed = advance_selector_placement/);
-    assert.match(body, /if changed \{\s*state\.dirty\.set\(true\)/);
+    assert.match(
+      body,
+      /let changed = (?:rust_pill_shared::placement::)?advance_selector_placement/,
+    );
+    assert.match(body, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
   });
 
   it("uses the created Windows height for initial placement", () => {
@@ -4317,7 +4326,7 @@ describe("native gesture adapter contracts", () => {
       .split("fn tick_crossing(")[1]
       .split("fn tick_long_press(")[0];
     assert.match(tick, /let \(out, changed\) = advance_crossing\(/);
-    assert.match(tick, /if changed \{\s*state\.dirty\.set\(true\)/);
+    assert.match(tick, /if changed \{\s*state\.redraw\.dirty\.set\(true\)/);
     assert.match(tick, /before != \(output\.scale_x, output\.scale_y\)/);
   });
 
@@ -4723,9 +4732,13 @@ describe("pill position persistence gate", () => {
         `${name}: a reset that only moves the pill leaves the next launch restoring the old spot`,
       );
       // The clear comes first: the pill republishes the corner it lands on, and
-      // that republish must not be what the next launch restores.
+      // that republish must not be what the next launch restores. The delivery
+      // site is either a direct `send` or the router that queues while the pill
+      // starts, and both must follow the clear.
+      const delivered = reset.search(/\.send\(|deliver_message\(/);
+      assert.ok(delivered !== -1, `${name}: the reset must deliver the move`);
       assert.ok(
-        reset.indexOf("clear_saved_position") < reset.search(/\.send\(/),
+        reset.indexOf("clear_saved_position") < delivered,
         `${name}: the stored record must be cleared before the pill re-homes`,
       );
     }

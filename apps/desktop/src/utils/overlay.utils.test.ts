@@ -30,6 +30,8 @@ import {
   resetPillVisibilityForTest,
   sendPillFlashMessage,
   sendPillOutcome,
+  sendPillPhase,
+  sendPillStageText,
   syncPillVisibility,
 } from "./overlay.utils";
 
@@ -360,5 +362,44 @@ describe("syncPillVisibility", () => {
     resolveOlder();
     await older;
     expect(getPillVisibilitySentToNative()).toBe("persistent");
+  });
+});
+
+describe("sendPillPhase", () => {
+  beforeEach(() => {
+    mocks.invoke.mockClear();
+    mocks.invoke.mockResolvedValue(undefined);
+  });
+
+  const stageTexts = (): string[] =>
+    mocks.invoke.mock.calls
+      .filter(([command]) => command === "sync_native_pill_assistant")
+      .map(([, args]) => JSON.parse(String(args?.payload)) as { type: string })
+      .filter((payload) => payload.type === "stage_text")
+      .map((payload) => String((payload as { text?: string }).text));
+
+  it("names the phase in the IPC it writes", async () => {
+    await sendPillPhase("recording");
+    expect(mocks.invoke).toHaveBeenCalledWith("set_phase", {
+      phase: "recording",
+    });
+  });
+
+  it("paints the stop label at once once the pill has left loading", async () => {
+    sendPillStageText(null);
+    mocks.invoke.mockClear();
+    sendPillStageText("Starting");
+    await sendPillPhase("recording");
+    sendPillStageText("Finalizing audio");
+    expect(stageTexts()).toEqual(["Starting", "Finalizing audio"]);
+  });
+
+  it("keeps the label window while the pill stays in loading", async () => {
+    sendPillStageText(null);
+    mocks.invoke.mockClear();
+    sendPillStageText("Waiting for the model");
+    sendPillStageText("Still waiting");
+    await sendPillPhase("loading");
+    expect(stageTexts()).toEqual(["Waiting for the model"]);
   });
 });

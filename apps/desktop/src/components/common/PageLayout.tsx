@@ -1,5 +1,6 @@
 import { Stack } from "@mui/material";
 import { TitleBar } from "../root/TitleBar";
+import { ScrollArea } from "./ScrollArea";
 
 export type PageLayoutProps = {
   header: React.ReactNode;
@@ -28,15 +29,12 @@ export const PageLayout = ({ header, footer, children }: PageLayoutProps) => (
       {header}
     </Stack>
 
-    <Stack
-      sx={{
-        flexGrow: 1,
-        overflowY: "auto",
-        minHeight: 0,
-      }}
+    <ScrollArea
+      sx={{ flexGrow: 1 }}
+      viewportSx={{ display: "flex", flexDirection: "column" }}
     >
       {children}
       {footer}
-    </Stack>
+    </ScrollArea>
   </Stack>
 );

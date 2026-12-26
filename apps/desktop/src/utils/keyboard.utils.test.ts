@@ -8,11 +8,16 @@ import {
   getHotkeySyncRevision,
   getKeycapLegend,
   getPrettyKeyName,
+  getSwitchToStyleEntries,
+  getAdditionalLanguageEntries,
+  getSwitchToStyleActionName,
+  getAdditionalLanguageActionName,
   getStyleSwitchActionNamesForKey,
   globalKeyStreamIsLive,
   listenerDeliversKeys,
   listenerIsProvenHealthy,
   markHotkeySyncInputsChanged,
+  orderShortcutKeysForDisplay,
   seedListenerHealth,
   DICTATE_HOTKEY,
   OPEN_CHAT_HOTKEY,
@@ -299,7 +304,7 @@ describe("getPrettyKeyName", () => {
 
 describe("getKeycapLegend", () => {
   it("uses compact bundled-font labels for Space and Meta", () => {
-    expect(getKeycapLegend("Space")).toEqual({ label: "SPC" });
+    expect(getKeycapLegend("Space")).toEqual({ label: "Space" });
     expect(getKeycapLegend("Meta")).toEqual({ label: "Win" });
   });
 
@@ -345,6 +350,74 @@ describe("getKeycapLegend", () => {
     expect(getKeycapLegend(input)).toEqual({
       label: getPrettyKeyName(input),
     });
+  });
+});
+
+describe("orderShortcutKeysForDisplay", () => {
+  type Platform = "macos" | "windows" | "linux" | "unknown";
+  const order = (keys: string[], platform: Platform) => {
+    getPlatformMock.mockReturnValueOnce(platform);
+    return orderShortcutKeysForDisplay(keys);
+  };
+
+  it("puts modifiers before ordinary keys regardless of the pressed order", () => {
+    expect(order(["KeyZ", "ShiftLeft", "AltLeft"], "windows")).toEqual([
+      "AltLeft",
+      "ShiftLeft",
+      "KeyZ",
+    ]);
+    expect(order(["ShiftLeft", "KeyZ", "AltLeft"], "windows")).toEqual([
+      "AltLeft",
+      "ShiftLeft",
+      "KeyZ",
+    ]);
+  });
+
+  it("uses the macOS order with Command last", () => {
+    expect(
+      order(["MetaLeft", "ShiftLeft", "AltLeft", "ControlLeft"], "macos"),
+    ).toEqual(["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft"]);
+  });
+
+  it("uses the Windows and Linux order with Meta first", () => {
+    for (const platform of ["windows", "linux"] as const) {
+      expect(
+        order(["ShiftLeft", "ControlLeft", "AltLeft", "MetaLeft"], platform),
+      ).toEqual(["MetaLeft", "ControlLeft", "AltLeft", "ShiftLeft"]);
+    }
+  });
+
+  it("keeps Left and Right distinct and puts Left first", () => {
+    expect(order(["ShiftRight", "ShiftLeft", "KeyA"], "windows")).toEqual([
+      "ShiftLeft",
+      "ShiftRight",
+      "KeyA",
+    ]);
+  });
+
+  it("gives ordinary keys a deterministic order", () => {
+    expect(order(["KeyB", "KeyA"], "windows")).toEqual(["KeyA", "KeyB"]);
+  });
+
+  it("does not mutate the stored combo", () => {
+    const combo = ["KeyZ", "ShiftLeft"];
+    order(combo, "windows");
+    expect(combo).toEqual(["KeyZ", "ShiftLeft"]);
+  });
+
+  it("is stable for repeated keys", () => {
+    expect(order(["KeyA", "KeyA", "ShiftLeft"], "windows")).toEqual([
+      "ShiftLeft",
+      "KeyA",
+      "KeyA",
+    ]);
+  });
+
+  it("falls back to the Windows order when the platform is unknown", () => {
+    expect(order(["ShiftLeft", "MetaLeft"], "unknown")).toEqual([
+      "MetaLeft",
+      "ShiftLeft",
+    ]);
   });
 });
 
@@ -648,5 +721,76 @@ describe("seedListenerHealth", () => {
       ),
     ).rejects.toThrow("listener not running");
     expect(applied).toEqual([]);
+  });
+});
+
+describe("style and language selector memoization", () => {
+  const tone = {
+    id: "t1",
+    name: "Coach",
+    promptTemplate: "",
+    isSystem: false,
+    createdAt: 0,
+    sortOrder: 0,
+  };
+  const switchHotkey = {
+    id: "h1",
+    actionName: getSwitchToStyleActionName("t1"),
+    keys: ["ctrl", "alt", "e"],
+  };
+  const spanishHotkey = {
+    id: "h2",
+    actionName: getAdditionalLanguageActionName("es"),
+    keys: ["ctrl", "alt", "s"],
+  };
+
+  it("reuses switch entries while the tone and hotkey maps are unchanged", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
+    expect(getSwitchToStyleEntries({ ...state })).toBe(first);
+  });
+
+  it("recomputes switch entries when only the tone map changes", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
+    expect(
+      getSwitchToStyleEntries({ ...state, toneById: { ...toneById } }),
+    ).not.toBe(first);
+  });
+
+  it("recomputes switch entries when only the hotkey map changes", () => {
+    const toneById = { t1: tone };
+    const hotkeyById = { h1: switchHotkey };
+    const state = { ...INITIAL_APP_STATE, toneById, hotkeyById };
+
+    const first = getSwitchToStyleEntries(state);
+    expect(first).toHaveLength(1);
+    // Prime for this exact state, then change only the hotkey map, so a missing
+    // hotkey dependency would return this cached array and fail the assertion.
+    expect(getSwitchToStyleEntries(state)).toBe(first);
+    expect(
+      getSwitchToStyleEntries({ ...state, hotkeyById: { ...hotkeyById } }),
+    ).not.toBe(first);
+  });
+
+  it("reuses additional-language entries until the hotkey map changes", () => {
+    const hotkeyById = { h2: spanishHotkey };
+    const state = { ...INITIAL_APP_STATE, hotkeyById };
+
+    const first = getAdditionalLanguageEntries(state);
+    expect(first).toHaveLength(1);
+    expect(first[0]?.language).toBe("es");
+    expect(getAdditionalLanguageEntries({ ...state })).toBe(first);
+    expect(
+      getAdditionalLanguageEntries({ ...state, hotkeyById: { ...hotkeyById } }),
+    ).not.toBe(first);
   });
 });

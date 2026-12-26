@@ -49,13 +49,29 @@ import { settingSearchGlyphProps } from "./setting-row-chassis";
 const settingsWideLayoutQuery = "@container settings-layout (min-width: 680px)";
 
 /**
+ * The breathing room between the reading column and the scroll bar. The lane
+ * reserves its own 12px, and this adds a further 24px (twice the lane) so the
+ * cards never sit against the bar. It only applies once the container is wide
+ * enough to keep the 416px reading column the wide layout promises, so the
+ * 680px breakpoint is untouched. Band and pane body share it so the heading and
+ * the cards keep the same right edge.
+ */
+const settingsReadingGutterQuery =
+  "@container settings-layout (min-width: 720px)";
+const settingsReadingGutter = {
+  [settingsReadingGutterQuery]: { pr: 3 },
+} as const;
+
+/**
  * The reading column is already inset by the split's padding, so the band
  * carries no gutter of its own: a heading set in from the cards below it
- * reads as belonging to something else.
+ * reads as belonging to something else. It shares the gutter the pane body
+ * uses at wide widths, so the two always meet the same right edge.
  */
 const settingsBandContainerProps = {
   maxWidth: false,
   disableGutters: true,
+  sx: settingsReadingGutter,
 } as const;
 const settingsDescriptionSx = { maxWidth: "72ch" };
 
@@ -468,19 +484,25 @@ export const SettingsLayout = () => {
             useFlexGap
             sx={{
               alignItems: "flex-start",
-              // The window's own content pane already insets this surface a
-              // little. A settings page spends the whole width it is given, so
-              // without its own inset the cards run almost to the window frame
-              // and the page reads as a document someone printed to the edge.
-              // The inset belongs here rather than to the shell, because the
-              // shell is shared with every other route.
-              p: { xs: 0, sm: 1.5 },
+              // Compact column layout: the split keeps the same inset on every
+              // side so the rail's search field and links are not flush to the
+              // frame. In the wide row the right inset is zero so the page's
+              // own scroll lane fills it and the bar reaches the window edge,
+              // exactly as the dashboard's does; the lane then is the cards'
+              // right gap (a page that fits carries none, the ScrollArea
+              // contract). #539. The compact pane lets the outer container
+              // scroll; the wide row pins itself to full height.
+              pt: { xs: 0, sm: 1.5 },
+              pb: { xs: 0, sm: 1.5 },
+              pl: { xs: 0, sm: 1.5 },
+              pr: { xs: 0, sm: 1.5 },
               height: "auto",
               minHeight: "100%",
               [settingsWideLayoutQuery]: {
                 height: "100%",
                 flexDirection: "row",
                 gap: 4,
+                pr: 0,
               },
             }}
           >
@@ -545,12 +567,14 @@ export const SettingsLayout = () => {
                 // page when there is none or the link is stale.
                 resetKey={paneKey}
               >
-                <SettingsPaneBody
-                  searching={searching}
-                  hits={hits}
-                  onSelect={openHit}
-                  onClear={clearSearchAndFocus}
-                />
+                <Box sx={settingsReadingGutter}>
+                  <SettingsPaneBody
+                    searching={searching}
+                    hits={hits}
+                    onSelect={openHit}
+                    onClear={clearSearchAndFocus}
+                  />
+                </Box>
               </CollapsingHeaderPage>
             </Box>
           </Stack>

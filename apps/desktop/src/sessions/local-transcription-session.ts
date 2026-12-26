@@ -36,6 +36,7 @@ import {
 } from "./batch-transcription-session";
 import type { PauseChunkedPretranscriber } from "./pause-chunked-pretranscriber";
 import { SessionAbortScope } from "./session-abort-scope";
+import { readableRecording } from "./whole-recording.utils";
 
 // Bounds the startup buffer's memory. The capture rate is unknown when the
 // buffer starts, so the cap is in samples: 30 s at 48 kHz, longer at lower
@@ -66,6 +67,13 @@ type LocalSessionContext = {
  * One instance serves one recording: `createTranscriptionSession` builds a
  * fresh session per dictation.
  */
+type PretranscriberAttach = {
+  sampleRate: number;
+  scope: SessionAbortScope;
+  hallucinationFilterEnabled: boolean;
+  dictationLanguage: string | undefined;
+};
+
 export class LocalTranscriptionSession implements TranscriptionSession {
   private unlisten: UnlistenFn | null = null;
   private pretranscriber: PauseChunkedPretranscriber | null = null;
@@ -90,6 +98,16 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       ASSUMED_STARTUP_SAMPLE_RATE,
     );
   private startupBufferOverflowed = false;
+  /** The take has begun finalizing, so nothing may attach to it any more. */
+  private finalizeStarted = false;
+  /**
+   * A start has installed its listener but has not re-armed the scope yet.
+   *
+   * In that window `this.abortScope` still identifies the previous take, so an
+   * identity check alone would let the previous take's download touch this
+   * take's listener and buffer.
+   */
+  private startPending = false;
 
   constructor(
     private readonly getAdmission: () => AudioChunkAdmission | null,
@@ -99,23 +117,24 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   // Capture emits chunks as soon as the microphone opens and Tauri does not
   // replay events, so subscribe before recording starts and buffer until the
   // pretranscriber exists. Otherwise the opening words never reach it.
+  //
+  // Only the subscription belongs here. The caller holds the microphone shut
+  // across this hook, so any model work awaited in it delays `start_recording`
+  // and the pill stays idle while the user speaks into nothing. A first-run
+  // download is the worst case, but the check alone is an IPC round trip in
+  // front of every recording. The warm runs in `onRecordingStart`, after the
+  // microphone is open and the chunks are already buffering.
   async onBeforeRecordingStart(): Promise<void> {
     this.cleanup();
+    // The hook owns the first scope, so a listener it installs belongs to an
+    // identifiable take rather than to whatever `cleanup` left behind.
+    this.abortScope = new SessionAbortScope();
+    this.startPending = true;
     try {
-      // Subscribe first, then prepare the model. The order is the whole point:
-      // the caller is still holding the microphone shut at this point, so
-      // anything awaited before the subscription is registered is time in which
-      // the user can speak and nothing can be captured. Warming first meant a
-      // first-run model download -- up to MODEL_DOWNLOAD_TIMEOUT_MS, 45 minutes
-      // -- sat in front of `start_recording`, so the hotkey looked dead for the
-      // whole of it and every word spoken was lost. Subscribing first is what
-      // makes the comment true: the download now happens while chunks are
-      // already landing in the startup buffer.
-      await this.startListening();
-      await this.warmModel(getAppState().settings.aiTranscription);
+      await this.startListening(this.abortScope);
     } catch (error) {
       getLogger().warning(
-        `[local-stream-session] early audio subscription failed (${this.toErrorMessage(error)})`,
+        `[local-session] early audio subscription failed (${this.toErrorMessage(error)})`,
       );
     }
   }
@@ -129,7 +148,9 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     // audio listener: `resetForRecording` calls `cleanup`, which would drop the
     // subscription and the startup buffer holding the words captured so far.
     this.abortScope.abort();
-    this.abortScope = new SessionAbortScope();
+    const scope = new SessionAbortScope();
+    this.abortScope = scope;
+    this.startPending = false;
     this.startupWarnings = [];
 
     try {
@@ -153,22 +174,145 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       };
       const { hallucinationFilterEnabled } = this.context;
 
-      // The early hook did not run or could not subscribe. Either way the
-      // model has to be ready, and the warm is idempotent because it is
-      // awaited once per recording here and at most once in the early hook.
-      await this.warmModel(state.settings.aiTranscription);
-      if (!this.unlisten) {
-        await this.startListening();
+      // Subscribe before the model work. The microphone is already open here,
+      // so chunks emitted while the warm runs land in the startup buffer and
+      // are replayed into the pretranscriber once the warm settles. The early
+      // hook normally owns this subscription; this covers a hook that failed.
+      //
+      // The language read above awaits the keyboard layout, so this take may
+      // have ended while it ran. Subscribing then would hold a listener no
+      // cleanup owns, so ownership is re-checked first.
+      if (!this.unlisten && !this.scopeRetired(scope)) {
+        await this.startListening(scope);
       }
-
-      const pretranscriber = createActionPretranscriber(sampleRate, {
-        config: LOCAL_PRETRANSCRIPTION,
+      // One IPC round trip decides whether live spans can attach now. A
+      // missing model is a download that can take minutes, and the activation
+      // gate defers a stop until this callback returns, so the download runs
+      // detached from it. The final transcript does not wait on it either: the
+      // request path ensures the same model at stop and reuses the running job.
+      const attach = {
+        sampleRate,
+        scope,
         hallucinationFilterEnabled,
-        // Spans of a take that outlived the pill are still being requested after
-        // it was freed, so they carry the recording's language as well.
         dictationLanguage: concreteLanguageOrUndefined(
           this.context.dictationLanguage,
         ),
+      };
+      const status = await this.readModelStatus(state.settings.aiTranscription);
+      if (status.downloaded) {
+        this.attachPretranscriber(attach);
+        return;
+      }
+      void this.downloadThenAttach(state.settings.aiTranscription, attach);
+    } catch (error) {
+      if (this.dropVoidOutcome(scope, "while it started")) {
+        return;
+      }
+      // The buffered startup audio is dropped, because there is no span path
+      // left to replay it into.
+      this.reportStartFailure(error);
+    }
+  }
+
+  /**
+   * True once this take's outcome must not touch the session any more.
+   *
+   * The warning list, the stream and the log line belong to the take that owns
+   * the session now. A take stops owning them when a later start takes over,
+   * which starts as soon as its listener is installed rather than when its
+   * scope is armed, and when its own scope was aborted outside finalization.
+   */
+  private dropVoidOutcome(scope: SessionAbortScope, reason: string): boolean {
+    if (scope !== this.abortScope || this.startPending) {
+      getLogger().info(
+        `[local-session] a later take replaced this one ${reason}; ignoring the outcome`,
+      );
+      return true;
+    }
+    if (scope.isAborted && !this.finalizeStarted) {
+      getLogger().info(
+        `[local-session] this take already ended ${reason}; ignoring the outcome`,
+      );
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * True once this scope no longer identifies the take that owns the session.
+   *
+   * A scope is retired when a later start arms its own, and when `cleanup`
+   * aborts the take outside finalization. The start hook checks this without
+   * the replacement log line, because installing a listener after the take
+   * ended is silent work rather than a superseded outcome.
+   */
+  private scopeRetired(scope: SessionAbortScope): boolean {
+    return (
+      scope !== this.abortScope || (scope.isAborted && !this.finalizeStarted)
+    );
+  }
+
+  /**
+   * Downloads a missing model, then attaches live spans.
+   *
+   * Runs detached from `onRecordingStart` because the activation gate defers a
+   * stop until that callback returns, and a first-run download can take
+   * minutes. Each decision re-checks ownership first: a take that ended, began
+   * finalizing, or was replaced by a later take gets no pretranscriber.
+   */
+  private async downloadThenAttach(
+    settings: SettingsTranscriptionState,
+    input: PretranscriberAttach,
+  ): Promise<void> {
+    // A rejection value is `unknown`, so the outcome is tracked by a flag. A
+    // falsy rejection must still count as a failure, or the pretranscriber
+    // would attach to a model that never arrived.
+    let failed = false;
+    let failure: unknown;
+    try {
+      await this.downloadModel(settings);
+    } catch (error) {
+      failed = true;
+      failure = error;
+    }
+    if (this.dropVoidOutcome(input.scope, "while the model downloaded")) {
+      return;
+    }
+    if (failed) {
+      this.reportStartFailure(failure);
+      return;
+    }
+    this.attachPretranscriber(input);
+  }
+
+  /**
+   * Attaches live spans for the take that owns the scope, or does nothing.
+   *
+   * The checks run at the effect, not at the start of the function, because a
+   * model read, a download or a replayed buffer can all hand ownership to
+   * another take in between.
+   */
+  private attachPretranscriber(input: PretranscriberAttach): void {
+    try {
+      if (this.dropVoidOutcome(input.scope, "while the model warmed")) {
+        return;
+      }
+      if (this.finalizeStarted) {
+        // Attaching a pretranscriber now would issue spans for a take nobody
+        // waits for.
+        getLogger().info(
+          "[local-session] recording ended while the model warmed; skipping pretranscription",
+        );
+        this.releaseStream();
+        return;
+      }
+
+      const pretranscriber = createActionPretranscriber(input.sampleRate, {
+        config: LOCAL_PRETRANSCRIPTION,
+        hallucinationFilterEnabled: input.hallucinationFilterEnabled,
+        // Spans of a take that outlived the pill are still being requested after
+        // it was freed, so they carry the recording's language as well.
+        dictationLanguage: input.dictationLanguage,
         selectText: (result) => result.sanitizedTranscript,
       });
       this.pretranscriber = pretranscriber;
@@ -198,28 +342,39 @@ export class LocalTranscriptionSession implements TranscriptionSession {
       this.startupBuffer.setSink(null);
       this.startupBufferOverflowed = false;
     } catch (error) {
-      const message = this.toErrorMessage(error);
-      this.startupWarnings.push(
-        `Local pretranscription unavailable, transcribing the whole recording (${message})`,
-      );
-      getLogger().warning(
-        `[local-session] start failed, transcribing the whole recording (${message})`,
-      );
-      // The recording is still live, it just has no pretranscriber. Release
-      // only the stream resources: the abort scope has to stay live for the
-      // whole-recording request at stop, and the start-time context has to
-      // survive so the fallback records the same filter choice and prompt
-      // rather than rereading a preference the user may have changed since.
-      // The buffered startup audio is dropped, because there is no span path
-      // left to replay it into.
-      this.releaseStream();
+      this.reportStartFailure(error);
     }
+  }
+
+  /**
+   * Records that this take has no live spans and transcribes the whole
+   * recording instead.
+   *
+   * Releases only the stream: the abort scope has to stay live for the
+   * whole-recording request at stop, and the start-time context has to survive
+   * so the fallback records the same filter choice and prompt rather than
+   * rereading a preference the user may have changed since.
+   */
+  private reportStartFailure(error: unknown): void {
+    const message = this.toErrorMessage(error);
+    this.startupWarnings.push(
+      `Local pretranscription unavailable, transcribing the whole recording (${message})`,
+    );
+    getLogger().warning(
+      `[local-session] start failed, transcribing the whole recording (${message})`,
+    );
+    this.releaseStream();
   }
 
   async finalize(
     audio: StopRecordingResponse,
   ): Promise<TranscriptionSessionResult> {
-    const warnings = [...this.startupWarnings];
+    this.finalizeStarted = true;
+    // A live reference, not a copy: a download that fails after this point is
+    // this take's to report, and each return spreads the list as it stands
+    // then. Only a later `onRecordingStart` swaps in a new array, and a later
+    // start voids this take's outcomes before it can push another warning.
+    const warnings = this.startupWarnings;
     // A user-initiated discard must not come back looking like a failure.
     // `handleEmptyTranscriptionResult` treats a null transcript *with* warnings
     // as a transcription failure: it shows "Transcription failed. Your recording
@@ -264,7 +419,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
   }
 
   cleanup(): void {
-    this.abortScope.abort();
+    this.abortScope = this.abortScope.retire();
+    this.finalizeStarted = false;
     getLogger().info(
       `[local-session] cleanup (hasUnlisten=${Boolean(this.unlisten)}, hasPretranscriber=${Boolean(this.pretranscriber)})`,
     );
@@ -319,8 +475,8 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     };
   }
 
-  private async startListening(): Promise<void> {
-    this.unlisten = await listenToAudioChunks((samples, offset, admission) => {
+  private async startListening(scope: SessionAbortScope): Promise<void> {
+    const unlisten = await listenToAudioChunks((samples, offset, admission) => {
       const expected = this.getAdmission();
       // Admission is published before native start; earlier chunks belong to another recording.
       if (
@@ -331,6 +487,15 @@ export class LocalTranscriptionSession implements TranscriptionSession {
         this.handleAudioChunk(samples, offset);
       }
     });
+    // The subscription itself awaits, so the take can end while it is being
+    // made. Dropping the fresh listener keeps chunks for a take nobody waits
+    // for out of the buffer, and stops it clobbering the live listener.
+    if (this.scopeRetired(scope)) {
+      unlisten();
+      return;
+    }
+    this.unlisten?.();
+    this.unlisten = unlisten;
   }
 
   /**
@@ -364,12 +529,10 @@ export class LocalTranscriptionSession implements TranscriptionSession {
     warnings: string[],
     discarded: () => TranscriptionSessionResult,
   ): Promise<TranscriptionSessionResult> {
-    const payloadSamples = audio.samples ?? [];
-    const rate = audio.sampleRate;
-
-    if (rate == null || rate <= 0 || payloadSamples.length === 0) {
+    const payload = readableRecording(audio);
+    if (!payload) {
       getLogger().warning(
-        `[local-session] skipping transcription (rate=${rate}, samples=${payloadSamples.length})`,
+        `[local-session] skipping transcription (rate=${audio.sampleRate}, samples=${audio.samples?.length ?? 0})`,
       );
       return {
         rawTranscript: null,
@@ -377,17 +540,17 @@ export class LocalTranscriptionSession implements TranscriptionSession {
           transcriptionMode: "local",
           transcriptionPrompt: this.context?.prompt ?? null,
         },
-        warnings,
+        warnings: [...warnings],
       };
     }
 
     getLogger().info(
-      `[local-session] transcribing the whole recording (${payloadSamples.length} samples at ${rate}Hz)`,
+      `[local-session] transcribing the whole recording (${payload.samples.length} samples at ${payload.rate}Hz)`,
     );
     try {
       const result = await transcribeAudio({
-        samples: payloadSamples,
-        sampleRate: rate,
+        samples: payload.samples,
+        sampleRate: payload.rate,
         hallucinationFilterEnabled: this.context?.hallucinationFilterEnabled,
         // The fallback runs after the pill was freed, so it cannot ask the
         // store: the take carries the language it was recorded in.
@@ -434,19 +597,27 @@ export class LocalTranscriptionSession implements TranscriptionSession {
    * and doing that on every recording start loaded the model once to validate
    * and again to infer. The inference path validates once and now reuses that
    * context.
+   *
+   * The read and the download are separate calls because only the read is
+   * short enough to sit inside a start callback the activation gate waits on.
    */
-  private async warmModel(settings: SettingsTranscriptionState): Promise<void> {
+  private async readModelStatus(
+    settings: SettingsTranscriptionState,
+  ): Promise<{ downloaded: boolean }> {
     const manager = getLocalTranscriptionSidecarManager();
     const model = normalizeLocalWhisperModel(settings.modelSize);
     const preferGpu = isGpuPreferredTranscriptionDevice(settings.device);
-    const status = await manager.getModelStatus({
-      model,
-      preferGpu,
-      validate: false,
+    return manager.getModelStatus({ model, preferGpu, validate: false });
+  }
+
+  private async downloadModel(
+    settings: SettingsTranscriptionState,
+  ): Promise<void> {
+    const manager = getLocalTranscriptionSidecarManager();
+    await manager.downloadModel({
+      model: normalizeLocalWhisperModel(settings.modelSize),
+      preferGpu: isGpuPreferredTranscriptionDevice(settings.device),
     });
-    if (!status.downloaded) {
-      await manager.downloadModel({ model, preferGpu });
-    }
   }
 
   private toErrorMessage(error: unknown): string {

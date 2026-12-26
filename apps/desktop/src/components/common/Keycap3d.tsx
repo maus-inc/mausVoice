@@ -25,7 +25,7 @@ export type Keycap3dProps = {
   /** Legend displayed over the cap face. */
   label?: React.ReactNode;
   /** Side label stacked above the legend, like "Left" over the shift glyph. */
-  sublabel?: React.ReactNode;
+  sublabel?: string;
   /** Base edge length in px. Everything else is a ratio of this. */
   size?: number;
   view?: KeycapView;
@@ -43,14 +43,12 @@ export type Keycap3dProps = {
   sx?: SxProps<Theme>;
 };
 
-const fontSizeForWidth = (faceSize: number, width: number): number =>
-  faceSize * Math.min(0.46, 0.92 / Math.max(width, 1));
+const MAX_LEGEND_WIDTH = 0.92;
+const MAX_LEGEND_HEIGHT = 0.94;
+const MAX_LEGEND_SIZE = 0.46;
 
-export const keycapLabelFontSize = (faceSize: number, label: string): number =>
-  fontSizeForWidth(
-    faceSize,
-    geistPixelTextWidth(label, keycapLabel.letterSpacing),
-  );
+const fontSizeForWidth = (faceSize: number, width: number): number =>
+  faceSize * Math.min(MAX_LEGEND_SIZE, MAX_LEGEND_WIDTH / Math.max(width, 1));
 
 const legendWidth = (legend: React.ReactNode, spacing: number): number => {
   if (legend == null) return 0;
@@ -58,6 +56,95 @@ const legendWidth = (legend: React.ReactNode, spacing: number): number => {
     typeof legend === "string" ? legend : "X",
     spacing,
   );
+};
+
+type LegendMetrics = {
+  legendSize: number;
+  sublabelText?: string;
+  sublabelScale: number;
+  compact: boolean;
+};
+
+/**
+ * Legend sizing for one face.
+ *
+ * A stacked side is sized by width only, which is fine on a large onboarding
+ * cap. On the compact dashboard cap the side word drops to about 6px, so the
+ * side is drawn as a single letter and the size is capped by both the face
+ * width and its height. That keeps the side legible and the glyph whole
+ * instead of shrinking both into an unreadable stack.
+ */
+const computeLegendMetrics = (
+  faceSize: number,
+  label: React.ReactNode,
+  sublabel: string | undefined,
+): LegendMetrics => {
+  const glyphEm = legendWidth(label, keycapLabel.letterSpacing);
+  if (!sublabel) {
+    return {
+      legendSize: fontSizeForWidth(faceSize, glyphEm),
+      sublabelScale: keycapLabelStack.scale,
+      compact: false,
+    };
+  }
+
+  const sideWordEm = geistPixelTextWidth(
+    sublabel,
+    keycapLabelStack.letterSpacing,
+  );
+  const stackedWidthEm = Math.max(glyphEm, sideWordEm * keycapLabelStack.scale);
+  const stackedSize = fontSizeForWidth(faceSize, stackedWidthEm);
+  const stackedSidePx = stackedSize * keycapLabelStack.scale;
+  const compact = stackedSidePx < keycapLabelStack.minSidePx;
+  if (!compact) {
+    return {
+      legendSize: stackedSize,
+      sublabelText: sublabel,
+      sublabelScale: keycapLabelStack.scale,
+      compact: false,
+    };
+  }
+
+  const sideLetter = sublabel.trim().charAt(0).toUpperCase();
+  const sideLetterEm = geistPixelTextWidth(
+    sideLetter,
+    keycapLabelStack.letterSpacing,
+  );
+  const widthEm = Math.max(
+    glyphEm,
+    sideLetterEm * keycapLabelStack.compactScale,
+  );
+  const widthLimit = (faceSize * MAX_LEGEND_WIDTH) / Math.max(widthEm, 0.001);
+  const heightEm =
+    1 + keycapLabelStack.compactScale * (1 + keycapLabelStack.gap);
+  const heightLimit = (faceSize * MAX_LEGEND_HEIGHT) / heightEm;
+  return {
+    legendSize: Math.min(faceSize * MAX_LEGEND_SIZE, widthLimit, heightLimit),
+    sublabelText: sideLetter,
+    sublabelScale: keycapLabelStack.compactScale,
+    compact: true,
+  };
+};
+
+/**
+ * Whole pixel sizes for the face and the side.
+ *
+ * The pixel face is only sharp on its own grid, so both sizes are integers. The
+ * side is measured from the unrounded size so the compact letter keeps its
+ * legible floor instead of losing a pixel to the glyph's floor, then clamped to
+ * the glyph size so a very small face cannot overflow.
+ */
+const computeLegendPixels = (
+  metrics: LegendMetrics,
+): { legendSize: number; sublabelPx?: number } => {
+  const legendSize = Math.max(1, Math.floor(metrics.legendSize));
+  if (!metrics.sublabelText) return { legendSize };
+  const sideFloor = metrics.compact ? keycapLabelStack.minSidePx : 1;
+  const sidePx = Math.floor(metrics.legendSize * metrics.sublabelScale);
+  return {
+    legendSize,
+    sublabelPx: Math.min(legendSize, Math.max(sideFloor, sidePx)),
+  };
 };
 
 const useCapLayout = (
@@ -276,22 +363,27 @@ const hasLegendPart = (part: React.ReactNode) =>
 
 const legendTransform = (
   layout: KeycapLayout,
-  faceProjection: number[],
+  faceMatrix: readonly [number, number, number, number],
   showFallback: boolean,
 ) =>
   showFallback
     ? "translate(-50%, -50%)"
-    : `translate(${layout.faceCentreX}px, ${layout.faceCentreY}px) matrix3d(${faceProjection.join(", ")}) translate(-50%, -50%)`;
+    : // A 2D matrix, not matrix3d. The perspective terms in a matrix3d put the
+      // text on a composited layer that is rasterised before the projection,
+      // which blurs the pixel face. The lens is long, so dropping the
+      // perspective costs a sub-pixel of foreshortening and keeps the legend
+      // sharp. The translate is rounded to whole pixels for the same reason.
+      `translate(${Math.round(layout.faceCentreX)}px, ${Math.round(layout.faceCentreY)}px) matrix(${faceMatrix.join(", ")}, 0, 0) translate(-50%, -50%)`;
 
 const legendSx = ({
   layout,
   legendSize,
-  faceProjection,
+  faceMatrix,
   showFallback,
 }: {
   layout: KeycapLayout;
   legendSize: number;
-  faceProjection: number[];
+  faceMatrix: readonly [number, number, number, number];
   showFallback: boolean;
 }): SystemStyleObject<Theme> => ({
   position: "absolute",
@@ -300,50 +392,56 @@ const legendSx = ({
   display: "flex",
   flexDirection: "column",
   alignItems: "center",
-  transform: legendTransform(layout, faceProjection, showFallback),
+  transform: legendTransform(layout, faceMatrix, showFallback),
   transformOrigin: "0 0",
   fontFamily: keycapLabel.fontFamily,
   visibility: "visible",
   lineHeight: 1,
   whiteSpace: "nowrap",
   color: showFallback ? "text.primary" : keycapLabel.color,
-  textShadow: showFallback ? "none" : `0 1px 1px ${keycapLabel.shadowColor}`,
+  textShadow: showFallback ? "none" : `0 1px 0 ${keycapLabel.shadowColor}`,
   fontSize: legendSize,
 });
 
 const KeycapLegend = ({
   label,
-  sublabel,
+  sublabelText,
+  sublabelPx,
+  compact,
   layout,
   legendSize,
-  faceProjection,
+  faceMatrix,
   showFallback,
 }: {
   label: React.ReactNode;
-  sublabel: React.ReactNode;
+  sublabelText?: string;
+  sublabelPx?: number;
+  compact: boolean;
   layout: KeycapLayout;
   legendSize: number;
-  faceProjection: number[];
+  faceMatrix: readonly [number, number, number, number];
   showFallback: boolean;
 }) => {
-  if (!hasLegendPart(label) && !hasLegendPart(sublabel)) return null;
+  const hasSublabel = sublabelText !== undefined && sublabelPx !== undefined;
+  if (!hasLegendPart(label) && !hasSublabel) return null;
   return (
     <Box
       component="span"
       data-keycap-part="label"
-      sx={legendSx({ layout, legendSize, faceProjection, showFallback })}
+      sx={legendSx({ layout, legendSize, faceMatrix, showFallback })}
     >
-      {hasLegendPart(sublabel) && (
+      {hasSublabel && (
         <Box
           component="span"
           data-keycap-part="sublabel"
+          data-keycap-compact={compact ? "true" : undefined}
           sx={{
-            fontSize: `${keycapLabelStack.scale}em`,
+            fontSize: sublabelPx,
             letterSpacing: `${keycapLabelStack.letterSpacing}em`,
             marginBottom: `${keycapLabelStack.gap}em`,
           }}
         >
-          {sublabel}
+          {sublabelText}
         </Box>
       )}
       {hasLegendPart(label) && (
@@ -386,14 +484,8 @@ export const Keycap3d = ({
     perspectiveFactor,
     ratios,
   );
-  const labelWidth = legendWidth(label, keycapLabel.letterSpacing);
-  const sublabelWidth =
-    legendWidth(sublabel, keycapLabelStack.letterSpacing) *
-    keycapLabelStack.scale;
-  const legendSize = fontSizeForWidth(
-    layout.faceSize,
-    Math.max(labelWidth, sublabelWidth),
-  );
+  const metrics = computeLegendMetrics(layout.faceSize, label, sublabel);
+  const { legendSize, sublabelPx } = computeLegendPixels(metrics);
 
   useKeycapRaster({ canvasRef, layout, grain, setRenderState });
 
@@ -408,9 +500,6 @@ export const Keycap3d = ({
     ],
     [showFallback, travel, layout, sx],
   );
-  const [a, b, c, d] = layout.faceMatrix;
-  const [wx, wy] = layout.facePerspective;
-  const faceProjection = [a, b, 0, wx, c, d, 0, wy, 0, 0, 1, 0, 0, 0, 0, 1];
 
   return (
     <Box
@@ -426,10 +515,12 @@ export const Keycap3d = ({
       />
       <KeycapLegend
         label={label}
-        sublabel={sublabel}
+        sublabelText={metrics.sublabelText}
+        sublabelPx={sublabelPx}
+        compact={metrics.compact}
         layout={layout}
         legendSize={legendSize}
-        faceProjection={faceProjection}
+        faceMatrix={layout.faceMatrix}
         showFallback={showFallback}
       />
     </Box>

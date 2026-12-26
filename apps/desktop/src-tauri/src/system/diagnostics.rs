@@ -1,6 +1,8 @@
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Maximum total size (in bytes) the log directory is allowed to occupy
 /// before `purge_old_logs` starts deleting the oldest files. The file-level
@@ -142,6 +144,133 @@ fn purge_old_logs_in_with_cap(logs_dir: &Path, cap: u64) {
     }
 }
 
+/// Structured timing for the startup stages `setup_app` runs.
+///
+/// Each checkpoint logs one line before its stage body starts, carrying the
+/// stage name, the total since the timeline began, and the gap since the
+/// previous checkpoint, which is how long the previous stage took. The lines
+/// are machine readable on purpose: the startup stall this exists to diagnose
+/// is a stage that is slow or never returns, so the last line in a stalled log
+/// names the stage the process is inside.
+///
+/// Cloning shares one timeline, so the native pill, which finishes on its own
+/// thread after setup returns, reports into the same total.
+#[derive(Clone)]
+pub struct StartupTimeline {
+    inner: Arc<TimelineInner>,
+}
+
+struct TimelineInner {
+    started: Instant,
+    /// The previous checkpoint and when it was taken, so a line can name the
+    /// stage before it and how long that stage ran.
+    last: Mutex<Option<(&'static str, Instant)>>,
+    /// Serialises the lines so a checkpoint and a pill record cannot interleave
+    /// their fields. Never held across a stage body.
+    emit: Mutex<()>,
+}
+
+impl Default for StartupTimeline {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StartupTimeline {
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(TimelineInner {
+                started: Instant::now(),
+                last: Mutex::new(None),
+                emit: Mutex::new(()),
+            }),
+        }
+    }
+
+    /// Record that startup is about to run `name`.
+    ///
+    /// Printed before the stage body, because a stage that never returns cannot
+    /// print its own completion line. The last `result=start` line in a stalled
+    /// log is the stage the process is inside.
+    pub fn begin(&self, name: &'static str) {
+        let now = Instant::now();
+        let previous = {
+            let mut last = self
+                .inner
+                .last
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let previous =
+                last.map(|(prev_name, at)| (prev_name, now.saturating_duration_since(at)));
+            *last = Some((name, now));
+            previous
+        };
+        let _guard = self
+            .inner
+            .emit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Read inside the guard so the totals of two lines that land together
+        // cannot appear out of order in the log.
+        let total = self.inner.started.elapsed();
+        match previous {
+            Some((prev_name, gap)) => log::info!(
+                "startup stage={name} result=start total_ms={} previous={prev_name} since_previous_ms={}",
+                total.as_millis(),
+                gap.as_millis()
+            ),
+            None => log::info!(
+                "startup stage={name} result=start total_ms={} previous=none",
+                total.as_millis()
+            ),
+        }
+    }
+
+    /// Record a stage that finished outside the setup stack, such as the native
+    /// pill reporting readiness on its own thread.
+    pub fn record(&self, name: &'static str, outcome: &StageOutcome, elapsed: Duration) {
+        let detail = match outcome {
+            StageOutcome::Ok => None,
+            StageOutcome::Failed(reason) => Some(reason.as_str()),
+        };
+        let _guard = self
+            .inner
+            .emit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let total = self.inner.started.elapsed();
+        let result = outcome.label();
+        match detail {
+            Some(detail) => log::info!(
+                "startup stage={name} result={result} elapsed_ms={} total_ms={} detail={detail}",
+                elapsed.as_millis(),
+                total.as_millis()
+            ),
+            None => log::info!(
+                "startup stage={name} result={result} elapsed_ms={} total_ms={}",
+                elapsed.as_millis(),
+                total.as_millis()
+            ),
+        }
+    }
+}
+
+/// A stage's outcome when it is recorded outside the setup stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageOutcome {
+    Ok,
+    Failed(String),
+}
+
+impl StageOutcome {
+    fn label(&self) -> &'static str {
+        match self {
+            StageOutcome::Ok => "ok",
+            StageOutcome::Failed(_) => "failed",
+        }
+    }
+}
+
 /// Write startup diagnostics to a log file for debugging purposes.
 /// This is particularly useful for diagnosing crashes on specific hardware configurations.
 pub fn write_startup_diagnostics(app: &tauri::AppHandle, autostart_launch: bool) {
@@ -204,11 +333,51 @@ pub fn write_startup_diagnostics(app: &tauri::AppHandle, autostart_launch: bool)
 
 #[cfg(test)]
 mod tests {
-    use super::{purge_old_logs_in, purge_old_logs_in_with_cap};
+    use super::{purge_old_logs_in, purge_old_logs_in_with_cap, StartupTimeline};
+    use crate::test_log::capture_at;
     use std::fs;
     use std::path::PathBuf;
     use std::thread::sleep;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    // The stall this timeline exists to diagnose is a stage that is running
+    // when the app stops answering. A line printed after the stage body would
+    // name a stage that had already finished, so the checkpoint prints before
+    // the body and the next line reports how long that stage ran.
+    #[test]
+    fn a_checkpoint_names_the_stage_in_flight_and_the_previous_gap() {
+        let timeline = StartupTimeline::new();
+        let lines = capture_at(log::Level::Info, || {
+            timeline.begin("setup-database-open");
+            sleep(Duration::from_millis(5));
+            timeline.begin("setup-retention");
+        });
+        let first = lines
+            .iter()
+            .find(|line| line.contains("stage=setup-database-open"))
+            .unwrap_or_else(|| panic!("the first checkpoint must be logged, got {lines:?}"));
+        assert!(
+            first.contains("result=start") && first.contains("total_ms="),
+            "a checkpoint names the stage it is about to run and the total so far: {first}"
+        );
+        assert!(
+            first.contains("previous=none"),
+            "the first checkpoint has no stage before it: {first}"
+        );
+        let second = lines
+            .iter()
+            .find(|line| line.contains("stage=setup-retention"))
+            .unwrap_or_else(|| panic!("the second checkpoint must be logged, got {lines:?}"));
+        assert!(
+            second.contains("previous=setup-database-open")
+                && second.contains("since_previous_ms="),
+            "a checkpoint reports the stage before it and the gap since: {second}"
+        );
+        assert!(
+            second.contains("total_ms="),
+            "every line carries the total from the start of the timeline: {second}"
+        );
+    }
 
     fn unique_tmp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -484,10 +653,26 @@ mod tests {
         }
     }
 
-    // A single oversized file that is also the newest is left alone: it is
-    // the active log the rotating writer holds open (deletion fails with a
-    // sharing violation on Windows), and it ages out through normal
-    // rotation.
+    #[test]
+    fn a_timeline_can_be_shared_across_threads() {
+        // The native pill reports into the setup timeline from its own thread.
+        let timeline = super::StartupTimeline::new();
+        let reporter = timeline.clone();
+        let handle = std::thread::spawn(move || {
+            reporter.record(
+                "native-pill-ready",
+                &super::StageOutcome::Ok,
+                Duration::from_millis(5),
+            );
+        });
+        handle.join().expect("the reporting thread must finish");
+        timeline.record(
+            "setup-complete",
+            &super::StageOutcome::Failed("for the log only".to_string()),
+            Duration::from_millis(1),
+        );
+    }
+
     #[test]
     fn purge_single_newest_oversized_file_is_preserved() {
         let dir = unique_tmp_dir("purge-single-huge");

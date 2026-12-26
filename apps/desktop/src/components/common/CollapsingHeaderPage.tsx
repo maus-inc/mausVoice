@@ -10,6 +10,8 @@ import {
 } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
 import { collapsingHeaderDisabledQuery } from "../../styles/motion";
+import { ScrollArea } from "./ScrollArea";
+import { SCROLLBAR_LANE_WIDTH } from "./overlayScrollbar";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   COLLAPSE_ANIM_ATTR,
@@ -84,7 +86,13 @@ const measureRootSx: SxProps<Theme> = {
   position: "absolute",
   top: 0,
   left: 0,
+  // Match the scrolling viewport: full width while the content fits, and
+  // narrower by the reserved lane only while it overflows, so a title near a
+  // wrap boundary measures the same number of lines the visible header shows.
   width: "100%",
+  [`[data-maus-scroll-area][data-scrollbar-scrollable="true"] ~ &`]: {
+    width: `calc(100% - ${SCROLLBAR_LANE_WIDTH}px)`,
+  },
   // Visibility keeps the clones out of the tab order and hit testing, but a
   // descendant may set itself visible again, as the 3D keycap legend does.
   // Opacity groups the whole subtree at nothing, so nothing in here paints.
@@ -305,10 +313,11 @@ export function CollapsingHeaderPage({
 
   return (
     <Box {...rootProps} data-collapsing-header-page="" sx={rootSx}>
-      <Box
-        ref={refs.scroller}
-        data-collapsing-header-scroller=""
-        sx={{
+      <ScrollArea
+        sx={{ flex: 1 }}
+        viewportRef={refs.scroller}
+        viewportProps={{ "data-collapsing-header-scroller": "" }}
+        viewportSx={{
           "--p": 0,
           // A tall expanded header can cover every focused row in a short
           // window. In that case, let it scroll away instead of shrinking
@@ -432,7 +441,7 @@ export function CollapsingHeaderPage({
             }}
           />
         ) : null}
-      </Box>
+      </ScrollArea>
       <Box aria-hidden sx={measureRootSx}>
         <Container
           {...bandContainerProps}
