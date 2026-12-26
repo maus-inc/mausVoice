@@ -26,6 +26,7 @@ pub mod messages;
 pub mod placement;
 pub mod redraw;
 pub mod restore;
+pub mod review_actions;
 pub mod review_key;
 pub mod spring;
 pub mod stage_label;

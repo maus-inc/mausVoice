@@ -318,37 +318,9 @@ mod cursor_tests {
     }
 }
 
-/// A23: Dispatch haptic/audio feedback to the desktop process.
-pub(crate) fn send_haptic(kind: &str) {
-    ipc::send(&OutMessage::HapticFeedback {
-        kind: kind.to_string(),
-    });
-}
-
-/// Report a review decision back to the desktop. The id travels with the
-/// decision so a late click on a card that has already been replaced is
-/// discarded instead of applied to the next transcript.
-///
-/// The sink is a parameter so the decision can be tested without a live desktop
-/// pipe. It returns true when the message reached the desktop, which is what
-/// lets a caller that owns the text clear its copy only then.
-fn send_review_decision_with(
-    review_id: &str,
-    action: &str,
-    text: Option<String>,
-    send: impl FnOnce(&OutMessage) -> bool,
-) -> bool {
-    send(&OutMessage::ReviewDecision {
-        review_id: review_id.to_string(),
-        action: action.to_string(),
-        text,
-    })
-}
-
-/// [`send_review_decision_with`] over the desktop's pipe.
-pub(crate) fn send_review_decision(review_id: &str, action: &str, text: Option<String>) -> bool {
-    send_review_decision_with(review_id, action, text, ipc::send)
-}
+pub(crate) use rust_pill_shared::review_actions::{
+    send_haptic, send_review_decision, submit_entry_inner,
+};
 
 /// Send whatever the entry holds.
 ///
@@ -381,41 +353,6 @@ pub(crate) fn submit_entry(state: &PillState) -> bool {
 /// handler -- so an empty mirror means something emptied it, not that it fell behind.
 pub(crate) fn entry_should_be_cleared(state_text: &str, widget_text: &str) -> bool {
     state_text.is_empty() && !widget_text.is_empty()
-}
-
-/// The body of [`submit_entry`], with the entry and the sink as parameters so
-/// the decision can be tested without a `PillState` (which has no constructor)
-/// or a live desktop pipe.
-fn submit_entry_inner(
-    entry_text: &RefCell<String>,
-    review_id: Option<&str>,
-    send: impl FnOnce(&OutMessage) -> bool,
-) -> bool {
-    // Send the text exactly as the user left it. Spacing at either end can be
-    // deliberate when the transcript lands in a document, so trimming is only
-    // ever used to decide whether there is anything to send.
-    let text = entry_text.borrow().clone();
-    if text.trim().is_empty() {
-        return false;
-    }
-    // The insert decision goes out through the one function that builds it, so
-    // the message shape has a single owner: the desktop's action vocabulary
-    // changes here and nowhere else.
-    let sent = match review_id {
-        Some(review_id) => send_review_decision_with(review_id, "insert", Some(text), send),
-        None => send(&OutMessage::TypedMessage { text }),
-    };
-    // Cleared only when the desktop actually received it. This runs in the
-    // entry's activate handler, so there is no retry here: a failed write
-    // means the pipe is gone and nothing would consume one. That is exactly
-    // why the text must stay — the one copy the user has cannot be re-sent
-    // down a pipe that has just failed, so clearing it destroys it outright.
-    if sent {
-        *entry_text.borrow_mut() = String::new();
-        true
-    } else {
-        false
-    }
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
