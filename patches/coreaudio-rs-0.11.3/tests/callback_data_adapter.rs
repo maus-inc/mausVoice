@@ -178,10 +178,42 @@ mod tests {
         assert_eq!(left[0], 8);
         assert_eq!(right[0], 9);
         pair.buffers[1].mData = pair.buffers[0].mData;
+        assert_eq!(
+            pair.buffers[1].mData, pair.buffers[0].mData,
+            "both buffers must overlap for the rejection below to mean anything"
+        );
         assert!(
             unsafe { data::NonInterleaved::<i16>::from_input_proc_args(2, ptr, false) }.is_none()
         );
+    }
+    #[test]
+    fn noninterleaved_rejects_a_buffer_that_points_inside_the_list() {
+        // A second buffer aimed at the list itself, rather than at a channel.
+        // This used to be the tail of the overlap test, where the overlap it
+        // set up was already in place and the assignment was never read.
+        let mut left = [1_i16, 2];
+        let mut pair = Pair {
+            count: 2,
+            buffers: [
+                sys::AudioBuffer {
+                    mNumberChannels: 1,
+                    mDataByteSize: 4,
+                    mData: left.as_mut_ptr().cast(),
+                },
+                sys::AudioBuffer {
+                    mNumberChannels: 1,
+                    mDataByteSize: 4,
+                    mData: std::ptr::null_mut(),
+                },
+            ],
+        };
+        let ptr = (&mut pair as *mut Pair).cast::<sys::AudioBufferList>();
         pair.buffers[1].mData = ptr.cast();
+        assert_eq!(
+            pair.buffers[1].mData,
+            ptr.cast(),
+            "the second buffer must point inside the list for the rejection below to mean anything"
+        );
         assert!(
             unsafe { data::NonInterleaved::<i16>::from_input_proc_args(2, ptr, false) }.is_none()
         );

@@ -572,8 +572,11 @@ jobs:
   # broke the Windows build sat in code no Linux command could see, and
   # `console_display_is_on` was unreachable from the Ubuntu job for that same
   # reason. This job closes that by compiling and linting it on a Windows
-  # runner. It does not execute those tests, because the test binary links
-  # WebView2 and a bare runner has no runtime for it; see the lint step below.
+  # runner, and it executes the keepalive and dispatch tests here, because the
+  # test binary links the whole lib and reaches WebView2Loader.dll. That link is
+  # why the runtime is provisioned before the tests rather than assumed; the old
+  # compile-only note said a bare runner carries none, and a missing runtime
+  # failed the process before libtest could report anything.
   #
   # The standalone macOS pill crate needed nothing: `lint-desktop.yml` already
   # lints and tests it on `macos-15`. Its gap was formatting, and that is
@@ -622,6 +625,65 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/scripts/ci/run-with-diagnostics.sh" windows-clippy \
             cargo clippy --locked --all-targets -- -D warnings
+      - name: Provision the WebView2 runtime
+        # The test binary links the whole lib, so it loads WebView2Loader.dll and
+        # exits with STATUS_ENTRYPOINT_NOT_FOUND when no runtime is installed.
+        # Provision the Evergreen runtime only when the image does not carry it,
+        # and fail when the install produced nothing, so the tests below run
+        # against a known state instead of a hopeful one.
+        shell: bash
+        run: |
+          key='HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          present=$(powershell -NoProfile -Command "(Get-ItemProperty '$key' -ErrorAction SilentlyContinue).pv")
+          if [ -n "$present" ]; then
+            echo "WebView2 runtime already present: $present"
+            exit 0
+          fi
+          curl -fsSL -o "$RUNNER_TEMP/webview2setup.exe" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+          # Git Bash rewrites a bare `/switch` into a Windows path before it starts
+          # a native program, so the installer would receive `C:/Program
+          # Files/Git/silent` and never run silently.
+          MSYS_NO_PATHCONV=1 "$RUNNER_TEMP/webview2setup.exe" /silent /install
+          present=$(powershell -NoProfile -Command "(Get-ItemProperty '$key' -ErrorAction SilentlyContinue).pv")
+          test -n "$present" || {
+            echo "::error::the WebView2 runtime did not install, so the tests cannot start"
+            exit 1
+          }
+          echo "WebView2 runtime installed: $present"
+
+      - name: Run the Windows-gated keepalive and dispatch tests
+        # These drive real Win32 message loops, so this is the only job where
+        # they execute: every other desktop job is on Linux or macOS and never
+        # compiles them. The manifest is named on the command rather than left to
+        # the step's working directory, so the crate this run covers is visible
+        # to a reader and to the guard that records it. Two filters rather than
+        # one, because a wide filter would let an unrelated platform's failure
+        # decide this job's outcome. The count check refuses a run that matched
+        # no test, which would otherwise report success over an empty filter.
+        env:
+          TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
+        shell: bash
+        run: |
+          # The runner's bash starts with `-e`, which would end the step on the
+          # first failing filter before its log is printed. The loop decides the
+          # exit status instead, so a failure arrives with its output attached.
+          set +e
+          status=0
+          for filter in 'platform::windows::' 'system::dispatch_health::'; do
+            echo "::group::$filter"
+            log="$RUNNER_TEMP/windows-gated-${filter//:/_}.log"
+            cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --lib -- "$filter" >"$log" 2>&1
+            result=$?
+            cat "$log"
+            grep -Eq 'test result: ok\. [1-9][0-9]* passed' "$log" || {
+              echo "::error::no test matched $filter"
+              result=1
+            }
+            echo "::endgroup::"
+            [ "$result" -eq 0 ] || status=1
+          done
+          exit "$status"
+
       - name: Check Windows-gated formatting
         working-directory: apps/desktop/src-tauri
         shell: bash
