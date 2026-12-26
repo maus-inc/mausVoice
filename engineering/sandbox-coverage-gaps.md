@@ -474,19 +474,16 @@ build this tree at all: 1.88.0 refuses every crate that declares a `rust-version
 it, and the vendor tree does not contain `tauri` 2.13.1, `tao` 0.38 or the other crates the
 migrated lockfiles resolve.
 
-`setup-toolchain.sh` installs the payload's 1.88.0 channel whatever `rust-toolchain.toml`
-says, so the failure surfaces hundreds of lines into a build rather than at setup. PR #546
-adds the comparison and the stop that names both versions, which is the intended
-behaviour rather than a defect; until that merges and the branch is rebuilt at 1.97.0, a
-restricted Linux sandbox cannot run `cargo fmt`, `cargo clippy`, `cargo test` or
-`cargo check --target` for any of the seven workspaces, and must report those gates as not
-run with this gap number.
+`setup-toolchain.sh` now reads the payload's channel and names both versions before it
+installs anything, and it selects the compiler and `rust-std` archives by that payload
+channel rather than by a fixed `1.88.0` name. Both landed with PR #546, so setup stops at
+the first line with a rebuild instruction instead of failing hundreds of lines into a
+build. The payload itself is still 1.88.0, so a restricted Linux sandbox cannot run
+`cargo fmt`, `cargo clippy`, `cargo test` or `cargo check --target` for any of the seven
+workspaces, and must report those gates as not run with this gap number.
 
-Closing the gap takes three changes together: PR #546 merges so setup stops naming both
-versions, `setup-toolchain.sh` selects the compiler and standard-library archives for the
-channel in `rust-toolchain.toml` instead of matching `*-1.88.0-*.tar.xz` and unpacking
-`rust-std-1.88.0.tar.xz`, and the branch is rebuilt per
-`docs/sandbox-toolchain-vendor-spec.md` at that channel with the crate vendor tree
+Closing the gap now takes one change: rebuild the branch per
+`docs/sandbox-toolchain-vendor-spec.md` at the pinned channel, with the crate vendor tree
 re-resolved against the migrated lockfiles and the `x86_64-pc-windows-gnu` standard
 library added. A host with direct network access runs rustup and the crates.io registry
 instead and is not affected.

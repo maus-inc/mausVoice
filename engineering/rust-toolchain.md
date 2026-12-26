@@ -51,15 +51,15 @@ The migration and its evidence are in `docs/decisions/windows-dispatch-stall-tau
 The orphan branch `vendor/sandbox-toolchain` on `maus-inc/mausVoice` carries a Rust toolchain, cross-target `rust-std` archives (`x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` and `aarch64-apple-darwin`), the vendored Cargo crate tree for all seven workspaces, a Debian 12 development sysroot for Tauri and GTK, required CLI tools (`pkg-config`, `cmake`, `patchelf`, `file`), native `build.rs` archives, and non-Rust sandbox tooling. See `engineering/sandbox-vendored-toolchain.md` for the full lookup table and safe `/tmp` fetch commands.
 
 The payload carries Rust 1.88.0 and its vendor tree was resolved against the pre-2.13
-lockfiles, so it no longer matches this repository. `setup-toolchain.sh` installs that
-channel whatever the pin says, so a build on a restricted host fails at the first crate
-whose `rust-version` exceeds 1.88.0. G41 in `engineering/sandbox-coverage-gaps.md` stays
-open until three things are true: PR #546 merges, the payload is rebuilt at the pinned
-channel, and `setup-toolchain.sh` selects that channel's archives. The script currently
-matches `*-1.88.0-*.tar.xz` for the compiler and unpacks `rust-std-1.88.0.tar.xz`, so a
-1.97.0 payload fails at the unpack until the script reads the pin. A host with direct
-network access uses rustup and the crates.io registry instead and does not need the
-payload.
+lockfiles, so it no longer matches this repository. `setup-toolchain.sh` reads that
+channel from the payload and refuses to install it while `rust-toolchain.toml` pins a
+different one, naming both versions and the rebuild instruction, and it selects the
+compiler and `rust-std` archives by the payload channel rather than by a fixed name. So a
+1.97.0 payload installs without a script change, and the 1.88.0 one stops at setup instead
+of failing on the first crate whose `rust-version` is higher. G41 in
+`engineering/sandbox-coverage-gaps.md` stays open until the payload is rebuilt at the
+pinned channel. A host with direct network access uses rustup and the crates.io registry
+instead and does not need the payload.
 
 Download the tarball via `codeload.github.com` into `/tmp`, reassemble `.part-*` files preserving executable bits, verify `sha256sum -c MANIFEST.sha256`, and follow `FETCH.md` on the branch. Exact versions, digests, and gate verification records live in `README.md` and `FETCH.md` on `vendor/sandbox-toolchain`.
 
