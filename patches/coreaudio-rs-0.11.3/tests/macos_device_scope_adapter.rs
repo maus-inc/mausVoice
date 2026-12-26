@@ -94,7 +94,7 @@ pub mod listener_sys {
         let mut f = FIXTURE.lock().unwrap();
         f.gets += 1;
         f.observed_scope = (*address).mScope;
-        f.aligned = (out as usize) % std::mem::align_of::<AudioBufferList>() == 0;
+        f.aligned = (out as usize).is_multiple_of(std::mem::align_of::<AudioBufferList>());
         if f.get_status != 0 {
             return f.get_status;
         }

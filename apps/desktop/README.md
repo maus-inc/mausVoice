@@ -8,7 +8,7 @@ Authoritative docs: [Desktop architecture](https://maus-inc.github.io/mausVoice/
 
 - **Node.js from repo `.nvmrc` (v24).** Root `engines.node` is `>=20`.
 - **pnpm 10.34.5** (do not use npm for workspace scripts).
-- **Rust 1.88.0** (the repository pin for Tauri v2) and **CMake** (whisper-rs).
+- **Rust 1.97.0** (the repository pin, required by the Tauri 2.13 line) and **CMake** (whisper-rs).
 - Platform tools: Xcode CLT (macOS), VS Build Tools (Windows). Linux deps: `.github/scripts/install-desktop-linux-deps.sh`.
 
 From the **repository root**:
