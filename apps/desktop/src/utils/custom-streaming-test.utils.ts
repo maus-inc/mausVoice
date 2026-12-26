@@ -7,6 +7,7 @@ import {
   shouldSendCustomInitialization,
   validateCustomWebSocketConfig,
 } from "./custom-streaming.utils";
+import { MAX_SOCKET_BUFFERED_BYTES } from "../sessions/streaming-limits";
 
 export const testCustomWebSocketConnection = async (
   config: CustomWebSocketTranscriptionConfig,
@@ -33,7 +34,7 @@ export const testCustomWebSocketConnection = async (
     const connection = NativeWebSocket.connect(args.url, {
       headers: args.headers,
       writeBufferSize: 0,
-      maxWriteBufferSize: 512 * 1_024,
+      maxWriteBufferSize: MAX_SOCKET_BUFFERED_BYTES,
       maxMessageSize: 256 * 1_024,
       maxFrameSize: 256 * 1_024,
     });

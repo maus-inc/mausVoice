@@ -1,7 +1,6 @@
 import NativeWebSocket from "@tauri-apps/plugin-websocket";
 import type { Message as NativeMessage } from "@tauri-apps/plugin-websocket";
-
-const MAX_BUFFERED_BYTES = 512 * 1_024;
+import { MAX_SOCKET_BUFFERED_BYTES } from "./streaming-limits";
 
 const toMessageData = (message: NativeMessage): string | ArrayBuffer | null => {
   if (message.type === "Text") return message.data;
@@ -86,7 +85,7 @@ export class NativeWebSocketAdapter {
       const nativeSocket = await NativeWebSocket.connect(this.url, {
         headers: this.headers,
         writeBufferSize: 0,
-        maxWriteBufferSize: MAX_BUFFERED_BYTES,
+        maxWriteBufferSize: MAX_SOCKET_BUFFERED_BYTES,
         maxMessageSize: 256 * 1_024,
         maxFrameSize: 256 * 1_024,
       });
@@ -209,7 +208,7 @@ export class NativeWebSocketAdapter {
       throw new DOMException("WebSocket is not open", "InvalidStateError");
     }
     const bytes = bytesFor(data);
-    if (this.bufferedAmount + bytes > MAX_BUFFERED_BYTES) {
+    if (this.bufferedAmount + bytes > MAX_SOCKET_BUFFERED_BYTES) {
       throw new DOMException(
         "WebSocket send buffer is full",
         "QuotaExceededError",
