@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
 import {
+  applyLockfileState,
   buildScriptBinaryNames,
   cargoBuildScriptBinary,
   cargoOutputExcerpt,
@@ -87,7 +89,10 @@ describe("tokenizeCargoCommand", () => {
   it("handles the '\\'' form cargo uses for a quote inside a quoted run", () => {
     // The escape is OUTSIDE the single quotes, so it is the backslash branch that
     // has to handle it. Getting this wrong silently splits one argument in two.
-    assert.deepEqual(tokenizeCargoCommand("   Running `a 'b'\\''c'`"), ["a", "b'c"]);
+    assert.deepEqual(tokenizeCargoCommand("   Running `a 'b'\\''c'`"), [
+      "a",
+      "b'c",
+    ]);
   });
 
   it("honours a backslash escape only inside double quotes", () => {
@@ -169,7 +174,11 @@ describe("the windows shape of a replayed command", () => {
 
   it("parses the `set K=V&&` prefix and finds the invocation", () => {
     const found = findBuildScriptInvocation(windowsLine);
-    assert.equal(found.length, 1, "the windows command shape must be recognised");
+    assert.equal(
+      found.length,
+      1,
+      "the windows command shape must be recognised",
+    );
     assert.equal(found[0].env.CARGO_PKG_NAME, "sherpa-onnx-sys");
     assert.equal(found[0].env.CARGO_CRATE_NAME, "build_script_build");
   });
@@ -201,10 +210,7 @@ describe("the windows shape of a replayed command", () => {
   });
 
   it("accepts a bare `rustc` as well, which is the unix shape", () => {
-    const line = windowsLine.replace(
-      /C:\\Users[^ ]+rustc\.exe /,
-      "rustc ",
-    );
+    const line = windowsLine.replace(/C:\\Users[^ ]+rustc\.exe /, "rustc ");
     assert.equal(findBuildScriptInvocation(line).length, 1);
   });
 
@@ -226,8 +232,15 @@ describe("the windows shape of a replayed command", () => {
     // `&& rustc --crate-name`, which stopped matching when the fixture became a bare
     // windows path -- so the replacement was a no-op and the case asserted that the
     // unmodified line found nothing, which is false. It failed, correctly.
-    const line = windowsLine.replace("rustc.exe --crate-name", "cc --crate-name");
-    assert.notEqual(line, windowsLine, "the substitution must actually change the line");
+    const line = windowsLine.replace(
+      "rustc.exe --crate-name",
+      "cc --crate-name",
+    );
+    assert.notEqual(
+      line,
+      windowsLine,
+      "the substitution must actually change the line",
+    );
     assert.deepEqual(findBuildScriptInvocation(line), []);
   });
 
@@ -244,7 +257,10 @@ describe("the windows shape of a replayed command", () => {
   });
 
   it("still rejects a windows-shaped line for another package", () => {
-    const other = windowsLine.replace("CARGO_PKG_NAME=sherpa-onnx-sys", "CARGO_PKG_NAME=tar");
+    const other = windowsLine.replace(
+      "CARGO_PKG_NAME=sherpa-onnx-sys",
+      "CARGO_PKG_NAME=tar",
+    );
     assert.deepEqual(findBuildScriptInvocation(other), []);
   });
 });
@@ -268,7 +284,10 @@ describe("findBuildScriptInvocation", () => {
   it("ignores this package's library target", () => {
     // Selecting on the package alone would compile the library's tests, which
     // contain no build-script code, and report that they all passed.
-    assert.deepEqual(findBuildScriptInvocation(withEnv(SHERPA_LIB, SHERPA_PKG)), []);
+    assert.deepEqual(
+      findBuildScriptInvocation(withEnv(SHERPA_LIB, SHERPA_PKG)),
+      [],
+    );
   });
 
   it("skips a line it cannot tokenize instead of failing the whole scan", () => {
@@ -295,7 +314,9 @@ describe("findBuildScriptInvocation", () => {
     // here replaced a string with itself, which is the tell that the input was never what
     // it looked like.
     assert.equal(
-      findBuildScriptInvocation(["garbage", UNPARSEABLE, withEnv(SHERPA_PLAIN, SHERPA_PKG)].join("\n")).length,
+      findBuildScriptInvocation(
+        ["garbage", UNPARSEABLE, withEnv(SHERPA_PLAIN, SHERPA_PKG)].join("\n"),
+      ).length,
       1,
       "a well-formed line after an unparseable one must still be found",
     );
@@ -314,7 +335,10 @@ describe("rewriteInvocation", () => {
   it("drops the flags that describe the unit cargo wanted", () => {
     const out = rewrite(0, false).argv;
     for (const flag of ["--crate-type", "--out-dir", "--emit"]) {
-      assert.ok(!out.includes(flag), `${flag} survived: ${JSON.stringify(out)}`);
+      assert.ok(
+        !out.includes(flag),
+        `${flag} survived: ${JSON.stringify(out)}`,
+      );
     }
     // and the value that belonged to it
     assert.ok(!out.includes("bin"), "the --crate-type value survived");
@@ -386,13 +410,16 @@ describe("tokenizeCargoCommandLoose", () => {
   const body = `${RUSTC} --crate-name build_script_build --edition=2021 build.rs`;
 
   it("accepts a timestamped prefix", () => {
-    assert.deepEqual(tokenizeCargoCommandLoose("   [0.04s] Running `" + body + "`"), [
-      RUSTC,
-      "--crate-name",
-      "build_script_build",
-      "--edition=2021",
-      "build.rs",
-    ]);
+    assert.deepEqual(
+      tokenizeCargoCommandLoose("   [0.04s] Running `" + body + "`"),
+      [
+        RUSTC,
+        "--crate-name",
+        "build_script_build",
+        "--edition=2021",
+        "build.rs",
+      ],
+    );
   });
 
   it("accepts a bare Fresh prefix", () => {
@@ -453,7 +480,8 @@ describe("tokenizeCargoCommandLoose", () => {
   it("still refuses a line that only mentions backticks", () => {
     // Tolerating the prefix must not become matching anything: both markers are still
     // required, so prose that happens to quote a command cannot be replayed.
-    const prose = "   Running `the crate named build_script_build is sherpa-onnx-sys`";
+    const prose =
+      "   Running `the crate named build_script_build is sherpa-onnx-sys`";
     assert.deepEqual(findBuildScriptInvocation(withEnv(prose, SHERPA_PKG)), []);
   });
 });
@@ -490,15 +518,28 @@ describe("the harness says what cargo printed when it cannot use the output", ()
   //
   // Read it as: the call exists, and it is on the path that reports no invocation.
   it("is echoed from the path that reports no invocation", () => {
-    const source = readFileSync(fileURLToPath(new URL("./sherpa-build-script-tests.mjs", import.meta.url)), "utf8");
+    const source = readFileSync(
+      fileURLToPath(
+        new URL("./sherpa-build-script-tests.mjs", import.meta.url),
+      ),
+      "utf8",
+    );
     const NO_INVOCATION = "if (matches.length === 0) {";
     const REFUSAL = "if (matches.length > 1) {";
     // Both anchors must be UNIQUE. `indexOf` takes the first match, so a decoy
     // occurrence above the real branch reopens exactly the false green this window was
     // narrowed to close: measured, a decoy arm carrying the echo plus a real arm without
     // it is 47 pass 0 fail.
-    assert.equal(source.split(NO_INVOCATION).length - 1, 1, `expected exactly one \`${NO_INVOCATION}\` in the harness`);
-    assert.equal(source.split(REFUSAL).length - 1, 1, `expected exactly one \`${REFUSAL}\` in the harness`);
+    assert.equal(
+      source.split(NO_INVOCATION).length - 1,
+      1,
+      `expected exactly one \`${NO_INVOCATION}\` in the harness`,
+    );
+    assert.equal(
+      source.split(REFUSAL).length - 1,
+      1,
+      `expected exactly one \`${REFUSAL}\` in the harness`,
+    );
     const noInvocation = source.indexOf(NO_INVOCATION);
     // The window is the ARM, derived from where the arm ends rather than hardcoded.
     //
@@ -513,7 +554,11 @@ describe("the harness says what cargo printed when it cannot use the output", ()
     // described a mechanism this slice removed -- `slice(noInvocation, refusal)` cannot
     // read past the arm however long it gets. What does need saying is the one shape the
     // `assert.match` below cannot explain.
-    assert.notEqual(arm, "", "the two anchors were found out of order, so the window is empty");
+    assert.notEqual(
+      arm,
+      "",
+      "the two anchors were found out of order, so the window is empty",
+    );
     assert.match(
       arm,
       /console\.error\(cargoOutputExcerpt\(output\)\)/,
@@ -525,7 +570,10 @@ describe("the harness says what cargo printed when it cannot use the output", ()
   it("says so even when there is nothing to show", () => {
     // An empty excerpt still has to be framed, or the reader cannot tell "cargo printed
     // nothing" from "the harness did not bother".
-    assert.match(cargoOutputExcerpt(""), /--- last \d+ lines cargo printed ---/);
+    assert.match(
+      cargoOutputExcerpt(""),
+      /--- last \d+ lines cargo printed ---/,
+    );
   });
 });
 
@@ -569,7 +617,10 @@ describe("replayedTestBinaryName", () => {
   // and the harness replays THIS binary by name, so a wrong suffix is a spawn failure on
   // Windows with the same shape as the `.cmd` EINVAL this harness already had once.
   it("appends .exe on Windows and nothing elsewhere", () => {
-    assert.equal(replayedTestBinaryName("win32"), "sherpa-build-script-tests.exe");
+    assert.equal(
+      replayedTestBinaryName("win32"),
+      "sherpa-build-script-tests.exe",
+    );
     assert.equal(replayedTestBinaryName("linux"), "sherpa-build-script-tests");
     assert.equal(replayedTestBinaryName("darwin"), "sherpa-build-script-tests");
   });
@@ -586,7 +637,10 @@ describe("replayedTestBinaryName", () => {
   // The control: the two names must actually DIFFER, or the first case would pass with a
   // function that ignored its argument.
   it("is not the same string on every platform", () => {
-    assert.notEqual(replayedTestBinaryName("win32"), replayedTestBinaryName("linux"));
+    assert.notEqual(
+      replayedTestBinaryName("win32"),
+      replayedTestBinaryName("linux"),
+    );
   });
 });
 
@@ -630,10 +684,19 @@ describe("cargoBuildScriptBinary", () => {
   it("finds the pre-1.100 layout", () => {
     const target = mkdtempSync(join(tmpdir(), "sherpa-build-layout-old-"));
     try {
-      writeScript(join(target, "debug", "build", `${SHERPA_PKG}-a1b2c3d4e5f60718`), "build-script-build");
+      writeScript(
+        join(target, "debug", "build", `${SHERPA_PKG}-a1b2c3d4e5f60718`),
+        "build-script-build",
+      );
       assert.equal(
         cargoBuildScriptBinary(target, "linux"),
-        join(target, "debug", "build", `${SHERPA_PKG}-a1b2c3d4e5f60718`, "build-script-build"),
+        join(
+          target,
+          "debug",
+          "build",
+          `${SHERPA_PKG}-a1b2c3d4e5f60718`,
+          "build-script-build",
+        ),
       );
     } finally {
       rmSync(target, { recursive: true, force: true });
@@ -643,10 +706,21 @@ describe("cargoBuildScriptBinary", () => {
   it("finds the 1.100 layout", () => {
     const target = mkdtempSync(join(tmpdir(), "sherpa-build-layout-new-"));
     try {
-      writeScript(join(target, "debug", "build", SHERPA_PKG, "abc123", "out"), "build_script_build");
+      writeScript(
+        join(target, "debug", "build", SHERPA_PKG, "abc123", "out"),
+        "build_script_build",
+      );
       assert.equal(
         cargoBuildScriptBinary(target, "linux"),
-        join(target, "debug", "build", SHERPA_PKG, "abc123", "out", "build_script_build"),
+        join(
+          target,
+          "debug",
+          "build",
+          SHERPA_PKG,
+          "abc123",
+          "out",
+          "build_script_build",
+        ),
       );
     } finally {
       rmSync(target, { recursive: true, force: true });
@@ -659,11 +733,25 @@ describe("cargoBuildScriptBinary", () => {
   it("ignores another crate's build script", () => {
     const target = mkdtempSync(join(tmpdir(), "sherpa-build-layout-other-"));
     try {
-      writeScript(join(target, "debug", "build", "serde", "def456", "out"), "build_script_build");
-      writeScript(join(target, "debug", "build", SHERPA_PKG, "abc123", "out"), "build_script_build");
+      writeScript(
+        join(target, "debug", "build", "serde", "def456", "out"),
+        "build_script_build",
+      );
+      writeScript(
+        join(target, "debug", "build", SHERPA_PKG, "abc123", "out"),
+        "build_script_build",
+      );
       assert.equal(
         cargoBuildScriptBinary(target, "linux"),
-        join(target, "debug", "build", SHERPA_PKG, "abc123", "out", "build_script_build"),
+        join(
+          target,
+          "debug",
+          "build",
+          SHERPA_PKG,
+          "abc123",
+          "out",
+          "build_script_build",
+        ),
       );
     } finally {
       rmSync(target, { recursive: true, force: true });
@@ -676,7 +764,10 @@ describe("cargoBuildScriptBinary", () => {
   it("refuses when no build script is present", () => {
     const target = mkdtempSync(join(tmpdir(), "sherpa-build-layout-empty-"));
     try {
-      assert.throws(() => cargoBuildScriptBinary(target, "linux"), /expected exactly one/);
+      assert.throws(
+        () => cargoBuildScriptBinary(target, "linux"),
+        /expected exactly one/,
+      );
     } finally {
       rmSync(target, { recursive: true, force: true });
     }
@@ -690,14 +781,29 @@ describe("cargoBuildScriptBinary", () => {
   it("ignores a sibling crate whose name starts with the package name", () => {
     const target = mkdtempSync(join(tmpdir(), "sherpa-build-layout-prefix-"));
     try {
-      writeScript(join(target, "debug", "build", `${SHERPA_PKG}-a1b2c3d4e5f60718`), "build-script-build");
       writeScript(
-        join(target, "debug", "build", `${SHERPA_PKG}-extra-def4567890abcdef`, "out"),
+        join(target, "debug", "build", `${SHERPA_PKG}-a1b2c3d4e5f60718`),
+        "build-script-build",
+      );
+      writeScript(
+        join(
+          target,
+          "debug",
+          "build",
+          `${SHERPA_PKG}-extra-def4567890abcdef`,
+          "out",
+        ),
         "build_script_build",
       );
       assert.equal(
         cargoBuildScriptBinary(target, "linux"),
-        join(target, "debug", "build", `${SHERPA_PKG}-a1b2c3d4e5f60718`, "build-script-build"),
+        join(
+          target,
+          "debug",
+          "build",
+          `${SHERPA_PKG}-a1b2c3d4e5f60718`,
+          "build-script-build",
+        ),
       );
     } finally {
       rmSync(target, { recursive: true, force: true });
@@ -711,7 +817,17 @@ describe("cargoBuildScriptBinary", () => {
     const target = mkdtempSync(join(tmpdir(), "sherpa-build-layout-deep-"));
     try {
       writeScript(
-        join(target, "debug", "build", SHERPA_PKG, "abc123", "out", "deeper", "still", "here"),
+        join(
+          target,
+          "debug",
+          "build",
+          SHERPA_PKG,
+          "abc123",
+          "out",
+          "deeper",
+          "still",
+          "here",
+        ),
         "build_script_build",
       );
       assert.equal(
@@ -766,9 +882,44 @@ describe("stageToolchainPin", () => {
     try {
       const crateDir = join(root, "crate");
       mkdirSync(crateDir, { recursive: true });
-      assert.deepEqual(stageToolchainPin(crateDir, join(root, "missing.toml")), []);
+      assert.deepEqual(
+        stageToolchainPin(crateDir, join(root, "missing.toml")),
+        [],
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("applyLockfileState", () => {
+  const withCrate = (fn) => {
+    const root = mkdtempSync(join(tmpdir(), "sherpa-lock-"));
+    try {
+      const crateDir = join(root, "crate");
+      mkdirSync(crateDir);
+      const seedLockPath = join(root, "seed.lock");
+      writeFileSync(seedLockPath, "seeded\n");
+      fn({ crateDir, seedLockPath, lock: join(crateDir, "Cargo.lock") });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("removes the lock for an unseeded attempt", () => {
+    withCrate(({ crateDir, seedLockPath, lock }) => {
+      writeFileSync(lock, "pinned\n");
+      applyLockfileState({ crateDir, seeded: false, seedLockPath });
+      assert.equal(existsSync(lock), false);
+    });
+  });
+
+  it("restores the seed for a seeded attempt that follows an unseeded one", () => {
+    withCrate(({ crateDir, seedLockPath, lock }) => {
+      writeFileSync(lock, "pinned\n");
+      applyLockfileState({ crateDir, seeded: false, seedLockPath });
+      applyLockfileState({ crateDir, seeded: true, seedLockPath });
+      assert.equal(readFileSync(lock, "utf8"), "seeded\n");
+    });
   });
 });
