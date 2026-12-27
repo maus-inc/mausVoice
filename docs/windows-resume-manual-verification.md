@@ -18,7 +18,8 @@ sidecar and the transcription binaries are the ones a user gets.
 3. Pick the microphone you want to test with in Settings, Audio. Note its name.
 4. Set the hotkey to a combination you can press one-handed.
 5. Unplug every second microphone and webcam with a built-in microphone, so a device
-   change mid-test is unambiguous.
+   change mid-test is unambiguous. Scenario 10 is the exception: keep exactly one second
+   microphone connected for it and unplug only the microphone you picked in step 3.
 
 ## What a successful episode looks like
 
@@ -34,14 +35,24 @@ lifecycle: resume episode 1 (apm_resume) recovered in 693ms: keyboard=ok, audio=
 ```
 
 Search the log file for `lifecycle: resume episode` to find every episode in a session.
+Both the start line and the summary line begin with those words, so count only the lines
+that end in `recovered` or `degraded`; the sample above is a subset of an episode's
+lines, not the complete set.
 
 Read them as follows.
 
 - `episode 1 (...) recovered` and every step `ok` or `skipped` means the resume was
   handled. `degraded` means a step tried and failed, and the step line above it names
   which one.
-- `display_on` in the signal list means the only proof of the wake was the console
-  display. `apm_resume` and `session_unlock` are direct signals.
+- `display_on` in the signal list means the console display was one of the signals the
+  episode acted on. `apm_resume` and `session_unlock` are direct signals. The list is not
+  proof that no other signal arrived: a duplicate that lands inside the three second
+  window is folded in without joining the list, so read the surrounding `reported` lines
+  for the full set.
+- A lock that lands while an episode is running makes the app ask the keyboard health
+  machine a second time, logged as `a session unlock arrived after the keyboard step;
+  asking the hook again`. Two `keyboard recovered` lines inside one episode are that
+  re-check, not a second episode.
 - `audio=skipped` with `no capture stream is held` is normal when the keep-ready hold is
   off or expired. `audio=ok` with `the held stream is still delivering` means the device
   survived.
@@ -89,14 +100,20 @@ scenario.
 8. **Lock, then unlock.** Windows key, L. Unlock with your password or PIN.
 9. **Resume with the configured microphone still connected.** This is the case in
    scenario 1. Confirm the log names the same microphone as before the sleep.
-10. **Resume after the device changed.** Sleep. While suspended, unplug the microphone.
-    Resume. Expect `audio=degraded`, and never a stream that reports itself ready while it
-    records silence. Capture must not switch to another microphone, because the reopen is
-    restricted to the device the user chose.
+10. **Resume after the device changed.** Enable the keep-ready setting and dictate once,
+    so a stream is held on the microphone you picked. Note its name. Sleep. While
+    suspended, unplug that microphone, and leave the second microphone connected.
+    Resume. Expect `audio=failed` with a reason naming the chosen microphone, and an
+    episode status of `degraded`. Capture must not switch to the second microphone,
+    because the reopen is restricted to the device the user chose. Without a held stream
+    the audio step reports `audio=skipped` instead, and the scenario proves nothing.
 
 ## Post-resume checks
 
-For each scenario, in this order.
+For each scenario, in this order. Check 1 assumes the pill exists and a microphone is
+available, so skip it in scenario 6c, where the pill was killed and no wake replaced it,
+and in scenario 10, where the chosen microphone is unplugged on purpose. In those two,
+record what you saw instead of treating the missing pill or a silent meter as a failure.
 
 1. Press the hotkey once. The pill appears within a second and the level meter moves
    when you speak. If the pill was replaced, the first press after the resume is also

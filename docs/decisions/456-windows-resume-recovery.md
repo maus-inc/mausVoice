@@ -104,3 +104,30 @@ respawn for a launch whose pill never became ready, because that is the retry
   hardware runs before the issue is closed. The pill replacement is tested on Linux with
   real child processes for the handle swap, and its decision table runs everywhere; no
   test here spawns a real pill binary.
+
+## Refinements after review (2026-12-27)
+
+Review of the first version found five ways the episode could still be wrong, and each
+one changed the code here.
+
+- A reopened stream now has to deliver. `reopen_warm_after_retire` probes the new stream
+  with `warm_delivers_within(WARM_READY_GRACE)` and closes a stream that opened but stayed
+  silent, because "the slot has a stream" is the same class of false proof as "the spawn
+  returned Ok".
+- The strict device policy belongs to resume recovery and not to a device change. The
+  same helper serves `refresh_warm_device`, where the chosen microphone is the device that
+  just vanished, so `reopen_warm_after_retire` takes the flag from its caller: resume
+  passes `true`, a device change passes `false` and keeps the ranked fallback.
+- A lock that lands while an episode runs now re-checks the hook. A `SessionUnlock` that
+  arrived during the episode used to be dropped as a duplicate of an episode that had
+  already reported `keyboard=ok`, which is exactly the state a lock creates. The worker
+  drains the queue after the steps and `run_episode_draining` asks the keyboard health
+  machine again when the late signal is an unlock.
+- A replaced child's unanswered clears are retired at installation. The reader for the
+  old generation returns before its own withdrawal once the generation has moved, so
+  `install_child` withdraws the pending declarations under the child lock. Without it the
+  latch drops every later position save for the rest of the launch.
+- A release that fails while this path retires the stream now has an owner.
+  `rearm_blocked_release` schedules the one second retry for the current generation, so
+  the microphone does not stay reserved past the hold when the reopen is the thing that
+  failed.

@@ -280,6 +280,23 @@ pub fn run_episode<E: RecoveryEffects>(
     episode: u64,
     signals: &[ResumeSignal],
 ) -> EpisodeReport {
+    run_episode_draining(effects, episode, signals, &Vec::new)
+}
+
+/// Runs the steps, then folds in the signals that arrived while they ran.
+///
+/// An unlock is the one signal that says the session was locked, and the lock is
+/// what tears the hook down. A signal that waits in the queue until the episode
+/// finishes would otherwise be dropped as a duplicate of an episode that already
+/// reported `keyboard=ok`, so the hook is asked again before the episode is
+/// reported. Nothing else is re-run: a lock holds the capture stream and the pill
+/// open.
+fn run_episode_draining<E: RecoveryEffects>(
+    effects: &E,
+    episode: u64,
+    signals: &[ResumeSignal],
+    drain: &dyn Fn() -> Vec<ResumeSignal>,
+) -> EpisodeReport {
     let started = Instant::now();
     let signals = dedupe_signals(signals);
     log::info!(
@@ -291,11 +308,22 @@ pub fn run_episode<E: RecoveryEffects>(
             .join(","),
     );
 
-    let steps = vec![
+    let mut steps = vec![
         time_step("keyboard", || effects.recover_keyboard()),
         time_step("audio", || effects.recover_audio()),
         time_step("pill", || effects.recover_pill()),
     ];
+
+    let mut signals = signals;
+    let late = drain();
+    if late.contains(&ResumeSignal::SessionUnlock) {
+        log::info!(
+            "lifecycle: a session unlock arrived after the keyboard step; asking the hook again"
+        );
+        steps[0] = time_step("keyboard", || effects.recover_keyboard());
+    }
+    signals.extend(late);
+    let signals = dedupe_signals(&signals);
 
     let report = EpisodeReport {
         episode,
@@ -477,8 +505,15 @@ fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
 
         // A panic in a step must not take the worker down with it: the next
         // resume would then have no coordinator at all.
+        let drain = || {
+            let mut late = Vec::new();
+            while let Ok((_, next)) = receiver.try_recv() {
+                late.push(next);
+            }
+            late
+        };
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_episode(&effects, episode, &signals)
+            run_episode_draining(&effects, episode, &signals, &drain)
         }));
         tracker.finish(Instant::now());
 
@@ -498,9 +533,10 @@ fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        dedupe_signals, run_episode, Admission, EpisodeStatus, EpisodeTracker, RecoveryEffects,
-        ResumeSignal, StepOutcome, COALESCE_WINDOW,
+        dedupe_signals, run_episode, run_episode_draining, Admission, EpisodeStatus,
+        EpisodeTracker, RecoveryEffects, ResumeSignal, StepOutcome, COALESCE_WINDOW,
     };
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
@@ -654,6 +690,65 @@ mod tests {
             StepOutcome::Skipped("no capture stream is held".into()),
             StepOutcome::Skipped("the pill process is still running".into()),
         )
+    }
+
+    /// A hook that fails the first proof and passes the second, which is the
+    /// order a lock produces when it lands between the step and the drain.
+    #[derive(Default)]
+    struct RecheckEffects {
+        keyboard_calls: AtomicUsize,
+    }
+
+    impl RecoveryEffects for RecheckEffects {
+        fn recover_keyboard(&self) -> StepOutcome {
+            let call = self.keyboard_calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if call == 1 {
+                StepOutcome::Failed("restarted but the hook never proved itself".into())
+            } else {
+                StepOutcome::Ok("restarted, health healthy_grab".into())
+            }
+        }
+
+        fn recover_audio(&self) -> StepOutcome {
+            StepOutcome::Skipped("no capture stream is held".into())
+        }
+
+        fn recover_pill(&self) -> StepOutcome {
+            StepOutcome::Skipped("the pill process is still running".into())
+        }
+    }
+
+    #[test]
+    fn an_unlock_that_arrived_after_the_keyboard_step_asks_the_hook_again() {
+        let effects = RecheckEffects::default();
+        let report = run_episode_draining(&effects, 9, &[ResumeSignal::ApmResume], &|| {
+            vec![ResumeSignal::SessionUnlock]
+        });
+
+        assert_eq!(effects.keyboard_calls.load(Ordering::SeqCst), 2);
+        assert!(
+            matches!(report.steps[0].outcome, StepOutcome::Ok(_)),
+            "the later proof is the one reported"
+        );
+        assert_eq!(report.status(), EpisodeStatus::Recovered);
+        assert_eq!(
+            report.signals,
+            vec![ResumeSignal::ApmResume, ResumeSignal::SessionUnlock],
+        );
+    }
+
+    #[test]
+    fn a_late_signal_that_is_not_an_unlock_does_not_ask_the_hook_again() {
+        let effects = all_ok();
+        let report = run_episode_draining(&effects, 10, &[ResumeSignal::DisplayOn], &|| {
+            vec![ResumeSignal::ApmResume]
+        });
+
+        assert_eq!(effects.recorded(), vec!["keyboard", "audio", "pill"]);
+        assert_eq!(
+            report.signals,
+            vec![ResumeSignal::DisplayOn, ResumeSignal::ApmResume],
+        );
     }
 
     #[test]

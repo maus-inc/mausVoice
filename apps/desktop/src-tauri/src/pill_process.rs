@@ -175,7 +175,14 @@ impl PillProcess {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut previous = std::mem::replace(&mut *slot, child);
             kill_and_reap(&mut previous);
-            self.generation.fetch_add(1, Ordering::AcqRel) + 1
+            let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+            // A clear sent to the child being replaced can never be answered, and
+            // the reader for the old generation returns before its own withdrawal
+            // once the generation has moved. Retiring the declarations here, under
+            // the same lock, is what keeps the latch from dropping every later
+            // position save for the rest of the launch.
+            crate::pill_position::withdraw_all_erases();
+            generation
         };
         {
             let mut slot = self
@@ -2935,6 +2942,22 @@ mod pill_publish_tests {
             generation: std::sync::atomic::AtomicU64::new(1),
             stopped_generation: std::sync::atomic::AtomicU64::new(1),
         }))
+    }
+
+    #[test]
+    fn installing_a_replacement_retires_what_the_old_child_cannot_answer() {
+        let _turn = crate::pill_position::take_latch();
+        let pill = pill_process_with_a_dead_child();
+        let declaration = crate::pill_position::declare_erase_for_test();
+        assert!(crate::pill_position::outstanding_erases().contains(&declaration));
+
+        let (child, stdin) = idle_child();
+        pill.0.install_child(child, stdin);
+
+        assert!(
+            !crate::pill_position::outstanding_erases().contains(&declaration),
+            "a replacement cannot answer a clear sent to the child it replaced"
+        );
     }
 
     #[test]

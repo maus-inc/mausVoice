@@ -3220,7 +3220,7 @@ mod cpal_impl {
                     log::info!(
                         "held device '{current}' is no longer the best ('{best}'); reopening"
                     );
-                    if let Err(err) = self.reopen_warm_after_retire(&sink) {
+                    if let Err(err) = self.reopen_warm_after_retire(&sink, false) {
                         log::warn!("could not reopen the warm stream after a device change: {err}");
                     }
                 }
@@ -3241,10 +3241,16 @@ mod cpal_impl {
         /// user asked for belonged to the stream that was retired, and reopening
         /// past it would light the microphone indicator for a hold that expired.
         ///
-        /// The preferred device is what a replacement opens, not the best device
-        /// on the machine. A resume must not move the user to a microphone they
-        /// did not choose.
-        fn reopen_warm_after_retire(&self, sink: &Arc<StreamSink>) -> Result<bool, String> {
+        /// `strict_device` decides what a replacement may open. Resume recovery
+        /// sets it, because moving the user to a microphone they did not choose
+        /// is not a recovery. A device change does not, because the device the
+        /// user chose is the one that just went away, and the ranked list is how
+        /// capture continues on the hardware that is left.
+        fn reopen_warm_after_retire(
+            &self,
+            sink: &Arc<StreamSink>,
+            strict_device: bool,
+        ) -> Result<bool, String> {
             let preroll = Duration::from_micros(self.preroll_micros.load(Ordering::SeqCst));
             let deadline = self.current_linger_deadline();
             let Some(generation) = self.close_matching_warm(Some(sink)) else {
@@ -3254,11 +3260,17 @@ mod cpal_impl {
             };
             self.clear_device_cache();
             if self.linger_millis() != WARM_FOREVER_MS && deadline.is_none() {
+                self.rearm_blocked_release();
                 return Ok(false);
             }
-            self.open_warm_with_policy(preroll, Some((generation, deadline)), true)
-                .map_err(|err| err.to_string())?;
+            if let Err(error) =
+                self.open_warm_with_policy(preroll, Some((generation, deadline)), strict_device)
+            {
+                self.rearm_blocked_release();
+                return Err(error.to_string());
+            }
             let Some(reopened) = self.held_warm_sink() else {
+                self.rearm_blocked_release();
                 return Ok(false);
             };
             if Self::warm_delivers_within(&reopened, WARM_READY_GRACE) {
@@ -3268,7 +3280,22 @@ mod cpal_impl {
             // microphone, and holding it would report a device as ready while a
             // press on it records nothing. The next press opens its own.
             self.close_matching_warm(Some(&reopened));
+            self.rearm_blocked_release();
             Ok(false)
+        }
+
+        /// Re-arms the idle retry for a release this path failed to complete.
+        ///
+        /// `retire_stream` keeps the handle and sets `release_blocked`, and the
+        /// retry that clears it normally comes from the reopen or from the idle
+        /// deadline. When the reopen is what failed, neither happens, and the
+        /// microphone stays reserved past the hold the user asked for.
+        fn rearm_blocked_release(&self) {
+            if !self.release_blocked.get() || capture_cleanup_uncertain() {
+                return;
+            }
+            let generation = self.linger_generation.load(Ordering::SeqCst);
+            self.schedule_linger_close(Duration::from_secs(1), generation);
         }
 
         /// Puts the held capture stream back after the machine resumed.
@@ -3302,7 +3329,7 @@ mod cpal_impl {
                 }
             };
             log::warn!("held capture stream cannot serve a press after resume ({reason})");
-            match self.reopen_warm_after_retire(&sink) {
+            match self.reopen_warm_after_retire(&sink, true) {
                 Ok(true) => AudioRecovery::Reopened { reason },
                 Ok(false) => AudioRecovery::Released { reason },
                 Err(error) => AudioRecovery::Unavailable {
