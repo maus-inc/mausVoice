@@ -296,6 +296,19 @@ const resolveRootFill = (svg) => {
   return unstyled ? "currentColor" : null;
 };
 
+/**
+ * The colour rule a generated mark follows, stated in its doc comment. An ink
+ * mark inherits the surrounding text colour, so "never recoloured" would be
+ * false for it.
+ */
+const colourRuleOf = (inkColor) => {
+  if (inkColor === "currentColor") {
+    return "painting with the surrounding text colour";
+  }
+  if (inkColor) return "in its published ink, never recoloured";
+  return "every shape painting itself";
+};
+
 export function buildModule() {
   const files = readdirSync(assetsDir)
     .filter((name) => name.endsWith(".svg"))
@@ -324,16 +337,8 @@ export function buildModule() {
   const components = entries
     .map(({ component, viewBox, inkColor, body, file }) => {
       // The artwork file is named in the doc comment so a reader can go from a
-      // mark back to the exact bytes it was generated from. The comment states
-      // the colour rule the mark actually follows, because "never recoloured"
-      // is false for an ink mark that inherits the surrounding text colour.
-      const colour =
-        inkColor === "currentColor"
-          ? "painting with the surrounding text colour"
-          : inkColor
-            ? `in its published ink, never recoloured`
-            : "every shape painting itself";
-      const title = `/** \`${file}\` — drawn at the caller's size, ${colour}. */`;
+      // mark back to the exact bytes it was generated from.
+      const title = `/** \`${file}\` — drawn at the caller's size, ${colourRuleOf(inkColor)}. */`;
       const fill = inkColor ? ` fill="${inkColor}"` : "";
       return `${title}
 const ${component} = (props: IconProps) => (
