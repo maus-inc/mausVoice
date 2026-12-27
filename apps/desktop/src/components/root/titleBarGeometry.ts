@@ -1,9 +1,10 @@
 import type { Platform } from "../../utils/platform.utils";
 
 /**
- * Single source of truth for the custom title bar geometry. The resize grips
- * in `WindowResizeHandles` and their tests read these values, so if the
- * caption buttons change size the grips move with them.
+ * Single source of truth for the title bar's geometry. `TitleBar` renders from
+ * these values, `WindowResizeHandles` places its grips from them, and their
+ * tests read the same constants, so the painted chrome and the invisible hit
+ * targets cannot drift apart.
  */
 
 /**
@@ -15,41 +16,21 @@ export const EDGE = 4;
 /** Corner grip size in px, larger so diagonal resize stays reachable. */
 export const CORNER = 12;
 
-/** Height of the custom title bar. */
+/** Height of the title bar row. */
 export const TITLE_BAR_HEIGHT = 40;
 
 /**
- * Side of each Windows/Linux caption button (minimize, maximize, close).
+ * Side of one caption cell: minimize, maximize, close.
  *
- * Square rather than full-height: the cluster is three rounded targets centred
- * in the bar, not three flush strips. That leaves the bar's own material
- * visible between the buttons and against the window edge, which is what
- * separates a native-style cluster from a stack of divider lines.
+ * Square and exactly as tall as the bar, which is what the approved Windows
+ * reference shows and what the native Windows frame does. Full-height cells
+ * mean the hover fill reaches the window edge on all three sides, so the
+ * cluster reads as part of the chrome rather than three floating targets.
  */
-const CAPTION_BUTTON_SIZE = 34;
+export const CAPTION_CELL_SIZE = TITLE_BAR_HEIGHT;
 
-/**
- * Corner radius of a caption button.
- *
- * Matches the radius the sidebar and toolbar buttons use, so the cluster reads
- * as one control family instead of three bespoke chrome shapes.
- */
-export const CAPTION_BUTTON_RADIUS = 12;
-
-/**
- * Gap between caption buttons, and the padding from the cluster's right edge to
- * the window edge. Both live here so the resize grips' guard and the rendered
- * cluster cannot drift apart.
- */
-export const CAPTION_CLUSTER_GAP = 2;
-export const CAPTION_CLUSTER_PAD_RIGHT = 2;
-
-/**
- * Windows and Linux render caption buttons flush against the right window
- * edge; macOS renders traffic lights on the left instead.
- */
-export const hasRightCaptionButtons = (platform: Platform): boolean =>
-  platform !== "macos";
+/** Width the three caption cells occupy, flush against the right edge. */
+export const captionClusterWidth = (): number => 3 * CAPTION_CELL_SIZE;
 
 /**
  * Minimum target size in px. WCAG 2.2 Success Criterion 2.5.8 requires every
@@ -59,24 +40,78 @@ export const hasRightCaptionButtons = (platform: Platform): boolean =>
 export const MIN_TARGET_SIZE = 24;
 
 /**
- * Diameter of a macOS traffic light's painted dot. This is the native
- * proportion and stays small on purpose; only the hit area has to be large.
+ * Inline space the native macOS traffic lights occupy at the top-left of the
+ * window, including the gap before the first app control.
+ *
+ * macOS draws and owns those lights (`trafficLightPosition` in
+ * `tauri.macos.conf.json` places the cluster at x = 20), so the renderer only
+ * reserves room for them. Keeping the two in one place is what stops the native
+ * cluster from overlapping the theme toggle when the configuration changes: 20px
+ * inset + three 12px lights with 8px gaps + 12px of breathing room.
+ *
+ * The bar's height stays 40 on macOS even though AppKit's own title bar is 28pt.
+ * The bar is the app's header, not a reimplementation of the native one: the
+ * lights are placed at y = 13 so a 14pt button centres in it, and the guard in
+ * `scripts/ci/tauri-window-config.test.mjs` fails if that pairing drifts.
  */
-export const TRAFFIC_DOT_SIZE = 12;
+export const MAC_TRAFFIC_LIGHT_INSET = 20 + 3 * 12 + 2 * 8 + 12;
 
 /**
- * Clickable box around each traffic light. Must be at least `MIN_TARGET_SIZE`
- * so the controls are acquirable on a trackpad and pass the WCAG 2.2 target
- * size minimum.
+ * Who owns each piece of window chrome for a platform.
+ *
+ * Every consumer asks this one question instead of re-deriving it from the
+ * platform name. That is deliberate: the bar, the resize grips and the
+ * density thresholds used to test the platform separately, so a change to one
+ * could leave the others claiming the window still had a custom frame.
  */
-export const TRAFFIC_HIT_SIZE = Math.max(MIN_TARGET_SIZE, TRAFFIC_DOT_SIZE);
+export type TitleBarChrome = {
+  /** The bar paints minimize, maximize and close cells at its right edge. */
+  captionCells: boolean;
+  /** Reserve the top-left inset the native traffic lights sit in. */
+  reserveTrafficLights: boolean;
+  /** The bar is a drag surface and toggles maximize on double click. */
+  dragRegion: boolean;
+  /** The window is frameless and needs explicit edge resize grips. */
+  resizeGrips: boolean;
+};
 
-/** Gap between macOS traffic light hit boxes in roomy vs. compact chrome. */
-export const TRAFFIC_CLUSTER_GAP = 8;
-export const COMPACT_TRAFFIC_CLUSTER_GAP = 6;
-
-/** Caption button side in the compact form. Still above `MIN_TARGET_SIZE`. */
-export const COMPACT_CAPTION_BUTTON_SIZE = 30;
+/**
+ * Windows keeps the frameless chrome the product was designed around, so the
+ * bar paints its own caption cells and supplies the drag surface and resize
+ * grips. Linux hands the entire frame to the window manager, because the
+ * desktop environment's own decorations already provide move, resize, snap and
+ * the window menu. macOS keeps the bar for branding and drag, but the traffic
+ * lights are the OS's own, drawn over the bar's leading inset.
+ *
+ * A host with no platform plugin (the browser preview, unit tests) answers
+ * like Windows, because that is the chrome with the most moving parts and the
+ * one worth inspecting without a native window.
+ */
+export const titleBarChrome = (platform: Platform): TitleBarChrome => {
+  switch (platform) {
+    case "macos":
+      return {
+        captionCells: false,
+        reserveTrafficLights: true,
+        dragRegion: true,
+        resizeGrips: false,
+      };
+    case "linux":
+      return {
+        captionCells: false,
+        reserveTrafficLights: false,
+        dragRegion: false,
+        resizeGrips: false,
+      };
+    default:
+      return {
+        captionCells: true,
+        reserveTrafficLights: false,
+        dragRegion: true,
+        resizeGrips: true,
+      };
+  }
+};
 
 /** Square side of `ThemeModeToggle` in px. */
 const THEME_TOGGLE_SIZE = 28;
@@ -108,9 +143,9 @@ const MIN_WORDMARK_VISIBLE_WIDTH = 48;
 export const MIN_DRAG_REGION_WIDTH = 48;
 
 /**
- * Open drag span above which the bar keeps its roomy padding and 34px caption
- * buttons. Below this budget, controls tighten to reclaim drag space while
- * keeping `"mausVoice"` visible.
+ * Open drag span above which the bar keeps its roomy padding. Below this
+ * budget, controls tighten to reclaim drag space while keeping `"mausVoice"`
+ * visible.
  */
 const ROOMY_DRAG_REGION_TARGET = 360;
 
@@ -125,27 +160,6 @@ const ROOMY_DRAG_REGION_TARGET = 360;
  * frame band instead.
  */
 
-/** Side of one caption button in a given bar density. */
-export const captionButtonSize = (compact: boolean): number =>
-  compact ? COMPACT_CAPTION_BUTTON_SIZE : CAPTION_BUTTON_SIZE;
-
-/**
- * Width the whole cluster occupies, right edge of the window included.
- *
- * The cluster is three inset squares with gaps, not three flush strips, so its
- * width is not three button sizes. Anything reasoning about where the cluster
- * ends has to use this.
- */
-export const captionClusterWidth = (compact: boolean): number =>
-  3 * captionButtonSize(compact) +
-  2 * CAPTION_CLUSTER_GAP +
-  CAPTION_CLUSTER_PAD_RIGHT;
-
-/** Width of the three macOS traffic light hit targets and the gaps between them. */
-const trafficLightsClusterWidth = (compact: boolean): number =>
-  3 * TRAFFIC_HIT_SIZE +
-  2 * (compact ? COMPACT_TRAFFIC_CLUSTER_GAP : TRAFFIC_CLUSTER_GAP);
-
 /**
  * Horizontal space occupied by padding, window controls, theme toggle, and the
  * logo mark — everything in the bar except the wordmark (and its gap) and the
@@ -155,36 +169,30 @@ const titleBarFixedChromeWidth = (
   platform: Platform,
   compact: boolean,
 ): number => {
-  if (hasRightCaptionButtons(platform)) {
+  const chrome = titleBarChrome(platform);
+  const toggleToLogoGap = compact ? 6 : 8;
+  const core = THEME_TOGGLE_SIZE + toggleToLogoGap + LOGO_MARK_SIZE;
+  if (chrome.captionCells) {
     const barLeftPad = compact ? 6 : 8;
     const clusterLeftPad = compact ? 2 : 4;
-    const toggleToLogoGap = compact ? 6 : 8;
-    return (
-      barLeftPad +
-      clusterLeftPad +
-      THEME_TOGGLE_SIZE +
-      toggleToLogoGap +
-      LOGO_MARK_SIZE +
-      captionClusterWidth(compact)
-    );
+    return barLeftPad + clusterLeftPad + core + captionClusterWidth();
   }
   const barSidePad = compact ? 10 : 12;
   const clusterLeftPad = compact ? 6 : 8;
-  const toggleToLogoGap = compact ? 6 : 8;
-  return (
-    barSidePad +
-    trafficLightsClusterWidth(compact) +
-    clusterLeftPad +
-    THEME_TOGGLE_SIZE +
-    toggleToLogoGap +
-    LOGO_MARK_SIZE +
-    barSidePad
-  );
+  if (chrome.reserveTrafficLights) {
+    // The native lights already carry the bar's leading inset, so on macOS the
+    // bar itself starts at the window edge and the cluster opens with the
+    // reserved spacer instead of its usual small padding.
+    return MAC_TRAFFIC_LIGHT_INSET + clusterLeftPad + core + barSidePad;
+  }
+  // Linux hands the frame to the window manager and paints nothing on either
+  // edge, so both sides keep the same padding.
+  return barSidePad + clusterLeftPad + core + barSidePad;
 };
 
 /**
- * Logical width at or below which the bar tightens control spacing and caption
- * button size while keeping the wordmark visible.
+ * Logical width at or below which the bar tightens control spacing while
+ * keeping the wordmark visible.
  */
 export const compactChromeThreshold = (platform: Platform): number =>
   titleBarFixedChromeWidth(platform, false) +
@@ -204,7 +212,7 @@ export const wordmarkHideThreshold = (platform: Platform): number =>
   1;
 
 /**
- * Whether the bar should tighten control spacing and caption button size.
+ * Whether the bar should tighten control spacing.
  *
  * `width` is in logical CSS pixels. `null` means the size is not known yet,
  * which renders the roomy default so the bar never flashes compact on first

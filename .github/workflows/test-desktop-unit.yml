@@ -49,6 +49,9 @@ on:
       # most likely to break it and the one that would not start the job.
       - "scripts/verify/**"
       - "scripts/ci/windows-tauri-imports.test.mjs"
+      # Reads the three tauri config files and the title-bar geometry, so an
+      # edit to any of them has to start the job that runs it.
+      - "scripts/ci/tauri-window-config.test.mjs"
       # Every suite this workflow runs, and the config `dev-surface-contracts`
       # reads. A guard whose own edit does not match the trigger filter does not
       # run for the change most likely to break it, and the guard is then only
@@ -157,6 +160,9 @@ on:
       - ".agents/skills/ui-capture/**"
       - "scripts/verify/**"
       - "scripts/ci/windows-tauri-imports.test.mjs"
+      # Reads the three tauri config files and the title-bar geometry, so an
+      # edit to any of them has to start the job that runs it.
+      - "scripts/ci/tauri-window-config.test.mjs"
       - "scripts/ci/check-workspace-hygiene.test.mjs"
       - ".deepsource.toml"
       - "scripts/ci/cargo-lock-builds.test.mjs"
@@ -550,6 +556,11 @@ jobs:
         # exists to catch -- it only surfaced when the helper moved out of
         # `cdp.mjs` and the guard re-read the tree.
         run: node --test scripts/ci/verify-wait-for-truthy.test.mjs
+      - name: Test per-platform window chrome configuration
+        # The window frame is decided by three tauri config files and the
+        # traffic-light inset in the renderer. This guard holds the two sides of
+        # that pairing together so a platform cannot lose its frame silently.
+        run: node --test scripts/ci/tauri-window-config.test.mjs
       - name: Test Windows-only Rust module imports
         # No runner in this repository compiles
         # apps/desktop/src-tauri/src/platform/windows/** on Linux, so an

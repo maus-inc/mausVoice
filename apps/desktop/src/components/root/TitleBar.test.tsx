@@ -3,54 +3,64 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { platformState, windowMocks, focusHandlers, showError } = vi.hoisted(
-  () => ({
-    showError: vi.fn(),
-    platformState: { value: "windows", native: true, window: true },
-    windowMocks: {
-      // Each of these stands in for a `@tauri-apps/api/window` method, which
-      // returns a Promise that `TitleBar` consumes with `.then()`/`.catch()`.
-      // A mock that returned `undefined` would make those chains throw a
-      // TypeError, so the promise is the contract being faked, not decoration.
-      // Hence `Promise.resolve(...)` rather than a bare value, and rather than
-      // `async` — the promise is what is being faked, and marking the mock
-      // `async` says nothing the returned promise does not already say.
-      minimize: vi.fn(() => Promise.resolve(undefined)),
-      maximize: vi.fn(() => Promise.resolve(undefined)),
-      unmaximize: vi.fn(() => Promise.resolve(undefined)),
-      close: vi.fn(() => Promise.resolve(undefined)),
-      startDragging: vi.fn(() => Promise.resolve()),
-      isMaximized: vi.fn(() => Promise.resolve(false)),
-      isMinimized: vi.fn(() => Promise.resolve(false)),
-      onResized: vi.fn((_handler: () => void): Promise<() => void> =>
-        Promise.resolve(vi.fn()),
-      ),
-      outerSize: vi.fn(() => Promise.resolve({ width: 1280, height: 800 })),
-      innerSize: vi.fn((): Promise<{ width: number; height: number }> =>
-        windowMocks.outerSize(),
-      ),
-      scaleFactor: vi.fn(() => Promise.resolve(1)),
-      isFocused: vi.fn(() => Promise.resolve(true)),
-      // The drag-to-restore path measures the grab point and the placement
-      // through these four, so a fake without them fails the restore instead
-      // of exercising it.
-      innerPosition: vi.fn(() => Promise.resolve({ x: 0, y: 0 })),
-      cursorPosition: vi.fn((): Promise<{ x: number; y: number } | null> =>
-        Promise.resolve({ x: 0, y: 0 }),
-      ),
-      currentMonitor: vi.fn(() =>
-        Promise.resolve({ workArea: { position: { x: 0, y: 0 } } }),
-      ),
-      setPosition: vi.fn((_position: { x: number; y: number }) =>
-        Promise.resolve(undefined),
-      ),
-      onFocusChanged: vi.fn((..._args: unknown[]): Promise<() => void> =>
-        Promise.resolve(vi.fn()),
-      ),
-    },
-    focusHandlers: [] as Array<(event: { payload: boolean }) => void>,
-  }),
-);
+const {
+  platformState,
+  windowMocks,
+  focusHandlers,
+  showError,
+  invokeMock,
+  eventListeners,
+} = vi.hoisted(() => ({
+  showError: vi.fn(),
+  platformState: { value: "windows", native: true, window: true },
+  windowMocks: {
+    // Each of these stands in for a `@tauri-apps/api/window` method, which
+    // returns a Promise that `TitleBar` consumes with `.then()`/`.catch()`.
+    // A mock that returned `undefined` would make those chains throw a
+    // TypeError, so the promise is the contract being faked, not decoration.
+    // Hence `Promise.resolve(...)` rather than a bare value, and rather than
+    // `async` — the promise is what is being faked, and marking the mock
+    // `async` says nothing the returned promise does not already say.
+    minimize: vi.fn(() => Promise.resolve(undefined)),
+    maximize: vi.fn(() => Promise.resolve(undefined)),
+    unmaximize: vi.fn(() => Promise.resolve(undefined)),
+    close: vi.fn(() => Promise.resolve(undefined)),
+    startDragging: vi.fn(() => Promise.resolve()),
+    isMaximized: vi.fn(() => Promise.resolve(false)),
+    isMinimized: vi.fn(() => Promise.resolve(false)),
+    onResized: vi.fn((_handler: () => void): Promise<() => void> =>
+      Promise.resolve(vi.fn()),
+    ),
+    outerSize: vi.fn(() => Promise.resolve({ width: 1280, height: 800 })),
+    innerSize: vi.fn((): Promise<{ width: number; height: number }> =>
+      windowMocks.outerSize(),
+    ),
+    scaleFactor: vi.fn(() => Promise.resolve(1)),
+    isFocused: vi.fn(() => Promise.resolve(true)),
+    // The drag-to-restore path measures the grab point and the placement
+    // through these four, so a fake without them fails the restore instead
+    // of exercising it.
+    innerPosition: vi.fn(() => Promise.resolve({ x: 0, y: 0 })),
+    cursorPosition: vi.fn((): Promise<{ x: number; y: number } | null> =>
+      Promise.resolve({ x: 0, y: 0 }),
+    ),
+    currentMonitor: vi.fn(() =>
+      Promise.resolve({ workArea: { position: { x: 0, y: 0 } } }),
+    ),
+    setPosition: vi.fn((_position: { x: number; y: number }) =>
+      Promise.resolve(undefined),
+    ),
+    onFocusChanged: vi.fn((..._args: unknown[]): Promise<() => void> =>
+      Promise.resolve(vi.fn()),
+    ),
+  },
+  focusHandlers: [] as Array<(event: { payload: boolean }) => void>,
+  invokeMock: vi.fn((..._args: unknown[]) => Promise.resolve(null)),
+  eventListeners: new Map<
+    string,
+    Array<(event: { payload: unknown }) => void>
+  >(),
+}));
 
 vi.mock("../../actions/app.actions", () => ({ showErrorSnackbar: showError }));
 
@@ -73,6 +83,25 @@ vi.mock("../../utils/env.utils", () => ({
   hasNativeWindow: () => platformState.native && platformState.window,
 }));
 
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (event: string, handler: (message: { payload: unknown }) => void) => {
+    const handlers = eventListeners.get(event) ?? [];
+    handlers.push(handler);
+    eventListeners.set(event, handlers);
+    return Promise.resolve(() => {
+      const current = eventListeners.get(event) ?? [];
+      eventListeners.set(
+        event,
+        current.filter((entry) => entry !== handler),
+      );
+    });
+  },
+}));
+
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => windowMocks,
   // The drag-to-restore placement reads the pointer and the monitor as module
@@ -91,19 +120,15 @@ vi.mock("./WindowResizeHandles", () => ({
 
 import { TitleBar } from "./TitleBar";
 import {
-  CAPTION_BUTTON_RADIUS,
-  captionButtonSize,
-  COMPACT_CAPTION_BUTTON_SIZE,
+  CAPTION_CELL_SIZE,
   compactChromeThreshold,
+  MIN_TARGET_SIZE,
   isCompactWidth,
   isWordmarkHidden,
-  MIN_TARGET_SIZE,
+  MAC_TRAFFIC_LIGHT_INSET,
   TITLE_BAR_HEIGHT,
-  TRAFFIC_DOT_SIZE,
-  TRAFFIC_HIT_SIZE,
   wordmarkHideThreshold,
 } from "./titleBarGeometry";
-import { captionButtonRestOpacity } from "../../styles/palette";
 
 import {
   ensureUiHarness,
@@ -118,6 +143,8 @@ let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
   focusHandlers.length = 0;
+  eventListeners.clear();
+  invokeMock.mockImplementation(() => Promise.resolve(null));
   windowMocks.isMaximized.mockResolvedValue(false);
   windowMocks.isMinimized.mockResolvedValue(false);
   windowMocks.outerSize.mockResolvedValue({ width: 1280, height: 800 });
@@ -215,16 +242,32 @@ describe("TitleBar on Windows and Linux", () => {
     await act(() => resolve(cleanup));
     expect(cleanup).toHaveBeenCalledOnce();
   });
-  it.each(["windows", "linux"])(
-    "puts %s captions flush against the right window edge",
-    async (platform) => {
-      platformState.value = platform;
-      await renderBar();
-      const bar = document.querySelector("[data-focused]");
-      if (!bar) throw new Error("the title bar did not render");
-      expect(Number.parseFloat(getComputedStyle(bar).paddingRight)).toBe(0);
-    },
-  );
+  it("puts Windows captions flush against the right window edge", async () => {
+    platformState.value = "windows";
+    await renderBar();
+    const bar = document.querySelector("[data-focused]");
+    if (!bar) throw new Error("the title bar did not render");
+    expect(Number.parseFloat(getComputedStyle(bar).paddingRight)).toBe(0);
+  });
+
+  it("leaves Linux to the window manager, with no caption cells and no drag region", async () => {
+    // The window is decorated on Linux (`tauri.linux.conf.json`), so the window
+    // manager already draws minimize, maximize and close, already moves the
+    // window from its title bar, and already resizes from every edge. A second
+    // set of controls here would be two strips of chrome for one window.
+    platformState.value = "linux";
+    await renderBar();
+    expect(buttonByLabel("Close")).toBeNull();
+    expect(buttonByLabel("Minimize")).toBeNull();
+    expect(buttonByLabel("Maximize")).toBeNull();
+    expect(document.querySelector("[data-tauri-drag-region]")).toBeNull();
+    const bar = document.querySelector("[data-focused]");
+    if (!bar) throw new Error("the title bar did not render");
+    expect(
+      Number.parseFloat(getComputedStyle(bar).paddingRight),
+    ).toBeGreaterThan(0);
+    expect(document.body.textContent).toContain("mausVoice");
+  });
   it("renders safely without the native OS or window plugins", async () => {
     platformState.native = false;
     await renderBar();
@@ -254,25 +297,13 @@ describe("TitleBar on Windows and Linux", () => {
     ).toEqual([
       "background-color var(--duration-fast) ease",
       "color var(--duration-fast) ease",
-      "opacity var(--duration-fast) ease",
-      "transform var(--duration-fast) ease",
     ]);
   });
 
-  it("gives close the same hover and press treatment as the other two", async () => {
+  it("washes minimize and maximize neutrally and gives close the platform red", async () => {
     await renderBar();
-    // One factory call, so the three carry one identical emotion class, which
-    // means one identical set of rules. Give close a fill of its own and the
-    // class diverges.
-    const classes = ["Minimize", "Maximize", "Close"].map(
-      (label) => requireByLabel(label).className,
-    );
-    expect(new Set(classes).size).toBe(1);
-
-    // Class equality would still hold with the interaction rules deleted, so read
-    // them out of the stylesheet Emotion injects. jsdom never applies a
-    // pseudo-class, which is exactly why the computed style cannot be the thing
-    // asserted here.
+    // The interaction rules live in the stylesheet Emotion injects. jsdom never
+    // applies a pseudo-class, so the computed style cannot be what is read here.
     const pseudoRules = new Map<string, string>();
     for (const sheet of Array.from(document.styleSheets)) {
       for (const rule of Array.from(sheet.cssRules)) {
@@ -285,66 +316,181 @@ describe("TitleBar on Windows and Linux", () => {
       }
     }
 
-    // Skip MUI's global utility classes: a future `:hover` rule on one of
-    // them would be matched first and measured instead of the caption fill.
-    // The caption's own class is the one Emotion generates for the `sx`
-    // prop, which never carries the `Mui` prefix.
-    const captionClass = classes[0]
-      .split(" ")
-      .find(
-        (name) => !name.startsWith("Mui") && pseudoRules.has(`${name}:hover`),
-      );
-    if (!captionClass) {
-      throw new Error("no :hover rule found for the caption cluster");
-    }
-
-    const strength = (pseudo: "hover" | "active") => {
+    const fillOf = (label: string, pseudo: "hover" | "active") => {
+      // Skip MUI's global utility classes: a future `:hover` rule on one of
+      // them would be matched first and measured instead of the caption fill.
+      const captionClass = requireByLabel(label)
+        .className.split(" ")
+        .find(
+          (name) =>
+            !name.startsWith("Mui") && pseudoRules.has(`${name}:${pseudo}`),
+        );
+      if (!captionClass) {
+        throw new Error(`no :${pseudo} rule found for the ${label} cell`);
+      }
       const text = pseudoRules.get(`${captionClass}:${pseudo}`) ?? "";
-      const fill =
-        text.match(/background-color:\s*([^;}]+)/)?.[1]?.trim() ?? "";
-      // The resting value is transparent, so any paint means the rule is real,
-      // and a neutral fill has three equal channels.
-      expect(fill, `${pseudo} must paint a background`).toBeTruthy();
-      const channels = (fill.match(/\d+/g) ?? []).slice(0, 3).map(Number);
-      expect(Math.max(...channels), fill).toBe(Math.min(...channels));
-      return Number(fill.match(/([\d.]+)\s*\)/)?.[1] ?? 0);
+      const fill = text.match(/background-color:\s*([^;}]+)/)?.[1]?.trim();
+      expect(fill, `${label}:${pseudo} must paint a background`).toBeTruthy();
+      return fill ?? "";
     };
 
-    // Press is stronger than hover, so the two read as a ramp rather than one
-    // hover state that never changes.
-    expect(strength("active")).toBeGreaterThan(strength("hover"));
-  });
+    const channels = (fill: string) =>
+      (fill.match(/\d+/g) ?? []).slice(0, 3).map(Number);
 
-  it("draws the caption buttons as rounded square targets, not flush strips", async () => {
-    await renderBar();
+    for (const label of ["Minimize", "Maximize"]) {
+      const hover = channels(fillOf(label, "hover"));
+      expect(hover, label).toHaveLength(3);
+      expect(Math.max(...hover), label).toBe(Math.min(...hover));
+    }
+
+    // The glyph has to switch with the fill, or the red paints under a dark X
+    // in light mode and the control stops reading as the close button.
+    const colourOf = (label: string) => {
+      const captionClass = requireByLabel(label)
+        .className.split(" ")
+        .find(
+          (name) => !name.startsWith("Mui") && pseudoRules.has(`${name}:hover`),
+        );
+      const text = pseudoRules.get(`${captionClass}:hover`) ?? "";
+      // `\bcolor` would also match `background-color`, and the fill rule comes
+      // first, so the boundary has to exclude a leading hyphen.
+      return text.match(/(?<!-)color:\s*([^;}]+)/)?.[1]?.trim() ?? "";
+    };
+    // Emotion normalises `#FFFFFF` to `rgb(255, 255, 255)`, so the channels are
+    // what is asserted rather than the literal the palette holds.
+    expect(channels(colourOf("Close"))).toEqual([255, 255, 255]);
+    for (const label of ["Minimize", "Maximize"]) {
+      expect(channels(colourOf(label)), label).toHaveLength(3);
+      expect(colourOf(label), label).not.toBe(colourOf("Close"));
+    }
+
+    const closeHover = channels(fillOf("Close", "hover"));
+    expect(closeHover).toHaveLength(3);
+    // Red in both schemes: the dominant channel leads, and the fill is not the
+    // neutral wash the other two share.
+    expect(closeHover[0]).toBeGreaterThan(closeHover[1]);
+    expect(closeHover[0]).toBeGreaterThan(closeHover[2]);
+    expect(fillOf("Close", "hover")).not.toBe(fillOf("Maximize", "hover"));
+
+    // Press must differ from hover on every cell, or the press reads as a
+    // hover that never changes.
     for (const label of ["Minimize", "Maximize", "Close"]) {
-      const style = getComputedStyle(requireByLabel(label));
-      expect(pxOf(requireByLabel(label), "height"), label).toBe(
-        captionButtonSize(false),
-      );
-      expect(pxOf(requireByLabel(label), "width"), label).toBe(
-        captionButtonSize(false),
-      );
-      expect(style.borderRadius, label).toBe(`${CAPTION_BUTTON_RADIUS}px`);
-      expect(Number(style.opacity), label).toBeCloseTo(
-        captionButtonRestOpacity,
-        2,
-      );
+      expect(fillOf(label, "active"), label).not.toBe(fillOf(label, "hover"));
     }
   });
 
-  it("dims the cluster when the window is unfocused, on top of each button's rest opacity", async () => {
+  it("draws flush, full-height caption cells with square corners", async () => {
+    await renderBar();
+    // WCAG 2.2 SC 2.5.8 measures the clickable box. A cell is the full 40px of
+    // the bar today, and this is what stops it shrinking below the minimum the
+    // old traffic-light target was held to.
+    expect(CAPTION_CELL_SIZE).toBeGreaterThanOrEqual(MIN_TARGET_SIZE);
+    for (const label of ["Minimize", "Maximize", "Close"]) {
+      const style = getComputedStyle(requireByLabel(label));
+      // A cell is exactly as tall as the bar, so the hover fill reaches the
+      // window edge and the three cells form one strip rather than three
+      // floating targets.
+      expect(pxOf(requireByLabel(label), "height"), label).toBe(
+        TITLE_BAR_HEIGHT,
+      );
+      expect(pxOf(requireByLabel(label), "width"), label).toBe(
+        CAPTION_CELL_SIZE,
+      );
+      expect(style.borderRadius, label).toBe("0px");
+      // No per-button rest opacity: the cluster dims once, on the wrapper.
+      expect(Number(style.opacity), label).toBe(1);
+    }
+  });
+
+  it("dims the cluster once, on the wrapper, when the window is unfocused", async () => {
     await renderBar();
     await act(() => {
       for (const handler of focusHandlers) handler({ payload: false });
     });
-    // The focus dim rides the cluster wrapper so the three dim as one group. The
-    // per-button rest opacity is a separate step, which is why both are asserted.
+    // One multiplication, not two. The previous version dimmed the wrapper and
+    // each button, so an unfocused cluster rendered at 0.6 x 0.8 and the glyphs
+    // stopped reading, which is the complaint this fixes.
     const cluster = requireByLabel("Close").parentElement as HTMLElement;
-    expect(Number(getComputedStyle(cluster).opacity)).toBeCloseTo(0.6, 2);
+    expect(Number(getComputedStyle(cluster).opacity)).toBeCloseTo(0.7, 2);
     expect(
       Number(getComputedStyle(requireByLabel("Close")).opacity),
-    ).toBeCloseTo(captionButtonRestOpacity, 2);
+    ).toBeCloseTo(1, 2);
+  });
+
+  it("mirrors the native overlay's hover and press on the maximize cell", async () => {
+    await renderBar();
+    const maximize = requireByLabel("Maximize");
+    const fill = () => getComputedStyle(maximize).backgroundColor;
+    const emit = async (event: string, payload: unknown) => {
+      await act(async () => {
+        for (const handler of eventListeners.get(event) ?? []) {
+          handler({ payload });
+        }
+      });
+    };
+
+    const RESTING = "rgba(0, 0, 0, 0)";
+    expect(fill()).toBe(RESTING);
+    await emit("caption-maximize-hover", true);
+    const hovered = fill();
+    expect(hovered).not.toBe(RESTING);
+    await emit("caption-maximize-press", true);
+    expect(fill()).not.toBe(hovered);
+    await emit("caption-maximize-press", false);
+    expect(fill()).toBe(hovered);
+    await emit("caption-maximize-hover", false);
+    expect(fill()).toBe(RESTING);
+  });
+
+  it("toggles maximize from the native overlay's click message", async () => {
+    await renderBar();
+    await act(async () => {
+      for (const handler of eventListeners.get("caption-maximize-click") ??
+        []) {
+        handler({ payload: null });
+      }
+    });
+    // The overlay owns the click, so the message has to drive the same path the
+    // React button does: one toggle, and the caption reads Restore afterwards.
+    expect(windowMocks.maximize).toHaveBeenCalledTimes(1);
+    expect(buttonByLabel("Restore")).toBeTruthy();
+  });
+
+  it("reports the maximize cell's rectangle so the native overlay can follow it", async () => {
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = () =>
+      ({
+        x: 1000,
+        y: 0,
+        width: 40,
+        height: 40,
+        top: 0,
+        left: 1000,
+        right: 1040,
+        bottom: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    try {
+      await renderBar();
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+    }
+    const call = invokeMock.mock.calls.find(
+      ([command]) => command === "window_chrome_set_maximize_hit_rect",
+    );
+    expect(call?.[1]).toEqual({
+      rect: { x: 1000, y: 0, width: 40, height: 40 },
+    });
+  });
+
+  it("does not report a zero-sized rectangle for an unlaid-out cell", async () => {
+    // jsdom reports 0x0 for every box. Sending that would ask the backend for an
+    // invisible overlay that still swallows clicks over the corner.
+    await renderBar();
+    const call = invokeMock.mock.calls.find(
+      ([command]) => command === "window_chrome_set_maximize_hit_rect",
+    );
+    expect(call?.[1]).toEqual({ rect: null });
   });
 
   it("puts caption buttons right of the logo with stable glyphs", async () => {
@@ -595,70 +741,30 @@ describe("TitleBar on macOS", () => {
     platformState.value = "macos";
   });
 
-  it("puts traffic lights left of the logo", async () => {
+  it("leaves the traffic lights to the OS instead of painting its own", async () => {
+    // The window keeps its native frame on macOS (`tauri.macos.conf.json` sets
+    // `decorations: true` with an overlay title bar), so AppKit draws the
+    // lights, moves the window and resizes it. The bar paints no window
+    // controls at all, which is what stops two sets of lights appearing.
     await renderBar();
+    expect(document.querySelector(".traffic-btn")).toBeNull();
+    expect(document.querySelector(".traffic-dot")).toBeNull();
+    expect(buttonByLabel("Close")).toBeNull();
+    expect(buttonByLabel("Minimize")).toBeNull();
+    expect(buttonByLabel("Maximize")).toBeNull();
+    expect(document.body.textContent).toContain("mausVoice");
+  });
 
-    const close = buttonByLabel("Close");
-    const minimize = buttonByLabel("Minimize");
-    const maximize = buttonByLabel("Maximize");
-    expect(close?.classList.contains("traffic-btn")).toBe(true);
-    expect(minimize?.classList.contains("traffic-btn")).toBe(true);
-    expect(maximize?.classList.contains("traffic-btn")).toBe(true);
-
+  it("reserves the native traffic lights' inset before its own controls", async () => {
+    await renderBar();
+    const spacer = document.querySelector("[aria-hidden='true']");
+    if (!(spacer instanceof HTMLElement)) {
+      throw new Error("the traffic-light spacer did not render");
+    }
+    // jsdom reports 0 for layout, so the inline width is the measurement.
+    expect(pxOf(spacer, "width")).toBe(MAC_TRAFFIC_LIGHT_INSET);
     const body = document.body.innerHTML;
-    expect(body.indexOf('aria-label="Close"')).toBeLessThan(
-      body.indexOf("mausVoice"),
-    );
-  });
-
-  it("gives every macOS traffic light a hit target at or above the WCAG 2.2 minimum", async () => {
-    platformState.value = "macos";
-    await renderBar();
-
-    for (const label of ["Close", "Minimize", "Maximize"]) {
-      const button = buttonByLabel(label);
-      expect(button, `${label} should render`).not.toBeNull();
-      // jsdom reports 0 for unlaid-out boxes, so assert against the computed
-      // inline sizing MUI applies rather than a layout-derived measurement.
-      expect(
-        pxOf(button!, "width"),
-        `${label} hit target must be >= ${MIN_TARGET_SIZE}px`,
-      ).toBeGreaterThanOrEqual(MIN_TARGET_SIZE);
-      expect(pxOf(button!, "height")).toBeGreaterThanOrEqual(MIN_TARGET_SIZE);
-    }
-  });
-
-  it("keeps the painted dot smaller than the hit target on macOS", async () => {
-    platformState.value = "macos";
-    await renderBar();
-
-    const dot = document.querySelector(".traffic-dot");
-    if (!(dot instanceof HTMLElement)) {
-      throw new Error("the macOS traffic-light dot did not render");
-    }
-    // The 12px dot is the native proportion and stays; only the hit area grew.
-    expect(pxOf(dot, "width")).toBe(TRAFFIC_DOT_SIZE);
-    expect(pxOf(dot, "height")).toBe(TRAFFIC_DOT_SIZE);
-    expect(TRAFFIC_HIT_SIZE).toBeGreaterThan(TRAFFIC_DOT_SIZE);
-  });
-
-  it("wires traffic buttons to window actions", async () => {
-    await renderBar();
-
-    await act(() => {
-      requireByLabel("Close").click();
-    });
-    expect(windowMocks.close).toHaveBeenCalledTimes(1);
-
-    await act(() => {
-      requireByLabel("Minimize").click();
-    });
-    expect(windowMocks.minimize).toHaveBeenCalledTimes(1);
-
-    await act(() => {
-      requireByLabel("Maximize").click();
-    });
-    expect(windowMocks.maximize).toHaveBeenCalledTimes(1);
+    expect(body.indexOf("aria-hidden")).toBeLessThan(body.indexOf("mausVoice"));
   });
 
   it("starts dragging on mousedown and toggles maximize once on stationary double-click release", async () => {
@@ -764,7 +870,7 @@ it("keeps the wordmark and roomy controls at 800px window width", async () => {
   const wordmark = [...document.querySelectorAll("span")].find(
     (node) => node.textContent === "mausVoice",
   );
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
 });
 
@@ -780,9 +886,7 @@ it("measures its own container when the host has no native window", async () => 
     ({ width, height: TITLE_BAR_HEIGHT }) as DOMRect;
   try {
     await renderBar();
-    expect(pxOf(requireByLabel("Close"), "width")).toBe(
-      COMPACT_CAPTION_BUTTON_SIZE,
-    );
+    expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   } finally {
     Element.prototype.getBoundingClientRect = original;
   }
@@ -806,16 +910,14 @@ it("does not clip the theme toggle's focus ring on the left cluster", async () =
   expect(getComputedStyle(leftCluster).overflow).not.toBe("hidden");
 });
 
-it("tightens caption buttons while keeping the wordmark at compact window widths", async () => {
+it("truncates the wordmark at compact window widths without resizing the cells", async () => {
   windowMocks.outerSize.mockResolvedValue({ width: 520, height: 480 });
   await renderBar();
 
   const wordmark = [...document.querySelectorAll("span")].find(
     (node) => node.textContent === "mausVoice",
   );
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(
-    COMPACT_CAPTION_BUTTON_SIZE,
-  );
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
   expect(getComputedStyle(wordmark!).textOverflow).toBe("ellipsis");
 });
@@ -839,9 +941,7 @@ it("truncates before hiding and hides the wordmark only when space genuinely run
   wordmark = [...document.querySelectorAll("span")].find(
     (node) => node.textContent === "mausVoice",
   );
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(
-    COMPACT_CAPTION_BUTTON_SIZE,
-  );
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   expect(getComputedStyle(wordmark!).display).toBe("none");
 });
 
@@ -866,7 +966,7 @@ it("keeps the roomy bar on a wide window", async () => {
   const wordmark = [...document.querySelectorAll("span")].find(
     (node) => node.textContent === "mausVoice",
   );
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
 });
 
@@ -884,15 +984,13 @@ it("re-evaluates density when the window is resized", async () => {
   }) as never);
   windowMocks.outerSize.mockResolvedValue({ width: 1280, height: 800 });
   await renderBar();
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 
   windowMocks.outerSize.mockResolvedValue({ width: 560, height: 500 });
   await act(async () => {
     fireResize?.();
   });
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(
-    COMPACT_CAPTION_BUTTON_SIZE,
-  );
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 });
 
 it("keeps the newest density when resize ticks resolve out of order", async () => {
@@ -935,18 +1033,14 @@ it("keeps the newest density when resize ticks resolve out of order", async () =
   await act(async () => {
     resolveNarrow({ width: 560, height: 500 });
   });
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(
-    COMPACT_CAPTION_BUTTON_SIZE,
-  );
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 
   // The older, wider tick now lands late. It must be discarded rather than
   // widening the bar back to a size the window is no longer at.
   await act(async () => {
     resolveWide({ width: 1280, height: 800 });
   });
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(
-    COMPACT_CAPTION_BUTTON_SIZE,
-  );
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 });
 
 it("registers a single onResized listener", async () => {
@@ -970,9 +1064,7 @@ it("compares against logical pixels, so a scaled display still compacts", async 
   const wordmark = [...document.querySelectorAll("span")].find(
     (node) => node.textContent === "mausVoice",
   );
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(
-    COMPACT_CAPTION_BUTTON_SIZE,
-  );
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
 });
 
@@ -981,7 +1073,7 @@ it("keeps the roomy bar when the window size is not known yet", async () => {
   platformState.native = false;
   await renderBar();
 
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 });
 
 it("measures its own rendered container in browser preview, so compact and hideWordmark still react without a native window", async () => {
@@ -1026,9 +1118,7 @@ it("measures its own rendered container in browser preview, so compact and hideW
       (node) => node.textContent === "mausVoice",
     );
     expect(getComputedStyle(wordmark!).display).toBe("none");
-    expect(pxOf(requireByLabel("Close"), "width")).toBe(
-      COMPACT_CAPTION_BUTTON_SIZE,
-    );
+    expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 
     await act(async () => {
       resizeCallback?.([{ contentRect: { width: 800 } }]);
@@ -1037,9 +1127,7 @@ it("measures its own rendered container in browser preview, so compact and hideW
       (node) => node.textContent === "mausVoice",
     );
     expect(getComputedStyle(wordmark!).display).not.toBe("none");
-    expect(pxOf(requireByLabel("Close"), "width")).toBe(
-      captionButtonSize(false),
-    );
+    expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 
     // `compact` narrows the bar's own padding, so a content-box read flips back
     // at the width band equal to that difference. The border box is the same in
@@ -1052,9 +1140,7 @@ it("measures its own rendered container in browser preview, so compact and hideW
         },
       ]);
     });
-    expect(pxOf(requireByLabel("Close"), "width")).toBe(
-      captionButtonSize(false),
-    );
+    expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   } finally {
     (globalThis as { ResizeObserver: typeof ResizeObserver }).ResizeObserver =
       previousResizeObserver;
@@ -1075,7 +1161,7 @@ it("ignores minimized resize ticks so minimizing a wide or maximized window does
   windowMocks.innerSize.mockResolvedValue({ width: 1920, height: 1080 });
   await renderBar();
   expect(buttonByLabel("Restore")).toBeTruthy();
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 
   // Windows WM_SIZE SIZE_MINIMIZED emits a (0, 0) payload and reports the
   // 160x28 iconic taskbar rect from GetWindowRect while isMinimized() is true.
@@ -1089,7 +1175,7 @@ it("ignores minimized resize ticks so minimizing a wide or maximized window does
   });
 
   expect(buttonByLabel("Restore")).toBeTruthy();
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(captionButtonSize(false));
+  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
 });
 
 it("goes back to the maximized caption after a title-bar drag restores the window", async () => {
@@ -1240,9 +1326,6 @@ it.each([
   ["windows", "Minimize", "minimize"],
   ["windows", "Maximize", "maximize"],
   ["windows", "Close", "close"],
-  ["macos", "Minimize", "minimize"],
-  ["macos", "Maximize", "maximize"],
-  ["macos", "Close", "close"],
 ] as const)(
   "handles %s %s command rejection instead of leaving an unhandled promise",
   async (platform, label, command) => {

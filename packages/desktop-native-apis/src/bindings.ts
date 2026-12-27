@@ -445,6 +445,28 @@ async floatingWindowList() : Promise<Result<FloatingWindowInfo[], string>> {
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Tells the native caption overlay where the maximize cell is.
+ * 
+ * Windows 11 shows the Snap Layouts flyout for whatever window answers
+ * `WM_NCHITTEST` with `HTMAXBUTTON`, and the WebView2 child answers that for
+ * the pixels it covers, so a native overlay is placed over the maximize cell to
+ * answer for it. The renderer reports the cell's rectangle here, in CSS pixels,
+ * because the cell is laid out by the bar's flex row and a second copy of that
+ * arithmetic in Rust goes stale the moment the bar is restyled.
+ * 
+ * `None` clears the overlay, which is what the renderer sends when the bar
+ * unmounts. Every other platform accepts the call and does nothing: macOS keeps
+ * its native traffic lights and Linux keeps the window manager's decorations.
+ */
+async windowChromeSetMaximizeHitRect(rect: MaximizeHitRect | null) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("window_chrome_set_maximize_hit_rect", { rect }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async focusAccessibilityField(target: AccessibilityFocusTarget) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("focus_accessibility_field", { target }) };
@@ -1718,6 +1740,14 @@ wroteFile: boolean;
  * it picks up the bridge. Always true when `wrote_file` is true.
  */
 restartRequired: boolean }
+/**
+ * The maximize cell's rectangle, in CSS pixels inside the webview.
+ * 
+ * Reported by the renderer rather than computed here. The cell is laid out by
+ * the same flex row as the rest of the bar, and a second copy of that
+ * arithmetic in Rust is exactly what goes stale when the bar is restyled.
+ */
+export type MaximizeHitRect = { x: number; y: number; width: number; height: number }
 export type MenuIconVariant = "default" | "update"
 export type MonitorAtCursor = { x: number; y: number; width: number; height: number; visibleX: number; visibleY: number; visibleWidth: number; visibleHeight: number; scaleFactor: number; cursorX: number; cursorY: number }
 export type NativeSetupResult = "success" | "require-restart" | 

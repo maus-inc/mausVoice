@@ -55,6 +55,7 @@ fn main() {
         floating_window_create,
         floating_window_destroy,
         floating_window_list,
+        window_chrome_set_maximize_hit_rect,
         focus_accessibility_field,
         gather_accessibility_dump,
         get_current_app_info,

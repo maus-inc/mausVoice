@@ -202,12 +202,13 @@ const MOVE_LOG_THROTTLE: Duration = Duration::from_millis(250);
 /// Records where the window manager actually placed the main window while it
 /// is being dragged.
 ///
-/// The main window is frameless (`decorations: false`), so `data-tauri-drag-region`
-/// hands the gesture straight to the window manager via `start_dragging` and the
-/// app never sees the pointer. That makes a "the window will not drag past X"
-/// report impossible to triage from the frontend: the only observable is the
-/// position the OS reports back. Logging it next to the monitor geometry
-/// separates "the compositor clamped the window" from "the drag never started"
+/// The main window is frameless on Windows (`decorations: false` in
+/// `tauri.conf.json`), so `data-tauri-drag-region` hands the gesture straight to
+/// the window manager via `start_dragging` and the app never sees the pointer.
+/// That makes a "the window will not drag past X" report impossible to triage
+/// from the frontend: the only observable is the position the OS reports back.
+/// Logging it next to the monitor geometry separates "the compositor clamped the
+/// window" from "the drag never started"
 /// (no `Moved` events at all — usually a missing `core:window:allow-start-dragging`
 /// capability). Throttled so an ordinary drag does not flood the log.
 fn log_main_window_move(window: &Window, position: &PhysicalPosition<i32>) {
@@ -1519,6 +1520,7 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::floating_window_create,
             crate::commands::floating_window_destroy,
             crate::commands::floating_window_list,
+            crate::commands::window_chrome_set_maximize_hit_rect,
         ])
 }
 
