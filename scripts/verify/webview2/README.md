@@ -40,3 +40,16 @@ numbers mean.
 - Inside a band at the input's right edge, two suppressed frames match and the
   frame with the native rule restored differs. The band excludes the text and
   caret area, so a caret blink cannot pass for a reveal control.
+
+## Header edge grain
+
+The same run opens the layout demo route, scrolls the `CollapsingHeaderPage`
+pane so the sticky caption band's edge strip reaches full opacity, and captures
+the strip three ways: as shipped, with `backdrop-filter` disabled, and with the
+strip hidden. Two checks come out of that:
+
+- The shipped frame and the no-filter frame differ inside the strip, which is
+  the only direct evidence that WebView2 composites the backdrop blur. Chromium
+  renders about 190 changed pixels there, so the floor is 50.
+- The no-filter frame and the hidden frame differ, which proves the fallback
+  still paints the fade and the grain on an engine that draws no filter.

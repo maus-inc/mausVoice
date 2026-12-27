@@ -21,6 +21,8 @@ internal static class Program
     private const long NativeControlMinPixels = 20;
     private const long StableControlMaxPixels = 5;
     private const long RevealMinPixels = 50;
+    private const long HeaderEdgeBlurMinPixels = 50;
+    private const long HeaderEdgeFallbackMinPixels = 200;
     private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(60);
     private static readonly string CaptureDir = Path.Combine(AppContext.BaseDirectory, "captures");
 
@@ -186,6 +188,38 @@ internal static class Program
         Console.WriteLine(
             $"scroll-area: lane={laneWidth} scrollable={scrollable} atRest={thumbAtRest} after={visibleAfter}/{thumbAfter} colour={thumbColor}");
 
+        // Sticky caption band edge grain (CollapsingHeaderPage) on the layout
+        // demo route. The strip fades content through a backdrop filter, so a
+        // capture with the filter and one without it differ only if this engine
+        // composites the blur.
+        await EvalAsync(web, "location.hash = '#/c/layout'; 'set'");
+        await WaitForAsync(
+            web,
+            "document.querySelector('[data-header-edge]') ? 'found' : 'waiting'",
+            "found");
+        await Task.Delay(500);
+        await EvalAsync(web, HeaderEdgeScrollScript);
+        await Task.Delay(600);
+        var edgeState = await ReadHeaderEdgeAsync(web);
+        Console.WriteLine(
+            $"header-edge: opacity={edgeState.Opacity} filter={edgeState.Filter} height={edgeState.Rect.Height} supports={edgeState.Supports}");
+        await CaptureAsync(web, "webview2-header-edge.png");
+        await EvalAsync(web, HeaderEdgeNoFilterScript);
+        await Task.Delay(500);
+        await CaptureAsync(web, "webview2-header-edge-no-filter.png");
+        await EvalAsync(web, HeaderEdgeHiddenScript);
+        await Task.Delay(500);
+        await CaptureAsync(web, "webview2-header-edge-hidden.png");
+        await EvalAsync(web, HeaderEdgeResetScript);
+        var edgeOnPath = Path.Combine(CaptureDir, "webview2-header-edge.png");
+        var edgeOffPath = Path.Combine(CaptureDir, "webview2-header-edge-no-filter.png");
+        var edgeHiddenPath = Path.Combine(CaptureDir, "webview2-header-edge-hidden.png");
+        var edgeBand = ScaleRect(edgeOnPath, edgeState.InnerWidth, edgeState.Rect);
+        var (blurCount, blurBounds) = DiffPixels(edgeOnPath, edgeOffPath, edgeBand);
+        var (fallbackCount, _) = DiffPixels(edgeOffPath, edgeHiddenPath, edgeBand);
+        Console.WriteLine(
+            $"header-edge-diff: {blurCount} pixels inside {blurBounds} with the filter on, {fallbackCount} with it off");
+
         var checks = new (string Name, bool Passed, string Detail)[]
         {
             ("engine supports the pseudo-element", before.Supports, $"CSS.supports: {before.Supports}"),
@@ -204,6 +238,11 @@ internal static class Program
             ("scrollbar thumb hidden at rest", thumbAtRest == "0", thumbAtRest),
             ("scrollbar thumb reveals on scroll", visibleAfter == "true" && thumbAfter == "1", $"visible={visibleAfter} opacity={thumbAfter}"),
             ("scrollbar thumb colour resolves", thumbColor.StartsWith("rgb", StringComparison.Ordinal) || thumbColor.StartsWith("color(", StringComparison.Ordinal), thumbColor),
+            ("header edge supports the backdrop filter", edgeState.Supports, $"CSS.supports: {edgeState.Supports}"),
+            ("header edge reaches full opacity when scrolled", edgeState.Opacity == "1", edgeState.Opacity),
+            ("header edge is 32px tall", Math.Abs(edgeState.Rect.Height - 32) < 0.5, $"{edgeState.Rect.Height}px"),
+            ("blur composites in WebView2", blurCount >= HeaderEdgeBlurMinPixels, $"{blurCount} pixels changed at {blurBounds}"),
+            ("fallback still paints without the filter", fallbackCount >= HeaderEdgeFallbackMinPixels, $"{fallbackCount} pixels changed at {edgeBand}"),
         };
 
         foreach (var check in checks)
@@ -241,6 +280,72 @@ internal static class Program
 
     private const string FocusFieldScript =
         "document.querySelector('input[type=\"password\"]').focus(); 'focused'";
+
+    private const string HeaderEdgeScrollScript =
+        "(() => { const edge = document.querySelector('[data-header-edge]');" +
+        " const pane = edge.closest('[data-collapsing-header-scroller]');" +
+        " if (pane) { pane.scrollTop = 260; pane.dispatchEvent(new Event('scroll')); }" +
+        " edge.scrollIntoView({ block: 'center' }); return 'scrolled'; })()";
+
+    private const string HeaderEdgeStateScript =
+        "(() => { const edge = document.querySelector('[data-header-edge]');" +
+        " const rect = edge.getBoundingClientRect();" +
+        " const style = getComputedStyle(edge);" +
+        " return JSON.stringify({ supports: CSS.supports('backdrop-filter', 'blur(4px)')," +
+        " opacity: style.opacity, filter: style.backdropFilter || style.webkitBackdropFilter || ''," +
+        " innerWidth: window.innerWidth," +
+        " rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } }); })()";
+
+    private const string HeaderEdgeNoFilterScript =
+        "(() => { window.__edgeNoFilter = document.createElement('style');" +
+        " window.__edgeNoFilter.textContent = '[data-header-edge]{backdrop-filter:none !important;" +
+        "-webkit-backdrop-filter:none !important}';" +
+        " document.head.appendChild(window.__edgeNoFilter); return 'off'; })()";
+
+    private const string HeaderEdgeHiddenScript =
+        "(() => { window.__edgeHidden = document.createElement('style');" +
+        " window.__edgeHidden.textContent = '[data-header-edge]{opacity:0 !important}';" +
+        " document.head.appendChild(window.__edgeHidden); return 'hidden'; })()";
+
+    private const string HeaderEdgeResetScript =
+        "(() => { window.__edgeNoFilter.remove(); window.__edgeHidden.remove(); return 'reset'; })()";
+
+    private sealed record EdgeRect(double X, double Y, double Width, double Height);
+
+    private sealed record HeaderEdgeState(bool Supports, string Opacity, string Filter, int InnerWidth, EdgeRect Rect);
+
+    private static async Task<HeaderEdgeState> ReadHeaderEdgeAsync(WebView2 web)
+    {
+        var raw = await EvalAsync(web, HeaderEdgeStateScript);
+        using var document = JsonDocument.Parse(raw);
+        var root = document.RootElement;
+        var rect = root.GetProperty("rect");
+        return new HeaderEdgeState(
+            root.GetProperty("supports").GetBoolean(),
+            root.GetProperty("opacity").GetString() ?? "",
+            root.GetProperty("filter").GetString() ?? "",
+            root.GetProperty("innerWidth").GetInt32(),
+            new EdgeRect(
+                rect.GetProperty("x").GetDouble(),
+                rect.GetProperty("y").GetDouble(),
+                rect.GetProperty("width").GetDouble(),
+                rect.GetProperty("height").GetDouble()));
+    }
+
+    private static Rectangle ScaleRect(string capturePath, int innerWidth, EdgeRect rect)
+    {
+        using var capture = new Bitmap(capturePath);
+        var scale = capture.Width / (double)innerWidth;
+        var left = Math.Clamp((int)Math.Round(rect.X * scale), 0, capture.Width - 1);
+        var top = Math.Clamp((int)Math.Round(rect.Y * scale), 0, capture.Height - 1);
+        var width = Math.Max(8, (int)Math.Round(rect.Width * scale));
+        var height = Math.Max(8, (int)Math.Round(rect.Height * scale));
+        return new Rectangle(
+            left,
+            top,
+            Math.Min(width, capture.Width - left),
+            Math.Min(height, capture.Height - top));
+    }
 
 
     private sealed record RevealRuleInfo(string Selector, string Display, string Declaration, bool ReachesField, bool ReachesUnrelated);
