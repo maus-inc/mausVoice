@@ -228,7 +228,7 @@ internal static class Program
         await Task.Delay(600);
         var edgeState = await ReadHeaderEdgeAsync(web);
         Console.WriteLine(
-            $"header-edge: opacity={edgeState.Opacity} filter={edgeState.Filter} height={edgeState.Rect.Height} supports={edgeState.Supports}");
+            $"header-edge: opacity={edgeState.Opacity} filter={edgeState.Filter} mask={edgeState.Mask} height={edgeState.Rect.Height} supports={edgeState.Supports}");
         SaveScreenBand(form, "webview2-header-edge.png", edgeState.InnerWidth, edgeState.Rect);
         await EvalAsync(web, HeaderEdgeNoFilterScript);
         await Task.Delay(500);
@@ -237,14 +237,28 @@ internal static class Program
         await Task.Delay(500);
         SaveScreenBand(form, "webview2-header-edge-hidden.png", edgeState.InnerWidth, edgeState.Rect);
         await EvalAsync(web, HeaderEdgeResetScript);
+
+        // Whether the mask is what suppresses the filter on a given runtime. Both
+        // frames below carry the mask off, so the difference is the filter alone.
+        await EvalAsync(web, HeaderEdgeUnmaskScript);
+        await Task.Delay(500);
+        SaveScreenBand(form, "webview2-header-edge-unmasked.png", edgeState.InnerWidth, edgeState.Rect);
+        await EvalAsync(web, HeaderEdgeNoFilterScript);
+        await Task.Delay(500);
+        SaveScreenBand(form, "webview2-header-edge-unmasked-no-filter.png", edgeState.InnerWidth, edgeState.Rect);
+        await EvalAsync(web, HeaderEdgeResetScript);
+
         var edgeOnPath = Path.Combine(CaptureDir, "webview2-header-edge.png");
         var edgeOffPath = Path.Combine(CaptureDir, "webview2-header-edge-no-filter.png");
         var edgeHiddenPath = Path.Combine(CaptureDir, "webview2-header-edge-hidden.png");
         var edgeBand = new Rectangle(0, 0, ImageSize(edgeOnPath).Width, ImageSize(edgeOnPath).Height);
         var (blurCount, blurBounds) = DiffPixels(edgeOnPath, edgeOffPath, edgeBand);
         var (fallbackCount, _) = DiffPixels(edgeOffPath, edgeHiddenPath, edgeBand);
+        var unmaskedOnPath = Path.Combine(CaptureDir, "webview2-header-edge-unmasked.png");
+        var unmaskedOffPath = Path.Combine(CaptureDir, "webview2-header-edge-unmasked-no-filter.png");
+        var (unmaskedCount, unmaskedBounds) = DiffPixels(unmaskedOnPath, unmaskedOffPath, edgeBand);
         Console.WriteLine(
-            $"header-edge-diff: {blurCount} pixels inside {blurBounds} with the filter on, {fallbackCount} with it off");
+            $"header-edge-diff: {blurCount} pixels inside {blurBounds} with the filter on, {fallbackCount} with it off, {unmaskedCount} with the mask off at {unmaskedBounds}");
 
         var checks = new (string Name, bool Passed, string Detail)[]
         {
@@ -335,6 +349,7 @@ internal static class Program
         " const style = getComputedStyle(edge);" +
         " return JSON.stringify({ supports: CSS.supports('backdrop-filter', 'blur(4px)')," +
         " opacity: style.opacity, filter: style.backdropFilter || style.webkitBackdropFilter || ''," +
+        " mask: style.webkitMaskImage || style.maskImage || ''," +
         " innerWidth: window.innerWidth," +
         " rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } }); })()";
 
@@ -343,6 +358,12 @@ internal static class Program
         " window.__edgeNoFilter.textContent = '[data-header-edge]{backdrop-filter:none !important;" +
         "-webkit-backdrop-filter:none !important}';" +
         " document.head.appendChild(window.__edgeNoFilter); return 'off'; })()";
+
+    private const string HeaderEdgeUnmaskScript =
+        "(() => { window.__edgeUnmask = document.createElement('style');" +
+        " window.__edgeUnmask.textContent = '[data-header-edge]{-webkit-mask-image:none !important;" +
+        "mask-image:none !important}';" +
+        " document.head.appendChild(window.__edgeUnmask); return 'unmasked'; })()";
 
     private const string HeaderEdgeHiddenScript =
         "(() => { window.__edgeHidden = document.createElement('style');" +
@@ -354,7 +375,7 @@ internal static class Program
 
     private sealed record EdgeRect(double X, double Y, double Width, double Height);
 
-    private sealed record HeaderEdgeState(bool Supports, string Opacity, string Filter, int InnerWidth, EdgeRect Rect);
+    private sealed record HeaderEdgeState(bool Supports, string Opacity, string Filter, string Mask, int InnerWidth, EdgeRect Rect);
 
     private static async Task<int> ReadInnerWidthAsync(WebView2 web)
     {

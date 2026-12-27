@@ -61,9 +61,10 @@ The checks that gate the run:
 - The strip paints over the content it crosses: the no-filter frame and the
   hidden frame differ by thousands of pixels.
 
-The strip's own blur count is printed and not asserted. Measured on the
-windows-2022 runner, whose WebView2 runtime is 131.0.2903.86, the control
-changes 21592 pixels and the strip changes 3. That runtime composites a plain
-filtered bar and draws no blur for this strip, so the fade and grain carry the
-edge there. Chromium 156 and Edge 143 both show the blur, and the count is in
-the run log for the next runtime that moves.
+The strip's own blur count is printed and not asserted, twice: once as
+shipped, and once with `mask-image` removed from both frames so the count is
+the filter alone. Measured on the windows-2022 runner, whose WebView2 runtime
+is 131.0.2903.86, the control changes 21592 pixels and the strip changes 3. The
+second count answers the follow-up question, whether the mask is what
+suppresses the filter on a given runtime. Chromium 156 and Edge 143 both show
+the blur, and both counts are in the run log for the next runtime that moves.
