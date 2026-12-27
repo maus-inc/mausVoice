@@ -384,8 +384,8 @@ mod imp {
     mod tests {
         use super::{
             console_display_state, DisplayPowerTracker, DISPLAY, GUID_CONSOLE_DISPLAY_STATE,
-            PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, WM_POWERBROADCAST,
-            WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK,
+            PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMECRITICAL, PBT_APMRESUMESUSPEND,
+            PBT_POWERSETTINGCHANGE, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK,
         };
         use crate::platform::power_broadcast::{
             console_display_state_guid_bytes, ConsoleDisplayPower, CONSOLE_DISPLAY_ON,
@@ -647,6 +647,157 @@ mod imp {
                 take_reported(),
                 vec![ResumeSignal::SessionUnlock],
                 "an unlock did not reach the coordinator",
+            );
+        }
+
+        const WTS_SESSION_LOCK: u32 = 0x1;
+
+        /// Windows sends both resume events for a wake a person or a device
+        /// caused, `AUTOMATIC` and then `SUSPEND`. The coordinator collapses the
+        /// pair into one episode, so both have to arrive and in that order.
+        #[test]
+        fn a_user_initiated_wake_reports_automatic_then_suspend() {
+            let window = TestWindow::create("MausVoiceLifecycleTestResumePair");
+            take_reported();
+
+            for event in [PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND] {
+                unsafe {
+                    SendMessageW(window.hwnd, WM_POWERBROADCAST, Some(WPARAM(event)), None);
+                }
+            }
+
+            assert_eq!(
+                take_reported(),
+                vec![ResumeSignal::ApmResume, ResumeSignal::ApmResume],
+                "a wake that sends both resume events did not report both",
+            );
+        }
+
+        /// The event a machine coming back from hibernation, or from a
+        /// battery-critical shutdown, reports.
+        #[test]
+        fn a_critical_resume_is_reported() {
+            let window = TestWindow::create("MausVoiceLifecycleTestCritical");
+            take_reported();
+
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_POWERBROADCAST,
+                    Some(WPARAM(PBT_APMRESUMECRITICAL)),
+                    None,
+                );
+            }
+
+            assert_eq!(take_reported(), vec![ResumeSignal::ApmResume]);
+        }
+
+        /// Ten wakes in a row report ten signals. A pump that remembered the
+        /// first wake, or one that coalesced repeats, would hide every wake after
+        /// it, and a machine is suspended many times in a working day.
+        #[test]
+        fn every_wake_of_ten_is_reported() {
+            let window = TestWindow::create("MausVoiceLifecycleTestRepeats");
+            take_reported();
+
+            for _ in 0..10 {
+                unsafe {
+                    SendMessageW(
+                        window.hwnd,
+                        WM_POWERBROADCAST,
+                        Some(WPARAM(PBT_APMRESUMEAUTOMATIC)),
+                        None,
+                    );
+                }
+            }
+
+            assert_eq!(take_reported().len(), 10, "a repeated wake was dropped");
+        }
+
+        /// A lock is not a resume. Restoring the session is what the recovery
+        /// hangs off, and it reports once.
+        #[test]
+        fn a_lock_is_not_a_resume_and_its_unlock_is() {
+            let window = TestWindow::create("MausVoiceLifecycleTestLock");
+            take_reported();
+
+            for event in [WTS_SESSION_LOCK, WTS_SESSION_UNLOCK] {
+                unsafe {
+                    SendMessageW(
+                        window.hwnd,
+                        WM_WTSSESSION_CHANGE,
+                        Some(WPARAM(event as usize)),
+                        None,
+                    );
+                }
+            }
+
+            assert_eq!(take_reported(), vec![ResumeSignal::SessionUnlock]);
+        }
+
+        /// The second display cycle has to report its own wake, so the tracker
+        /// starts its off window from the new off rather than the first one.
+        #[test]
+        fn each_display_cycle_reports_its_own_wake() {
+            let window = TestWindow::create("MausVoiceLifecycleTestTwoWakes");
+            take_reported();
+            DISPLAY.with(|display| *display.borrow_mut() = DisplayPowerTracker::default());
+            let length = std::mem::size_of::<u32>() as u32;
+
+            for cycle in 0..2 {
+                let off = payload(0, length);
+                unsafe {
+                    SendMessageW(
+                        window.hwnd,
+                        WM_POWERBROADCAST,
+                        Some(WPARAM(PBT_POWERSETTINGCHANGE)),
+                        Some(LPARAM(off.as_ptr() as isize)),
+                    );
+                }
+                assert!(
+                    take_reported().is_empty(),
+                    "cycle {cycle}: the display going off was reported as a wake",
+                );
+
+                std::thread::sleep(MIN_DISPLAY_OFF + Duration::from_millis(50));
+
+                let on = payload(CONSOLE_DISPLAY_ON as u8, length);
+                unsafe {
+                    SendMessageW(
+                        window.hwnd,
+                        WM_POWERBROADCAST,
+                        Some(WPARAM(PBT_POWERSETTINGCHANGE)),
+                        Some(LPARAM(on.as_ptr() as isize)),
+                    );
+                }
+                assert_eq!(
+                    take_reported(),
+                    vec![ResumeSignal::DisplayOn],
+                    "cycle {cycle}: a display that was off for longer than the minimum did not report a wake",
+                );
+            }
+        }
+
+        /// A setting change with no payload is not a display report, and reading
+        /// one would be a dereference of a null pointer.
+        #[test]
+        fn a_setting_change_with_no_payload_is_ignored() {
+            let window = TestWindow::create("MausVoiceLifecycleTestNoPayload");
+            take_reported();
+            DISPLAY.with(|display| *display.borrow_mut() = DisplayPowerTracker::default());
+
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_POWERBROADCAST,
+                    Some(WPARAM(PBT_POWERSETTINGCHANGE)),
+                    None,
+                );
+            }
+
+            assert!(
+                take_reported().is_empty(),
+                "a setting change with no payload produced a wake",
             );
         }
 

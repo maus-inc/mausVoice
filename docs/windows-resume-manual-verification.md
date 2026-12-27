@@ -26,22 +26,25 @@ sidecar and the transcription binaries are the ones a user gets.
 
 ## The build under test
 
-The Windows x64 artifact built from the head this procedure was written for:
+The Windows x64 artifact built from head `cb9aecd8ad7d4f40245112171e349a5417f3fc67`, the head that carries this procedure:
 
 | | |
 | --- | --- |
-| Artifact | `mausvoice-windows-x64`, 69,016,802 bytes |
-| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52074911409` |
-| Head | `289a29297867ec873040bb96a9ff18f2e5fea65d` |
-| SHA-256 | `d97ce9f5d9243ff40ad351199cb0e4cf6bb9234070ff3159aeb1e2705703fc72` |
+| Artifact | `mausvoice-windows-x64`, 69,029,388 bytes |
+| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52172761715` |
+| Head | `cb9aecd8ad7d4f40245112171e349a5417f3fc67` |
+| MSI | `mausVoice_0.1.6_x64_en-US.msi`, 39,448,576 bytes |
+| MSI SHA-256 | `5f1abeceae467b87014fcf3c82e649d602216d2a164f77fc1c32076969f3e1c8` |
+| Setup SHA-256 | `4e475358b3c5ddc94054e92843515f7c9a77f88d5d073d05fd3d4199bac96f78` |
 
 ```bash
-gh run download 52074911409 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
-find resume-build-1 -name '*.msi' -exec sha256sum {} +   # equals the digest above for this run
+gh run download 52172761715 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
+find resume-build-1 -name '*.msi' -exec sha256sum {} +   # equals the MSI digest above for this run
 ```
 
 The artifact keeps the installer's own subdirectory, so the MSI lands under
-`resume-build-1/msi/` rather than at the top, which is why the hash walks the tree.
+`resume-build-1/msi/` and the NSIS setup under `resume-build-1/nsis/`, which is why the
+hash walks the tree. Install either one; the MSI runs the same app.
 
 Change the run id to the head you are testing. A run whose artifact no longer exists is
 expired, and the procedure has to be repeated against a current one. The digest in the
