@@ -337,10 +337,13 @@ fn run_episode_draining<E: RecoveryEffects>(
         time_step("pill", || effects.recover_pill()),
     ];
 
-    // Two passes at most. The second one covers a lock that lands while the hook
-    // is being re-proven, so `checked_at` is the instant after the last read.
+    // The instant is taken before the last read, not after it. Everything queued
+    // at this instant is read by the drain that follows, so it was seen. A signal
+    // that arrives later either gets read by that drain, and acted on, or carries
+    // an arrival time at or after this instant and is admitted as its own episode.
     let mut rechecked = false;
-    loop {
+    let checked_at = loop {
+        let read_at = Instant::now();
         let late = drain();
         let unlocked = late.contains(&ResumeSignal::SessionUnlock);
         signals.extend(late);
@@ -352,9 +355,8 @@ fn run_episode_draining<E: RecoveryEffects>(
             rechecked = true;
             continue;
         }
-        break;
-    }
-    let checked_at = Instant::now();
+        break read_at;
+    };
     let signals = dedupe_signals(&signals);
 
     let report = EpisodeReport {

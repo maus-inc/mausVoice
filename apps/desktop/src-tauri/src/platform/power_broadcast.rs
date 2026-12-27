@@ -146,7 +146,11 @@ impl DisplayPowerTracker {
     ) -> DisplayTransition {
         match power {
             ConsoleDisplayPower::Off => {
-                self.off_since = Some(now);
+                // A repeat is the same off, so the first instant is kept. Resetting
+                // it would make a display that was off for minutes look like a short
+                // off whenever Windows repeats the message, and the On after it would
+                // not count as a wake.
+                self.off_since.get_or_insert(now);
                 DisplayTransition::Unchanged
             }
             ConsoleDisplayPower::On => match self.off_since.take() {
@@ -341,6 +345,23 @@ mod tests {
         assert_eq!(
             tracker.observe(ConsoleDisplayPower::On, start + Duration::from_secs(60)),
             DisplayTransition::Unchanged,
+        );
+    }
+
+    /// A repeated off is the same off. Resetting the instant on every repeat made
+    /// a long display-off look short, and the wake after it was lost.
+    #[test]
+    fn a_repeated_off_keeps_the_first_instant() {
+        let mut tracker = DisplayPowerTracker::default();
+        let start = Instant::now();
+        tracker.observe(ConsoleDisplayPower::Off, start);
+        tracker.observe(ConsoleDisplayPower::Off, start + Duration::from_secs(60));
+        assert_eq!(
+            tracker.observe(
+                ConsoleDisplayPower::On,
+                start + Duration::from_secs(60) + MIN_DISPLAY_OFF - Duration::from_millis(1)
+            ),
+            DisplayTransition::Woke,
         );
     }
 

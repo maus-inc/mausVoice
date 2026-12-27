@@ -452,7 +452,16 @@ pub fn start_key_listener(app: &AppHandle) -> Result<(), String> {
 
         log::info!("Starting keyboard listener");
         let emitter = Arc::new(KeyEventEmitter::new(app));
-        let (join_handle, running) = start_external_listener(emitter.clone())?;
+        let (join_handle, running) = match start_external_listener(emitter.clone()) {
+            Ok(started) => started,
+            Err(error) => {
+                // This attempt published `Starting`, so leaving it there on a failed
+                // start would read as an attempt still in progress for the rest of
+                // the launch, and a later resume would wait on health that never comes.
+                set_health(HealthState::Failed);
+                return Err(error);
+            }
+        };
         *state = Some(ListenerHandle {
             join_handle,
             running,
