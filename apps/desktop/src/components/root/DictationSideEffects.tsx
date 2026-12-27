@@ -2246,6 +2246,192 @@ const finalizeTakeTranscription = (
     });
 };
 
+type LiveStartDependencies = Parameters<typeof startLiveProviderRecording>[0];
+
+const startLiveStreamingTake = (options: {
+  operationId: number;
+  session: LiveStartDependencies["session"];
+  sampleRate: number;
+  recordingOptions: LiveStartDependencies["recordingOptions"];
+  isCurrentStart: LiveStartDependencies["isCurrentStart"];
+  cleanupStartedSession: LiveStartDependencies["cleanupStartedSession"];
+  replayStartupAudio: LiveStartDependencies["replayStartupAudio"];
+  markUnavailable: () => void;
+  stopForwarding: () => void;
+  resetStartupBuffer: () => void;
+  markAudioReady: () => void;
+  publishOutcome: (text: string) => void;
+  unavailableMessage: string;
+  isStopping: LiveStartDependencies["isStopping"];
+  sendPillStageText: LiveStartDependencies["sendPillStageText"];
+  providerStartupRef: LiveStartDependencies["providerStartupRef"];
+  providerStartupAbortControllerRef: LiveStartDependencies["providerStartupAbortControllerRef"];
+  startupBarrier: ReturnType<typeof createStartupCompletionBarrier>;
+  startActiveRecordingEffects: () => void;
+  intl: IntlShape;
+}): void => {
+  const controller = new AbortController();
+  options.providerStartupAbortControllerRef.current = controller;
+  const startupPromise = startLiveProviderRecording({
+    operationId: options.operationId,
+    session: options.session,
+    sampleRate: options.sampleRate,
+    recordingOptions: options.recordingOptions,
+    controller,
+    isCurrentStart: options.isCurrentStart,
+    cleanupStartedSession: options.cleanupStartedSession,
+    replayStartupAudio: options.replayStartupAudio,
+    onLiveProviderUnavailable: (error, stillRecording) =>
+      reportLiveProviderUnavailable({
+        markUnavailable: options.markUnavailable,
+        stopForwarding: options.stopForwarding,
+        resetStartupBuffer: options.resetStartupBuffer,
+        markAudioReady: options.markAudioReady,
+        publishOutcome: options.publishOutcome,
+        unavailableMessage: options.unavailableMessage,
+        stillRecording,
+        error,
+      }),
+    isStopping: options.isStopping,
+    sendPillStageText: options.sendPillStageText,
+    providerStartupRef: options.providerStartupRef,
+    providerStartupAbortControllerRef:
+      options.providerStartupAbortControllerRef,
+  });
+  options.providerStartupRef.current = {
+    operationId: options.operationId,
+    promise: startupPromise,
+  };
+  // A stop may already have captured the whole-startup promise. Keep that
+  // barrier pending through live-provider initialization too.
+  options.startupBarrier.extendUntil(startupPromise);
+  options.sendPillStageText(
+    options.intl.formatMessage({ defaultMessage: "Connecting" }),
+  );
+  options.startActiveRecordingEffects();
+};
+
+const sendAssistantTypedMessage = async (
+  payload: { text: string },
+  isMainWindow: boolean,
+  intl: IntlShape,
+): Promise<void> => {
+  if (!isMainWindow) return;
+  const { text } = payload;
+  if (!text.trim()) return;
+
+  let conversationId = getAppState().pillConversationId;
+  if (!conversationId) {
+    const now = new Date().toISOString();
+    const conversation = await createConversation({
+      id: createId(),
+      title: intl.formatMessage({ defaultMessage: "New conversation" }),
+      createdAt: now,
+      updatedAt: now,
+    });
+    conversationId = conversation.id;
+    produceAppState((draft) => {
+      draft.pillConversationId = conversation.id;
+    });
+  }
+
+  getLogger().info(`Sending typed message (${text.length} chars)`);
+  sendChatMessage(conversationId, text).catch((error) => {
+    getLogger().error(`Failed to send typed message: ${error}`);
+  });
+};
+
+const isDictateShortcutDisabled = (options: {
+  isDictationInteractable: boolean;
+  activeRecordingMode: RecordingMode | null;
+  isMainWindow: boolean;
+}): boolean =>
+  !options.isDictationInteractable ||
+  options.activeRecordingMode === "agent" ||
+  !options.isMainWindow;
+
+const isCancelShortcutDisabled = (
+  isActiveSession: boolean,
+  hasNoUnfinishedTake: boolean,
+  isMainWindow: boolean,
+): boolean => (!isActiveSession && hasNoUnfinishedTake) || !isMainWindow;
+
+const isAgentShortcutDisabled = (options: {
+  isDictationInteractable: boolean;
+  assistantModeEnabled: boolean;
+  activeRecordingMode: RecordingMode | null;
+  isMainWindow: boolean;
+}): boolean =>
+  !options.isDictationInteractable ||
+  !options.assistantModeEnabled ||
+  options.activeRecordingMode === "dictate" ||
+  !options.isMainWindow;
+
+const cleanupSessionQuietly = (session: { cleanup: () => void }): void => {
+  try {
+    session.cleanup();
+  } catch (error) {
+    getLogger().warning(`Session cleanup failed after startup: ${error}`);
+  }
+};
+
+type StartupAudioReplayOptions = {
+  buffer: {
+    setSink: (sink: (chunk: Float32Array, offset: number) => void) => void;
+    replay: () => void;
+    replayAsync: (
+      drain: (chunk: Float32Array, offset: number) => Promise<void>,
+      signal?: AbortSignal,
+    ) => Promise<void>;
+    reset: () => void;
+  };
+  forward: (chunk: Float32Array, offset: number) => void;
+  waitForAudioDrain?: () => Promise<boolean>;
+  markAudioReady: () => void;
+};
+
+const replayStartupAudioThrough = async (
+  options: StartupAudioReplayOptions,
+  signal?: AbortSignal,
+): Promise<void> => {
+  const { buffer, forward, waitForAudioDrain, markAudioReady } = options;
+  buffer.setSink(forward);
+  if (waitForAudioDrain) {
+    await buffer.replayAsync(async (chunk, offset) => {
+      forward(chunk, offset);
+      if (!(await waitForAudioDrain())) {
+        throw new Error("Provider audio startup replay could not drain.");
+      }
+    }, signal);
+  } else {
+    buffer.replay();
+  }
+  buffer.reset();
+  markAudioReady();
+};
+
+const reportLiveProviderUnavailable = (options: {
+  markUnavailable: () => void;
+  stopForwarding: () => void;
+  resetStartupBuffer: () => void;
+  markAudioReady: () => void;
+  publishOutcome: (text: string) => void;
+  unavailableMessage: string;
+  stillRecording: boolean;
+  error: unknown;
+}): void => {
+  options.markUnavailable();
+  options.stopForwarding();
+  options.resetStartupBuffer();
+  options.markAudioReady();
+  if (options.stillRecording) {
+    options.publishOutcome(options.unavailableMessage);
+  }
+  getLogger().info(
+    `Live provider unavailable; continuing local capture: ${String(options.error).slice(0, 120)}`,
+  );
+};
+
 export const DictationSideEffects = () => {
   const intl = useIntl();
 
@@ -4635,32 +4821,24 @@ export const DictationSideEffects = () => {
         }
         const startedSession = session;
         const sessionKind = takeSessionKind;
-        const cleanupStartedSession = () => {
-          try {
-            startedSession.cleanup();
-          } catch (error) {
-            getLogger().warning(
-              `Session cleanup failed after startup: ${error}`,
-            );
-          }
-        };
-        const replayStartupAudio = async (signal?: AbortSignal) => {
-          startupAudioBuffer.setSink(intake.forward);
-          if (startedSession.waitForAudioDrain) {
-            await startupAudioBuffer.replayAsync(async (chunk, offset) => {
-              intake.forward(chunk, offset);
-              if (!(await startedSession.waitForAudioDrain?.())) {
-                throw new Error(
-                  "Provider audio startup replay could not drain.",
-                );
-              }
-            }, signal);
-          } else {
-            startupAudioBuffer.replay();
-          }
-          startupAudioBuffer.reset();
-          audioForwardingReady = true;
-        };
+        const cleanupStartedSession = () =>
+          cleanupSessionQuietly(startedSession);
+        const replayStartupAudio = (signal?: AbortSignal) =>
+          replayStartupAudioThrough(
+            {
+              buffer: startupAudioBuffer,
+              forward: intake.forward,
+              waitForAudioDrain: startedSession.waitForAudioDrain
+                ? () =>
+                    startedSession.waitForAudioDrain?.() ??
+                    Promise.resolve(true)
+                : undefined,
+              markAudioReady: () => {
+                audioForwardingReady = true;
+              },
+            },
+            signal,
+          );
         const startActiveRecordingEffects = () => {
           startUserRecordingTimers();
           void systemVolumeDim.dim(operationId);
@@ -4669,60 +4847,40 @@ export const DictationSideEffects = () => {
         // Extracted to a nested helper: the live-streaming startup path has
         // enough nested conditionals that keeping it inline pushes
         // `startRecording` past SonarCloud's cognitive-complexity limit.
-        const startLiveStreamingStart = () => {
-          const controller = new AbortController();
-          providerStartupAbortControllerRef.current = controller;
-          const startupPromise = startLiveProviderRecording({
+        const startLiveStreamingStart = () =>
+          startLiveStreamingTake({
             operationId,
             session: startedSession,
             sampleRate,
             recordingOptions,
-            controller,
             isCurrentStart,
             cleanupStartedSession,
             replayStartupAudio,
-            onLiveProviderUnavailable: (error, stillRecording) => {
-              // The provider is dead but the microphone is not. Keep the
-              // native waveform as the recording of record, stop feeding the
-              // dead session, and mark the take so the stop path stores it for
-              // retry instead of finalizing against a socket that never opened.
+            markUnavailable: () => {
               liveProviderUnavailableRef.current = true;
-              intake.stopForwarding();
-              startupAudioBuffer.reset();
-              audioForwardingReady = true;
-              if (stillRecording) {
-                publishTerminalOutcome(
-                  outcomeSessionGateRef.current.current(),
-                  {
-                    text: intl.formatMessage({
-                      defaultMessage:
-                        "Connection unavailable. Recording continues locally.",
-                    }),
-                    tone: "info",
-                  },
-                );
-              }
-              getLogger().info(
-                `Live provider unavailable; continuing local capture: ${String(error).slice(0, 120)}`,
-              );
             },
+            stopForwarding: () => intake.stopForwarding(),
+            resetStartupBuffer: () => startupAudioBuffer.reset(),
+            markAudioReady: () => {
+              audioForwardingReady = true;
+            },
+            publishOutcome: (text) =>
+              publishTerminalOutcome(outcomeSessionGateRef.current.current(), {
+                text,
+                tone: "info",
+              }),
+            unavailableMessage: intl.formatMessage({
+              defaultMessage:
+                "Connection unavailable. Recording continues locally.",
+            }),
             isStopping: () => stopGateRef.current.isHeld(),
             sendPillStageText,
             providerStartupRef,
             providerStartupAbortControllerRef,
+            startupBarrier,
+            startActiveRecordingEffects,
+            intl,
           });
-          providerStartupRef.current = {
-            operationId,
-            promise: startupPromise,
-          };
-          // A stop may already have captured the whole-startup promise above.
-          // Keep that barrier pending through live-provider initialization too.
-          startupBarrier.extendUntil(startupPromise);
-          sendPillStageText(
-            intl.formatMessage({ defaultMessage: "Connecting" }),
-          );
-          startActiveRecordingEffects();
-        };
 
         if (sessionKind === "live-streaming") {
           startLiveStreamingStart();
@@ -4995,10 +5153,11 @@ export const DictationSideEffects = () => {
 
   useHotkeyHold({
     actionName: DICTATE_HOTKEY,
-    isDisabled:
-      !isDictationInteractable ||
-      activeRecordingMode === "agent" ||
-      !isMainWindow,
+    isDisabled: isDictateShortcutDisabled({
+      isDictationInteractable,
+      activeRecordingMode,
+      isMainWindow,
+    }),
     controller: dictationController,
     // Only the two style-switch arrows may be held in addition to the
     // activation key, and only after dictation is already active. This keeps
@@ -5013,11 +5172,12 @@ export const DictationSideEffects = () => {
 
   useHotkeyHold({
     actionName: AGENT_DICTATE_HOTKEY,
-    isDisabled:
-      !isDictationInteractable ||
-      !assistantModeEnabled ||
-      activeRecordingMode === "dictate" ||
-      !isMainWindow,
+    isDisabled: isAgentShortcutDisabled({
+      isDictationInteractable,
+      assistantModeEnabled,
+      activeRecordingMode,
+      isMainWindow,
+    }),
     controller: agentController,
   });
 
@@ -5026,16 +5186,20 @@ export const DictationSideEffects = () => {
     // A finished recording leaves nothing for the shortcut to abort, but its
     // take can still be transcribing; keeping the shortcut live for that window
     // is what lets the user cancel words that have not landed yet.
-    isDisabled:
-      (!isActiveSession && unfinishedTakeCount === 0) || !isMainWindow,
+    isDisabled: isCancelShortcutDisabled(
+      isActiveSession,
+      unfinishedTakeCount === 0,
+      isMainWindow,
+    ),
     onFire: promptCancelTranscription,
   });
 
   useHotkeyHoldMany({
-    isDisabled:
-      !isDictationInteractable ||
-      activeRecordingMode === "agent" ||
-      !isMainWindow,
+    isDisabled: isDictateShortcutDisabled({
+      isDictationInteractable,
+      activeRecordingMode,
+      isMainWindow,
+    }),
     actions: additionalLanguageControllers,
   });
 
@@ -5096,35 +5260,8 @@ export const DictationSideEffects = () => {
     });
   });
 
-  useTauriListen<{ text: string }>(
-    "assistant-typed-message",
-    async (payload) => {
-      if (!isMainWindow) return;
-      const { text } = payload;
-      if (!text.trim()) return;
-
-      let conversationId = getAppState().pillConversationId;
-      if (!conversationId) {
-        const now = new Date().toISOString();
-        const conversation = await createConversation({
-          id: createId(),
-          title: intl.formatMessage({
-            defaultMessage: "New conversation",
-          }),
-          createdAt: now,
-          updatedAt: now,
-        });
-        conversationId = conversation.id;
-        produceAppState((draft) => {
-          draft.pillConversationId = conversation.id;
-        });
-      }
-
-      getLogger().info(`Sending typed message (${text.length} chars)`);
-      sendChatMessage(conversationId, text).catch((error) => {
-        getLogger().error(`Failed to send typed message: ${error}`);
-      });
-    },
+  useTauriListen<{ text: string }>("assistant-typed-message", (payload) =>
+    sendAssistantTypedMessage(payload, isMainWindow, intl),
   );
 
   useTauriListen<{

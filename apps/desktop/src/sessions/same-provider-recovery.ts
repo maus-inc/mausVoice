@@ -34,7 +34,7 @@ export const recoveredTranscriptSuffix = (
   return suffix.trim() ? { kind: "emit", text: suffix } : { kind: "none" };
 };
 
-export type RecoveryDeadlineOutcome<T> =
+type RecoveryDeadlineOutcome<T> =
   { timedOut: true } | { timedOut: false; value: T };
 
 /**

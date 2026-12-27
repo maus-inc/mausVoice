@@ -106,7 +106,7 @@ export const hasSafeEditorShape = (value: unknown): boolean =>
   hasValidAudioOptions(value) &&
   hasValidTranscriptOptions(value);
 
-export const section = (
+const section = (
   format: (copy: string) => string,
   title: string,
   description: string,
@@ -181,17 +181,15 @@ export const section = (
   </Accordion>
 );
 
-export const renderWhen = (
-  condition: boolean,
-  render: () => ReactNode,
-): ReactNode => (condition ? render() : null);
+const renderWhen = (condition: boolean, render: () => ReactNode): ReactNode =>
+  condition ? render() : null;
 
-export const renderWhenDefined = <T,>(
+const renderWhenDefined = <T,>(
   value: T | null | undefined,
   render: (value: T) => ReactNode,
 ): ReactNode => (value === null || value === undefined ? null : render(value));
 
-export const renderAuthType = <T extends CustomStreamingAuth["type"]>(
+const renderAuthType = <T extends CustomStreamingAuth["type"]>(
   auth: CustomStreamingAuth,
   type: T,
   render: (value: Extract<CustomStreamingAuth, { type: T }>) => ReactNode,
@@ -200,7 +198,7 @@ export const renderAuthType = <T extends CustomStreamingAuth["type"]>(
     ? render(auth as Extract<CustomStreamingAuth, { type: T }>)
     : null;
 
-export const renderTokenTarget = (
+const renderTokenTarget = (
   auth: CustomStreamingAuth,
   target: "header" | "query" | "subprotocol",
   render: (

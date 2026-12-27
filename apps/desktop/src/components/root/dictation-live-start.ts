@@ -81,6 +81,40 @@ export type LiveProviderStartContext = {
  * spoken. The caller keeps the native waveform, marks the take so the stop
  * path stores it for retry, and the user is told the recording continues.
  */
+const clearStartupHandles = (
+  ctx: LiveProviderStartContext,
+  operationId: number,
+  controller: AbortController,
+): void => {
+  if (ctx.providerStartupRef.current?.operationId === operationId) {
+    ctx.providerStartupRef.current = null;
+  }
+  if (ctx.providerStartupAbortControllerRef.current === controller) {
+    ctx.providerStartupAbortControllerRef.current = null;
+  }
+};
+
+const reportLiveStartFailure = (
+  ctx: LiveProviderStartContext,
+  error: unknown,
+): void => {
+  if (!ctx.isCurrentStart()) {
+    ctx.cleanupStartedSession();
+    return;
+  }
+  const stillRecording = !ctx.isStopping();
+  getLogger().warning(
+    stillRecording
+      ? `Live provider startup failed; keeping the microphone open: ${error}`
+      : `Live provider startup failed as the recording stopped: ${error}`,
+  );
+  ctx.cleanupStartedSession();
+  if (stillRecording) {
+    ctx.sendPillStageText(null);
+  }
+  ctx.onLiveProviderUnavailable(error, stillRecording);
+};
+
 export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
   const {
     operationId,
@@ -91,11 +125,8 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
     isCurrentStart,
     cleanupStartedSession,
     replayStartupAudio,
-    onLiveProviderUnavailable,
     isStopping,
     sendPillStageText,
-    providerStartupRef,
-    providerStartupAbortControllerRef,
   } = ctx;
 
   return (async () => {
@@ -116,28 +147,9 @@ export const startLiveProviderRecording = (ctx: LiveProviderStartContext) => {
         sendPillStageText(null);
       }
     } catch (error) {
-      if (!isCurrentStart()) {
-        cleanupStartedSession();
-        return;
-      }
-      const stillRecording = !isStopping();
-      getLogger().warning(
-        stillRecording
-          ? `Live provider startup failed; keeping the microphone open: ${error}`
-          : `Live provider startup failed as the recording stopped: ${error}`,
-      );
-      cleanupStartedSession();
-      if (stillRecording) {
-        sendPillStageText(null);
-      }
-      onLiveProviderUnavailable(error, stillRecording);
+      reportLiveStartFailure(ctx, error);
     } finally {
-      if (providerStartupRef.current?.operationId === operationId) {
-        providerStartupRef.current = null;
-      }
-      if (providerStartupAbortControllerRef.current === controller) {
-        providerStartupAbortControllerRef.current = null;
-      }
+      clearStartupHandles(ctx, operationId, controller);
     }
   })();
 };
