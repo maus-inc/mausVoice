@@ -427,27 +427,7 @@ pub fn try_spawn_pill(
     pill_path: &std::path::Path,
     startup: &PillStartup,
 ) -> Result<PillSpawnTiming, PillFailure> {
-    let spawn_started = Instant::now();
-    log::info!("Spawning pill overlay from: {}", pill_path.display());
-
-    let (child, stdin, stdout) = spawn_pill_child(
-        pill_path,
-        crate::pill_position::saved_position_argument(app),
-    )?;
-    let spawn = spawn_started.elapsed();
-    if !startup.install_pending_child(child) {
-        return Err(PillFailure::Cancelled);
-    }
-
-    let ready_started = Instant::now();
-    let reader = match wait_for_ready(stdout, &startup.pending_child) {
-        Ok(reader) => reader,
-        Err(failure) => {
-            startup.stop_pending_child();
-            return Err(failure);
-        }
-    };
-    let ready = ready_started.elapsed();
+    let (stdin, reader, timing) = spawn_and_await_ready(app, pill_path, startup, "Spawning")?;
 
     // The child moves from the slot into the process while the slot is held, so
     // an exit either finds the child here or finds it published. A registration
@@ -473,10 +453,10 @@ pub fn try_spawn_pill(
 
     log::info!(
         "Native pill overlay is active (spawned in {:.1}s, ready in {:.1}s)",
-        spawn.as_secs_f64(),
-        ready.as_secs_f64()
+        timing.spawn.as_secs_f64(),
+        timing.ready.as_secs_f64()
     );
-    Ok(PillSpawnTiming { spawn, ready })
+    Ok(timing)
 }
 
 // ── Startup phase ───────────────────────────────────────────────────────
@@ -1039,8 +1019,41 @@ fn spawn_and_install_restart(
         ));
     }
 
+    let (stdin, reader, timing) = spawn_and_await_ready(app, pill_path, startup, "Restarting the")?;
+
+    let mut slot = startup.lock_pending();
+    let Some(child) = slot.take() else {
+        return Err(PillFailure::Cancelled);
+    };
+    let generation = pill.install_child(child, stdin);
+    drop(slot);
+
+    start_stdout_reader(app.clone(), reader, generation);
+    Ok(timing)
+}
+
+/// Spawns a pill child, parks it in the pending slot, and waits until it reports
+/// ready. The first spawn and a post-resume restart differ only in what they do
+/// with the child afterwards, so the handshake lives here once.
+///
+/// The child is left in the pending slot. The caller takes it while holding the
+/// slot lock and publishes it in the same critical section, so an exit either
+/// finds the child parked or finds it published.
+fn spawn_and_await_ready(
+    app: &tauri::AppHandle,
+    pill_path: &std::path::Path,
+    startup: &PillStartup,
+    verb: &str,
+) -> Result<
+    (
+        ChildStdin,
+        std::io::BufReader<std::process::ChildStdout>,
+        PillSpawnTiming,
+    ),
+    PillFailure,
+> {
     let spawn_started = Instant::now();
-    log::info!("Restarting the pill overlay from: {}", pill_path.display());
+    log::info!("{verb} pill overlay from: {}", pill_path.display());
     let (child, stdin, stdout) = spawn_pill_child(
         pill_path,
         crate::pill_position::saved_position_argument(app),
@@ -1060,15 +1073,7 @@ fn spawn_and_install_restart(
     };
     let ready = ready_started.elapsed();
 
-    let mut slot = startup.lock_pending();
-    let Some(child) = slot.take() else {
-        return Err(PillFailure::Cancelled);
-    };
-    let generation = pill.install_child(child, stdin);
-    drop(slot);
-
-    start_stdout_reader(app.clone(), reader, generation);
-    Ok(PillSpawnTiming { spawn, ready })
+    Ok((stdin, reader, PillSpawnTiming { spawn, ready }))
 }
 
 /// The stage a failure belongs to, so the log line names the part that failed.

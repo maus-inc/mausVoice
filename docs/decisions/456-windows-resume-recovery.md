@@ -148,3 +148,28 @@ boundary rather than adding a check.
   now has its own `repair_intent` mailbox, which the worker drains before any query, so a
   health query can only park beside it. `a_health_query_does_not_replace_a_parked_recovery`
   proves the order.
+
+## What runs on Windows, and what needs hardware (2026-12-26)
+
+The `rust-windows-gated` job on `windows-2022` runs `cargo test --lib` with the
+`platform::windows::` filter, so the pump's own tests execute on Windows. Added there:
+
+- `the_window_arms_the_display_subscription` creates the watcher's window class and a
+  window, registers `GUID_CONSOLE_DISPLAY_STATE` with `DEVICE_NOTIFY_WINDOW_HANDLE`, and
+  releases the handle. A rejected GUID or a wrong flag only logged an error at startup,
+  and nothing ever arrived to reveal it.
+- `the_payload_is_read_from_unaligned_bytes` and
+  `a_message_that_declares_no_data_is_not_read_past_its_header` build the message from
+  bytes at an odd address. The previous tests built an aligned `POWERBROADCAST_SETTING`,
+  which is the shape the message does not promise.
+- `the_pump_reports_each_power_event_it_receives`,
+  `a_display_that_comes_back_after_an_off_is_a_wake_signal` and
+  `a_display_that_blinks_is_not_a_wake_signal` send real messages to a real window and
+  assert the reported `ResumeSignal`. `report` records into a `cfg(test)` thread-local so
+  the assertion is on the signal the coordinator would receive.
+
+The boundary that stays: Windows suspending, hibernating or locking the machine, and the
+power manager emitting these messages because of it. No test can synthesize that, so
+`docs/windows-resume-manual-verification.md` keeps the hardware procedure, and the PR
+states that the hardware run has not happened rather than implying it has.
+

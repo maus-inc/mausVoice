@@ -217,6 +217,8 @@ mod imp {
     /// The coordinator owns deduplication and the recovery steps, so this can be
     /// called once per message without a second full recovery per wake.
     fn report(signal: ResumeSignal) {
+        #[cfg(test)]
+        tests::record_reported(signal);
         if let Some(handle) = current_app_handle().get() {
             note_signal(handle, signal);
         }
@@ -380,11 +382,42 @@ mod imp {
 
     #[cfg(test)]
     mod tests {
-        use super::{console_display_state, GUID_CONSOLE_DISPLAY_STATE};
-        use crate::platform::power_broadcast::{ConsoleDisplayPower, CONSOLE_DISPLAY_ON};
-        use windows::core::GUID;
-        use windows::Win32::Foundation::LPARAM;
-        use windows::Win32::System::Power::POWERBROADCAST_SETTING;
+        use super::{
+            console_display_state, DisplayPowerTracker, DISPLAY, GUID_CONSOLE_DISPLAY_STATE,
+            PBT_APMRESUMEAUTOMATIC, PBT_POWERSETTINGCHANGE, WM_POWERBROADCAST,
+            WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK,
+        };
+        use crate::platform::power_broadcast::{
+            console_display_state_guid_bytes, ConsoleDisplayPower, CONSOLE_DISPLAY_ON,
+            MIN_DISPLAY_OFF,
+        };
+        use crate::platform::resume::ResumeSignal;
+        use std::cell::RefCell;
+        use std::time::Duration;
+        use windows::core::{GUID, PCWSTR};
+        use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, WPARAM};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::System::Power::{
+            RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
+            POWERBROADCAST_SETTING,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, RegisterClassW, SendMessageW, UnregisterClassW,
+            HWND_DESKTOP, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW, WS_EX_NOACTIVATE,
+            WS_EX_TOOLWINDOW,
+        };
+
+        thread_local! {
+            static REPORTED: RefCell<Vec<ResumeSignal>> = const { RefCell::new(Vec::new()) };
+        }
+
+        pub(super) fn record_reported(signal: ResumeSignal) {
+            REPORTED.with(|reported| reported.borrow_mut().push(signal));
+        }
+
+        fn take_reported() -> Vec<ResumeSignal> {
+            REPORTED.with(|reported| std::mem::take(&mut *reported.borrow_mut()))
+        }
 
         const OTHER_SETTING: GUID = GUID::from_u128(0x00000000_0000_0000_0000_000000000000);
 
@@ -459,6 +492,222 @@ mod imp {
                 console_display_state(LPARAM(0)),
                 ConsoleDisplayPower::NoData,
             );
+        }
+
+        fn payload(data: u8, declared_length: u32) -> Vec<u8> {
+            let data_at = std::mem::offset_of!(POWERBROADCAST_SETTING, Data);
+            let length_at = std::mem::offset_of!(POWERBROADCAST_SETTING, DataLength);
+            let mut raw = vec![0u8; data_at + 1];
+            raw[..16].copy_from_slice(&console_display_state_guid_bytes());
+            raw[length_at..length_at + 4].copy_from_slice(&declared_length.to_ne_bytes());
+            raw[data_at] = data;
+            raw
+        }
+
+        /// A real window on the same class the watcher registers, so a message
+        /// travels the path the OS uses rather than a direct call to the handler.
+        struct TestWindow {
+            class: Vec<u16>,
+            hwnd: HWND,
+        }
+
+        impl TestWindow {
+            fn create(class_name: &str) -> Self {
+                let class: Vec<u16> = class_name
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(super::wndproc),
+                    hInstance: HINSTANCE(unsafe { GetModuleHandleW(None).unwrap_or_default().0 }),
+                    lpszClassName: PCWSTR(class.as_ptr()),
+                    ..Default::default()
+                };
+                assert_ne!(unsafe { RegisterClassW(&wc) }, 0, "RegisterClassW failed");
+                let name: Vec<u16> = "mausVoice lifecycle test"
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .collect();
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0),
+                        PCWSTR(class.as_ptr()),
+                        PCWSTR(name.as_ptr()),
+                        WINDOW_STYLE(0),
+                        0,
+                        0,
+                        0,
+                        0,
+                        Some(HWND_DESKTOP),
+                        None,
+                        None,
+                        None,
+                    )
+                }
+                .expect("CreateWindowExW failed");
+                Self { class, hwnd }
+            }
+        }
+
+        impl Drop for TestWindow {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = DestroyWindow(self.hwnd);
+                    let _ = UnregisterClassW(PCWSTR(self.class.as_ptr()), None);
+                }
+            }
+        }
+
+        /// The payload arrives as bytes: unaligned, and only `DataLength` bytes
+        /// long. Reading it through a `&POWERBROADCAST_SETTING` asserts an
+        /// alignment and a total size the message does not promise.
+        #[test]
+        fn the_payload_is_read_from_unaligned_bytes() {
+            for (data, expected) in [
+                (0u8, ConsoleDisplayPower::Off),
+                (CONSOLE_DISPLAY_ON as u8, ConsoleDisplayPower::On),
+            ] {
+                let payload = payload(data, std::mem::size_of::<u32>() as u32);
+                let mut shifted = vec![0u8; payload.len() + 1];
+                shifted[1..].copy_from_slice(&payload);
+                let unaligned = &shifted[1..];
+                assert_eq!(
+                    console_display_state(LPARAM(unaligned.as_ptr() as isize)),
+                    expected,
+                );
+            }
+        }
+
+        /// A message that declares no data has a header and nothing after it, so
+        /// the byte past the declared length must never be read.
+        #[test]
+        fn a_message_that_declares_no_data_is_not_read_past_its_header() {
+            let payload = payload(CONSOLE_DISPLAY_ON as u8, 0);
+            let header_only = &payload[..std::mem::offset_of!(POWERBROADCAST_SETTING, Data)];
+            assert_eq!(
+                console_display_state(LPARAM(header_only.as_ptr() as isize)),
+                ConsoleDisplayPower::NoData,
+            );
+        }
+
+        /// The two subscriptions the pump arms, armed on the OS. A GUID the power
+        /// manager rejects, or a device-notify flag that does not match the
+        /// handle, leaves the watcher subscribed to nothing with only a log line
+        /// to say so, and no message would ever arrive to reveal it.
+        #[test]
+        fn the_window_arms_the_display_subscription() {
+            let window = TestWindow::create("MausVoiceLifecycleTestSubscribe");
+            let handle = unsafe {
+                RegisterPowerSettingNotification(
+                    HANDLE(window.hwnd.0),
+                    &GUID_CONSOLE_DISPLAY_STATE,
+                    super::DEVICE_NOTIFY_WINDOW_HANDLE,
+                )
+            }
+            .expect("the power manager rejected the console display subscription");
+            assert_ne!(handle.0, 0, "registration returned an empty handle");
+            assert!(
+                unsafe { UnregisterPowerSettingNotification(handle) }.is_ok(),
+                "the handle could not be released, so the watcher would leak its subscription"
+            );
+        }
+
+        /// Every power event the pump handles, delivered through a real window:
+        /// the OS routes the message to the handler, and the handler reports the
+        /// signal the coordinator acts on. What a real suspend adds on top is the
+        /// OS sending these messages, which no test can produce.
+        #[test]
+        fn the_pump_reports_each_power_event_it_receives() {
+            let window = TestWindow::create("MausVoiceLifecycleTestPump");
+            take_reported();
+
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_POWERBROADCAST,
+                    Some(WPARAM(PBT_APMRESUMEAUTOMATIC)),
+                    None,
+                );
+            }
+            assert_eq!(
+                take_reported(),
+                vec![ResumeSignal::ApmResume],
+                "an APM resume did not reach the coordinator",
+            );
+
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_WTSSESSION_CHANGE,
+                    Some(WPARAM(WTS_SESSION_UNLOCK as usize)),
+                    None,
+                );
+            }
+            assert_eq!(
+                take_reported(),
+                vec![ResumeSignal::SessionUnlock],
+                "an unlock did not reach the coordinator",
+            );
+        }
+
+        #[test]
+        fn a_display_that_comes_back_after_an_off_is_a_wake_signal() {
+            let window = TestWindow::create("MausVoiceLifecycleTestWake");
+            take_reported();
+            DISPLAY.with(|display| *display.borrow_mut() = DisplayPowerTracker::default());
+
+            let off = payload(0, std::mem::size_of::<u32>() as u32);
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_POWERBROADCAST,
+                    Some(WPARAM(PBT_POWERSETTINGCHANGE)),
+                    Some(LPARAM(off.as_ptr() as isize)),
+                );
+            }
+            assert!(
+                take_reported().is_empty(),
+                "the display going off is not a wake",
+            );
+
+            std::thread::sleep(MIN_DISPLAY_OFF + Duration::from_millis(50));
+
+            let on = payload(CONSOLE_DISPLAY_ON as u8, std::mem::size_of::<u32>() as u32);
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_POWERBROADCAST,
+                    Some(WPARAM(PBT_POWERSETTINGCHANGE)),
+                    Some(LPARAM(on.as_ptr() as isize)),
+                );
+            }
+            assert_eq!(
+                take_reported(),
+                vec![ResumeSignal::DisplayOn],
+                "a display that was off for longer than the minimum did not report a wake",
+            );
+        }
+
+        /// A display blink is not a wake, and a redundant "still on" is not one
+        /// either. Both used to start a full recovery per message.
+        #[test]
+        fn a_display_that_blinks_is_not_a_wake_signal() {
+            let window = TestWindow::create("MausVoiceLifecycleTestBlink");
+            take_reported();
+            DISPLAY.with(|display| *display.borrow_mut() = DisplayPowerTracker::default());
+
+            for data in [0u8, CONSOLE_DISPLAY_ON as u8] {
+                let payload = payload(data, std::mem::size_of::<u32>() as u32);
+                unsafe {
+                    SendMessageW(
+                        window.hwnd,
+                        WM_POWERBROADCAST,
+                        Some(WPARAM(PBT_POWERSETTINGCHANGE)),
+                        Some(LPARAM(payload.as_ptr() as isize)),
+                    );
+                }
+            }
+            assert!(take_reported().is_empty(), "a blink produced a wake signal",);
         }
     }
 }

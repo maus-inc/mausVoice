@@ -1,9 +1,25 @@
 # Manual verification of resume recovery on Windows
 
-Issue #456 requires a person with Windows hardware to run this. Nothing in this
-repository proves Windows sleep, hibernation or lock recovery, because the tests and the
-review of #456 ran on Linux. Compilation of the Windows-gated code by the
-`rust-windows-gated` job is not recovery evidence either.
+Issue #456 requires a person with Windows hardware to run this. The automated coverage
+stops at the OS boundary, and this procedure covers the part past it.
+
+The `rust-windows-gated` job on `windows-2022` executes the pump's own tests, so those
+run against Windows and not against a Linux reimplementation. They prove:
+
+- the subscription is accepted by the power manager
+  (`the_window_arms_the_display_subscription`),
+- an unaligned, `DataLength`-bounded `PBT_POWERSETTINGCHANGE` payload decodes correctly
+  (`the_payload_is_read_from_unaligned_bytes`,
+  `a_message_that_declares_no_data_is_not_read_past_its_header`),
+- a real window routes an APM resume, a session unlock and a display wake to the signals
+  the coordinator acts on, and a display blink to no signal at all
+  (`the_pump_reports_each_power_event_it_receives`,
+  `a_display_that_comes_back_after_an_off_is_a_wake_signal`,
+  `a_display_that_blinks_is_not_a_wake_signal`).
+
+What no test can produce is Windows suspending the machine, hibernating it, or locking
+the session, and the OS delivering those messages as a result. That delivery, the hook
+teardown it causes, and the device reacquire it forces are what this procedure checks.
 
 Run this against an installed build from CI, not a local debug binary, so the pill
 sidecar and the transcription binaries are the ones a user gets.
