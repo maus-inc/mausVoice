@@ -7,14 +7,16 @@ import { PROVIDER_LOGOS, type ProviderLogoId } from "./ProviderLogos";
  * Which artwork identifies a provider, per scheme where one file cannot do both.
  *
  * `both` is used on either surface. `light` / `dark` override it where one
- * rendering of a mark sinks into one of the two surfaces. Two providers need
- * that, and neither may be recoloured to avoid it:
+ * rendering of a mark sinks into one of the two surfaces. Three providers need
+ * that, and none may be recoloured to avoid it:
  *
  * - **OpenRouter** publishes a violet mark (`#7624f4`) that measures 2.87:1 on
  *   the onyx surface — under the 3:1 floor for a graphic — so the onyx surface
  *   gets the same silhouette in the text ink.
  * - **Gladia** publishes one markup in navy and one in white, which is exactly
  *   the positive/reversed pair a two-scheme app needs.
+ * - **Speechmatics** publishes its ring in white beside a dark header and in
+ *   dark teal beside the light surfaces, so the pair is theirs as well.
  *
  * Providers absent from this map have no published mark this project could
  * verify (see the asset README), so they render nothing rather than a stand-in
@@ -41,6 +43,8 @@ const ARTWORK: Partial<
   ollama: { both: "ollama" },
   openai: { both: "openai" },
   openrouter: { light: "openrouter", dark: "openrouter-mono" },
+  soniox: { both: "soniox" },
+  speechmatics: { light: "speechmatics", dark: "speechmatics-dark" },
   xai: { both: "xai" },
 };
 

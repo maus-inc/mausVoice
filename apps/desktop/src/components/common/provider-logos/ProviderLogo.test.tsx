@@ -89,6 +89,8 @@ const PAIRED = [
   "gladia-dark.svg",
   "openrouter.svg",
   "openrouter-mono.svg",
+  "speechmatics.svg",
+  "speechmatics-dark.svg",
 ];
 const surfacesOf = (file: string) =>
   PAIRED.includes(file) ? [isOnOnyx(file) ? ONYX : LIGHT] : [LIGHT, ONYX];
@@ -297,6 +299,7 @@ describe("ProviderLogo", () => {
       "aldea",
       "speaches",
       "openai-compatible",
+      "custom-websocket",
     ] as const) {
       expect(hasProviderLogo(provider)).toBe(false);
       render(createElement(ProviderLogo, { provider }));
@@ -333,6 +336,31 @@ describe("ProviderLogo", () => {
     );
   });
 
+  it("draws Speechmatics' dark teal ring on the light surface", () => {
+    render(createElement(ProviderLogo, { provider: "speechmatics" }));
+    expect(container.querySelector("svg")?.getAttribute("fill")).toBe(
+      "#0d3c48",
+    );
+  });
+
+  it("swaps Speechmatics for the white ring on the dark surface", () => {
+    // The pair exists because the teal ring sinks into onyx; pointing both
+    // entries at the light file is the regression this catches.
+    renderOnDarkSurface(
+      createElement(ProviderLogo, { provider: "speechmatics" }),
+    );
+    expect(container.querySelector("svg")?.getAttribute("fill")).toBe(
+      "#FFFFFF",
+    );
+  });
+
+  it("inherits the surrounding ink for Soniox, whose mark is black-only", () => {
+    render(createElement(ProviderLogo, { provider: "soniox" }));
+    expect(container.querySelector("svg")?.getAttribute("fill")).toBe(
+      "currentColor",
+    );
+  });
+
   it("draws OpenRouter's published violet on the light surface", () => {
     render(createElement(ProviderLogo, { provider: "openrouter" }));
     expect(container.querySelector("path")?.getAttribute("fill")).toBe(
@@ -361,14 +389,7 @@ describe("ProviderLogo", () => {
     // These providers have no verifiable artwork; the list is pinned so adding
     // a provider without artwork is a deliberate edit to this test.
     expect(missing.sort()).toEqual(
-      [
-        "aldea",
-        "custom-websocket",
-        "openai-compatible",
-        "speaches",
-        "soniox",
-        "speechmatics",
-      ].sort(),
+      ["aldea", "custom-websocket", "openai-compatible", "speaches"].sort(),
     );
   });
 });
