@@ -529,7 +529,17 @@ const splitJob = (jobBody) => {
 const undashStep = (step, keyIndent) =>
   step.replace(/^ *-\s+/, " ".repeat(keyIndent));
 
-const readsSecret = (text, secret) => text.includes(`secrets.${secret}`);
+/**
+ * Whether `text` reads the secret, in either spelling the Actions expression language allows.
+ *
+ * `text.includes("secrets.NAME")` was blind to `secrets['NAME']`, which reads the same secret.
+ * Measured before this change, a fork-unguarded job reading `secrets['GROQ_API_KEY']` passed the
+ * gate that exists to reject it.
+ */
+const readsSecret = (text, secret) =>
+  new RegExp(
+    `secrets\\s*(?:\\.${secret}\\b|\\[\\s*['"]${secret}['"]\\s*\\])`,
+  ).test(text);
 
 /**
  * Whether `job` is really gated, rather than merely mentioning the guard.
@@ -576,7 +586,7 @@ const jobIsForkGated = (jobBody, secret) => {
 const assertSecretsStayInsideTheGuardedJob = (workflowText, secret) => {
   const jobs = workflowJobs(workflowText);
   assert.ok(jobs.length > 0, "the workflow must declare at least one job");
-  const readers = jobs.filter((job) => job.body.includes(`secrets.${secret}`));
+  const readers = jobs.filter((job) => readsSecret(job.body, secret));
   assert.ok(readers.length > 0, `the workflow must still read ${secret}`);
   for (const { name, body } of readers) {
     assert.ok(
@@ -2259,6 +2269,36 @@ describe("PR28 workflow and public-asset contracts", () => {
     // with the guard in a trailing comment is the exact bypass class the job was opened to close,
     // and the real workflow puts a comment above its `if:`, which makes the trailing spelling the
     // natural next one to try.
+    // The expression language reaches the same secret through `secrets['NAME']`. The gate used
+    // to look for the dotted spelling alone, so a fork-unguarded job that read the bracket form
+    // was accepted. Measured before this change, this exact workflow passed.
+    describe("a bracket secret read is a secret read", () => {
+      it("rejects an ungated job reading the secret by bracket lookup", () => {
+        const workflow = job(
+          "provider",
+          y("    steps:", "      - run: echo ${{ secrets['GROQ_API_KEY'] }}"),
+        );
+        assert.throws(
+          () => assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
+          /fork guard/,
+        );
+      });
+
+      it("accepts a gated job reading the secret by bracket lookup", () => {
+        const workflow = job(
+          "provider",
+          y(
+            "    if: github.event.pull_request.head.repo.full_name == github.repository",
+            "    steps:",
+            "      - run: echo ${{ secrets['GROQ_API_KEY'] }}",
+          ),
+        );
+        assert.doesNotThrow(() =>
+          assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
+        );
+      });
+    });
+
     describe("a guard hidden in a trailing comment is not a guard", () => {
       it("rejects a job-level if whose condition is always() and whose guard is a comment", () => {
         const workflow = job(

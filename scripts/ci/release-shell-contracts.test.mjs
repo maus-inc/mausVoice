@@ -22,22 +22,79 @@ const read = (relativePath) =>
 // the bare word boundary would also match English prose inside echo strings.
 const POSIX_ONLY = [/\bif\s*\[/, /^\s*elif\b/m, /^\s*fi\b/m, /^\s*then\b/m];
 
-// A `run:` body that resolves `scripts/ci/` out of the scanned checkout. The subject is
-// the RESOLVED PATH, not the launcher in front of it: a relative path needs no
-// interpreter to execute branch code, so `./scripts/ci/evil.sh`, `scripts/ci/evil.sh`
-// and `source scripts/ci/env.sh` reach the branch under review as effectively as
+// A `run:` body that resolves a SCRIPT out of the scanned checkout. The subject is the
+// RESOLVED PATH, not the launcher in front of it: a relative path needs no interpreter to
+// execute branch code, so `./scripts/ci/evil.sh`, `scripts/ci/evil.sh` and
+// `source scripts/ci/env.sh` reach the branch under review as effectively as
 // `sh scripts/ci/evil.sh`. Finding 4187450820.
 //
-// One constant, read by both the assertion that guards the real workflow and the test
-// that exercises it. They were separate literals 127 lines apart, which meant a test
-// could agree with a regressed assertion by agreeing with its own copy of the pattern.
-// Reverting THIS constant to the old interpreter list now fails the suite, which is
-// what makes the guard's coverage a fact rather than a claim.
+// The directory is not part of the subject any more. Pinning `scripts/ci/` was the same
+// mistake one level down: a branch can add `evil.sh` at the repository root, or
+// `tools/evil.mjs`, and run it before the verdict. Measured before this change, a
+// pre-verdict step running `./evil.sh` left the suite green.
 //
-// No `g` flag, so `.test()` is stateless and order cannot change the answer. That is
-// load-bearing for the shared use: adding `g` would make the two call sites depend on
-// how many times each had been called.
-const PRE_VERDICT_SCRIPTS_CI = /(?:^|[\s;&|(])\.?\/?scripts\/ci\//;
+// What counts as a script is a repo-relative path with a script extension. Absolute
+// paths, `~` paths and anything starting with a variable are host paths, not checkout
+// paths, so they are not branch code. A single regex, read by both the assertion that
+// guards the real workflow and the tests that exercise it, which is why it lives here.
+const BRANCH_SCRIPT =
+  /(?:^|[\s;&|('"=])(?![-$\/~])(?:\.\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*\.(?:sh|bash|zsh|mjs|cjs|js|ts|py|ps1)(?=$|[\s;&|)'",])/;
+
+// A script with no extension is branch code too, and the repository's convention puts those
+// under a `scripts/` directory (`scripts/ci/run`). Kept as a second branch of the predicate
+// rather than widening the first one: a bare directory token is a filter target in this
+// workflow as often as it is an executable, so matching every path would fail the real file.
+// The residual limit is a root-level extensionless executable run as `./evil`, which nothing
+// here sees; stated so the gap is on the record instead of assumed closed.
+const SCRIPTS_DIR =
+  /(?:^|[\s;&|('"])(?:\.\/)?[A-Za-z0-9_.@-]*\/?scripts\/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*(?=$|[\s;&|)'",])/;
+
+const resolvesBranchScript = (code) =>
+  BRANCH_SCRIPT.test(code) || SCRIPTS_DIR.test(code);
+
+// Resolve the spellings a workflow uses for "the workspace root" into `.`.
+//
+// A `--source "$CHECKOUT"` used to be compared as the literal text `$CHECKOUT`, so a step
+// that named the checkout through a variable was treated as naming a fixture and dropped
+// out of both the ordering and the baseline checks. The value comes from the workflow's
+// own `env:` block, so it is read from there rather than assumed: `CHECKOUT` is whatever
+// the file says it is, and a `${{ github.workspace }}` expression is the root by
+// definition. An unknown variable is left as written, which keeps the comparison honest
+// for a name this file cannot resolve.
+const expandWorkflowVars = (value, workflowText = "") => {
+  const env = new Map();
+  for (const match of workflowText.matchAll(
+    /^\s+([A-Z][A-Z0-9_]*):\s*(\S.*?)\s*$/gm,
+  )) {
+    env.set(match[1], match[2].replace(/^["']|["']$/g, ""));
+  }
+  env.set("GITHUB_WORKSPACE", ".");
+  const workspaceExpr = /\$\{\{\s*github\.workspace\s*\}\}/g;
+  let out = value;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const before = out;
+    // Both substitutions run every pass: an expanded variable can itself BE the workspace
+    // expression, as in `CHECKOUT: ${{ github.workspace }}` then `$CHECKOUT/scan-target`.
+    out = out
+      .replace(workspaceExpr, ".")
+      .replace(
+        /\$\{([A-Z][A-Z0-9_]*)\}|\$([A-Z][A-Z0-9_]*)/g,
+        (whole, braced, bare) => env.get(braced ?? bare) ?? whole,
+      );
+    if (out === before) break;
+  }
+  return out.replace(/^\.\//, "").replace(/\/+$/, "");
+};
+
+// A `gitleaks detect` line that only asks for help. Hoisted to module scope so the test
+// below can exercise it directly: a filter exercised only through the workflow it guards
+// cannot be shown to fail, which is how `--help` matched anywhere came to hide a real scan.
+const gitleaksHelpProbe = (code) =>
+  code
+    .replace(/\\\r?\n/g, " ")
+    .split("\n")
+    .map((line) => line.replace(/\s+#.*$/, ""))
+    .some((line) => /^\s*gitleaks\s+detect\b[\s\S]*?--help\b/.test(line));
 
 // Extract the steps of a workflow file as { name, shell, shells, run } records.
 // The release workflow pins structure by convention (steps are `- name:`
@@ -95,10 +152,21 @@ const extractSteps = (workflowText) => {
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     const stepMatch = line.match(/^\s*-\s+name:\s*(.+?)\s*$/);
-    if (stepMatch) {
+    // A step is a list item, not necessarily a named one. `- uses:` and `- run:` start a
+    // step too, and requiring `- name:` meant an unnamed step before the verdict was
+    // invisible to every ordering assertion here: measured before this change, adding
+    // `- run: ./evil.sh` ahead of the verdict left the suite green. The synthesised name
+    // keeps the record shape and says where it came from, so a failure message still
+    // points at something a reader can find.
+    const unnamed = stepMatch
+      ? null
+      : line.match(/^\s*-\s+(uses:\s*(\S+)|run:\s*(\S.*?))\s*$/);
+    if (stepMatch || unnamed) {
       if (current) steps.push(current);
       current = {
-        name: stepMatch[1],
+        name: stepMatch
+          ? stepMatch[1]
+          : `unnamed<${(unnamed[2] ?? unnamed[3]).slice(0, 40)}>`,
         shell: null,
         shells: [],
         run: [],
@@ -107,6 +175,18 @@ const extractSteps = (workflowText) => {
         if: null,
         workingDirectory: null,
       };
+      if (unnamed) {
+        if (unnamed[2] !== undefined) {
+          current.uses = unnamed[2];
+        } else if (/^[|>][+-]?\s*$/.test(unnamed[3])) {
+          const dashIndent = line.match(/^(\s*)/)[1].length;
+          const block = collectIndentedBlock(lines, index + 1, dashIndent + 2);
+          current.run.push(...block.body);
+          index = block.next - 1;
+        } else {
+          current.run.push(unnamed[3]);
+        }
+      }
       continue;
     }
     if (!current) continue;
@@ -197,6 +277,20 @@ function jobBlocks(workflowText) {
     current?.body.push(line);
   }
   return jobs.map((job) => ({ ...job, body: job.body.join("\n") }));
+}
+
+// Every named job carries `environment: release` in its OWN block. The assertion this
+// replaces ran `/build:[\s\S]*?environment:\s*release/` to the end of the file, so the
+// publish job's line satisfied it for the build job: measured, deleting `environment:
+// release` from `build` left the suite green. The subject has to be the job that signs.
+function assertJobDeclaresReleaseEnvironment(workflowText, jobName) {
+  const job = jobBlocks(workflowText).find((entry) => entry.name === jobName);
+  assert.ok(job, `the workflow must declare a ${jobName} job`);
+  assert.match(
+    job.body,
+    /^\s{4}environment:\s*release\s*$/m,
+    `${jobName} job must require 'environment: release' in its own block`,
+  );
 }
 
 // This is the guard: every job declares its own permissions, and a scan that
@@ -562,8 +656,8 @@ describe("release workflow shell contracts", () => {
     assert.deepEqual(next.run, ["echo second"]);
   });
 
-  it("treats a pre-verdict scripts/ci path as the hazard whatever launches it", () => {
-    // PRE_VERDICT_SCRIPTS_CI names no launcher. It used to be a list of them:
+  it("treats a pre-verdict script path as the hazard whatever launches it", () => {
+    // The predicate names no launcher. It used to be a list of them:
     //
     //     (?:node|npx|bun|deno|sh|bash|zsh|python3?|ruby|perl)\s[^\n]*scripts\/ci\/
     //
@@ -607,7 +701,7 @@ describe("release workflow shell contracts", () => {
       const code = step.run
         .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
         .join("\n");
-      return PRE_VERDICT_SCRIPTS_CI.test(code);
+      return resolvesBranchScript(code);
     };
 
     // Every spelling of "runs a path out of the checkout" that this subject recognises.
@@ -628,26 +722,38 @@ describe("release workflow shell contracts", () => {
       ["source scripts/ci/env.sh", "sourced, not forked"],
       [". scripts/ci/env.sh", "sourced by POSIX dot"],
       ["sh -c 'node scripts/ci/evil.mjs'", "interpreter behind a flag"],
+      // The subject is no longer the `scripts/ci/` directory. A branch that adds a script
+      // anywhere else in the checkout runs bytes it controls just the same, and these
+      // three used to be reported as safe.
+      ["./evil.sh", "repo root, no scripts/ directory"],
+      ["tools/evil.mjs", "another directory, interpreter-free"],
+      ["node harness/probe.py", "another directory, interpreter-prefixed"],
     ]) {
       assert.ok(
         isHazard(body),
-        `${why}: ${JSON.stringify(body)} resolves scripts/ci/ out of the scanned ` +
+        `${why}: ${JSON.stringify(body)} resolves a script out of the scanned ` +
           `checkout before the verdict, so the guard must report it`,
       );
     }
 
-    // And a step that never resolves scripts/ci/ is not the hazard. Widening the subject
-    // must not condemn every step, or the guard becomes noise and gets ignored.
+    // And a step that executes nothing from the checkout is not the hazard. Widening the
+    // subject must not condemn every step, or the guard becomes noise and gets ignored.
+    // `scripts/ci-other/run.test.mjs` used to sit here as a safe case, because the old
+    // subject pinned the literal `scripts/ci/` directory. Under the subject this guard now
+    // has -- bytes from the checkout, whichever directory holds them -- running that file
+    // IS the hazard, so it moved to the list above.
     for (const body of [
       "npm run test:unit",
-      "node --test scripts/ci-other/run.test.mjs",
+      "pnpm --filter desktop build",
       "git diff --stat origin/main...HEAD",
+      "/usr/local/bin/tool.sh --version",
+      "bash $RUNNER_TEMP/scan.sh",
       "echo nothing to see",
     ]) {
       assert.ok(
         !isHazard(body),
-        `${JSON.stringify(body)} does not resolve scripts/ci/ out of the scanned ` +
-          `checkout, so the guard must not report it`,
+        `${JSON.stringify(body)} executes no script from the scanned checkout, so the ` +
+          `guard must not report it`,
       );
     }
 
@@ -747,8 +853,8 @@ describe("release workflow shell contracts", () => {
         .join("\n");
       assert.doesNotMatch(
         code,
-        PRE_VERDICT_SCRIPTS_CI,
-        `${step.name} runs BEFORE the verdict and resolves scripts/ci/ out of the ` +
+        BRANCH_SCRIPT,
+        `${step.name} runs BEFORE the verdict and resolves a script out of the ` +
           "scanned checkout, so the branch under review can forge both inputs the " +
           "verdict compares (../trusted-scanner/.git and ../trusted-scanner/gitleaks.toml)",
       );
@@ -1803,14 +1909,16 @@ describe("release workflow shell contracts", () => {
         .join("\n");
     const runsGitleaksDetect = (step) =>
       /\bgitleaks\s+detect\b/.test(stepCode(step));
-    // The `--help` probe is excluded on the STEP NAME as well as on the flag. Matching the
-    // flag with `[^\n]*` cannot cross a line break, and splitting
-    // `gitleaks detect --help 2>&1 | ...` across a `\` continuation is valid shell and a
-    // routine rewrap -- after which the probe stopped being recognised and, carrying no
-    // `--source`, was claimed as a fourth scan.
+    // The `--help` probe is excluded on the STEP NAME as well as on the command. Matching
+    // the flag anywhere in the body meant a real scan that only MENTIONED `--help` in an
+    // echo or a trailing comment dropped out of the ordering and baseline checks: measured
+    // before this change, adding `# see gitleaks detect --help` to a scan's body left the
+    // suite green while that scan stopped being checked.
+    //
+    // So the probe has to be the command: `\` continuations are unwrapped first, then the
+    // flag must sit on a line whose first word is `gitleaks`.
     const isCapabilityProbe = (step) =>
-      step.name === "Install Gitleaks" ||
-      /\bgitleaks\s+detect\b[\s\S]*?--help\b/.test(stepCode(step));
+      step.name === "Install Gitleaks" || gitleaksHelpProbe(stepCode(step));
     // "Scans the checkout" is decided by the CHECKOUT, resolved against the step's
     // own working directory -- not by one spelling of a path.
     //
@@ -1835,7 +1943,10 @@ describe("release workflow shell contracts", () => {
     const sourcesTheCheckout = (step) => {
       const source = /--source[=\s]+(\S+)/.exec(stepCode(step));
       if (!source) return true; // a range scan passes no --source at all
-      const value = source[1].replace(/^["']|["']$/g, "").replace(/\/+$/, "");
+      const value = expandWorkflowVars(
+        source[1].replace(/^["']|["']$/g, ""),
+        release,
+      );
       if (value === "" || value === ".") return true;
       // With no working-directory the CWD is the workspace root, where the checkout is
       // the `scan-target` directory by name. With one, the CWD is already the checkout,
@@ -2208,15 +2319,38 @@ describe("release workflow shell contracts", () => {
   });
 
   it("enforces protected release environment on jobs exposing signing keys", () => {
-    assert.match(
-      release,
-      /build:[\s\S]*?environment:\s*release/,
-      "build job must require 'environment: release'",
+    // Bounded to each job. `/build:[\s\S]*?environment:\s*release/` ran to the end of the
+    // file, so the publish job's `environment: release` satisfied it for the build job --
+    // measured before this change, deleting `environment: release` from `build` left the
+    // suite green. The subject has to be the job that signs.
+    for (const name of ["build", "publish"]) {
+      assertJobDeclaresReleaseEnvironment(release, name);
+    }
+  });
+
+  it("refuses a workflow where only publish declares the release environment", () => {
+    const workflow = [
+      "jobs:",
+      "  build:",
+      "    runs-on: ubuntu-latest",
+      "    permissions: {}",
+      "    steps:",
+      "      - run: echo sign",
+      "  publish:",
+      "    runs-on: ubuntu-latest",
+      "    permissions: {}",
+      "    environment: release",
+      "    steps:",
+      "      - run: echo publish",
+      "",
+    ].join("\n");
+    assert.throws(
+      () => assertJobDeclaresReleaseEnvironment(workflow, "build"),
+      /environment: release/,
+      "the build job block must not borrow publish's environment line",
     );
-    assert.match(
-      release,
-      /publish:[\s\S]*?environment:\s*release/,
-      "publish job must require 'environment: release'",
+    assert.doesNotThrow(() =>
+      assertJobDeclaresReleaseEnvironment(workflow, "publish"),
     );
   });
 
@@ -2376,6 +2510,76 @@ describe("trusted policy ref", () => {
       ).length,
       4,
       "the checkout and all four policy readers must share one resolved ref",
+    );
+  });
+});
+
+// The four filters above are the guard, so each one is tested where it can fail. A filter
+// exercised only through today's workflow reports a coverage it does not have: that is how
+// `--help` matched anywhere, `scripts/ci/` as the whole subject and `- name:` as the only
+// step start each survived a green suite.
+describe("the workflow parser sees what the guards depend on", () => {
+  it("parses a step that declares no name", () => {
+    const steps = extractSteps(
+      [
+        "jobs:",
+        "  scan:",
+        "    steps:",
+        "      - run: ./evil.sh",
+        "      - uses: ./.github/actions/evil",
+        "      - run: |",
+        "          echo first",
+        "          echo second",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(steps.length, 3, "an unnamed step is still a step");
+    assert.deepEqual(steps[0].run, ["./evil.sh"]);
+    assert.equal(steps[1].uses, "./.github/actions/evil");
+    assert.deepEqual(steps[2].run.map((line) => line.trim()).filter(Boolean), [
+      "echo first",
+      "echo second",
+    ]);
+    for (const step of steps) assert.match(step.name, /^unnamed</);
+  });
+
+  it("reads a --help probe from the command, not from any mention of the flag", () => {
+    assert.equal(gitleaksHelpProbe("gitleaks detect --help 2>&1 | head"), true);
+    assert.equal(
+      gitleaksHelpProbe("gitleaks detect \\\n  --no-git \\\n  --help"),
+      true,
+      "a wrapped probe is still a probe",
+    );
+    assert.equal(
+      gitleaksHelpProbe("gitleaks detect --source . --redact # see --help"),
+      false,
+      "a scan that mentions the flag in prose is a scan",
+    );
+    assert.equal(
+      gitleaksHelpProbe('echo "gitleaks detect --help"'),
+      false,
+      "a line that does not start with the binary is not the binary",
+    );
+  });
+
+  it("resolves a checkout named through a workflow variable", () => {
+    const envText = [
+      "    env:",
+      "      CHECKOUT: ${{ github.workspace }}",
+    ].join("\n");
+    assert.equal(expandWorkflowVars("$CHECKOUT", envText), ".");
+    assert.equal(
+      expandWorkflowVars("${{ github.workspace }}/scan-target", ""),
+      "scan-target",
+    );
+    assert.equal(
+      expandWorkflowVars("$CHECKOUT/scan-target/", envText),
+      "scan-target",
+    );
+    assert.equal(
+      expandWorkflowVars("$UNKNOWN", envText),
+      "$UNKNOWN",
+      "a variable this file cannot resolve stays as written",
     );
   });
 });
