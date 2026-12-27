@@ -51,6 +51,7 @@ import { useElevationStartupReady } from "../../hooks/elevation.hooks";
 import { useIntervalAsync, useKeyDownHandler } from "../../hooks/helper.hooks";
 import { useHotkeyFire } from "../../hooks/hotkey.hooks";
 import { useStreamWithSideEffects } from "../../hooks/stream.hooks";
+import { useDesktopRecovery } from "../../hooks/desktop-recovery.hooks";
 import { useTauriListen } from "../../hooks/tauri.hooks";
 import { useToastAction } from "../../hooks/toast.hooks";
 import { detectLocale } from "../../i18n";
@@ -63,10 +64,6 @@ import {
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { AuthUser } from "../../types/auth.types";
 import { OverlayPhase } from "../../types/overlay.types";
-import {
-  DESKTOP_RECOVERY_EVENT,
-  type DesktopRecoveryPayload,
-} from "../../utils/desktop-lifecycle";
 import {
   buildAnalyticsIdentity,
   buildFirstTouchProperties,
@@ -83,11 +80,6 @@ import {
   ensurePillGeometry,
   setPillGeometry,
 } from "../../utils/composer.utils";
-import {
-  forgetNativePillAvailability,
-  pillRecoveryLostSurface,
-  pillRecoveryReplacedProcess,
-} from "../../utils/native-pill.utils";
 import { getIsDevMode, isWindows } from "../../utils/env.utils";
 import {
   ADD_TO_DICTIONARY_HOTKEY,
@@ -514,33 +506,7 @@ export const AppSideEffects = () => {
   // cycles of the keyboard listener from here. This listener only records the
   // outcome, so the renderer log a diagnostic report is built from can say which
   // subsystem failed and how long it took.
-  useTauriListen<DesktopRecoveryPayload>(DESKTOP_RECOVERY_EVENT, (payload) => {
-    if (pillRecoveryLostSurface(payload.steps)) {
-      forgetNativePillAvailability();
-    }
-    if (pillRecoveryReplacedProcess(payload.steps)) {
-      // The replacement process started without the assistant state the old one
-      // held, and the overlay sync only sends on a slice change.
-      produceAppState((draft) => {
-        draft.pillResyncRevision += 1;
-      });
-    }
-    const steps = payload.steps
-      .map(
-        (step) =>
-          `${step.subsystem}=${step.outcome} (${step.detail}, ${step.duration_ms}ms)`,
-      )
-      .join("; ");
-    if (payload.status === "recovered") {
-      getLogger().info(
-        `Desktop recovery episode ${payload.episode} recovered in ${payload.duration_ms}ms: ${steps}`,
-      );
-      return;
-    }
-    getLogger().warning(
-      `Desktop recovery episode ${payload.episode} ended ${payload.status} in ${payload.duration_ms}ms: ${steps}`,
-    );
-  });
+  useDesktopRecovery();
 
   useTauriListen<RemoteFinalTextReceivedPayload & { receiptEvent?: string }>(
     "remote_final_text_received",
