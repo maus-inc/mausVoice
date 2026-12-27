@@ -1,4 +1,4 @@
-import { MAX_TRANSCRIPT_CHARACTERS } from "../sessions/streaming-session.utils";
+import { MAX_TRANSCRIPT_CHARACTERS } from "../sessions/streaming-limits";
 import { Nullable } from "@maus-inc/types";
 import { batchAsync } from "@maus-inc/utilities";
 import {
