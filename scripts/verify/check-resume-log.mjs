@@ -169,9 +169,7 @@ const evidenceDeadline = (episode, subsystem) =>
   stepIndexes(episode, subsystem)[0] ?? episode.lines.length - 1;
 
 const appearsBefore = (episode, pattern, index) =>
-  index === undefined
-    ? false
-    : detailIndexes(episode, pattern).some((at) => at < index);
+  detailIndexes(episode, pattern).some((at) => at < index);
 
 const problem = (rule, episode, message) => ({
   rule,
@@ -192,13 +190,14 @@ const statusProblems = (episode) =>
 
 const keyboardProblems = (episode) => {
   const attempts = stepIndexes(episode, "keyboard");
+  if (attempts.length < 2) return [];
   const between = appearsBetween(
     episode,
     RECHECK,
     attempts[0],
     attempts[attempts.length - 1],
   );
-  if (attempts.length < 2 || between) return [];
+  if (between) return [];
   return [
     problem(
       "second-keyboard-without-recheck",
