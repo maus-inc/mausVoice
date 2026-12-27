@@ -5,6 +5,7 @@ use chacha20poly1305::{
 };
 use rand::{rngs::OsRng, RngCore};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use url::Url;
 
@@ -20,7 +21,91 @@ const LEGACY_VOQUILL_SALT_LEN: usize = 16;
 
 static RUNTIME_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
 static LEGACY_FALLBACK_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
+static PRE_INSTALL_FALLBACK_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
 static LOGGED_FALLBACK: OnceLock<()> = OnceLock::new();
+static FALLBACK_SECRET_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// The file that holds the per-install fallback secret on a host with no device id.
+const FALLBACK_SECRET_FILE: &str = "api-key-fallback.secret";
+/// The secret file is 32 random bytes, so anything shorter is a truncated or foreign file.
+const FALLBACK_SECRET_LEN: usize = 32;
+
+/// Point the built-in fallback at the directory that holds the per-install secret.
+///
+/// Called once from app setup with the app config directory. The fallback is only reached
+/// on a host where the OS exposes no device id, and there a secret derived from the user
+/// profile alone is the same value on every machine that shares a user name, which means a
+/// copied database decrypts anywhere. A random file kept beside the config, outside the
+/// database, gives that host a secret that does not travel with the data. The first call
+/// wins; a second is ignored rather than silently moving the secret.
+pub fn init_fallback_secret_dir(dir: PathBuf) {
+    let _ = FALLBACK_SECRET_DIR.set(dir);
+}
+
+/// Read the per-install fallback secret, creating it on first use.
+///
+/// Created with `create_new` and mode 0600 so two processes starting together cannot pick
+/// different secrets, and so the file is not readable by another account. A create that
+/// loses the race re-reads the winner's file, which is what keeps both processes agreeing.
+fn persisted_fallback_secret(dir: &Path) -> std::io::Result<Vec<u8>> {
+    let path = dir.join(FALLBACK_SECRET_FILE);
+    if let Ok(bytes) = std::fs::read(&path) {
+        if bytes.len() >= FALLBACK_SECRET_LEN {
+            return Ok(bytes);
+        }
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut secret = vec![0u8; FALLBACK_SECRET_LEN];
+    OsRng.fill_bytes(&mut secret);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(&path) {
+        Ok(mut file) => {
+            use std::io::Write;
+            file.write_all(&secret)?;
+            file.sync_all()?;
+            Ok(secret)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => std::fs::read(&path),
+        Err(error) => Err(error),
+    }
+}
+
+/// The device fallback derivation. `machine` is the OS device id and `install` the
+/// per-install secret for a host that has none.
+///
+/// The label stays `v1` on purpose. Rows written before this existed hashed the same label
+/// with the machine id, or with neither machine id nor install secret, and changing the
+/// label would make every one of them undecryptable.
+fn derive_device_fallback_secret(machine: Option<&str>, install: Option<&[u8]>) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"mausvoice-device-fallback-v1");
+    if let Some(machine) = machine {
+        hasher.update(machine.as_bytes());
+    }
+    if let Some(install) = install {
+        hasher.update(install);
+    }
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        hasher.update(home.as_bytes());
+    }
+    if let Ok(user) = std::env::var("USER").or_else(|_| std::env::var("USERNAME")) {
+        hasher.update(user.as_bytes());
+    }
+    hasher.finalize().to_vec()
+}
+
+/// The derivation a no-device-id host used before the per-install secret existed.
+fn pre_install_fallback_secret() -> &'static [u8] {
+    PRE_INSTALL_FALLBACK_SECRET
+        .get_or_init(|| derive_device_fallback_secret(None, None))
+        .as_slice()
+}
 
 // The pre-machine-id fallback derivation, for decrypting credentials that were
 // persisted before commit 79434736 added the machine identifier to the fallback
@@ -78,22 +163,26 @@ pub fn runtime_secret() -> &'static [u8] {
                         // Linux machine-id) plus the user profile, so the secret is unique per
                         // machine and does not travel with the database. A copied DB cannot be
                         // decrypted on another host without its machine id.
-                        let mut hasher = Sha256::new();
-                        hasher.update(b"mausvoice-device-fallback-v1");
-                        if let Some(machine) = crate::system::machine_id::machine_id() {
-                            hasher.update(machine.as_bytes());
-                        }
-                        if let Ok(home) =
-                            std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"))
-                        {
-                            hasher.update(home.as_bytes());
-                        }
-                        if let Ok(user) =
-                            std::env::var("USER").or_else(|_| std::env::var("USERNAME"))
-                        {
-                            hasher.update(user.as_bytes());
-                        }
-                        hasher.finalize().to_vec()
+                        // A device id is the strongest material and does not travel with the
+                        // data. A host that exposes none gets a random per-install secret kept
+                        // beside the config instead; before that, such a host hashed its user
+                        // profile alone, which a copied database carries with it.
+                        let machine = crate::system::machine_id::machine_id();
+                        let install = if machine.is_some() {
+                            None
+                        } else {
+                            FALLBACK_SECRET_DIR.get().and_then(|dir| {
+                                persisted_fallback_secret(dir)
+                                    .map_err(|error| {
+                                        log::warn!(
+                                            "could not read the per-install fallback secret: {error}"
+                                        );
+                                        error
+                                    })
+                                    .ok()
+                            })
+                        };
+                        derive_device_fallback_secret(machine, install.as_deref())
                     }
                 }
             }
@@ -134,17 +223,7 @@ pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, Cr
         .map_err(|err| CryptoError::Base64(err.to_string()))?;
 
     let mut last_error = None;
-    let mut candidates: Vec<&'static [u8]> = vec![runtime_secret()];
-    // Only offer the legacy derivation when the runtime secret itself is the
-    // built-in fallback; if an explicit secret is set there is no legacy variant
-    // to migrate from (all writes already used the explicit secret).
-    if option_env!("MAUSVOICE_API_KEY_SECRET").is_none()
-        && std::env::var(SECRET_ENV)
-            .map(|v| v.is_empty())
-            .unwrap_or(true)
-    {
-        candidates.push(legacy_fallback_secret());
-    }
+    let candidates = decryption_candidates();
 
     for secret in candidates {
         let cipher = cipher_for(secret, &nonce);
@@ -164,6 +243,29 @@ pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, Cr
             .map(|err| err.to_string())
             .unwrap_or_else(|| "all decryption attempts failed".to_string()),
     ))
+}
+
+// The secrets a stored row may have been written under, strongest first.
+//
+// The built-in fallback is offered alone when an explicit secret is configured: every row
+// written under an explicit secret used it, so there is no derived variant to migrate from.
+// Without one, three derivations can be on disk. The device derivation covers rows written
+// on a host with an id. The pre-install derivation covers rows written on a host without
+// one, before the per-install secret file existed. The legacy derivation covers rows from
+// the version before the device id was part of the hash.
+fn decryption_candidates() -> Vec<&'static [u8]> {
+    let explicit = option_env!("MAUSVOICE_API_KEY_SECRET").is_some()
+        || std::env::var(SECRET_ENV)
+            .map(|value| !value.is_empty())
+            .unwrap_or(false);
+    if explicit {
+        return vec![runtime_secret()];
+    }
+    vec![
+        runtime_secret(),
+        pre_install_fallback_secret(),
+        legacy_fallback_secret(),
+    ]
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -784,5 +886,73 @@ mod tests {
             azure_with_userinfo.issue,
             Some(ApiKeyCredentialIssue::MissingEndpoint)
         );
+    }
+
+    // The per-install secret is what keeps a no-device-id host from deriving its fallback
+    // key from the user profile alone. Created once, reused afterwards, private on disk.
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "maus-fallback-{label}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn creates_the_install_secret_once_and_reuses_it() {
+        let dir = temp_dir("reuse");
+        let first = persisted_fallback_secret(&dir).expect("create");
+        let second = persisted_fallback_secret(&dir).expect("reuse");
+        assert_eq!(first.len(), FALLBACK_SECRET_LEN);
+        assert_eq!(first, second, "a second read must not mint a new secret");
+        let on_disk = std::fs::read(dir.join(FALLBACK_SECRET_FILE)).expect("read");
+        assert_eq!(on_disk, first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gives_each_install_a_different_secret() {
+        let one = temp_dir("one");
+        let two = temp_dir("two");
+        let first = persisted_fallback_secret(&one).expect("first");
+        let second = persisted_fallback_secret(&two).expect("second");
+        assert_ne!(first, second, "the secret must be per install");
+        let _ = std::fs::remove_dir_all(&one);
+        let _ = std::fs::remove_dir_all(&two);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_the_install_secret_private_to_the_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("mode");
+        persisted_fallback_secret(&dir).expect("create");
+        let mode = std::fs::metadata(dir.join(FALLBACK_SECRET_FILE))
+            .expect("stat")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "group and other must not read the secret");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn falls_back_when_the_secret_file_cannot_be_written() {
+        // A path under a regular file cannot be created, so the derivation has to stand
+        // without the install secret rather than panic on the startup path.
+        let file = temp_dir("blocked");
+        std::fs::create_dir_all(file.parent().expect("parent")).expect("parent dir");
+        std::fs::write(&file, b"not a directory").expect("write file");
+        assert!(persisted_fallback_secret(&file).is_err());
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn the_fallback_derivation_changes_with_the_install_secret() {
+        let without = derive_device_fallback_secret(None, None);
+        let with = derive_device_fallback_secret(None, Some(&[7u8; FALLBACK_SECRET_LEN]));
+        assert_ne!(without, with);
+        assert_eq!(without, derive_device_fallback_secret(None, None), "stable");
     }
 }
