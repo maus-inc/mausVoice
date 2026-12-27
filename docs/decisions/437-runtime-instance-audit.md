@@ -3,7 +3,7 @@
 This is the per-instance interaction audit the overlay queue lacked. It records 76
 audited triggers: 65 overlay instances, 5 inline onboarding tips, 4 status-only
 triggers, 1 inline permission bubble and 1 duplicate trigger of an existing overlay,
-in four capture rounds.
+in the capture rounds recorded below.
 
 - Core 20: head `acc1d607`, base `6f49a2c2`.
 - Expanded 23: head `273bd0fc`, base `00bbb61b`.
@@ -627,6 +627,51 @@ samples on a virtual device and input is proved as a live capture stream from a
 virtual source, with the packaged app loading a downloaded model. This sandbox has
 no physical speaker, sound card or microphone.
 
+## Settings panes in the packaged app (8)
+
+The packaged run then drove the dashboard's settings panes in the same AppImage,
+`/tmp/appimg/squashfs-root/usr/bin/mausVoice`, on Xvfb `:79` at 1500 by 1100 with
+PulseAudio running. Each pane is reached by pressing its entry in the
+`Settings sections` article, which the runtime exposes as a form named after the
+pane. The frames are in `docs/assets/437-runtime-audit/settings/`, dark and light
+per pane. Each capture was checked against the pane background pixel before it was
+kept, so a frame taken while the theme had not switched was discarded. The sampled
+values are 12 to 40 grey in dark except one 146 on a toggle track, and above 230 in
+light except one 168 on a toggle track.
+
+| Pane | Controls the runtime exposes | Frames |
+| --- | --- | --- |
+| Overview | 5 shortcut buttons (Hold to dictate, Cancel transcription, Add to dictionary, Previous writing style, Next writing style), 3 model buttons (AI transcription Whisper Tiny, AI post processing Off, Assistant mode Off) | [dark](../assets/437-runtime-audit/settings/dark-overview.webp), [light](../assets/437-runtime-audit/settings/light-overview.webp) |
+| Dictation | Microphone, Audio, Hands-free voice activation with Configure, Dictation language combo, Multiple languages, 6 toggles (Spoken commands, Silence hallucination filter, Switch style while dictating, Real-time output, Review before insert, Voice typing tip), Dictation limit and Hands-free output delay number fields | [dark](../assets/437-runtime-audit/settings/dark-dictation.webp), [light](../assets/437-runtime-audit/settings/light-dictation.webp) |
+| AI and models | On this computer, Off, Assistant mode Beta, Styling mode tabs Based on app and Manual, Automatic style loading, Add API key, the provider tip with Dismiss tip | [dark](../assets/437-runtime-audit/settings/dark-ai-and-models.webp), [light](../assets/437-runtime-audit/settings/light-ai-and-models.webp) |
+| Shortcuts | Hotkey shortcuts, Style hotkeys | [dark](../assets/437-runtime-audit/settings/dark-shortcuts.webp), [light](../assets/437-runtime-audit/settings/light-shortcuts.webp) |
+| Appearance | Pill visibility tabs Persistent, While active and Hidden, Pill position modifier combo, Loading indicator combo, monitor tabs Current monitor and Cursor monitor, Show menu bar icon, Streak celebrations | [dark](../assets/437-runtime-audit/settings/dark-appearance.webp), [light](../assets/437-runtime-audit/settings/light-appearance.webp) |
+| Privacy and data | Incognito mode, Preserve audio on failure, Auto-learn dictionary, Create a backup, Restore from a backup, Multi-device | [dark](../assets/437-runtime-audit/settings/dark-privacy-and-data.webp), [light](../assets/437-runtime-audit/settings/light-privacy-and-data.webp) |
+| System | Start on system startup, Start minimized, Configure input permissions, Check now, Automatically show updates, Update channel tabs Stable and Beta, Diagnostics | [dark](../assets/437-runtime-audit/settings/dark-system.webp), [light](../assets/437-runtime-audit/settings/light-system.webp) |
+| Account | Name with Edit, Sign out, Clear local data with Clear data, Delete account with Delete | [dark](../assets/437-runtime-audit/settings/dark-account.webp), [light](../assets/437-runtime-audit/settings/light-account.webp) |
+
+Four results that the frames and the tree record:
+
+- The pane name is exposed twice. The nav entry is a form named `Dictation`, and the
+  pane heading is a document frame named `Dictation`, so a screen reader moving by
+  form control hears the section name and then the heading again. The same pattern
+  holds on all eight panes.
+- The two number fields are exposed as `ATSPI_ROLE_EMBEDDED`, not as a spin button or
+  a slider, and each carries the label as its name and the current value as its text,
+  `5` for Dictation limit and `0` for Hands-free output delay. Their component extents
+  reported y=1842 while the window was 1100 tall, so no click from this harness
+  landed inside them and keyboard operation was not exercised. That gap is listed
+  below rather than guessed at.
+- The Account profile row exposes a name built from every truncated variant the
+  window produced while it was resized, `Ada Lovelace Lovelace Lovelac Lovela Lovel
+  Love Lov Lo L`, while the rendered row shows one ellipsized line. This profile was
+  typed and resized by the harness, so the finding is recorded as the measured
+  accessible name rather than as a fresh-profile defect.
+- The `tip-update-channel` card, "Try beta builds early", stays on screen over the
+  System pane for minutes, covers the Support row, and survives alt+T. It is a
+  persistent card with a close control, not a toast that clears itself, and its frame
+  here is the packaged-app instance of the tip the preview round already captured.
+
 ## Remaining gaps
 
 - Packaged native WebView runs on macOS and Windows. Their installers are inspected
@@ -634,8 +679,17 @@ no physical speaker, sound card or microphone.
   packaged run.
 - The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
 - Orca speaking every dialog. It reads the onboarding nested confirmation in full
-  once a session bus exists, and the earlier focus failure was the harness. Dialogs
-  outside onboarding were not re-driven under Orca in round eight.
+  once a session bus exists, and the earlier focus failure was the harness. The eight
+  settings panes were driven by AT-SPI actions and clicks without Orca speech, and
+  the dialogs they open still have no driven frame in the packaged app.
+  Those are Microphone, Audio, Hands-free voice activation, Text insertion options,
+  Hotkey shortcuts, Style hotkeys, Create a backup, Restore from a backup,
+  Multi-device, Configure input permissions, Check now, Add API key and Assistant
+  mode.
+- Keyboard operation of the two number fields, Dictation limit and Hands-free output
+  delay. Their exposed extents did not map onto a clickable point while the window was
+  1100 tall, so focus never reached them and the arrow and typing paths were not
+  exercised.
 - A physical sound card, speaker and microphone. Output and capture are proved
   against PulseAudio null devices; hardware is not.
 - The rdev hotkey and any interaction with the pill overlay. Neither can be driven
