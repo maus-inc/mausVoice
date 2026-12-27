@@ -31,7 +31,7 @@ describe("header edge grain", () => {
         inks.add(pixels[offset]);
       }
     }
-    expect([...inks].sort()).toEqual([0, 255]);
+    expect([...inks].toSorted()).toEqual([0, 255]);
   });
 
   it("stays transparent where it has no speckle and within the declared peak", () => {

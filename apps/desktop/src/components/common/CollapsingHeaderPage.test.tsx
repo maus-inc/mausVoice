@@ -53,11 +53,11 @@ const emittedRules = (scope: HTMLElement): string[] => {
     }
   }
   return (
-    [...document.styleSheets]
-      .flatMap((sheet) => [...sheet.cssRules])
+    Array.from(document.styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules))
       .flatMap((rule) =>
         rule instanceof CSSMediaRule
-          ? [...rule.cssRules].map((inner) => inner.cssText)
+          ? Array.from(rule.cssRules, (inner) => inner.cssText)
           : [rule.cssText],
       )
       .filter((text) => {
@@ -291,8 +291,8 @@ describe("CollapsingHeaderPage", () => {
     );
     expect(className).toBeDefined();
 
-    const forcedColourRules = [...document.styleSheets]
-      .flatMap((sheet) => [...sheet.cssRules])
+    const forcedColourRules = Array.from(document.styleSheets)
+      .flatMap((sheet) => Array.from(sheet.cssRules))
       .filter(
         (rule): rule is CSSMediaRule =>
           rule instanceof CSSMediaRule &&
