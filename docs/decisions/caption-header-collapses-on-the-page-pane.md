@@ -224,3 +224,37 @@ would have to reproduce.
 - Moving the shell's settings scroll reset out of `DashboardPage`. Its test
   pins the behaviour with a stand-in shell that owns no pane, so the reset
   stays there and Settings adds its own on the pane it now owns.
+
+## Measured, 2026-12-27: the strip's fill has to fade
+
+The first cut painted the strip's fill with the band's surface at full
+opacity, over its own `backdrop-filter`. A review finding said the filter then
+cannot contribute, because the opaque background covers it.
+
+Half of that held up. In Chromium, toggling `backdrop-filter` on the strip
+moves 2.0 mean and 44 max channel levels with the fill held opaque, so the
+filter was not dead: a mask with alpha below 1 lets the filtered backdrop
+blend with what is behind it. With the fill running from the surface to a 55%
+mix of it, the same toggle moves 2.4 and 54, and the strip reads as frosted
+rather than as a slightly lighter rectangle. The fill now fades. DESIGN.md
+records that the fade is what carries the blur to the screen.
+
+The measurement that made this checkable at all: a masked element with an
+opaque background and a backdrop filter is not a no-op, so "the background
+hides the filter" cannot be settled by reading the specification. Toggle the
+declaration and diff the strip.
+
+## Measured, 2026-12-27: WebKitGTK here paints no backdrop filter
+
+WebKitGTK 2.48 on Debian 13 under Xvfb, which is the engine inside the
+packaged Linux app but without accelerated compositing, paints no backdrop
+filter at all. A minimal page with a striped backdrop and one box carrying
+`backdrop-filter: blur(6px)` renders a byte-identical frame with the filter on
+and off, mean and max difference 0.
+
+So a WebKitGTK capture in this sandbox cannot judge a blur. It can still judge
+the rest of the strip: the engine resolves `-webkit-backdrop-filter`, both
+`mask-image` spellings and the grain URL, and the masked strip paints over the
+content instead of cutting it. Future work that needs the WebKit blame for a
+filter should capture on macOS WKWebView, or on a Linux session with
+compositing, rather than conclude from an Xvfb frame that the CSS is wrong.
