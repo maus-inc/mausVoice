@@ -1,9 +1,11 @@
 # Runtime overlay instance audit (issue 437)
 
-This is the per-instance interaction audit the overlay queue lacked. It records 76
-audited triggers: 65 overlay instances, 5 inline onboarding tips, 4 status-only
-triggers, 1 inline permission bubble and 1 duplicate trigger of an existing overlay,
-in the capture rounds recorded below.
+This is the per-instance interaction audit the overlay queue lacked. The seven round
+tables below hold 86 rows and 85 unique instance ids, because `dictation-language` is
+driven in two rounds. Every row carries a dark frame and a light frame, and the 318
+relative links in this record resolve to files in the tree. A status-only trigger that
+renders no overlay, `system-terms`, is recorded in the accessibility section rather
+than in a table. The composition of each round is in its section heading.
 
 - Core 20: head `acc1d607`, base `6f49a2c2`.
 - Expanded 23: head `273bd0fc`, base `00bbb61b`.
@@ -409,7 +411,7 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-87 instances now have runtime evidence across the seven capture rounds, and every
+85 unique instances in 86 rows now have runtime evidence across the seven capture rounds, and every
 surface the scanner discovered resolves to one of them or to a file that renders no
 overlay of its own. The table below is the file-level reconciliation for all 85
 candidate files. Each row names the driven instance that renders the file's sites,
