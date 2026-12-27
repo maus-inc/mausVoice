@@ -210,29 +210,30 @@ worktree does not carry the drivers, so this round has no changed-pixel column.
 | 14 | `tone-create-discard` | "Discard changes?" | Create style > type a name > Cancel | [dark](../assets/437-runtime-audit/dialogs/tone-create-discard-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-create-discard-light.webp) | not pressed | Same shared confirmation as the edit path, over the Define step. |
 | 15 | `openrouter-picker-open` | "AI post processing" > "Post-processing model" | Settings > AI and models > AI post processing > OpenRouter key > Model | [dark](../assets/437-runtime-audit/dialogs/openrouter-picker-open-dark.webp) | [light](../assets/437-runtime-audit/dialogs/openrouter-picker-open-light.webp) | closes catalog | Search field and "All Models (2)" listing OpenAI GPT-4o mini (selected) and Anthropic Claude 3.5 Haiku. The model list comes from the seeded `settings.openRouterModels`; a click selects. |
 
-## Destructive and gate confirmations, round five (2 of 11)
+## Destructive and gate confirmations, round five (4 of 11)
 
 The round-four reconciliation left eleven surfaces without a per-instance frame:
 six confirmations whose open state lives in the page's own `useState`, three
-provider model pickers and two onboarding tips. This round drives the two
-confirmations the seeded preview reaches by clicking the control the product
-ships, at 1280 by 900 and device pixel ratio 2, in dark and light.
+provider model pickers and two onboarding tips. This round drives four of the
+confirmations by clicking the controls the product ships, at 1280 by 900 and
+device pixel ratio 2, in dark and light. Every run clears the preview storage
+first, because the preview persists the local slice and a name edited in an
+earlier run makes the discard confirmation unreachable.
 
 | # | id | accessible name | trigger in the product | dark | light | Escape | note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `sys-input-permissions` | "Configure input permissions" | Settings > System > Configure input permissions | [dark](../assets/437-runtime-audit/dialogs/sys-input-permissions-dark.webp) | [light](../assets/437-runtime-audit/dialogs/sys-input-permissions-light.webp) | closes | `SystemSettingsPage` confirm. Continue runs the native permission setup; Cancel and Escape close it. |
 | 2 | `update-beta` | "Join the beta channel?" | Settings > System > Update channel > Beta | [dark](../assets/437-runtime-audit/dialogs/update-beta-dark.webp) | [light](../assets/437-runtime-audit/dialogs/update-beta-light.webp) | closes | `UpdateChannelSetting` confirm. Cancel keeps the stable channel, Join beta switches. The update-channel tip card covers the segment until dismissed. |
+| 3 | `manual-style-delete` | "Delete style" | Styles > More options for Meeting notes > Delete | [dark](../assets/437-runtime-audit/dialogs/manual-style-delete-dark.webp) | [light](../assets/437-runtime-audit/dialogs/manual-style-delete-light.webp) | closes | `ManualStylingRow` confirm. The manual layout needs a custom style in `user.activeToneIds`, so the capture seeds it through `previewDialog=styling-manual`. Delete is the danger action and Cancel keeps the style. |
+| 4 | `profile-discard` | "Discard changes?" | Dashboard > Edit profile > change the name > Cancel | [dark](../assets/437-runtime-audit/dialogs/profile-discard-dark.webp) | [light](../assets/437-runtime-audit/dialogs/profile-discard-light.webp) | closes the confirmation, the profile dialog stays | `ProfileDialog` confirm. The dirty check compares the name field against the saved name, so the run types one character and then presses Cancel. |
 
-Nine surfaces remain, with the condition each one needs. These are measurements
+Seven surfaces remain, with the condition each one needs. These are measurements
 from driving the preview, not assumptions:
 
-- `ManualStylingRow` delete confirm. The seeded app styling mode renders the three
-  system styles and no manual row, so the row's own menu has no Delete entry.
-- `ProfileDialog` discard confirm. Filling the name field and pressing Cancel
-  closes the dialog without the confirmation, so the dirty check reads a
-  different field than the name input.
-- `LocalStyleProfilesSettings` delete confirm. The local profile list needs a
-  saved custom profile, and the seeded store carries none.
+- `LocalStyleProfilesSettings` delete confirm. It mounts inside the AI post
+  processing dialog only when that mode is local, and the seeded settings show
+  the local engine row without the profile list, so it needs a configured local
+  engine as well as a saved profile.
 - `PrivacyDataSettingsPage` ElevenLabs keyterms confirm. The row is provider and
   platform gated, so it does not render on the preview platform.
 - `OllamaModelPicker`, `OpenAICompatibleModelPicker`, `GenericModelPicker`. The
@@ -357,7 +358,7 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-78 instances now have runtime evidence across the five capture rounds. The 84-file
+80 instances now have runtime evidence across the five capture rounds. The 84-file
 classification below remains the candidate map for the rest: shared primitives,
 callers, form controls and native surfaces. It is a classification, not a per-file
 runtime proof; a complete pass would open each owner's site and record the frame or
@@ -374,7 +375,7 @@ instance in the table above (`ConfirmDialog` behind `account-delete` and
 | --- | --- | --- |
 | `OllamaModelPicker`, `OpenAICompatibleModelPicker`, `GenericModelPicker` | A live provider endpoint. OpenRouter is driven from the seeded model list (`openrouter-picker-open`); these three fetch their endpoint from the renderer, so the preview needs a route mock or a reachable server. | `ApiKeyList.tsx:691`, `ApiKeyList.tsx:708`, `ApiKeyList.tsx:722`, `OllamaModelPicker.tsx`, `OpenAICompatibleModelPicker.tsx`. |
 | `VoiceTypingTipCard`, `TutorialForm`, `GettingStartedList`, `HomeAnalyticsGrid` | The five onboarding tips are driven. The voice-typing tip needs a sustained typing session, the tutorial needs its step, and the Home cards were driven in the expanded round. | `TipToaster.tsx:207`, `TutorialForm.tsx:206`, `GettingStartedList.tsx:62`, `HomeAnalyticsGrid.tsx:169`. |
-| `ManualStylingRow` confirm, `ProfileDialog` confirm, `LocalStyleProfilesSettings` confirm, `PrivacyDataSettingsPage` confirm | Destructive confirmations. The three tone confirmations, the input permissions confirm and the beta channel confirm are driven; these four need their own click path and leave a real record behind in the preview database. | `ConfirmDialog` call sites in the 84-file table below. |
+| `LocalStyleProfilesSettings` confirm, `PrivacyDataSettingsPage` confirm | Destructive confirmations. The three tone confirmations, the input permissions confirm, the beta channel confirm, the manual style delete and the profile discard are driven; these two need a configured local engine and a platform-gated provider row. | `ConfirmDialog` call sites in the 84-file table below. |
 
 <details><summary>All 84 candidate files</summary>
 

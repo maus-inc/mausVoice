@@ -150,6 +150,24 @@ const openers: Record<string, () => void> = {
     });
   },
   "styling-app": seedAppStyling,
+  "styling-manual": () => {
+    seedProviderPickers();
+    produceAppState((draft) => {
+      const manualId = Object.values(draft.toneById).find(
+        (tone) => !tone.isSystem,
+      )?.id;
+      const user = draft.userById[getMyEffectiveUserId(draft)];
+      if (user) {
+        user.stylingMode = "manual";
+        if (manualId) {
+          user.activeToneIds = Array.from(
+            new Set([manualId, ...(user.activeToneIds ?? [])]),
+          );
+          user.selectedToneId = manualId;
+        }
+      }
+    });
+  },
   "styling-view-tone": () => {
     produceAppState((draft) => {
       draft.tones.viewingToneId =
