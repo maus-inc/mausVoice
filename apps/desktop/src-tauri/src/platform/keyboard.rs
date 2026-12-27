@@ -13,6 +13,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter};
 
+use crate::system::dispatch_health::{self, Cause, Surface};
+
 use serde::{Deserialize, Serialize};
 use strum::IntoEnumIterator;
 
@@ -94,8 +96,9 @@ impl KeyEventEmitter {
         // the main window, producing duplicate dictation. The main window is
         // the only surface that owns dictation input. A raw label string is the
         // canonical `EventTarget::Window` form (see `emit_to("main", ...)`).
-        if let Err(err) = self.app.emit_to("main", EVT_KEYS_HELD, payload) {
-            log::error!("Failed to emit keys-held event: {err}");
+        match self.app.emit_to("main", EVT_KEYS_HELD, payload) {
+            Ok(()) => dispatch_health::note_success(Surface::EventEmit),
+            Err(err) => dispatch_health::note_failure(Surface::EventEmit, Cause::Dispatch, err),
         }
     }
 }

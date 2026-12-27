@@ -34,7 +34,7 @@
     "react": ">=18"
   },
   "devDependencies": {
-    "@tauri-apps/api": "~2.10.1",
+    "@tauri-apps/api": "~2.13.0",
     "@types/react": "^19.2.18",
     "@maus-inc/typescript-config": "workspace:*",
     "react": "^19.2.8",

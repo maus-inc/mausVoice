@@ -48,7 +48,7 @@ pub fn set_device_sample_rate(device_id: AudioDeviceID, new_rate: f64) -> Result
         unsafe { sys::AudioObjectGetPropertyDataSize(device_id, &address, 0, null(), &mut size) };
     Error::from_os_status(status)?;
     let item_size = mem::size_of::<AudioValueRange>() as u32;
-    if size as usize > MAX_PROPERTY_BYTES || size % item_size != 0 {
+    if size as usize > MAX_PROPERTY_BYTES || !size.is_multiple_of(item_size) {
         return Err(Error::Unspecified);
     }
     if size == 0 {
@@ -78,7 +78,7 @@ pub fn set_device_sample_rate(device_id: AudioDeviceID, new_rate: f64) -> Result
         )
     };
     Error::from_os_status(status)?;
-    if size > capacity || size % item_size != 0 {
+    if size > capacity || !size.is_multiple_of(item_size) {
         return Err(Error::Unspecified);
     }
     ranges.truncate((size / item_size) as usize);

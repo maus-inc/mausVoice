@@ -31,6 +31,44 @@ CARGO_HOME=/tmp/cargo-home
 export CARGO_HOME
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
+# The channel the payload carries, read from the tarball name rather than
+# assumed. The payload ships exactly one Rust channel and rust-toolchain.toml
+# pins one; when they differ, every `cargo` command refuses every crate with
+# "requires rustc 1.NN" hundreds of lines into a build, and on an offline host
+# rustup cannot fetch the pinned one either. The pair below names the mismatch
+# before the install instead of after it.
+payload_rust_version() {
+  local _t
+  _t=$(ls "$SV"/rust/toolchain/rustc-*.tar.xz 2>/dev/null | head -1) || return 1
+  [ -n "$_t" ] || return 1
+  _t=${_t##*/rustc-}
+  printf '%s\n' "${_t%%-*}"
+}
+
+pinned_rust_version() {
+  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$REPO/rust-toolchain.toml" 2>/dev/null | head -1
+}
+
+# Quiet form of the pin comparison. The cached payload is checked with this one,
+# because a cached mismatch is a reason to refresh rather than a reason to stop:
+# the fetch, the copy and the install all run after it.
+payload_matches_pin() {
+  local _pin
+  [ -n "$PAYLOAD_RUST" ] || return 0
+  _pin=$(pinned_rust_version) || return 0
+  [ -n "$_pin" ] || return 0
+  [ "$_pin" = "$PAYLOAD_RUST" ]
+}
+
+assert_payload_matches_pin() {
+  local _pin
+  payload_matches_pin && return 0
+  _pin=$(pinned_rust_version) || return 0
+  [ -n "$_pin" ] || return 0
+  _fail "the vendored payload ships rust $PAYLOAD_RUST but rust-toolchain.toml pins $_pin; rebuild vendor/sandbox-toolchain at $_pin (docs/sandbox-toolchain-vendor-spec.md) or point MAUSVOICE_PAYLOAD_SOURCE at a tree that carries it"
+  return 1
+}
+
 # Whether the toolchain is *complete*, not merely present. `cargo` on its own is
 # not enough: an install that failed after the binaries landed leaves the
 # cross-target standard libraries, the vendor tree and the sysroot missing, and a
@@ -105,13 +143,27 @@ toolchain_installed() {
     # unpacked, and a payload whose pin differs refreshes while the fast path
     # still holds when they match.
     [ -f /tmp/.payload-vendor-stamp ] &&
-    [ "$(cat /tmp/.payload-vendor-stamp 2>/dev/null)" = "$(sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1)" ] || return 1
+    [ "$(cat /tmp/.payload-vendor-stamp 2>/dev/null)" = "$(sha256sum "$SV/rust/Cargo.lock.sha256" 2>/dev/null | cut -d' ' -f1)" ] &&
+    # The channel the installed binaries came from, for the reason above: an
+    # install of another channel satisfies every path check, so without the stamp
+    # a cached payload from an earlier delivery is skipped and the build fails
+    # later on `rust-version`. A pin that cannot be read leaves the check open.
+    { _pin=$(pinned_rust_version); [ -z "$_pin" ] || [ "$(cat /tmp/.payload-rust-stamp 2>/dev/null)" = "$_pin" ]; } || return 1
   # A warm /tmp keeps the payload it fetched, and every file in a new delivery
   # keeps its name, so a stamp written from the local copy can never see a new
   # one. Comparing the remote tip is what makes a delivery arrive.
   _tip=$(_payload_tip)
   [ -z "$_tip" ] || [ "$_tip" = "$(cat /tmp/.payload-tip 2>/dev/null)" ]
 }
+
+PAYLOAD_RUST=$(payload_rust_version || true)
+if [ -n "$PAYLOAD_RUST" ] && ! payload_matches_pin; then
+  # A cached payload from an earlier delivery must not stop the run that would
+  # replace it. The readiness check below compares the installed channel with the
+  # pin, so a mismatch reaches the fetch or copy, and the check after the install
+  # names it if the replacement still ships the wrong channel.
+  echo "== cached payload ships rust $PAYLOAD_RUST, not the pinned $(pinned_rust_version); refreshing ==" >&2
+fi
 
 if ! toolchain_installed; then
   echo "== fetching the vendored payload ==" >&2
@@ -163,16 +215,18 @@ if ! toolchain_installed; then
     rm -rf /tmp/vend-repo
   fi
 
-  echo "== installing rust 1.88.0 ==" >&2
+  PAYLOAD_RUST=$(payload_rust_version || true)
+  assert_payload_matches_pin || { return 1 2>/dev/null || exit 1; }
+  echo "== installing rust $PAYLOAD_RUST ==" >&2
   mkdir -p "$PREFIX"
-  for t in "$SV"/rust/toolchain/*-1.88.0-*.tar.xz; do
+  for t in "$SV"/rust/toolchain/*-"$PAYLOAD_RUST"-*.tar.xz; do
     d=$(mktemp -d)
     tar xJf "$t" -C "$d" || {
       _fail "could not unpack $t"
       return 1 2>/dev/null || exit 1
     }
     "$d"/*/install.sh --prefix="$PREFIX" --disable-ldconfig >/dev/null || {
-      _fail "could not install the 1.88.0 toolchain from $t"
+      _fail "could not install the $PAYLOAD_RUST toolchain from $t"
       return 1 2>/dev/null || exit 1
     }
     rm -rf "$d"
@@ -181,11 +235,11 @@ if ! toolchain_installed; then
   echo "== cross-target standard libraries ==" >&2
   for t in x86_64-pc-windows-msvc aarch64-apple-darwin x86_64-pc-windows-gnu; do
     d=$(mktemp -d)
-    tar xJf "$SV/rust/targets/$t/rust-std-1.88.0.tar.xz" -C "$d" || {
+    tar xJf "$SV/rust/targets/$t/rust-std-$PAYLOAD_RUST.tar.xz" -C "$d" || {
       _fail "could not unpack the $t standard library"
       return 1 2>/dev/null || exit 1
     }
-    cp -r "$d"/rust-std-1.88.0-"$t"/rust-std-"$t"/lib/rustlib/"$t" "$PREFIX"/lib/rustlib/ || {
+    cp -r "$d"/rust-std-"$PAYLOAD_RUST"-"$t"/rust-std-"$t"/lib/rustlib/"$t" "$PREFIX"/lib/rustlib/ || {
       _fail "could not install the $t standard library"
       return 1 2>/dev/null || exit 1
     }
@@ -196,6 +250,7 @@ if ! toolchain_installed; then
   # are written by the loop above and the loop before it, so the marker after them
   # is what makes a partial install visible to the retry check.
   : > "$PREFIX/.install-complete"
+  printf '%s\n' "$PAYLOAD_RUST" > /tmp/.payload-rust-stamp
 
   echo "== unpacking the cargo vendor tree ==" >&2
   cat "$SV"/rust/cargo-vendor.tar.xz.part-* > /tmp/cargo-vendor.tar.xz || {

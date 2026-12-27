@@ -11,7 +11,7 @@
 
 [package]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.87"
 name = "cpal"
 version = "0.15.3"
 description = "Low-level cross-platform audio I/O library in pure Rust."

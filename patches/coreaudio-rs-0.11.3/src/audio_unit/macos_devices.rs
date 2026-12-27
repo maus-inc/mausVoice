@@ -65,7 +65,7 @@ pub fn get_audio_device_ids_for_scope(scope: Scope) -> Result<Vec<AudioDeviceID>
         return Err(Error::Unknown(status));
     }
     let item_size = mem::size_of::<AudioDeviceID>() as u32;
-    if size as usize > MAX_PROPERTY_BYTES || size % item_size != 0 {
+    if size as usize > MAX_PROPERTY_BYTES || !size.is_multiple_of(item_size) {
         return Err(Error::Unspecified);
     }
     if size == 0 {
@@ -91,7 +91,7 @@ pub fn get_audio_device_ids_for_scope(scope: Scope) -> Result<Vec<AudioDeviceID>
     if status != kAudioHardwareNoError as i32 {
         return Err(Error::Unknown(status));
     }
-    if size > capacity || size % item_size != 0 {
+    if size > capacity || !size.is_multiple_of(item_size) {
         return Err(Error::Unspecified);
     }
     devices.truncate((size / item_size) as usize);

@@ -1,7 +1,12 @@
-# Pin the desktop clippy/test toolchain. Latest stable started failing
-# `cargo clippy -- -D warnings` and `cargo test --lib` on this crate
-# (exit 101) across Linux/macOS/Windows. 1.88 is new enough for Tauri 2
-# and old enough to avoid the current stable lint/API churn.
+# Pin the desktop clippy/test toolchain.
+#
+# The Tauri 2.13 line is the first one that carries the tao Windows event-loop
+# fix (tao 0.38.0), and it raises the floor: tao 0.38.0, wry 0.58.2,
+# tauri-runtime-wry 2.13 and tauri 2.13 all declare `rust-version = "1.92"`.
+# The resolved graph's build dependencies go higher still (cargo_metadata
+# 0.23 pulls cargo-platform 0.3.5 at 1.97; tauri-plugin-dialog 2.9 and
+# tauri-plugin-fs 2.8 declare 1.94), so 1.97.0 is the lowest compiler that
+# builds the locked tree. Never pass `--ignore-rust-version` to work around it.
 [toolchain]
-channel = "1.88.0"
+channel = "1.97.0"
 components = ["clippy", "rustfmt"]

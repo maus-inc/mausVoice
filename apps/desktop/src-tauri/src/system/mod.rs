@@ -5,6 +5,7 @@ pub mod bridge_server;
 pub mod capabilities;
 pub mod crypto;
 pub mod diagnostics;
+pub mod dispatch_health;
 pub mod gpu;
 pub mod local_data_clear_marker;
 pub mod machine_id;

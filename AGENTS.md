@@ -233,7 +233,7 @@ Do not mark the draft ready until the protocol is complete.
 - `pnpm` is the package manager and the pin is `pnpm@10.34.5`. Node comes from `.nvmrc`, which pins 24. `engines` permits 22.22.2 and above, so a 22 runtime works but is not the CI runtime.
 - There are fourteen workspace projects: the root, `apps/desktop`, `apps/docs`, `apps/preview`, `apps/windows-installer`, and the shared packages.
 - Shared packages live in `packages/` (types, utilities, voice-ai, agent, desktop-utils, desktop-native-apis, firemix, shared-fonts, eslint-config, typescript-config, and the native pill/transcription Rust crates). After modifying a built TypeScript package, rebuild it before downstream consumers can see changes.
-- There are seven Cargo workspaces: `apps/desktop/src-tauri`, `apps/windows-installer/src-tauri`, `packages/rust_transcription`, `packages/rust_pill_shared`, `packages/rust_gtk_pill`, `packages/rust_macos_pill` and `packages/rust_windows_pill`. `patches/` holds three path-patched crates, `block-0.1.6`, `rdev` and `sherpa-onnx-sys-1.13.5`. The Rust pin is 1.88.0 with the `clippy` and `rustfmt` components, set in `rust-toolchain.toml`.
+- There are seven Cargo workspaces: `apps/desktop/src-tauri`, `apps/windows-installer/src-tauri`, `packages/rust_transcription`, `packages/rust_pill_shared`, `packages/rust_gtk_pill`, `packages/rust_macos_pill` and `packages/rust_windows_pill`. `patches/` holds three path-patched crates, `block-0.1.6`, `rdev` and `sherpa-onnx-sys-1.13.5`. The Rust pin is 1.97.0 with the `clippy` and `rustfmt` components, set in `rust-toolchain.toml`.
 - Use `<FormattedMessage defaultMessage="..." />` or `useIntl()` for i18n, never pass an `id` prop.
 - `apps/docs` is the maintained documentation site. `docs/` at the root holds internal engineering notes, decisions and specs. Do not put internal notes into `apps/docs`.
 
@@ -305,7 +305,7 @@ CARGO_BUILD_JOBS=1 cargo test --locked --lib
 xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml
 ```
 
-`CARGO_BUILD_JOBS=1` stays on the test steps. Parallel linking peaks above the memory a 3.9 GB Arena agent sandbox has and the linker dies with `signal 9`. The pin is 1.88.0 and no crate in the tree declares a `rust-version` floor, so `--ignore-rust-version` is never needed. Do not add it.
+`CARGO_BUILD_JOBS=1` stays on the test steps. Parallel linking peaks above the memory a 3.9 GB Arena agent sandbox has and the linker dies with `signal 9`. The pin is 1.97.0 and the graph enforces it: `cargo-platform` 0.3.5 declares `rust-version = "1.97"`, above the 1.92 floors of `tao` 0.38, `wry` 0.58 and `tauri` 2.13 and the 1.94 floors of `tauri-plugin-dialog` 2.9 and `tauri-plugin-fs` 2.8. Never pass `--ignore-rust-version`.
 
 Each `pnpm --filter` gate the preflight names also applies to the package you touched:
 
@@ -339,7 +339,7 @@ When a Linux x86-64 sandbox blocks upstream mirrors, crate registries, or GitHub
 
 On a host that reaches upstream hosts directly, install tooling normally and ignore the vendored payload. Probe before assuming either case.
 
-`engineering/sandbox-vendored-toolchain.md` maps each repository gate and task to its branch path and wiring steps. The branch carries `gitleaks`, headless Chromium, `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract`, `tauri-driver`, `chromedriver`, `WebKitWebDriver`, Rust 1.88.0 with vendored crates and Windows/macOS `rust-std`, the Debian 12 development sysroot, native ONNX Runtime and sherpa-onnx archives, Whisper (`ggml-tiny`, `ggml-base`) and SenseVoice models, and general CLI, compiler, debugging, database, cross-compile, supply-chain, runtime, and document tools. Exact versions, digests, and setup commands live in `FETCH.md`, `README.md`, `MANIFEST.sha256`, and `system/PKGS.txt` on the branch.
+`engineering/sandbox-vendored-toolchain.md` maps each repository gate and task to its branch path and wiring steps. The branch carries `gitleaks`, headless Chromium, `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract`, `tauri-driver`, `chromedriver`, `WebKitWebDriver`, a Rust toolchain with vendored crates and Windows/macOS `rust-std`, which lags the 1.97.0 pin until the branch is rebuilt, the Debian 12 development sysroot, native ONNX Runtime and sherpa-onnx archives, Whisper (`ggml-tiny`, `ggml-base`) and SenseVoice models, and general CLI, compiler, debugging, database, cross-compile, supply-chain, runtime, and document tools. Exact versions, digests, and setup commands live in `FETCH.md`, `README.md`, `MANIFEST.sha256`, and `system/PKGS.txt` on the branch.
 
 Fetch rules for `vendor/sandbox-toolchain`:
 
@@ -773,7 +773,7 @@ Re-measure rather than trusting a count or configuration note that may have move
 
 - The app is a Tauri 2 shell around a React 19 and MUI renderer, with a Zustand store as the single source of client state. Rust lives in `apps/desktop/src-tauri`.
 - Fourteen workspace projects: the root, `apps/desktop`, `apps/docs`, `apps/preview`, `apps/windows-installer`, and the shared packages under `packages/`.
-- Seven Cargo workspaces, pinned to Rust 1.88.0 with `clippy` and `rustfmt`. Three crates are path-patched from `patches/`.
+- Seven Cargo workspaces, pinned to Rust 1.97.0 with `clippy` and `rustfmt`. Three crates are path-patched from `patches/`.
 - Tests live beside the code. `apps/desktop/test/integration` holds the integration tree, `apps/desktop/src/**/__tests__` holds unit tests, and each vitest package has its own config. The CI job `Test Desktop Integration` runs `vitest run test/integration` with an empty `.env`, so a test that reads a real key fails there.
 - `apps/preview` is a Vite app on port 5193 that renders the real desktop components. It is the visual verification surface, and it has 22 tests.
 - `apps/preview/specs/` is generated by `pnpm --filter @maus-inc/preview gen:specs`, and no CI job runs the generator, so the specs can drift from the code.

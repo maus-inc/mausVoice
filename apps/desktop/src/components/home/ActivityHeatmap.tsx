@@ -30,7 +30,10 @@ import {
   type ActivityGridCell,
 } from "../../utils/activity-grid.utils";
 import { visuallyHidden } from "../../styles/a11y";
-import { activityHeatmap, activityHeatmapSkeleton } from "../../styles/palette";
+import {
+  activityHeatmapSkeleton,
+  activityHeatmapVar,
+} from "../../styles/palette";
 import { activityHeatmapGeometry } from "../../styles/activity-heatmap";
 import {
   cssEase,
@@ -998,14 +1001,14 @@ export const ActivityHeatmap = ({
     () => buildActivityGrid(activity, today),
     [activity, today],
   );
-  const palette = isDark ? activityHeatmap.dark : activityHeatmap.light;
   const skeletonColor = isDark
     ? activityHeatmapSkeleton.dark
     : activityHeatmapSkeleton.light;
-  const colors: HeatmapColors = useMemo(
-    () => [palette[0], palette[1], palette[4]],
-    [palette],
-  );
+  const colors: HeatmapColors = [
+    activityHeatmapVar(0),
+    activityHeatmapVar(1),
+    activityHeatmapVar(4),
+  ];
   const { visibleCells, activeDays, totalWords } = useMemo(
     () => summarizeActivityGrid(grid),
     [grid],

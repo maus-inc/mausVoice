@@ -874,7 +874,7 @@ mod tests {
                             // is made on it here: another clear may legitimately
                             // answer it in between, which is the point of the design.
                             // Half the clears succeed, half fail and withdraw.
-                            if id % 2 == 0 {
+                            if id.is_multiple_of(2) {
                                 withdraw_erase(id);
                             } else {
                                 note_report(false, Some(id));

@@ -167,7 +167,7 @@ unsafe fn checked_buffers<'a, S: Sample>(
     align: usize,
 ) -> Option<&'a mut [sys::AudioBuffer]> {
     if io_data.is_null()
-        || (io_data as usize) % mem::align_of::<sys::AudioBufferList>() != 0
+        || !(io_data as usize).is_multiple_of(mem::align_of::<sys::AudioBufferList>())
         || mem::size_of::<S>() == 0
     {
         return None;
@@ -200,7 +200,7 @@ unsafe fn checked_buffers<'a, S: Sample>(
             continue;
         }
         let start = buffer.mData as usize;
-        if start == 0 || start % align != 0 {
+        if start == 0 || !start.is_multiple_of(align) {
             return None;
         }
         let end = start.checked_add(bytes)?;

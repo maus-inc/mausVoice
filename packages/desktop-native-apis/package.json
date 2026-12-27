@@ -26,7 +26,7 @@
     "check:bindings": "bash ../../scripts/check-bindings.sh"
   },
   "dependencies": {
-    "@tauri-apps/api": "~2.10.1"
+    "@tauri-apps/api": "~2.13.0"
   },
   "devDependencies": {
     "@maus-inc/typescript-config": "workspace:*",
