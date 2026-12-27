@@ -162,12 +162,41 @@ describe("openrouter production paths thread the caller's fetch", () => {
     );
   });
 
-  it("builds the integration-probe client with the caller's fetch", async () => {
-    await expectClientBuiltWithCallerFetch(
-      async ({ openrouterTestIntegration }, customFetch) => {
-        await openrouterTestIntegration({ apiKey: "test-key", customFetch });
+  it("probes authentication through the caller's fetch", async () => {
+    vi.resetModules();
+    const customFetch = vi
+      .fn()
+      .mockResolvedValue(new Response("{}", { status: 200 }));
+    const { openrouterTestIntegration } = await import("./openrouter.utils");
+
+    await expect(
+      openrouterTestIntegration({
+        apiKey: " test-key ",
+        customFetch: customFetch as CustomFetch,
+      }),
+    ).resolves.toBe(true);
+    expect(customFetch).toHaveBeenCalledWith(
+      "https://openrouter.ai/api/v1/key",
+      {
+        headers: { Authorization: "Bearer test-key" },
+        redirect: "error",
       },
     );
+  });
+
+  it("reports a rejected key as a failed probe", async () => {
+    vi.resetModules();
+    const customFetch = vi
+      .fn()
+      .mockResolvedValue(new Response("{}", { status: 401 }));
+    const { openrouterTestIntegration } = await import("./openrouter.utils");
+
+    await expect(
+      openrouterTestIntegration({
+        apiKey: "bad-key",
+        customFetch: customFetch as CustomFetch,
+      }),
+    ).resolves.toBe(false);
   });
 
   it("builds the stream-chat client with the caller's fetch", async () => {
