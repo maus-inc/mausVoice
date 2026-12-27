@@ -108,41 +108,50 @@ const bandClipSx: SxProps<Theme> = {
  * The soft edge: the band's own surface, progressively dissolved downward, over
  * a blurred backdrop of the body passing under it.
  *
- * One backdrop-filter layer with one alpha mask is the whole effect. The mask
- * is what makes it progressive: it cuts the element's alpha to zero at the
- * bottom, so the filtered backdrop is mixed out into the sharp content instead
- * of ending on a hard line. The surface colour is painted solid at the top
- * edge, which is exactly the band above it, so the boundary between the two
- * does not exist as a line at all.
+ * Three parts make the dissolve:
+ *
+ * - The fill gives up opacity as it goes down, so the filtered backdrop reaches
+ *   the screen through it instead of being painted over by a solid surface.
+ * - The backdrop filter blurs the body that has sunk under the band.
+ * - The mask fades the whole layer out at the bottom, blurred backdrop
+ *   included, so the treatment melts into sharp content instead of ending on
+ *   the edge of a blur.
+ *
+ * The fill is solid where it meets the band, because that pixel has to be the
+ * band's own surface for the boundary to stop existing as a line.
  *
  * `opacity` is the engine's scroll ramp, not a transition: the scrollbar stays
  * the clock, and nothing here eases or lags.
  *
- * An engine without `backdrop-filter` drops the blur and keeps the masked
- * surface, which is the same dissolve with sharp content behind it: a smooth
- * theme-aware transition, never a rectangle or a fresh hard edge.
+ * An engine that paints no backdrop filter, which is what a WebKitGTK session
+ * without compositing does, drops the blur and keeps the fading surface. The
+ * dissolve still reads, with sharp content behind it: never a rectangle, never
+ * a fresh hard edge.
  */
-const headerEdgeSx: SxProps<Theme> = (theme) => ({
-  position: "absolute",
-  top: "100%",
-  left: 0,
-  right: 0,
-  height: HEADER_EDGE_HEIGHT,
-  pointerEvents: "none",
-  opacity: `var(${HEADER_EDGE_VAR}, 0)`,
-  backgroundColor: bandSurface(theme),
-  WebkitBackdropFilter: "blur(16px)",
-  backdropFilter: "blur(16px)",
-  // Declared prefixed first: WebKit engines take `-webkit-mask-image`, and the
-  // standard property follows so a browser that knows both keeps the last one.
-  WebkitMaskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
-  maskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
-  // Forced colours replace the surface variable, so the fade would paint a
-  // system colour over the first line that passes under the band. The
-  // treatment is decoration, and the platform's own boundary is the readable
-  // one.
-  "@media (forced-colors: active)": { display: "none" },
-});
+const headerEdgeSx: SxProps<Theme> = (theme) => {
+  const surface = bandSurface(theme);
+  return {
+    position: "absolute",
+    top: "100%",
+    left: 0,
+    right: 0,
+    height: HEADER_EDGE_HEIGHT,
+    pointerEvents: "none",
+    opacity: `var(${HEADER_EDGE_VAR}, 0)`,
+    backgroundImage: `linear-gradient(to bottom, ${surface} 0%, color-mix(in srgb, ${surface} 55%, transparent) 100%)`,
+    WebkitBackdropFilter: "blur(16px)",
+    backdropFilter: "blur(16px)",
+    // Declared prefixed first: WebKit engines take `-webkit-mask-image`, and the
+    // standard property follows so a browser that knows both keeps the last one.
+    WebkitMaskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
+    maskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
+    // Forced colours replace the surface variable, so the fade would paint a
+    // system colour over the first line that passes under the band. The
+    // treatment is decoration, and the platform's own boundary is the readable
+    // one.
+    "@media (forced-colors: active)": { display: "none" },
+  };
+};
 
 /**
  * Static grain over the fade, so the dissolve carries texture instead of
