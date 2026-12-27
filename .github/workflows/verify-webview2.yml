@@ -38,11 +38,12 @@ permissions: {}
 # trigger-manual: true
 
 # Hosts the real preview app inside the Windows WebView2 runtime and checks the
-# backup password field there. The Edge renderer draws the native reveal control,
-# so this is the only run that observes the suppression on the platform the issue
-# reports. It runs when the preview, the backup settings components or this
-# workflow change, and on manual request. The other desktop jobs run on Linux and
-# macOS and never load the WebView2 runtime.
+# backup password field there, then measures the sticky caption band's edge
+# strip. The Edge renderer draws the native reveal control and composites the
+# backdrop blur, so this is the only run that observes either on the platform
+# the issue reports. It runs when the preview, the backup settings components,
+# the probe or this workflow change, and on manual request. The other desktop
+# jobs run on Linux and macOS and never load the WebView2 runtime.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
