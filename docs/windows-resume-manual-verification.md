@@ -53,6 +53,10 @@ Read them as follows.
   machine a second time, logged as `a session unlock arrived after the keyboard step;
   asking the hook again`. Two `keyboard recovered` lines inside one episode are that
   re-check, not a second episode.
+- An unlock that arrives after an episode has proven the hook starts its own episode,
+  because the lock may have killed the hook the earlier episode reported healthy. A lock
+  and unlock close together can therefore log two episodes, and both should report
+  `keyboard=ok`.
 - `audio=skipped` with `no capture stream is held` is normal when the keep-ready hold is
   off or expired. `audio=ok` with `the held stream is still delivering` means the device
   survived.
@@ -103,8 +107,9 @@ scenario.
 10. **Resume after the device changed.** Enable the keep-ready setting and dictate once,
     so a stream is held on the microphone you picked. Note its name. Sleep. While
     suspended, unplug that microphone, and leave the second microphone connected.
-    Resume. Expect `audio=failed` with a reason naming the chosen microphone, and an
-    episode status of `degraded`. Capture must not switch to the second microphone,
+    Resume. Expect `audio=failed` with the reason `no input device`, a warning line just
+    above it reading `the selected input device "<name>" is not present on host ...`, and
+    an episode status of `degraded`. Capture must not switch to the second microphone,
     because the reopen is restricted to the device the user chose. Without a held stream
     the audio step reports `audio=skipped` instead, and the scenario proves nothing.
 

@@ -131,3 +131,20 @@ one changed the code here.
   `rearm_blocked_release` schedules the one second retry for the current generation, so
   the microphone does not stay reserved past the hold when the reopen is the thing that
   failed.
+
+A second review pass found two of those still incomplete, and both fixes moved a
+boundary rather than adding a check.
+
+- The unlock re-check only covered an unlock that arrived before the episode's last
+  queue read. An unlock arriving after it was still folded into the window and dropped,
+  so the episode reported a hook the lock had killed. Admission is now signal-aware: the
+  tracker records the instant the hook was proven and the queue last read, and a session
+  unlock that arrives after that instant starts its own episode. The drain loop reads the
+  queue once more after a re-check, so `checked_at` is the instant after the last read and
+  nothing between the two is lost.
+- Recovery and voice-activation health both went through the capture worker's single
+  latest-wins query mailbox. When the worker was busy, a health query replaced the parked
+  recovery, the caller got `Unavailable`, and the microphone was never repaired. Recovery
+  now has its own `repair_intent` mailbox, which the worker drains before any query, so a
+  health query can only park beside it. `a_health_query_does_not_replace_a_parked_recovery`
+  proves the order.

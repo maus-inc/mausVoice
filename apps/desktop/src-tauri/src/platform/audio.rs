@@ -4206,6 +4206,12 @@ mod cpal_impl {
         /// mailbox let a health query replace a pending `release_hold`, so the
         /// worker ran the query and never released the microphone.
         query_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>>,
+        /// A mailbox for a request the worker must run even when a newer query
+        /// arrives behind it. Resume recovery lives here: a voice-activation
+        /// health query landing while the worker is busy used to replace the
+        /// parked recovery, and the wake then reported `Unavailable` without ever
+        /// touching the microphone.
+        repair_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>>,
         /// Next submission number, shared by the channel and every slot.
         next_seq: Arc<AtomicU64>,
     }
@@ -4228,9 +4234,12 @@ mod cpal_impl {
             let policy: Arc<PolicySlots<T>> = Arc::new(PolicySlots::new());
             let query_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>> =
                 Arc::new(std::sync::Mutex::new(None));
+            let repair_intent: Arc<std::sync::Mutex<Option<WorkerTask<T>>>> =
+                Arc::new(std::sync::Mutex::new(None));
             let next_seq = Arc::new(AtomicU64::new(0));
             let worker_policy = Arc::clone(&policy);
             let worker_query = Arc::clone(&query_intent);
+            let worker_repair = Arc::clone(&repair_intent);
             let result = std::thread::Builder::new()
                 .name("cpal-recorder".into())
                 .spawn(move || {
@@ -4258,6 +4267,11 @@ mod cpal_impl {
                         for task in worker_policy.drain() {
                             (task.run)(&resource);
                         }
+                        // A parked recovery runs before any query, so a health
+                        // query that arrived later cannot starve it.
+                        if let Some(task) = take_intent(&worker_repair) {
+                            (task.run)(&resource);
+                        }
                         if let Some(task) = take_intent(&worker_query) {
                             (task.run)(&resource);
                         }
@@ -4280,6 +4294,7 @@ mod cpal_impl {
                 failed,
                 policy,
                 query_intent,
+                repair_intent,
                 next_seq,
             }
         }
@@ -4314,16 +4329,9 @@ mod cpal_impl {
             self.try_send_latest_into(self.policy.slot(kind), task)
         }
 
-        /// The same, for a timed query. A query may be superseded by a newer
-        /// query, which drops the older reply sender, but it can never displace a
-        /// capture-policy instruction.
-        fn try_send_latest_query(
-            &self,
-            task: impl FnOnce(&T) + Send + 'static,
-        ) -> Result<(), WorkerUnavailable> {
-            self.try_send_latest_into(&self.query_intent, task)
-        }
-
+        /// A query may be superseded by a newer query, which drops the older reply
+        /// sender, but it can never displace a capture-policy instruction or a
+        /// repair.
         fn try_send_latest_into(
             &self,
             intent: &std::sync::Mutex<Option<WorkerTask<T>>>,
@@ -4376,8 +4384,27 @@ mod cpal_impl {
             task: impl FnOnce(&T) -> R + Send + 'static,
             timeout: Duration,
         ) -> Result<R, String> {
+            self.call_timeout_into(&self.query_intent, task, timeout)
+        }
+
+        /// A timed request the worker must run, submitted so that a newer query
+        /// cannot replace it.
+        fn call_repair<R: Send + 'static>(
+            &self,
+            task: impl FnOnce(&T) -> R + Send + 'static,
+            timeout: Duration,
+        ) -> Result<R, String> {
+            self.call_timeout_into(&self.repair_intent, task, timeout)
+        }
+
+        fn call_timeout_into<R: Send + 'static>(
+            &self,
+            intent: &std::sync::Mutex<Option<WorkerTask<T>>>,
+            task: impl FnOnce(&T) -> R + Send + 'static,
+            timeout: Duration,
+        ) -> Result<R, String> {
             let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-            self.try_send_latest_query(move |resource| {
+            self.try_send_latest_into(intent, move |resource| {
                 let result = task(resource);
                 let _ = sender.send(result);
             })
@@ -4829,7 +4856,7 @@ mod cpal_impl {
             // here is what stops a wedged capture worker from parking the whole
             // resume episode: every later wake would queue behind it and the
             // coordinator would have no way to say why nothing happened.
-            match self.worker.call_timeout(
+            match self.worker.call_repair(
                 LocalRecordingManager::recover_warm_after_resume,
                 CAPTURE_RECOVERY_TIMEOUT,
             ) {
@@ -6663,6 +6690,70 @@ mod cpal_impl {
                 "a busy worker is not a dead one"
             );
             drop(release);
+        }
+
+        #[test]
+        fn a_health_query_does_not_replace_a_parked_recovery() {
+            // Recovery and health shared the query mailbox. A voice-activation
+            // health query landing while the worker was busy replaced the parked
+            // recovery, so the wake reported Unavailable and never touched the
+            // microphone.
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            let ran = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+            let worker = ThreadBoundWorker::new(
+                {
+                    let ran = Arc::clone(&ran);
+                    move || ran
+                },
+                |_| {},
+            );
+            worker
+                .send(move |_| {
+                    let _ = blocked.recv();
+                })
+                .expect("occupy the worker");
+            // The channel holds one task. Sending the filler waits until the worker
+            // has taken the blocking one, so both submissions below find the
+            // channel full and park in their slots.
+            worker
+                .send(|ran| ran.lock().unwrap().push("filler"))
+                .expect("fill the channel");
+            let repair = worker.call_repair(
+                |ran| {
+                    ran.lock().unwrap().push("recovery");
+                    "recovered"
+                },
+                Duration::from_millis(50),
+            );
+            assert!(
+                repair.is_err(),
+                "the recovery waits behind the busy worker instead of running"
+            );
+            let queried = worker.call_timeout(
+                |ran| {
+                    ran.lock().unwrap().push("health");
+                },
+                Duration::from_millis(50),
+            );
+            assert!(queried.is_err(), "the query waits behind the busy worker");
+            drop(release);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let seen = ran.lock().unwrap().clone();
+                if seen.contains(&"health") && seen.contains(&"recovery") {
+                    assert_eq!(
+                        seen,
+                        vec!["filler", "recovery", "health"],
+                        "the parked recovery runs before the query"
+                    );
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the recovery must survive the query, saw {seen:?}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
 
         #[test]

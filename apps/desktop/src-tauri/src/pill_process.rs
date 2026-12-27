@@ -2962,6 +2962,7 @@ mod pill_publish_tests {
 
     #[test]
     fn installing_a_child_replaces_the_generation_and_its_liveness() {
+        let _turn = crate::pill_position::take_latch();
         let pill = pill_process_with_a_dead_child();
         assert!(pill.0.child_exited());
         assert!(pill.0.reader_stopped());
@@ -2985,6 +2986,7 @@ mod pill_publish_tests {
 
     #[test]
     fn installing_over_a_running_child_stops_the_one_it_replaces() {
+        let _turn = crate::pill_position::take_latch();
         let first = pill_process();
         let pid = first.0._child.lock().unwrap().id();
         let (child, stdin) = idle_child();
@@ -3041,6 +3043,7 @@ mod pill_publish_tests {
 
     #[test]
     fn a_reader_from_a_replaced_generation_cannot_mark_the_new_child_dead() {
+        let _turn = crate::pill_position::take_latch();
         let process = pill_process();
         process.0.stopped_generation.store(
             super::FIRST_GENERATION,

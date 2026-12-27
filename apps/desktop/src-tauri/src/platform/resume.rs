@@ -87,6 +87,10 @@ pub struct EpisodeTracker {
     next_episode: u64,
     started_at: Option<Instant>,
     finished_at: Option<Instant>,
+    /// When the running or finished episode last proved the hook and read the
+    /// signal queue. An unlock that arrives after this instant was never seen by
+    /// that episode.
+    keyboard_proven_at: Option<Instant>,
 }
 
 impl EpisodeTracker {
@@ -95,7 +99,12 @@ impl EpisodeTracker {
     /// the channel until that episode finishes, and a dequeue-time check would
     /// start a second episode for the same wake whenever the first ran past the
     /// window.
-    pub fn admit(&mut self, arrived_at: Instant) -> Admission {
+    ///
+    /// A session unlock is the exception. It is the one signal that can invalidate
+    /// a hook the episode has already proven, so an unlock that arrives after that
+    /// proof starts its own episode. Folding it in would report `keyboard=ok` for a
+    /// hook the lock killed, and the hook would stay broken until the next wake.
+    pub fn admit(&mut self, signal: ResumeSignal, arrived_at: Instant) -> Admission {
         let covered = self.started_at.is_some_and(|started| {
             let during_episode = arrived_at >= started
                 && self
@@ -103,18 +112,29 @@ impl EpisodeTracker {
                     .is_none_or(|finished| arrived_at < finished);
             during_episode || arrived_at.saturating_duration_since(started) < COALESCE_WINDOW
         });
-        if covered {
+        let after_the_hook_was_proven = signal == ResumeSignal::SessionUnlock
+            && self
+                .keyboard_proven_at
+                .is_some_and(|proven| arrived_at >= proven);
+        if covered && !after_the_hook_was_proven {
             return Admission::Coalesce;
         }
         self.next_episode += 1;
         self.started_at = Some(arrived_at);
         self.finished_at = None;
+        self.keyboard_proven_at = None;
         Admission::Start(self.next_episode)
     }
 
     /// Marks the running episode finished, which bounds the coalescing window.
     pub fn finish(&mut self, finished_at: Instant) {
         self.finished_at = Some(finished_at);
+    }
+
+    /// Records that the hook was proven and that every signal up to `proven_at`
+    /// was seen. A later unlock is admitted as its own episode.
+    pub fn note_keyboard_proven(&mut self, proven_at: Instant) {
+        self.keyboard_proven_at = Some(proven_at);
     }
 }
 
@@ -160,6 +180,9 @@ pub struct EpisodeReport {
     pub signals: Vec<ResumeSignal>,
     pub steps: Vec<StepReport>,
     pub duration: Duration,
+    /// The last instant the episode looked at the signal queue. A signal that
+    /// arrives later was not folded into this episode.
+    pub checked_at: Instant,
 }
 
 /// `degraded` once any attempted step failed. A skipped step is not a failure:
@@ -288,9 +311,9 @@ pub fn run_episode<E: RecoveryEffects>(
 /// An unlock is the one signal that says the session was locked, and the lock is
 /// what tears the hook down. A signal that waits in the queue until the episode
 /// finishes would otherwise be dropped as a duplicate of an episode that already
-/// reported `keyboard=ok`, so the hook is asked again before the episode is
-/// reported. Nothing else is re-run: a lock holds the capture stream and the pill
-/// open.
+/// reported `keyboard=ok`, so the hook is asked again and the queue is read once
+/// more before the episode is reported. Nothing else is re-run: a lock holds the
+/// capture stream and the pill open.
 fn run_episode_draining<E: RecoveryEffects>(
     effects: &E,
     episode: u64,
@@ -298,7 +321,7 @@ fn run_episode_draining<E: RecoveryEffects>(
     drain: &dyn Fn() -> Vec<ResumeSignal>,
 ) -> EpisodeReport {
     let started = Instant::now();
-    let signals = dedupe_signals(signals);
+    let mut signals = dedupe_signals(signals);
     log::info!(
         "lifecycle: resume episode {episode} starting ({})",
         signals
@@ -314,15 +337,24 @@ fn run_episode_draining<E: RecoveryEffects>(
         time_step("pill", || effects.recover_pill()),
     ];
 
-    let mut signals = signals;
-    let late = drain();
-    if late.contains(&ResumeSignal::SessionUnlock) {
-        log::info!(
-            "lifecycle: a session unlock arrived after the keyboard step; asking the hook again"
-        );
-        steps[0] = time_step("keyboard", || effects.recover_keyboard());
+    // Two passes at most. The second one covers a lock that lands while the hook
+    // is being re-proven, so `checked_at` is the instant after the last read.
+    let mut rechecked = false;
+    loop {
+        let late = drain();
+        let unlocked = late.contains(&ResumeSignal::SessionUnlock);
+        signals.extend(late);
+        if unlocked && !rechecked {
+            log::info!(
+                "lifecycle: a session unlock arrived after the keyboard step; asking the hook again"
+            );
+            steps[0] = time_step("keyboard", || effects.recover_keyboard());
+            rechecked = true;
+            continue;
+        }
+        break;
     }
-    signals.extend(late);
+    let checked_at = Instant::now();
     let signals = dedupe_signals(&signals);
 
     let report = EpisodeReport {
@@ -330,6 +362,7 @@ fn run_episode_draining<E: RecoveryEffects>(
         signals,
         steps,
         duration: started.elapsed(),
+        checked_at,
     };
     match report.status() {
         EpisodeStatus::Recovered => log::info!("lifecycle: {}", report.summary_line()),
@@ -481,7 +514,7 @@ pub fn note_signal(app: &AppHandle, signal: ResumeSignal) {
 fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
     let mut tracker = EpisodeTracker::default();
     while let Ok((arrived_at, signal)) = receiver.recv() {
-        let admission = tracker.admit(arrived_at);
+        let admission = tracker.admit(signal, arrived_at);
         let Admission::Start(episode) = admission else {
             log::info!(
                 "lifecycle: {} arrived inside the {}s coalescing window of the last episode, so no second episode started",
@@ -519,6 +552,12 @@ fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
 
         match ran {
             Ok(report) => {
+                let proved = report.steps.iter().any(|step| {
+                    step.subsystem == "keyboard" && matches!(step.outcome, StepOutcome::Ok(_))
+                });
+                if proved {
+                    tracker.note_keyboard_proven(report.checked_at);
+                }
                 if let Err(error) = effects.app.emit(EVT_DESKTOP_RECOVERY, report.payload()) {
                     log::error!("lifecycle: failed to emit desktop_recovery: {error}");
                 }
@@ -547,16 +586,22 @@ mod tests {
     #[test]
     fn the_first_signal_starts_an_episode() {
         let (mut tracker, now) = tracker_and_clock();
-        assert_eq!(tracker.admit(now), Admission::Start(1));
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1)
+        );
     }
 
     #[test]
     fn a_signal_during_the_episode_joins_it() {
         let (mut tracker, now) = tracker_and_clock();
-        assert_eq!(tracker.admit(now), Admission::Start(1));
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1)
+        );
         // Still running, a signal one second in.
         assert_eq!(
-            tracker.admit(now + Duration::from_secs(1)),
+            tracker.admit(ResumeSignal::ApmResume, now + Duration::from_secs(1)),
             Admission::Coalesce,
         );
     }
@@ -566,25 +611,77 @@ mod tests {
     #[test]
     fn the_three_signals_of_one_wake_produce_one_episode() {
         let (mut tracker, now) = tracker_and_clock();
-        assert_eq!(tracker.admit(now), Admission::Start(1));
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1)
+        );
         tracker.finish(now + Duration::from_millis(1_500));
         assert_eq!(
-            tracker.admit(now + Duration::from_millis(200)),
+            tracker.admit(ResumeSignal::ApmResume, now + Duration::from_millis(200)),
             Admission::Coalesce
         );
         assert_eq!(
-            tracker.admit(now + Duration::from_millis(900)),
+            tracker.admit(ResumeSignal::ApmResume, now + Duration::from_millis(900)),
             Admission::Coalesce
+        );
+    }
+
+    /// A lock is the one signal that can invalidate a hook the episode already
+    /// proved, so it gets its own episode instead of folding into the window.
+    #[test]
+    fn an_unlock_after_the_hook_was_proven_starts_its_own_episode() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1),
+        );
+        tracker.note_keyboard_proven(now + Duration::from_millis(400));
+        tracker.finish(now + Duration::from_millis(450));
+        assert_eq!(
+            tracker.admit(
+                ResumeSignal::SessionUnlock,
+                now + Duration::from_millis(420)
+            ),
+            Admission::Start(2),
+        );
+    }
+
+    #[test]
+    fn an_unlock_that_arrives_before_the_hook_is_proven_joins_the_episode() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1),
+        );
+        assert_eq!(
+            tracker.admit(
+                ResumeSignal::SessionUnlock,
+                now + Duration::from_millis(120)
+            ),
+            Admission::Coalesce,
+        );
+        tracker.note_keyboard_proven(now + Duration::from_millis(400));
+        tracker.finish(now + Duration::from_millis(450));
+        // The rest of the burst still folds in after the proof.
+        assert_eq!(
+            tracker.admit(ResumeSignal::DisplayOn, now + Duration::from_millis(460)),
+            Admission::Coalesce,
         );
     }
 
     #[test]
     fn a_signal_after_the_window_starts_the_next_episode() {
         let (mut tracker, now) = tracker_and_clock();
-        assert_eq!(tracker.admit(now), Admission::Start(1));
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1)
+        );
         tracker.finish(now + Duration::from_millis(500));
         assert_eq!(
-            tracker.admit(now + COALESCE_WINDOW + Duration::from_millis(1)),
+            tracker.admit(
+                ResumeSignal::ApmResume,
+                now + COALESCE_WINDOW + Duration::from_millis(1)
+            ),
             Admission::Start(2),
         );
     }
@@ -595,10 +692,13 @@ mod tests {
     #[test]
     fn a_signal_that_arrived_during_a_long_episode_does_not_start_a_second() {
         let (mut tracker, now) = tracker_and_clock();
-        assert_eq!(tracker.admit(now), Admission::Start(1));
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1)
+        );
         tracker.finish(now + Duration::from_secs(9));
         assert_eq!(
-            tracker.admit(now + Duration::from_millis(500)),
+            tracker.admit(ResumeSignal::ApmResume, now + Duration::from_millis(500)),
             Admission::Coalesce,
             "a signal that arrived mid-episode belongs to that episode",
         );
@@ -609,9 +709,12 @@ mod tests {
     #[test]
     fn a_signal_while_the_episode_is_still_running_never_starts_a_second() {
         let (mut tracker, now) = tracker_and_clock();
-        assert_eq!(tracker.admit(now), Admission::Start(1));
         assert_eq!(
-            tracker.admit(now + COALESCE_WINDOW * 10),
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1)
+        );
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now + COALESCE_WINDOW * 10),
             Admission::Coalesce,
             "an episode that has not finished is still the current one",
         );
@@ -620,15 +723,24 @@ mod tests {
     #[test]
     fn episode_ids_increase_across_wakes() {
         let (mut tracker, now) = tracker_and_clock();
-        assert_eq!(tracker.admit(now), Admission::Start(1));
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1)
+        );
         tracker.finish(now + Duration::from_millis(400));
         assert_eq!(
-            tracker.admit(now + COALESCE_WINDOW + Duration::from_secs(1)),
+            tracker.admit(
+                ResumeSignal::ApmResume,
+                now + COALESCE_WINDOW + Duration::from_secs(1)
+            ),
             Admission::Start(2),
         );
         tracker.finish(now + COALESCE_WINDOW + Duration::from_millis(1_400));
         assert_eq!(
-            tracker.admit(now + COALESCE_WINDOW + Duration::from_secs(120)),
+            tracker.admit(
+                ResumeSignal::ApmResume,
+                now + COALESCE_WINDOW + Duration::from_secs(120)
+            ),
             Admission::Start(3),
         );
     }
@@ -720,6 +832,7 @@ mod tests {
 
     #[test]
     fn an_unlock_that_arrived_after_the_keyboard_step_asks_the_hook_again() {
+        let before = Instant::now();
         let effects = RecheckEffects::default();
         let report = run_episode_draining(&effects, 9, &[ResumeSignal::ApmResume], &|| {
             vec![ResumeSignal::SessionUnlock]
@@ -734,6 +847,10 @@ mod tests {
         assert_eq!(
             report.signals,
             vec![ResumeSignal::ApmResume, ResumeSignal::SessionUnlock],
+        );
+        assert!(
+            report.checked_at >= before,
+            "the report names the instant the queue was last read"
         );
     }
 
