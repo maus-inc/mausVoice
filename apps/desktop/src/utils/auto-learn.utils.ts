@@ -23,7 +23,7 @@ const MAX_EDIT_TOKENS = 8;
 // tokens. Array.from splits on code points rather than UTF-16 code units, so a
 // supplementary-plane letter is never split into surrogates that each look like
 // an edge character.
-const TOKEN_EDGE_CHARACTER = /[^\p{L}\p{N}'’-]/u;
+const TOKEN_EDGE_CHARACTER = /[^\p{L}\p{M}\p{N}'’-]/u;
 const POSSESSIVE_SUFFIX_PATTERN = /['’]s$/iu;
 const UPPERCASE_LETTER_PATTERN = /^\p{Lu}/u;
 const LETTER_PATTERN = /\p{L}/u;
