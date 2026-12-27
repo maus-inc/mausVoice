@@ -141,8 +141,6 @@
     "@maus-inc/types",
     "@maus-inc/typescript-config",
     "@maus-inc/utilities",
-    "@wdio/local-runner",
-    "@wdio/spec-reporter",
     "@tauri-apps/api",
     "morphicons",
     "react-virtuoso",
