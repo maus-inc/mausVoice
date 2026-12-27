@@ -10430,7 +10430,7 @@ snapshots:
 
   '@tauri-apps/plugin-websocket@2.3.1(patch_hash=20398da1bf2f21a48306f0b59fe706699dac11f71696f290db7497340487e95c)':
     dependencies:
-      '@tauri-apps/api': 2.10.1
+      '@tauri-apps/api': 2.13.0
 
   '@testim/chrome-version@1.1.4': {}
 
