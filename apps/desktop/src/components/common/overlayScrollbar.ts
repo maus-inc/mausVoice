@@ -276,12 +276,10 @@ export const useOverlayScrollbar = ({
 
     const onLaneWheel = (event: WheelEvent) => {
       const page = viewport.clientHeight;
-      const delta =
-        event.deltaMode === 1
-          ? event.deltaY * 16
-          : event.deltaMode === 2
-            ? event.deltaY * page
-            : event.deltaY;
+      // Wheel deltaMode: 1 is lines, 2 is pages, anything else is pixels.
+      let delta = event.deltaY;
+      if (event.deltaMode === 1) delta = event.deltaY * 16;
+      else if (event.deltaMode === 2) delta = event.deltaY * page;
       if (delta === 0) return;
       event.preventDefault();
       viewport.scrollTop += delta;

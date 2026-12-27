@@ -79,6 +79,17 @@ describe("applySpokenCommands", () => {
     ).toBe("First paragraph.");
   });
 
+  it("keeps scratch that when it is the quoted object of a reporting verb", () => {
+    // The immediate predecessor is the object pronoun, not the speaker, so the
+    // words are part of the sentence the person dictated.
+    expect(applySpokenCommands("He told me scratch that")).toBe(
+      "He told me scratch that",
+    );
+    expect(applySpokenCommands("The manager said scratch that.")).toBe(
+      "The manager said scratch that.",
+    );
+  });
+
   it("keeps the space after a partial scratch", () => {
     expect(
       applySpokenCommands("First sentence. Second, scratch that, more"),
@@ -354,6 +365,10 @@ describe("applySpokenCommands", () => {
         "I wrote scratch that in the notes.",
         "He repeated scratch that.",
         "He told scratch that.",
+        // The object pronoun is the immediate predecessor, so the reporting verb
+        // sits one token further back. It is in the deny-list for that reason.
+        "He told me scratch that.",
+        "She asked him scratch that.",
         // And the damaging shape: an earlier sentence that must survive intact.
         "I sent the invoice. The manager said scratch that.",
       ]) {
@@ -386,12 +401,9 @@ describe("applySpokenCommands", () => {
         expect(applySpokenCommands(input)).toBe(input);
       }
 
-      // What the deny-list cannot do, stated so it is not mistaken for coverage: it
-      // looks only at the token immediately before the command. "told me scratch
-      // that" puts "me" there, and "me" is not a reporting verb, so that shape still
-      // clears the buffer. Catching it needs the whole clause, which is a different
-      // gate from the one widened above.
-      expect(applySpokenCommands("He told me scratch that.")).toBe("");
+      // The deny-list looks only at the token immediately before the command, so
+      // the object pronouns are entries of their own. Without them the quoted
+      // object "told me scratch that" cleared the buffer.
     });
   });
 });
