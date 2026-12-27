@@ -83,7 +83,11 @@ import {
   ensurePillGeometry,
   setPillGeometry,
 } from "../../utils/composer.utils";
-import { forgetNativePillAvailability } from "../../utils/native-pill.utils";
+import {
+  forgetNativePillAvailability,
+  pillRecoveryLostSurface,
+  pillRecoveryReplacedProcess,
+} from "../../utils/native-pill.utils";
 import { getIsDevMode, isWindows } from "../../utils/env.utils";
 import {
   ADD_TO_DICTIONARY_HOTKEY,
@@ -511,9 +515,15 @@ export const AppSideEffects = () => {
   // outcome, so the renderer log a diagnostic report is built from can say which
   // subsystem failed and how long it took.
   useTauriListen<DesktopRecoveryPayload>(DESKTOP_RECOVERY_EVENT, (payload) => {
-    const pillStep = payload.steps.find((step) => step.subsystem === "pill");
-    if (pillStep?.outcome === "failed") {
+    if (pillRecoveryLostSurface(payload.steps)) {
       forgetNativePillAvailability();
+    }
+    if (pillRecoveryReplacedProcess(payload.steps)) {
+      // The replacement process started without the assistant state the old one
+      // held, and the overlay sync only sends on a slice change.
+      produceAppState((draft) => {
+        draft.pillResyncRevision += 1;
+      });
     }
     const steps = payload.steps
       .map(

@@ -24,7 +24,7 @@
 //! so a slow device enumeration cannot freeze the dashboard or the tray.
 
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -85,28 +85,36 @@ pub enum Admission {
 #[derive(Debug, Default)]
 pub struct EpisodeTracker {
     next_episode: u64,
-    last_started: Option<Instant>,
-    in_flight: bool,
+    started_at: Option<Instant>,
+    finished_at: Option<Instant>,
 }
 
 impl EpisodeTracker {
-    pub fn admit(&mut self, now: Instant) -> Admission {
-        let coalesce = self.in_flight
-            || self
-                .last_started
-                .is_some_and(|started| now.duration_since(started) < COALESCE_WINDOW);
-        if coalesce {
+    /// Decides admission from the signal's arrival time, not from the moment the
+    /// worker dequeues it. A signal that arrives while an episode runs waits in
+    /// the channel until that episode finishes, and a dequeue-time check would
+    /// start a second episode for the same wake whenever the first ran past the
+    /// window.
+    pub fn admit(&mut self, arrived_at: Instant) -> Admission {
+        let covered = self.started_at.is_some_and(|started| {
+            let during_episode = arrived_at >= started
+                && self
+                    .finished_at
+                    .is_none_or(|finished| arrived_at < finished);
+            during_episode || arrived_at.saturating_duration_since(started) < COALESCE_WINDOW
+        });
+        if covered {
             return Admission::Coalesce;
         }
         self.next_episode += 1;
-        self.last_started = Some(now);
-        self.in_flight = true;
+        self.started_at = Some(arrived_at);
+        self.finished_at = None;
         Admission::Start(self.next_episode)
     }
 
-    /// Marks the running episode finished, which starts the coalescing window.
-    pub fn finish(&mut self) {
-        self.in_flight = false;
+    /// Marks the running episode finished, which bounds the coalescing window.
+    pub fn finish(&mut self, finished_at: Instant) {
+        self.finished_at = Some(finished_at);
     }
 }
 
@@ -387,29 +395,42 @@ impl RecoveryEffects for AppEffects {
     }
 }
 
-fn signal_sender() -> &'static OnceLock<Sender<ResumeSignal>> {
-    static SENDER: OnceLock<Sender<ResumeSignal>> = OnceLock::new();
+fn signal_sender() -> &'static OnceLock<Sender<(Instant, ResumeSignal)>> {
+    static SENDER: OnceLock<Sender<(Instant, ResumeSignal)>> = OnceLock::new();
     &SENDER
 }
 
-/// Starts the recovery worker. Idempotent.
+fn install_lock() -> &'static Mutex<()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    &LOCK
+}
+
+/// Starts the recovery worker. Idempotent, and retryable after a failed spawn.
 ///
 /// Called from [`note_signal`] rather than from setup, so a signal can never
-/// arrive before the worker exists.
+/// arrive before the worker exists. The sender is published only once the thread
+/// is running, because a sender left behind by a failed spawn would make every
+/// later wake fail to queue with no way to install a worker again.
 pub fn install(app: &AppHandle) {
     if signal_sender().get().is_some() {
         return;
     }
-    let (sender, receiver) = mpsc::channel();
-    if signal_sender().set(sender).is_err() {
+    let _guard = install_lock()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if signal_sender().get().is_some() {
         return;
     }
+    let (sender, receiver) = mpsc::channel();
     let effects = AppEffects { app: app.clone() };
     let spawned = std::thread::Builder::new()
         .name("mausvoice-resume".to_string())
         .spawn(move || worker(effects, receiver));
-    if let Err(error) = spawned {
-        log::error!("lifecycle: could not spawn the resume worker: {error}");
+    match spawned {
+        Ok(_) => {
+            let _ = signal_sender().set(sender);
+        }
+        Err(error) => log::error!("lifecycle: could not spawn the resume worker: {error}"),
     }
 }
 
@@ -424,19 +445,20 @@ pub fn note_signal(app: &AppHandle, signal: ResumeSignal) {
         return;
     };
     log::info!("lifecycle: {} reported", signal.as_str());
-    if let Err(error) = sender.send(signal) {
+    if let Err(error) = sender.send((Instant::now(), signal)) {
         log::error!("lifecycle: could not queue {}: {error}", signal.as_str());
     }
 }
 
-fn worker(effects: AppEffects, receiver: Receiver<ResumeSignal>) {
+fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
     let mut tracker = EpisodeTracker::default();
-    while let Ok(signal) = receiver.recv() {
-        let admission = tracker.admit(Instant::now());
+    while let Ok((arrived_at, signal)) = receiver.recv() {
+        let admission = tracker.admit(arrived_at);
         let Admission::Start(episode) = admission else {
             log::info!(
-                "lifecycle: {} joined the episode already in progress",
-                signal.as_str()
+                "lifecycle: {} arrived inside the {}s coalescing window of the last episode, so no second episode started",
+                signal.as_str(),
+                COALESCE_WINDOW.as_secs()
             );
             continue;
         };
@@ -449,7 +471,7 @@ fn worker(effects: AppEffects, receiver: Receiver<ResumeSignal>) {
         }
 
         let mut signals = vec![signal];
-        while let Ok(next) = receiver.try_recv() {
+        while let Ok((_, next)) = receiver.try_recv() {
             signals.push(next);
         }
 
@@ -458,7 +480,7 @@ fn worker(effects: AppEffects, receiver: Receiver<ResumeSignal>) {
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             run_episode(&effects, episode, &signals)
         }));
-        tracker.finish();
+        tracker.finish(Instant::now());
 
         match ran {
             Ok(report) => {
@@ -509,7 +531,7 @@ mod tests {
     fn the_three_signals_of_one_wake_produce_one_episode() {
         let (mut tracker, now) = tracker_and_clock();
         assert_eq!(tracker.admit(now), Admission::Start(1));
-        tracker.finish();
+        tracker.finish(now + Duration::from_millis(1_500));
         assert_eq!(
             tracker.admit(now + Duration::from_millis(200)),
             Admission::Coalesce
@@ -524,10 +546,25 @@ mod tests {
     fn a_signal_after_the_window_starts_the_next_episode() {
         let (mut tracker, now) = tracker_and_clock();
         assert_eq!(tracker.admit(now), Admission::Start(1));
-        tracker.finish();
+        tracker.finish(now + Duration::from_millis(500));
         assert_eq!(
             tracker.admit(now + COALESCE_WINDOW + Duration::from_millis(1)),
             Admission::Start(2),
+        );
+    }
+
+    /// The signal waits in the channel while the episode runs, so it is dequeued
+    /// after the window has closed. Admission has to read its arrival time, not
+    /// the dequeue time, or one wake costs a second teardown of every subsystem.
+    #[test]
+    fn a_signal_that_arrived_during_a_long_episode_does_not_start_a_second() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(tracker.admit(now), Admission::Start(1));
+        tracker.finish(now + Duration::from_secs(9));
+        assert_eq!(
+            tracker.admit(now + Duration::from_millis(500)),
+            Admission::Coalesce,
+            "a signal that arrived mid-episode belongs to that episode",
         );
     }
 
@@ -548,12 +585,12 @@ mod tests {
     fn episode_ids_increase_across_wakes() {
         let (mut tracker, now) = tracker_and_clock();
         assert_eq!(tracker.admit(now), Admission::Start(1));
-        tracker.finish();
+        tracker.finish(now + Duration::from_millis(400));
         assert_eq!(
             tracker.admit(now + COALESCE_WINDOW + Duration::from_secs(1)),
             Admission::Start(2),
         );
-        tracker.finish();
+        tracker.finish(now + COALESCE_WINDOW + Duration::from_millis(1_400));
         assert_eq!(
             tracker.admit(now + COALESCE_WINDOW + Duration::from_secs(120)),
             Admission::Start(3),

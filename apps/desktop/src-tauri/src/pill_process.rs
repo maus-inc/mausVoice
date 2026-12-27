@@ -164,15 +164,19 @@ impl PillProcess {
     /// reaps, and the old pipe is dropped so a later control message cannot follow
     /// a partial frame on it.
     fn install_child(&self, child: Child, stdin: ChildStdin) -> u64 {
-        {
+        // The generation advances inside this lock, and [`Self::record_reader_stop`]
+        // reads it inside the same lock, so a reader that is finishing cannot pass
+        // the check just before a replacement installs and then withdraw erases the
+        // live child declared.
+        let generation = {
             let mut slot = self
                 ._child
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut previous = std::mem::replace(&mut *slot, child);
             kill_and_reap(&mut previous);
-        }
-        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+            self.generation.fetch_add(1, Ordering::AcqRel) + 1
+        };
         {
             let mut slot = self
                 .stdin
@@ -181,6 +185,32 @@ impl PillProcess {
             *slot = Some(stdin);
         }
         generation
+    }
+
+    /// Records that the reader for `generation` reached EOF, if that is still the
+    /// installed child.
+    ///
+    /// Returns whether it was. The stop marker and the erase withdrawal happen
+    /// under the child lock, which [`Self::install_child`] also takes before it
+    /// advances the generation, so a reader for a replaced child can neither mark
+    /// the live child stopped nor withdraw the erases the live child declared.
+    pub(crate) fn record_reader_stop(&self, generation: u64) -> bool {
+        let _guard = self
+            ._child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.generation.load(Ordering::Acquire) != generation {
+            return false;
+        }
+        // Record the stop before withdrawing, so a clear that reads the marker
+        // while this reader is finishing sees a dead pill rather than one that
+        // will never answer. Both orders leave the latch consistent: the
+        // withdrawal opens it either way.
+        self.stopped_generation.store(generation, Ordering::Release);
+        // The pill is gone, so no report can answer a declaration still waiting
+        // on it. `send` returning Ok only proved the frame reached the pipe.
+        crate::pill_position::withdraw_all_erases();
+        true
     }
 
     /// Write one record while holding the pipe lock. Failed writes close the
@@ -1557,22 +1587,10 @@ fn start_stdout_reader(
         // A reader from a generation that has already been replaced must not
         // clear the liveness of the child this handle owns now, and its erases
         // belong to the child that stopped reading.
-        let current = app
-            .try_state::<std::sync::Arc<PillProcess>>()
-            .is_some_and(|pill| pill.generation.load(Ordering::Acquire) == generation);
-        if current {
-            // Record the stop before withdrawing, so a clear that reads the
-            // marker while this reader is finishing sees a dead pill rather than
-            // one that will never answer. Both orders leave the latch consistent:
-            // the withdrawal opens it either way.
-            if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
-                pill.stopped_generation.store(generation, Ordering::Release);
+        if let Some(pill) = app.try_state::<std::sync::Arc<PillProcess>>() {
+            if pill.record_reader_stop(generation) {
+                log::info!("Pill overlay process stdout closed (generation {generation})");
             }
-            // The pill is gone, so no report can answer a declaration still
-            // waiting on it. `send` returning Ok only proved the frame reached
-            // the pipe.
-            crate::pill_position::withdraw_all_erases();
-            log::info!("Pill overlay process stdout closed (generation {generation})");
         }
     });
 }
@@ -2950,11 +2968,21 @@ mod pill_publish_tests {
 
         first.0.install_child(child, stdin);
 
-        // `kill()` only signals, so the replacement is the operation that has to
-        // collect the old child. Asking the platform about the old pid is the
-        // only check that proves the process is gone rather than merely signalled.
-        let gone = !std::path::Path::new(&format!("/proc/{pid}")).exists();
-        assert!(gone, "the replaced child {pid} is still present");
+        // `install_child` kills the replaced child and then waits on it, so a
+        // returned call means it was reaped. Asking the process table about the
+        // old pid is the only check that proves the process is gone rather than
+        // merely signalled, and `sysinfo` makes it portable.
+        assert!(
+            process_is_gone(pid),
+            "the replaced child {pid} is still present"
+        );
+    }
+
+    /// Whether the kernel says `pid` no longer exists.
+    fn process_is_gone(pid: u32) -> bool {
+        let mut system = sysinfo::System::new();
+        system.refresh_processes();
+        system.process(sysinfo::Pid::from_u32(pid)).is_none()
     }
 
     pub(super) fn pill_process() -> ReapOnDrop {

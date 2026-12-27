@@ -16,6 +16,40 @@ const loadModule = async () => {
   return import("./native-pill.utils");
 };
 
+describe("pill recovery outcomes", () => {
+  const step = (subsystem: string, outcome: "ok" | "skipped" | "failed") => ({
+    subsystem,
+    outcome,
+    detail: "detail",
+    duration_ms: 1,
+  });
+
+  it("treats a replaced process as needing the assistant state again", async () => {
+    const { pillRecoveryReplacedProcess, pillRecoveryLostSurface } =
+      await loadModule();
+    const steps = [step("keyboard", "ok"), step("pill", "ok")];
+    expect(pillRecoveryReplacedProcess(steps)).toBe(true);
+    expect(pillRecoveryLostSurface(steps)).toBe(false);
+  });
+
+  it("treats a skipped pill as neither replaced nor lost", async () => {
+    // The macOS pill runs inside this process, so a resume has nothing to
+    // replace and the renderer must not resend or drop its cached answer.
+    const { pillRecoveryReplacedProcess, pillRecoveryLostSurface } =
+      await loadModule();
+    const steps = [step("pill", "skipped")];
+    expect(pillRecoveryReplacedProcess(steps)).toBe(false);
+    expect(pillRecoveryLostSurface(steps)).toBe(false);
+  });
+
+  it("treats a failed replacement as a lost surface", async () => {
+    const { pillRecoveryLostSurface } = await loadModule();
+    expect(
+      pillRecoveryLostSurface([step("keyboard", "ok"), step("pill", "failed")]),
+    ).toBe(true);
+  });
+});
+
 describe("isNativePillAvailable", () => {
   beforeEach(() => {
     getPillSurfaceStatus.mockReset();

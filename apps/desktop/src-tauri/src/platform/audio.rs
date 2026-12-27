@@ -2908,13 +2908,18 @@ mod cpal_impl {
         /// shows its microphone indicator while this runs, which is why the user
         /// has to ask for it.
         pub fn open_warm(&self, preroll: Duration) -> Result<(), RecordingError> {
-            self.open_warm_with_policy(preroll, None)
+            self.open_warm_with_policy(preroll, None, false)
         }
 
+        /// `strict_device` narrows the host's candidate list to the microphone
+        /// the user chose. Resume recovery passes `true`, because reopening onto
+        /// whichever device happens to open would move capture behind the user's
+        /// back; every other caller passes `false` and keeps the ranked fallback.
         fn open_warm_with_policy(
             &self,
             preroll: Duration,
             refresh: Option<(u64, Option<Instant>)>,
+            strict_device: bool,
         ) -> Result<(), RecordingError> {
             // Same retry as a press: a retained handle from a failed idle
             // release gets another chance before the check below.
@@ -3047,7 +3052,8 @@ mod cpal_impl {
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 // The ring is left empty until the successful stream tells us the
                 // real rate; `open_warm_stream` sizes it.
-                let warm = self.open_warm_stream(preferred_trimmed.clone(), preroll)?;
+                let warm =
+                    self.open_warm_stream(preferred_trimmed.clone(), preroll, strict_device)?;
                 if let Ok(mut ring) = self.preroll.lock() {
                     ring.cap = warm_ring_capacity(preroll, warm.sample_rate);
                     ring.clear();
@@ -3250,9 +3256,19 @@ mod cpal_impl {
             if self.linger_millis() != WARM_FOREVER_MS && deadline.is_none() {
                 return Ok(false);
             }
-            self.open_warm_with_policy(preroll, Some((generation, deadline)))
+            self.open_warm_with_policy(preroll, Some((generation, deadline)), true)
                 .map_err(|err| err.to_string())?;
-            Ok(self.has_warm_stream())
+            let Some(reopened) = self.held_warm_sink() else {
+                return Ok(false);
+            };
+            if Self::warm_delivers_within(&reopened, WARM_READY_GRACE) {
+                return Ok(true);
+            }
+            // A stream that opened but stays silent has not recovered the
+            // microphone, and holding it would report a device as ready while a
+            // press on it records nothing. The next press opens its own.
+            self.close_matching_warm(Some(&reopened));
+            Ok(false)
         }
 
         /// Puts the held capture stream back after the machine resumed.
@@ -3407,6 +3423,7 @@ mod cpal_impl {
             &self,
             preferred_trimmed: Option<String>,
             preroll: Duration,
+            strict_device: bool,
         ) -> Result<WarmStream, RecordingError> {
             let preferred_normalized = preferred_trimmed
                 .as_ref()
@@ -3428,7 +3445,10 @@ mod cpal_impl {
                         preferred_trimmed.as_deref(),
                         preferred_normalized.as_deref(),
                         Arc::clone(&self.preroll),
-                        preroll,
+                        WarmOpenRequest {
+                            preroll,
+                            strict_device,
+                        },
                         trace_ref,
                         self,
                     );
@@ -5309,23 +5329,44 @@ mod cpal_impl {
         })
     }
 
+    /// What a warm open is asked for, kept as one value so the host loop does not
+    /// grow a parameter per policy.
+    struct WarmOpenRequest {
+        preroll: Duration,
+        /// Narrow the candidates to the microphone the user chose. Resume
+        /// recovery sets this, because ranked selection would otherwise reopen
+        /// capture on a different device and call that a recovery.
+        strict_device: bool,
+    }
+
     /// Opens a warm stream on the best candidate device of one host.
     fn warm_stream_on_host(
         host: &cpal::Host,
         preferred_label: Option<&str>,
         preferred_normalized: Option<&str>,
         ring: Arc<Mutex<Preroll>>,
-        preroll: Duration,
+        request: WarmOpenRequest,
         trace: &mut AudioStartupTrace,
         manager: &LocalRecordingManager,
     ) -> Result<WarmStream, RecordingError> {
-        let candidates = resolve_input_candidates(host, preferred_normalized, trace);
+        let mut candidates = resolve_input_candidates(host, preferred_normalized, trace);
+        if request.strict_device && preferred_normalized.is_some() {
+            candidates.retain(|candidate| candidate.matches_preferred);
+            if candidates.is_empty() {
+                log::warn!(
+                    "the selected input device {:?} is not present on host {:?}; not reopening",
+                    preferred_label.unwrap_or_default(),
+                    host.id()
+                );
+                return Err(RecordingError::InputDeviceUnavailable);
+            }
+        }
         let (warm, choice) = first_working_candidate(candidates, |choice| {
             open_warm_on_device(
                 &choice.device,
                 &choice.label,
                 preferred_label.map(str::to_owned),
-                preroll,
+                request.preroll,
                 Arc::clone(&ring),
                 trace,
                 manager,

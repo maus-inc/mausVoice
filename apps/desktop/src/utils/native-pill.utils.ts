@@ -1,4 +1,5 @@
 import { getNativeRepo } from "../repos/native.repo";
+import type { DesktopRecoveryStep } from "./desktop-lifecycle";
 
 /**
  * Ask the native pill to publish its current geometry on
@@ -37,6 +38,28 @@ let availability: Promise<boolean> | null = null;
 export const forgetNativePillAvailability = (): void => {
   availability = null;
 };
+
+/**
+ * Whether a recovery episode replaced the pill process.
+ *
+ * `ok` on the pill step means the adapter started a new child, so the surface
+ * the renderer had been talking to is gone and the replacement holds none of its
+ * state. `skipped` covers a platform where the pill runs inside this process or
+ * was never running, and `failed` means there is no surface to send to.
+ */
+export const pillRecoveryReplacedProcess = (
+  steps: DesktopRecoveryStep[],
+): boolean =>
+  steps.some((step) => step.subsystem === "pill" && step.outcome === "ok");
+
+/**
+ * Whether a recovery episode left the pill surface unrecoverable, which is what
+ * sends the next review to the composer.
+ */
+export const pillRecoveryLostSurface = (
+  steps: DesktopRecoveryStep[],
+): boolean =>
+  steps.some((step) => step.subsystem === "pill" && step.outcome === "failed");
 
 export const isNativePillAvailable = (): Promise<boolean> => {
   availability ??= getNativeRepo()

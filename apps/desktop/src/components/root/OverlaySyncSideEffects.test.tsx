@@ -138,6 +138,31 @@ describe("native pill review localization", () => {
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
+  it("re-sends the same state when a recovery replaced the pill", async () => {
+    await renderLocale("en");
+    const before = lastPayload();
+    mocks.invoke.mockClear();
+    await act(() => {
+      produceAppState((draft) => {
+        draft.pillResyncRevision += 1;
+      });
+    });
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(lastPayload()).toEqual(before);
+  });
+
+  it("stays quiet when nothing in its slice changed", async () => {
+    await renderLocale("en");
+    mocks.invoke.mockClear();
+    await act(() => {
+      produceAppState((draft) => {
+        // `local` is a hotkey and preference slice the pill never draws.
+        draft.local = { ...draft.local };
+      });
+    });
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
   it("clears the native review when the queue is cleared", async () => {
     await renderLocale("de");
     await act(() => {

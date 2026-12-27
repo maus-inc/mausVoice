@@ -63,7 +63,8 @@ scenario.
 1. **Normal sleep, then resume.** Press the power button once, or Start, Power, Sleep.
    Wake with the power button.
 2. **Hibernation, then restore.** Start, Power, Hibernate. Power the machine back on.
-   `hibernate /hibernate on` first if the menu entry is missing.
+   Run `powercfg.exe /hibernate on` in an elevated Command Prompt first if the menu entry
+   is missing.
 3. **Repeated cycles.** Sleep and resume ten times in a row, waiting about five seconds
    between. Then press the hotkey. Ten episodes are expected, and no more than ten.
 4. **Sleep while idle.** Leave the app on the dashboard with no dictation for a minute,
@@ -73,12 +74,15 @@ scenario.
 6. **Sleep while the pill is active.** Start a dictation, and while the pill is showing
    hit Sleep from the Start menu. Resume, then finish the dictation.
 6b. **Pill killed, then sleep.** Open Task Manager, find the pill process
-   (`mausvoice-pill.exe`) under Details, end it, and confirm the pill window disappears.
+   (`mausvoice-windows-pill.exe`) under Details, end it, and confirm the pill window disappears.
    Sleep and resume. Expect `pill=ok`, the restart line above it, and a pill on the next
    hotkey press. This is the case a resume alone can repair, so it is the one to run.
 6c. **Pill killed with no sleep.** End the pill process and then press the hotkey without
-   sleeping. The review opens in the composer, and the log has no episode, because a
-   resume is the only trigger. Record it as the known behaviour rather than a defect.
+   sleeping. The log has no episode, because a resume is the only trigger. Native
+   availability is cached, so if the app had already answered that the pill exists, the
+   review can still be routed to the pill and the pill surface stays until a store change
+   or the five-minute review expiry. Record which of the two you saw rather than treating
+   either as a defect, and confirm the transcript is not lost.
 7. **Sleep with the microphone keep-ready hold on.** Enable the keep-ready setting,
    dictate once so a stream is held, sleep, resume. Expect `audio=ok` and either the
    stream still delivering or one reopen.
@@ -86,8 +90,9 @@ scenario.
 9. **Resume with the configured microphone still connected.** This is the case in
    scenario 1. Confirm the log names the same microphone as before the sleep.
 10. **Resume after the device changed.** Sleep. While suspended, unplug the microphone.
-    Resume. Expect `audio=ok` or `degraded` and never a stream that reports itself ready
-    while it records silence.
+    Resume. Expect `audio=degraded`, and never a stream that reports itself ready while it
+    records silence. Capture must not switch to another microphone, because the reopen is
+    restricted to the device the user chose.
 
 ## Post-resume checks
 
