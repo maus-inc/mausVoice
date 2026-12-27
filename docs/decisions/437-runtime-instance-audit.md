@@ -243,6 +243,47 @@ from driving the preview, not assumptions:
   `TutorialForm` needs the tutorial step, which the preview flow reaches only by
   advancing every earlier step through backend actions.
 
+## Model pickers and onboarding tips, round six (5 of 5 reachable, 2 blocked)
+
+The round-five reconciliation left seven surfaces without a frame. This round
+closes five of them and records the measured condition for the two that stay
+closed, at 1280 by 900 and device pixel ratio 2, in dark and light. Each run
+clears preview storage first.
+
+Two changes to the preview made the reachable five drivable. `PreviewRuntime`
+now answers `private_http_request` and `openai_compatible_http_request` for
+loopback hosts only, with the three catalog shapes the pickers read
+(`/api/tags`, `/models`, and the bare health path). Before that, `secureFetch`
+sent every loopback probe to a command the preview did not implement, so the
+pickers stayed on their spinner and both local pickers rendered nothing. The
+opener set gained `ollama-model-picker`, `openai-compatible-picker`,
+`voice-typing-tip`, `onboarding-tutorial` and `elevenlabs-keyterms`.
+
+| # | id | accessible name | trigger in the product | dark | light | Escape | note |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `ollama-model-picker` | "Model" | Settings > AI and models > AI post processing > Ollama key > Model | [dark](../assets/437-runtime-audit/dialogs/ollama-model-picker-dark.webp) | [light](../assets/437-runtime-audit/dialogs/ollama-model-picker-light.webp) | closes | `OllamaModelPicker`. The listbox lists the loopback catalog `llama3.2:3b`, `qwen2.5:7b`, `mistral-small:latest` served by the preview runtime. |
+| 2 | `openai-compatible-picker` | "Model" | Settings > AI and models > AI post processing > OpenAI Compatible key > Model | [dark](../assets/437-runtime-audit/dialogs/openai-compatible-picker-dark.webp) | [light](../assets/437-runtime-audit/dialogs/openai-compatible-picker-light.webp) | closes | `OpenAICompatibleModelPicker`. It probes `openai_compatible_http_request`, which the preview now answers for a saved loopback base URL. |
+| 3 | `elevenlabs-keyterms-confirm` | "Enable ElevenLabs keyterms?" | Settings > Privacy and data > ElevenLabs keyterms switch | [dark](../assets/437-runtime-audit/dialogs/elevenlabs-keyterms-confirm-dark.webp) | [light](../assets/437-runtime-audit/dialogs/elevenlabs-keyterms-confirm-light.webp) | closes | `PrivacyDataSettingsPage` confirm. The row renders once the transcription provider is ElevenLabs and the key list has loaded. Cancel keeps keyterms off, Confirm writes the preference. |
+| 4 | `onboarding-tutorial` | "Try out dictation" | Onboarding, last step | [dark](../assets/437-runtime-audit/dialogs/onboarding-tutorial-dark.webp) | [light](../assets/437-runtime-audit/dialogs/onboarding-tutorial-light.webp) | n/a | `TutorialForm`. The opener sets `onboarding.currentPage` to `tutorial`; the route settles into the step with the sample Notes card and the two-step indicator. |
+| 5 | `voice-typing-tip` | "Typing a longer note? You can speak it instead." | Sustained typing in the app | [dark](../assets/437-runtime-audit/dialogs/voice-typing-tip-dark.webp) | [light](../assets/437-runtime-audit/dialogs/voice-typing-tip-light.webp) | dismiss button, not Escape | `TipToaster` rendering `VoiceTypingTipCard`. The detector needs the native eligibility probe to answer `eligible`, which the browser preview cannot produce, so the opener seeds the transient `voiceTypingTipPrompt` state that the detector sets. The card, its buttons and the 10 second "No thanks" reveal are the shipped surface. |
+
+Two surfaces stay closed. Both reasons are measured, not assumed:
+
+- `GenericModelPicker` (`ApiKeyList.tsx:722`). It renders only after
+  `getModelProviderRepo(provider).getGenerativeTextModels` returns rows, and every
+  provider repo behind it fetches an HTTPS provider API. The preview refuses
+  provider network by design, so the picker renders `null`. Closing it needs a
+  provider catalog stub, which would make the preview claim provider traffic it
+  does not have.
+- `LocalStyleProfilesSettings` delete confirm. The list reads
+  `settings.localStyleProfiles`, and the preview hydrates that slice from the
+  preferences row after the opener runs, so a seeded custom profile is dropped
+  before the dialog paints. Creating the profile through the dialog needs a
+  preference write, and the run shows the post-processing mode reverting to Off
+  mid-flow. The seeded dialog renders the Local styles section with "New profile"
+  and "Reset to defaults" but no custom row, which is the frame that proves the
+  section mounts without a profile to delete.
+
 ## What the captures show
 
 - Every dialog, menu and listbox at head exposes an accessible name. The base had no
@@ -358,7 +399,7 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-80 instances now have runtime evidence across the five capture rounds. The 84-file
+85 instances now have runtime evidence across the six capture rounds. The 84-file
 classification below remains the candidate map for the rest: shared primitives,
 callers, form controls and native surfaces. It is a classification, not a per-file
 runtime proof; a complete pass would open each owner's site and record the frame or
@@ -373,9 +414,8 @@ instance in the table above (`ConfirmDialog` behind `account-delete` and
 
 | Owner | Why no per-instance frame | Evidence |
 | --- | --- | --- |
-| `OllamaModelPicker`, `OpenAICompatibleModelPicker`, `GenericModelPicker` | A live provider endpoint. OpenRouter is driven from the seeded model list (`openrouter-picker-open`); these three fetch their endpoint from the renderer, so the preview needs a route mock or a reachable server. | `ApiKeyList.tsx:691`, `ApiKeyList.tsx:708`, `ApiKeyList.tsx:722`, `OllamaModelPicker.tsx`, `OpenAICompatibleModelPicker.tsx`. |
-| `VoiceTypingTipCard`, `TutorialForm`, `GettingStartedList`, `HomeAnalyticsGrid` | The five onboarding tips are driven. The voice-typing tip needs a sustained typing session, the tutorial needs its step, and the Home cards were driven in the expanded round. | `TipToaster.tsx:207`, `TutorialForm.tsx:206`, `GettingStartedList.tsx:62`, `HomeAnalyticsGrid.tsx:169`. |
-| `LocalStyleProfilesSettings` confirm, `PrivacyDataSettingsPage` confirm | Destructive confirmations. The three tone confirmations, the input permissions confirm, the beta channel confirm, the manual style delete and the profile discard are driven; these two need a configured local engine and a platform-gated provider row. | `ConfirmDialog` call sites in the 84-file table below. |
+| `GenericModelPicker` | Renders only after its provider repo returns model rows over HTTPS, and the preview refuses provider network. The two loopback pickers are driven. | `ApiKeyList.tsx:722`, `PriceSection` freeSolo `Autocomplete`. |
+| `LocalStyleProfilesSettings` delete confirm | The custom list is hydrated from the preferences row after the opener runs, so a seeded profile is dropped before paint, and creating one through the dialog reverts the mode to Off. | `LocalStyleProfilesSettings.tsx`, `user-ai-preferences.actions.ts:231`. |
 
 <details><summary>All 84 candidate files</summary>
 

@@ -598,6 +598,12 @@ const PREVIEW_BACKUP_RESTORE_STAGES = [
   ["restoring", 100, 700],
 ] as const;
 
+const PREVIEW_LOOPBACK_MODELS = [
+  "llama3.2:3b",
+  "qwen2.5:7b",
+  "mistral-small:latest",
+];
+
 class PreviewRuntime {
   private database: PreviewDatabase = toDatabase(
     createPreviewScenario("populated").data,
@@ -789,9 +795,12 @@ class PreviewRuntime {
    */
   invoke(command: string, args: WireRecord = {}): Promise<unknown> {
     return Promise.resolve().then(() =>
-      command.startsWith("backup_")
-        ? this.dispatchBackup(command, args)
-        : this.dispatch(command, args),
+      command === "private_http_request" ||
+      command === "openai_compatible_http_request"
+        ? this.dispatchPrivateHttp(args)
+        : command.startsWith("backup_")
+          ? this.dispatchBackup(command, args)
+          : this.dispatch(command, args),
     );
   }
 
@@ -1015,6 +1024,52 @@ class PreviewRuntime {
       default:
         return this.invokeHistory(command, args);
     }
+  }
+
+  /**
+   * Answers the loopback model-catalog probes the pickers make.
+   *
+   * `secureFetch` sends plaintext requests for user-configured endpoints
+   * through `private_http_request`, and the preview has no host to reach, so
+   * without this the Ollama and OpenAI Compatible model pickers stayed on their
+   * spinner for ever and could not be inspected. Only loopback hosts and the
+   * three catalog shapes are answered; anything else keeps the preview's rule
+   * that provider traffic is never invented here.
+   */
+  private dispatchPrivateHttp(args: WireRecord): unknown {
+    const request = asRecord(args.request);
+    const rawUrl = typeof request.url === "string" ? request.url : "";
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      throw new PreviewOperationError("Invalid provider URL");
+    }
+    const loopback =
+      url.protocol === "http:" &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    const path = url.pathname.replace(/\/+$/, "");
+    if (!loopback) {
+      throw new PreviewOperationError("network provider request");
+    }
+    let body: unknown;
+    if (path === "/api/tags") {
+      body = {
+        models: PREVIEW_LOOPBACK_MODELS.map((name) => ({ name })),
+      };
+    } else if (path === "/v1/models" || path.endsWith("/models")) {
+      body = { data: PREVIEW_LOOPBACK_MODELS.map((id) => ({ id })) };
+    } else if (path === "") {
+      body = { status: "ok" };
+    } else {
+      throw new PreviewOperationError("network provider request");
+    }
+    const encoded = btoa(JSON.stringify(body));
+    return {
+      status: 200,
+      headers: { "content-type": "application/json" },
+      bodyBase64: encoded,
+    };
   }
 
   private dispatchApiKey(command: string, args: WireRecord): unknown {

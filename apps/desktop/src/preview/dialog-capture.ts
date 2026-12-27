@@ -1,4 +1,5 @@
 import type { OpenRouterModel } from "@maus-inc/types";
+import type { SettingsApiKey } from "../state/settings.state";
 import { openAssistantModeDialog } from "../actions/assistant-mode.actions";
 import { produceAppState } from "../store";
 import { getMyEffectiveUserId } from "../utils/user.utils";
@@ -17,6 +18,14 @@ const OPENROUTER_PREVIEW_MODELS: OpenRouterModel[] = [
     pricing: { prompt: "0.0000008", completion: "0.000004" },
   },
 ];
+
+type PreviewDraft = Parameters<Parameters<typeof produceAppState>[0]>[0];
+
+const upsertPreviewApiKey = (draft: PreviewDraft, apiKey: SettingsApiKey) => {
+  if (draft.settings.apiKeys.some((key) => key.id === apiKey.id)) return;
+  draft.settings.apiKeys = [...draft.settings.apiKeys, apiKey];
+  draft.apiKeyById[apiKey.id] = apiKey;
+};
 
 const seedAppStyling = () => {
   produceAppState((draft) => {
@@ -39,14 +48,53 @@ const seedProviderPickers = () => {
       credentialStatus: "usable" as const,
       postProcessingModel: "openai/gpt-4o-mini",
     };
-    if (!draft.settings.apiKeys.some((key) => key.id === apiKey.id)) {
-      draft.settings.apiKeys = [...draft.settings.apiKeys, apiKey];
-      draft.apiKeyById[apiKey.id] = apiKey;
-    }
+    upsertPreviewApiKey(draft, apiKey);
     draft.settings.aiPostProcessing.mode = "api";
     draft.settings.aiPostProcessing.selectedApiKeyId = apiKey.id;
     draft.settings.openRouterModels = OPENROUTER_PREVIEW_MODELS;
     draft.settings.openRouterModelsStatus = "success";
+  });
+};
+
+const seedLocalStyleProfiles = () => {
+  seedProviderPickers();
+  produceAppState((draft) => {
+    draft.settings.aiPostProcessing.mode = "local";
+    draft.settings.aiPostProcessingDialogOpen = true;
+    draft.settings.localStyleProfiles = {
+      builtIn: {},
+      custom: [
+        {
+          id: "preview-profile",
+          name: "Standup notes",
+          baseToneId: "default",
+          overrides: { format: "notes" as const },
+        },
+      ],
+    };
+  });
+};
+
+const seedLoopbackPicker = (provider: "ollama" | "openai-compatible") => {
+  produceAppState((draft) => {
+    const apiKey = {
+      id: `preview-${provider}-key`,
+      name: `${provider} preview key`,
+      provider,
+      createdAt: "2026-08-14T09:00:00.000Z",
+      keySuffix: "…preview",
+      keyFull: "preview",
+      credentialStatus: "usable" as const,
+      baseUrl:
+        provider === "ollama"
+          ? "http://127.0.0.1:11434"
+          : "http://127.0.0.1:8080/v1",
+      includeV1Path: provider === "openai-compatible",
+      postProcessingModel: null,
+    };
+    upsertPreviewApiKey(draft, apiKey);
+    draft.settings.aiPostProcessing.mode = "api";
+    draft.settings.aiPostProcessing.selectedApiKeyId = apiKey.id;
   });
 };
 
@@ -149,6 +197,9 @@ const openers: Record<string, () => void> = {
       draft.settings.multiDeviceDialogOpen = true;
     });
   },
+  "ollama-model-picker": () => seedLoopbackPicker("ollama"),
+  "openai-compatible-picker": () => seedLoopbackPicker("openai-compatible"),
+  "ai-post-processing-local": seedLocalStyleProfiles,
   "styling-app": seedAppStyling,
   "styling-manual": () => {
     seedProviderPickers();
@@ -174,6 +225,47 @@ const openers: Record<string, () => void> = {
         Object.values(draft.toneById).find((tone) => !tone.isSystem)?.id ??
         null;
       draft.tones.viewingToneOpen = true;
+    });
+  },
+  "voice-typing-tip": () => {
+    produceAppState((draft) => {
+      const now = Date.now();
+      draft.voiceTypingTipPrompt = {
+        id: 1,
+        variantIndex: 0,
+        ctaKind: "try",
+        shortcutCombo: null,
+        shownAtMs: now,
+        noThanksRevealAtMs: now + 10_000,
+        noThanksVisible: true,
+        mirroredOnPill: false,
+      };
+    });
+  },
+  "onboarding-tutorial": () => {
+    produceAppState((draft) => {
+      draft.onboarding.currentPage = "tutorial";
+    });
+  },
+  "elevenlabs-keyterms": () => {
+    produceAppState((draft) => {
+      const apiKey = {
+        id: "preview-elevenlabs-key",
+        name: "ElevenLabs preview key",
+        provider: "elevenlabs" as const,
+        createdAt: "2026-08-14T09:00:00.000Z",
+        keySuffix: "…preview",
+        keyFull: "preview",
+        credentialStatus: "usable" as const,
+        transcriptionModel: "scribe_v1",
+      };
+      if (!draft.settings.apiKeys.some((key) => key.id === apiKey.id)) {
+        draft.settings.apiKeys = [...draft.settings.apiKeys, apiKey];
+        draft.apiKeyById[apiKey.id] = apiKey;
+      }
+      draft.settings.aiTranscription.mode = "api";
+      draft.settings.aiTranscription.selectedApiKeyId = apiKey.id;
+      draft.settings.apiKeysStatus = "success";
     });
   },
   "openrouter-picker": () => {

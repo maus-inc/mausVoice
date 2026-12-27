@@ -33,6 +33,59 @@ describe("browser preview transport", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("answers loopback model catalogs and refuses every other endpoint", async () => {
+    const decode = (value: unknown): unknown => {
+      const body = (value as { bodyBase64: string }).bodyBase64;
+      return JSON.parse(atob(body));
+    };
+    const request = (url: string) => ({
+      request: {
+        requestId: "preview-loopback",
+        url,
+        method: "GET",
+        headers: {},
+        bodyBase64: null,
+      },
+    });
+
+    const tags = await invokePreviewCommand<Record<string, unknown>>(
+      "private_http_request",
+      request("http://127.0.0.1:11434/api/tags"),
+    );
+    expect(decode(tags)).toEqual({
+      models: [
+        { name: "llama3.2:3b" },
+        { name: "qwen2.5:7b" },
+        { name: "mistral-small:latest" },
+      ],
+    });
+
+    const models = await invokePreviewCommand<Record<string, unknown>>(
+      "openai_compatible_http_request",
+      request("http://localhost:8080/v1/models"),
+    );
+    expect(decode(models)).toEqual({
+      data: [
+        { id: "llama3.2:3b" },
+        { id: "qwen2.5:7b" },
+        { id: "mistral-small:latest" },
+      ],
+    });
+
+    await expect(
+      invokePreviewCommand(
+        "private_http_request",
+        request("https://api.openai.com/v1/models"),
+      ),
+    ).rejects.toBeInstanceOf(PreviewOperationError);
+    await expect(
+      invokePreviewCommand(
+        "private_http_request",
+        request("http://127.0.0.1:11434/api/unknown"),
+      ),
+    ).rejects.toBeInstanceOf(PreviewOperationError);
+  });
+
   it("retains the selected scenario when a route omits its query parameter", () => {
     applyPreviewScenario("empty");
 
