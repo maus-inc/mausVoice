@@ -285,6 +285,32 @@ Measurement traps worth reusing:
   reading `pane.style.getPropertyValue('--header-edge')` is the cheapest proof
   that the scroll really reached the header.
 
+### Correction, 2026-12-27: a later sandbox boot paints no blur in WebKit
+
+The table above came from one sandbox boot with WebKitGTK 2.48. A later boot,
+same repository and same method, cannot reproduce it, and the difference is the
+engine rather than the page.
+
+Measured in the later boot: Playwright WebKit reporting `Version/27.2
+Safari/605.1.15` on Debian under Xvfb at 1280x900x24 with software GL, the
+catalogue served on 5193, the layout demo scrolled to 260, the strip at computed
+`opacity: 1` and `-webkit-backdrop-filter: blur(16px)`. Root-window grabs with
+the filter on and off differ by 0 pixels over a threshold of 24 summed across
+RGB, mean 0.0 and max 3. Removing `mask-image` from the strip and toggling the
+filter again also differs by 0, mean 0.0 and max 1, so the mask is not the
+cause. A synthetic page with a striped backdrop and one bar carrying the same
+filter differs by 0, mean 0.0 and max 0, which rules the app's markup out. The
+fallback is unaffected: filter off against strip hidden differs by 5779 pixels,
+max 179.
+
+Three environment variants all return 0 on the synthetic bar: the default,
+`WEBKIT_FORCE_COMPOSITING_MODE=1`, and `LIBGL_ALWAYS_SOFTWARE=1` with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1`. The engine in this boot draws no backdrop
+filter at all, so the strip's blur is unverified on Linux here and the fade
+plus grain is what a reviewer sees. Treat the table above as a measurement of
+one WebKitGTK build, not as a standing property of the engine, and re-run the
+synthetic bar before quoting it.
+
 ## Measured, 2026-12-27: what the treatment costs while scrolling
 
 Chromium, 1280x860, served by `dev:preview`, 60 programmatic scroll steps with
