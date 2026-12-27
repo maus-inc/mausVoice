@@ -816,12 +816,8 @@ The frames and the tree record these results:
   cause.
 - Orca speaking every dialog. It reads the onboarding nested confirmation in full
   once a session bus exists, and the earlier focus failure was the harness. The eight
-  settings panes were driven by AT-SPI actions and clicks without Orca speech, and
-  the dialogs they open still have no driven frame in the packaged app.
-  Those are Microphone, Audio, Hands-free voice activation, Text insertion options,
-  Hotkey shortcuts, Style hotkeys, Create a backup, Restore from a backup,
-  Multi-device, Configure input permissions, Check now, Add API key and Assistant
-  mode.
+  settings panes and the sixteen dialogs they open were driven by AT-SPI actions and
+  clicks without Orca speech, so their spoken output is unproven.
 - The stepper chevrons on the two number fields were not clicked. Typing a value, the
   blur validation and the accepted zero were exercised, and the up and down buttons
   were not. The missing exposure of those fields, and of the two Overview navigation
@@ -832,11 +828,11 @@ The frames and the tree record these results:
   here, because the sandbox has no `/dev/input`, no `/dev/uinput` and no compositor.
 - OS display scaling inside the packaged app at 125 percent. 150 and 200 percent are
   captured above.
-- The provider pickers that need a reachable endpoint (Ollama, OpenAI-compatible and
-  Generic), the voice-typing tip and tutorial, and six destructive confirmations
-  still have no driven frame. The disposition table above names each condition. The
-  queue at [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the
-  candidate list for them and for the native and platform surfaces.
+- The queue at [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the
+  candidate list for native and platform surfaces that the preview rounds cannot
+  reach. Every surface the round-four and round-five reconciliations listed as
+  unframed is framed above, and each round heading states how many of its
+  candidates that round closed.
 
 ## Reproduce
 
