@@ -38,9 +38,9 @@ If you changed any of the seven Rust workspaces, run the gates for the crates yo
 touched. Full detail and the measured results are in `engineering/rust-toolchain.md`.
 
 - [ ] `cargo fmt --check` in the six gated crates: `apps/desktop/src-tauri`, `packages/rust_pill_shared`, `packages/rust_gtk_pill`, `packages/rust_macos_pill`, `packages/rust_windows_pill`, `packages/rust_transcription`
-- [ ] `cargo clippy --locked -- -D warnings` in `apps/desktop/src-tauri`
+- [ ] `TAURI_CONFIG='{"bundle":{"externalBin":[]}}' cargo clippy --locked -- -D warnings` in `apps/desktop/src-tauri`
 - [ ] `cargo clippy --locked --all-targets -- -D warnings` in `packages/rust_pill_shared`
-- [ ] `CARGO_BUILD_JOBS=1 cargo test --locked --lib` in `apps/desktop/src-tauri`
+- [ ] `TAURI_CONFIG='{"bundle":{"externalBin":[]}}' CARGO_BUILD_JOBS=1 cargo test --locked --lib` in `apps/desktop/src-tauri`
 - [ ] `CARGO_BUILD_JOBS=1 cargo test --locked --manifest-path packages/rust_transcription/Cargo.toml --lib`
 - [ ] `cargo test --locked --manifest-path packages/rust_pill_shared/Cargo.toml`
 - [ ] `xvfb-run -a cargo test --locked --manifest-path packages/rust_gtk_pill/Cargo.toml`
