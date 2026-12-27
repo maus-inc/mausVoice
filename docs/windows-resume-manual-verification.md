@@ -55,8 +55,9 @@ Read them as follows.
   re-check, not a second episode.
 - An unlock that arrives after an episode has proven the hook starts its own episode,
   because the lock may have killed the hook the earlier episode reported healthy. A lock
-  and unlock close together can therefore log two episodes, and both should report
-  `keyboard=ok`.
+  and unlock close together can therefore log two episodes. Both should report
+  `keyboard=ok` when the build uses the listener strategy. A build using the bridge
+  strategy reports `keyboard=skipped` in both, which is correct for that strategy.
 - `audio=skipped` with `no capture stream is held` is normal when the keep-ready hold is
   off or expired. `audio=ok` with `the held stream is still delivering` means the device
   survived.
@@ -67,8 +68,9 @@ Read them as follows.
   `this launch has no native pill process` or `the native pill was unavailable at startup`
   is expected on a machine where the pill never started, and the review window is the
   composer there.
-- Two episodes for one wake is a defect. The second should have folded into the first
-  within three seconds.
+- Two episodes for one wake is a defect, unless the second one is the unlock that
+  arrived after the first episode had proven the hook. Any other second episode should
+  have folded into the first within three seconds.
 
 ## Power-state scenarios
 
@@ -107,11 +109,13 @@ scenario.
 10. **Resume after the device changed.** Enable the keep-ready setting and dictate once,
     so a stream is held on the microphone you picked. Note its name. Sleep. While
     suspended, unplug that microphone, and leave the second microphone connected.
-    Resume. Expect `audio=failed` with the reason `no input device`, a warning line just
-    above it reading `the selected input device "<name>" is not present on host ...`, and
-    an episode status of `degraded`. Capture must not switch to the second microphone,
-    because the reopen is restricted to the device the user chose. Without a held stream
-    the audio step reports `audio=skipped` instead, and the scenario proves nothing.
+    Resume. Expect `audio=failed` with the reason `no input device`, an episode status of
+    `degraded`, and the warning `the selected input device "<name>" is not present on
+    host ...` somewhere earlier in the same episode, since the reopen logs its own host
+    failures between that warning and the step line. Capture must not switch to the
+    second microphone, because the reopen is restricted to the device the user chose.
+    Without a held stream the audio step reports `audio=skipped` instead, and the scenario
+    proves nothing.
 
 ## Post-resume checks
 
