@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   HttpError,
   MAX_RETRY_AFTER_MS,
+  isTerminalHttpStatus,
   parseRetryAfterMs,
   throwHttpError,
   toHttpError,
@@ -164,5 +165,17 @@ describe("throwHttpError", () => {
       throwHttpError(response, { message: (body) => body }),
     ).rejects.toThrow("bad request");
     expect(reads).toBe(1);
+  });
+});
+
+describe("isTerminalHttpStatus", () => {
+  it("treats a method the endpoint rejects as terminal", () => {
+    expect(isTerminalHttpStatus(405)).toBe(true);
+  });
+
+  it("leaves statuses a later attempt can fix to the retry policy", () => {
+    for (const status of [408, 409, 429, 500, 503]) {
+      expect(isTerminalHttpStatus(status)).toBe(false);
+    }
   });
 });
