@@ -43,7 +43,9 @@ Earlier rounds fixed the findings that touch shipped behaviour: the quoted-secre
 
 ## The advisory tail
 
-The remaining findings in the 86 are guard-precision suggestions and comment nitpicks. They are not defects in shipped behaviour, and the bots re-reviewed the integrated head themselves: CodeAnt raised four findings on 574, verified all four as addressed, and approved, with zero unresolved threads on that pull request. That is the current review surface for the integrated tree, and it is cleaner than the per-PR threads the 236 era left behind.
+The remaining findings in the 86 are guard-precision suggestions, comment nitpicks, and six open holes in the two contract test files, listed in the verdict table above. None of the six changes what the release workflow does today. Each one means the test that guards it would not notice a specific regression, so they are worth a focused follow-up and not worth a half-understood parser rewrite inside this branch.
+
+The bots re-reviewed the integrated head themselves: CodeAnt raised four findings on 574, verified all four as addressed, and approved, with zero unresolved threads on that pull request. That is the current review surface for the integrated tree, and it is cleaner than the per-PR threads the 236 era left behind.
 
 The i18n key truncation findings name a 60 character limit in `createMessageId`. The limit is by design, so those are not defects.
 
@@ -53,8 +55,35 @@ The macOS and Windows only findings cannot be proved on this Linux sandbox. `pac
 
 The only user-visible change in this round is copy, the waveform bar width claim in the preview. It was captured from `apps/preview` at `#/c/audio-player-pill` in dark and light after the fix, and both frames were inspected. The dark frame is embedded in the 574 description and pinned at `e85c1658`. It shows `Bars 2-3px`, `Spec value: 2-3px bars`, `MIN 2 / MAX 3 wide` and the rendered spec line `bars width clamp 2-3`, so the surface and the constants agree.
 
+## Critical and security threads, verdict per thread
+
+Second pass, 2026-12-26, head `10516a53` on 574. The first pass checked snippets for presence, which misread a rewritten region as an open finding. This pass re-read every thread at the head and classified it against the code, not against its quoted snippet.
+
+The 15 threads the bots rated critical or security, with the verdict and the evidence for it.
+
+| Thread | Path | Verdict at head | Evidence |
+| --- | --- | --- | --- |
+| `PRRT_kwDOTuyUgs6or247` | `patches/sherpa-onnx-sys-1.13.5/build.rs` | Fixed | `digest_covers_a_symlink_target` retargets a library link and asserts the digest changes. The walk reads `fs::read_link` and hashes the target text. |
+| `PRRT_kwDOTuyUgs6ot44D` | `patches/sherpa-onnx-sys-1.13.5/build.rs` | Fixed | Same code path. A kind byte keeps a file and a symlink apart when they hash to the same content, and a symlink added where a library is expected joins the digest. |
+| `PRRT_kwDOTuyUgs6otHIp` | `apps/desktop/src-tauri/src/system/paths.rs` | Fixed | `prepare_staging_and_verify_legacy_files` verifies the database, `-wal`, `-shm` and `-journal` and returns `wal_copy_failed` or `journal_copy_failed` on a non-regular file, so a partial copy cannot report success. |
+| `PRRT_kwDOTuyUgs6otVdd` | `apps/desktop/src-tauri/src/platform/keyboard.rs` | Fixed | `publish_child_stdin` holds `combo_store` then `child_stdin_store` across the write and the install. A stop that lands mid-spawn is answered by `should_discard_spawned_child` on the stop epoch, which kills this child by id and clears the stdin slot in the same hold. |
+| `PRRT_kwDOTuyUgs6ot4y4` | `apps/desktop/src-tauri/src/system/crypto.rs` | Accepted, needs a design decision | The fallback hashes the machine id when the OS exposes one. Where it does not, home and user are the only stable inputs, so a database copied to a host with the same profile decrypts. The remedy is an OS keychain or a required build secret. Neither belongs in a remediation branch, and both change how existing rows are keyed. Recorded as a follow-up. |
+| `PRRT_kwDOTuyUgs6or4D3` | `apps/desktop/src/components/onboarding/SignInForm.tsx` | Fixed | The `uidChanged` branch in `AppSideEffects.tsx` resets `onboardingNameDraft` and `onboardingNameDraftUserId`, so the next signed-in user does not inherit the draft. |
+| `PRRT_kwDOTuyUgs6oxCzX` | `apps/docs/src/content/docs/getting-started/install-macos.md` | Fixed | Line 42 at the head reads `System Settings -> Privacy & Security`, which is the panel macOS ships. The invented `Privacy and data` name the finding quoted is gone. |
+| `PRRT_kwDOTuyUgs6pHvMV` | `scripts/ci/release-shell-contracts.test.mjs` | Fixed this round | The per-job guard rejected only a missing block. It now also refuses `write-all` and `read-all`, and refuses a block that names no scope. `refuses a job that grants every scope with write-all` fails without the change and the committed `release.yml` still passes. |
+| `PRRT_kwDOTuyUgs6pHvMN` | `scripts/ci/release-shell-contracts.test.mjs` | Open | `extractSteps` skips a step with no `name:`, so an unnamed pre-verdict step is not ordered by the scan assertion. A fix changes the step parser, and every assertion built on it needs to be re-proved. Handed to a focused follow-up. |
+| `PRRT_kwDOTuyUgs6pFt_D` | `scripts/ci/release-shell-contracts.test.mjs` | Open | The pre-verdict script pattern matches `scripts/ci/` paths only, so a relative script elsewhere in the checkout is not caught. Same parser, same follow-up. |
+| `PRRT_kwDOTuyUgs6pR9yq` | `scripts/ci/release-shell-contracts.test.mjs` | Open | Same root cause as the row above, reached through a different literal. |
+| `PRRT_kwDOTuyUgs6pMXiM` | `scripts/ci/release-shell-contracts.test.mjs` | Open | `--help` anywhere in a step body marks it a capability probe, so a real scan that mentions the flag leaves the ordering check. Needs the probe test anchored to the command position. |
+| `PRRT_kwDOTuyUgs6pMXiY` | `scripts/ci/release-shell-contracts.test.mjs` | Open | `--source "$CHECKOUT"` is compared as a literal, so the resolved path never matches. Needs variable resolution in the scan-argument parser. |
+| `PRRT_kwDOTuyUgs6pMXie` | `scripts/ci/release-shell-contracts.test.mjs` | Open | The environment assertion matches across jobs, so the publish job's `environment: release` satisfies it for the signing build. Needs the match bounded to the step's own job. |
+| `PRRT_kwDOTuyUgs6pfrgQ` | `scripts/ci/pr28-contracts.test.mjs` | Open | The secret-reference scan matches dot access only, so `secrets['GROQ_API_KEY']` is invisible to it. Needs the bracket form in the same pattern. |
+
+Two lessons for the next editor. A presence check on a quoted snippet is not a triage: a rewritten region still contains its old neighbours, and the first pass read 86 findings as live where the head had already closed most of them. And a guard whose only exercise is today's workflows proves nothing, which is why the `write-all` case arrived with a workflow that the repository does not contain.
+
 ## What a successor should do
 
 - Treat 574 as the delivery vehicle. Merging it is a human decision and needs the exact wording from `AGENTS.md`.
 - If Kilo's findings matter, read them at `app.kilo.ai/code-reviews/d5d852fe-b6da-4f8c-8cc0-302c5526c054`. Only the human can start or read that review.
 - Open one focused follow-up per remaining advisory cluster if the team wants the guard test tightened. Do not batch them, and do not reopen 236 to hold them; it is merged and immutable.
+- Decide how the no-machine-id fallback in `apps/desktop/src-tauri/src/system/crypto.rs` should be keyed. An OS keychain or a required build secret both close it, and both need a migration that re-encrypts rows written under the current derivation.

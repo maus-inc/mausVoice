@@ -222,6 +222,32 @@ function assertEveryJobDeclaresPermissions(workflowText, label) {
     `${label}: every job must declare its own permissions, or it inherits ` +
       `none: ${undeclared.join(", ")}`,
   );
+  // Presence alone is not the property. `permissions: write-all` and the
+  // alias `permissions: read-all` are blanket grants that say nothing about
+  // which scope a job needs, and `permissions: {}` is the only block that is
+  // deliberately empty, so a block must either be `{}` or name its scopes.
+  const blanket = jobs
+    .filter((job) => /^ {4}permissions: (?:write|read)-all$/m.test(job.body))
+    .map((job) => job.name);
+  assert.deepStrictEqual(
+    blanket,
+    [],
+    `${label}: a job must name the scopes it needs, not grant -all: ` +
+      blanket.join(", "),
+  );
+  const emptyValue = jobs
+    .filter(
+      (job) =>
+        /^ {4}permissions:\s*$/m.test(job.body) &&
+        !/^ {6}\S+: \S+/m.test(job.body),
+    )
+    .map((job) => job.name);
+  assert.deepStrictEqual(
+    emptyValue,
+    [],
+    `${label}: a job whose permissions block names no scope grants nothing, ` +
+      `so write it as \`{}\`: ${emptyValue.join(", ")}`,
+  );
 }
 
 // The nearest enclosing step's `uses:` pin, looking upward from `index`, or null.
@@ -2141,6 +2167,33 @@ describe("release workflow shell contracts", () => {
     );
   });
 
+  it("refuses a job that grants every scope with write-all", () => {
+    const workflow = [
+      "permissions: {}",
+      "jobs:",
+      "  wide:",
+      "    runs-on: ubuntu-latest",
+      "    permissions: write-all",
+      "    steps:",
+      "      - run: echo hi",
+      "",
+    ].join("\n");
+    assert.throws(
+      () => assertEveryJobDeclaresPermissions(workflow, "blanket.yml"),
+      /not grant -all: wide/,
+      "a blanket grant is the shape this guard exists to catch, and it names only a key",
+    );
+    assert.doesNotThrow(() =>
+      assertEveryJobDeclaresPermissions(
+        workflow.replace(
+          "permissions: write-all",
+          "permissions:\n      contents: read",
+        ),
+        "named.yml",
+      ),
+    );
+  });
+
   it("builds both channels through one manifest step", () => {
     const builders = extractSteps(release).filter((step) =>
       step.run
@@ -2317,8 +2370,10 @@ describe("trusted policy ref", () => {
     );
     assert.match(scan, /ref: \$\{\{ steps\.policy\.outputs\.ref \}\}/);
     assert.equal(
-      (scan.match(/POLICY_REF="\$\{\{ steps\.policy\.outputs\.ref \}\}"/g) || [])
-        .length,
+      (
+        scan.match(/POLICY_REF="\$\{\{ steps\.policy\.outputs\.ref \}\}"/g) ||
+        []
+      ).length,
       4,
       "the checkout and all four policy readers must share one resolved ref",
     );

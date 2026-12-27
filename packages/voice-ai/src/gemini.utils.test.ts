@@ -1352,9 +1352,13 @@ describe("Gemini retry policy edge cases", () => {
     const attemptSignal = geminiPollAttemptSignal(caller.signal, 20);
     expect(attemptSignal).not.toBe(caller.signal);
     const aborted = new Promise<unknown>((resolve) => {
-      attemptSignal.addEventListener("abort", () => resolve(attemptSignal.reason), {
-        once: true,
-      });
+      attemptSignal.addEventListener(
+        "abort",
+        () => resolve(attemptSignal.reason),
+        {
+          once: true,
+        },
+      );
     });
     await expect(aborted).resolves.toBeInstanceOf(DOMException);
     expect(caller.signal.aborted).toBe(false);
