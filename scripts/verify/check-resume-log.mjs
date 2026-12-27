@@ -29,17 +29,17 @@ const RECHECK = /lifecycle: a session unlock arrived after the keyboard step/;
 const PILL_RESTART = /Native pill overlay restarted after its process exited/;
 const DEVICE_WARNING = /the selected input device ".*" is not present on host/;
 
-const STEP_STATUS = {
-  "keyboard=ok": "ok",
-  "keyboard=skipped": "skipped",
-  "keyboard=failed": "failed",
-  "audio=ok": "ok",
-  "audio=skipped": "skipped",
-  "audio=failed": "failed",
-  "pill=ok": "ok",
-  "pill=skipped": "skipped",
-  "pill=failed": "failed",
-};
+const STEP_STATUSES = new Set([
+  "keyboard=ok",
+  "keyboard=skipped",
+  "keyboard=failed",
+  "audio=ok",
+  "audio=skipped",
+  "audio=failed",
+  "pill=ok",
+  "pill=skipped",
+  "pill=failed",
+]);
 
 const splitSignals = (raw) =>
   (raw ?? "")
@@ -53,6 +53,77 @@ const splitSteps = (raw) =>
     .map((step) => step.trim())
     .filter(Boolean);
 
+const stepStatus = (verb) => {
+  if (verb.startsWith("recovered")) return "ok";
+  return verb === "skipped" ? "skipped" : "failed";
+};
+
+/** A line that arrives while an episode is open belongs to it. */
+const attach = (state, line) => {
+  if (state.open) state.open.lines.push(line);
+  else state.outside.push(line);
+};
+
+const openEpisode = (state, match, line) => {
+  state.open = {
+    number: Number(match[1]),
+    declaredSignals: splitSignals(match[2]),
+    signals: splitSignals(match[2]),
+    lines: [line],
+  };
+  state.episodes.push(state.open);
+};
+
+const closeEpisode = (state, match, line) => {
+  const number = Number(match[1]);
+  const target = state.episodes.find(
+    (episode) => episode.number === number && !episode.summary,
+  );
+  if (!target) {
+    state.outside.push(line);
+    return;
+  }
+  target.summary = {
+    signals: splitSignals(match[2]),
+    status: match[3],
+    durationMs: Number(match[4]),
+    steps: splitSteps(match[5]),
+  };
+  target.lines.push(line);
+  if (state.open === target) state.open = null;
+};
+
+const recordStep = (state, match, line) => {
+  if (!state.open) {
+    state.outside.push(line);
+    return;
+  }
+  state.open.lines.push(line);
+  state.open.steps ??= [];
+  state.open.steps.push({
+    subsystem: match[1],
+    status: stepStatus(match[2]),
+    detail: match[3] ?? "",
+  });
+};
+
+const CLASSIFIERS = [
+  { pattern: START, apply: openEpisode },
+  { pattern: SUMMARY, apply: closeEpisode },
+  { pattern: STEP, apply: recordStep },
+];
+
+const applyLine = (state, line) => {
+  for (const classifier of CLASSIFIERS) {
+    const match = classifier.pattern.exec(line);
+    if (match) {
+      classifier.apply(state, match, line);
+      return;
+    }
+  }
+  attach(state, line);
+};
+
 /**
  * Reads a log into the episodes it contains, in the order they ran.
  *
@@ -61,148 +132,105 @@ const splitSteps = (raw) =>
  * checks look for them inside the episode that caused them.
  */
 export function parseResumeLog(text) {
-  const episodes = [];
-  const outside = [];
-  let open = null;
-
+  const state = { episodes: [], outside: [], open: null };
   for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-
-    const start = START.exec(line);
-    if (start) {
-      open = {
-        number: Number(start[1]),
-        declaredSignals: splitSignals(start[2]),
-        signals: splitSignals(start[2]),
-        lines: [line],
-      };
-      episodes.push(open);
-      continue;
-    }
-
-    const summary = SUMMARY.exec(line);
-    if (summary) {
-      const target = episodes.find(
-        (episode) => episode.number === Number(summary[1]) && !episode.summary,
-      );
-      if (!target) {
-        outside.push(line);
-        continue;
-      }
-      target.summary = {
-        signals: splitSignals(summary[2]),
-        status: summary[3],
-        durationMs: Number(summary[4]),
-        steps: splitSteps(summary[5]),
-      };
-      target.lines.push(line);
-      if (open === target) open = null;
-      continue;
-    }
-
-    const step = STEP.exec(line);
-    if (step && open) {
-      open.lines.push(line);
-      open.steps ??= [];
-      open.steps.push({
-        subsystem: step[1],
-        status: step[2].startsWith("recovered")
-          ? "ok"
-          : step[2] === "skipped"
-            ? "skipped"
-            : "failed",
-        detail: step[3] ?? "",
-      });
-      continue;
-    }
-
-    if (open) open.lines.push(line);
-    else outside.push(line);
+    if (line.trim()) applyLine(state, line);
   }
-
-  return { episodes, outside };
+  return { episodes: state.episodes, outside: state.outside };
 }
 
 const hasDetail = (episode, pattern) =>
   episode.lines.some((line) => pattern.test(line));
 
-/**
- * Applies the rules the manual procedure states, one rule per thing a reader
- * would otherwise have to notice by eye. Returns the problems rather than a
- * boolean, so a failure names what is wrong and where.
- */
-export function checkResumeLog(parsed, options = {}) {
-  const problems = [];
-  const { expectedEpisodes, allowDegraded = false } = options;
+const keyboardRecoveries = (episode) =>
+  (episode.steps ?? []).filter((step) => step.subsystem === "keyboard").length;
 
-  for (const episode of parsed.episodes) {
-    const at = `episode ${episode.number}`;
-    const where = { episode: episode.number };
+const problem = (rule, episode, message) => ({
+  rule,
+  episode: episode.number,
+  message: `episode ${episode.number} ${message}`,
+});
 
-    if (!episode.summary) {
-      problems.push({
-        rule: "episode-without-summary",
-        ...where,
-        message: `${at} started and never reported, so the run ended inside it`,
-      });
-      continue;
-    }
+const statusProblems = (episode) =>
+  episode.summary.steps
+    .filter((step) => !STEP_STATUSES.has(step))
+    .map((step) =>
+      problem(
+        "unknown-step-status",
+        episode,
+        `reports "${step}", which is not a step status the coordinator writes`,
+      ),
+    );
 
-    for (const step of episode.summary.steps) {
-      if (!(step in STEP_STATUS)) {
-        problems.push({
-          rule: "unknown-step-status",
-          ...where,
-          message: `${at} reports "${step}", which is not a step status the coordinator writes`,
-        });
-      }
-    }
+const keyboardProblems = (episode) => {
+  const recoveries = keyboardRecoveries(episode);
+  if (recoveries < 2 || hasDetail(episode, RECHECK)) return [];
+  return [
+    problem(
+      "second-keyboard-without-recheck",
+      episode,
+      `recovered the keyboard ${recoveries} times with no unlock re-check line between them`,
+    ),
+  ];
+};
 
-    const keyboardLines =
-      episode.steps?.filter((step) => step.subsystem === "keyboard") ?? [];
-    if (keyboardLines.length > 1 && !hasDetail(episode, RECHECK)) {
-      problems.push({
-        rule: "second-keyboard-without-recheck",
-        ...where,
-        message: `${at} recovered the keyboard ${keyboardLines.length} times with no unlock re-check line between them`,
-      });
-    }
-
-    if (
-      episode.summary.steps.includes("pill=ok") &&
-      !hasDetail(episode, PILL_RESTART)
-    ) {
-      problems.push({
-        rule: "pill-ok-without-restart",
-        ...where,
-        message: `${at} reports pill=ok without the restart line, so the process it reports on was never replaced`,
-      });
-    }
-
-    const audio = episode.steps?.find((step) => step.subsystem === "audio");
-    if (
-      audio?.status === "failed" &&
-      /no input device/.test(audio.detail) &&
-      !hasDetail(episode, DEVICE_WARNING)
-    ) {
-      problems.push({
-        rule: "audio-device-failure-without-warning",
-        ...where,
-        message: `${at} reports the chosen device missing without naming it, which is what the reopen logs first`,
-      });
-    }
-
-    if (episode.summary.status === "degraded" && !allowDegraded) {
-      problems.push({
-        rule: "degraded-episode",
-        ...where,
-        message: `${at} did not recover fully; pass --allow-degraded only when the scenario expects it`,
-      });
-    }
+const pillProblems = (episode) => {
+  if (
+    !episode.summary.steps.includes("pill=ok") ||
+    hasDetail(episode, PILL_RESTART)
+  ) {
+    return [];
   }
+  return [
+    problem(
+      "pill-ok-without-restart",
+      episode,
+      "reports pill=ok without the restart line, so the process it reports on was never replaced",
+    ),
+  ];
+};
 
-  const numbers = parsed.episodes.map((episode) => episode.number);
+const reportedDevice = (episode) =>
+  (episode.steps ?? []).find((step) => step.subsystem === "audio");
+
+const audioProblems = (episode) => {
+  const audio = reportedDevice(episode);
+  const deviceMissing =
+    audio?.status === "failed" && /no input device/.test(audio.detail);
+  if (!deviceMissing || hasDetail(episode, DEVICE_WARNING)) return [];
+  return [
+    problem(
+      "audio-device-failure-without-warning",
+      episode,
+      "reports the chosen device missing without naming it, which is what the reopen logs first",
+    ),
+  ];
+};
+
+const degradedProblems = (episode, allowDegraded) => {
+  if (allowDegraded || episode.summary.status !== "degraded") return [];
+  return [
+    problem(
+      "degraded-episode",
+      episode,
+      "did not recover fully; pass --allow-degraded only when the scenario expects it",
+    ),
+  ];
+};
+
+const episodeProblems = (episode, allowDegraded) => [
+  ...statusProblems(episode),
+  ...keyboardProblems(episode),
+  ...pillProblems(episode),
+  ...audioProblems(episode),
+  ...degradedProblems(episode, allowDegraded),
+];
+
+const logProblems = (episodes, expectedEpisodes) => {
+  const problems = [];
+  const numbers = episodes.map((episode) => episode.number);
   const dense = numbers.every((number, index) => number === index + 1);
+
   if (!dense) {
     problems.push({
       rule: "episode-numbers-not-dense",
@@ -217,74 +245,98 @@ export function checkResumeLog(parsed, options = {}) {
     });
   }
 
-  const summaries = parsed.episodes.filter((episode) => episode.summary).length;
-  if (summaries > numbers.length) {
-    problems.push({
-      rule: "summary-without-start",
-      message: `${summaries} summaries for ${numbers.length} starts`,
-    });
+  return problems;
+};
+
+/**
+ * Applies the rules the manual procedure states, one rule per thing a reader
+ * would otherwise have to notice by eye. Returns the problems rather than a
+ * boolean, so a failure names what is wrong and where.
+ */
+export function checkResumeLog(parsed, options = {}) {
+  const { expectedEpisodes, allowDegraded = false } = options;
+  const problems = [];
+
+  for (const episode of parsed.episodes) {
+    if (!episode.summary) {
+      problems.push({
+        rule: "episode-without-summary",
+        episode: episode.number,
+        message: `episode ${episode.number} started and never reported, so the run ended inside it`,
+      });
+      continue;
+    }
+    problems.push(...episodeProblems(episode, allowDegraded));
   }
 
+  problems.push(...logProblems(parsed.episodes, expectedEpisodes));
   return { ok: problems.length === 0, problems, episodes: parsed.episodes };
 }
 
-const usage = `Usage: node scripts/verify/check-resume-log.mjs <log> [options]
+const USAGE = `Usage: node scripts/verify/check-resume-log.mjs <log> [options]
 
   --expect-episodes N   fail unless the log holds exactly N episodes
   --allow-degraded      accept an episode that did not recover fully
   --json                print the parsed episodes and problems as JSON
 `;
 
-const main = (argv) => {
-  const args = argv.slice(2);
+const parseArgs = (args) => {
   const path = args.find((arg) => !arg.startsWith("--"));
-  const options = {};
-  const asJson = args.includes("--json");
-  options.allowDegraded = args.includes("--allow-degraded");
   const expectAt = args.indexOf("--expect-episodes");
-  if (expectAt !== -1) {
-    const value = Number(args[expectAt + 1]);
-    if (!Number.isInteger(value) || value < 0) {
-      process.stderr.write(
-        `--expect-episodes needs a whole number\n\n${usage}`,
-      );
-      return 2;
-    }
-    options.expectedEpisodes = value;
-  }
+  const options = { allowDegraded: args.includes("--allow-degraded") };
 
-  if (!path) {
-    process.stderr.write(usage);
-    return 2;
-  }
+  if (expectAt === -1)
+    return { path, options, asJson: args.includes("--json") };
 
-  let text;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (error) {
-    process.stderr.write(`cannot read ${path}: ${error.message}\n`);
-    return 2;
+  const value = Number(args[expectAt + 1]);
+  if (!Number.isInteger(value) || value < 0) {
+    return { error: "--expect-episodes needs a whole number" };
   }
+  options.expectedEpisodes = value;
+  return { path, options, asJson: args.includes("--json") };
+};
 
-  const result = checkResumeLog(parseResumeLog(text), options);
-  if (asJson) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-    return result.ok ? 0 : 1;
-  }
-
+const reportEpisodes = (result) => {
   for (const episode of result.episodes) {
     const status = episode.summary ? episode.summary.status : "unreported";
     const steps = episode.summary ? ` ${episode.summary.steps.join(" ")}` : "";
     process.stdout.write(`episode ${episode.number}: ${status}${steps}\n`);
   }
+};
 
+const main = (argv) => {
+  const parsed = parseArgs(argv.slice(2));
+
+  if (parsed.error) {
+    process.stderr.write(`${parsed.error}\n\n${USAGE}`);
+    return 2;
+  }
+  if (!parsed.path) {
+    process.stderr.write(USAGE);
+    return 2;
+  }
+
+  let text;
+  try {
+    text = readFileSync(parsed.path, "utf8");
+  } catch (error) {
+    process.stderr.write(`cannot read ${parsed.path}: ${error.message}\n`);
+    return 2;
+  }
+
+  const result = checkResumeLog(parseResumeLog(text), parsed.options);
+  if (parsed.asJson) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result.ok ? 0 : 1;
+  }
+
+  reportEpisodes(result);
   if (result.ok) {
     process.stdout.write(
       `resume log ok (${result.episodes.length} episodes)\n`,
     );
     return 0;
   }
-
   for (const problem of result.problems) {
     process.stdout.write(`FAIL ${problem.rule}: ${problem.message}\n`);
   }
