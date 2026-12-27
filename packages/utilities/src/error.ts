@@ -520,7 +520,14 @@ const FREE_FORM_SECRET_BARE = new RegExp(
   "gi",
 );
 const AUTHORIZATION_SCHEME = new RegExp(
-  String.raw`\b(authorization|proxy-authorization)\s*:\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?([^\r\n]*)`,
+  String.raw`\b(authorization|proxy-authorization)\s*([:=])\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?([^\r\n]*)`,
+  "gi",
+);
+// A quoted value that never closes. The quoted pass needs both quotes, and the
+// bare passes refuse a value that opens with one, so without this the fallback
+// masks only the first word and prints the rest of the passphrase.
+const UNTERMINATED_QUOTED_SECRET = new RegExp(
+  String.raw`${SECRET_LABEL}\s*([:=])\s*["'][^"']*$`,
   "gi",
 );
 const CLOSER_TO_OPENER: Readonly<Record<string, string>> = {
@@ -902,7 +909,13 @@ export const redactSensitiveTokens = (message: string): string =>
     // handling below, so `authorization: missing` still reads as prose.
     .replace(
       AUTHORIZATION_SCHEME,
-      (match, header: string, scheme: string | undefined, value?: string) => {
+      (
+        match,
+        header: string,
+        separator: string,
+        scheme: string | undefined,
+        value?: string,
+      ) => {
         if (scheme === undefined) {
           // No scheme token, so this is a plain labelled value such as
           // `authorization: missing`; defer to the passes that understand
@@ -920,11 +933,12 @@ export const redactSensitiveTokens = (message: string): string =>
           // word behind it, so this text survives both passes.
           return match;
         }
-        return `${header}: ${scheme} ${REDACTED}${tail}`;
+        return `${header}${separator} ${scheme} ${REDACTED}${tail}`;
       },
     )
     .replace(BEARER_TOKEN, "Bearer [redacted]")
     .replace(PROVIDER_KEY_PREFIX, REDACTED)
+    .replace(UNTERMINATED_QUOTED_SECRET, "$1$2[redacted]")
     .replace(LABELED_SECRET_QUOTED, "$1$2[redacted]")
     .replace(
       LABELED_SECRET_BARE,
@@ -1078,16 +1092,27 @@ const redactJsonIfPossible = (message: string): string => {
   }
 };
 
+// `String(error)` is itself able to throw, through a `toString` or a getter that
+// raises, so the fallback that exists because traversal failed can fail too and
+// take the caller's logging path with it.
+const stringifyRedacted = (error: unknown): string => {
+  try {
+    return redactSensitiveTokens(String(error));
+  } catch {
+    return REDACTED;
+  }
+};
+
 const messageFromUnknown = (error: unknown): string => {
   if (typeof error === "string") return redactJsonIfPossible(error);
   if (error instanceof Error) return redactJsonIfPossible(error.message);
   try {
     return (
       JSON.stringify(redactUnknown(error, 0, new WeakSet())) ??
-      redactSensitiveTokens(String(error))
+      stringifyRedacted(error)
     );
   } catch {
-    return redactSensitiveTokens(String(error));
+    return stringifyRedacted(error);
   }
 };
 
