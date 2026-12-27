@@ -173,3 +173,23 @@ power manager emitting these messages because of it. No test can synthesize that
 `docs/windows-resume-manual-verification.md` keeps the hardware procedure, and the PR
 states that the hardware run has not happened rather than implying it has.
 
+## Making the hardware run a verdict (2026-12-26)
+
+The hardware run is the last acceptance criterion and it needs a Windows machine, so the
+only thing the agent can improve is what the human produces with it. Two additions:
+
+- `docs/windows-resume-manual-verification.md` names the exact artifact under test, its
+  workflow run, its head and its SHA-256, so "a build from CI" is one file with one digest
+  rather than a run URL.
+- `scripts/verify/check-resume-log.mjs` reads the saved log and decides the outcome, and
+  `scripts/ci/check-resume-log.test.mjs` gives every rule a log that must fail it, because
+  a checker that always passes would be worse than none. Its rules restate the reading
+  rules the procedure already had, so the procedure and the tool cannot drift without a
+  test noticing.
+
+`.coderabbit.yaml` restricted `auto_review.base_branches` to `^main$` and the arena
+consolidation branch, so CodeRabbit reported "reviews are disabled for this base branch"
+on every pull request stacked on `0.1.6`. That list is maintained per stacking base (the
+consolidation entry arrived the same way), and review coverage on stacked work depends on
+it, so `^0\.1\.6$` joins it.
+

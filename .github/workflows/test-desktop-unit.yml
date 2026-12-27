@@ -108,6 +108,9 @@ on:
       - "scripts/ci/warm-microphone-edge-cases.test.mjs"
       - "scripts/ci/verify-wait-for-truthy.test.mjs"
       - "scripts/verify/wait-for-truthy.mjs"
+      - "scripts/ci/check-resume-log.test.mjs"
+      - "scripts/verify/check-resume-log.mjs"
+      - "docs/windows-resume-manual-verification.md"
       # The QA guard reads both documents.
       - "docs/qa/warm-microphone-edge-cases.md"
       - "docs/qa/warm-microphone-measurements.md"
@@ -202,6 +205,9 @@ on:
       - "scripts/ci/warm-microphone-edge-cases.test.mjs"
       - "scripts/ci/verify-wait-for-truthy.test.mjs"
       - "scripts/verify/wait-for-truthy.mjs"
+      - "scripts/ci/check-resume-log.test.mjs"
+      - "scripts/verify/check-resume-log.mjs"
+      - "docs/windows-resume-manual-verification.md"
       - "docs/qa/warm-microphone-edge-cases.md"
       - "docs/qa/warm-microphone-measurements.md"
       - ".github/workflows/**"
@@ -550,6 +556,12 @@ jobs:
         # exists to catch -- it only surfaced when the helper moved out of
         # `cdp.mjs` and the guard re-read the tree.
         run: node --test scripts/ci/verify-wait-for-truthy.test.mjs
+      - name: Test the resume-log checker
+        # The Windows sleep, hibernate and lock procedures need hardware, and this
+        # checker is what decides whether a saved log passes one. A checker that
+        # always says ok would be worse than no checker, so every rule has a log in
+        # this suite that must fail it, and the clean log must pass all rules.
+        run: node --test scripts/ci/check-resume-log.test.mjs
       - name: Test Windows-only Rust module imports
         # No runner in this repository compiles
         # apps/desktop/src-tauri/src/platform/windows/** on Linux, so an

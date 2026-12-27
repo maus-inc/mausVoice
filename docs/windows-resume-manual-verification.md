@@ -24,6 +24,25 @@ teardown it causes, and the device reacquire it forces are what this procedure c
 Run this against an installed build from CI, not a local debug binary, so the pill
 sidecar and the transcription binaries are the ones a user gets.
 
+## The build under test
+
+The Windows x64 artifact built from the head this procedure was written for:
+
+| | |
+| --- | --- |
+| Artifact | `mausvoice-windows-x64`, 69,016,802 bytes |
+| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52074911409` |
+| Head | `289a29297867ec873040bb96a9ff18f2e5fea65d` |
+| SHA-256 | `d97ce9f5d9243ff40ad351199cb0e4cf6bb9234070ff3159aeb1e2705703fc72` |
+
+```bash
+gh run download 52074911409 --repo maus-inc/mausVoice --name mausvoice-windows-x64
+sha256sum mausvoice-windows-x64/*.msi   # compare with the digest above
+```
+
+Change the run id to the head you are testing. A run whose artifact no longer exists is
+expired, and the procedure has to be repeated against a current one.
+
 ## Before you start
 
 1. Install the build under test and launch it.
@@ -132,6 +151,28 @@ scenario.
     second microphone, because the reopen is restricted to the device the user chose.
     Without a held stream the audio step reports `audio=skipped` instead, and the scenario
     proves nothing.
+
+## Recording a verdict
+
+Save the launch's log file, run the checker, and attach its output to the issue. One
+command per scenario, with the flags that scenario needs:
+
+```bash
+node scripts/verify/check-resume-log.mjs resume.log --expect-episodes 1
+node scripts/verify/check-resume-log.mjs resume-ten-cycles.log --expect-episodes 10   # scenario 3
+node scripts/verify/check-resume-log.mjs resume-device-change.log --expect-episodes 1 --allow-degraded  # scenario 10
+```
+
+It exits 0 and prints `resume log ok (N episodes)` when the log matches, and otherwise
+prints one `FAIL <rule>: ...` line per problem. The rules are the reading rules above:
+an episode that started and never reported, episode numbers with a gap, a status the
+coordinator never writes, `pill=ok` with no restart line, a missing device reported
+without naming it, a second keyboard recovery with no unlock re-check between them, an
+episode that did not recover when the scenario expects it to. `--json` prints the parsed
+episodes when a failure needs a closer look.
+
+A scenario that expects a degraded episode (scenario 10) needs `--allow-degraded`; every
+other scenario must not pass it.
 
 ## Post-resume checks
 
