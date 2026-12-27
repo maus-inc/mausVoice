@@ -794,14 +794,17 @@ class PreviewRuntime {
    * rejection rather than a synchronous throw.
    */
   invoke(command: string, args: WireRecord = {}): Promise<unknown> {
-    return Promise.resolve().then(() =>
-      command === "private_http_request" ||
-      command === "openai_compatible_http_request"
-        ? this.dispatchPrivateHttp(args)
-        : command.startsWith("backup_")
-          ? this.dispatchBackup(command, args)
-          : this.dispatch(command, args),
-    );
+    return Promise.resolve().then(() => {
+      if (
+        command === "private_http_request" ||
+        command === "openai_compatible_http_request"
+      ) {
+        return this.dispatchPrivateHttp(args);
+      }
+      return command.startsWith("backup_")
+        ? this.dispatchBackup(command, args)
+        : this.dispatch(command, args);
+    });
   }
 
   private upsertUser(user: WireRecord): WireRecord {
@@ -1048,7 +1051,9 @@ class PreviewRuntime {
     const loopback =
       url.protocol === "http:" &&
       ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-    const path = url.pathname.replace(/\/+$/, "");
+    let pathEnd = url.pathname.length;
+    while (pathEnd > 0 && url.pathname[pathEnd - 1] === "/") pathEnd -= 1;
+    const path = url.pathname.slice(0, pathEnd);
     if (!loopback) {
       throw new PreviewOperationError("network provider request");
     }

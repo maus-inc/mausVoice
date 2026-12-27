@@ -594,25 +594,26 @@ const VirtualizedModelList = ({
       </Box>
     );
   }
+  const renderRow = (itemIndex: number, item: OpenRouterModelListItem) => (
+    <ModelListItem
+      item={item}
+      itemIndex={itemIndex}
+      selectedModel={selectedModel}
+      disabled={disabled}
+      pendingFocus={pendingFocus}
+      onModelSelect={onModelSelect}
+      onToggleFavorite={onToggleFavorite}
+      onFocusRequestComplete={onFocusRequestComplete}
+    />
+  );
+
   return (
     <Box ref={listRef} sx={{ height: 320 }}>
       <Virtuoso
         ref={virtuosoRef}
         style={{ height: "100%" }}
         data={listItems}
-        // NOSONAR S6478 Virtuoso render prop, not a nested component
-        itemContent={(itemIndex, item) => (
-          <ModelListItem
-            item={item}
-            itemIndex={itemIndex}
-            selectedModel={selectedModel}
-            disabled={disabled}
-            pendingFocus={pendingFocus}
-            onModelSelect={onModelSelect}
-            onToggleFavorite={onToggleFavorite}
-            onFocusRequestComplete={onFocusRequestComplete}
-          />
-        )}
+        itemContent={renderRow}
       />
     </Box>
   );
