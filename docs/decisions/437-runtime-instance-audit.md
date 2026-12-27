@@ -797,12 +797,13 @@ The frames and the tree record these results:
   above, byte for byte, but neither was executed. Linux is the only platform with a
   packaged run.
 - The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
-- Nine of the sixteen dialogs are captured in light. The theme menu at the top left
+- Eight of the sixteen dialogs have light frames, nine frames because AI post
+  processing has both its empty state and its form. The theme menu at the top left
   offers `Light`, `Dark` and `System`, and clicking `Light` switched the running
-  window, which is how the light frames were taken. The other seven, Voice
+  window, which is how the light frames were taken. The other eight, Voice
   activation, its expanded phrase row, Keyboard shortcuts, Style hotkeys, Import
-  pairing invite, Configure input permissions and both backup dialogs, have dark
-  frames only.
+  pairing invite, Configure input permissions, Create a backup and Restore from a
+  backup, have dark frames only.
 - The app window vanished once mid-run. `/tmp/app.log` records
   `Unhandled rejection: window.destroy not allowed. Permissions associated with this
   command: core:window:allow-destroy` at 19:51:17 and the X root was black from then
