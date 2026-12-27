@@ -13,9 +13,9 @@ import { hasNativeWindow } from "../../utils/env.utils";
  * over the cell, so the webview never sees a hover or a click there. These
  * events are how the cell still looks and behaves like the other two.
  */
-export const CAPTION_MAXIMIZE_HOVER_EVENT = "caption-maximize-hover";
-export const CAPTION_MAXIMIZE_PRESS_EVENT = "caption-maximize-press";
-export const CAPTION_MAXIMIZE_CLICK_EVENT = "caption-maximize-click";
+const CAPTION_MAXIMIZE_HOVER_EVENT = "caption-maximize-hover";
+const CAPTION_MAXIMIZE_PRESS_EVENT = "caption-maximize-press";
+const CAPTION_MAXIMIZE_CLICK_EVENT = "caption-maximize-click";
 
 /** Command that tells the native overlay where the maximize cell is. */
 const SET_MAXIMIZE_HIT_RECT_COMMAND = "window_chrome_set_maximize_hit_rect";

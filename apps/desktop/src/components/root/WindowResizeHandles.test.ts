@@ -13,14 +13,29 @@ const FRAME = EDGE;
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
+const startEdge = (
+  start: number | undefined,
+  end: number | undefined,
+  size: number | undefined,
+  extent: number,
+): number => start ?? extent - (end ?? 0) - (size ?? 0);
+
+const endEdge = (
+  start: number,
+  size: number | undefined,
+  end: number | undefined,
+  extent: number,
+): number => (size !== undefined ? start + size : extent - (end ?? 0));
+
 const toRect = (p: Record<string, number>): Rect => {
-  const left = p.left ?? WINDOW.width - (p.right ?? 0) - (p.width ?? 0);
-  const top = p.top ?? WINDOW.height - (p.bottom ?? 0) - (p.height ?? 0);
-  const right =
-    p.width !== undefined ? left + p.width : WINDOW.width - (p.right ?? 0);
-  const bottom =
-    p.height !== undefined ? top + p.height : WINDOW.height - (p.bottom ?? 0);
-  return { left, top, right, bottom };
+  const left = startEdge(p.left, p.right, p.width, WINDOW.width);
+  const top = startEdge(p.top, p.bottom, p.height, WINDOW.height);
+  return {
+    left,
+    top,
+    right: endEdge(left, p.width, p.right, WINDOW.width),
+    bottom: endEdge(top, p.height, p.bottom, WINDOW.height),
+  };
 };
 
 const gripRect = (direction: string) => {

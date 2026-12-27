@@ -30,7 +30,7 @@ export const TITLE_BAR_HEIGHT = 40;
 export const CAPTION_CELL_SIZE = TITLE_BAR_HEIGHT;
 
 /** Width the three caption cells occupy, flush against the right edge. */
-export const captionClusterWidth = (): number => 3 * CAPTION_CELL_SIZE;
+const captionClusterWidth = (): number => 3 * CAPTION_CELL_SIZE;
 
 /**
  * Minimum target size in px. WCAG 2.2 Success Criterion 2.5.8 requires every
