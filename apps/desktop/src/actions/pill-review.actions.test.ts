@@ -50,7 +50,6 @@ vi.mock("./toast.actions", () => ({
 vi.mock("../utils/native-pill.utils", () => ({
   isNativePillAvailable: (...args: unknown[]) =>
     mocks.isNativePillAvailable(...args),
-  resetNativePillAvailability: vi.fn(),
 }));
 vi.mock("../utils/log.utils", () => ({
   getLogger: () => mocks.logger,
