@@ -321,6 +321,39 @@ describe("BaseApiTranscriptionSession startup fallback lifecycle", () => {
     expect(mocks.batchInstances[0]?.cleanup).toHaveBeenCalledOnce();
   });
 
+  it("keeps adjacent interim chunks separate so recovery reconciles instead of conflicting", async () => {
+    mocks.batchFinalize.mockResolvedValue({
+      rawTranscript: "Hello world",
+      metadata: { transcriptionMode: "api" },
+      warnings: [],
+    });
+    const session = new TestTranscriptionSession();
+    const onInterim = vi.fn();
+    session.setInterimResultCallback(onInterim);
+    session.setStreamSession({
+      cleanup: vi.fn(),
+      finalize: vi.fn(async () => ({
+        transcript: "Hello",
+        settlement: "timeout" as const,
+      })),
+    });
+    await session.beginWith(async () => undefined);
+    session.deliverInterim("Hello");
+    session.deliverInterim("world");
+
+    const result = await session.finalize({
+      samples: new Float32Array(16_000),
+      sampleRate: 16_000,
+    });
+
+    expect(result.rawTranscript).toBe("Hello world");
+    expect(
+      result.warnings.some((warning) =>
+        warning.includes("recovered transcript differs"),
+      ),
+    ).toBe(false);
+  });
+
   it("delivers the full recovered result when the stream result was never emitted", async () => {
     mocks.batchFinalize.mockResolvedValue({
       rawTranscript: "Hello world",
