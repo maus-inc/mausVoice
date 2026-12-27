@@ -55,6 +55,22 @@ directory each time, because `gh run download` refuses to overwrite files and a 
 download would leave the earlier files for `find` to hash again. Compare only hashes from
 downloads that exited 0.
 
+## Configurations to cover
+
+CI builds two Windows installers, `mausvoice-windows-x64` on `windows-latest` and
+`mausvoice-windows-arm64` on `windows-11-arm`, so both are supported configurations and
+the acceptance criterion is met only when the pass below runs on each of them.
+
+| Configuration | Artifact | Requirement |
+| --- | --- | --- |
+| Windows 10 or 11, x64 | `mausvoice-windows-x64` | required |
+| Windows 11, ARM64 | `mausvoice-windows-arm64`, MSI `627d810911ee8808a58662d46f82d3a17fbb4f81646e4eefe7b80e7ed9f1daaf` | required on an ARM64 device |
+
+A virtual machine does not satisfy this. The pass depends on the host firmware suspending
+and restoring the machine, and a guest reports the resume only when its host does. Use
+physical hardware, or a machine whose firmware sleep state is real rather than a guest
+power-off.
+
 ## Before you start
 
 1. Install the build under test and launch it.
