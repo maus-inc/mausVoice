@@ -21,8 +21,10 @@ internal static class Program
     private const long NativeControlMinPixels = 20;
     private const long StableControlMaxPixels = 5;
     private const long RevealMinPixels = 50;
+    private const long SyntheticFilterMinPixels = 2000;
     private const long HeaderEdgeBlurMinPixels = 50;
     private const long HeaderEdgeFallbackMinPixels = 200;
+    private static readonly EdgeRect SyntheticRect = new(40, 70, 360, 60);
     private static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(60);
     private static readonly string CaptureDir = Path.Combine(AppContext.BaseDirectory, "captures");
 
@@ -52,7 +54,7 @@ internal static class Program
         {
             try
             {
-                exitCode = await RunAsync(web, distPath);
+                exitCode = await RunAsync(form, web, distPath);
             }
             catch (Exception error)
             {
@@ -68,7 +70,7 @@ internal static class Program
         return exitCode;
     }
 
-    private static async Task<int> RunAsync(WebView2 web, string distPath)
+    private static async Task<int> RunAsync(Form form, WebView2 web, string distPath)
     {
         var userDataFolder = Path.Combine(Path.GetTempPath(), "mausvoice-webview2-probe");
         var environment = await CoreWebView2Environment.CreateAsync(null, userDataFolder, null);
@@ -188,10 +190,31 @@ internal static class Program
         Console.WriteLine(
             $"scroll-area: lane={laneWidth} scrollable={scrollable} atRest={thumbAtRest} after={visibleAfter}/{thumbAfter} colour={thumbColor}");
 
-        // Sticky caption band edge grain (CollapsingHeaderPage) on the layout
-        // demo route. The strip fades content through a backdrop filter, so a
-        // capture with the filter and one without it differ only if this engine
-        // composites the blur.
+        // Backdrop filters are composited, and `CapturePreviewAsync` renders the
+        // page without them: the shipped strip and the no-filter strip differ by
+        // three pixels through that path. A screen grab of the same window does
+        // include them, so every filter measurement below reads the screen.
+        // This synthetic control runs first and proves the grab can see a
+        // filter at all, so a flat result later is a finding and not a blind
+        // capture.
+        await EvalAsync(web, SyntheticOnScript);
+        await Task.Delay(500);
+        var syntheticWidth = await ReadInnerWidthAsync(web);
+        SaveScreenBand(form, "webview2-backdrop-on.png", syntheticWidth, SyntheticRect);
+        await EvalAsync(web, SyntheticOffScript);
+        await Task.Delay(500);
+        SaveScreenBand(form, "webview2-backdrop-off.png", syntheticWidth, SyntheticRect);
+        await EvalAsync(web, SyntheticRemoveScript);
+        var syntheticOnPath = Path.Combine(CaptureDir, "webview2-backdrop-on.png");
+        var syntheticOffPath = Path.Combine(CaptureDir, "webview2-backdrop-off.png");
+        var (syntheticCount, syntheticBounds) = DiffPixels(
+            syntheticOnPath,
+            syntheticOffPath,
+            new Rectangle(0, 0, ImageSize(syntheticOnPath).Width, ImageSize(syntheticOnPath).Height));
+        Console.WriteLine($"capture-path: {syntheticCount} pixels changed at {syntheticBounds} on the synthetic control");
+
+        // Sticky caption band edge strip (CollapsingHeaderPage) on the layout
+        // demo route.
         await EvalAsync(web, "location.hash = '#/c/layout'; 'set'");
         await WaitForAsync(
             web,
@@ -203,18 +226,18 @@ internal static class Program
         var edgeState = await ReadHeaderEdgeAsync(web);
         Console.WriteLine(
             $"header-edge: opacity={edgeState.Opacity} filter={edgeState.Filter} height={edgeState.Rect.Height} supports={edgeState.Supports}");
-        await CaptureAsync(web, "webview2-header-edge.png");
+        SaveScreenBand(form, "webview2-header-edge.png", edgeState.InnerWidth, edgeState.Rect);
         await EvalAsync(web, HeaderEdgeNoFilterScript);
         await Task.Delay(500);
-        await CaptureAsync(web, "webview2-header-edge-no-filter.png");
+        SaveScreenBand(form, "webview2-header-edge-no-filter.png", edgeState.InnerWidth, edgeState.Rect);
         await EvalAsync(web, HeaderEdgeHiddenScript);
         await Task.Delay(500);
-        await CaptureAsync(web, "webview2-header-edge-hidden.png");
+        SaveScreenBand(form, "webview2-header-edge-hidden.png", edgeState.InnerWidth, edgeState.Rect);
         await EvalAsync(web, HeaderEdgeResetScript);
         var edgeOnPath = Path.Combine(CaptureDir, "webview2-header-edge.png");
         var edgeOffPath = Path.Combine(CaptureDir, "webview2-header-edge-no-filter.png");
         var edgeHiddenPath = Path.Combine(CaptureDir, "webview2-header-edge-hidden.png");
-        var edgeBand = ScaleRect(edgeOnPath, edgeState.InnerWidth, edgeState.Rect);
+        var edgeBand = new Rectangle(0, 0, ImageSize(edgeOnPath).Width, ImageSize(edgeOnPath).Height);
         var (blurCount, blurBounds) = DiffPixels(edgeOnPath, edgeOffPath, edgeBand);
         var (fallbackCount, _) = DiffPixels(edgeOffPath, edgeHiddenPath, edgeBand);
         Console.WriteLine(
@@ -238,6 +261,7 @@ internal static class Program
             ("scrollbar thumb hidden at rest", thumbAtRest == "0", thumbAtRest),
             ("scrollbar thumb reveals on scroll", visibleAfter == "true" && thumbAfter == "1", $"visible={visibleAfter} opacity={thumbAfter}"),
             ("scrollbar thumb colour resolves", thumbColor.StartsWith("rgb", StringComparison.Ordinal) || thumbColor.StartsWith("color(", StringComparison.Ordinal), thumbColor),
+            ("capture path sees a backdrop filter", syntheticCount >= SyntheticFilterMinPixels, $"{syntheticCount} pixels changed at {syntheticBounds} on the synthetic control"),
             ("header edge supports the backdrop filter", edgeState.Supports, $"CSS.supports: {edgeState.Supports}"),
             ("header edge reaches full opacity when scrolled", edgeState.Opacity == "1", edgeState.Opacity),
             ("header edge is 32px tall", Math.Abs(edgeState.Rect.Height - 32) < 0.5, $"{edgeState.Rect.Height}px"),
@@ -281,6 +305,22 @@ internal static class Program
     private const string FocusFieldScript =
         "document.querySelector('input[type=\"password\"]').focus(); 'focused'";
 
+    private const string SyntheticOnScript =
+        "(() => { const host = document.createElement('div');" +
+        " host.id = 'probe-backdrop';" +
+        " host.style.cssText = 'position:fixed;left:40px;top:40px;width:360px;height:120px;z-index:2147483647';" +
+        " host.innerHTML = '<div style=\"position:absolute;inset:0;background:repeating-linear-gradient(90deg,#f00 0 20px,#00f 20px 40px)\"></div>'" +
+        " + '<div id=\"probe-backdrop-bar\" style=\"position:absolute;left:0;top:30px;width:360px;height:60px;" +
+        "background:rgba(255,255,255,.15);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)\"></div>';" +
+        " document.body.appendChild(host); return 'synthetic'; })()";
+
+    private const string SyntheticOffScript =
+        "(() => { const bar = document.getElementById('probe-backdrop-bar');" +
+        " bar.style.backdropFilter = 'none'; bar.style.webkitBackdropFilter = 'none'; return 'off'; })()";
+
+    private const string SyntheticRemoveScript =
+        "(() => { document.getElementById('probe-backdrop').remove(); return 'removed'; })()";
+
     private const string HeaderEdgeScrollScript =
         "(() => { const edge = document.querySelector('[data-header-edge]');" +
         " const pane = edge.closest('[data-collapsing-header-scroller]');" +
@@ -314,6 +354,12 @@ internal static class Program
 
     private sealed record HeaderEdgeState(bool Supports, string Opacity, string Filter, int InnerWidth, EdgeRect Rect);
 
+    private static async Task<int> ReadInnerWidthAsync(WebView2 web)
+    {
+        var raw = await EvalAsync(web, "String(window.innerWidth)");
+        return int.TryParse(raw, out var width) ? width : 0;
+    }
+
     private static async Task<HeaderEdgeState> ReadHeaderEdgeAsync(WebView2 web)
     {
         var raw = await EvalAsync(web, HeaderEdgeStateScript);
@@ -332,9 +378,33 @@ internal static class Program
                 rect.GetProperty("height").GetDouble()));
     }
 
-    private static Rectangle ScaleRect(string capturePath, int innerWidth, EdgeRect rect)
+    private static Size ImageSize(string path)
     {
-        using var capture = new Bitmap(capturePath);
+        using var bitmap = new Bitmap(path);
+        return bitmap.Size;
+    }
+
+    private static void SaveScreenBand(Form form, string name, int innerWidth, EdgeRect rect)
+    {
+        var path = Path.Combine(CaptureDir, name);
+        using var window = new Bitmap(form.ClientSize.Width, form.ClientSize.Height);
+        using (var graphics = Graphics.FromImage(window))
+        {
+            graphics.CopyFromScreen(form.PointToScreen(Point.Empty), Point.Empty, form.ClientSize);
+        }
+
+        using var band = window.Clone(ScaleRect(window.Size, innerWidth, rect), window.PixelFormat);
+        band.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        Console.WriteLine($"captured: {path}");
+    }
+
+    private static Rectangle ScaleRect(Size capture, int innerWidth, EdgeRect rect)
+    {
+        if (innerWidth <= 0)
+        {
+            throw new InvalidOperationException("the page reported no viewport width");
+        }
+
         var scale = capture.Width / (double)innerWidth;
         var left = Math.Clamp((int)Math.Round(rect.X * scale), 0, capture.Width - 1);
         var top = Math.Clamp((int)Math.Round(rect.Y * scale), 0, capture.Height - 1);
