@@ -260,6 +260,12 @@ describe("CollapsingHeaderPage", () => {
     expect(
       rules.some((rule) => rule.includes(`opacity:var(${HEADER_EDGE_VAR},0)`)),
     ).toBe(true);
+    // The prefixed mask reaches the sheet, which matters because the packaged
+    // engines are WebKit on macOS and Linux. jsdom discards the prefixed
+    // `backdrop-filter` while inserting the rule, so that declaration is
+    // checked against the serializer output in the review record instead.
+    const edgeRule = rules.find((rule) => rule.includes("backdrop-filter"));
+    expect(edgeRule).toContain("-webkit-mask-image");
   });
 
   it("declares the edge clear so the first paint carries no treatment", () => {
@@ -268,6 +274,41 @@ describe("CollapsingHeaderPage", () => {
     expect(
       emittedRules(container).some((rule) =>
         rule.includes(`${HEADER_EDGE_VAR}:0`),
+      ),
+    ).toBe(true);
+  });
+
+  it("hides the edge when the platform forces its own colours", () => {
+    stubHeaderGeometry();
+    render();
+
+    const edge = requireElement(
+      scroller().querySelector("[data-header-edge]"),
+      "the soft edge",
+    );
+    const className = [...edge.classList].find((name) =>
+      name.startsWith("css-"),
+    );
+    expect(className).toBeDefined();
+
+    const forcedColourRules = [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules])
+      .filter(
+        (rule): rule is CSSMediaRule =>
+          rule instanceof CSSMediaRule &&
+          rule.conditionText.includes("forced-colors"),
+      );
+
+    // Forced colours replace the surface variable, so a fade of it would paint
+    // a system colour over the first line under the band. The treatment is
+    // decoration, so the platform's own boundary replaces it.
+    expect(
+      forcedColourRules.some((rule) =>
+        [...rule.cssRules].some(
+          (inner) =>
+            inner.cssText.includes(`.${className}`) &&
+            /display:\s*none/.test(inner.cssText),
+        ),
       ),
     ).toBe(true);
   });

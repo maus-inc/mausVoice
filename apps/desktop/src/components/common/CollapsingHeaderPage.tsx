@@ -137,6 +137,11 @@ const headerEdgeSx: SxProps<Theme> = (theme) => ({
   // standard property follows so a browser that knows both keeps the last one.
   WebkitMaskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
   maskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
+  // Forced colours replace the surface variable, so the fade would paint a
+  // system colour over the first line that passes under the band. The
+  // treatment is decoration, and the platform's own boundary is the readable
+  // one.
+  "@media (forced-colors: active)": { display: "none" },
 });
 
 /**

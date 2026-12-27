@@ -91,7 +91,8 @@ disabled, and loading where relevant.
   no treatment. Never leave a hard horizontal cut where a band meets the
   content passing beneath it, and never tint the edge with a raw colour: it
   takes the band's own surface, which is what makes it invisible against the
-  band in both themes.
+  band in both themes. The edge is decoration, so `forced-colors: active` hides
+  it and leaves the platform's own boundary.
 - **Settings layout responds to its own content width.** At a 680px
   container width, use a 208px side rail and a 32px gap, leaving 416px for the
   reading column after the 24px outer inset. Below that threshold, wrap the
