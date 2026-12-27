@@ -220,15 +220,17 @@ export const isAllowedGladiaWebSocketUrl = (candidate: string): boolean => {
 
 export const gladiaTestIntegration = async ({
   apiKey,
+  customFetch = fetch,
 }: {
   apiKey: string;
+  customFetch?: typeof globalThis.fetch;
 }): Promise<boolean> => {
   try {
     const normalizedApiKey = requireGladiaApiKey(apiKey);
     const controller = new AbortController();
     const abortTimer = setTimeout(() => controller.abort(), 10_000);
     try {
-      const response = await fetch(
+      const response = await customFetch(
         `${GLADIA_API_ORIGIN}/v2/pre-recorded?limit=1`,
         {
           headers: { "x-gladia-key": normalizedApiKey },
