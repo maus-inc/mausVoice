@@ -77,6 +77,13 @@ const seedLocalStyleProfiles = () => {
 
 const seedLoopbackPicker = (provider: "ollama" | "openai-compatible") => {
   produceAppState((draft) => {
+    const stale = draft.settings.apiKeys.filter(
+      (key) => key.credentialStatus !== "usable",
+    );
+    for (const key of stale) delete draft.apiKeyById[key.id];
+    draft.settings.apiKeys = draft.settings.apiKeys.filter(
+      (key) => key.credentialStatus === "usable",
+    );
     const apiKey = {
       id: `preview-${provider}-key`,
       name: `${provider} preview key`,
