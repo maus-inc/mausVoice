@@ -436,12 +436,12 @@ function ListTileFrame<C extends ListTileComponent = "div">({
   forwardedRef,
   shellProps,
   children,
-}: {
+}: Readonly<{
   component: C;
   forwardedRef: React.Ref<ListTileElement<C>>;
   shellProps: ListTileShellProps;
   children: ReactNode;
-}) {
+}>) {
   if (component === "li") {
     return (
       <ListItem

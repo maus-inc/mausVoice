@@ -600,8 +600,8 @@ const VirtualizedModelList = ({
         ref={virtuosoRef}
         style={{ height: "100%" }}
         data={listItems}
+        // NOSONAR S6478 Virtuoso render prop, not a nested component
         itemContent={(itemIndex, item) => (
-          // NOSONAR S6478 Virtuoso render prop, not a nested component
           <ModelListItem
             item={item}
             itemIndex={itemIndex}

@@ -405,7 +405,7 @@ const TermSaveFeedback = ({
   destinationValue,
   glossaryText,
 }: {
-  status: "idle" | "saving" | "uncertain";
+  status: SaveStatus;
   active: boolean;
   isReplacement: boolean;
   sourceValue: string;
@@ -486,7 +486,7 @@ const TermDiscardConfirmation = ({
   onExited,
 }: {
   open: boolean;
-  status: "idle" | "saving" | "uncertain";
+  status: SaveStatus;
   onCancel: () => void;
   onConfirm: () => void;
   onExited: () => void;
@@ -578,7 +578,7 @@ const TermDialogAddButton = ({
   termCount,
   onSave,
 }: {
-  saveStatus: "idle" | "saving" | "uncertain";
+  saveStatus: SaveStatus;
   canSave: boolean;
   isReplacement: boolean;
   termCount: number;
