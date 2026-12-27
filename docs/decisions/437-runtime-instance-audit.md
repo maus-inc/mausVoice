@@ -15,6 +15,9 @@ than in a table. The composition of each round is in its section heading.
   `openrouter-picker`, `multi-device`, `tone-editor-custom` and `styling-view-tone`
   drivers added to `dialog-capture.ts`. The product UI code is unchanged; the round
   adds capture drivers and assets only.
+- Round numbers here match the pull request's round log. Round five inspected the
+  installers and round six merged the base, so neither produced a frame and neither
+  has a section.
 
 The product UI code is identical across the three heads and the three bases. `git diff
 --stat acc1d607..273bd0fc -- apps/desktop/src apps/desktop/src-tauri packages
@@ -212,7 +215,7 @@ worktree does not carry the drivers, so this round has no changed-pixel column.
 | 14 | `tone-create-discard` | "Discard changes?" | Create style > type a name > Cancel | [dark](../assets/437-runtime-audit/dialogs/tone-create-discard-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-create-discard-light.webp) | not pressed | Same shared confirmation as the edit path, over the Define step. |
 | 15 | `openrouter-picker-open` | "AI post processing" > "Post-processing model" | Settings > AI and models > AI post processing > OpenRouter key > Model | [dark](../assets/437-runtime-audit/dialogs/openrouter-picker-open-dark.webp) | [light](../assets/437-runtime-audit/dialogs/openrouter-picker-open-light.webp) | closes catalog | Search field and "All Models (2)" listing OpenAI GPT-4o mini (selected) and Anthropic Claude 3.5 Haiku. The model list comes from the seeded `settings.openRouterModels`; a click selects. |
 
-## Destructive and gate confirmations, round five (4 of 11)
+## Destructive and gate confirmations, round seven (4 of 11)
 
 The round-four reconciliation left eleven surfaces without a per-instance frame:
 six confirmations whose open state lives in the page's own `useState`, three
@@ -245,9 +248,9 @@ from driving the preview, not assumptions:
   `TutorialForm` needs the tutorial step, which the preview flow reaches only by
   advancing every earlier step through backend actions.
 
-## Model pickers and onboarding tips, round six (5 of 5 reachable, 2 blocked)
+## Model pickers and onboarding tips, round eight (5 of 5 reachable, 2 blocked)
 
-The round-five reconciliation left seven surfaces without a frame. This round
+The round-seven reconciliation left seven surfaces without a frame. This round
 closes five of them and records the measured condition for the two that stay
 closed, at 1280 by 900 and device pixel ratio 2, in dark and light. Each run
 clears preview storage first.
@@ -271,7 +274,7 @@ opener set gained `ollama-model-picker`, `openai-compatible-picker`,
 
 ## Last two surfaces, round nine (2 of 2)
 
-The two surfaces round six recorded as closed are now driven. Both reasons round
+The two surfaces round eight recorded as closed are now driven. Both reasons round
 six gave were partly wrong, and driving them is what showed it.
 
 | # | id | accessible name | trigger in the product | dark | light | Escape | note |
@@ -279,7 +282,7 @@ six gave were partly wrong, and driving them is what showed it.
 | 1 | `local-profile-delete` | "Delete profile" | Settings > AI and models > AI post processing > Local > Style to tune > Standup notes > Delete profile | [dark](../assets/437-runtime-audit/dialogs/local-profile-delete-dark.webp) | [light](../assets/437-runtime-audit/dialogs/local-profile-delete-light.webp) | closes the confirmation, the post-processing dialog stays | `LocalStyleProfilesSettings` confirm. The preview seeds the profile through `user_preferences_set` and the store slice, so the style selector lists "Standup notes"; the run selects it and presses Delete profile. A compact frame at 480 by 680 shows the same confirmation with the dialog at full bleed: [compact](../assets/437-runtime-audit/dialogs/local-profile-delete-compact-dark.webp). |
 | 2 | `generic-model-picker` | "Post-processing model" | Settings > AI and models > AI post processing > Azure OpenAI key > Post-processing model | [dark](../assets/437-runtime-audit/dialogs/generic-model-picker-dark.webp) | [light](../assets/437-runtime-audit/dialogs/generic-model-picker-light.webp) | closes the list, the dialog stays | `GenericModelPicker` behind `PriceSection`. The Azure key form probes its saved base URL through `private_http_request` at `/openai/models`, so the picker reads a loopback catalog rather than provider traffic. The preview answers that path with Azure deployment names, `gpt-4o-mini`, `gpt-4.1-mini` and `o4-mini`, which is what the frame shows. |
 
-What round six got wrong, and the measurement that settled it:
+What round eight got wrong, and the measurement that settled it:
 
 - The local style list is not rehydrated from preferences after the opener runs
   and dropped. `user_preferences_set` on the preview runtime accepts the seeded
@@ -830,7 +833,7 @@ The frames and the tree record these results:
   captured above.
 - The queue at [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the
   candidate list for native and platform surfaces that the preview rounds cannot
-  reach. Every surface the round-four and round-five reconciliations listed as
+  reach. Every surface the round-four and round-seven reconciliations listed as
   unframed is framed above, and each round heading states how many of its
   candidates that round closed.
 
@@ -885,7 +888,7 @@ parec -d mvtest.monitor --raw --rate=44100 --channels=2 --format=s16le > /tmp/au
 sox -t raw -r 44100 -e signed -b 16 -c 2 /tmp/audio.raw -n stat
 ```
 
-Packaged AppImage, round eight. The app runs with its own `HOME`, which needs an
+Packaged AppImage, the native round. The app runs with its own `HOME`, which needs an
 asoundrc that sends ALSA default to the pulse plugin and a copy of the PulseAudio
 cookie, and it needs a window manager and a session bus that Orca shares:
 
