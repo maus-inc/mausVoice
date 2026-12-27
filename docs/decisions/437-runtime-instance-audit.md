@@ -641,27 +641,28 @@ light except one 168 on a toggle track.
 
 | Pane | Controls the runtime exposes | Frames |
 | --- | --- | --- |
-| Overview | 5 shortcut buttons (Hold to dictate, Cancel transcription, Add to dictionary, Previous writing style, Next writing style), 3 model buttons (AI transcription Whisper Tiny, AI post processing Off, Assistant mode Off) | [dark](../assets/437-runtime-audit/settings/dark-overview.webp), [light](../assets/437-runtime-audit/settings/light-overview.webp) |
-| Dictation | Microphone, Audio, Hands-free voice activation with Configure, Dictation language combo, Multiple languages, 6 toggles (Spoken commands, Silence hallucination filter, Switch style while dictating, Real-time output, Review before insert, Voice typing tip), Dictation limit and Hands-free output delay number fields | [dark](../assets/437-runtime-audit/settings/dark-dictation.webp), [light](../assets/437-runtime-audit/settings/light-dictation.webp) |
-| AI and models | On this computer, Off, Assistant mode Beta, Styling mode tabs Based on app and Manual, Automatic style loading, Add API key, the provider tip with Dismiss tip | [dark](../assets/437-runtime-audit/settings/dark-ai-and-models.webp), [light](../assets/437-runtime-audit/settings/light-ai-and-models.webp) |
+| Overview | 5 shortcut buttons (Hold to dictate with Ctrl L + Alt L + Space, Cancel transcription with Escape, Add to dictionary Not set, Previous writing style, Next writing style), 3 model buttons (AI transcription Whisper Tiny, AI post processing Off, Assistant mode Off), and 2 navigation links that the tree does not expose | [dark](../assets/437-runtime-audit/settings/dark-overview.webp), [light](../assets/437-runtime-audit/settings/light-overview.webp) |
+| Dictation | Microphone, Audio, Hands-free voice activation with Configure, Dictation language combo, Multiple languages, toggle buttons Spoken commands, Silence hallucination filter, Switch style while dictating, Real-time output, Review before insert and Voice typing tip, Text insertion options, and the Dictation limit and Hands-free output delay number fields | [dark](../assets/437-runtime-audit/settings/dark-dictation.webp), [light](../assets/437-runtime-audit/settings/light-dictation.webp) |
+| AI and models | On this computer, Off, Assistant mode marked Beta, Styling mode tabs Based on app and Manual, Automatic style loading, Dismiss tip, Add API key | [dark](../assets/437-runtime-audit/settings/dark-ai-and-models.webp), [light](../assets/437-runtime-audit/settings/light-ai-and-models.webp) |
 | Shortcuts | Hotkey shortcuts, Style hotkeys | [dark](../assets/437-runtime-audit/settings/dark-shortcuts.webp), [light](../assets/437-runtime-audit/settings/light-shortcuts.webp) |
-| Appearance | Pill visibility tabs Persistent, While active and Hidden, Pill position modifier combo, Loading indicator combo, monitor tabs Current monitor and Cursor monitor, Show menu bar icon, Streak celebrations | [dark](../assets/437-runtime-audit/settings/dark-appearance.webp), [light](../assets/437-runtime-audit/settings/light-appearance.webp) |
+| Appearance | Dictation pill visibility tabs Persistent, While active and Hidden, Pill position modifier combo reading Disabled, Loading indicator combo, Reset pill position monitor tabs Current monitor and Cursor monitor, Show menu bar icon, Streak celebrations | [dark](../assets/437-runtime-audit/settings/dark-appearance.webp), [light](../assets/437-runtime-audit/settings/light-appearance.webp) |
 | Privacy and data | Incognito mode, Preserve audio on failure, Auto-learn dictionary, Create a backup, Restore from a backup, Multi-device | [dark](../assets/437-runtime-audit/settings/dark-privacy-and-data.webp), [light](../assets/437-runtime-audit/settings/light-privacy-and-data.webp) |
-| System | Start on system startup, Start minimized, Configure input permissions, Check now, Automatically show updates, Update channel tabs Stable and Beta, Diagnostics | [dark](../assets/437-runtime-audit/settings/dark-system.webp), [light](../assets/437-runtime-audit/settings/light-system.webp) |
+| System | Start on system startup, Start minimized, Configure input permissions, Check now, Automatically show updates, Update channel tabs Stable and Beta, Diagnostics, Terms and conditions, Dismiss tip, and the beta tip card | [dark](../assets/437-runtime-audit/settings/dark-system.webp), [light](../assets/437-runtime-audit/settings/light-system.webp) |
 | Account | Name with Edit, Sign out, Clear local data with Clear data, Delete account with Delete | [dark](../assets/437-runtime-audit/settings/dark-account.webp), [light](../assets/437-runtime-audit/settings/light-account.webp) |
 
-Four results that the frames and the tree record:
+Six results that the frames and the tree record:
 
 - The pane name is exposed twice. The nav entry is a form named `Dictation`, and the
   pane heading is a document frame named `Dictation`, so a screen reader moving by
   form control hears the section name and then the heading again. The same pattern
   holds on all eight panes.
-- The two number fields are exposed as `ATSPI_ROLE_EMBEDDED`, not as a spin button or
-  a slider, and each carries the label as its name and the current value as its text,
-  `5` for Dictation limit and `0` for Hands-free output delay. Their component extents
-  reported y=1842 while the window was 1100 tall, so no click from this harness
-  landed inside them and keyboard operation was not exercised. That gap is listed
-  below rather than guessed at.
+- The two number fields are exposed as `embedded` with no usable semantics, and the
+  steppers visible in the frame are not exposed at all. Each node carries the label as
+  its name, the digits as its text, one action named `activate`, and no
+  `EditableText` and no `Value` interface, so it advertises no role, no range and no
+  way to step. The rendered control is a number input with up and down chevrons and a
+  unit suffix, `min` for Dictation limit and `sec` for Hands-free output delay, and
+  none of that reaches assistive technology.
 - The Account profile row exposes a name built from every truncated variant the
   window produced while it was resized, `Ada Lovelace Lovelace Lovelac Lovela Lovel
   Love Lov Lo L`, while the rendered row shows one ellipsized line. This profile was
@@ -671,6 +672,24 @@ Four results that the frames and the tree record:
   System pane for minutes, covers the Support row, and survives alt+T. It is a
   persistent card with a close control, not a toast that clears itself, and its frame
   here is the packaged-app instance of the tip the preview round already captured.
+- The Dictation limit field validates on blur and the error is visual only. Typing
+  `-5` left the value in place, drew a red border and printed `Enter a whole number of
+  minutes from 0 to 35,791. The value was not saved.` under the row. Typing `36000`
+  printed the same message, and typing `0` cleared it, which matches the helper text
+  `Use 0 for no limit`. Frames are
+  [dark](../assets/437-runtime-audit/settings/dictation-limit-invalid-dark.webp),
+  [light](../assets/437-runtime-audit/settings/dictation-limit-invalid-light.webp)
+  and [light, accepted zero](../assets/437-runtime-audit/settings/dictation-limit-zero-light.webp).
+  A full tree dump taken while the red state was on screen held 66 nodes, and neither
+  the message nor that row's helper text appeared in any of them. A screen reader user
+  gets no error and no description, and the red border is the only cue.
+- The Overview pane shows "All shortcuts" and "Manage models" as actions, and neither
+  name appears anywhere in the AT-SPI tree. Clicking the text at 912,260 and 1415,260
+  opened the Shortcuts pane and the AI and models pane, so both links work with a
+  pointer, and a screen reader or keyboard user has no way to reach either one. This
+  is the first defect the audit found that is not a naming or evidence gap, and it is
+  recorded rather than fixed here because it changes Overview code that this pull
+  request does not touch.
 
 ## Remaining gaps
 
@@ -686,10 +705,10 @@ Four results that the frames and the tree record:
   Hotkey shortcuts, Style hotkeys, Create a backup, Restore from a backup,
   Multi-device, Configure input permissions, Check now, Add API key and Assistant
   mode.
-- Keyboard operation of the two number fields, Dictation limit and Hands-free output
-  delay. Their exposed extents did not map onto a clickable point while the window was
-  1100 tall, so focus never reached them and the arrow and typing paths were not
-  exercised.
+- The stepper chevrons on the two number fields were not clicked. Typing a value, the
+  blur validation and the accepted zero were exercised, and the up and down buttons
+  were not. The missing exposure of those fields, and of the two Overview navigation
+  links, needs a fix decision and is not part of this record.
 - A physical sound card, speaker and microphone. Output and capture are proved
   against PulseAudio null devices; hardware is not.
 - The rdev hotkey and any interaction with the pill overlay. Neither can be driven
