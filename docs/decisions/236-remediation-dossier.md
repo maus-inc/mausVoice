@@ -7,7 +7,7 @@ Date: 2026-12-26. Author: MausAgent, for Owie6789.
 - Pull request 236 ("0.1.6 consolidation: every open PR except 208") was merged into `0.1.6` at 2026-12-26T20:37:18Z by Owie6789, merge commit `d2832ad3e9b3dbe07d0bf8a88505c3aadb26f483`, head `1e6ad2354ac310916ba1364629ec439c31630cc7`.
 - `gh pr reopen 236` returns "can't be reopened because it was already merged". An open, unmerged, clean 236 cannot exist again.
 - The remediation ships as pull request 574, branch `integration/236-remediation`, base `0.1.6`.
-- At head `7ac6bcb8` the compare API reports `behind_by=0`, so the branch carries the current base tip `01578643db678bf5a0a18305e790566ca29df7d8`.
+- At head `af9a5a6c` the compare API reports `behind_by=0`, so the branch carries the current base tip `01578643db678bf5a0a18305e790566ca29df7d8`.
 
 ## The 13 items
 
@@ -20,13 +20,13 @@ Derived from the audit that reopened this task plus the lifecycle rules in `AGEN
 | 3 | Every recovered review thread is remediated or dispositioned | Partial, counted below | 1219 threads on 236, 390 unresolved, 386 unique by path and body. Triage method and dispositions below. |
 | 4 | Three CodeRabbit review rounds are recorded | Not possible from this sandbox | `.coderabbit.yaml` reviews only a `main` base, 236 and 574 base on `0.1.6`, and the account hit its review limit. Substitutes: CodeAnt approval of the integrated head, three local `FULL-REVIEW.md` passes, Sonar gate. |
 | 5 | Sonar reports zero new issues and zero duplication on a head that carries the fixes | Satisfied | SonarCloud comment on 574: Quality Gate passed, 0 New issues, 0 Security Hotspots, 0.0% Duplication on New Code. |
-| 6 | The shipped head passes its gates | Satisfied except Kilo | 35 checks pass, 0 pending on 574 at `05f0f174`. Kilo Code Review reports fail and posts no findings to GitHub. The `SONARQUBE_TOKEN` in this sandbox returns 401, so the Sonar numbers above come from the bot comment, not from a direct API read. |
+| 6 | The shipped head passes its gates | Satisfied except Kilo | 36 checks pass, 0 pending on 574 at `af9a5a6c`. Kilo Code Review reports fail and posts no findings to GitHub. The `SONARQUBE_TOKEN` in this sandbox returns 401, so the Sonar numbers above come from the bot comment, not from a direct API read. |
 | 7 | The fixes are delivered on a pull request against the correct base | Satisfied | 574 targets `0.1.6`, not `main`. |
 | 8 | A standards attestation covers the full diff | Satisfied | `Full-diff coding standards review` passes; receipt built from blob `01578643db678bf5a0a18305e790566ca29df7d8:CODING_STANDARDS.md`. |
 | 9 | The body keeps four unfolded sections and folds its logs | Satisfied | `node scripts/ci/check-pr-body.mjs` reports 22 unfolded lines, all long records folded. |
 | 10 | No force push, no push to the base, base current | Satisfied | `behind_by=0`, no rewrite on the branch, no commit landed on `0.1.6` from this work. |
 | 11 | Every fix carries a test that fails without it | Satisfied | Mutation checks run, not asserted: adding `--all-targets` to the desktop clippy line in `lint-desktop.yml` makes the new guard fail with its message and 20 of 21 tests pass, and the file is restored. Earlier rounds proved the same for the quote branch in `error.ts` and the unconditional separator fold in `build.rs`. |
-| 12 | A durable record exists | Satisfied | This file, plus the round logs in the 574 body. |
+| 12 | A durable record exists | Satisfied | This file, plus the round logs in the 574 body. The dossier commit that follows `af9a5a6c` changes no code. |
 | 13 | A truthful terminal report exists | This file and the conversation report | Every row above names the tool output or API response it rests on. |
 
 ## Thread triage on 236
@@ -48,6 +48,10 @@ The remaining findings in the 86 are guard-precision suggestions and comment nit
 The i18n key truncation findings name a 60 character limit in `createMessageId`. The limit is by design, so those are not defects.
 
 The macOS and Windows only findings cannot be proved on this Linux sandbox. `packages/rust_macos_pill`, `packages/rust_windows_pill` and `#[cfg(windows)]` code are exercised only by their CI jobs, and the release the job evidence names is `Test Rust Transcription (Windows)` and `Build Desktop (macOS)` on 574.
+
+## Visual evidence
+
+The only user-visible change in this round is copy, the waveform bar width claim in the preview. It was captured from `apps/preview` at `#/c/audio-player-pill` in dark and light after the fix, and both frames were inspected. The dark frame is embedded in the 574 description and pinned at `e85c1658`. It shows `Bars 2-3px`, `Spec value: 2-3px bars`, `MIN 2 / MAX 3 wide` and the rendered spec line `bars width clamp 2-3`, so the surface and the constants agree.
 
 ## What a successor should do
 
