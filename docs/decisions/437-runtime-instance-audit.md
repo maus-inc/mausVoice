@@ -691,12 +691,126 @@ Six results that the frames and the tree record:
   recorded rather than fixed here because it changes Overview code that this pull
   request does not touch.
 
+## Settings dialogs opened from the panes (16)
+
+The same packaged run then pressed the row that opens each dialog, captured the
+frame, and read the AT-SPI tree while the dialog was on screen. Every frame here is
+a root capture of a window at 0,0 at 1500 by 1100, checked by trimming the frame
+against black before it was kept. Four frames from the first pass failed that check
+because the window sat at 729,450 at 772 by 651, and were captured again. The window
+drifted to 730,450 at full size once more later in the run, which put a capture
+outside the crop, so the window was moved back to 0,0 with `xdotool windowmove`
+before every later capture. Where two
+frames of one dialog came out identical, the pair was compared with
+`compare -metric AE` and the duplicate deleted rather than kept as evidence of a
+state that never appeared.
+
+| Dialog | Controls the runtime exposes | Frames |
+| --- | --- | --- |
+| Microphone settings | combo `Microphone`, `Refresh devices`, toggles `Keep the microphone ready` and `Stay ready after a dictation`, slider `Audio kept before the press` at 0.5, `Record` which becomes `Finish` while capturing, `Play` disabled until a clip exists, `Close`, `Save changes` disabled with no pending change | [idle](../assets/437-runtime-audit/settings/native-microphone-dark.webp), [recording](../assets/437-runtime-audit/settings/native-microphone-recording-dark.webp), [recorded](../assets/437-runtime-audit/settings/native-microphone-recorded-dark.webp), [playing](../assets/437-runtime-audit/settings/native-microphone-playing-dark.webp), [tone](../assets/437-runtime-audit/settings/native-microphone-tone-dark.webp), [light](../assets/437-runtime-audit/settings/light-microphone.webp) |
+| Audio | toggle `Interaction feedback`, sliders `Pill click volume` at 0.35 and `Dim audio while dictating` at 1.0, two `Close` controls, one in the header and one in the footer | [dark](../assets/437-runtime-audit/settings/native-audio-dark.webp) |
+| Voice activation | rows `Start phrase` ("Hey Maus") and `Stop phrase` ("Stop listening"), toggles `Hands-free voice activation` and `Keep recordings on this device`, `Done` | [dark](../assets/437-runtime-audit/settings/native-handsfree-configure-dark.webp) |
+| Voice activation, phrase expanded | entry `Start phrase`, `Test`, `Record phrase` | [dark](../assets/437-runtime-audit/settings/native-voice-activation-phrase-dark.webp) |
+| Text insertion options | combos `Default insertion method` reading `Paste (clipboard)` and `Default paste binding` reading `Default (Shift+Insert)`, empty state "No apps registered yet. Start dictating in an app and it will appear here.", `Close` | [dark](../assets/437-runtime-audit/settings/native-text-insertion-dark.webp), [method menu](../assets/437-runtime-audit/settings/native-text-insertion-menu-dark.webp), [simulated typing](../assets/437-runtime-audit/settings/native-text-insertion-simulated-dark.webp), [light](../assets/437-runtime-audit/settings/light-text-insertion.webp) |
+| Keyboard shortcuts | six entries named `<action> Primary shortcut` for Assistant mode, Cancel transcription, Open chat, Add to dictionary, Next writing style and Previous writing style, one `Add another` per row, section heading `Style switching`, `Close` | [dark](../assets/437-runtime-audit/settings/native-hotkey-shortcuts-dark.webp) |
+| Style hotkeys | 14 entries named `Shortcut for <style>` covering Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets, Concise, Notes and the five local styles, `Cancel`, `Save` | [dark](../assets/437-runtime-audit/settings/native-style-hotkeys-dark.webp), [one field mid-edit](../assets/437-runtime-audit/settings/native-style-hotkeys-typed-dark.webp) |
+| Diagnostics | `Open logs folder`, two paragraphs on what the bundle includes, sections `Version` (0.1.6), `User` (`local-user-id`), `Processing` (transcription local, post processing none, agent mode none, styling mode manual), `Close`, `Download` | [dark](../assets/437-runtime-audit/settings/native-diagnostics-dark.webp), [light](../assets/437-runtime-audit/settings/light-diagnostics.webp) |
+| AI post processing | empty state "No API keys yet", `Add API key`, then the form with `Key name`, `Provider`, `API key`, and per provider `Base URL`, `API key (optional)` and `Include /v1 path` with `About the /v1 path setting`, mode tabs `API`, `Local`, `Off` | [empty](../assets/437-runtime-audit/settings/native-add-api-key-card-dark.webp), [form](../assets/437-runtime-audit/settings/native-add-api-key-dark.webp), [provider menu](../assets/437-runtime-audit/settings/native-add-api-key-providers-dark.webp), [Ollama](../assets/437-runtime-audit/settings/native-add-api-key-ollama-dark.webp), [OpenAI Compatible](../assets/437-runtime-audit/settings/native-add-api-key-openai-compatible-dark.webp), [Local tab](../assets/437-runtime-audit/settings/native-add-api-key-api-tab-dark.webp), [light empty](../assets/437-runtime-audit/settings/light-add-api-key-card.webp), [light form](../assets/437-runtime-audit/settings/light-add-api-key-form.webp) |
+| Assistant mode | entry `Assistant hotkey`, toggles `Assistant mode` and `Power mode`, `Done`, and the nested `Enable power mode?` confirmation | [dark](../assets/437-runtime-audit/settings/native-assistant-mode-dark.webp), [power confirmation](../assets/437-runtime-audit/settings/native-assistant-power-mode-dark.webp), [light power confirmation](../assets/437-runtime-audit/settings/light-power-mode.webp) |
+| Join the beta channel | `Cancel`, `Join beta`, opened by the `Beta` tab of `Update channel` | [dark](../assets/437-runtime-audit/settings/native-update-channel-beta-confirm-dark.webp), [light](../assets/437-runtime-audit/settings/light-beta-confirm.webp) |
+| Multi-device | toggles `Receive from another device` and `Send to another device`, `Copy invite`, `Import invite`, `Start receiver automatically`, `Receiver port` with `Apply`, `Device ID`, `Connect address`, `Shared secret`, `Add device`, `Close` | [dark](../assets/437-runtime-audit/settings/native-multi-device-dark.webp), [receiver on](../assets/437-runtime-audit/settings/native-multi-device-receive-dark.webp), [both on](../assets/437-runtime-audit/settings/native-multi-device-both-dark.webp), [send blocked](../assets/437-runtime-audit/settings/native-multi-device-send-blocked-dark.webp), [light](../assets/437-runtime-audit/settings/light-multi-device.webp) |
+| Add trusted device | entries `Name`, `Device ID`, `Receiver address`, `Shared secret`, combo `Role` and combo `Platform`, `Cancel`, `Save`, and the validation message the empty save draws | [form](../assets/437-runtime-audit/settings/native-multi-device-add-device-dark.webp), [invalid save](../assets/437-runtime-audit/settings/native-add-device-invalid-dark.webp), [light invalid save](../assets/437-runtime-audit/settings/light-add-device-invalid.webp) |
+| Import pairing invite | entry, `Pair` disabled while the entry is empty, `Cancel` | [dark](../assets/437-runtime-audit/settings/native-import-invite-dark.webp) |
+| Configure input permissions | `Cancel`, `Continue`, body "This requires administrator privileges to configure global input capture (uinput/udev). Continue?" | [confirm](../assets/437-runtime-audit/settings/native-input-permissions-dark.webp), [after Continue](../assets/437-runtime-audit/settings/native-input-permissions-continue-dark.webp) |
+| Create a backup | `Backup password` and `Confirm password` with "At least 8 characters" and "mausVoice cannot recover this password. Without it, the backup cannot be opened.", then "Saving your backup" with `Encrypt the file`, a progress bar and `Stop backup`, then "Backup ready" with the saved path, a counts table, `Show in folder`, `Create another` and `Done` | [passphrase](../assets/437-runtime-audit/settings/create-backup-passphrase-dark.webp), [progress](../assets/437-runtime-audit/settings/create-backup-progress-dark.webp), [done](../assets/437-runtime-audit/settings/create-backup-done-dark.webp) |
+| Restore from a backup | `Choose file`, "Review this backup" with the same counts, "This replaces your current data. It cannot be undone here.", `Type restore to confirm.`, then "Restoring your backup" with `Open the backup`, `Replace your data`, "Cleaning up the file" and `Stop` | [empty](../assets/437-runtime-audit/settings/restore-backup-dark.webp), [file chosen](../assets/437-runtime-audit/settings/restore-backup-filled-dark.webp), [review](../assets/437-runtime-audit/settings/restore-backup-review-dark.webp), [confirm typed](../assets/437-runtime-audit/settings/restore-backup-confirm-typed-dark.webp), [restoring](../assets/437-runtime-audit/settings/restore-backup-restoring-dark.webp), [progress](../assets/437-runtime-audit/settings/restore-backup-progress-dark.webp) |
+
+The frames and the tree record these results:
+
+- Two of these dialogs open another confirmation on top. `Power mode` raises
+  `Enable power mode?` with three paragraphs, including "commands run with your full
+  user permissions" and "You will still be asked to approve each command before it
+  runs". `Update channel` Beta raises `Join the beta channel?` with "Returning to
+  stable can wait until a newer stable release passes your beta version." Cancelling
+  either leaves the toggle off and the channel on Stable, measured by re-reading the
+  toggles and the `Stable` tab after the cancel.
+- The segmented controls and the selects ignore the accessibility press action.
+  `doAction` on the `Beta` tab at 1370,818 by 72 by 39 raised no error and changed
+  nothing; a pointer click at its centre opened the dialog, and Space on the focused
+  tab opened the same dialog. `doAction` on the `Provider` combo box at 492,560 by
+  516 by 40 produced no menu, while a pointer click listed ten providers. Both
+  controls render as non-button elements with `role="tab"` and `role="combobox"`, so
+  the press action reaches no handler.
+- Opening a select takes the dialog out of the accessibility tree. With the provider
+  menu open the whole tree held 19 nodes, the frame, the document, the list box and
+  its ten items, and no dialog, heading, entry or button, while the dialog stayed on
+  screen. A screen reader user loses the form for as long as the menu is open.
+- The toast is not exposed. "Input permissions configured." is drawn in the bottom
+  right of
+  [the post-Continue frame](../assets/437-runtime-audit/settings/native-input-permissions-continue-dark.webp)
+  and no live region, alert or the string itself appears in the tree, the same result
+  the send-blocked toast gave. The app does expose alerts elsewhere
+  (`apps/desktop/src/components/login/LoginForm.tsx:121`,
+  `apps/desktop/src/components/settings/CreateBackupDialog.tsx:353`), so the gap is
+  in the shared snackbar path rather than a global choice.
+- The multi-device validation message is visual only. Saving the empty Add trusted
+  device form drew "Name, device ID, receiver address, and shared secret are
+  required." and the tree exposed that box as `notification` with an empty name and
+  no text, every required entry reported `invalid False`, and the only paragraphs in
+  the dialog are the helper lines "Example: 192.168.1.25:43123" and "Use the same
+  secret on the other device." A screen reader user hears no error and no field is
+  marked invalid.
+- Send with no paired target reverts and explains. Turning `Send to another device`
+  on returned the switch to off, kept focus on it, and raised "Pair a receiver
+  first." in a toast, and the store matched the knob after 3 seconds.
+- Dialog headings take the name of the control inside them. The measured names are
+  `AI post processing Close`, `Audio Close`, `Assistant mode Beta Close` and
+  `Diagnostics Open logs folder`, with the inner buttons exposed separately, so a
+  screen reader hears the heading and the control as one string.
+- Five buttons carry a leading zero-width space in their accessible name:
+  `Add API key`, `Add another` four times and `Download`. The frame shows ordinary
+  right-aligned labels and the tree reports `\u200b` before each one.
+- The microphone dialog commits each toggle as it moves. Flipping `Keep the
+  microphone ready` on left `Save changes` disabled, and the value survived `Close`
+  and a reopen, so the toggles are not draft state and `Save changes` applies the
+  device selection only. `Record` became `Finish` while capturing, and `Play`
+  stayed disabled until a clip existed.
+- Playback is real audio rather than a silent control. With the clip playing,
+  `pactl list short sink-inputs` listed a `float32le 2ch 44100Hz` stream and an
+  `s16le 1ch 44100Hz` stream named `ALSA plug-in [mausVoice]`.
+- Input permissions reports success without a visible approval. `Continue` closed
+  the dialog and the success toast appeared within four seconds while the session
+  showed an `xdg-desktop-portal-gtk` window and no credential prompt on screen.
+  `apps/desktop/src/components/settings/pages/SystemSettingsPage.tsx:99` maps the
+  native `success` result to that toast. The audit records the sequence and does not
+  claim the uinput rule was verified as applied.
+- The empty `Import pairing invite` has no error state to capture. `Pair` is
+  disabled, and the frame before and after a press of it differ by 0 pixels
+  (`compare -metric AE` returned 0), so the control cannot be submitted empty.
+- The update channel lives only on the System pane. Pressing the `Try beta builds
+  early` tip card dismissed the card, left the channel on Stable and opened nothing,
+  so the card is a nudge toward the pane rather than a switch.
+
 ## Remaining gaps
 
 - Packaged native WebView runs on macOS and Windows. Their installers are inspected
   above, byte for byte, but neither was executed. Linux is the only platform with a
   packaged run.
 - The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
+- Nine of the sixteen dialogs are captured in light. The theme menu at the top left
+  offers `Light`, `Dark` and `System`, and clicking `Light` switched the running
+  window, which is how the light frames were taken. The other seven, Voice
+  activation, its expanded phrase row, Keyboard shortcuts, Style hotkeys, Import
+  pairing invite, Configure input permissions and both backup dialogs, have dark
+  frames only.
+- The app window vanished once mid-run. `/tmp/app.log` records
+  `Unhandled rejection: window.destroy not allowed. Permissions associated with this
+  command: core:window:allow-destroy` at 19:51:17 and the X root was black from then
+  on. The capability list grants `core:window:allow-close` and not `allow-destroy`,
+  and no source file calls `destroy()` on a window, so the caller is inside the
+  bundled code and could not be attributed. The app was relaunched and the same
+  steps then completed. The audit records the observation and does not name a
+  cause.
 - Orca speaking every dialog. It reads the onboarding nested confirmation in full
   once a session bus exists, and the earlier focus failure was the harness. The eight
   settings panes were driven by AT-SPI actions and clicks without Orca speech, and
