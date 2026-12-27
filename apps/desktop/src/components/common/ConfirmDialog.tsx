@@ -19,6 +19,7 @@ import type { SxProps, Theme } from "@mui/material/styles";
 import { FormattedMessage, useIntl } from "react-intl";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { BusyButtonLabel } from "./BusyButtonLabel";
+import { compactDialogQuery } from "../../styles/viewport";
 
 export type ConfirmDialogProps = {
   isOpen: boolean;
@@ -167,7 +168,7 @@ const DialogActionsRow = ({
 
 const compactPaperSx: SxProps<Theme> = {
   containerType: "inline-size",
-  "@media (max-width: 480px) and (max-height: 500px)": {
+  [compactDialogQuery]: {
     m: 1.5,
     width: "calc(100% - 24px)",
     maxHeight: "calc(100% - 24px)",

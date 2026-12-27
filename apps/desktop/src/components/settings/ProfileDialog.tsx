@@ -17,6 +17,7 @@ import { produceAppState, useAppStore } from "../../store";
 import { readAvatarFile, type AvatarReadError } from "../../utils/avatar.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { ProfilePhotoWell } from "./ProfilePhotoWell";
+import { compactDialogQuery } from "../../styles/viewport";
 
 /**
  * Name and photo, in one dialog.
@@ -314,7 +315,7 @@ export const ProfileDialog = () => {
           paper: {
             sx: {
               containerType: "inline-size",
-              "@media (max-width: 480px) and (max-height: 500px)": {
+              [compactDialogQuery]: {
                 m: 1.5,
                 width: "calc(100% - 24px)",
                 maxHeight: "calc(100% - 24px)",

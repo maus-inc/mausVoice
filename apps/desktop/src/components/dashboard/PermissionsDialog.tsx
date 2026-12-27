@@ -41,11 +41,15 @@ import {
 import { useLocation } from "react-router-dom";
 import { setGotStartedAtNow } from "../../actions/user.actions";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
+import {
+  compactDialogOrShortQuery,
+  compactDialogWidthQuery,
+} from "../../styles/viewport";
 
 const ICON_SIZE = 28;
 
 const compactAlertSx = {
-  "@media (max-width: 480px)": {
+  [compactDialogWidthQuery]: {
     flexWrap: "wrap",
     "& .MuiAlert-message": { flex: "1 1 calc(100% - 44px)", minWidth: 0 },
     "& .MuiAlert-action": { marginLeft: 0, paddingLeft: 0, flexBasis: "100%" },
@@ -162,7 +166,7 @@ const PermissionRow = ({ kind }: { kind: PermissionKind }) => {
       sx={{
         alignItems: "flex-start",
         paddingY: 1.5,
-        "@media (max-width: 480px)": {
+        [compactDialogWidthQuery]: {
           display: "grid",
           gridTemplateColumns: "28px minmax(0, 1fr)",
           columnGap: 1.5,
@@ -227,7 +231,7 @@ const PermissionRow = ({ kind }: { kind: PermissionKind }) => {
         variant="outlined"
         size="small"
         sx={{
-          "@media (max-width: 480px)": { gridColumn: 2, justifySelf: "start" },
+          [compactDialogWidthQuery]: { gridColumn: 2, justifySelf: "start" },
         }}
         onClick={() => void handleRequest()}
         disabled={requesting || requestingDisabled}
@@ -322,7 +326,7 @@ export const PermissionsDialog = () => {
       maxWidth="sm"
       aria-labelledby={dialogTitleId}
       sx={{
-        "@media (max-width: 480px), (max-height: 420px)": {
+        [compactDialogOrShortQuery]: {
           "& .MuiDialog-paper": {
             margin: 1.5,
             width: "calc(100% - 24px)",

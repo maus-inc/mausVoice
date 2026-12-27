@@ -12,6 +12,7 @@ import { openExternalUrl } from "../../utils/open-url.utils";
 import { FormattedMessage } from "react-intl";
 import { useId } from "react";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
+import { compactDialogOrShortQuery } from "../../styles/viewport";
 
 type GpuMigrationDialogProps = {
   open: boolean;
@@ -38,7 +39,7 @@ export const GpuMigrationDialog = ({
       maxWidth="sm"
       aria-labelledby={titleId}
       sx={{
-        "@media (max-width: 480px), (max-height: 420px)": {
+        [compactDialogOrShortQuery]: {
           "& .MuiDialog-paper": {
             margin: 1.5,
             width: "calc(100% - 24px)",

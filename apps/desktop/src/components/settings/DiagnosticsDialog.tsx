@@ -34,6 +34,7 @@ import {
   getMyUser,
   getTranscriptionPrefs,
 } from "../../utils/user.utils";
+import { compactDialogQuery } from "../../styles/viewport";
 
 function useDiagnosticsData() {
   const version = useAsyncData(getVersion, []);
@@ -230,7 +231,7 @@ export const DiagnosticsDialog = () => {
                 "& > :not(style) ~ :not(style)": { ml: 0, mt: 1 },
               },
             },
-            "@media (max-width: 480px) and (max-height: 500px)": {
+            [compactDialogQuery]: {
               m: 1.5,
               width: "calc(100% - 24px)",
               maxHeight: "calc(100% - 24px)",
@@ -246,7 +247,7 @@ export const DiagnosticsDialog = () => {
           alignItems: "center",
           justifyContent: "space-between",
           gap: 1,
-          "@media (max-width: 480px) and (max-height: 500px)": {
+          [compactDialogQuery]: {
             px: 2,
             py: 1,
             fontSize: "1.125rem",

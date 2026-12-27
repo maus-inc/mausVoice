@@ -27,6 +27,7 @@ import { UpdaterStatus } from "../../state/updater.state";
 import { useAppStore } from "../../store";
 import { formatMediumDateTime, formatSize } from "../../utils/format.utils";
 import { ChangelogDialog } from "./ChangelogDialog";
+import { compactDialogOrShortQuery } from "../../styles/viewport";
 
 const getUpdaterUiState = ({
   status,
@@ -354,7 +355,7 @@ export const UpdateDialog = () => {
         aria-labelledby={titleId}
         sx={{
           zIndex: 9999,
-          "@media (max-width: 480px), (max-height: 420px)": {
+          [compactDialogOrShortQuery]: {
             "& .MuiDialog-paper": {
               margin: 1.5,
               width: "calc(100% - 24px)",

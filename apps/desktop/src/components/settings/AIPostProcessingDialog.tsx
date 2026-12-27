@@ -15,6 +15,10 @@ import {
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
 import { AIPostProcessingConfiguration } from "./AIPostProcessingConfiguration";
+import {
+  compactDialogQuery,
+  compactDialogTightQuery,
+} from "../../styles/viewport";
 
 /**
  * Reads whether the dialog body has more content below the fold.
@@ -143,12 +147,12 @@ export const AIPostProcessingDialog = () => {
               "& .MuiDialogContent-root": { px: 1 },
               "& [data-api-key-id]": { p: 0.5 },
             },
-            "@media (max-width: 480px) and (max-height: 500px)": {
+            [compactDialogQuery]: {
               m: 1.5,
               width: "calc(100% - 24px)",
               maxHeight: "calc(100% - 24px)",
             },
-            "@media (max-width: 480px) and (max-height: 240px)": {
+            [compactDialogTightQuery]: {
               m: 0,
               width: "100%",
               maxWidth: "100%",
@@ -178,7 +182,7 @@ export const AIPostProcessingDialog = () => {
         onClose={handleClose}
         titleId={titleId}
         sx={{
-          "@media (max-width: 480px) and (max-height: 500px)": {
+          [compactDialogQuery]: {
             px: 2,
             pt: 1,
             pb: 0.5,

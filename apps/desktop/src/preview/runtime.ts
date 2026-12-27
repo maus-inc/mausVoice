@@ -598,11 +598,15 @@ const PREVIEW_BACKUP_RESTORE_STAGES = [
   ["restoring", 100, 700],
 ] as const;
 
-const PREVIEW_LOOPBACK_MODELS = [
+// Ollama tags and Azure deployment names read differently on screen, so each
+// catalog shape answers with names that belong to it.
+const PREVIEW_OLLAMA_MODELS = [
   "llama3.2:3b",
   "qwen2.5:7b",
   "mistral-small:latest",
 ];
+
+const PREVIEW_AZURE_DEPLOYMENTS = ["gpt-4o-mini", "gpt-4.1-mini", "o4-mini"];
 
 class PreviewRuntime {
   private database: PreviewDatabase = toDatabase(
@@ -1036,7 +1040,7 @@ class PreviewRuntime {
    * through `private_http_request`, and the preview has no host to reach, so
    * without this the Ollama and OpenAI Compatible model pickers stayed on their
    * spinner for ever and could not be inspected. Only loopback hosts and the
-   * three catalog shapes are answered; anything else keeps the preview's rule
+   * known catalog shapes are answered; anything else keeps the preview's rule
    * that provider traffic is never invented here.
    */
   private dispatchPrivateHttp(args: WireRecord): unknown {
@@ -1059,11 +1063,11 @@ class PreviewRuntime {
     }
     let body: unknown;
     if (path === "/api/tags") {
-      body = {
-        models: PREVIEW_LOOPBACK_MODELS.map((name) => ({ name })),
-      };
+      body = { models: PREVIEW_OLLAMA_MODELS.map((name) => ({ name })) };
+    } else if (path === "/openai/models") {
+      body = { data: PREVIEW_AZURE_DEPLOYMENTS.map((id) => ({ id })) };
     } else if (path === "/v1/models" || path.endsWith("/models")) {
-      body = { data: PREVIEW_LOOPBACK_MODELS.map((id) => ({ id })) };
+      body = { data: PREVIEW_OLLAMA_MODELS.map((id) => ({ id })) };
     } else if (path === "") {
       body = { status: "ok" };
     } else {

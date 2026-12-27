@@ -44,6 +44,7 @@ import { PreferredMicrophoneSection } from "./PreferredMicrophoneSection";
 import { KeepReadySection } from "./KeepReadySection";
 import { LingerSection } from "./LingerSection";
 import { savePreference } from "./save-preference";
+import { compactDialogQuery } from "../../styles/viewport";
 
 /**
  * Fades that mark an edge of the scrollable content.
@@ -132,7 +133,7 @@ const microphoneDialogSx = {
         "& .MuiAlert-icon": { display: "none" },
       },
     },
-    "@media (max-width: 480px) and (max-height: 500px)": {
+    [compactDialogQuery]: {
       m: 1.5,
       width: "calc(100% - 24px)",
       maxHeight: "calc(100% - 24px)",
@@ -406,7 +407,7 @@ export const MicrophoneDialog = () => {
       <DialogTitle
         id={titleId}
         sx={{
-          "@media (max-width: 480px) and (max-height: 500px)": {
+          [compactDialogQuery]: {
             px: 2,
             pt: 1,
             pb: 0.5,

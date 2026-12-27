@@ -38,6 +38,10 @@ import {
   restoreBackupProfile,
   type RestoreBackupOutcome,
 } from "./restore-backup-operation";
+import {
+  compactDialogQuery,
+  compactDialogWidthQuery,
+} from "../../styles/viewport";
 
 const CONFIRMATION_PHRASE = "restore";
 
@@ -642,10 +646,10 @@ const RestoreBackupActions = ({
       sx={{
         display: "block",
         px: 3,
-        "@media (max-width: 480px)": {
+        [compactDialogWidthQuery]: {
           px: 1.5,
         },
-        "@media (max-width: 480px) and (max-height: 500px)": {
+        [compactDialogQuery]: {
           "& button": { px: 1, fontSize: "0.75rem" },
         },
       }}
@@ -657,7 +661,7 @@ const RestoreBackupActions = ({
           sx={{
             alignItems: "center",
             justifyContent: "space-between",
-            "@media (max-width: 480px)": {
+            [compactDialogWidthQuery]: {
               flexWrap: "wrap",
               "& > :first-of-type": { flexBasis: "100%" },
             },

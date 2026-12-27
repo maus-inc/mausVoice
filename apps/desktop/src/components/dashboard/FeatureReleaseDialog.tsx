@@ -36,6 +36,7 @@ import { HotkeyBadge } from "../common/HotkeyBadge";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { AIAgentModeConfiguration } from "../settings/AIAgentModeConfiguration";
 import { HotkeySetting } from "../settings/HotkeySetting";
+import { compactDialogOrShortQuery } from "../../styles/viewport";
 
 const IntroPage = () => {
   return (
@@ -381,7 +382,7 @@ export const FeatureReleaseDialog = () => {
       fullWidth
       maxWidth="sm"
       sx={{
-        "@media (max-width: 480px), (max-height: 420px)": {
+        [compactDialogOrShortQuery]: {
           "& .MuiDialog-paper": {
             margin: 1.5,
             width: "calc(100% - 24px)",

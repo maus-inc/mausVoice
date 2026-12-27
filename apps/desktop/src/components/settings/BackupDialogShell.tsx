@@ -5,6 +5,7 @@ import {
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
 import { BackupStepRail } from "./BackupFlow";
+import { compactDialogQuery } from "../../styles/viewport";
 
 const BackupTitleContext = createContext<string | undefined>(undefined);
 
@@ -65,7 +66,7 @@ export const BackupDialogShell = ({
                 "& > :not(style) ~ :not(style)": { ml: 0, mt: 1 },
               },
             },
-            "@media (max-width: 480px) and (max-height: 500px)": {
+            [compactDialogQuery]: {
               m: 1.5,
               width: "calc(100% - 24px)",
               maxHeight: "calc(100% - 24px)",
@@ -80,7 +81,7 @@ export const BackupDialogShell = ({
         closeDisabled={closeDisabled}
         sx={{
           pb: steps ? 1 : undefined,
-          "@media (max-width: 480px) and (max-height: 500px)": {
+          [compactDialogQuery]: {
             px: 2,
             pt: 1,
             pb: 0.5,
@@ -96,7 +97,7 @@ export const BackupDialogShell = ({
           sx={{
             px: 3,
             pb: 2,
-            "@media (max-width: 480px) and (max-height: 500px)": {
+            [compactDialogQuery]: {
               px: 2,
               pb: 0.5,
             },

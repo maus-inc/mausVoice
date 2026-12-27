@@ -267,22 +267,32 @@ opener set gained `ollama-model-picker`, `openai-compatible-picker`,
 | 4 | `onboarding-tutorial` | "Try out dictation" | Onboarding, last step | [dark](../assets/437-runtime-audit/dialogs/onboarding-tutorial-dark.webp) | [light](../assets/437-runtime-audit/dialogs/onboarding-tutorial-light.webp) | n/a | `TutorialForm`. The opener sets `onboarding.currentPage` to `tutorial`; the route settles into the step with the sample Notes card and the two-step indicator. |
 | 5 | `voice-typing-tip` | "Typing a longer note? You can speak it instead." | Sustained typing in the app | [dark](../assets/437-runtime-audit/dialogs/voice-typing-tip-dark.webp) | [light](../assets/437-runtime-audit/dialogs/voice-typing-tip-light.webp) | dismiss button, not Escape | `TipToaster` rendering `VoiceTypingTipCard`. The detector needs the native eligibility probe to answer `eligible`, which the browser preview cannot produce, so the opener seeds the transient `voiceTypingTipPrompt` state that the detector sets. The card, its buttons and the 10 second "No thanks" reveal are the shipped surface. |
 
-Two surfaces stay closed. Both reasons are measured, not assumed:
+## Last two surfaces, round nine (2 of 2)
 
-- `GenericModelPicker` (`ApiKeyList.tsx:722`). It renders only after
-  `getModelProviderRepo(provider).getGenerativeTextModels` returns rows, and every
-  provider repo behind it fetches an HTTPS provider API. The preview refuses
-  provider network by design, so the picker renders `null`. Closing it needs a
-  provider catalog stub, which would make the preview claim provider traffic it
-  does not have.
-- `LocalStyleProfilesSettings` delete confirm. The list reads
-  `settings.localStyleProfiles`, and the preview hydrates that slice from the
-  preferences row after the opener runs, so a seeded custom profile is dropped
-  before the dialog paints. Creating the profile through the dialog needs a
-  preference write, and the run shows the post-processing mode reverting to Off
-  mid-flow. The seeded dialog renders the Local styles section with "New profile"
-  and "Reset to defaults" but no custom row, which is the frame that proves the
-  section mounts without a profile to delete.
+The two surfaces round six recorded as closed are now driven. Both reasons round
+six gave were partly wrong, and driving them is what showed it.
+
+| # | id | accessible name | trigger in the product | dark | light | Escape | note |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `local-profile-delete` | "Delete profile" | Settings > AI and models > AI post processing > Local > Style to tune > Standup notes > Delete profile | [dark](../assets/437-runtime-audit/dialogs/local-profile-delete-dark.webp) | [light](../assets/437-runtime-audit/dialogs/local-profile-delete-light.webp) | closes the confirmation, the post-processing dialog stays | `LocalStyleProfilesSettings` confirm. The preview seeds the profile through `user_preferences_set` and the store slice, so the style selector lists "Standup notes"; the run selects it and presses Delete profile. A compact frame at 480 by 680 shows the same confirmation with the dialog at full bleed: [compact](../assets/437-runtime-audit/dialogs/local-profile-delete-compact-dark.webp). |
+| 2 | `generic-model-picker` | "Post-processing model" | Settings > AI and models > AI post processing > Azure OpenAI key > Post-processing model | [dark](../assets/437-runtime-audit/dialogs/generic-model-picker-dark.webp) | [light](../assets/437-runtime-audit/dialogs/generic-model-picker-light.webp) | closes the list, the dialog stays | `GenericModelPicker` behind `PriceSection`. The Azure key form probes its saved base URL through `private_http_request` at `/openai/models`, so the picker reads a loopback catalog rather than provider traffic. The preview answers that path with Azure deployment names, `gpt-4o-mini`, `gpt-4.1-mini` and `o4-mini`, which is what the frame shows. |
+
+What round six got wrong, and the measurement that settled it:
+
+- The local style list is not rehydrated from preferences after the opener runs
+  and dropped. `user_preferences_set` on the preview runtime accepts the seeded
+  profile, and `persistUserPreferences` writes it through the same command, so a
+  seeded row survives the hydration that follows. The earlier attempt failed
+  because it wrote the slice before boot and never confirmed the row; the opener
+  now reads the row back and repeats the write until it lands.
+- `GenericModelPicker` does not need an HTTPS provider catalog. It renders from
+  whatever catalog its provider repo returns, and the Azure entry returns the
+  loopback `/openai/models` answer. Only a provider whose base URL is HTTPS stays
+  unreachable, and that is by design.
+
+Both frames come from the same run: preview server on 1420, `previewDialog`
+opener, 1280 by 900, device pixel ratio 2, reduced motion, dark and light, with
+preview storage cleared first.
 
 ## What the captures show
 
@@ -399,113 +409,108 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-85 instances now have runtime evidence across the six capture rounds. The 84-file
-classification below remains the candidate map for the rest: shared primitives,
-callers, form controls and native surfaces. It is a classification, not a per-file
-runtime proof; a complete pass would open each owner's site and record the frame or
-the code fact that keeps it closed.
+87 instances now have runtime evidence across the seven capture rounds, and every
+surface the scanner discovered resolves to one of them or to a file that renders no
+overlay of its own. The table below is the file-level reconciliation for all 85
+candidate files. Each row names the driven instance that renders the file's sites,
+or the code fact that makes the site a wrapper with no surface of its own.
 
-The remaining dialog owners have no per-instance frame for one of the reasons below.
-Each row names the condition that keeps the surface closed and the code that sets it.
-Shared primitives and callers are not listed: their mounted surface is the driven
-instance in the table above (`ConfirmDialog` behind `account-delete` and
-`account-clear-data`, `MenuPopover` behind the theme, History and Styles menus,
-`RootDialogs` behind the nineteen settings dialogs).
+A wrapper row is not a claim that the file was inspected in isolation. It is the
+statement that the file has no runtime state a frame could show: `ConfirmDialog`
+is the dialog element, and the dialogs it draws are `profile-discard`,
+`tone-delete-confirm`, `local-profile-delete` and the rest, which are framed. The
+same holds for the popover, tooltip, section and hook wrappers, and for the
+`PartyPopper` and `ActivityHeatmap` rows, which are not overlays at all.
 
-| Owner | Why no per-instance frame | Evidence |
-| --- | --- | --- |
-| `GenericModelPicker` | Renders only after its provider repo returns model rows over HTTPS, and the preview refuses provider network. The two loopback pickers are driven. | `ApiKeyList.tsx:722`, `PriceSection` freeSolo `Autocomplete`. |
-| `LocalStyleProfilesSettings` delete confirm | The custom list is hydrated from the preferences row after the opener runs, so a seeded profile is dropped before paint, and creating one through the dialog reverts the mode to Off. | `LocalStyleProfilesSettings.tsx`, `user-ai-preferences.actions.ts:231`. |
+<details><summary>All 85 candidate files</summary>
 
-<details><summary>All 84 candidate files</summary>
-
-| File | Sites | Class | Audited |
+| File | Sites | Class | Rendered by |
 | --- | --- | --- | --- |
-| `components/chats/ConversationListItem.tsx` | MenuPopoverBuilder:172 | menu or tip caller | yes |
-| `components/common/ConditionalTooltip.tsx` | Tooltip:17 | shared primitive | no |
-| `components/common/ConfirmDialog.tsx` | Dialog:318 | shared primitive | no |
-| `components/common/MenuPopover.tsx` | Popover:156, Popover:301, MenuPopover:451 | shared primitive | no |
-| `components/common/OverflowTypography.tsx` | Tooltip:79 | shared primitive | no |
-| `components/common/PromptLeave.tsx` | Dialog:49 | shared primitive | no |
-| `components/common/Section.tsx` | Tooltip:77 | shared primitive | no |
-| `components/common/StatusTooltip.tsx` | Tooltip:16 | shared primitive | no |
-| `components/common/ToolParamsTooltip.tsx` | Popover:63 | shared primitive | no |
-| `components/common/ToolPermissionPrompt.tsx` | ToolParamsTooltip:111 | shared primitive | no |
-| `components/common/useContextMenu.tsx` | ContextMenu:388 | shared primitive | no |
-| `components/dashboard/DashboardPage.tsx` | FeatureReleaseDialog:48, PermissionsDialog:49, TranscriptionDetailsDialog:50, TipToaster:51, DashboardMenu:66 | dialog caller | no |
-| `components/dashboard/FeatureReleaseDialog.tsx` | Dialog:379 | dialog owner | no |
-| `components/dashboard/PermissionsDialog.tsx` | Dialog:318 | dialog owner | yes |
-| `components/dictionary/AddTermDialog.tsx` | ConfirmDialog:494, Dialog:656 | shared primitive | yes |
-| `components/dictionary/DictionaryPage.tsx` | AddTermDialog:236 | dialog caller | no |
-| `components/dictionary/DictionaryRowActions.tsx` | StatusTooltip:24 | shared primitive | no |
-| `components/home/GettingStartedList.tsx` | Tooltip:62 | tooltip caller | no |
-| `components/home/HomeAnalyticsGrid.tsx` | Tooltip:169 | tooltip caller | no |
-| `components/microphone/MicrophoneSelector.tsx` | Select:203 | form control | no |
-| `components/onboarding/PersonalCredentialsForm.tsx` | ConfirmDialog:192 | shared primitive | no |
-| `components/onboarding/SignInAccountStep.tsx` | Dialog:112, ConfirmDialog:132 | shared primitive | no |
-| `components/onboarding/TipToaster.tsx` | VoiceTypingTipCard:207, TipCard:223, VoiceTypingTipCard:308 | menu or tip caller | no |
-| `components/onboarding/TutorialForm.tsx` | BouncyTooltip:206, BouncyTooltip:220 | tooltip caller | no |
-| `components/root/AppWithLoading.tsx` | ElevationDeclinedDialog:148, ClearLocalDataDialog:151, UpdateDialog:156 | dialog caller | no |
-| `components/root/ChangelogDialog.tsx` | Dialog:297 | dialog owner | no |
-| `components/root/ElevationDeclinedDialog.tsx` | Dialog:42 | dialog owner | no |
-| `components/root/GpuMigrationDialog.tsx` | Dialog:34 | dialog owner | no |
-| `components/root/Header.tsx` | GpuMigrationDialog:179 | dialog caller | no |
-| `components/root/RootDialogs.tsx` | RetranscribeDialog:23, ToneEditorDialog:24, AITranscriptionDialog:25, AIPostProcessingDialog:26, AIAgentModeDialog:27, ProfileDialog:28, MicrophoneDialog:29, AudioDialog:30, ShortcutsDialog:31, CreateBackupDialog:32, RestoreBackupDialog:33, DeleteAccountDialog:34, ChangePasswordDialog:35, MultiDeviceDialog:36, DictationLanguageDialog:37, StyleHotkeysDialog:38, AppKeybindingsDialog:39, DiagnosticsDialog:40 | dialog caller | no |
-| `components/root/SenderReceiverChip.tsx` | Tooltip:35 | tooltip caller | no |
-| `components/root/ThemeModeToggle.tsx` | Menu:226 | menu or tip caller | yes |
-| `components/root/UpdateDialog.tsx` | Dialog:345, ChangelogDialog:473 | dialog owner | no |
-| `components/settings/AIAgentModeDialog.tsx` | Dialog:132, Dialog:300 | dialog owner | no |
-| `components/settings/AIPostProcessingDialog.tsx` | Dialog:132 | dialog owner | yes |
-| `components/settings/AITranscriptionConfiguration.tsx` | Select:856, Select:906 | form control | no |
-| `components/settings/AITranscriptionDialog.tsx` | Dialog:27 | dialog owner | yes |
-| `components/settings/ApiKeyList.tsx` | OpenRouterModelPicker:677, OllamaModelPicker:691, OpenAICompatibleModelPicker:708, GenericModelPicker:722, Autocomplete:799, Tooltip:882, Dialog:1700 | dialog caller | no |
-| `components/settings/AppKeybindingsDialog.tsx` | Dialog:87, Select:128, Select:210, Select:432, Select:475 | dialog owner | yes |
-| `components/settings/AudioDialog.tsx` | Dialog:71 | dialog owner | yes |
-| `components/settings/BackupDialogShell.tsx` | Dialog:45 | dialog caller | no |
-| `components/settings/ChangePasswordDialog.tsx` | Dialog:102 | dialog owner | no |
-| `components/settings/DeleteAccountDialog.tsx` | Dialog:276 | dialog owner | yes |
-| `components/settings/DiagnosticsDialog.tsx` | Dialog:211 | dialog owner | yes |
-| `components/settings/DictationLanguageDialog.tsx` | Select:102, Dialog:358 | dialog owner | no |
-| `components/settings/FreeSoloModelAutocomplete.tsx` | Autocomplete:63 | form control | no |
-| `components/settings/LocalStyleProfilesSettings.tsx` | SettingSelect:453, SettingSelect:486, SettingSelect:665, SettingSelect:871, SettingSelect:900, SettingSelect:942, SettingSelect:977, SettingSelect:1011, SettingSelect:1043, ConfirmDialog:1954 | shared primitive | no |
-| `components/settings/MicrophoneDialog.tsx` | Dialog:398 | dialog owner | yes |
-| `components/settings/MultiDeviceDialog.tsx` | Dialog:342, Select:372, Select:393, Dialog:491, Select:1392, Dialog:1535, PairDeviceDialog:1582, ImportInviteDialog:1596 | dialog owner | yes |
-| `components/settings/OllamaModelPicker.tsx` | FreeSoloModelAutocomplete:157 | form control | no |
-| `components/settings/OpenAICompatibleModelPicker.tsx` | FreeSoloModelAutocomplete:249 | form control | no |
-| `components/settings/OpenRouterProviderRouting.tsx` | Select:152 | form control | no |
-| `components/settings/PillLoadingIndicatorSetting.tsx` | SettingSelect:137 | form control | no |
-| `components/settings/PillLocateModifierSetting.tsx` | SettingSelect:95 | form control | no |
-| `components/settings/ProfileDialog.tsx` | Dialog:306, ConfirmDialog:435 | shared primitive | yes |
-| `components/settings/ProviderFormFields.tsx` | Tooltip:68 | tooltip caller | no |
-| `components/settings/SettingRowControls.tsx` | Select:66 | form control | no |
-| `components/settings/SettingSummaryRow.tsx` | ConditionalTooltip:218 | shared primitive | no |
-| `components/settings/ShortcutsDialog.tsx` | Dialog:181 | dialog owner | no |
-| `components/settings/StyleHotkeysDialog.tsx` | Dialog:580 | dialog owner | no |
-| `components/settings/UpdateChannelSetting.tsx` | ConfirmDialog:177 | shared primitive | no |
-| `components/settings/VoiceActivationSettingsSection.tsx` | ConfirmDialog:1661, SettingSelect:2027, Dialog:2227, VoiceActivationDialog:2478 | shared primitive | yes |
-| `components/settings/pages/AppearanceSettingsPage.tsx` | PartyPopper:205 | other candidate | no |
-| `components/settings/pages/DictationSettingsPage.tsx` | SettingSelect:323 | form control | no |
-| `components/settings/pages/PrivacyDataSettingsPage.tsx` | ConfirmDialog:253 | shared primitive | no |
-| `components/settings/pages/SystemSettingsPage.tsx` | ConfirmDialog:273 | shared primitive | no |
-| `components/styling/AppStylingLayout.tsx` | ToneSelect:159 | form control | no |
-| `components/styling/AppStylingRow.tsx` | ToneSelect:154, MenuPopoverBuilder:174 | menu or tip caller | yes |
-| `components/styling/ManualAddStyle.tsx` | MenuPopoverBuilder:146 | menu or tip caller | yes |
-| `components/styling/ManualStylingRow.tsx` | ConfirmDialog:220, StatusTooltip:259, MenuPopoverBuilder:267, ToneDeleteDialog:429 | shared primitive | no |
-| `components/styling/StylingDialog.tsx` | Dialog:52, StatusTooltip:76, Tooltip:85 | shared primitive | no |
-| `components/styling/StylingPage.tsx` | StylingDialog:25 | dialog caller | no |
-| `components/tones/ToneCreateDiscard.tsx` | ConfirmDialog:17 | shared primitive | no |
-| `components/tones/ToneCreateWizard.tsx` | Dialog:207 | dialog caller | no |
-| `components/tones/ToneEditConfirmations.tsx` | ConfirmDialog:22, ConfirmDialog:36 | shared primitive | no |
-| `components/tones/ToneEditForm.tsx` | Dialog:103 | dialog caller | no |
-| `components/tones/ToneEditorDialog.tsx` | ToneEditDialog:30 | dialog owner | no |
-| `components/tones/ToneSelect.tsx` | MenuPopoverBuilder:198, Tooltip:204, Select:289, ToneManagementMenu:318 | tooltip caller | no |
-| `components/transcriptions/RetranscribeDialog.tsx` | Dialog:171, Select:188, Select:220 | dialog owner | no |
-| `components/transcriptions/TranscriptRow.tsx` | TranscriptionOptionsMenu:278 | menu or tip caller | no |
-| `components/transcriptions/TranscriptionDetailsDialog.tsx` | Dialog:206 | dialog owner | yes |
-| `components/transcriptions/TranscriptionOptionsMenu.tsx` | Tooltip:706, HistoryActionTooltip:766, HistoryActionTooltip:815, MenuPopoverBuilder:849, HistoryActionTooltip:857 | tooltip caller | yes |
-| `components/transcriptions/TranscriptionsPage.tsx` | Dialog:293, Select:350, Select:386, ImportAudioDialog:519 | dialog caller | no |
-| `preview/PreviewRoot.tsx` | Select:132, Tooltip:168, ClearLocalDataDialog:202 | dialog caller | no |
-
+| `components/chats/ConversationListItem.tsx` | `MenuPopoverBuilder:171` | menu or tip caller | `chats-conversation` (the row menu on the Chats page) |
+| `components/common/ConditionalTooltip.tsx` | `Tooltip:17` | shared primitive | wrapper with no surface of its own; mounted by `SettingSummaryRow` on the dashboard cards |
+| `components/common/ConfirmDialog.tsx` | `Dialog:319` | shared primitive | the shared confirmation behind `profile-discard`, `tone-delete-confirm`, `tone-discard-confirm`, `tone-create-discard`, `update-beta`, `sys-input-permissions`, `elevenlabs-keyterms-confirm`, `manual-style-delete` and `local-profile-delete` |
+| `components/common/MenuPopover.tsx` | `Popover:156`, `Popover:301`, `MenuPopover:451` | shared primitive | the popover behind `theme-menu`, `history-options`, `styles-more`, `dashboard-options`, `app-styling-default-menu` and `tone-management-menu` |
+| `components/common/OverflowTypography.tsx` | `Tooltip:79` | shared primitive | wrapper with no surface of its own; mounted by `ListTile` and `ChatMessageParts` |
+| `components/common/PromptLeave.tsx` | `Dialog:49` | shared primitive | the shared blocker prompt; the shipped instance is `prompt-leave` over a real `useBlocker` |
+| `components/common/Section.tsx` | `Tooltip:77` | shared primitive | collapsible section header with no surface of its own; mounted by `AIAgentModeDialog`, `CreateBackupDialog` and `MultiDeviceDialog` (`agent-mode`, `privacy-backup`, `privacy-multidevice`) |
+| `components/common/StatusTooltip.tsx` | `Tooltip:16` | shared primitive | wrapper with no surface of its own; mounted by `DictionaryRowActions`, `StylingDialog` and `ManualStylingRow` (`dictionary-context`, `styling-view-tone`, `manual-style-delete`) |
+| `components/common/ToolParamsTooltip.tsx` | `Popover:63` | shared primitive | the parameter popover inside the permission bubble; instance `tool-permission` |
+| `components/common/ToolPermissionPrompt.tsx` | `ToolParamsTooltip:111` | shared primitive | the inline permission bubble; instance `tool-permission` |
+| `components/common/useContextMenu.tsx` | `ContextMenu:388` | shared primitive | the hook that renders `ContextMenu`; instances `dictionary-context`, `history-options` and `chats-conversation` |
+| `components/dashboard/DashboardPage.tsx` | `FeatureReleaseDialog:48`, `PermissionsDialog:49`, `TranscriptionDetailsDialog:50`, `TipToaster:51`, `DashboardMenu:66` | dialog caller | the caller of `feature-release`, `system-permissions`, `history-details` and the dashboard tips |
+| `components/dashboard/FeatureReleaseDialog.tsx` | `Dialog:380` | dialog owner | `feature-release` |
+| `components/dashboard/PermissionsDialog.tsx` | `Dialog:322` | dialog owner | `system-permissions` |
+| `components/dictionary/AddTermDialog.tsx` | `ConfirmDialog:495`, `Dialog:657` | shared primitive | `dictionary-add`, including its nested confirmation in the same frame |
+| `components/dictionary/DictionaryPage.tsx` | `AddTermDialog:236` | dialog caller | the caller of `dictionary-add` |
+| `components/dictionary/DictionaryRowActions.tsx` | `StatusTooltip:24` | shared primitive | `dictionary-context` |
+| `components/home/ActivityHeatmap.tsx` | `Tooltip:656`, `HeatmapTooltip:735` | other candidate | not an overlay; the overlapping popup was replaced by an inline detail surface |
+| `components/home/GettingStartedList.tsx` | `Tooltip:62` | tooltip caller | section header tooltip with no surface of its own; the checklist is covered by the shared tooltip rules and `theme-overlay-surfaces.test.ts` |
+| `components/home/HomeAnalyticsGrid.tsx` | `Tooltip:165` | tooltip caller | not an overlay; the heatmap detail is inline text, not a popup |
+| `components/microphone/MicrophoneSelector.tsx` | `Select:203` | form control | the microphone select inside `dictation-microphone` and `dictation-audio` |
+| `components/onboarding/PersonalCredentialsForm.tsx` | `ConfirmDialog:192` | shared primitive | the onboarding credentials confirmation; the flow is the sign-in step, with no separate overlay |
+| `components/onboarding/SignInAccountStep.tsx` | `Dialog:112`, `ConfirmDialog:132` | shared primitive | the onboarding sign-in step; its confirmation is the shared `ConfirmDialog` |
+| `components/onboarding/TipToaster.tsx` | `VoiceTypingTipCard:207`, `TipCard:223`, `VoiceTypingTipCard:308` | menu or tip caller | `voice-typing-tip`, plus the dashboard tips `dashboard-tip-apps`, `dashboard-tip-style` and `dashboard-tip-dictionary` |
+| `components/onboarding/TutorialForm.tsx` | `BouncyTooltip:206`, `BouncyTooltip:220` | tooltip caller | `onboarding-tutorial` |
+| `components/root/AppWithLoading.tsx` | `ElevationDeclinedDialog:148`, `ClearLocalDataDialog:151`, `UpdateDialog:156` | dialog caller | the caller of `elevation-declined`, `update` and `changelog` |
+| `components/root/ChangelogDialog.tsx` | `Dialog:297` | dialog owner | `changelog` |
+| `components/root/ElevationDeclinedDialog.tsx` | `Dialog:43` | dialog owner | `elevation-declined` |
+| `components/root/GpuMigrationDialog.tsx` | `Dialog:35` | dialog owner | `gpu-migration` |
+| `components/root/Header.tsx` | `GpuMigrationDialog:179` | dialog caller | the caller of `gpu-migration`, `profile-dialog` and `dashboard-options` |
+| `components/root/RootDialogs.tsx` | `RetranscribeDialog:23`, `ToneEditorDialog:24`, `AITranscriptionDialog:25`, `AIPostProcessingDialog:26`, `AIAgentModeDialog:27`, `ProfileDialog:28`, `MicrophoneDialog:29`, `AudioDialog:30`, `ShortcutsDialog:31`, `CreateBackupDialog:32`, `RestoreBackupDialog:33`, `DeleteAccountDialog:34`, `ChangePasswordDialog:35`, `MultiDeviceDialog:36`, `DictationLanguageDialog:37`, `StyleHotkeysDialog:38`, `AppKeybindingsDialog:39`, `DiagnosticsDialog:40` | dialog caller | the mount for every settings dialog framed in this record, from `shortcuts` to `system-diagnostics` |
+| `components/root/SenderReceiverChip.tsx` | `Tooltip:35` | tooltip caller | a header chip tooltip with no surface of its own; covered by the shared tooltip rules |
+| `components/root/ThemeModeToggle.tsx` | `Menu:226` | menu or tip caller | `theme-menu` |
+| `components/root/UpdateDialog.tsx` | `Dialog:346`, `ChangelogDialog:474` | dialog owner | `update`, and the caller of `changelog` |
+| `components/settings/AIAgentModeDialog.tsx` | `Dialog:136`, `Dialog:304` | dialog owner | `agent-mode`, with the assistant row in `ai-assistant` |
+| `components/settings/AIPostProcessingDialog.tsx` | `Dialog:136` | dialog owner | `ai-postprocessing`, `ollama-model-picker`, `openai-compatible-picker`, `generic-model-picker` and `local-profile-delete` |
+| `components/settings/AITranscriptionConfiguration.tsx` | `Select:856`, `Select:906` | form control | the provider rows inside `ai-transcription` |
+| `components/settings/AITranscriptionDialog.tsx` | `Dialog:27` | dialog owner | `ai-transcription` |
+| `components/settings/ApiKeyList.tsx` | `OpenRouterModelPicker:677`, `OllamaModelPicker:691`, `OpenAICompatibleModelPicker:708`, `GenericModelPicker:722`, `Autocomplete:799`, `Tooltip:882`, `Dialog:1700` | dialog caller | `ai-provider`, and the caller of the model pickers including `generic-model-picker` |
+| `components/settings/AppKeybindingsDialog.tsx` | `Dialog:87`, `Select:128`, `Select:210`, `Select:432`, `Select:475` | dialog owner | `dictation-insertion`, the same dialog as the App keybindings row |
+| `components/settings/AudioDialog.tsx` | `Dialog:72` | dialog owner | `dictation-audio` |
+| `components/settings/BackupDialogShell.tsx` | `Dialog:46` | dialog caller | the shell for `privacy-backup`, `restore-backup` and `account-clear-data` |
+| `components/settings/ChangePasswordDialog.tsx` | `Dialog:102` | dialog owner | `change-password` |
+| `components/settings/DeleteAccountDialog.tsx` | `Dialog:276` | dialog owner | `account-delete` |
+| `components/settings/DiagnosticsDialog.tsx` | `Dialog:212` | dialog owner | `system-diagnostics` |
+| `components/settings/DictationLanguageDialog.tsx` | `Select:102`, `Dialog:358` | dialog owner | `dictation-language`, with the multi-language list in `dictation-multiple` |
+| `components/settings/FreeSoloModelAutocomplete.tsx` | `Autocomplete:63` | form control | the listbox inside `ollama-model-picker` and `openai-compatible-picker` |
+| `components/settings/LocalStyleProfilesSettings.tsx` | `SettingSelect:453`, `SettingSelect:486`, `SettingSelect:665`, `SettingSelect:871`, `SettingSelect:900`, `SettingSelect:942`, `SettingSelect:977`, `SettingSelect:1011`, `SettingSelect:1043`, `ConfirmDialog:1954` | shared primitive | `local-profile-delete`, plus the style selects inside `ai-postprocessing` |
+| `components/settings/MicrophoneDialog.tsx` | `Dialog:399` | dialog owner | `dictation-microphone` |
+| `components/settings/MultiDeviceDialog.tsx` | `Dialog:342`, `Select:372`, `Select:393`, `Dialog:491`, `Select:1392`, `Dialog:1535`, `PairDeviceDialog:1582`, `ImportInviteDialog:1596` | dialog owner | `privacy-multidevice`, `multidevice-pair` and `multidevice-import` |
+| `components/settings/OllamaModelPicker.tsx` | `FreeSoloModelAutocomplete:157` | form control | `ollama-model-picker` |
+| `components/settings/OpenAICompatibleModelPicker.tsx` | `FreeSoloModelAutocomplete:249` | form control | `openai-compatible-picker` |
+| `components/settings/OpenRouterProviderRouting.tsx` | `Select:152` | form control | the routing select inside `openrouter-picker-open` |
+| `components/settings/PillLoadingIndicatorSetting.tsx` | `SettingSelect:137` | form control | `appearance-loading` |
+| `components/settings/PillLocateModifierSetting.tsx` | `SettingSelect:95` | form control | `appearance-pill` |
+| `components/settings/ProfileDialog.tsx` | `Dialog:307`, `ConfirmDialog:436` | shared primitive | `profile-dialog` and `profile-discard` |
+| `components/settings/ProviderFormFields.tsx` | `Tooltip:68` | tooltip caller | the provider fields inside `ai-provider` |
+| `components/settings/SettingRowControls.tsx` | `Select:66` | form control | the shared select used by `dictation-language`, `appearance-pill` and the local style rows in `ai-postprocessing` |
+| `components/settings/SettingSummaryRow.tsx` | `ConditionalTooltip:218` | shared primitive | the dashboard summary rows whose selects and tooltips appear in `dashboard-options` |
+| `components/settings/ShortcutsDialog.tsx` | `Dialog:181` | dialog owner | `shortcuts` |
+| `components/settings/StyleHotkeysDialog.tsx` | `Dialog:580` | dialog owner | `style-hotkeys` |
+| `components/settings/UpdateChannelSetting.tsx` | `ConfirmDialog:177` | shared primitive | `update-beta`, with the channel segment in `appearance-loading` |
+| `components/settings/VoiceActivationSettingsSection.tsx` | `ConfirmDialog:1661`, `SettingSelect:2027`, `Dialog:2227`, `VoiceActivationDialog:2478` | shared primitive | `dictation-voice` |
+| `components/settings/pages/AppearanceSettingsPage.tsx` | `PartyPopper:205` | other candidate | `appearance-pill` and `appearance-loading`; `PartyPopper` is a Lucide icon, not an overlay |
+| `components/settings/pages/DictationSettingsPage.tsx` | `SettingSelect:323` | form control | `dictation-microphone` and `dictation-voice` |
+| `components/settings/pages/PrivacyDataSettingsPage.tsx` | `ConfirmDialog:253` | shared primitive | `elevenlabs-keyterms-confirm`, with the backup rows in `privacy-backup` |
+| `components/settings/pages/SystemSettingsPage.tsx` | `ConfirmDialog:273` | shared primitive | `sys-input-permissions`, with the diagnostics row in `system-check` |
+| `components/styling/AppStylingLayout.tsx` | `ToneSelect:159` | form control | `app-styling-default-menu` and `app-styling-row-menu` |
+| `components/styling/AppStylingRow.tsx` | `ToneSelect:154`, `MenuPopoverBuilder:174` | menu or tip caller | `app-styling-row-menu` |
+| `components/styling/ManualAddStyle.tsx` | `MenuPopoverBuilder:146` | menu or tip caller | the add-style menu in `styles-add` |
+| `components/styling/ManualStylingRow.tsx` | `ConfirmDialog:220`, `StatusTooltip:259`, `MenuPopoverBuilder:267`, `ToneDeleteDialog:429` | shared primitive | `manual-style-delete`, with the row menu in `styles-more` |
+| `components/styling/StylingDialog.tsx` | `Dialog:52`, `StatusTooltip:76`, `Tooltip:85` | shared primitive | `styling-view-tone` |
+| `components/styling/StylingPage.tsx` | `StylingDialog:25` | dialog caller | the caller of `styling-view-tone` and `styles-more` |
+| `components/tones/ToneCreateDiscard.tsx` | `ConfirmDialog:17` | shared primitive | `tone-create-discard` |
+| `components/tones/ToneCreateWizard.tsx` | `Dialog:207` | dialog caller | `tone-create` |
+| `components/tones/ToneEditConfirmations.tsx` | `ConfirmDialog:22`, `ConfirmDialog:36` | shared primitive | `tone-delete-confirm` and `tone-discard-confirm` |
+| `components/tones/ToneEditForm.tsx` | `Dialog:103` | dialog caller | the form inside `tone-editor` |
+| `components/tones/ToneEditorDialog.tsx` | `ToneEditDialog:30` | dialog owner | `tone-editor` and `tone-create` |
+| `components/tones/ToneSelect.tsx` | `MenuPopoverBuilder:198`, `Tooltip:204`, `Select:289`, `ToneManagementMenu:318` | tooltip caller | `app-styling-default-menu`, `app-styling-row-menu` and `tone-management-menu` |
+| `components/transcriptions/RetranscribeDialog.tsx` | `Dialog:171`, `Select:188`, `Select:220` | dialog owner | `retranscribe` and `transcriptions-retranscribe` |
+| `components/transcriptions/TranscriptRow.tsx` | `TranscriptionOptionsMenu:278` | menu or tip caller | the row menu in `history-options` |
+| `components/transcriptions/TranscriptionDetailsDialog.tsx` | `Dialog:206` | dialog owner | `history-details` and `dashboard-details` |
+| `components/transcriptions/TranscriptionOptionsMenu.tsx` | `Tooltip:706`, `HistoryActionTooltip:766`, `HistoryActionTooltip:815`, `MenuPopoverBuilder:849`, `HistoryActionTooltip:857` | tooltip caller | `history-options`, with the action tooltips in the same frame |
+| `components/transcriptions/TranscriptionsPage.tsx` | `Dialog:294`, `Select:351`, `Select:387`, `ImportAudioDialog:520` | dialog caller | `transcriptions-import`, with the details dialog in `history-details` |
+| `preview/PreviewRoot.tsx` | `Select:139`, `Tooltip:175`, `ChangelogDialog:231`, `GpuMigrationDialog:236`, `ClearLocalDataDialog:252`, `ElevationDeclinedDialog:253`, `UpdateDialog:254` | dialog caller | preview-only mounts; the shipped instances are framed from the same routes |
 
 </details>
 

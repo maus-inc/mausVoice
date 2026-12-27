@@ -54,6 +54,7 @@ import {
   DialogTitleWithClose,
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
+import { compactDialogQuery } from "../../styles/viewport";
 
 const languageOptions = (
   [
@@ -303,7 +304,7 @@ const ImportAudioDialog = ({
               ? chromeDialogPaperSx(theme)
               : {}),
             containerType: "inline-size",
-            "@media (max-width: 480px) and (max-height: 500px)": {
+            [compactDialogQuery]: {
               m: 1.5,
               width: "calc(100% - 24px)",
               maxHeight: "calc(100% - 24px)",

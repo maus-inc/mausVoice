@@ -27,6 +27,10 @@ import {
 import { SettingSection } from "../common/SettingSection";
 import { AIAgentModeConfiguration } from "./AIAgentModeConfiguration";
 import { HotkeySetting } from "./HotkeySetting";
+import {
+  compactDialogQuery,
+  compactDialogTightQuery,
+} from "../../styles/viewport";
 
 const ToggleRow = ({
   title,
@@ -169,12 +173,12 @@ export const AIAgentModeDialog = () => {
                   },
                 },
               },
-              "@media (max-width: 480px) and (max-height: 500px)": {
+              [compactDialogQuery]: {
                 m: 1.5,
                 width: "calc(100% - 24px)",
                 maxHeight: "calc(100% - 24px)",
               },
-              "@media (max-width: 480px) and (max-height: 240px)": {
+              [compactDialogTightQuery]: {
                 m: 0,
                 width: "100%",
                 maxWidth: "100%",
@@ -315,12 +319,12 @@ export const AIAgentModeDialog = () => {
                 "& .MuiTabs-list": { width: "100%" },
                 "& .MuiTab-root": { px: 0.5 },
               },
-              "@media (max-width: 480px) and (max-height: 500px)": {
+              [compactDialogQuery]: {
                 m: 1.5,
                 width: "calc(100% - 24px)",
                 maxHeight: "calc(100% - 24px)",
               },
-              "@media (max-width: 480px) and (max-height: 240px)": {
+              [compactDialogTightQuery]: {
                 m: 0,
                 width: "100%",
                 maxWidth: "100%",
@@ -349,7 +353,7 @@ export const AIAgentModeDialog = () => {
           onClose={handleClose}
           titleId={titleId}
           sx={{
-            "@media (max-width: 480px) and (max-height: 500px)": {
+            [compactDialogQuery]: {
               px: 2,
               pt: 1,
               pb: 0.5,
@@ -362,7 +366,7 @@ export const AIAgentModeDialog = () => {
                 overflowWrap: "anywhere",
               },
             },
-            "@media (max-width: 480px) and (max-height: 240px)": {
+            [compactDialogTightQuery]: {
               px: 1.5,
               pt: 0.5,
               pb: 0.5,

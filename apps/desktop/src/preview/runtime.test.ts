@@ -72,6 +72,14 @@ describe("browser preview transport", () => {
       ],
     });
 
+    const azure = await invokePreviewCommand<Record<string, unknown>>(
+      "private_http_request",
+      request("http://127.0.0.1:8080/openai/models?api-version=2024-10-21"),
+    );
+    expect(decode(azure)).toEqual({
+      data: [{ id: "gpt-4o-mini" }, { id: "gpt-4.1-mini" }, { id: "o4-mini" }],
+    });
+
     await expect(
       invokePreviewCommand(
         "private_http_request",

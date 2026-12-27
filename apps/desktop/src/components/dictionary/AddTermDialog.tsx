@@ -29,6 +29,7 @@ import {
   DialogTitleWithClose,
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
+import { compactDialogQuery } from "../../styles/viewport";
 
 type SaveStatus = "idle" | "saving" | "uncertain";
 
@@ -516,7 +517,7 @@ const termDialogPaperSx = (theme: Theme) => ({
     ? chromeDialogPaperSx(theme)
     : {}),
   containerType: "inline-size",
-  "@media (max-width: 480px) and (max-height: 500px)": {
+  [compactDialogQuery]: {
     m: 1.5,
     width: "calc(100% - 24px)",
     maxHeight: "calc(100% - 24px)",

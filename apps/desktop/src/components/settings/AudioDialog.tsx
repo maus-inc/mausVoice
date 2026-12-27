@@ -22,6 +22,7 @@ import {
 } from "../common/DialogTitleWithClose";
 import { SettingSection } from "../common/SettingSection";
 import { SettingSlider } from "../common/SettingSlider";
+import { compactDialogQuery } from "../../styles/viewport";
 
 /** The Rust sink's safe window for the pill click, mirrored here. */
 const THOCK_MIN_VOLUME = 0.05;
@@ -78,7 +79,7 @@ export const AudioDialog = () => {
         paper: {
           sx: {
             containerType: "inline-size",
-            "@media (max-width: 480px) and (max-height: 500px)": {
+            [compactDialogQuery]: {
               m: 1.5,
               width: "calc(100% - 24px)",
               maxHeight: "calc(100% - 24px)",

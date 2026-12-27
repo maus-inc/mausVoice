@@ -55,6 +55,10 @@ import {
   closeBackupDialog,
   isBackupCancellation,
 } from "./backup-dialog.utils";
+import {
+  compactDialogQuery,
+  compactDialogWidthQuery,
+} from "../../styles/viewport";
 
 type PickDestinationDeps = {
   pickingRef: MutableRefObject<boolean>;
@@ -657,12 +661,12 @@ const CreateBackupActions = ({
       sx={{
         justifyContent: "space-between",
         gap: 2,
-        "@media (max-width: 480px)": {
+        [compactDialogWidthQuery]: {
           flexWrap: "wrap",
           gap: 0.5,
           "& > :first-of-type": { flexBasis: "100%" },
         },
-        "@media (max-width: 480px) and (max-height: 500px)": {
+        [compactDialogQuery]: {
           "& button": { px: 1, fontSize: "0.75rem" },
         },
       }}

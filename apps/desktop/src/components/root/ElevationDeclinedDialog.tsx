@@ -14,6 +14,7 @@ import {
   quitAfterElevationDecline,
 } from "../../actions/elevation.actions";
 import { useAppStore } from "../../store";
+import { compactDialogOrShortQuery } from "../../styles/viewport";
 
 /**
  * Shown when the Windows UAC elevation prompt for admin-on-startup is
@@ -47,7 +48,7 @@ export const ElevationDeclinedDialog = () => {
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
       sx={{
-        "@media (max-width: 480px), (max-height: 420px)": {
+        [compactDialogOrShortQuery]: {
           "& .MuiDialog-paper": {
             margin: 1.5,
             width: "calc(100% - 24px)",

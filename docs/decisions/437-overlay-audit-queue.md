@@ -23,11 +23,13 @@ story filenames were excluded. This does not replace a JSX-aware search.
 Some scenarios have already been observed and documented in
 [the interaction evidence](overlay-interaction-evidence.md); consult that record
 before retesting, but do not upgrade partial, synthetic or shared-component
-evidence to an individual complete result. 55 overlays now have per-instance Chromium before/after evidence in
-[the runtime instance audit](437-runtime-instance-audit.md), from 61 audited
-triggers that also include 4 status-only triggers, 1 inline permission bubble and
-1 duplicate trigger of an existing overlay. Rows without an audit row still wait on
-native WebView, assistive technology and OS-scaling verification.
+evidence to an individual complete result. 87 instances now have per-instance Chromium frames in
+[the runtime instance audit](437-runtime-instance-audit.md), each in dark and
+light, plus 4 status-only triggers, 1 inline permission bubble and 1 trigger that
+duplicates an existing overlay. The same record reconciles all 85 candidate files
+this scanner lists to the instance that renders each one. Rows without an audit
+row still wait on native WebView, assistive technology and OS-scaling
+verification.
 
 | Candidate file | Textual markers |
 | --- | --- |

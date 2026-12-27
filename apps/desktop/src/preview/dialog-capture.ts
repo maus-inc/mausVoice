@@ -1,6 +1,12 @@
 import type { OpenRouterModel } from "@maus-inc/types";
 import type { SettingsApiKey } from "../state/settings.state";
 import { openAssistantModeDialog } from "../actions/assistant-mode.actions";
+import type {
+  LocalStyleProfileDefinition,
+  LocalStyleProfilesConfig,
+} from "../utils/local-style/local-style.types";
+import { readLocalStyleProfilesConfig } from "../utils/local-style/profiles.utils";
+import { invokePreviewCommand } from "./runtime";
 import { produceAppState } from "../store";
 import { getMyEffectiveUserId } from "../utils/user.utils";
 
@@ -56,34 +62,134 @@ const seedProviderPickers = () => {
   });
 };
 
+const PREVIEW_LOCAL_PROFILE: LocalStyleProfileDefinition = {
+  id: "preview-profile",
+  name: "Standup notes",
+  baseToneId: "default",
+  overrides: { format: "notes" },
+};
+
+// The pane re-reads the stored preference row whenever it opens, so a profile
+// written only to the slice disappears before the row it belongs to paints, and
+// a row written before the app has created its own is replaced by the defaults
+// the boot sequence stores. The write waits for that row, then adds the profile
+// the way the app stores it.
+const PREVIEW_SEED_ATTEMPTS = 10;
+const PREVIEW_SEED_INTERVAL_MS = 400;
+
+const profileConfigWithSeed = (stored: LocalStyleProfilesConfig) =>
+  stored.custom.some((profile) => profile.id === PREVIEW_LOCAL_PROFILE.id)
+    ? stored
+    : { ...stored, custom: [...stored.custom, PREVIEW_LOCAL_PROFILE] };
+
+const readPreviewLocalProfiles =
+  async (): Promise<LocalStyleProfilesConfig> => {
+    const row = await invokePreviewCommand<Record<string, unknown> | null>(
+      "user_preferences_get",
+    );
+    return readLocalStyleProfilesConfig(
+      typeof row?.localStyleProfiles === "string"
+        ? row.localStyleProfiles
+        : null,
+    ).config;
+  };
+
+// The row is written more than once on purpose. Boot stores the default
+// preferences row after this module runs, and that write replaces whatever it
+// finds, so the seed keeps saving until a read comes back holding the profile.
+const seedLocalStyleProfileRow = async () => {
+  for (let attempt = 0; attempt < PREVIEW_SEED_ATTEMPTS; attempt += 1) {
+    const row = await invokePreviewCommand<Record<string, unknown> | null>(
+      "user_preferences_get",
+    );
+    if (row) {
+      const config = profileConfigWithSeed(
+        readLocalStyleProfilesConfig(
+          typeof row.localStyleProfiles === "string"
+            ? row.localStyleProfiles
+            : null,
+        ).config,
+      );
+      await invokePreviewCommand("user_preferences_set", {
+        preferences: { ...row, localStyleProfiles: JSON.stringify(config) },
+      });
+      produceAppState((draft) => {
+        draft.settings.localStyleProfiles = config;
+        draft.settings.localStyleProfilesReadable = true;
+        draft.settings.aiPostProcessingDialogOpen = true;
+      });
+      await new Promise((resolve) =>
+        setTimeout(resolve, PREVIEW_SEED_INTERVAL_MS),
+      );
+      const persisted = await readPreviewLocalProfiles();
+      if (
+        persisted.custom.some(
+          (profile) => profile.id === PREVIEW_LOCAL_PROFILE.id,
+        )
+      ) {
+        return;
+      }
+      continue;
+    }
+    await new Promise((resolve) =>
+      setTimeout(resolve, PREVIEW_SEED_INTERVAL_MS),
+    );
+  }
+};
+
 const seedLocalStyleProfiles = () => {
   seedProviderPickers();
   produceAppState((draft) => {
     draft.settings.aiPostProcessing.mode = "local";
-    draft.settings.aiPostProcessingDialogOpen = true;
-    draft.settings.localStyleProfiles = {
-      builtIn: {},
-      custom: [
-        {
-          id: "preview-profile",
-          name: "Standup notes",
-          baseToneId: "default",
-          overrides: { format: "notes" as const },
-        },
-      ],
-    };
   });
+  void seedLocalStyleProfileRow();
+};
+
+// The generic picker is shared by every provider without a dedicated control,
+// and it only renders for a usable key. Azure OpenAI reads its catalog from the
+// configured endpoint, so a loopback endpoint reaches the generic picker
+// without the preview inventing provider traffic.
+const seedGenericModelPicker = () => {
+  produceAppState((draft) => {
+    dropUnusablePreviewKeys(draft);
+    const apiKey: SettingsApiKey = {
+      id: "preview-azure-key",
+      name: "Azure preview key",
+      provider: "azure",
+      createdAt: "2026-08-14T09:00:00.000Z",
+      keySuffix: "…preview",
+      keyFull: "preview",
+      credentialStatus: "usable",
+      postProcessingModel: null,
+      baseUrl: "http://127.0.0.1:8080",
+      azureRegion: "eastus",
+    };
+    if (!draft.settings.apiKeys.some((key) => key.id === apiKey.id)) {
+      draft.settings.apiKeys = [...draft.settings.apiKeys, apiKey];
+      draft.apiKeyById[apiKey.id] = apiKey;
+    }
+    draft.settings.aiPostProcessing.mode = "api";
+    draft.settings.aiPostProcessing.selectedApiKeyId = apiKey.id;
+    draft.settings.aiPostProcessingDialogOpen = true;
+  });
+};
+
+// The populated scenario carries a key a browser cannot decrypt, and its
+// re-enter banner sits above whichever key the capture is about. A local
+// machine has no such key, so the seeds drop it.
+const dropUnusablePreviewKeys = (draft: PreviewDraft) => {
+  const stale = draft.settings.apiKeys.filter(
+    (key) => key.credentialStatus !== "usable",
+  );
+  for (const key of stale) delete draft.apiKeyById[key.id];
+  draft.settings.apiKeys = draft.settings.apiKeys.filter(
+    (key) => key.credentialStatus === "usable",
+  );
 };
 
 const seedLoopbackPicker = (provider: "ollama" | "openai-compatible") => {
   produceAppState((draft) => {
-    const stale = draft.settings.apiKeys.filter(
-      (key) => key.credentialStatus !== "usable",
-    );
-    for (const key of stale) delete draft.apiKeyById[key.id];
-    draft.settings.apiKeys = draft.settings.apiKeys.filter(
-      (key) => key.credentialStatus === "usable",
-    );
+    dropUnusablePreviewKeys(draft);
     const apiKey = {
       id: `preview-${provider}-key`,
       name: `${provider} preview key`,
@@ -205,6 +311,8 @@ const openers: Record<string, () => void> = {
     });
   },
   "ollama-model-picker": () => seedLoopbackPicker("ollama"),
+  "generic-model-picker": seedGenericModelPicker,
+  "local-profile-delete": seedLocalStyleProfiles,
   "openai-compatible-picker": () => seedLoopbackPicker("openai-compatible"),
   "ai-post-processing-local": seedLocalStyleProfiles,
   "styling-app": seedAppStyling,
