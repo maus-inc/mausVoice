@@ -393,6 +393,7 @@ internal static class Program
             root.GetProperty("supports").GetBoolean(),
             root.GetProperty("opacity").GetString() ?? "",
             root.GetProperty("filter").GetString() ?? "",
+            root.GetProperty("mask").GetString() ?? "",
             root.GetProperty("innerWidth").GetInt32(),
             new EdgeRect(
                 rect.GetProperty("x").GetDouble(),
