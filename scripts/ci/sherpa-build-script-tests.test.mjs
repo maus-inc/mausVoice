@@ -14,6 +14,7 @@ import { describe, it } from "node:test";
 
 import {
   applyLockfileState,
+  attemptTargetDir,
   buildScriptBinaryNames,
   cargoBuildScriptBinary,
   cargoOutputExcerpt,
@@ -921,5 +922,13 @@ describe("applyLockfileState", () => {
       applyLockfileState({ crateDir, seeded: true, seedLockPath });
       assert.equal(readFileSync(lock, "utf8"), "seeded\n");
     });
+  });
+});
+
+describe("attemptTargetDir", () => {
+  it("gives every rung its own directory", () => {
+    const dirs = [0, 1, 2].map((index) => attemptTargetDir("/work", index));
+    assert.deepEqual(new Set(dirs).size, 3);
+    assert.deepEqual(dirs[0], join("/work", "target-0"));
   });
 });
