@@ -544,7 +544,7 @@ describe("attachCollapsingHeader", () => {
   });
 
   it("syncs progress and edge without re-measuring when the shell moves the pane", () => {
-    const scroller = createScroller(0);
+    const scroller = createScroller(40);
     let measurements = 0;
     const cleanup = attachCollapsingHeader({
       scroller,
@@ -559,6 +559,9 @@ describe("attachCollapsingHeader", () => {
       cancelFrame: () => undefined,
     });
     const afterMeasure = measurements;
+
+    expect(scroller.getProperty("--p")).not.toBe("0");
+    expect(scroller.getProperty(HEADER_EDGE_VAR)).not.toBe("0");
 
     // A page change moves the pane itself: the scroll event for that move
     // lands a frame later, so the shell writes the state for where the pane
