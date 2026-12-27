@@ -1078,7 +1078,10 @@ const redactUnknown = (
       }
       const out: Record<string, unknown> = {};
       let kept = 0;
-      for (const [key, child] of Object.entries(collection)) {
+      // `Object.keys` and a read per kept key, not `Object.entries`, which builds the
+      // whole list first. A getter past the budget then never runs, so the bound holds
+      // against the value and not only against the output size.
+      for (const key of Object.keys(collection)) {
         if (kept >= MAX_REDACT_COLLECTION_ENTRIES) {
           out[TRUNCATED_MARKER] = true;
           break;
@@ -1086,7 +1089,12 @@ const redactUnknown = (
         kept += 1;
         out[key] = isCredentialLabel(key)
           ? REDACTED
-          : redactUnknown(child, depth + 1, seen, budget);
+          : redactUnknown(
+              (collection as Record<string, unknown>)[key],
+              depth + 1,
+              seen,
+              budget,
+            );
       }
       return out;
     } finally {

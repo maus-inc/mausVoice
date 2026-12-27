@@ -227,6 +227,25 @@ describe("unknownToMessage traversal budget", () => {
     expect(rendered).toContain("Truncated");
   });
 
+  it("never reads an entry past the collection budget", () => {
+    let reads = 0;
+    const guarded: Record<string, unknown> = {};
+    for (let index = 0; index < 40; index += 1) {
+      Object.defineProperty(guarded, `field${index}`, {
+        enumerable: true,
+        get() {
+          reads += 1;
+          if (index >= 32) throw new Error("read past the budget");
+          return index;
+        },
+      });
+    }
+    const rendered = unknownToMessage({ body: guarded });
+    expect(rendered).toContain("Truncated");
+    // 32 kept entries plus the `body` wrapper, and the throwing getters stay unrun.
+    expect(reads).toBe(32);
+  });
+
   it("cuts a huge string after redacting it, never mid-token", () => {
     const token = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
     const rendered = unknownToMessage(`padding ${token} ${"x".repeat(50_000)}`);
@@ -1652,7 +1671,7 @@ describe("a credential that runs past its first token", () => {
 describe("an error that cannot be stringified", () => {
   it("returns the marker instead of throwing from the logging path", () => {
     const hostile = {
-      get secret() {
+      get payload() {
         throw new Error("getter");
       },
       toString() {
@@ -1660,6 +1679,18 @@ describe("an error that cannot be stringified", () => {
       },
     };
     expect(unknownToMessage(hostile)).toBe("[redacted]");
+  });
+
+  it("redacts a credential-labelled getter without invoking it", () => {
+    let read = false;
+    const guarded = {
+      get secret() {
+        read = true;
+        throw new Error("getter");
+      },
+    };
+    expect(unknownToMessage(guarded)).toBe('{"secret":"[redacted]"}');
+    expect(read).toBe(false);
   });
 });
 
