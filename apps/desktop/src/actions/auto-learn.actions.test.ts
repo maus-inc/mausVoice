@@ -297,16 +297,39 @@ describe("saveCorrectedTranscript glossary gate", () => {
     expect(result.dictionarySuppressed).toBe(false);
   });
 
+  it("suppresses the glossary when a privacy mode is enabled during the history write", async () => {
+    seed();
+    getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
+    updateTranscription.mockImplementationOnce(
+      async (payload: Transcription) => {
+        const prefs = createDefaultPreferences();
+        prefs.incognitoModeEnabled = true;
+        setAppState({ ...getAppState(), userPrefs: prefs }, true);
+        return payload;
+      },
+    );
+
+    const result = await saveCorrectedTranscript({
+      transcriptionId: "tx",
+      correctedText: learnable,
+    });
+
+    expect(createGlossaryTerms).not.toHaveBeenCalled();
+    expect(result.dictionarySuppressed).toBe(true);
+  });
+
   it("keeps a confirmed transcript when the subsequent dictionary operation rejects", async () => {
     seed();
     getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
     createGlossaryTerms.mockRejectedValue(
       new Error("dictionary response lost"),
     );
+
     const result = await saveCorrectedTranscript({
       transcriptionId: "tx",
       correctedText: learnable,
     });
+
     expect(updateTranscription).toHaveBeenCalledTimes(1);
     expect(createGlossaryTerms).toHaveBeenCalledTimes(1);
     expect(getAppState().transcriptionById["tx"]?.transcript).toBe(learnable);

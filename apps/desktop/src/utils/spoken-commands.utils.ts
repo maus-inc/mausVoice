@@ -271,6 +271,14 @@ const SCRATCH_CLAUSE_SUBJECTS = new Set([
   "see",
   "saw",
   "seen",
+  // Object pronouns. "He told me scratch that" reaches the command with `me`
+  // as the immediate predecessor, so without these the quoted words clear the
+  // dictation instead of staying text.
+  "me",
+  "us",
+  "him",
+  "her",
+  "them",
 ]);
 
 // Closed-class words that commonly open a sentence. Transcription only
