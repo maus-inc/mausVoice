@@ -311,6 +311,31 @@ plus grain is what a reviewer sees. Treat the table above as a measurement of
 one WebKitGTK build, not as a standing property of the engine, and re-run the
 synthetic bar before quoting it.
 
+## Measured, 2026-12-27: what each engine does with the strip's mask
+
+The WebView2 probe in `scripts/verify/webview2` measures the strip on the
+runtime the Windows app is built against, and the answer differs by engine
+generation.
+
+| Engine, host | Shipped strip, filter toggled | Mask removed, filter toggled |
+| --- | --- | --- |
+| Chromium 156, Linux | 190 pixels | not measured |
+| Edge 143, Linux | 21186 pixels | not measured |
+| WebView2 131, windows-2022 | 3 pixels | 200 pixels |
+
+The last row is the interesting one. With the mask in place the runtime draws
+no blur for the strip, and with `mask-image: none` on both frames the same
+toggle moves 200 pixels over a 65x12 region. So 131 supports the filter and
+clips its backdrop sampling through the mask, while Chromium 156 and Edge 143
+composite the filter through the same mask. The loss is the old engine's
+compositing, not the CSS, and the fading fill carries the edge there.
+
+Evergreen WebView2 tracks Edge stable, which is the 143 row, so a current
+Windows user gets the blur. The probe prints all three counts and asserts none
+of them, because the engine that runs the probe is not the engine every user
+runs. Its gates are the synthetic capture control, the strip's computed filter,
+opacity and height, and the fallback painting over the content it crosses.
+
 ## Measured, 2026-12-27: what the treatment costs while scrolling
 
 Chromium, 1280x860, served by `dev:preview`, 60 programmatic scroll steps with
