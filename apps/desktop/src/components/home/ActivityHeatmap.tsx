@@ -402,6 +402,9 @@ type HoveredCell = {
  */
 const TOOLTIP_TOUCH_OPEN_MS = 700;
 const TOOLTIP_TOUCH_CLOSE_MS = 1500;
+// A tap's emulated mouseover arrives in the same turn as touchend, so a short
+// expiry is enough to swallow only that event.
+const TOUCH_EMULATED_MOUSE_CLEAR_MS = 250;
 
 const useHeatmapTooltip = (
   gridRef: React.RefObject<HTMLDivElement | null>,
@@ -412,7 +415,13 @@ const useHeatmapTooltip = (
   const [open, setOpen] = useState(false);
   const touchOpenTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastTouchAt = useRef(0);
+  // A tap emits an emulated mouseover right after touchend. Swallow that single
+  // event so a short tap cannot bypass the long-press schedule, while a real
+  // mouse hover on the grid still works immediately.
+  const syntheticMouseOver = useRef(false);
+  const syntheticMouseClearTimer = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   // Heatmap cells are 10px squares, so the tooltip sits over neighboring rows.
   // Non-interactive poppers with instant exit keep pointer sweeps unobstructed.
@@ -438,6 +447,11 @@ const useHeatmapTooltip = (
       clearTimeout(touchCloseTimer.current);
       touchCloseTimer.current = null;
     }
+    if (syntheticMouseClearTimer.current !== null) {
+      clearTimeout(syntheticMouseClearTimer.current);
+      syntheticMouseClearTimer.current = null;
+    }
+    syntheticMouseOver.current = false;
   };
 
   useEffect(() => clearTouchTimers, []);
@@ -480,11 +494,23 @@ const useHeatmapTooltip = (
   };
 
   const handleMouseOver = (event: React.MouseEvent<HTMLDivElement>) => {
-    // A tap emits an emulated mouseover after touchend; ignore it so the
-    // 700ms long-press schedule is not bypassed.
-    if (Date.now() - lastTouchAt.current < TOOLTIP_TOUCH_CLOSE_MS) return;
+    // Consume exactly one mouseover after a tap, then let real hovers through.
+    if (syntheticMouseOver.current) {
+      syntheticMouseOver.current = false;
+      if (syntheticMouseClearTimer.current !== null) {
+        clearTimeout(syntheticMouseClearTimer.current);
+        syntheticMouseClearTimer.current = null;
+      }
+      return;
+    }
     const cell = cellAt(event.target);
-    if (cell) showCell(cell);
+    if (!cell) return;
+    // A real hover keeps the tooltip open past the touch-close deadline.
+    if (touchCloseTimer.current !== null) {
+      clearTimeout(touchCloseTimer.current);
+      touchCloseTimer.current = null;
+    }
+    showCell(cell);
   };
 
   const handleMouseOut = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -498,7 +524,6 @@ const useHeatmapTooltip = (
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
     const cell = cellAt(event.target);
     if (!cell) return;
-    lastTouchAt.current = Date.now();
     clearTouchTimers();
     touchOpenTimer.current = setTimeout(() => {
       touchOpenTimer.current = null;
@@ -507,7 +532,14 @@ const useHeatmapTooltip = (
   };
 
   const handleTouchEnd = () => {
-    lastTouchAt.current = Date.now();
+    syntheticMouseOver.current = true;
+    if (syntheticMouseClearTimer.current !== null) {
+      clearTimeout(syntheticMouseClearTimer.current);
+    }
+    syntheticMouseClearTimer.current = setTimeout(() => {
+      syntheticMouseClearTimer.current = null;
+      syntheticMouseOver.current = false;
+    }, TOUCH_EMULATED_MOUSE_CLEAR_MS);
     if (touchOpenTimer.current !== null) {
       clearTimeout(touchOpenTimer.current);
       touchOpenTimer.current = null;

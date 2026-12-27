@@ -397,6 +397,47 @@ describe("updateUser serialization", () => {
     );
   });
 
+  it("keeps a newer style pick but drops failed-write activations", async () => {
+    const seeded: User = {
+      ...baseUser,
+      selectedToneId: "default",
+      activeToneIds: ["default"],
+    };
+    setAppState((state) => ({
+      userById: { ...state.userById, [LOCAL_USER_ID]: seeded },
+    }));
+    const started = deferred();
+    const gate = deferred();
+    userRepoMock.setMyUser.mockImplementationOnce(async () => {
+      started.release();
+      await gate.promise;
+      throw new Error("disk full");
+    });
+    userRepoMock.getMyUser.mockResolvedValueOnce(seeded);
+
+    const save = setUserName("Renamed");
+    await started.promise;
+    // A pick made while the write is in flight, with an optimistic activation
+    // the failed write never persisted.
+    setAppState((state) => ({
+      userById: {
+        ...state.userById,
+        [LOCAL_USER_ID]: {
+          ...seeded,
+          selectedToneId: "email",
+          activeToneIds: ["default", "email", "formal"],
+        },
+      },
+    }));
+    gate.release();
+
+    await expect(save).rejects.toThrow("disk full");
+
+    const user = getAppState().userById[LOCAL_USER_ID];
+    expect(user.selectedToneId).toBe("email");
+    expect(user.activeToneIds).toEqual(["default", "email"]);
+  });
+
   it("runs refreshCurrentUser on the same chain without deadlocking", async () => {
     const gate = deferred();
     const firstWriteStarted = deferred();
