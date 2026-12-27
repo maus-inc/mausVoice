@@ -36,9 +36,12 @@ The Windows x64 artifact built from the head this procedure was written for:
 | SHA-256 | `d97ce9f5d9243ff40ad351199cb0e4cf6bb9234070ff3159aeb1e2705703fc72` |
 
 ```bash
-gh run download 52074911409 --repo maus-inc/mausVoice --name mausvoice-windows-x64
-sha256sum mausvoice-windows-x64/*.msi   # compare with the digest above
+gh run download 52074911409 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build
+find resume-build -name '*.msi' -exec sha256sum {} +   # compare with the digest above
 ```
+
+The artifact keeps the installer's own subdirectory, so the MSI lands under
+`resume-build/msi/` rather than at the top, which is why the hash walks the tree.
 
 Change the run id to the head you are testing. A run whose artifact no longer exists is
 expired, and the procedure has to be repeated against a current one.
@@ -104,8 +107,11 @@ Read them as follows.
   is expected on a machine where the pill never started, and the review window is the
   composer there.
 - Two episodes for one wake is a defect, unless the second one is the unlock that
-  arrived after the first episode had proven the hook. Any other second episode should
-  have folded into the first within three seconds.
+  arrived after the first episode had proven the hook. Signals that arrive inside the
+  three-second coalescing window have to fold into the one episode that was running.
+  A signal that arrives after that window is a separate wake, so a display-on minutes
+  later, or a lock and unlock well after the resume, legitimately opens its own episode
+  and is not a defect.
 
 ## Power-state scenarios
 
@@ -158,21 +164,46 @@ Save the launch's log file, run the checker, and attach its output to the issue.
 command per scenario, with the flags that scenario needs:
 
 ```bash
+# scenarios 1, 2, 4, 5, 6 and 9, one wake each
 node scripts/verify/check-resume-log.mjs resume.log --expect-episodes 1
-node scripts/verify/check-resume-log.mjs resume-ten-cycles.log --expect-episodes 10   # scenario 3
-node scripts/verify/check-resume-log.mjs resume-device-change.log --expect-episodes 1 --allow-degraded  # scenario 10
+
+# scenario 3, ten cycles
+node scripts/verify/check-resume-log.mjs resume-ten-cycles.log --expect-episodes 10
+
+# scenario 6b, the pill was killed and a wake has to replace it
+node scripts/verify/check-resume-log.mjs resume-pill-killed.log --expect-episodes 1 --expect-step pill=ok
+
+# scenario 6c, no sleep, so no episode may appear
+node scripts/verify/check-resume-log.mjs resume-no-sleep.log --expect-episodes 0
+
+# scenario 7, the held stream has to survive or reopen
+node scripts/verify/check-resume-log.mjs resume-keep-ready.log --expect-episodes 1 --expect-step audio=ok
+
+# scenario 10, the chosen device is gone, so the audio step has to fail
+node scripts/verify/check-resume-log.mjs resume-device-change.log --expect-episodes 1 --allow-degraded --expect-step audio=failed
 ```
+
+Scenario 8 can end in a second episode when the unlock arrives after the first episode
+finished. Run it with `--expect-episodes 1` first. When that reports
+`episode-count: 2 episodes ran`, rerun with `--expect-episodes 2 --json` and read the
+`signals` of the second episode. `session_unlock` there is the late unlock and is
+correct, and any other signal is the defect the folding rule describes.
 
 It exits 0 and prints `resume log ok (N episodes)` when the log matches, and otherwise
 prints one `FAIL <rule>: ...` line per problem. The rules are the reading rules above:
 an episode that started and never reported, episode numbers with a gap, a status the
-coordinator never writes, `pill=ok` with no restart line, a missing device reported
-without naming it, a second keyboard recovery with no unlock re-check between them, an
-episode that did not recover when the scenario expects it to. `--json` prints the parsed
+coordinator never writes, `pill=ok` with no restart line before the step, a missing
+device reported without naming it before the step, a second keyboard recovery with no
+unlock re-check between the attempts, an episode that did not recover when the scenario
+expects it to, and a step status the scenario requires that no episode reports. The
+position matters: a restart or warning line after the step it should explain does not
+count, because it belongs to whatever ran next. `--json` prints the parsed
 episodes when a failure needs a closer look.
 
 A scenario that expects a degraded episode (scenario 10) needs `--allow-degraded`; every
-other scenario must not pass it.
+other scenario must not pass it. `--allow-degraded` accepts a fully recovered episode
+too, so scenario 10 pairs it with `--expect-step audio=failed`; without that pair the
+checker would pass a run in which the device change never happened.
 
 ## Post-resume checks
 

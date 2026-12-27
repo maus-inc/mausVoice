@@ -3,6 +3,10 @@
 // says ok worse than none: each rule is tested with a log that should fail it,
 // and the clean log is asserted to pass every rule at once.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { checkResumeLog, parseResumeLog } from "../verify/check-resume-log.mjs";
@@ -301,4 +305,138 @@ test("two episodes for one wake with a proven hook are a failure", () => {
 
   assert.equal(result.ok, false);
   assert.equal(result.problems[0].rule, "episode-count");
+});
+
+test("the unlock re-check after the last keyboard attempt does not excuse it", () => {
+  const text = [
+    line("lifecycle", "lifecycle: resume episode 1 starting (apm_resume)"),
+    line("lifecycle", "lifecycle: keyboard recovered in 640ms: restarted"),
+    line("lifecycle", "lifecycle: keyboard recovered in 300ms: restarted"),
+    line(
+      "lifecycle",
+      "lifecycle: a session unlock arrived after the keyboard step; asking the hook again",
+    ),
+    line(
+      "lifecycle",
+      "lifecycle: resume episode 1 (apm_resume) recovered in 900ms: keyboard=ok, audio=skipped, pill=skipped",
+    ),
+  ].join("\n");
+
+  const result = checkResumeLog(parseResumeLog(text));
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.problems.map((problem) => problem.rule),
+    ["second-keyboard-without-recheck"],
+  );
+});
+
+test("a pill restart line after the pill step does not excuse a pill=ok", () => {
+  const text = [
+    line("lifecycle", "lifecycle: resume episode 1 starting (apm_resume)"),
+    line(
+      "lifecycle",
+      "lifecycle: pill recovered in 120ms: the process had exited",
+    ),
+    line(
+      "pill_process",
+      "Native pill overlay restarted after its process exited (spawned in 0.2s)",
+    ),
+    line(
+      "lifecycle",
+      "lifecycle: resume episode 1 (apm_resume) recovered in 900ms: keyboard=ok, audio=skipped, pill=ok",
+    ),
+  ].join("\n");
+
+  const result = checkResumeLog(parseResumeLog(text));
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.problems.map((problem) => problem.rule),
+    ["pill-ok-without-restart"],
+  );
+});
+
+test("a device warning logged after the audio step does not excuse the failure", () => {
+  const text = [
+    line("lifecycle", "lifecycle: resume episode 1 starting (apm_resume)"),
+    line(
+      "lifecycle",
+      "lifecycle: audio did not recover in 8ms: no input device",
+    ),
+    line(
+      "audio",
+      'the selected input device "USB Microphone" is not present on host Windows',
+    ),
+    line(
+      "lifecycle",
+      "lifecycle: resume episode 1 (apm_resume) degraded in 900ms: keyboard=ok, audio=failed, pill=skipped",
+    ),
+  ].join("\n");
+
+  const result = checkResumeLog(parseResumeLog(text), { allowDegraded: true });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.problems.map((problem) => problem.rule),
+    ["audio-device-failure-without-warning"],
+  );
+});
+
+test("a step the scenario expects has to be reported by some episode", () => {
+  const text = episode({ steps: "keyboard=ok, audio=skipped, pill=skipped" });
+
+  const missing = checkResumeLog(parseResumeLog(text), {
+    expectedSteps: ["audio=failed"],
+  });
+  assert.equal(missing.ok, false);
+  assert.deepEqual(
+    missing.problems.map((problem) => problem.rule),
+    ["expected-step-missing"],
+  );
+
+  const present = checkResumeLog(parseResumeLog(text), {
+    expectedSteps: ["audio=skipped"],
+  });
+  assert.equal(present.ok, true);
+});
+
+test("the checker runs when its own path contains a space", () => {
+  const dir = mkdtempSync(join(tmpdir(), "resume log "));
+  const copy = join(dir, "check resume log.mjs");
+  copyFileSync(
+    new URL("../verify/check-resume-log.mjs", import.meta.url),
+    copy,
+  );
+  const log = join(dir, "resume.log");
+  writeFileSync(log, episode());
+
+  try {
+    const output = execFileSync(process.execPath, [copy, log], {
+      encoding: "utf8",
+    });
+    assert.match(output, /resume log ok \(1 episodes\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a scenario that expects no episode passes only on a log with none", () => {
+  const empty = [
+    line("lifecycle", "lifecycle: WM_POWERBROADCAST resume (event=18)"),
+  ].join("\n");
+
+  assert.equal(
+    checkResumeLog(parseResumeLog(empty), { expectedEpisodes: 0 }).ok,
+    true,
+  );
+
+  const oneEpisode = checkResumeLog(parseResumeLog(episode()), {
+    expectedEpisodes: 0,
+  });
+  assert.equal(oneEpisode.ok, false);
+  assert.deepEqual(
+    oneEpisode.problems.map((problem) => problem.rule),
+    ["episode-count"],
+  );
 });

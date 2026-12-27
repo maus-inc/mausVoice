@@ -19,6 +19,7 @@
 // for the message part rather than anchoring at the start of the line.
 
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const START = /lifecycle: resume episode (\d+) starting(?: \(([^)]*)\))?/;
 const SUMMARY =
@@ -139,11 +140,38 @@ export function parseResumeLog(text) {
   return { episodes: state.episodes, outside: state.outside };
 }
 
-const hasDetail = (episode, pattern) =>
-  episode.lines.some((line) => pattern.test(line));
+const detailIndexes = (episode, pattern) => {
+  const found = [];
+  episode.lines.forEach((line, index) => {
+    if (pattern.test(line)) found.push(index);
+  });
+  return found;
+};
 
-const keyboardRecoveries = (episode) =>
-  (episode.steps ?? []).filter((step) => step.subsystem === "keyboard").length;
+const stepPattern = (subsystem) =>
+  new RegExp(
+    `lifecycle: ${subsystem} (recovered in \\d+ms|skipped|did not recover in \\d+ms)`,
+  );
+
+const stepIndexes = (episode, subsystem) =>
+  detailIndexes(episode, stepPattern(subsystem));
+
+const appearsBetween = (episode, pattern, first, last) =>
+  detailIndexes(episode, pattern).some(
+    (index) => index > first && index < last,
+  );
+
+/**
+ * The line the evidence has to precede. A log normally carries a per-step line
+ * before the summary, and the summary is the fallback for a log that does not.
+ */
+const evidenceDeadline = (episode, subsystem) =>
+  stepIndexes(episode, subsystem)[0] ?? episode.lines.length - 1;
+
+const appearsBefore = (episode, pattern, index) =>
+  index === undefined
+    ? false
+    : detailIndexes(episode, pattern).some((at) => at < index);
 
 const problem = (rule, episode, message) => ({
   rule,
@@ -163,21 +191,28 @@ const statusProblems = (episode) =>
     );
 
 const keyboardProblems = (episode) => {
-  const recoveries = keyboardRecoveries(episode);
-  if (recoveries < 2 || hasDetail(episode, RECHECK)) return [];
+  const attempts = stepIndexes(episode, "keyboard");
+  const between = appearsBetween(
+    episode,
+    RECHECK,
+    attempts[0],
+    attempts[attempts.length - 1],
+  );
+  if (attempts.length < 2 || between) return [];
   return [
     problem(
       "second-keyboard-without-recheck",
       episode,
-      `recovered the keyboard ${recoveries} times with no unlock re-check line between them`,
+      `recovered the keyboard ${attempts.length} times with no unlock re-check line between them`,
     ),
   ];
 };
 
 const pillProblems = (episode) => {
+  const pill = evidenceDeadline(episode, "pill");
   if (
     !episode.summary.steps.includes("pill=ok") ||
-    hasDetail(episode, PILL_RESTART)
+    appearsBefore(episode, PILL_RESTART, pill)
   ) {
     return [];
   }
@@ -197,7 +232,10 @@ const audioProblems = (episode) => {
   const audio = reportedDevice(episode);
   const deviceMissing =
     audio?.status === "failed" && /no input device/.test(audio.detail);
-  if (!deviceMissing || hasDetail(episode, DEVICE_WARNING)) return [];
+  const audioStep = evidenceDeadline(episode, "audio");
+  if (!deviceMissing || appearsBefore(episode, DEVICE_WARNING, audioStep)) {
+    return [];
+  }
   return [
     problem(
       "audio-device-failure-without-warning",
@@ -225,6 +263,17 @@ const episodeProblems = (episode, allowDegraded) => [
   ...audioProblems(episode),
   ...degradedProblems(episode, allowDegraded),
 ];
+
+const stepExpectationProblems = (episodes, expectedSteps) =>
+  expectedSteps
+    .filter(
+      (step) =>
+        !episodes.some((episode) => episode.summary?.steps.includes(step)),
+    )
+    .map((step) => ({
+      rule: "expected-step-missing",
+      message: `no episode reports ${step}, which this scenario expects`,
+    }));
 
 const logProblems = (episodes, expectedEpisodes) => {
   const problems = [];
@@ -254,7 +303,11 @@ const logProblems = (episodes, expectedEpisodes) => {
  * boolean, so a failure names what is wrong and where.
  */
 export function checkResumeLog(parsed, options = {}) {
-  const { expectedEpisodes, allowDegraded = false } = options;
+  const {
+    expectedEpisodes,
+    expectedSteps = [],
+    allowDegraded = false,
+  } = options;
   const problems = [];
 
   for (const episode of parsed.episodes) {
@@ -270,30 +323,55 @@ export function checkResumeLog(parsed, options = {}) {
   }
 
   problems.push(...logProblems(parsed.episodes, expectedEpisodes));
+  problems.push(...stepExpectationProblems(parsed.episodes, expectedSteps));
   return { ok: problems.length === 0, problems, episodes: parsed.episodes };
 }
 
 const USAGE = `Usage: node scripts/verify/check-resume-log.mjs <log> [options]
 
   --expect-episodes N   fail unless the log holds exactly N episodes
+  --expect-step S       fail unless some episode reports step status S,
+                        for example --expect-step audio=failed; repeatable
   --allow-degraded      accept an episode that did not recover fully
   --json                print the parsed episodes and problems as JSON
 `;
 
+const valuesOf = (args, flag) =>
+  args.reduce(
+    (values, arg, index) =>
+      arg === flag && args[index + 1] ? [...values, args[index + 1]] : values,
+    [],
+  );
+
+const STEP_EXPECTATION = /^(keyboard|audio|pill)=(ok|skipped|failed)$/;
+
 const parseArgs = (args) => {
   const path = args.find((arg) => !arg.startsWith("--"));
   const expectAt = args.indexOf("--expect-episodes");
-  const options = { allowDegraded: args.includes("--allow-degraded") };
+  const expectedSteps = valuesOf(args, "--expect-step");
+  const unknownStep = expectedSteps.find(
+    (step) => !STEP_EXPECTATION.test(step),
+  );
+  if (unknownStep) {
+    return {
+      error: `--expect-step takes <subsystem>=<status>, and "${unknownStep}" is not one`,
+    };
+  }
 
-  if (expectAt === -1)
-    return { path, options, asJson: args.includes("--json") };
+  const options = {
+    allowDegraded: args.includes("--allow-degraded"),
+    expectedSteps,
+  };
+  const asJson = args.includes("--json");
+
+  if (expectAt === -1) return { path, options, asJson };
 
   const value = Number(args[expectAt + 1]);
   if (!Number.isInteger(value) || value < 0) {
     return { error: "--expect-episodes needs a whole number" };
   }
   options.expectedEpisodes = value;
-  return { path, options, asJson: args.includes("--json") };
+  return { path, options, asJson };
 };
 
 const reportEpisodes = (result) => {
@@ -343,6 +421,11 @@ const main = (argv) => {
   return 1;
 };
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// `file://${argv[1]}` never matches on Windows, where argv[1] is `C:\...` and the
+// module URL is `file:///C:/...`, and it also misses a path with a space.
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   process.exitCode = main(process.argv);
 }
