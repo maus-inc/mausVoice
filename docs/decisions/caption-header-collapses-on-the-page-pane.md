@@ -244,17 +244,96 @@ opaque background and a backdrop filter is not a no-op, so "the background
 hides the filter" cannot be settled by reading the specification. Toggle the
 declaration and diff the strip.
 
-## Measured, 2026-12-27: WebKitGTK here paints no backdrop filter
+## Measured, 2026-12-27: WebKitGTK does paint the blur, and the snapshot API hid it
 
-WebKitGTK 2.48 on Debian 13 under Xvfb, which is the engine inside the
-packaged Linux app but without accelerated compositing, paints no backdrop
-filter at all. A minimal page with a striped backdrop and one box carrying
-`backdrop-filter: blur(6px)` renders a byte-identical frame with the filter on
-and off, mean and max difference 0.
+An earlier version of this record said WebKitGTK under this sandbox paints no
+backdrop filter. That was wrong, and how it went wrong is the reusable part.
 
-So a WebKitGTK capture in this sandbox cannot judge a blur. It can still judge
-the rest of the strip: the engine resolves `-webkit-backdrop-filter`, both
-`mask-image` spellings and the grain URL, and the masked strip paints over the
-content instead of cutting it. Future work that needs the WebKit blame for a
-filter should capture on macOS WKWebView, or on a Linux session with
-compositing, rather than conclude from an Xvfb frame that the CSS is wrong.
+`WebKit2.WebView.get_snapshot()` composites the web process without the
+accelerated-compositing layers. A minimal page with a striped backdrop and one
+box carrying `backdrop-filter` came back byte-identical through that API with
+the filter on and off, mean and max 0. The same page grabbed from the X11 root
+window differs. So the zero was the capture path, not the engine.
+
+Measured on the screen, 1280x860 WebKitGTK 2.48 on Debian under Xvfb with
+software GL, app served by `dev:preview`, strip at opacity 1, and the filter
+toggled between computed `-webkit-backdrop-filter: blur(16px)` and `none`:
+
+| Surface, theme | Strip region, mean channel delta | Max |
+| --- | --- | --- |
+| Settings, light | 1.5 / 1.4 / 1.5 | 47 |
+| Settings, dark | 2.0 / 2.0 / 1.8 | 49 |
+| History, light | 3.4 / 3.4 / 3.5 | 64 |
+| History, dark | 3.7 / 3.6 / 3.6 | 68 |
+
+With a diagnostic high-frequency layer under the band, the same toggle moves
+26.0 mean and 56 max, which is the filter's own amplitude. The strip's blur is
+live in the engine the Linux app ships, in both themes.
+
+What this sandbox still cannot answer is macOS WKWebView. No macOS host exists
+here, and WebKitGTK and Safari share the WebKit source but not the platform
+compositor, so that frame is checked only where a reviewer can run it.
+
+Measurement traps worth reusing:
+
+- `get_snapshot()` drops composited layers. Judge a filter from the screen.
+- Assigning `scrollTop` does not deliver a scroll event to the engine's own
+  listener in WebKitGTK. Dispatch `new Event('scroll')` after the assignment,
+  then wait a settle before reading computed values, or the strip reads
+  `opacity: 0` while the pane is scrolled.
+- The engine keeps `--p` and `--header-edge` on the scroller's inline style, so
+  reading `pane.style.getPropertyValue('--header-edge')` is the cheapest proof
+  that the scroll really reached the header.
+
+## Measured, 2026-12-27: what the treatment costs while scrolling
+
+Chromium, 1280x860, served by `dev:preview`, 60 programmatic scroll steps with
+the strip at opacity 1. Each run is measured twice: with the treatment, then
+with `[data-header-edge]{display: none}`. The paired column is treatment first.
+
+| Surface, theme | Frame mean / p95 / max, ms | Long tasks | Run | Paint events / ms | UpdateLayer events / ms | LayoutObjects |
+| --- | --- | --- | --- | --- | --- | --- |
+| Settings, light | 16.3 / 17.1 / 18.3 | 0 | treatment | 207 / 11.5 | 434 / 1.3 | 644 |
+| Settings, light | 16.3 / 17.0 / 18.7 | 0 | hidden | 207 / 9.4 | 314 / 1.1 | 646 |
+| Settings, dark | 16.3 / 18.1 / 22.4 | 0 | treatment | 207 / 11.3 | 434 / 1.3 | 644 |
+| Settings, dark | 16.3 / 17.0 / 17.2 | 0 | hidden | 207 / 10.1 | 314 / 1.1 | 646 |
+| History, light | 16.4 / 17.2 / 21.4 | 0 | treatment | 392 / 13.9 | 99 / 0.4 | 1637 |
+| History, light | 16.2 / 16.9 / 17.2 | 0 | hidden | 392 / 13.8 | 79 / 0.5 | 1639 |
+| History, dark | 16.4 / 18.8 / 22.2 | 0 | treatment | 392 / 14.5 | 99 / 0.5 | 1637 |
+| History, dark | 16.2 / 16.9 / 17.0 | 0 | hidden | 392 / 13.1 | 79 / 0.4 | 1639 |
+
+The reading:
+
+- Frames hold 60Hz. A single frame per dark run reaches 22.2 to 22.4ms, which is
+  one slow frame in sixty, not a stutter, and no task crosses 50ms.
+- React does not re-render while scrolling. The header writes CSS custom
+  properties on the scroller, so 60 scroll steps produce 0 commits against 8
+  (Settings) and 10 (History) at mount. This is the part worth protecting: a
+  React commit per frame is what a strip drawn as a component would cost.
+- Paint is unchanged. Counts are identical and time is inside noise, so the
+  treatment adds no repaint of the page body.
+- Compositing adds the strip's own layer updates, 120 extra over 60 steps on
+  Settings and 20 on History, about 0.2ms in total.
+- Memory is flat. Layout objects, DOM nodes and JS heap differ by noise on both
+  surfaces.
+
+The measurement that made this checkable: hiding the strip with a stylesheet
+keeps the DOM identical, so a node or heap difference cannot come from the
+treatment, and any frame, paint or compositor difference is the strip's own.
+
+## Measured, 2026-12-27: before and after on the base tree
+
+A worktree at the base tip, served by Vite on 127.0.0.1:1421 with the same
+probe, same viewport and same scroll offsets. The base tree has no
+`[data-header-edge]` node, which is the point of comparison.
+
+- On History light the base slices the first transcript line mid-glyph at the
+  band's lower edge. At head the line fades under the band, grains included.
+- Difference over the band boundary, base against head: Settings light 0.53 mean
+  and 16 max, Settings dark 0.33 and 17, History light 1.74 and 182, History
+  dark 1.90 and 195. A small mean with a large maximum is the signature of a
+  treatment that touches only the edge.
+- Apps has no collapsing band in either tree, so the treatment cannot appear
+  there. Styles and Dictionary mount the band but their panes do not scroll, so
+  the strip stays at `opacity: 0` and those pages are unchanged. Both are
+  correct: the strip is a response to content sinking under the band.

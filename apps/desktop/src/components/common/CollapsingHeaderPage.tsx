@@ -123,10 +123,9 @@ const bandClipSx: SxProps<Theme> = {
  * `opacity` is the engine's scroll ramp, not a transition: the scrollbar stays
  * the clock, and nothing here eases or lags.
  *
- * An engine that paints no backdrop filter, which is what a WebKitGTK session
- * without compositing does, drops the blur and keeps the fading surface. The
- * dissolve still reads, with sharp content behind it: never a rectangle, never
- * a fresh hard edge.
+ * An engine that paints no backdrop filter still gets the dissolve from the
+ * fading surface and the mask, over sharp content: never a rectangle, never a
+ * fresh hard edge.
  */
 const headerEdgeSx: SxProps<Theme> = (theme) => {
   const surface = bandSurface(theme);
