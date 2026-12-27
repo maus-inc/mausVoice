@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 
 import { checkResumeLog, parseResumeLog } from "../verify/check-resume-log.mjs";
@@ -442,17 +442,12 @@ test("a scenario that expects no episode passes only on a log with none", () => 
   );
 });
 
-const runChecker = (args) =>
-  spawnSync(
-    process.execPath,
-    [
-      new URL("../verify/check-resume-log.mjs", import.meta.url).pathname,
-      ...args,
-    ],
-    {
-      encoding: "utf8",
-    },
-  );
+const CHECKER_URL = new URL("../verify/check-resume-log.mjs", import.meta.url);
+
+const runChecker = (args, url = CHECKER_URL) =>
+  spawnSync(process.execPath, [fileURLToPath(url), ...args], {
+    encoding: "utf8",
+  });
 
 test("a trailing --expect-step is rejected instead of ignored", () => {
   const log = join(mkdtempSync(join(tmpdir(), "resume-expect-")), "resume.log");
@@ -480,5 +475,21 @@ test("a trailing --expect-step is rejected instead of ignored", () => {
     assert.match(repeated.stdout, /resume log ok/);
   } finally {
     rmSync(join(log, ".."), { recursive: true, force: true });
+  }
+});
+
+test("the helper runs a checker whose path needs encoding", () => {
+  const dir = mkdtempSync(join(tmpdir(), "resume url "));
+  const copy = join(dir, "check resume log.mjs");
+  copyFileSync(fileURLToPath(CHECKER_URL), copy);
+  const log = join(dir, "resume.log");
+  writeFileSync(log, episode());
+
+  try {
+    const run = runChecker([log], pathToFileURL(copy));
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /resume log ok/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
