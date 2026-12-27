@@ -1,5 +1,16 @@
 const MAX_ERROR_MESSAGE_LENGTH = 512;
 const MAX_REDACT_DEPTH = 8;
+// Traversal budgets. The rendered message is capped at 512 characters after
+// serialization, so walking a provider response of thousands of entries bought
+// nothing and cost the caller the time and memory of serializing all of it.
+// These bounds are far above anything that can survive the message cap.
+const MAX_REDACT_NODES = 256;
+const MAX_REDACT_COLLECTION_ENTRIES = 32;
+const MAX_REDACT_STRING_LENGTH = 2_048;
+const TRUNCATED_MARKER = "[Truncated]";
+
+/** The traversal budget one `unknownToMessage` call spends. */
+type RedactBudget = { nodes: number };
 const REDACTED = "[redacted]";
 
 const BEARER_TOKEN = /\bBearer\s+\S+/gi;
@@ -1019,13 +1030,14 @@ const redactJsonForm = (
   value: { toJSON(): unknown },
   depth: number,
   seen: WeakSet<object>,
+  budget: RedactBudget,
 ): unknown => {
   // Depth is charged for the resolution, so a `toJSON` that returns itself -- or
   // two objects whose `toJSON` methods hand each other back -- runs into the
   // same ceiling as any other deep structure instead of recursing.
   if (depth >= MAX_REDACT_DEPTH) return REDACTED;
   try {
-    return redactUnknown(value.toJSON(), depth + 1, seen);
+    return redactUnknown(value.toJSON(), depth + 1, seen, budget);
   } catch {
     // A `toJSON` that throws cannot be rendered by `JSON.stringify` either, so
     // a marker is the honest outcome; the value behind it is never printed.
@@ -1037,6 +1049,7 @@ const redactUnknown = (
   value: unknown,
   depth: number,
   seen: WeakSet<object>,
+  budget: RedactBudget,
 ): unknown => {
   // `seen` is the current PATH, not the set of everything visited, so it is removed on
   // the way back out.
@@ -1057,13 +1070,23 @@ const redactUnknown = (
     seen.add(collection);
     try {
       if (Array.isArray(collection)) {
-        return collection.map((item) => redactUnknown(item, depth + 1, seen));
+        const kept = collection
+          .slice(0, MAX_REDACT_COLLECTION_ENTRIES)
+          .map((item) => redactUnknown(item, depth + 1, seen, budget));
+        if (collection.length > kept.length) kept.push(TRUNCATED_MARKER);
+        return kept;
       }
       const out: Record<string, unknown> = {};
+      let kept = 0;
       for (const [key, child] of Object.entries(collection)) {
+        if (kept >= MAX_REDACT_COLLECTION_ENTRIES) {
+          out[TRUNCATED_MARKER] = true;
+          break;
+        }
+        kept += 1;
         out[key] = isCredentialLabel(key)
           ? REDACTED
-          : redactUnknown(child, depth + 1, seen);
+          : redactUnknown(child, depth + 1, seen, budget);
       }
       return out;
     } finally {
@@ -1071,14 +1094,23 @@ const redactUnknown = (
     }
   };
 
-  if (typeof value === "string") return redactSensitiveTokens(value);
+  budget.nodes += 1;
+  if (budget.nodes > MAX_REDACT_NODES) return TRUNCATED_MARKER;
+  // Redaction runs before the cut, so a token is never left half-printed: a
+  // prefix of a secret is still a secret, and the cut is on the redacted text.
+  if (typeof value === "string") {
+    const redacted = redactSensitiveTokens(value);
+    return redacted.length > MAX_REDACT_STRING_LENGTH
+      ? `${redacted.slice(0, MAX_REDACT_STRING_LENGTH)}…`
+      : redacted;
+  }
   // JSON.stringify throws on a BigInt, and the fallback then collapses the whole
   // error to `[object Object]`, losing every sibling field. Render the digits.
   if (typeof value === "bigint") return value.toString();
   if (value === null || typeof value !== "object") return value;
   // Resolved at every depth, not only at the top: a nested `toJSON` leaked too,
   // under an ordinary key, and a top-level-only guard would have left that one.
-  if (hasJsonForm(value)) return redactJsonForm(value, depth, seen);
+  if (hasJsonForm(value)) return redactJsonForm(value, depth, seen, budget);
   if (depth >= MAX_REDACT_DEPTH) return REDACTED;
   return walkCollection(value);
 };
@@ -1089,7 +1121,9 @@ const redactJsonIfPossible = (message: string): string => {
     return redactSensitiveTokens(message);
   }
   try {
-    return JSON.stringify(redactUnknown(JSON.parse(trimmed), 0, new WeakSet()));
+    return JSON.stringify(
+      redactUnknown(JSON.parse(trimmed), 0, new WeakSet(), { nodes: 0 }),
+    );
   } catch {
     return redactSensitiveTokens(message);
   }
@@ -1111,7 +1145,7 @@ const messageFromUnknown = (error: unknown): string => {
   if (error instanceof Error) return redactJsonIfPossible(error.message);
   try {
     return (
-      JSON.stringify(redactUnknown(error, 0, new WeakSet())) ??
+      JSON.stringify(redactUnknown(error, 0, new WeakSet(), { nodes: 0 })) ??
       stringifyRedacted(error)
     );
   } catch {

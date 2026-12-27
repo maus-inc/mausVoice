@@ -33,6 +33,18 @@ export const isTerminalHttpStatus = (status: number): boolean =>
   TERMINAL_CLIENT_STATUSES.has(status);
 
 /**
+ * Statuses the same request can survive by being sent again: a timeout the
+ * server reports (408), a request that was retried too early (425), a rate
+ * limit (429), and any server-side failure (5xx). 408 was the one this policy
+ * disagreed with at a call site, which treated the whole sub-500 range except
+ * 429 as permanent and so failed a transient timeout on the first attempt.
+ */
+const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([408, 425, 429]);
+
+export const isRetryableHttpStatus = (status: number): boolean =>
+  RETRYABLE_STATUSES.has(status);
+
+/**
  * Read a numeric HTTP status off a thrown value. Provider SDKs (`openai`,
  * `groq`, `deepseek`, `claude`, `cerebras`) put one on their API errors, so
  * the shared helpers read it from the raw error as well as from `HttpError`.

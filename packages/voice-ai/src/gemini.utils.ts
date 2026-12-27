@@ -3,6 +3,7 @@ import {
   countWords,
   parseJsonObject,
   HttpError,
+  isRetryableHttpStatus,
 } from "@maus-inc/utilities";
 import type {
   JsonResponse,
@@ -166,7 +167,7 @@ const isGeminiFailureRetryable = (
     return false;
   }
   if (error instanceof GeminiHttpError) {
-    return error.status === 429 || error.status >= 500;
+    return error.status >= 500 || isRetryableHttpStatus(error.status);
   }
   const name = error instanceof Error ? error.name : "";
   if (name === "AbortError" || name === "TimeoutError") {
@@ -771,6 +772,30 @@ const filePollInterval = (attempt: number): number =>
     FILE_POLL_MAX_INTERVAL_MS,
   );
 
+/**
+ * The signal one poll attempt runs under: the caller's cancel combined with
+ * whatever is left of the poll deadline. Without this, the deadline was only
+ * checked between attempts, so a state endpoint that never answered ran to the
+ * operation signal's five minutes instead of the thirty seconds this poll
+ * promises.
+ */
+export const geminiPollAttemptSignal = (
+  signal: AbortSignal | undefined,
+  remainingMs: number,
+): AbortSignal =>
+  signal
+    ? AbortSignal.any([signal, AbortSignal.timeout(remainingMs)])
+    : AbortSignal.timeout(remainingMs);
+
+/**
+ * The wait after an attempt, clamped to the deadline that remains, so the last
+ * sleep cannot overshoot the deadline it exists to respect.
+ */
+export const geminiPollDelayMs = (
+  attempt: number,
+  remainingMs: number,
+): number => Math.min(filePollInterval(attempt), Math.max(remainingMs, 0));
+
 /** What one poll of the upload's state endpoint decided. */
 type FilePollOutcome = "active" | "pending";
 
@@ -836,25 +861,36 @@ const waitForGeminiFileActive = async (
   // on a backoff that grows with the attempt count, and every step decides
   // whether there is a next step at all. Recursion states that dependency,
   // where a loop that awaits would look like work that could safely overlap.
+  const remainingMs = (): number =>
+    FILE_POLL_DEADLINE_MS - (Date.now() - startedAt);
+
   const pollAt = async (attempt: number): Promise<boolean> => {
     if (attempt >= FILE_POLL_MAX_ATTEMPTS) {
       return false;
     }
-    if (Date.now() - startedAt >= FILE_POLL_DEADLINE_MS) {
+    const remaining = remainingMs();
+    if (remaining <= 0) {
       return false;
     }
-    const outcome = await pollGeminiFileState(
-      fileUri,
-      apiKey,
-      customFetch,
-      signal,
-    );
+    const attemptSignal = geminiPollAttemptSignal(signal, remaining);
+    let outcome: FilePollOutcome;
+    try {
+      outcome = await pollGeminiFileState(
+        fileUri,
+        apiKey,
+        customFetch,
+        attemptSignal,
+      );
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return false;
+    }
     if (outcome === "active") {
       return true;
     }
     // A cancel during the wait rejects here with the caller's reason, so the
     // poll stops on the signal rather than sitting out the last interval.
-    await delay(filePollInterval(attempt), signal);
+    await delay(geminiPollDelayMs(attempt, remainingMs()), signal);
     return pollAt(attempt + 1);
   };
 

@@ -210,6 +210,31 @@ describe("unknownToMessage", () => {
   });
 });
 
+describe("unknownToMessage traversal budget", () => {
+  it("bounds a wide object instead of serializing every entry", () => {
+    const wide: Record<string, number> = {};
+    for (let index = 0; index < 5000; index += 1) wide[`field${index}`] = index;
+    const rendered = unknownToMessage({ body: wide });
+    expect(rendered.length).toBeLessThanOrEqual(513);
+    expect(rendered).toContain("Truncated");
+  });
+
+  it("bounds a long array by its first entries", () => {
+    const long = Array.from({ length: 5000 }, (_, index) => `entry-${index}`);
+    const rendered = unknownToMessage({ items: long });
+    expect(rendered).toContain("entry-0");
+    expect(rendered).not.toContain("entry-4999");
+    expect(rendered).toContain("Truncated");
+  });
+
+  it("cuts a huge string after redacting it, never mid-token", () => {
+    const token = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    const rendered = unknownToMessage(`padding ${token} ${"x".repeat(50_000)}`);
+    expect(rendered).not.toContain(token);
+    expect(rendered.length).toBeLessThanOrEqual(513);
+  });
+});
+
 describe("unknownToMessage labeled-secret edge cases", () => {
   it("redacts JSON-style quoted property names embedded in free text", () => {
     // The quotes around the label survive. They belong to the surrounding

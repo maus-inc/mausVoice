@@ -120,6 +120,33 @@ describe("isEditableTarget", () => {
     expect(isEditableTarget(null)).toBe(false);
   });
 
+  it("treats an email or number input as an editable text field", () => {
+    // Both report `selectionStart === null`, so a null test excluded them and
+    // right-clicking the sign-in email field lost Cut, Copy, Paste and Select
+    // All. jsdom reports null here as well, which is what makes this a
+    // regression test rather than a jsdom artefact.
+    for (const type of [
+      "email",
+      "number",
+      "text",
+      "search",
+      "tel",
+      "password",
+    ]) {
+      const input = document.createElement("input");
+      input.type = type;
+      expect(isEditableTarget(input)).toBe(true);
+    }
+  });
+
+  it("still excludes input types that hold no text", () => {
+    for (const type of ["checkbox", "radio", "range", "color", "file"]) {
+      const input = document.createElement("input");
+      input.type = type;
+      expect(isEditableTarget(input)).toBe(false);
+    }
+  });
+
   it("returns true for contenteditable hosts and their descendants", () => {
     const host = document.createElement("div");
     host.setAttribute("contenteditable", "true");

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { LlmChatInput } from "@maus-inc/types";
 import {
   geminiGenerateTextResponse,
+  geminiPollAttemptSignal,
+  geminiPollDelayMs,
   geminiStreamChat,
   geminiTestIntegration,
   geminiTranscribeAudio,
@@ -1315,6 +1317,63 @@ describe("Gemini retry policy edge cases", () => {
     });
     expect(signals).toHaveLength(2);
     expect(signals[0]).toBe(signals[1]);
+  });
+
+  it("retries a 408 instead of failing the first attempt", async () => {
+    let attempts = 0;
+    const customFetch = vi
+      .fn()
+      .mockImplementation((_url: string, init?: RequestInit) => {
+        attempts += 1;
+        if (attempts === 1) {
+          return Promise.resolve(new Response("timeout", { status: 408 }));
+        }
+        return Promise.resolve(
+          jsonResponse({
+            candidates: [{ content: { parts: [{ text: "ok" }] } }],
+          }),
+        );
+      });
+
+    await expect(
+      geminiGenerateTextResponse({
+        apiKey: "gemini-key",
+        model: "gemini-3.8-flash",
+        prompt: "Hi",
+        customFetch,
+      }),
+    ).resolves.toMatchObject({ text: "ok" });
+    expect(attempts).toBe(2);
+    expect(customFetch.mock.calls[0]?.[1]?.signal).toBeDefined();
+  });
+
+  it("bounds a poll attempt by the deadline that remains", async () => {
+    const caller = new AbortController();
+    const attemptSignal = geminiPollAttemptSignal(caller.signal, 20);
+    expect(attemptSignal).not.toBe(caller.signal);
+    const aborted = new Promise<unknown>((resolve) => {
+      attemptSignal.addEventListener("abort", () => resolve(attemptSignal.reason), {
+        once: true,
+      });
+    });
+    await expect(aborted).resolves.toBeInstanceOf(DOMException);
+    expect(caller.signal.aborted).toBe(false);
+  });
+
+  it("keeps the caller's cancel as the reason a poll attempt stops", async () => {
+    const caller = new AbortController();
+    const attemptSignal = geminiPollAttemptSignal(caller.signal, 60_000);
+    const reason = new DOMException("cancelled by the user", "AbortError");
+    caller.abort(reason);
+    expect(attemptSignal.aborted).toBe(true);
+    expect(attemptSignal.reason).toBe(reason);
+  });
+
+  it("clamps the wait after a poll attempt to the remaining deadline", () => {
+    expect(geminiPollDelayMs(0, 10_000)).toBe(100);
+    expect(geminiPollDelayMs(30, 40)).toBe(40);
+    expect(geminiPollDelayMs(3, 0)).toBe(0);
+    expect(geminiPollDelayMs(3, -5)).toBe(0);
   });
 
   it("does not retry a deadline abort (TimeoutError-named rejection)", async () => {
