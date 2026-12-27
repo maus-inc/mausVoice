@@ -726,11 +726,21 @@ fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
         Symlink(PathBuf),
     }
 
+    // Windows accepts either separator, so the digest states one form there. Every
+    // other platform leaves the path text untouched: on Unix a backslash is an
+    // ordinary character, and folding it into a separator would hash `a\b` and
+    // `a/b` alike, which are different files to the linker.
+    fn portable(path: &Path) -> String {
+        let text = path.to_string_lossy();
+        if cfg!(windows) {
+            text.replace('\\', "/")
+        } else {
+            text.into_owned()
+        }
+    }
+
     fn relative_path(root: &Path, path: &Path) -> String {
-        path.strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/")
+        portable(path.strip_prefix(root).unwrap_or(path))
     }
 
     fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, Hashed)>) -> io::Result<()> {
@@ -792,7 +802,7 @@ fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
             Hashed::Symlink(path) => {
                 hasher.update([1u8]);
                 let target = fs::read_link(path)?;
-                let target = target.to_string_lossy().replace('\\', "/");
+                let target = portable(&target);
                 hasher.update((target.len() as u64).to_le_bytes());
                 hasher.update(target.as_bytes());
                 continue;
@@ -1146,6 +1156,25 @@ mod tests {
         assert_ne!(
             before, after,
             "retargeting a library symlink must change the digest"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_in_a_link_target_is_a_character_not_a_separator() {
+        let scratch = Scratch::new("backslash-target");
+        sample_tree(scratch.path());
+        let link = scratch.path().join("lib/libsherpa-onnx.so");
+        std::os::unix::fs::symlink(Path::new(r"lib\core.a"), &link).expect("link");
+        let backslash = digest_extracted_tree(scratch.path()).expect("digest");
+
+        fs::remove_file(&link).expect("unlink");
+        std::os::unix::fs::symlink(Path::new("lib/core.a"), &link).expect("relink");
+        let separator = digest_extracted_tree(scratch.path()).expect("digest");
+
+        assert_ne!(
+            backslash, separator,
+            "a link target holding a backslash names a different file on Unix"
         );
     }
 

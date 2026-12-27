@@ -22,6 +22,7 @@ import {
   hasCachedCrates,
   parseEnvPrefix,
   replayedTestBinaryName,
+  requiredTests,
   rewriteInvocation,
   stageToolchainPin,
   tokenizeCargoCommand,
@@ -923,6 +924,14 @@ describe("applyLockfileState", () => {
       assert.equal(readFileSync(lock, "utf8"), "seeded\n");
     });
   });
+
+  it("replaces a lockfile cargo generated on an earlier rung", () => {
+    withCrate(({ crateDir, seedLockPath, lock }) => {
+      writeFileSync(lock, "generated\n");
+      applyLockfileState({ crateDir, seeded: true, seedLockPath });
+      assert.equal(readFileSync(lock, "utf8"), "seeded\n");
+    });
+  });
 });
 
 describe("attemptTargetDir", () => {
@@ -930,5 +939,26 @@ describe("attemptTargetDir", () => {
     const dirs = [0, 1, 2].map((index) => attemptTargetDir("/work", index));
     assert.deepEqual(new Set(dirs).size, 3);
     assert.deepEqual(dirs[0], join("/work", "target-0"));
+  });
+});
+
+describe("requiredTests", () => {
+  it("names the unix-only digest tests everywhere but Windows", () => {
+    const unix = requiredTests("linux");
+    assert.ok(unix.includes("tests::digest_covers_a_symlink_target"));
+    assert.ok(
+      unix.includes(
+        "tests::digest_does_not_read_a_file_and_a_symlink_as_the_same_entry",
+      ),
+    );
+  });
+
+  it("does not require a test Windows cannot compile", () => {
+    const windows = requiredTests("win32");
+    assert.equal(
+      windows.includes("tests::digest_covers_a_symlink_target"),
+      false,
+    );
+    assert.ok(windows.length > 0);
   });
 });

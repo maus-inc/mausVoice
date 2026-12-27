@@ -152,9 +152,6 @@ const REQUIRED_TESTS = [
   // the tree's bytes fixed and moves only a file boundary.
   "tests::a_forged_tree_is_not_accepted_as_the_tree_whose_digest_it_carries",
   "tests::moving_a_byte_across_a_file_boundary_changes_the_digest",
-  // A symlink is what the linker follows, so it has to be in the digest.
-  "tests::digest_covers_a_symlink_target",
-  "tests::digest_does_not_read_a_file_and_a_symlink_as_the_same_entry",
   // The wiring: whether a cache hit is taken at all.
   "tests::a_tampered_extracted_tree_is_not_reused",
   "tests::a_tree_with_no_recorded_digest_is_not_reused",
@@ -175,6 +172,22 @@ const REQUIRED_TESTS = [
   "tests::the_test_only_digest_override_cannot_reach_a_real_build",
   "tests::the_wiring_archive_has_a_production_pin",
 ];
+
+// The digest covers a symlink by reading its target, and the two tests that prove
+// it create links with `std::os::unix::fs::symlink`, so they exist only under
+// `cfg(unix)`. Requiring them on Windows would fail a binary that is correct:
+// the harness names what the running platform compiles, nothing more.
+const UNIX_ONLY_TESTS = [
+  "tests::digest_covers_a_symlink_target",
+  "tests::digest_does_not_read_a_file_and_a_symlink_as_the_same_entry",
+  "tests::a_backslash_in_a_link_target_is_a_character_not_a_separator",
+];
+
+export function requiredTests(platform = process.platform) {
+  return platform === "win32"
+    ? REQUIRED_TESTS
+    : [...REQUIRED_TESTS, ...UNIX_ONLY_TESTS];
+}
 
 class HarnessError extends Error {}
 
@@ -569,8 +582,10 @@ export function applyLockfileState({
     if (existsSync(lock)) rmSync(lock);
     return;
   }
-  if (!existsSync(lock) && existsSync(seedLockPath))
-    copyFileSync(seedLockPath, lock);
+  // A seeded rung exists to exercise the seeded path, so it takes the workspace
+  // lockfile whatever an earlier unseeded rung left behind. Copying only when the
+  // file is absent would keep a cargo-generated lockfile under a seeded label.
+  if (existsSync(seedLockPath)) copyFileSync(seedLockPath, lock);
 }
 
 function runProbeAttempt(attempt, { crateDir, targetDir, home }) {
@@ -1074,12 +1089,13 @@ function listTestNames(testBinary, crateDir, testEnv) {
   );
 }
 
-function assertRequiredTestsPresent(names) {
-  const missing = REQUIRED_TESTS.filter((name) => !names.has(name));
+function assertRequiredTestsPresent(names, platform = process.platform) {
+  const required = requiredTests(platform);
+  const missing = required.filter((name) => !names.has(name));
   if (missing.length === 0) return;
   fail(
     `the test binary built from ${buildRs} does not contain ${missing.length} of ` +
-      `the ${REQUIRED_TESTS.length} tests this harness exists to run:\n  ` +
+      `the ${required.length} tests this harness exists to run:\n  ` +
       missing.join("\n  ") +
       `\nIt listed ${names.size}. A green test binary that ran fewer tests than ` +
       "this asserts nothing about the code it was supposed to cover.",
@@ -1109,7 +1125,7 @@ function reportHarnessSuccess(testCount) {
       " tests in " +
       buildRs +
       " -- including all " +
-      REQUIRED_TESTS.length +
+      requiredTests().length +
       " this harness names -- were compiled by replaying the rustc invocation " +
       "cargo printed for that build script with --test appended, and all of them ran.",
   );

@@ -527,7 +527,7 @@ const AUTHORIZATION_SCHEME = new RegExp(
 // bare passes refuse a value that opens with one, so without this the fallback
 // masks only the first word and prints the rest of the passphrase.
 const UNTERMINATED_QUOTED_SECRET = new RegExp(
-  String.raw`${SECRET_LABEL}\s*([:=])\s*["'][^"']*$`,
+  String.raw`${SECRET_LABEL}\s*([:=])\s*(?:"[^"]*$|'[^']*$)`,
   "gi",
 );
 const CLOSER_TO_OPENER: Readonly<Record<string, string>> = {

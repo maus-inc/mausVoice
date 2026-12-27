@@ -1613,6 +1613,15 @@ describe("a credential that runs past its first token", () => {
       "password=[redacted]",
     );
   });
+
+  it("redacts an unterminated value that contains the other quote character", () => {
+    expect(redactSensitiveTokens(`password="don't leak`)).toBe(
+      "password=[redacted]",
+    );
+    expect(redactSensitiveTokens(`api_key='say "hi" again`)).toBe(
+      "api_key=[redacted]",
+    );
+  });
 });
 
 describe("an error that cannot be stringified", () => {
