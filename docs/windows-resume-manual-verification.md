@@ -37,14 +37,18 @@ The Windows x64 artifact built from the head this procedure was written for:
 
 ```bash
 gh run download 52074911409 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build
-find resume-build -name '*.msi' -exec sha256sum {} +   # compare with the digest above
+find resume-build -name '*.msi' -exec sha256sum {} +   # equals the digest above for this run
 ```
 
 The artifact keeps the installer's own subdirectory, so the MSI lands under
 `resume-build/msi/` rather than at the top, which is why the hash walks the tree.
 
 Change the run id to the head you are testing. A run whose artifact no longer exists is
-expired, and the procedure has to be repeated against a current one.
+expired, and the procedure has to be repeated against a current one. The digest in the
+table belongs to that one build, and the MSI of another run has a different one. For the
+head you test, download once and write down the hash that first download prints, then
+compare later downloads of the same run against it. That detects a changed artifact for
+the run you are testing, which is the property the check exists for.
 
 ## Before you start
 

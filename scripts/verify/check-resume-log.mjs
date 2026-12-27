@@ -335,12 +335,18 @@ const USAGE = `Usage: node scripts/verify/check-resume-log.mjs <log> [options]
   --json                print the parsed episodes and problems as JSON
 `;
 
-const valuesOf = (args, flag) =>
-  args.reduce(
-    (values, arg, index) =>
-      arg === flag && args[index + 1] ? [...values, args[index + 1]] : values,
-    [],
-  );
+const valuesOf = (args, flag) => {
+  const values = [];
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] !== flag) continue;
+    const value = args[index + 1];
+    if (!value || value.startsWith("--")) {
+      return { error: `${flag} needs a value` };
+    }
+    values.push(value);
+  }
+  return { values };
+};
 
 const STEP_EXPECTATION = /^(keyboard|audio|pill)=(ok|skipped|failed)$/;
 
@@ -348,7 +354,8 @@ const parseArgs = (args) => {
   const path = args.find((arg) => !arg.startsWith("--"));
   const expectAt = args.indexOf("--expect-episodes");
   const expectedSteps = valuesOf(args, "--expect-step");
-  const unknownStep = expectedSteps.find(
+  if (expectedSteps.error) return { error: expectedSteps.error };
+  const unknownStep = expectedSteps.values.find(
     (step) => !STEP_EXPECTATION.test(step),
   );
   if (unknownStep) {
@@ -359,7 +366,7 @@ const parseArgs = (args) => {
 
   const options = {
     allowDegraded: args.includes("--allow-degraded"),
-    expectedSteps,
+    expectedSteps: expectedSteps.values,
   };
   const asJson = args.includes("--json");
 

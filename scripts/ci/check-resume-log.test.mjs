@@ -3,10 +3,11 @@
 // says ok worse than none: each rule is tested with a log that should fail it,
 // and the clean log is asserted to pass every rule at once.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { checkResumeLog, parseResumeLog } from "../verify/check-resume-log.mjs";
@@ -439,4 +440,45 @@ test("a scenario that expects no episode passes only on a log with none", () => 
     oneEpisode.problems.map((problem) => problem.rule),
     ["episode-count"],
   );
+});
+
+const runChecker = (args) =>
+  spawnSync(
+    process.execPath,
+    [
+      new URL("../verify/check-resume-log.mjs", import.meta.url).pathname,
+      ...args,
+    ],
+    {
+      encoding: "utf8",
+    },
+  );
+
+test("a trailing --expect-step is rejected instead of ignored", () => {
+  const log = join(mkdtempSync(join(tmpdir(), "resume-expect-")), "resume.log");
+  writeFileSync(log, episode());
+
+  try {
+    for (const args of [
+      [log, "--expect-step"],
+      [log, "--expect-step", ""],
+      [log, "--expect-step", "audio=skipped", "--expect-step"],
+    ]) {
+      const run = runChecker(args);
+      assert.equal(run.status, 2, `for ${JSON.stringify(args.slice(1))}`);
+      assert.match(run.stderr, /--expect-step needs a value/);
+    }
+
+    const repeated = runChecker([
+      log,
+      "--expect-step",
+      "audio=skipped",
+      "--expect-step",
+      "pill=skipped",
+    ]);
+    assert.equal(repeated.status, 0);
+    assert.match(repeated.stdout, /resume log ok/);
+  } finally {
+    rmSync(join(log, ".."), { recursive: true, force: true });
+  }
 });
