@@ -587,23 +587,45 @@ Measured on this Debian 13 Arena sandbox on 2026-12-26.
   When the Diagnostics dialog opened, Orca's event manager logged
   `object:children-changed:add for [dialog: 'Diagnostics']` with
   `attributes='tag:div, toolkit:WebKitGTK, computed-role:dialog, xml-roles:dialog'`
-  and `[button: ' Download']`. Orca's focus manager reported `Locus of focus is
-  None`, so it did not speak the dialog's name or its controls. The sandbox has no
-  desktop session or compositor, which is the measured reason. The AT-SPI tree
-  itself carries the dialog role and names.
-- Audio: PulseAudio 17 runs on a null sink `mvtest` with a remap source `mvmic`
-  because `/dev/snd` and a sound card are absent. `spd-say "diagnostics dialog
-  test"` produced a 5.0 second WAV with maximum amplitude 0.596 and RMS 0.163 on
-  `mvtest.monitor`. The packaged app opened `ALSA plug-in [mausVoice]` on sink 1.
-  The app's own chime did not fire: the native pill binary is absent in this build
-  ("GTK pill binary not found"), so no pill press exists, and there is no
-  microphone to start a recording. This is a virtual audio device, not a speaker.
+  and `[button: ' Download']`. Round eight re-ran this against the packaged AppImage
+  with a session bus live before Orca started, and Orca read the whole nested
+  confirmation. It spoke `Skip API key setup? dialog Local models use more system
+  resources and run slower than API-based models. You can add your keys later in
+  Settings.`, then `Skip for now button.` and `Go back button.` as Tab moved focus.
+  The earlier `Locus of focus is None` result came from a run with no session bus,
+  so no focus event reached the screen reader. The dialog role and names are in the
+  AT-SPI tree either way.
+- Audio output: PulseAudio 17 runs on a null sink `mvtest` with a remap source
+  `mvmic` because `/dev/snd` and a sound card are absent. `spd-say "diagnostics
+  dialog test"` produced a 5.0 second WAV with maximum amplitude 0.596 and RMS 0.163
+  on `mvtest.monitor`. The packaged app opened `ALSA plug-in [mausVoice]` on sink 1.
+  Round eight captured Orca's speech from the packaged AppImage the same way, 10.08
+  seconds at peak 32768 and RMS 2853. This is a virtual device, so the app's sound is
+  proved as samples rather than heard.
+- Audio input: the packaged AppImage captured real audio through cpal, ALSA and
+  PulseAudio. The log reads `cpal_impl started on device 'default'`, `using cached
+  device 'default' via host Alsa` and `first audio block reached the capture callback
+  after 2.026s`. Speech played into a null sink reached the microphone test, where
+  the wave changed 5,554 pixels against silence. Two harness steps are required, and
+  each fails loudly when missing. The app's `HOME` needs an `~/.asoundrc` that routes
+  `pcm.!default` to the pulse plugin, and it needs the PulseAudio cookie. Without the
+  cookie the log shows `PulseAudio: Unable to connect: Connection refused` and cpal
+  reports `host Alsa did not yield a usable input device`.
+- Model download: the packaged AppImage downloaded Whisper Tiny to
+  `~/.local/share/com.mausinc.desktop/transcription-models/ggml-tiny.bin`, 77,691,713
+  bytes, and the bundled `rust-transcription-cpu` sidecar loaded it, logged as
+  `whisper_model_load` lines.
+- Input devices: the global hotkey runs through the rdev listener, and this sandbox
+  has no `/dev/input` and no `/dev/uinput`. `xdotool` XTest chords left the hotkey
+  screen unlit and wrote no recording line, so dictation inside the app could not be
+  driven here. The pill overlay draws against black because no compositor runs.
 - Native drivers: `tauri-driver`, `WebKitWebDriver` and `chromedriver` were absent,
   so the WebDriver suite was not run.
 
-The Audio dialog's controls, states and names are audited. The null sink proves the
-app opens an output stream and the speech path produces samples, but no physical
-speaker or microphone was available.
+The Audio dialog's controls, states and names are audited. Output is proved as
+samples on a virtual device and input is proved as a live capture stream from a
+virtual source, with the packaged app loading a downloaded model. This sandbox has
+no physical speaker, sound card or microphone.
 
 ## Remaining gaps
 
@@ -611,11 +633,13 @@ speaker or microphone was available.
   above, byte for byte, but neither was executed. Linux is the only platform with a
   packaged run.
 - The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
-- Orca speaking the focused dialog's name and controls. Orca 48.1 receives the dialog
-  events and the AT-SPI tree carries the names, but its focus locus is None in this
-  desktop-less sandbox.
-- A physical sound card, speaker and microphone. The null sink proves the app's
-  output stream and the speech path; it does not prove hardware.
+- Orca speaking every dialog. It reads the onboarding nested confirmation in full
+  once a session bus exists, and the earlier focus failure was the harness. Dialogs
+  outside onboarding were not re-driven under Orca in round eight.
+- A physical sound card, speaker and microphone. Output and capture are proved
+  against PulseAudio null devices; hardware is not.
+- The rdev hotkey and any interaction with the pill overlay. Neither can be driven
+  here, because the sandbox has no `/dev/input`, no `/dev/uinput` and no compositor.
 - OS display scaling inside the packaged app at 125 percent. 150 and 200 percent are
   captured above.
 - The provider pickers that need a reachable endpoint (Ollama, OpenAI-compatible and
@@ -673,6 +697,25 @@ pactl load-module module-null-sink sink_name=mvtest
 pactl load-module module-remap-source master=mvtest.monitor source_name=mvmic
 parec -d mvtest.monitor --raw --rate=44100 --channels=2 --format=s16le > /tmp/audio.raw
 sox -t raw -r 44100 -e signed -b 16 -c 2 /tmp/audio.raw -n stat
+```
+
+Packaged AppImage, round eight. The app runs with its own `HOME`, which needs an
+asoundrc that sends ALSA default to the pulse plugin and a copy of the PulseAudio
+cookie, and it needs a window manager and a session bus that Orca shares:
+
+```bash
+printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > "$APP_HOME/.asoundrc"
+mkdir -p "$APP_HOME/.config/pulse"
+cp "$PULSE_HOME/.config/pulse/cookie" "$APP_HOME/.config/pulse/cookie"
+
+openbox &                                  # the webview needs focus to take keys
+dbus-daemon --session --fork --print-address=1 --print-pid=1
+DISPLAY=:79 XDG_RUNTIME_DIR="$PULSE_RUNTIME" PULSE_SOURCE=maus_sink2.monitor \
+  HOME="$APP_HOME" ./squashfs-root/AppRun &
+orca --replace --debug-file /tmp/orca.log -d all &
+# onboarding is driven by AT-SPI role and name through pyatspi, then read the log
+grep "SPEECH OUTPUT" /tmp/orca.log
+parec -d maus_sink.monitor --file-format=wav /tmp/orca-speech.wav &
 ```
 
 The core frames come from `acc1d607` and `6f49a2c2`. The expanded frames come from
