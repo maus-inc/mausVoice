@@ -11,6 +11,7 @@ import {
   gold,
   solidContrast,
   ink,
+  muiActionInk,
   inkSolid,
   lightSecondary,
   muiStatusColors,
@@ -75,15 +76,15 @@ export const THEME_CROSSFADE_VARIABLES = [
     name: "--app-palette-secondary-contrastText",
     initial: solidContrast.light,
   },
-  { name: "--app-palette-action-hover", initial: "rgba(0, 0, 0, 0.04)" },
-  { name: "--app-palette-action-selected", initial: "rgba(0, 0, 0, 0.08)" },
-  { name: "--app-palette-action-active", initial: "rgba(0, 0, 0, 0.54)" },
-  { name: "--app-palette-action-disabled", initial: "rgba(0, 0, 0, 0.26)" },
+  { name: "--app-palette-action-hover", initial: muiActionInk(0.04) },
+  { name: "--app-palette-action-selected", initial: muiActionInk(0.08) },
+  { name: "--app-palette-action-active", initial: muiActionInk(0.54) },
+  { name: "--app-palette-action-disabled", initial: muiActionInk(0.26) },
   {
     name: "--app-palette-action-disabledBackground",
-    initial: "rgba(0, 0, 0, 0.12)",
+    initial: muiActionInk(0.12),
   },
-  { name: "--app-palette-action-focus", initial: "rgba(0, 0, 0, 0.12)" },
+  { name: "--app-palette-action-focus", initial: muiActionInk(0.12) },
   { name: "--app-palette-chrome", initial: accent.light.main },
   { name: "--app-palette-chromeHover", initial: inkSolid.raised },
   { name: "--app-palette-chromeActive", initial: inkSolid.pressed },
@@ -120,8 +121,8 @@ export const THEME_CROSSFADE_VARIABLES = [
   ...schemePaintVariables.map(({ name, light }) => ({ name, initial: light })),
   // The logo halo is transparent in light and visible in dark. Painting it in
   // both schemes from these two colours lets it fade in with the palette.
-  { name: "--app-logo-halo", initial: "rgba(255, 255, 255, 0)" },
-  { name: "--app-logo-lift", initial: "rgba(0, 0, 0, 0)" },
+  { name: "--app-logo-halo", initial: surfaceAlpha(surfaces.light.level1, 0) },
+  { name: "--app-logo-lift", initial: muiActionInk(0) },
 ] as const;
 
 /** `transition-property` value for the root palette transition. */
