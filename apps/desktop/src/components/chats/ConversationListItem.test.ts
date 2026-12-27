@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { ThemeProvider } from "@mui/material/styles";
 import type { Conversation } from "@maus-inc/types";
 import { generatedStyles } from "../../../test/helpers/dom";
+import { schemePaintVariables } from "../../styles/scheme-paint";
 import { theme } from "../../theme";
 
 vi.mock("../common/MenuPopover", () => ({
@@ -263,7 +264,15 @@ describe("ConversationListItem title and timestamp", () => {
 
     const colorDeclaration = (rule?.[1] ?? "").match(/color:\s*([^;]+);/);
     expect(colorDeclaration).toBeTruthy();
-    const color = parseColor(colorDeclaration?.[1] ?? "");
+    // The declaration is a variable, so resolve it before measuring. The
+    // registered light value is what this light-scheme render paints.
+    const declared = (colorDeclaration?.[1] ?? "").trim();
+    const variable = declared.match(/^var\((--[\w-]+)\)$/)?.[1];
+    const resolved = variable
+      ? (schemePaintVariables.find((entry) => entry.name === variable)?.light ??
+        declared)
+      : declared;
+    const color = parseColor(resolved);
 
     // inkSolid.base, hex 1A1712, is the selected-row background in light mode.
     expect(contrastRatio(color, [0x1a, 0x17, 0x12])).toBeGreaterThanOrEqual(

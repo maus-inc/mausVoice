@@ -13,6 +13,7 @@ reviews:
     base_branches:
       - ^main$
       - ^arena/0\.1\.6-consolidation$
+      - ^0\.1\.6$
   auto_approvals:
     enabled: true
     allow_author_approval: true
