@@ -97,23 +97,58 @@ strings are what `platform/resume.rs` writes and what the checker reads:
 
 ```bash
 pip install olefile cabarchive
-python3 - <<'PY'
-import olefile, cabarchive, subprocess
-msi = "mausVoice_0.1.6_x64_en-US.msi"
+python3 check-installer.py resume-build-1/msi/mausVoice_0.1.6_x64_en-US.msi
+```
+
+`check-installer.py` is this file, saved beside the download:
+
+```python
+import cabarchive
+import olefile
+import subprocess
+import sys
+import tempfile
+
+msi = sys.argv[1]
+if not olefile.isOleFile(msi):
+    sys.exit(f"{msi} is not an MSI. The streams live in the MSI, not the setup exe.")
 ole = olefile.OleFileIO(msi)
 big = max(("/".join(e) for e in ole.listdir()), key=lambda n: ole.get_size(n))
 arc = cabarchive.CabArchive(ole.openstream(big).read())
-for name in arc:
-    if arc[name].buf[:2] != b"MZ" or len(arc[name].buf) < 50_000_000:
-        continue
-    open("/tmp/main.exe", "wb").write(arc[name].buf)
-strings = subprocess.run(["strings", "-a", "/tmp/main.exe"], capture_output=True, text=True).stdout
-for needle in ["lifecycle: resume episode", "a session unlock arrived after the keyboard step",
-               "no capture stream is held", "is not present on host",
-               "Native pill overlay restarted after its process exited"]:
-    print("yes" if needle in strings else "NO ", needle)
-PY
+
+# Exactly one entry is the app. Zero matches means the walk found nothing, and a file
+# left by an earlier run would report the previous installer's strings as this one's.
+mains = [
+    name
+    for name in arc
+    if arc[name].buf[:2] == b"MZ" and len(arc[name].buf) > 50_000_000
+]
+if len(mains) != 1:
+    sys.exit(f"expected one app binary in {msi}, found {len(mains)}")
+
+with tempfile.NamedTemporaryFile(suffix=".exe", delete=False) as handle:
+    handle.write(arc[mains[0]].buf)
+    extracted = handle.name
+
+strings = subprocess.run(["strings", "-a", extracted], capture_output=True, text=True).stdout
+missing = [
+    needle
+    for needle in [
+        "lifecycle: resume episode",
+        "a session unlock arrived after the keyboard step",
+        "no capture stream is held",
+        "is not present on host",
+        "Native pill overlay restarted after its process exited",
+    ]
+    if needle not in strings
+]
+for needle in missing:
+    print("NO ", needle)
+sys.exit(1 if missing else 0)
 ```
+
+It exits 0 when every line is present and 1 with the missing ones named. Run it on the
+ARM64 file in `resume-build-arm/msi/` for the ARM64 configuration.
 
 Both installers of run `52198537152` printed `yes` for every line: the x64 `Path` stream is
 59,622,400 bytes and the ARM64 one is 50,916,352. A build that printed `NO` would be a
@@ -307,23 +342,30 @@ the resume.
 
 ## Recording the result
 
-Copy this table into the issue and fill one row per scenario per configuration. The
-checker's exit code is the verdict, so a row is `pass` only when the command exited 0.
+Copy this table into the issue and fill one row per scenario per configuration. A row is
+`pass` only when both of its columns pass, because the checker reads logged step outcomes
+and cannot see a silent feedback tone, a tray menu that did nothing, or a pill that redrew
+in the wrong place.
 
-| Scenario | x64 | ARM64 | Checker command |
-| --- | --- | --- | --- |
-| 1 sleep-resume | | | `--scenario sleep-resume` |
-| 2 hibernation-restore | | | `--scenario hibernation-restore` |
-| 3 repeated-cycles | | | `--scenario repeated-cycles` |
-| 4 sleep-idle | | | `--scenario sleep-idle` |
-| 5 sleep-minimized | | | `--scenario sleep-minimized` |
-| 6 sleep-pill-active | | | `--scenario sleep-pill-active` |
-| 6b pill-killed | | | `--scenario pill-killed` |
-| 6c no-sleep | | | `--scenario no-sleep` |
-| 7 keep-ready-hold | | | `--scenario keep-ready-hold` |
-| 8 lock-unlock | | | `--scenario lock-unlock` |
-| 9 mic-connected | | | `--scenario mic-connected` |
-| 10 device-disconnected | | | `--scenario device-disconnected` |
+| Scenario | x64 checker | x64 post-resume | ARM64 checker | ARM64 post-resume |
+| --- | --- | --- | --- | --- |
+| 1 sleep-resume | | | | |
+| 2 hibernation-restore | | | | |
+| 3 repeated-cycles | | | | |
+| 4 sleep-idle | | | | |
+| 5 sleep-minimized | | | | |
+| 6 sleep-pill-active | | | | |
+| 6b pill-killed | | | | |
+| 6c no-sleep | | | | |
+| 7 keep-ready-hold | | | | |
+| 8 lock-unlock | | | | |
+| 9 mic-connected | | | | |
+| 10 device-disconnected | | | | |
+
+The checker column is `node scripts/verify/check-resume-log.mjs <log> --scenario <name>`,
+which exits 0 or names the rule that failed. The post-resume column is the manual list
+above: hotkey, transcript, feedback tone, dashboard, tray menu, pill and relaunch. Write
+the checker command beside each row so the log it read can be found again.
 
 Scenario 9 has no `audio=ok` expectation, because the audio step reports `skipped` when no
 stream was held, and that is a healthy resume. Run it with the keep-ready hold on and a

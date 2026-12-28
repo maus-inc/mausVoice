@@ -33,13 +33,14 @@ const audioLine = (steps, detail) => {
 const episode = ({
   number = 1,
   signals = "apm_resume",
-  status = "recovered",
+  status,
   steps = "keyboard=ok, audio=skipped, pill=skipped",
   duration = 693,
   audioDetail = "no capture stream is held",
   deviceWarning = false,
-} = {}) =>
-  [
+} = {}) => {
+  const derivedStatus = steps.includes("=failed") ? "degraded" : "recovered";
+  return [
     line(
       "lifecycle",
       `lifecycle: resume episode ${number} starting (${signals})`,
@@ -63,9 +64,10 @@ const episode = ({
     ),
     line(
       "lifecycle",
-      `lifecycle: resume episode ${number} (${signals}) ${status} in ${duration}ms: ${steps}`,
+      `lifecycle: resume episode ${number} (${signals}) ${status ?? derivedStatus} in ${duration}ms: ${steps}`,
     ),
   ].join("\n");
+};
 
 test("a clean episode passes, and its steps and signals are read out", () => {
   const parsed = parseResumeLog(episode({ signals: "apm_resume,display_on" }));
@@ -584,6 +586,24 @@ test("the disconnected-device scenario needs the missing-device reason", () => {
     const run = runChecker([log, "--scenario", "device-disconnected"]);
     assert.equal(run.status, 0, run.stdout);
   });
+
+  for (const text of [busy, gone]) {
+    const parsed = parseResumeLog(text);
+    assert.equal(
+      parsed.episodes[0].summary.status,
+      "degraded",
+      "a failed step means the episode reports degraded",
+    );
+    const strict = checkResumeLog(parsed, {
+      expectedEpisodes: 1,
+      expectedSteps: ["audio=failed"],
+    });
+    assert.deepEqual(
+      strict.problems.map((problem) => problem.rule),
+      ["degraded-episode"],
+      "without allowDegraded the degraded episode is rejected",
+    );
+  }
 });
 
 test("a scenario name that no manifest entry carries is rejected", () => {
