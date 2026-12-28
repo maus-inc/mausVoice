@@ -4,7 +4,13 @@
 // and the clean log is asserted to pass every rule at once.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -491,5 +497,160 @@ test("the helper runs a checker whose path needs encoding", () => {
     assert.match(run.stdout, /resume log ok/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const withLog = (text, run) => {
+  const dir = mkdtempSync(join(tmpdir(), "resume-scenario-"));
+  const log = join(dir, "resume.log");
+  writeFileSync(log, text);
+  try {
+    return run(log, dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+test("a named scenario applies the flags the manifest records", () => {
+  const tenCycles = Array.from({ length: 10 }, (_, index) =>
+    episode({ number: index + 1 }),
+  ).join("\n");
+
+  withLog(episode(), (log) => {
+    const one = runChecker([log, "--scenario", "sleep-resume"]);
+    assert.equal(one.status, 0, one.stderr);
+    assert.match(one.stdout, /resume log ok/);
+
+    const short = runChecker([log, "--scenario", "repeated-cycles"]);
+    assert.equal(short.status, 1, short.stdout);
+    assert.match(short.stdout, /FAIL episode-count/);
+  });
+
+  withLog(tenCycles, (log) => {
+    const ten = runChecker([log, "--scenario", "repeated-cycles"]);
+    assert.equal(ten.status, 0, ten.stderr);
+    assert.match(ten.stdout, /resume log ok \(10 episodes\)/);
+  });
+});
+
+test("a scenario that expects a failed audio step rejects one that worked", () => {
+  const recovered = episode({ steps: "keyboard=ok, audio=ok, pill=skipped" });
+  const failed = episode({ steps: "keyboard=ok, audio=failed, pill=skipped" });
+
+  withLog(recovered, (log) => {
+    const run = runChecker([log, "--scenario", "device-disconnected"]);
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stdout, /audio=failed/);
+  });
+
+  withLog(failed, (log) => {
+    const run = runChecker([log, "--scenario", "device-disconnected"]);
+    assert.equal(run.status, 0, run.stdout);
+  });
+});
+
+test("a scenario name that no manifest entry carries is rejected", () => {
+  withLog(episode(), (log) => {
+    const run = runChecker([log, "--scenario", "sleep-hibernate"]);
+    assert.equal(run.status, 2);
+    assert.match(run.stderr, /--scenario sleep-hibernate is not one/);
+    assert.match(run.stderr, /repeated-cycles/);
+  });
+});
+
+test("--scenario refuses to be combined with flags it already carries", () => {
+  withLog(episode(), (log) => {
+    for (const extra of [
+      ["--expect-episodes", "1"],
+      ["--expect-step", "audio=skipped"],
+      ["--allow-degraded"],
+    ]) {
+      const run = runChecker([log, "--scenario", "sleep-resume", ...extra]);
+      assert.equal(run.status, 2, `for ${JSON.stringify(extra)}`);
+      assert.match(run.stderr, /already carries its flags/);
+    }
+  });
+});
+
+test("the log path is read whether it comes before or after the flags", () => {
+  withLog(episode(), (log) => {
+    const before = runChecker([log, "--scenario", "sleep-resume"]);
+    const after = runChecker(["--scenario", "sleep-resume", log]);
+    assert.equal(before.status, 0, before.stderr);
+    assert.equal(after.status, 0, after.stderr);
+    assert.match(after.stdout, /resume log ok/);
+  });
+});
+
+test("every manifest entry is a complete scenario", () => {
+  const { scenarios } = JSON.parse(
+    readFileSync(
+      fileURLToPath(
+        new URL("../verify/resume-scenarios.json", import.meta.url),
+      ),
+      "utf8",
+    ),
+  );
+
+  const names = scenarios.map((scenario) => scenario.name);
+  assert.equal(new Set(names).size, names.length, "a scenario name repeats");
+
+  for (const name of [
+    "sleep-resume",
+    "hibernation-restore",
+    "repeated-cycles",
+    "sleep-idle",
+    "sleep-minimized",
+    "sleep-pill-active",
+    "keep-ready-hold",
+    "lock-unlock",
+    "mic-connected",
+    "device-disconnected",
+  ]) {
+    assert.ok(names.includes(name), `the issue's scenario ${name} is missing`);
+  }
+
+  for (const scenario of scenarios) {
+    assert.match(
+      scenario.description,
+      /\w/,
+      `${scenario.name} has no description`,
+    );
+    assert.ok(
+      Number.isInteger(scenario.expectEpisodes) && scenario.expectEpisodes >= 0,
+      `${scenario.name} has no episode count`,
+    );
+  }
+});
+
+test("every scenario the procedure names exists in the manifest", () => {
+  const doc = readFileSync(
+    fileURLToPath(
+      new URL(
+        "../../docs/windows-resume-manual-verification.md",
+        import.meta.url,
+      ),
+    ),
+    "utf8",
+  );
+  const { scenarios } = JSON.parse(
+    readFileSync(
+      fileURLToPath(
+        new URL("../verify/resume-scenarios.json", import.meta.url),
+      ),
+      "utf8",
+    ),
+  );
+  const names = new Set(scenarios.map((scenario) => scenario.name));
+  const cited = [...doc.matchAll(/--scenario ([a-z-]+)/g)].map(
+    (match) => match[1],
+  );
+
+  assert.ok(
+    cited.length >= 10,
+    "the procedure cites fewer scenarios than it runs",
+  );
+  for (const name of cited) {
+    assert.ok(names.has(name), `the procedure cites unknown scenario ${name}`);
   }
 });

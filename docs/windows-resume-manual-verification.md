@@ -186,30 +186,29 @@ scenario.
 ## Recording a verdict
 
 Save the launch's log file, run the checker, and attach its output to the issue. One
-command per scenario, with the flags that scenario needs:
+command per scenario, and each names the scenario instead of repeating its flags, because
+`scripts/verify/resume-scenarios.json` holds them:
 
 ```bash
-# scenarios 1, 2, 4, 5, 6 and 9, one wake each
-node scripts/verify/check-resume-log.mjs resume.log --expect-episodes 1
-
-# scenario 3, ten cycles
-node scripts/verify/check-resume-log.mjs resume-ten-cycles.log --expect-episodes 10
-
-# scenario 6b, the pill was killed and a wake has to replace it
-node scripts/verify/check-resume-log.mjs resume-pill-killed.log --expect-episodes 1 --expect-step pill=ok
-
-# scenario 6c, no sleep, so no episode may appear
-node scripts/verify/check-resume-log.mjs resume-no-sleep.log --expect-episodes 0
-
-# scenario 7, the held stream has to survive or reopen
-node scripts/verify/check-resume-log.mjs resume-keep-ready.log --expect-episodes 1 --expect-step audio=ok
-
-# scenario 10, the chosen device is gone, so the audio step has to fail
-node scripts/verify/check-resume-log.mjs resume-device-change.log --expect-episodes 1 --allow-degraded --expect-step audio=failed
+node scripts/verify/check-resume-log.mjs resume.log --scenario sleep-resume
+node scripts/verify/check-resume-log.mjs resume-hibernate.log --scenario hibernation-restore
+node scripts/verify/check-resume-log.mjs resume-ten-cycles.log --scenario repeated-cycles
+node scripts/verify/check-resume-log.mjs resume-idle.log --scenario sleep-idle
+node scripts/verify/check-resume-log.mjs resume-minimized.log --scenario sleep-minimized
+node scripts/verify/check-resume-log.mjs resume-pill-active.log --scenario sleep-pill-active
+node scripts/verify/check-resume-log.mjs resume-pill-killed.log --scenario pill-killed
+node scripts/verify/check-resume-log.mjs resume-no-sleep.log --scenario no-sleep
+node scripts/verify/check-resume-log.mjs resume-keep-ready.log --scenario keep-ready-hold
+node scripts/verify/check-resume-log.mjs resume-lock.log --scenario lock-unlock
+node scripts/verify/check-resume-log.mjs resume-mic.log --scenario mic-connected
+node scripts/verify/check-resume-log.mjs resume-device-change.log --scenario device-disconnected
 ```
 
+`--scenario` and the explicit flags are alternatives. Combining them exits 2 rather than
+letting one silently win. An unknown name exits 2 and lists the names the manifest holds.
+
 Scenario 8 can end in a second episode when the unlock arrives after the first episode
-finished. Run it with `--expect-episodes 1` first. When that reports
+finished. Run it with `--scenario lock-unlock` first. When that reports
 `episode-count: 2 episodes ran`, rerun with `--expect-episodes 2 --json` and read the
 `signals` of the second episode. `session_unlock` there is the late unlock and is
 correct, and any other signal is the defect the folding rule describes.
@@ -225,10 +224,11 @@ position matters: a restart or warning line after the step it should explain doe
 count, because it belongs to whatever ran next. `--json` prints the parsed
 episodes when a failure needs a closer look.
 
-A scenario that expects a degraded episode (scenario 10) needs `--allow-degraded`; every
-other scenario must not pass it. `--allow-degraded` accepts a fully recovered episode
-too, so scenario 10 pairs it with `--expect-step audio=failed`; without that pair the
-checker would pass a run in which the device change never happened.
+A scenario that expects a degraded episode (`device-disconnected`) carries
+`--allow-degraded` in the manifest; every other scenario does not. `--allow-degraded`
+accepts a fully recovered episode too, so `device-disconnected` also requires
+`--expect-step audio=failed`; without that pair the checker would pass a run in which the
+device change never happened.
 
 ## Post-resume checks
 

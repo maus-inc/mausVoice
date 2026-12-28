@@ -328,12 +328,34 @@ export function checkResumeLog(parsed, options = {}) {
 
 const USAGE = `Usage: node scripts/verify/check-resume-log.mjs <log> [options]
 
+  --scenario NAME       apply the flags resume-scenarios.json records for NAME
   --expect-episodes N   fail unless the log holds exactly N episodes
   --expect-step S       fail unless some episode reports step status S,
                         for example --expect-step audio=failed; repeatable
   --allow-degraded      accept an episode that did not recover fully
   --json                print the parsed episodes and problems as JSON
 `;
+
+const SCENARIOS_URL = new URL("./resume-scenarios.json", import.meta.url);
+
+const scenarioNamed = (name) => {
+  const { scenarios } = JSON.parse(readFileSync(SCENARIOS_URL, "utf8"));
+  const scenario = scenarios.find((entry) => entry.name === name);
+  if (!scenario) {
+    return {
+      error: `--scenario ${name} is not one; resume-scenarios.json holds ${scenarios
+        .map((entry) => entry.name)
+        .join(", ")}`,
+    };
+  }
+  return {
+    options: {
+      expectedEpisodes: scenario.expectEpisodes,
+      expectedSteps: scenario.expectSteps ?? [],
+      allowDegraded: scenario.allowDegraded === true,
+    },
+  };
+};
 
 const valuesOf = (args, flag) => {
   const values = [];
@@ -350,8 +372,29 @@ const valuesOf = (args, flag) => {
 
 const STEP_EXPECTATION = /^(keyboard|audio|pill)=(ok|skipped|failed)$/;
 
+const VALUE_FLAGS = new Set([
+  "--scenario",
+  "--expect-episodes",
+  "--expect-step",
+]);
+
+// The path is the first argument that is neither a flag nor a flag's value, so
+// `--scenario repeated-cycles log.txt` reads the log and not the scenario name.
+const pathOf = (args) => {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (VALUE_FLAGS.has(arg)) {
+      index += 1;
+      continue;
+    }
+    if (!arg.startsWith("--")) return arg;
+  }
+  return undefined;
+};
+
 const parseArgs = (args) => {
-  const path = args.find((arg) => !arg.startsWith("--"));
+  const path = pathOf(args);
+  const scenarioAt = args.indexOf("--scenario");
   const expectAt = args.indexOf("--expect-episodes");
   const expectedSteps = valuesOf(args, "--expect-step");
   if (expectedSteps.error) return { error: expectedSteps.error };
@@ -362,6 +405,25 @@ const parseArgs = (args) => {
     return {
       error: `--expect-step takes <subsystem>=<status>, and "${unknownStep}" is not one`,
     };
+  }
+
+  if (scenarioAt !== -1) {
+    const name = args[scenarioAt + 1];
+    if (!name || name.startsWith("--")) {
+      return { error: "--scenario needs a name" };
+    }
+    if (
+      expectAt !== -1 ||
+      expectedSteps.values.length > 0 ||
+      args.includes("--allow-degraded")
+    ) {
+      return {
+        error: `--scenario ${name} already carries its flags; drop the others so one of them is not silently ignored`,
+      };
+    }
+    const scenario = scenarioNamed(name);
+    if (scenario.error) return scenario;
+    return { path, options: scenario.options, asJson: args.includes("--json") };
   }
 
   const options = {

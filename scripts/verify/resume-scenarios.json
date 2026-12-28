@@ -1,0 +1,69 @@
+{
+  "scenarios": [
+    {
+      "name": "sleep-resume",
+      "description": "Normal sleep, then resume.",
+      "expectEpisodes": 1
+    },
+    {
+      "name": "hibernation-restore",
+      "description": "Hibernation, then restore.",
+      "expectEpisodes": 1
+    },
+    {
+      "name": "repeated-cycles",
+      "description": "Ten sleep and resume cycles in a row.",
+      "expectEpisodes": 10
+    },
+    {
+      "name": "sleep-idle",
+      "description": "Sleep while the app sits idle on the dashboard.",
+      "expectEpisodes": 1
+    },
+    {
+      "name": "sleep-minimized",
+      "description": "Sleep while the app is minimised to the tray.",
+      "expectEpisodes": 1
+    },
+    {
+      "name": "sleep-pill-active",
+      "description": "Sleep while the pill is showing.",
+      "expectEpisodes": 1
+    },
+    {
+      "name": "pill-killed",
+      "description": "Sleep with the pill process killed, so a wake has to replace it.",
+      "expectEpisodes": 1,
+      "expectSteps": ["pill=ok"]
+    },
+    {
+      "name": "no-sleep",
+      "description": "A display blink with no sleep, which must not start an episode.",
+      "expectEpisodes": 0
+    },
+    {
+      "name": "keep-ready-hold",
+      "description": "Sleep with the keep-ready hold on, so the stream has to survive or reopen.",
+      "expectEpisodes": 1,
+      "expectSteps": ["audio=ok"]
+    },
+    {
+      "name": "lock-unlock",
+      "description": "Lock, then unlock, without sleeping.",
+      "expectEpisodes": 1
+    },
+    {
+      "name": "mic-connected",
+      "description": "Resume with the configured microphone still connected.",
+      "expectEpisodes": 1,
+      "expectSteps": ["audio=ok"]
+    },
+    {
+      "name": "device-disconnected",
+      "description": "Resume after the configured microphone was disconnected.",
+      "expectEpisodes": 1,
+      "allowDegraded": true,
+      "expectSteps": ["audio=failed"]
+    }
+  ]
+}
