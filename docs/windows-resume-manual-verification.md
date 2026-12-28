@@ -105,7 +105,6 @@ python3 check-installer.py resume-build-1/msi/mausVoice_0.1.6_x64_en-US.msi
 ```python
 import cabarchive
 import olefile
-import subprocess
 import sys
 import tempfile
 
@@ -130,7 +129,9 @@ with tempfile.NamedTemporaryFile(suffix=".exe", delete=False) as handle:
     handle.write(arc[mains[0]].buf)
     extracted = handle.name
 
-strings = subprocess.run(["strings", "-a", extracted], capture_output=True, text=True).stdout
+with open(extracted, "rb") as handle:
+    binary = handle.read()
+
 missing = [
     needle
     for needle in [
@@ -140,7 +141,7 @@ missing = [
         "is not present on host",
         "Native pill overlay restarted after its process exited",
     ]
-    if needle not in strings
+    if needle.encode() not in binary
 ]
 for needle in missing:
     print("NO ", needle)
