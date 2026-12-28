@@ -65,26 +65,30 @@ const ProgressLine = ({
   paused: boolean;
 }) => {
   const intl = useIntl();
-  const bytes = formatTransferBytes(progress, intl);
+  const percent = progress?.percent ?? null;
+  const caption = [
+    percent != null ? `${percent}%` : null,
+    formatTransferBytes(progress, intl),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <Stack spacing={0.5}>
       <LinearProgress
         color={paused ? "warning" : "primary"}
-        variant={progress?.percent != null ? "determinate" : "indeterminate"}
-        value={progress?.percent ?? undefined}
+        variant={percent != null ? "determinate" : "indeterminate"}
+        value={percent ?? undefined}
         aria-label={label}
         sx={{ borderRadius: 999, height: 4 }}
       />
-      {(progress?.percent != null || bytes) && (
+      {caption && (
         <Typography
           variant="caption"
           color={paused ? "warning.main" : "text.secondary"}
           sx={{ fontVariantNumeric: "tabular-nums" }}
         >
-          {[progress?.percent != null ? `${progress.percent}%` : null, bytes]
-            .filter(Boolean)
-            .join(" · ")}
+          {caption}
         </Typography>
       )}
     </Stack>
@@ -148,48 +152,100 @@ const ModelFailureDetails = ({
   );
 };
 
-const statusText = (
+const transferStatusText = (
   presentation: LocalModelPresentation,
-  active: boolean,
-): React.ReactNode => {
+): React.ReactNode | undefined => {
   switch (presentation.kind) {
-    case "unknown":
-      return <FormattedMessage defaultMessage="Checking status..." />;
-    case "not-installed":
-      return active ? (
-        <FormattedMessage defaultMessage="Selected, not installed" />
-      ) : null;
     case "pending":
       return <FormattedMessage defaultMessage="Preparing download..." />;
     case "downloading":
       return <FormattedMessage defaultMessage="Downloading..." />;
     case "paused":
       return <FormattedMessage defaultMessage="Paused" />;
-    case "verifying":
-      return presentation.cause === "download" ? (
-        <FormattedMessage defaultMessage="Checking the download..." />
-      ) : (
-        <FormattedMessage defaultMessage="Checking the model..." />
-      );
-    case "ready":
-      return presentation.active ? (
-        <FormattedMessage defaultMessage="Selected" />
-      ) : (
-        <FormattedMessage defaultMessage="Downloaded" />
-      );
-    case "unchecked":
-      return <FormattedMessage defaultMessage="Not checked yet." />;
-    case "validation-failed":
-      return presentation.runtimeUnavailable ? (
-        <FormattedMessage defaultMessage="The local runtime could not load this model." />
-      ) : (
-        <FormattedMessage defaultMessage="Check failed" />
-      );
     case "download-failed":
       return <FormattedMessage defaultMessage="Download failed" />;
     case "deleting":
       return <FormattedMessage defaultMessage="Deleting..." />;
+    default:
+      return undefined;
   }
+};
+
+type CheckPhasePresentation = Extract<
+  LocalModelPresentation,
+  { kind: "unknown" | "not-installed" | "verifying" }
+>;
+
+type SettledPresentation = Extract<
+  LocalModelPresentation,
+  { kind: "ready" | "unchecked" | "validation-failed" }
+>;
+
+const checkPhaseStatusText = (
+  presentation: CheckPhasePresentation,
+  active: boolean,
+): React.ReactNode => {
+  if (presentation.kind === "unknown") {
+    return <FormattedMessage defaultMessage="Checking status..." />;
+  }
+  if (presentation.kind === "verifying") {
+    return presentation.cause === "download" ? (
+      <FormattedMessage defaultMessage="Checking the download..." />
+    ) : (
+      <FormattedMessage defaultMessage="Checking the model..." />
+    );
+  }
+  return active ? (
+    <FormattedMessage defaultMessage="Selected, not installed" />
+  ) : null;
+};
+
+const settledStatusText = (
+  presentation: SettledPresentation,
+): React.ReactNode => {
+  if (presentation.kind === "ready") {
+    return presentation.active ? (
+      <FormattedMessage defaultMessage="Selected" />
+    ) : (
+      <FormattedMessage defaultMessage="Downloaded" />
+    );
+  }
+  if (presentation.kind === "unchecked") {
+    return <FormattedMessage defaultMessage="Not checked yet." />;
+  }
+  return presentation.runtimeUnavailable ? (
+    <FormattedMessage defaultMessage="The local runtime could not load this model." />
+  ) : (
+    <FormattedMessage defaultMessage="Check failed" />
+  );
+};
+
+const installStatusText = (
+  presentation: LocalModelPresentation,
+  active: boolean,
+): React.ReactNode | undefined => {
+  switch (presentation.kind) {
+    case "unknown":
+    case "not-installed":
+    case "verifying":
+      return checkPhaseStatusText(presentation, active);
+    case "ready":
+    case "unchecked":
+    case "validation-failed":
+      return settledStatusText(presentation);
+    default:
+      return undefined;
+  }
+};
+
+const statusText = (
+  presentation: LocalModelPresentation,
+  active: boolean,
+): React.ReactNode => {
+  const transfer = transferStatusText(presentation);
+  return transfer === undefined
+    ? (installStatusText(presentation, active) ?? null)
+    : transfer;
 };
 
 const fitNote = (fit: ModelFit | null): React.ReactNode => {
@@ -244,16 +300,7 @@ export type ModelRowProps = {
   onDelete: (model: LocalWhisperModel) => void;
 };
 
-const renderActions = ({
-  entry,
-  presentation,
-  onDownload,
-  onPause,
-  onResume,
-  onCancel,
-  onDelete,
-  intl,
-}: Pick<
+type ActionContext = Pick<
   ModelRowProps,
   | "entry"
   | "presentation"
@@ -262,117 +309,346 @@ const renderActions = ({
   | "onResume"
   | "onCancel"
   | "onDelete"
-> & { intl: IntlShape }): React.ReactNode => {
-  const model = entry.id;
-  const modelName = intl.formatMessage(entry.name);
-  const downloadLabel = renderDownloadLabel(presentation.kind);
-  const downloadAction = (
-    <Button
-      size="small"
-      variant="contained"
-      onClick={() => onDownload(model)}
-      aria-label={intl.formatMessage(
-        { defaultMessage: "Download {model}" },
-        { model: modelName },
-      )}
-    >
-      {downloadLabel}
-    </Button>
-  );
-  const cancelAction = (
-    <Button
-      size="small"
-      variant="text"
-      color="inherit"
-      sx={{ color: "text.secondary" }}
-      onClick={() => onCancel(model)}
-      aria-label={intl.formatMessage(
-        { defaultMessage: "Cancel {model} download" },
-        { model: modelName },
-      )}
-    >
-      <FormattedMessage defaultMessage="Cancel" />
-    </Button>
-  );
-  const deleteAction = (
-    <Button
-      size="small"
-      variant="outlined"
-      color="error"
-      startIcon={<Trash2 {...settingGlyphProps} size={16} aria-hidden="true" />}
-      onClick={() => onDelete(model)}
-      aria-label={intl.formatMessage(
-        { defaultMessage: "Delete {model}" },
-        { model: modelName },
-      )}
-    >
-      <FormattedMessage defaultMessage="Delete" />
-    </Button>
-  );
+> & { intl: IntlShape };
 
-  switch (presentation.kind) {
-    case "unknown":
-    case "verifying":
-    case "deleting":
-      return null;
-    case "not-installed":
-      return downloadAction;
+const downloadAction = ({
+  entry,
+  presentation,
+  onDownload,
+  intl,
+}: ActionContext) => (
+  <Button
+    size="small"
+    variant="contained"
+    onClick={() => onDownload(entry.id)}
+    aria-label={intl.formatMessage(
+      { defaultMessage: "Download {model}" },
+      { model: intl.formatMessage(entry.name) },
+    )}
+  >
+    {renderDownloadLabel(presentation.kind)}
+  </Button>
+);
+
+const cancelAction = ({ entry, onCancel, intl }: ActionContext) => (
+  <Button
+    size="small"
+    variant="text"
+    color="inherit"
+    sx={{ color: "text.secondary" }}
+    onClick={() => onCancel(entry.id)}
+    aria-label={intl.formatMessage(
+      { defaultMessage: "Cancel {model} download" },
+      { model: intl.formatMessage(entry.name) },
+    )}
+  >
+    <FormattedMessage defaultMessage="Cancel" />
+  </Button>
+);
+
+const deleteAction = ({ entry, onDelete, intl }: ActionContext) => (
+  <Button
+    size="small"
+    variant="outlined"
+    color="error"
+    startIcon={<Trash2 {...settingGlyphProps} size={16} aria-hidden="true" />}
+    onClick={() => onDelete(entry.id)}
+    aria-label={intl.formatMessage(
+      { defaultMessage: "Delete {model}" },
+      { model: intl.formatMessage(entry.name) },
+    )}
+  >
+    <FormattedMessage defaultMessage="Delete" />
+  </Button>
+);
+
+const TransferButton = ({
+  label,
+  icon,
+  onClick,
+  children,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  children: React.ReactNode;
+}) => (
+  <Button
+    size="small"
+    variant="contained"
+    startIcon={icon}
+    onClick={onClick}
+    aria-label={label}
+  >
+    {children}
+  </Button>
+);
+
+const pauseAction = ({ entry, onPause, intl }: ActionContext) => (
+  <TransferButton
+    label={intl.formatMessage(
+      { defaultMessage: "Pause {model} download" },
+      { model: intl.formatMessage(entry.name) },
+    )}
+    icon={<Pause {...settingGlyphProps} size={16} aria-hidden="true" />}
+    onClick={() => onPause(entry.id)}
+  >
+    <FormattedMessage defaultMessage="Pause" />
+  </TransferButton>
+);
+
+const resumeAction = ({ entry, onResume, intl }: ActionContext) => (
+  <TransferButton
+    label={intl.formatMessage(
+      { defaultMessage: "Resume {model} download" },
+      { model: intl.formatMessage(entry.name) },
+    )}
+    icon={<Play {...settingGlyphProps} size={16} aria-hidden="true" />}
+    onClick={() => onResume(entry.id)}
+  >
+    <FormattedMessage defaultMessage="Resume" />
+  </TransferButton>
+);
+
+const transferActions = (ctx: ActionContext): React.ReactNode => {
+  switch (ctx.presentation.kind) {
     case "pending":
-      return cancelAction;
+      return cancelAction(ctx);
     case "downloading":
       return (
         <>
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={
-              <Pause {...settingGlyphProps} size={16} aria-hidden="true" />
-            }
-            onClick={() => onPause(model)}
-            aria-label={intl.formatMessage(
-              { defaultMessage: "Pause {model} download" },
-              { model: modelName },
-            )}
-          >
-            <FormattedMessage defaultMessage="Pause" />
-          </Button>
-          {cancelAction}
+          {pauseAction(ctx)}
+          {cancelAction(ctx)}
         </>
       );
     case "paused":
       return (
         <>
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={
-              <Play {...settingGlyphProps} size={16} aria-hidden="true" />
-            }
-            onClick={() => onResume(model)}
-            aria-label={intl.formatMessage(
-              { defaultMessage: "Resume {model} download" },
-              { model: modelName },
-            )}
-          >
-            <FormattedMessage defaultMessage="Resume" />
-          </Button>
-          {cancelAction}
+          {resumeAction(ctx)}
+          {cancelAction(ctx)}
         </>
       );
+    default:
+      return null;
+  }
+};
+
+const installedActions = (ctx: ActionContext): React.ReactNode => {
+  switch (ctx.presentation.kind) {
+    case "not-installed":
+    case "download-failed":
+      return downloadAction(ctx);
     case "ready":
     case "unchecked":
-      return deleteAction;
-    case "download-failed":
-      return downloadAction;
+      return deleteAction(ctx);
     case "validation-failed":
       return (
         <>
-          {!presentation.runtimeUnavailable && downloadAction}
-          {deleteAction}
+          {!ctx.presentation.runtimeUnavailable && downloadAction(ctx)}
+          {deleteAction(ctx)}
         </>
       );
+    default:
+      return null;
   }
 };
+
+const renderActions = (ctx: ActionContext): React.ReactNode =>
+  transferActions(ctx) ?? installedActions(ctx);
+
+const rowFlags = (presentation: LocalModelPresentation) => {
+  const transfer =
+    presentation.kind === "downloading" ||
+    presentation.kind === "paused" ||
+    presentation.kind === "pending";
+  const verifying = presentation.kind === "verifying";
+  return {
+    selectable: isLocalModelActionable(presentation),
+    selectedRing: presentation.kind === "ready" && presentation.active,
+    progress:
+      presentation.kind === "downloading" || presentation.kind === "paused"
+        ? presentation.progress
+        : null,
+    showProgress: transfer || verifying,
+    busy: transfer || verifying || presentation.kind === "deleting",
+  };
+};
+
+const ModelRowHeading = ({
+  name,
+  recommended,
+  selectedRing,
+}: {
+  name: string;
+  recommended: boolean;
+  selectedRing: boolean;
+}) => (
+  <Stack
+    direction="row"
+    useFlexGap
+    sx={{ alignItems: "center", gap: 0.75, flexWrap: "wrap" }}
+  >
+    <Typography
+      variant="body1"
+      sx={{ fontWeight: 600, overflowWrap: "anywhere", minWidth: 0 }}
+    >
+      {name}
+    </Typography>
+    {recommended && (
+      <Box
+        component="span"
+        sx={{
+          border: 1,
+          borderColor: "divider",
+          borderRadius: 0.5,
+          px: 0.75,
+          py: 0.125,
+          fontSize: 11,
+          lineHeight: 1.6,
+          color: "text.secondary",
+          whiteSpace: "nowrap",
+        }}
+      >
+        <FormattedMessage defaultMessage="Recommended" />
+      </Box>
+    )}
+    {selectedRing && (
+      <Check
+        size={16}
+        strokeWidth={1.9}
+        aria-hidden="true"
+        style={{ flexShrink: 0 }}
+      />
+    )}
+  </Stack>
+);
+
+const ModelRowFacts = ({
+  languages,
+  acceleration,
+  note,
+  fitLevel,
+  status,
+  showProgress,
+  failure,
+}: {
+  languages: string;
+  acceleration: string;
+  note: React.ReactNode;
+  fitLevel: ModelFit["level"] | undefined;
+  status: React.ReactNode;
+  showProgress: boolean;
+  failure: string | null;
+}) => (
+  <Typography
+    variant="caption"
+    sx={{
+      color: "text.secondary",
+      overflowWrap: "anywhere",
+      display: "flex",
+      alignItems: "center",
+      columnGap: 0.75,
+      rowGap: 0.25,
+      flexWrap: "wrap",
+    }}
+  >
+    <span>{`${languages} · ${acceleration}`}</span>
+    {note && (
+      <Box
+        component="span"
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.5,
+          color: fitLevel === "discouraged" ? "error.main" : "warning.main",
+        }}
+      >
+        <TriangleAlert size={14} strokeWidth={1.9} aria-hidden="true" />
+        {note}
+      </Box>
+    )}
+    {status && !showProgress && !failure && (
+      <Box
+        component="span"
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.5,
+          color: "inherit",
+        }}
+      >
+        <span aria-hidden="true">·</span>
+        {status}
+      </Box>
+    )}
+  </Typography>
+);
+
+const ModelRowIdentity = ({
+  name,
+  description,
+  languages,
+  acceleration,
+  recommended,
+  selectedRing,
+  note,
+  fitLevel,
+  status,
+  showProgress,
+  failure,
+  statusKind,
+  detailsId,
+}: {
+  name: string;
+  description: string;
+  languages: string;
+  acceleration: string;
+  recommended: boolean;
+  selectedRing: boolean;
+  note: React.ReactNode;
+  fitLevel: ModelFit["level"] | undefined;
+  status: React.ReactNode;
+  showProgress: boolean;
+  failure: string | null;
+  statusKind: LocalModelPresentation["kind"];
+  detailsId: string;
+}) => (
+  <Stack spacing={0.25} sx={{ minWidth: 0 }}>
+    <ModelRowHeading
+      name={name}
+      recommended={recommended}
+      selectedRing={selectedRing}
+    />
+    <Typography
+      variant="caption"
+      sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
+    >
+      {description}
+    </Typography>
+    <ModelRowFacts
+      languages={languages}
+      acceleration={acceleration}
+      note={note}
+      fitLevel={fitLevel}
+      status={status}
+      showProgress={showProgress}
+      failure={failure}
+    />
+    {status && (showProgress || failure) && (
+      <Typography
+        variant="caption"
+        sx={{ color: statusColor(failure, statusKind) }}
+      >
+        {status}
+      </Typography>
+    )}
+    {failure && (
+      <Box sx={{ color: "text.secondary" }}>
+        <ModelFailureDetails message={failure} id={detailsId} />
+      </Box>
+    )}
+  </Stack>
+);
 
 /**
  * One catalogue row.
@@ -383,6 +659,53 @@ const renderActions = ({
  * button rather than children, which is what keeps them from selecting the
  * model on the way to their own action.
  */
+const ModelRowSelectTarget = ({
+  selectable,
+  label,
+  onSelect,
+  children,
+}: {
+  selectable: boolean;
+  label: string;
+  onSelect: () => void;
+  children: React.ReactNode;
+}) => {
+  if (!selectable) {
+    return <Box sx={{ flex: 1, minWidth: 0, m: -1, p: 1 }}>{children}</Box>;
+  }
+  return (
+    <Box
+      component="button"
+      type="button"
+      aria-label={label}
+      onClick={onSelect}
+      sx={{
+        appearance: "none",
+        display: "block",
+        flex: 1,
+        minWidth: 0,
+        m: -1,
+        p: 1,
+        border: 0,
+        borderRadius: 0.75,
+        background: "none",
+        font: "inherit",
+        color: "inherit",
+        textAlign: "left",
+        cursor: "pointer",
+        transition: cssTransition("background-color"),
+        "&:hover": { bgcolor: "action.hover" },
+        "&:active": { bgcolor: "action.selected" },
+        "@media (prefers-reduced-motion: reduce)": {
+          transition: "none",
+        },
+      }}
+    >
+      {children}
+    </Box>
+  );
+};
+
 export const ModelRow = ({
   entry,
   presentation,
@@ -401,139 +724,39 @@ export const ModelRow = ({
 }: ModelRowProps) => {
   const intl = useIntl();
   const detailsId = useId();
+  const { selectable, selectedRing, progress, showProgress, busy } =
+    rowFlags(presentation);
 
   const name = intl.formatMessage(entry.name);
-  const description = intl.formatMessage(entry.description);
-  const languages = intl.formatMessage(entry.languages);
-  const acceleration = intl.formatMessage(
-    getModelAcceleration(entry, { gpuAvailable, gpuSelected }),
-  );
-  const selectable = isLocalModelActionable(presentation);
-  const selectedRing = presentation.kind === "ready" && presentation.active;
-  const status = statusText(presentation, active);
-  const note = fitNote(fit);
-  const failure = failureMessage(presentation);
-  const progress =
-    presentation.kind === "downloading" || presentation.kind === "paused"
-      ? presentation.progress
-      : null;
-  const showProgress =
-    presentation.kind === "downloading" ||
-    presentation.kind === "paused" ||
-    presentation.kind === "pending" ||
-    presentation.kind === "verifying";
-  const busy =
-    presentation.kind === "downloading" ||
-    presentation.kind === "paused" ||
-    presentation.kind === "pending" ||
-    presentation.kind === "verifying" ||
-    presentation.kind === "deleting";
+  const actionContext: ActionContext = {
+    entry,
+    presentation,
+    onDownload,
+    onPause,
+    onResume,
+    onCancel,
+    onDelete,
+    intl,
+  };
 
   const identity = (
-    <Stack spacing={0.25} sx={{ minWidth: 0 }}>
-      <Stack
-        direction="row"
-        useFlexGap
-        sx={{ alignItems: "center", gap: 0.75, flexWrap: "wrap" }}
-      >
-        <Typography
-          variant="body1"
-          sx={{ fontWeight: 600, overflowWrap: "anywhere", minWidth: 0 }}
-        >
-          {name}
-        </Typography>
-        {recommended && (
-          <Box
-            component="span"
-            sx={{
-              border: 1,
-              borderColor: "divider",
-              borderRadius: 0.5,
-              px: 0.75,
-              py: 0.125,
-              fontSize: 11,
-              lineHeight: 1.6,
-              color: "text.secondary",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <FormattedMessage defaultMessage="Recommended" />
-          </Box>
-        )}
-        {selectedRing && (
-          <Check
-            size={16}
-            strokeWidth={1.9}
-            aria-hidden="true"
-            style={{ flexShrink: 0 }}
-          />
-        )}
-      </Stack>
-      <Typography
-        variant="caption"
-        sx={{ color: "text.secondary", overflowWrap: "anywhere" }}
-      >
-        {description}
-      </Typography>
-      <Typography
-        variant="caption"
-        sx={{
-          color: "text.secondary",
-          overflowWrap: "anywhere",
-          display: "flex",
-          alignItems: "center",
-          columnGap: 0.75,
-          rowGap: 0.25,
-          flexWrap: "wrap",
-        }}
-      >
-        <span>{`${languages} · ${acceleration}`}</span>
-        {note && (
-          <Box
-            component="span"
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 0.5,
-              color:
-                fit?.level === "discouraged" ? "error.main" : "warning.main",
-            }}
-          >
-            <TriangleAlert size={14} strokeWidth={1.9} aria-hidden="true" />
-            {note}
-          </Box>
-        )}
-        {status && !showProgress && !failure && (
-          <Box
-            component="span"
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 0.5,
-              color: "inherit",
-            }}
-          >
-            <span aria-hidden="true">·</span>
-            {status}
-          </Box>
-        )}
-      </Typography>
-      {status && (showProgress || failure) && (
-        <Typography
-          variant="caption"
-          sx={{
-            color: statusColor(failure, presentation.kind),
-          }}
-        >
-          {status}
-        </Typography>
+    <ModelRowIdentity
+      name={name}
+      description={intl.formatMessage(entry.description)}
+      languages={intl.formatMessage(entry.languages)}
+      acceleration={intl.formatMessage(
+        getModelAcceleration(entry, { gpuAvailable, gpuSelected }),
       )}
-      {failure && (
-        <Box sx={{ color: "text.secondary" }}>
-          <ModelFailureDetails message={failure} id={detailsId} />
-        </Box>
-      )}
-    </Stack>
+      recommended={recommended}
+      selectedRing={selectedRing}
+      note={fitNote(fit)}
+      fitLevel={fit?.level}
+      status={statusText(presentation, active)}
+      showProgress={showProgress}
+      failure={failureMessage(presentation)}
+      statusKind={presentation.kind}
+      detailsId={detailsId}
+    />
   );
 
   return (
@@ -556,42 +779,16 @@ export const ModelRow = ({
           spacing={2}
           sx={{ alignItems: "center", justifyContent: "space-between" }}
         >
-          {selectable ? (
-            <Box
-              component="button"
-              type="button"
-              aria-label={intl.formatMessage(
-                { defaultMessage: "Use {model}" },
-                { model: name },
-              )}
-              onClick={() => onSelect(entry.id)}
-              sx={{
-                appearance: "none",
-                display: "block",
-                flex: 1,
-                minWidth: 0,
-                m: -1,
-                p: 1,
-                border: 0,
-                borderRadius: 0.75,
-                background: "none",
-                font: "inherit",
-                color: "inherit",
-                textAlign: "left",
-                cursor: "pointer",
-                transition: cssTransition("background-color"),
-                "&:hover": { bgcolor: "action.hover" },
-                "&:active": { bgcolor: "action.selected" },
-                "@media (prefers-reduced-motion: reduce)": {
-                  transition: "none",
-                },
-              }}
-            >
-              {identity}
-            </Box>
-          ) : (
-            <Box sx={{ flex: 1, minWidth: 0, m: -1, p: 1 }}>{identity}</Box>
-          )}
+          <ModelRowSelectTarget
+            selectable={selectable}
+            label={intl.formatMessage(
+              { defaultMessage: "Use {model}" },
+              { model: name },
+            )}
+            onSelect={() => onSelect(entry.id)}
+          >
+            {identity}
+          </ModelRowSelectTarget>
 
           <Stack
             direction="row"
@@ -609,16 +806,7 @@ export const ModelRow = ({
               {formatModelSize(entry.size, intl)}
             </Typography>
             <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-              {renderActions({
-                entry,
-                presentation,
-                onDownload,
-                onPause,
-                onResume,
-                onCancel,
-                onDelete,
-                intl,
-              })}
+              {renderActions(actionContext)}
             </Stack>
           </Stack>
         </Stack>

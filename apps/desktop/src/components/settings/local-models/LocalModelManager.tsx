@@ -15,11 +15,13 @@ import {
 import { setPreferredTranscriptionDevice } from "../../../actions/user.actions";
 import {
   isLocalTranscriptionModelSelectable,
+  type LocalTranscriptionModelManagementState,
   type SettingsTranscriptionState,
 } from "../../../state/settings.state";
 import { useAppStore } from "../../../store";
 import { CPU_DEVICE_VALUE } from "../../../types/ai.types";
 import { useSystemCapabilities } from "../../../hooks/system-capabilities.hooks";
+import type { SystemCapabilities } from "../../../types/system-capabilities.types";
 import { resolveLocalModelPresentation } from "../../../utils/local-model-presentation";
 import {
   getHardwareSummary,
@@ -32,7 +34,11 @@ import {
   type LocalWhisperModel,
 } from "../../../utils/local-transcription.utils";
 import { EmptyState } from "../../common/EmptyState";
-import { filterModelCatalogue, LOCAL_MODEL_CATALOGUE } from "./model-catalogue";
+import {
+  filterModelCatalogue,
+  LOCAL_MODEL_CATALOGUE,
+  type LocalModelCatalogueEntry,
+} from "./model-catalogue";
 import { ModelCatalogueHeader } from "./ModelCatalogueHeader";
 import { ModelRow } from "./ModelRow";
 
@@ -55,6 +61,112 @@ const resolveDeviceSelectValue = (
   return transcription.availableDevices[0]?.id ?? CPU_DEVICE_VALUE;
 };
 
+/**
+ * Picks a validated model when the saved one is not usable.
+ *
+ * Only a validated candidate may be chosen automatically. An unchecked model is
+ * selectable by hand so it can be validated, but falling back to one would
+ * validate it, reset the other candidate to unchecked, and let the next pass
+ * pick that one again.
+ */
+const useValidModelFallback = (
+  transcription: SettingsTranscriptionState,
+  activeModel: LocalWhisperModel,
+  statusesLoaded: boolean,
+): void => {
+  useEffect(() => {
+    if (!statusesLoaded) {
+      return;
+    }
+    if (isLocalTranscriptionModelSelectable(transcription, activeModel)) {
+      return;
+    }
+    selectValidLocalTranscriptionFallbackModel().catch((error) => {
+      console.error("Local transcription model fallback failed", error);
+    });
+  }, [transcription, statusesLoaded, activeModel]);
+};
+
+type ModelActions = {
+  onSelect: (model: LocalWhisperModel) => void;
+  onDownload: (model: LocalWhisperModel) => void;
+  onPause: (model: LocalWhisperModel) => void;
+  onResume: (model: LocalWhisperModel) => void;
+  onCancel: (model: LocalWhisperModel) => void;
+  onDelete: (model: LocalWhisperModel) => void;
+};
+
+const useModelActions = (): ModelActions => {
+  const onSelect = useCallback((model: LocalWhisperModel) => {
+    void selectLocalTranscriptionModel(model);
+  }, []);
+  const onDownload = useCallback((model: LocalWhisperModel) => {
+    void downloadLocalTranscriptionModel(model);
+  }, []);
+  const onPause = useCallback((model: LocalWhisperModel) => {
+    void pauseLocalTranscriptionModelDownload(model);
+  }, []);
+  const onResume = useCallback((model: LocalWhisperModel) => {
+    void resumeLocalTranscriptionModelDownload(model);
+  }, []);
+  const onCancel = useCallback((model: LocalWhisperModel) => {
+    void cancelLocalTranscriptionModelDownload(model);
+  }, []);
+  const onDelete = useCallback((model: LocalWhisperModel) => {
+    void deleteLocalTranscriptionModel(model);
+  }, []);
+  return { onSelect, onDownload, onPause, onResume, onCancel, onDelete };
+};
+
+const ModelCatalogueList = ({
+  entries,
+  management,
+  activeModel,
+  capabilities,
+  recommendedModel,
+  compact,
+  gpuAvailable,
+  gpuSelected,
+  actions,
+}: {
+  entries: LocalModelCatalogueEntry[];
+  management: LocalTranscriptionModelManagementState;
+  activeModel: LocalWhisperModel;
+  capabilities: SystemCapabilities | null;
+  recommendedModel: LocalWhisperModel | null;
+  compact: boolean;
+  gpuAvailable: boolean;
+  gpuSelected: boolean;
+  actions: ModelActions;
+}) => (
+  <Stack spacing={1.25} sx={{ width: "100%", minWidth: 0 }}>
+    {entries.map((entry) => {
+      const active = entry.id === activeModel;
+      return (
+        <ModelRow
+          key={entry.id}
+          entry={entry}
+          presentation={resolveLocalModelPresentation({
+            status: management.modelStatuses[entry.id] ?? null,
+            download: management.modelDownloads[entry.id],
+            deleting: Boolean(management.modelDeletes[entry.id]),
+            validating: Boolean(management.modelSelectionValidations[entry.id]),
+            statusesLoaded: management.modelStatusesLoaded,
+            active,
+          })}
+          active={active}
+          fit={capabilities ? getModelFit(capabilities, entry.id) : null}
+          recommended={entry.id === recommendedModel}
+          compact={compact}
+          gpuAvailable={gpuAvailable}
+          gpuSelected={gpuSelected}
+          {...actions}
+        />
+      );
+    })}
+  </Stack>
+);
+
 export type LocalModelManagerProps = {
   /** Tighter rows for the onboarding column. */
   compact?: boolean;
@@ -73,6 +185,7 @@ export const LocalModelManager = ({
   const { capabilities, loading: capabilitiesLoading } =
     useSystemCapabilities(true);
   const [search, setSearch] = useState("");
+  const actions = useModelActions();
 
   const activeModel = normalizeLocalWhisperModel(transcription.modelSize);
   const deviceValue = resolveDeviceSelectValue(transcription);
@@ -89,23 +202,11 @@ export const LocalModelManager = ({
     void refreshLocalTranscriptionModelStatuses();
   }, [transcription.device, activeModel]);
 
-  useEffect(() => {
-    if (!management.modelStatusesLoaded) {
-      return;
-    }
-
-    if (isLocalTranscriptionModelSelectable(transcription, activeModel)) {
-      return;
-    }
-
-    // Only a validated candidate may be chosen automatically. An unchecked
-    // model is selectable by hand so it can be validated, but falling back to
-    // one would validate it, reset the other candidate to unchecked, and let
-    // the next pass pick that one again.
-    selectValidLocalTranscriptionFallbackModel().catch((error) => {
-      console.error("Local transcription model fallback failed", error);
-    });
-  }, [transcription, management.modelStatusesLoaded, activeModel]);
+  useValidModelFallback(
+    transcription,
+    activeModel,
+    management.modelStatusesLoaded,
+  );
 
   const handleDeviceChange = useCallback((device: string) => {
     void setPreferredTranscriptionDevice(device).catch(() => {});
@@ -113,30 +214,6 @@ export const LocalModelManager = ({
 
   const handleSearchChange = useCallback((value: string) => {
     setSearch(value);
-  }, []);
-
-  const handleSelect = useCallback((model: LocalWhisperModel) => {
-    void selectLocalTranscriptionModel(model);
-  }, []);
-
-  const handleDownload = useCallback((model: LocalWhisperModel) => {
-    void downloadLocalTranscriptionModel(model);
-  }, []);
-
-  const handlePause = useCallback((model: LocalWhisperModel) => {
-    void pauseLocalTranscriptionModelDownload(model);
-  }, []);
-
-  const handleResume = useCallback((model: LocalWhisperModel) => {
-    void resumeLocalTranscriptionModelDownload(model);
-  }, []);
-
-  const handleCancel = useCallback((model: LocalWhisperModel) => {
-    void cancelLocalTranscriptionModelDownload(model);
-  }, []);
-
-  const handleDelete = useCallback((model: LocalWhisperModel) => {
-    void deleteLocalTranscriptionModel(model);
   }, []);
 
   const entries = useMemo(
@@ -179,41 +256,17 @@ export const LocalModelManager = ({
           }}
         />
       ) : (
-        <Stack spacing={1.25} sx={{ width: "100%", minWidth: 0 }}>
-          {entries.map((entry) => {
-            const active = entry.id === activeModel;
-            const presentation = resolveLocalModelPresentation({
-              status: management.modelStatuses[entry.id] ?? null,
-              download: management.modelDownloads[entry.id],
-              deleting: Boolean(management.modelDeletes[entry.id]),
-              validating: Boolean(
-                management.modelSelectionValidations[entry.id],
-              ),
-              statusesLoaded: management.modelStatusesLoaded,
-              active,
-            });
-
-            return (
-              <ModelRow
-                key={entry.id}
-                entry={entry}
-                presentation={presentation}
-                active={active}
-                fit={capabilities ? getModelFit(capabilities, entry.id) : null}
-                recommended={entry.id === recommendedModel}
-                compact={compact}
-                gpuAvailable={gpuAvailable}
-                gpuSelected={gpuSelected}
-                onSelect={handleSelect}
-                onDownload={handleDownload}
-                onPause={handlePause}
-                onResume={handleResume}
-                onCancel={handleCancel}
-                onDelete={handleDelete}
-              />
-            );
-          })}
-        </Stack>
+        <ModelCatalogueList
+          entries={entries}
+          management={management}
+          activeModel={activeModel}
+          capabilities={capabilities}
+          recommendedModel={recommendedModel}
+          compact={compact}
+          gpuAvailable={gpuAvailable}
+          gpuSelected={gpuSelected}
+          actions={actions}
+        />
       )}
     </Stack>
   );

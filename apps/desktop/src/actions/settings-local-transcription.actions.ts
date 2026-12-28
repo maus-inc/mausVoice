@@ -5,6 +5,7 @@ import {
   isLocalTranscriptionModelDownloadInProgress,
   type LocalTranscriptionModelStatusMap,
 } from "../state/settings.state";
+import type { LocalSidecarDownloadSnapshot } from "../sidecars/local-transcription.sidecar";
 import { getAppState, produceAppState } from "../store";
 import {
   getLocalTranscriptionSidecarManager,
@@ -228,6 +229,66 @@ export const refreshLocalTranscriptionModelStatuses = async ({
   }
 };
 
+const applyDownloadProgress = (
+  model: LocalWhisperModel,
+  snapshot: LocalSidecarDownloadSnapshot,
+): void => {
+  produceAppState((draft) => {
+    const downloads =
+      draft.settings.aiTranscription.localModelManagement.modelDownloads;
+    if (snapshot.status === "canceled") {
+      delete downloads[model];
+      return;
+    }
+    downloads[model] = snapshot;
+  });
+};
+
+/**
+ * Keeps a failed transfer in the row so the user sees why it stopped.
+ *
+ * Returns true when the bytes had already arrived, because that failure is the
+ * model failing to load, not the transfer failing.
+ */
+const failedSnapshot = (
+  model: LocalWhisperModel,
+  message: string,
+  latest: LocalSidecarDownloadSnapshot | undefined,
+): LocalSidecarDownloadSnapshot => ({
+  jobId: latest?.jobId ?? `failed-${model}`,
+  model,
+  status: "failed",
+  bytesDownloaded: latest?.bytesDownloaded ?? 0,
+  totalBytes: latest?.totalBytes ?? null,
+  progress: latest?.progress ?? null,
+  error: message,
+});
+
+const recordDownloadFailure = (
+  model: LocalWhisperModel,
+  message: string,
+): boolean => {
+  const latestStatus =
+    getAppState().settings.aiTranscription.localModelManagement.modelDownloads[
+      model
+    ]?.status;
+  produceAppState((draft) => {
+    const downloads =
+      draft.settings.aiTranscription.localModelManagement.modelDownloads;
+    const latest = downloads[model];
+    // A completed job did write the bytes. Clearing the snapshot lets the
+    // status refresh report the real verdict instead of a permanent spinner.
+    if (latest?.status === "completed") {
+      delete downloads[model];
+      return;
+    }
+    // Deleting the snapshot here is what made a failed download silently
+    // return to "Download" with no explanation.
+    downloads[model] = failedSnapshot(model, message, latest);
+  });
+  return latestStatus === "completed";
+};
+
 export const downloadLocalTranscriptionModel = async (
   model: LocalWhisperModel,
 ): Promise<void> => {
@@ -254,16 +315,7 @@ export const downloadLocalTranscriptionModel = async (
       model,
       preferGpu,
       onProgress: (snapshot) => {
-        produceAppState((draft) => {
-          if (snapshot.status === "canceled") {
-            delete draft.settings.aiTranscription.localModelManagement
-              .modelDownloads[model];
-          } else {
-            draft.settings.aiTranscription.localModelManagement.modelDownloads[
-              model
-            ] = snapshot;
-          }
-        });
+        applyDownloadProgress(model, snapshot);
       },
     });
 
@@ -286,32 +338,7 @@ export const downloadLocalTranscriptionModel = async (
     }
 
     const message = toErrorMessage(error);
-    const transferCompleted =
-      getAppState().settings.aiTranscription.localModelManagement
-        .modelDownloads[model]?.status === "completed";
-    produceAppState((draft) => {
-      const downloads =
-        draft.settings.aiTranscription.localModelManagement.modelDownloads;
-      const latest = downloads[model];
-      // A completed job did write the bytes, so this failure is the model
-      // failing to load, not the transfer. Clearing the snapshot lets the
-      // status below report the real verdict instead of a permanent spinner.
-      if (latest?.status === "completed") {
-        delete downloads[model];
-        return;
-      }
-      // Keep the failure in the row. Deleting the snapshot here is what made
-      // a failed download silently return to "Download" with no explanation.
-      downloads[model] = {
-        jobId: latest?.jobId ?? `failed-${model}`,
-        model,
-        status: "failed",
-        bytesDownloaded: latest?.bytesDownloaded ?? 0,
-        totalBytes: latest?.totalBytes ?? null,
-        progress: latest?.progress ?? null,
-        error: message,
-      };
-    });
+    const transferCompleted = recordDownloadFailure(model, message);
     await refreshLocalTranscriptionModelStatuses({ showErrors: false });
     showErrorSnackbar(
       transferCompleted
@@ -413,8 +440,9 @@ export const selectLocalTranscriptionModel = async (
   }
 };
 
-export const pauseLocalTranscriptionModelDownload = async (
+const applyTransferControl = async (
   model: LocalWhisperModel,
+  control: "pause" | "cancel",
 ): Promise<void> => {
   const state = getAppState();
   if (getEffectiveTranscriptionMode(state) !== "local") {
@@ -425,55 +453,51 @@ export const pauseLocalTranscriptionModelDownload = async (
   const preferGpu = getPreferGpu(state);
 
   try {
-    const snapshot = await sidecarManager.pauseModelDownload({
-      model,
-      preferGpu,
-    });
-    produceAppState((draft) => {
-      draft.settings.aiTranscription.localModelManagement.modelDownloads[
-        model
-      ] = snapshot;
-    });
+    if (control === "pause") {
+      const snapshot = await sidecarManager.pauseModelDownload({
+        model,
+        preferGpu,
+      });
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.localModelManagement.modelDownloads[
+          model
+        ] = snapshot;
+      });
+      return;
+    }
+    await sidecarManager.cancelModelDownload({ model, preferGpu });
+    activeDownloadAttempts.delete(model);
   } catch (error) {
-    showErrorSnackbar(`Unable to pause download for '${model}': ${error}`);
+    showErrorSnackbar(
+      `Unable to ${control} download for '${model}': ${toErrorMessage(error)}`,
+    );
+  } finally {
+    if (control === "cancel") {
+      produceAppState((draft) => {
+        delete draft.settings.aiTranscription.localModelManagement
+          .modelDownloads[model];
+      });
+      await refreshLocalTranscriptionModelStatuses({ showErrors: false });
+    }
   }
+};
+
+export const pauseLocalTranscriptionModelDownload = async (
+  model: LocalWhisperModel,
+): Promise<void> => {
+  await applyTransferControl(model, "pause");
+};
+
+export const cancelLocalTranscriptionModelDownload = async (
+  model: LocalWhisperModel,
+): Promise<void> => {
+  await applyTransferControl(model, "cancel");
 };
 
 export const resumeLocalTranscriptionModelDownload = async (
   model: LocalWhisperModel,
 ): Promise<void> => {
   await downloadLocalTranscriptionModel(model);
-};
-
-export const cancelLocalTranscriptionModelDownload = async (
-  model: LocalWhisperModel,
-): Promise<void> => {
-  const state = getAppState();
-  if (getEffectiveTranscriptionMode(state) !== "local") {
-    return;
-  }
-
-  const sidecarManager = getLocalTranscriptionSidecarManager();
-  const preferGpu = getPreferGpu(state);
-
-  try {
-    await sidecarManager.cancelModelDownload({
-      model,
-      preferGpu,
-    });
-    activeDownloadAttempts.delete(model);
-  } catch (error) {
-    showErrorSnackbar(
-      `Unable to cancel download for '${model}': ${toErrorMessage(error)}`,
-    );
-  } finally {
-    produceAppState((draft) => {
-      delete draft.settings.aiTranscription.localModelManagement.modelDownloads[
-        model
-      ];
-    });
-    await refreshLocalTranscriptionModelStatuses({ showErrors: false });
-  }
 };
 
 export const deleteLocalTranscriptionModel = async (
