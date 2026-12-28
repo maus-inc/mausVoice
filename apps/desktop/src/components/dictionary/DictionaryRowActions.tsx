@@ -1,4 +1,4 @@
-import { Globe, Trash2 } from "lucide-react";
+import { Globe, Minus } from "lucide-react";
 import { IconButton, Tooltip } from "@mui/material";
 import { FormattedMessage, useIntl } from "react-intl";
 
@@ -48,7 +48,7 @@ export const DictionaryRowActions = ({
       }}
       size="small"
     >
-      <Trash2 size={16} strokeWidth={1.9} />
+      <Minus size={16} strokeWidth={1.9} />
     </IconButton>
   );
 };
