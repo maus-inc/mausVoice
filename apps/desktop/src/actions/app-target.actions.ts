@@ -9,6 +9,7 @@ import { getIntl } from "../i18n";
 import { registerAppTargets } from "../utils/app.utils";
 import { sweepDanglingLocalAssignments } from "../utils/local-style/local-profile-tones.utils";
 import { normalizeAppTargetId } from "../utils/apptarget.utils";
+import type { ManualStyleStartDecision } from "../utils/dictation-style.utils";
 import { resolveManualStyleAtStart } from "../utils/dictation-style.utils";
 import { createMutationQueue } from "../utils/mutation-queue";
 import { getEffectiveStylingMode } from "../utils/feature.utils";
@@ -550,48 +551,40 @@ export const tryRegisterCurrentAppTarget = async (): Promise<
  * flight. Everything after that await reads and writes the store in one turn,
  * so the newer choice is seen and kept.
  */
-export const loadManualStyleForCurrentApp = async (): Promise<void> => {
-  if (getEffectiveStylingMode(getAppState()) !== "manual") return;
-
-  let appTargetId: string;
+const readFocusedAppTargetId = async (): Promise<string | null> => {
   try {
     const appInfo = await invoke<{ appName: string }>("get_current_app_info");
-    appTargetId = normalizeAppTargetId(appInfo.appName?.trim() ?? "");
+    return normalizeAppTargetId(appInfo.appName?.trim() ?? "");
   } catch (error) {
     getLogger().verbose(`Failed to load app style: ${error}`);
-    return;
+    return null;
   }
+};
 
-  const state = getAppState();
-  const userId = getMyEffectiveUserId(state);
-  // A marker left by a previous account on this installation is not this
-  // person's choice, so it must not keep their style instead of the app's. It
-  // is dropped here rather than merely ignored, or it would outlive the account
-  // that wrote it.
-  if (
-    state.local.explicitManualStyleUserId !== userId &&
-    state.local.explicitManualStyleToneId !== null
-  ) {
-    clearExplicitManualStyleChoice();
+/**
+ * The explicit choice this account owns, or nothing. A marker and an adoption
+ * left by a previous account on this installation are dropped rather than
+ * merely ignored, or they would outlive the account that wrote them.
+ */
+const readOwnedManualStyleChoice = (
+  state: AppState,
+): { explicitToneId: string | null; adoptedToneId: string | null } => {
+  if (state.local.explicitManualStyleUserId !== getMyEffectiveUserId(state)) {
+    if (state.local.explicitManualStyleToneId !== null) {
+      clearExplicitManualStyleChoice();
+    }
+    return { explicitToneId: null, adoptedToneId: null };
   }
-  const ownsChoice = state.local.explicitManualStyleUserId === userId;
-  const explicitToneId = ownsChoice
-    ? (state.local.explicitManualStyleToneId ?? null)
-    : null;
-  // An app this choice already reached needs no protection here, and another
-  // app's catch-up must not release it for this one.
-  const alreadySatisfied =
-    state.local.explicitManualStyleSatisfiedAppTargetIds.includes(appTargetId);
-  const adoptedToneId = ownsChoice
-    ? state.local.adoptedManualStyleToneId
-    : null;
-  const decision = resolveManualStyleAtStart({
-    appToneId: getRec(state.appTargetById, appTargetId)?.toneId ?? null,
-    activeToneIds: getActiveManualToneIds(state),
-    liveToneId: getManuallySelectedToneId(state),
-    explicitToneId: alreadySatisfied ? null : explicitToneId,
-    adoptedToneId: alreadySatisfied ? null : adoptedToneId,
-  });
+  return {
+    explicitToneId: state.local.explicitManualStyleToneId ?? null,
+    adoptedToneId: state.local.adoptedManualStyleToneId,
+  };
+};
+
+const applyManualStyleStartDecision = async (
+  appTargetId: string,
+  decision: ManualStyleStartDecision,
+): Promise<void> => {
   if (decision.kind === "keep") {
     if (decision.satisfied) {
       markExplicitManualStyleSatisfiedForApp(appTargetId);
@@ -601,14 +594,39 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
     return;
   }
   try {
-    const source = decision.kind === "adopt" ? "adopted" : "restored";
-    await setSelectedToneId(decision.toneId, undefined, source);
+    await setSelectedToneId(
+      decision.toneId,
+      undefined,
+      decision.kind === "adopt" ? "adopted" : "restored",
+    );
   } catch (error) {
     // Only the preference write failed, so the take still starts. The failed
     // write re-reads the row, which can put the stored selection back; either
     // way a preference that did not save is not a reason to fail a recording.
     getLogger().verbose(`Failed to settle the style at start: ${error}`);
   }
+};
+
+export const loadManualStyleForCurrentApp = async (): Promise<void> => {
+  if (getEffectiveStylingMode(getAppState()) !== "manual") return;
+
+  const appTargetId = await readFocusedAppTargetId();
+  if (appTargetId === null) return;
+
+  const state = getAppState();
+  const { explicitToneId, adoptedToneId } = readOwnedManualStyleChoice(state);
+  // An app this choice already reached needs no protection here, and another
+  // app's catch-up must not release it for this one.
+  const alreadySatisfied =
+    state.local.explicitManualStyleSatisfiedAppTargetIds.includes(appTargetId);
+  const decision = resolveManualStyleAtStart({
+    appToneId: getRec(state.appTargetById, appTargetId)?.toneId ?? null,
+    activeToneIds: getActiveManualToneIds(state),
+    liveToneId: getManuallySelectedToneId(state),
+    explicitToneId: alreadySatisfied ? null : explicitToneId,
+    adoptedToneId: alreadySatisfied ? null : adoptedToneId,
+  });
+  await applyManualStyleStartDecision(appTargetId, decision);
 };
 
 /**

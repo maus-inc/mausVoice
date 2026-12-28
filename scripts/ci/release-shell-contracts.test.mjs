@@ -164,6 +164,49 @@ const readStepKey = (current, line) => {
 // The release workflow pins structure by convention (steps are `- name:`
 // entries with an optional `shell:` and a `run: |` block), so a line scanner
 // is enough and keeps this test dependency-free.
+const readStepHead = (line) => {
+  const named = line.match(/^\s*-\s+name:\s*(.+?)\s*$/);
+  if (named) return { name: named[1], unnamed: null };
+  const unnamed = line.match(/^\s*-\s+(uses:\s*(\S+)|run:\s*(\S.*?))\s*$/);
+  if (!unnamed) return null;
+  return {
+    name: `unnamed<${(unnamed[2] ?? unnamed[3]).slice(0, 40)}>`,
+    unnamed,
+  };
+};
+
+/**
+ * Fill in a step written as `- uses:` or `- run:` with no name, and return the
+ * index the scan must resume from. A `run: |` written on the dash line owns the
+ * block under it, so the body is collected here rather than by the key scan.
+ */
+const applyUnnamedStep = (lines, index, current, unnamed) => {
+  if (unnamed[2] !== undefined) {
+    current.uses = unnamed[2];
+    return index;
+  }
+  if (!/^[|>][+-]?\s*$/.test(unnamed[3])) {
+    current.run.push(unnamed[3]);
+    return index;
+  }
+  const dashIndent = lines[index].match(/^(\s*)/)[1].length;
+  const block = collectIndentedBlock(lines, index + 1, dashIndent + 2);
+  current.run.push(...block.body);
+  return block.next - 1;
+};
+
+/** A `-` list item that starts a step, named or not. */
+const startStep = (head) => ({
+  name: head.name,
+  shell: null,
+  shells: [],
+  run: [],
+  inputs: [],
+  uses: null,
+  if: null,
+  workingDirectory: null,
+});
+
 const extractSteps = (workflowText) => {
   const lines = workflowText.split("\n");
   /** @type {{ name: string, uses: string | null, shell: string | null, shells: string[], run: string[],
@@ -173,42 +216,17 @@ const extractSteps = (workflowText) => {
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    const stepMatch = line.match(/^\s*-\s+name:\s*(.+?)\s*$/);
-    // A step is a list item, not necessarily a named one. `- uses:` and `- run:` start a
-    // step too, and requiring `- name:` meant an unnamed step before the verdict was
-    // invisible to every ordering assertion here: measured before this change, adding
-    // `- run: ./evil.sh` ahead of the verdict left the suite green. The synthesised name
-    // keeps the record shape and says where it came from, so a failure message still
-    // points at something a reader can find.
-    const unnamed = stepMatch
-      ? null
-      : line.match(/^\s*-\s+(uses:\s*(\S+)|run:\s*(\S.*?))\s*$/);
-    if (stepMatch || unnamed) {
+    // A step is a list item, not necessarily a named one. `- uses:` and `- run:`
+    // start a step too, and requiring `- name:` once made an unnamed step ahead of
+    // the verdict invisible to every ordering assertion here. `readStepHead`
+    // synthesises a name for those, so a failure message points at something a
+    // reader can find.
+    const head = readStepHead(line);
+    if (head) {
       if (current) steps.push(current);
-      current = {
-        name: stepMatch
-          ? stepMatch[1]
-          : `unnamed<${(unnamed[2] ?? unnamed[3]).slice(0, 40)}>`,
-        shell: null,
-        shells: [],
-        run: [],
-        inputs: [],
-        uses: null,
-        if: null,
-        workingDirectory: null,
-      };
-      if (unnamed) {
-        if (unnamed[2] !== undefined) {
-          current.uses = unnamed[2];
-        } else if (/^[|>][+-]?\s*$/.test(unnamed[3])) {
-          const dashIndent = line.match(/^(\s*)/)[1].length;
-          const block = collectIndentedBlock(lines, index + 1, dashIndent + 2);
-          current.run.push(...block.body);
-          index = block.next - 1;
-        } else {
-          current.run.push(unnamed[3]);
-        }
-      }
+      current = startStep(head);
+      if (head.unnamed)
+        index = applyUnnamedStep(lines, index, current, head.unnamed);
       continue;
     }
     if (!current) continue;

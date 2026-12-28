@@ -1502,6 +1502,23 @@ describe("Gemini Files API edge cases", () => {
    * -- to tell two files apart, or to prove a slow one is polled -- passes that
    * id here rather than re-declaring the handshake to get a different one.
    */
+  const resumableStartResponse = () =>
+    new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "x-goog-upload-url": "https://upload.example.com/resumable" },
+    });
+
+  const uploadedFileResponse = (fileUri: string) =>
+    jsonResponse({
+      file: {
+        uri: `https://generativelanguage.googleapis.com/v1beta/files/${fileUri}`,
+        mimeType: "audio/wav",
+      },
+    });
+
+  const inlineAnswerResponse = (text = "ok") =>
+    jsonResponse({ candidates: [{ content: { parts: [{ text }] } }] });
+
   const filesApiFetch = ({
     fileUri = "abc",
     pollState,
@@ -1521,24 +1538,10 @@ describe("Gemini Files API edge cases", () => {
     let pollCount = 0;
     return vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       if (url.includes("/upload/v1beta/files") && init?.method === "POST") {
-        return Promise.resolve(
-          new Response(JSON.stringify({}), {
-            status: 200,
-            headers: {
-              "x-goog-upload-url": "https://upload.example.com/resumable",
-            },
-          }),
-        );
+        return Promise.resolve(resumableStartResponse());
       }
       if (url.includes("upload.example.com")) {
-        return Promise.resolve(
-          jsonResponse({
-            file: {
-              uri: `https://generativelanguage.googleapis.com${filePath}`,
-              mimeType: "audio/wav",
-            },
-          }),
-        );
+        return Promise.resolve(uploadedFileResponse(fileUri));
       }
       if (url.includes(filePath) && (init?.method === "GET" || !init?.method)) {
         pollCount += 1;
@@ -1551,11 +1554,7 @@ describe("Gemini Files API edge cases", () => {
           ? deleteHandler(init)
           : Promise.resolve(new Response(null, { status: 200 }));
       }
-      return Promise.resolve(
-        jsonResponse({
-          candidates: [{ content: { parts: [{ text: fallbackText }] } }],
-        }),
-      );
+      return Promise.resolve(inlineAnswerResponse(fallbackText));
     });
   };
 
@@ -1627,41 +1626,24 @@ describe("Gemini Files API edge cases", () => {
     // same outcome much later, so the poll gives up on the first answer and the
     // Files path falls back immediately.
     let polls = 0;
+    const deniedPath = "/v1beta/files/denied";
     const customFetch = vi
       .fn()
       .mockImplementation((url: string, init?: RequestInit) => {
-        if (url.includes("/upload/v1beta/files") && init?.method === "POST") {
-          return Promise.resolve(
-            new Response(JSON.stringify({}), {
-              status: 200,
-              headers: {
-                "x-goog-upload-url": "https://upload.example.com/resumable",
-              },
-            }),
-          );
+        if (url.includes("/upload/v1beta/files")) {
+          return Promise.resolve(resumableStartResponse());
         }
         if (url.includes("upload.example.com")) {
-          return Promise.resolve(
-            jsonResponse({
-              file: {
-                uri: "https://generativelanguage.googleapis.com/v1beta/files/denied",
-                mimeType: "audio/wav",
-              },
-            }),
-          );
+          return Promise.resolve(uploadedFileResponse("denied"));
         }
-        if (url.includes("/v1beta/files/denied") && init?.method === "GET") {
+        if (url.includes(deniedPath) && init?.method === "DELETE") {
+          return Promise.resolve(new Response(null, { status: 200 }));
+        }
+        if (url.includes(deniedPath)) {
           polls += 1;
           return Promise.resolve(new Response("forbidden", { status: 403 }));
         }
-        if (url.includes("/v1beta/files/denied") && init?.method === "DELETE") {
-          return Promise.resolve(new Response(null, { status: 200 }));
-        }
-        return Promise.resolve(
-          jsonResponse({
-            candidates: [{ content: { parts: [{ text: "inline" }] } }],
-          }),
-        );
+        return Promise.resolve(inlineAnswerResponse("inline"));
       });
 
     await expect(
