@@ -112,7 +112,11 @@ describe("tauri.conf.json main window sizing contracts", () => {
   const mainWindow = conf.app?.windows?.[0] ?? {};
 
   it("keeps the title-bar wordmark visible at the configured minimum window size across all platforms", () => {
-    expect(mainWindow.minWidth).toBe(800);
+    // Microsoft asks for a minimum width of at most 500 epx so the narrower
+    // snap zones accept the window. The bar must still read at that floor, so
+    // the number is bounded rather than pinned: raising it above the floor
+    // fails here, and lowering it under the wordmark threshold fails below.
+    expect(mainWindow.minWidth).toBeLessThanOrEqual(500);
     expect(mainWindow.minHeight).toBe(600);
     for (const platform of ["windows", "linux", "macos"] as const) {
       expect(isWordmarkHidden(mainWindow.minWidth ?? null, platform)).toBe(
