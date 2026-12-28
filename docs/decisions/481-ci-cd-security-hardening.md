@@ -205,6 +205,8 @@ took its place. Two things moved with it.
   workflow's own resolution shell against each base, so a future branch rename
   fails the suite instead of silently restoring the retired fallback.
 
-Consequence: PR #576 still targets `arena/0.1.6-consolidation`, so it no longer
-sits behind a protected branch. The pull request was not retargeted, closed, or
-merged by this change. The branch itself was not deleted.
+Consequence: PR #576 targeted `arena/0.1.6-consolidation` when the ruleset
+moved, so it sat outside protection for part of the day. The human retargeted it
+to `0.1.6` at 2026-12-28T16:09:50Z and it is covered again. The retired branch no
+longer exists on the remote, and the repository API returns 404 for it on
+2026-12-28. No open pull request targets it.
