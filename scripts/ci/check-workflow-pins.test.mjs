@@ -54,7 +54,6 @@ deploy-pages actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 v5 no
 upload-pages-artifact actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa v3 composite
 pnpm-action-setup pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 v5 node24
 rust-cache Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c v2 node24
-setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 v2 node24
 rust-toolchain dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c stable composite
 action-gh-release softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 v3.0.5 node24
 dependency-review actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec v5.0.1 node24
@@ -238,6 +237,18 @@ describe("GitHub Actions pin guard", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("does not install unused Bun in pnpm-only build and release workflows", () => {
+    const bunSetup = pins.filter((p) =>
+      p.pin?.startsWith("oven-sh/setup-bun@"),
+    );
+    assert.deepEqual(
+      bunSetup.map((p) => `${p.file}:${p.line} ${p.pin}`),
+      [],
+      "these workflows install dependencies with pnpm and contain no Bun commands; " +
+        "do not provision Bun unless a workflow starts invoking it",
+    );
   });
 
   it("only allows verified node24 or composite pins", () => {

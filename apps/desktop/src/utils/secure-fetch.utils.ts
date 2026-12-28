@@ -495,6 +495,7 @@ const invokeHttpRequest = async (
   input: RequestInfo | URL,
   init?: RequestInit,
   apiKeyId?: string,
+  requestScopeId?: string,
 ): Promise<Response> => {
   const request = new Request(input, init);
   const bodyBase64 =
@@ -522,6 +523,7 @@ const invokeHttpRequest = async (
     // Tauri command arguments use camelCase at the JavaScript boundary;
     // `apiKeyId` binds the Rust command's `api_key_id` parameter.
     ...(apiKeyId ? { apiKeyId } : {}),
+    ...(requestScopeId ? { requestScopeId } : {}),
   };
   // Tauri's invoke() rejects with a raw string on serialization or
   // command errors, which erases stack traces and prevents instanceof
@@ -623,6 +625,12 @@ export const secureFetch: typeof globalThis.fetch = async (input, init) => {
  * user-selected HTTPS hosts without weakening CSP or plugin-http to https://*.
  */
 export const createOpenAICompatibleFetch =
-  (apiKeyId: string): typeof globalThis.fetch =>
+  (apiKeyId: string, requestScopeId?: string | null): typeof globalThis.fetch =>
   (input, init) =>
-    invokeHttpRequest("openai_compatible_http_request", input, init, apiKeyId);
+    invokeHttpRequest(
+      "openai_compatible_http_request",
+      input,
+      init,
+      apiKeyId,
+      requestScopeId ?? undefined,
+    );

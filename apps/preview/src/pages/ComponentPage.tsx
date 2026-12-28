@@ -13,6 +13,7 @@ import {
   type ChipProps,
 } from "@mui/material";
 import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Link, useParams } from "react-router-dom";
 import { SpecEditor } from "../components/spec-editor";
 import { DEMOS } from "../demos/index";
@@ -124,7 +125,9 @@ export const ComponentPage = () => {
             }}
           >
             <Box className="preview-markdown">
-              <ReactMarkdown>{specMarkdown(entry.id)}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {specMarkdown(entry.id)}
+              </ReactMarkdown>
             </Box>
           </Paper>
         </Grid>

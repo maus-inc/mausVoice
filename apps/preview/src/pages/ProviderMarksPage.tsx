@@ -93,6 +93,22 @@ const KEYS: SettingsApiKey[] = [
     provider: "xai",
     createdAt: "2026-01-08T00:00:00.000Z",
   },
+  {
+    id: "k-soniox",
+    name: "Soniox key",
+    provider: "soniox",
+    createdAt: "2026-01-09T00:00:00.000Z",
+    keyFull: "soniox_fixture_key",
+    keySuffix: "8d21",
+  },
+  {
+    id: "k-speechmatics",
+    name: "Speechmatics key",
+    provider: "speechmatics",
+    createdAt: "2026-01-10T00:00:00.000Z",
+    keyFull: "sm_fixture_key",
+    keySuffix: "62ae",
+  },
 ];
 
 const seed = () => {

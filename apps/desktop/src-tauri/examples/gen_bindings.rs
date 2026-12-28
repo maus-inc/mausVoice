@@ -87,6 +87,7 @@ fn main() {
         paired_remote_device_upsert,
         paste,
         private_http_request,
+        openai_compatible_create_request_scope,
         openai_compatible_http_request,
         discard_recording,
         force_stop_recording,
