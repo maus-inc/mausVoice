@@ -17,33 +17,38 @@ Vendored SVG in `apps/desktop/src/assets/provider-logos/`, generated into
 hot-linked: the Tauri CSP allows `img-src 'self' asset: data: blob:` only, and a
 remote fetch would tell a third party that settings were opened.
 
-Three kinds of mark, one rule each:
+Three kinds of mark, one rule each. The list below is read from the vendored
+files when this spec is generated, so it cannot drift from the artwork:
 
-| Kind            | Providers                                                               | Rule                                                         |
-| --------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Colour          | AssemblyAI, Azure, Cerebras, Claude, DeepSeek, Gemini, Groq, OpenRouter | drawn exactly as published, one file for both schemes        |
-| Ink             | Deepgram, ElevenLabs, Ollama, OpenAI, xAI                               | `currentColor`, so the mark follows the surrounding text ink |
-| Per-scheme pair | Gladia (navy / white), OpenRouter on onyx (`-mono`)                     | one file per surface                                         |
+- **Colour marks**: `azure`, `cerebras`, `claude`, `deepseek`, `gemini`, `groq`. Drawn exactly as published, one file for both schemes.
+- **Ink marks**: `assemblyai`, `deepgram`, `elevenlabs`, `ollama`, `openai`, `soniox`, `xai`. Drawn in `currentColor`, so the mark follows the surrounding text ink.
+- **Per-scheme pairs**: `gladia` with `gladia-dark`, `openrouter` with `openrouter-mono`, `speechmatics` with `speechmatics-dark`. The base file on light, the `-dark` or `-mono` sibling on onyx.
 
 A mark is never recoloured, tinted with the app palette, put on a coloured chip,
-outlined, rotated or stretched. Three providers — Aldea, Speaches, OpenAI
-compatible — have no verifiable published mark and render nothing.
+outlined, rotated or stretched. A provider with no verifiable published mark
+renders nothing, and the name beside it carries the identity; the asset README
+records which providers those are and why.
 
 ## Contrast
 
 Colour marks clear the 3:1 floor for a non-text graphic on the surface they are
-drawn on, measured by `ProviderLogo.test.tsx`:
+drawn on, measured by `ProviderLogo.test.tsx`. Ratios below are computed from
+the same fills at generation time; a paired file is measured only on the surface
+its sibling does not cover, because that is the surface it is used on.
 
-| Mark       | Fill      | White `#FFFFFF` | Onyx `#161617`                  |
-| ---------- | --------- | --------------- | ------------------------------- |
-| Azure      | `#0089D6` | 3.78            | 4.78                            |
-| Cerebras   | `#f15a29` | 3.37            | 5.37                            |
-| Claude     | `#d97757` | 3.12            | 5.79                            |
-| DeepSeek   | `#4d6bfe` | 4.33            | 4.18                            |
-| Gemini     | `#3186FF` | 3.51            | 5.15                            |
-| Groq       | `#F55036` | 3.45            | 5.24                            |
-| OpenRouter | `#7624f4` | 6.31            | 2.87 → onyx uses the mono mark  |
-| Gladia     | `#141A2A` | 17.34           | 1.04 → onyx uses the white mark |
+| Mark file               | Measured                                                 |
+| ----------------------- | -------------------------------------------------------- |
+| `azure.svg`             | `#0089D6` on `#FFFFFF` 3.78; `#0089D6` on `#161617` 4.78 |
+| `cerebras.svg`          | `#f15a29` on `#FFFFFF` 3.37; `#f15a29` on `#161617` 5.37 |
+| `claude.svg`            | `#d97757` on `#FFFFFF` 3.12; `#d97757` on `#161617` 5.79 |
+| `deepseek.svg`          | `#4d6bfe` on `#FFFFFF` 4.33; `#4d6bfe` on `#161617` 4.18 |
+| `gemini.svg`            | `#3186FF` on `#FFFFFF` 3.51; `#3186FF` on `#161617` 5.15 |
+| `gladia-dark.svg`       | `#FFFFFF` on `#161617` 18.08                             |
+| `gladia.svg`            | `#141A2A` on `#FFFFFF` 17.34                             |
+| `groq.svg`              | `#F55036` on `#FFFFFF` 3.45; `#F55036` on `#161617` 5.24 |
+| `openrouter.svg`        | `#7624f4` on `#FFFFFF` 6.31                              |
+| `speechmatics-dark.svg` | `#FFFFFF` on `#161617` 18.08                             |
+| `speechmatics.svg`      | `#0d3c48` on `#FFFFFF` 11.95                             |
 
 ## Sizes
 

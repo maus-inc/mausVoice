@@ -28,10 +28,12 @@ import { CopyableCommand } from "@desktop/components/common/CopyableCommand";
 import { EditTypography } from "@desktop/components/common/EditTypography";
 import { ListTile } from "@desktop/components/common/ListTile";
 import { Logo } from "@desktop/components/common/Logo";
+import { getProviderDisplayName } from "@desktop/components/settings/api-key-provider-config";
 import {
   hasProviderLogo,
   ProviderLogo,
 } from "@desktop/components/common/provider-logos/ProviderLogo";
+import { API_KEY_PROVIDERS, type ApiKeyProvider } from "@maus-inc/types";
 import { LogoWithText } from "@desktop/components/common/LogoWithText";
 import { OverflowTypography } from "@desktop/components/common/OverflowTypography";
 import { TypographyWithMore } from "@desktop/components/common/TypographyWithMore";
@@ -361,51 +363,25 @@ export const LogoDemo = () => (
   </DemoSection>
 );
 
-/** Providers the app can store, in the order `API_KEY_PROVIDERS` lists them. */
-const PROVIDERS = [
-  "groq",
-  "openai",
-  "aldea",
-  "assemblyai",
-  "elevenlabs",
-  "deepgram",
-  "gladia",
-  "openrouter",
-  "ollama",
-  "openai-compatible",
-  "azure",
-  "deepseek",
-  "gemini",
-  "claude",
-  "cerebras",
-  "speaches",
-  "xai",
-] as const;
+/**
+ * Every provider the app can store, straight from the type package.
+ *
+ * This was a hand-copied array. It still claimed to be "in the order
+ * `API_KEY_PROVIDERS` lists them" while missing the three providers added for
+ * realtime streaming, so the demo showed a shorter list than settings did.
+ */
+const PROVIDERS = API_KEY_PROVIDERS;
 
-/** The name the app shows for a provider, for where the demo needs a label. */
-const PROVIDER_NAMES: Record<(typeof PROVIDERS)[number], string> = {
-  groq: "Groq",
-  openai: "OpenAI",
-  aldea: "Aldea",
-  assemblyai: "AssemblyAI",
-  elevenlabs: "ElevenLabs",
-  deepgram: "Deepgram",
-  gladia: "Gladia",
-  openrouter: "OpenRouter",
-  ollama: "Ollama",
-  "openai-compatible": "OpenAI Compatible",
-  azure: "Azure",
-  deepseek: "DeepSeek",
-  gemini: "Gemini",
-  claude: "Claude",
-  cerebras: "Cerebras",
-  speaches: "Speaches",
-  xai: "xAI Grok",
-};
+/** The name the app shows, from the config the settings surfaces read. */
+const providerName = (provider: ApiKeyProvider) =>
+  getProviderDisplayName(provider, "transcription") ?? provider;
+
+const MARKLESS = PROVIDERS.filter((provider) => !hasProviderLogo(provider));
+
 export const ProviderLogoDemo = () => (
   <DemoSection
     title="ProviderLogo"
-    hint="Each provider's own mark, as published — never recoloured, never on a chip. The three providers with no verifiable artwork render nothing, and the name beside them carries the identity."
+    hint={`Each provider's own mark, as published, never recoloured and never on a chip. ${MARKLESS.length} providers have no verifiable artwork, so they render nothing and the name beside them carries the identity.`}
   >
     <Matrix>
       <State label="18px · beside the name (as in a key card)">
@@ -420,7 +396,9 @@ export const ProviderLogoDemo = () => (
                   twice. */}
               <ProviderLogo provider={provider} size={18} />
               <Typography variant="caption" sx={{ color: "text.secondary" }}>
-                {hasProviderLogo(provider) ? provider : `${provider} (no mark)`}
+                {hasProviderLogo(provider)
+                  ? providerName(provider)
+                  : `${providerName(provider)} (no mark)`}
               </Typography>
             </Box>
           ))}
@@ -448,7 +426,7 @@ export const ProviderLogoDemo = () => (
               <ProviderLogo
                 provider={provider}
                 size={22}
-                label={PROVIDER_NAMES[provider]}
+                label={providerName(provider)}
               />
             </Box>
           ))}
