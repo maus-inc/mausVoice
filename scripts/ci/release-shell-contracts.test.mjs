@@ -2554,11 +2554,18 @@ describe("trusted policy ref", () => {
       step,
       "secret-scan.yml needs a Resolve the trusted policy ref step before the trusted checkout",
     );
-    assert.match(step, /main\|arena\/0\.1\.6-consolidation/);
+    assert.match(step, /main\|0\.1\.6/);
     assert.match(
       step,
-      /ref=arena\/0\.1\.6-consolidation/,
-      "a stacked PR base is a feature branch; its policy must come from the protected consolidation branch",
+      /ref=0\.1\.6/,
+      "a stacked PR base is a feature branch; its policy must come from the release branch",
+    );
+    assert.doesNotMatch(
+      step,
+      /arena\/0\.1\.6-consolidation/,
+      "the fallback must not name the retired consolidation branch: a deleted ref " +
+        "fails the policy checkout, and every later step then dies on a missing " +
+        "working directory instead of reporting a scan result",
     );
     assert.match(scan, /ref: \$\{\{ steps\.policy\.outputs\.ref \}\}/);
     assert.equal(

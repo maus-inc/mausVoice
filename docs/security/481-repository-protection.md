@@ -8,7 +8,10 @@ idempotently, and `scripts/ci/repo-protection.test.mjs` keeps the JSON honest.
 
 Name: `Protect integration branches` (id `29369366`)
 
-Targets: `refs/heads/main`, `refs/heads/arena/0.1.6-consolidation`
+Targets: `refs/heads/main`, `refs/heads/0.1.6`
+
+Correction (2026-12-28): the integration branch `arena/0.1.6-consolidation` was
+merged into `0.1.6` and deleted, so the ruleset names `0.1.6` instead.
 
 Enforcement: active. Bypass actors: none, so administrators are subject too.
 

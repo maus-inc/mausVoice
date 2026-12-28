@@ -136,7 +136,7 @@ for.
    repository. The cask job now fails closed if `HOMEBREW_TAP_TOKEN` is absent.
 3. Enable the dependency graph in repository settings. The dependency review
    job reads it; without it the check fails rather than skipping.
-4. Repository rulesets protect `main` and `arena/0.1.6-consolidation`. They
+4. Repository rulesets protect `main` and `0.1.6`. They
    require a pull request, one approving review, a code-owner review, approval
    after the last push, resolved threads, and the always-running checks
    `Gitleaks updater-key scan`, `Changed-code audit`, `Review dependency
