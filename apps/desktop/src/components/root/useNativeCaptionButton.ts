@@ -89,28 +89,19 @@ const ROUND = (value: number): number => Math.round(value);
  * Serialises every report sent to the one native overlay.
  *
  * The overlay belongs to the window rather than to a render pass, so an effect
- * that is replaced and a replacement that follows it both write to the same
- * child window. Chaining the commands is what keeps a clear from landing after
- * the rectangle a newer effect already sent.
+ * that is replaced and its replacement both write to the same child window.
+ * Chaining the commands in call order is what keeps a clear from landing after
+ * the rectangle a newer effect already sent, whichever effect sent it.
  */
 let reportTail: Promise<unknown> = Promise.resolve();
 const sendReport = (payload: { rect: unknown }): Promise<unknown> => {
-  const next = reportTail.then(() =>
+  const sent = reportTail.then(() =>
     invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, payload),
   );
-  reportTail = next.catch(() => undefined);
-  return next;
+  reportTail = sent.catch(() => undefined);
+  return sent;
 };
 
-/**
- * Reports the maximize cell's position to the native overlay.
- *
- * The overlay is a real window, so it has to be moved whenever the cell moves,
- * and the cell is anchored to the bar's right edge, so it moves exactly when the
- * bar changes width. One `ResizeObserver` on the bar covers a resize drag, the
- * density change and the wordmark hiding in one place, and the rect is compared
- * before it is sent so a drag does not stream a message per tick.
- */
 export const useMaximizeHitRect = ({
   enabled,
   barRef,
@@ -125,39 +116,12 @@ export const useMaximizeHitRect = ({
     const bar = barRef.current;
     const cell = cellRef.current;
     if (!bar || !cell) return;
-    // Only the newest rectangle waits behind an unsettled one, because a resize
-    // drag changes the rect on every tick and the intermediate positions are
-    // not worth a command each. `wanted` is the newest key the caller asked
-    // for, settled or not, so returning to an older rectangle is a real change
-    // and not a duplicate.
+    // `wanted` is the newest key this effect asked for, settled or not, so a
+    // repeat is dropped and a return to an earlier rectangle is not.
     let wanted: string | null = null;
-    let queued: string | null = null;
-    let busy = false;
-    // Whether the backend is holding a rectangle for this window, which decides
+    // Whether the backend holds a rectangle for this window, which decides
     // whether unmount has anything to clear.
     let placed = false;
-    const flush = () => {
-      if (busy || queued === null) return;
-      const key = queued;
-      const payload = JSON.parse(key) as { rect: unknown };
-      queued = null;
-      busy = true;
-      // A window that closed under the command is not an error worth surfacing:
-      // the overlay it would have moved is gone with it.
-      void sendReport(payload)
-        .then(() => {
-          placed = payload.rect !== null;
-        })
-        .catch(() => {
-          // Forget a report the backend never applied, so the next identical
-          // rectangle is sent again instead of being deduped into silence.
-          if (wanted === key) wanted = null;
-        })
-        .finally(() => {
-          busy = false;
-          flush();
-        });
-    };
     const report = (rect: DOMRect | null) => {
       // A zero-sized cell is one that has not been laid out yet, and an overlay
       // sized to it would be an invisible window that still swallows clicks.
@@ -175,8 +139,17 @@ export const useMaximizeHitRect = ({
       const key = JSON.stringify(payload);
       if (key === wanted) return;
       wanted = key;
-      queued = key;
-      flush();
+      // A window that closed under the command is not an error worth surfacing:
+      // the overlay it would have moved is gone with it. A report the backend
+      // never applied is forgotten, so the next identical one is sent again
+      // instead of being deduped into silence.
+      void sendReport(payload)
+        .then(() => {
+          placed = sized;
+        })
+        .catch(() => {
+          if (wanted === key) wanted = null;
+        });
     };
     report(cell.getBoundingClientRect());
     const observer = new ResizeObserver(() => {

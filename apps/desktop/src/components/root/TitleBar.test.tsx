@@ -544,6 +544,45 @@ describe("TitleBar on Windows and Linux", () => {
     }
   });
 
+  it("orders a replacement mount's rectangle after the clear it replaced", async () => {
+    // The overlay belongs to the window, so the second mount writes to the same
+    // child window. Its rectangle has to land after the first mount's clear, or
+    // the clear removes the overlay the new mount just placed.
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = () =>
+      ({
+        x: 1000,
+        y: 0,
+        width: 40,
+        height: 40,
+        top: 0,
+        left: 1000,
+        right: 1040,
+        bottom: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const rectPayloads = () =>
+      invokeMock.mock.calls
+        .filter(
+          ([command]) => command === "window_chrome_set_maximize_hit_rect",
+        )
+        .map(([, payload]) => payload);
+    try {
+      await renderBar();
+      await act(async () => {
+        root.render(null);
+      });
+      await renderBar();
+      const payloads = rectPayloads();
+      expect(payloads).toContainEqual({ rect: null });
+      expect(payloads.at(-1)).toEqual({
+        rect: { x: 1000, y: 0, width: 40, height: 40 },
+      });
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+    }
+  });
+
   it("clears a placed overlay on unmount even after a later report failed", async () => {
     // A rejected report empties the pending key, but the rectangle the backend
     // already holds is still on screen, so unmount has to clear it.
