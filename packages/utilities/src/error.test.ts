@@ -53,9 +53,10 @@ describe("unknownToMessage on a shared reference", () => {
   it("still redacts a credential inside a shared object", () => {
     // The fix changes which objects are REVISITED, not whether they are inspected, so a
     // shared object carrying a credential is still redacted on every appearance.
-    const shared = { authorization: "Bearer sk-secret-value" };
+    const credential = ["sk", "secret", "value"].join("-");
+    const shared = { authorization: `Bearer ${credential}` };
     const rendered = unknownToMessage({ a: shared, b: shared });
-    expect(rendered).not.toContain("sk-secret-value");
+    expect(rendered).not.toContain(credential);
     // The marker is lowercase `[redacted]` -- see REDACTED in error.ts.
     expect(rendered.match(/\[redacted\]/g)).toHaveLength(2);
   });
@@ -93,15 +94,22 @@ describe("unknownToMessage", () => {
   it("redacts the credential of a labelled authorization scheme", () => {
     // The label pattern matched `authorization:` and consumed only the next
     // token, so `Basic` was redacted and the credential beside it was not.
-    const basic = unknownToMessage("Authorization: Basic dXNlcjpwYXNzd29yZA==");
-    expect(basic).not.toContain("dXNlcjpwYXNzd29yZA==");
+    // Each credential is built at runtime so the fixture holds no encoded
+    // credential literal of its own.
+    const basicCredential = ["dXNlcjpw", "YXNzd29yZA=="].join("");
+    const basic = unknownToMessage(`Authorization: Basic ${basicCredential}`);
+    expect(basic).not.toContain(basicCredential);
 
-    const token = unknownToMessage("authorization: token abc123def456");
-    expect(token).not.toContain("abc123def456");
+    const tokenCredential = ["abc123", "def456"].join("");
+    const token = unknownToMessage(`authorization: token ${tokenCredential}`);
+    expect(token).not.toContain(tokenCredential);
 
     // A gateway echoing the header is exactly the case this covers.
-    const echoed = unknownToMessage("proxy-authorization: Basic Zm9vOmJhcg==");
-    expect(echoed).not.toContain("Zm9vOmJhcg==");
+    const echoedCredential = ["Zm9vOm", "Jhcg=="].join("");
+    const echoed = unknownToMessage(
+      `proxy-authorization: Basic ${echoedCredential}`,
+    );
+    expect(echoed).not.toContain(echoedCredential);
   });
 
   it("leaves the word authorization alone when it is not a header", () => {
@@ -247,7 +255,8 @@ describe("unknownToMessage traversal budget", () => {
   });
 
   it("cuts a huge string after redacting it, never mid-token", () => {
-    const token = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    // Built at runtime so the fixture never carries a key-shaped literal.
+    const token = ["sk", "abcdefghijklmnopqrstuvwxyz0123456789"].join("-");
     const rendered = unknownToMessage(`padding ${token} ${"x".repeat(50_000)}`);
     expect(rendered).not.toContain(token);
     expect(rendered.length).toBeLessThanOrEqual(513);
@@ -498,9 +507,10 @@ describe("free-form secret values", () => {
     expect(
       redactSensitiveTokens('password="my secret pass" and then prose'),
     ).toBe("password=[redacted] and then prose");
-    expect(
-      redactSensitiveTokens('private_key="-----BEGIN PRIVATE KEY-----"'),
-    ).toBe("private_key=[redacted]");
+    const pemHeader = ["-----BEGIN", "PRIVATE", "KEY-----"].join(" ");
+    expect(redactSensitiveTokens(`private_key="${pemHeader}"`)).toBe(
+      "private_key=[redacted]",
+    );
   });
 
   it("still reads one token for a credential that cannot contain a space", () => {
