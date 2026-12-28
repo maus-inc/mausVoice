@@ -3096,6 +3096,10 @@ mod pill_publish_tests {
     }
 
     /// The frame a stalled write left waiting under `key`, if any.
+    ///
+    /// Every caller drives a stalled pipe, which only the unix write path has,
+    /// so Windows would see this as dead code under `-D warnings`.
+    #[cfg(target_os = "linux")]
     fn retained_message(process: &PillProcess, key: &str) -> Option<String> {
         process
             .pipe
