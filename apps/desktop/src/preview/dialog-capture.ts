@@ -245,6 +245,11 @@ const openers: Record<string, () => void> = {
       draft.settings.restoreBackupDialogOpen = true;
     });
   },
+  "create-backup": () => {
+    produceAppState((draft) => {
+      draft.settings.createBackupDialogOpen = true;
+    });
+  },
   "tone-create": () => {
     produceAppState((draft) => {
       draft.toneEditor = {

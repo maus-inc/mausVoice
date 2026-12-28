@@ -699,9 +699,10 @@ Six results that the frames and the tree record:
 ## Settings dialogs opened from the panes (16)
 
 The same packaged run then pressed the row that opens each dialog, captured the
-frame, and read the AT-SPI tree while the dialog was on screen. Every frame here is
-a root capture of a window at 0,0 at 1500 by 1100, checked by trimming the frame
-against black before it was kept. Four frames from the first pass failed that check
+frame, and read the AT-SPI tree while the dialog was on screen. Every frame from that
+run is a root capture of a window at 0,0 at 1500 by 1100, checked by trimming the
+frame against black before it was kept. The eight light frames taken later on the
+simulated desktop are the exception and are described below. Four frames from the first pass failed that check
 because the window sat at 729,450 at 772 by 651, and were captured again. The window
 drifted to 730,450 at full size once more later in the run, which put a capture
 outside the crop, so the window was moved back to 0,0 with `xdotool windowmove`
@@ -710,25 +711,40 @@ frames of one dialog came out identical, the pair was compared with
 `compare -metric AE` and the duplicate deleted rather than kept as evidence of a
 state that never appeared.
 
+Light coverage was completed on the simulated desktop rather than the packaged
+window. `VITE_FLAVOR=preview` served the app on port 1420, which mounts the real
+components against the fake bridge, and each dialog was opened from its own pane by
+clicking the row that opens it: `Hands-free voice activation` then `Configure`,
+`Start phrase` for the expanded row, `Keyboard shortcuts`, `Style hotkeys`,
+`Multi-device` then `Import invite`, `Configure input permissions` on the System
+pane, `Create a backup` and `Restore from a backup`. Frames were taken with
+`Emulation.setDeviceMetricsOverride` at 1280 by 860 with `deviceScaleFactor: 2` and
+`Page.captureScreenshot` in `webp` at quality 90, after the document reported
+`colorScheme: light` and the dialog was on screen. The `create-backup` opener in
+`src/preview/dialog-capture.ts` was added for this pass. Each of the eight frames
+shows the step its dark frame shows, except the two backup flows, whose light frame
+is the first step because the later steps run against a file the preview does not
+have.
+
 | Dialog | Controls the runtime exposes | Frames |
 | --- | --- | --- |
 | Microphone settings | combo `Microphone`, `Refresh devices`, toggles `Keep the microphone ready` and `Stay ready after a dictation`, slider `Audio kept before the press` at 0.5, `Record` which becomes `Finish` while capturing, `Play` disabled until a clip exists, `Close`, `Save changes` disabled with no pending change | [idle](../assets/437-runtime-audit/settings/native-microphone-dark.webp), [recording](../assets/437-runtime-audit/settings/native-microphone-recording-dark.webp), [recorded](../assets/437-runtime-audit/settings/native-microphone-recorded-dark.webp), [playing](../assets/437-runtime-audit/settings/native-microphone-playing-dark.webp), [tone](../assets/437-runtime-audit/settings/native-microphone-tone-dark.webp), [light](../assets/437-runtime-audit/settings/light-microphone.webp) |
 | Audio | toggle `Interaction feedback`, sliders `Pill click volume` at 0.35 and `Dim audio while dictating` at 1.0, two `Close` controls, one in the header and one in the footer | [dark](../assets/437-runtime-audit/settings/native-audio-dark.webp) |
-| Voice activation | rows `Start phrase` ("Hey Maus") and `Stop phrase` ("Stop listening"), toggles `Hands-free voice activation` and `Keep recordings on this device`, `Done` | [dark](../assets/437-runtime-audit/settings/native-handsfree-configure-dark.webp) |
-| Voice activation, phrase expanded | entry `Start phrase`, `Test`, `Record phrase` | [dark](../assets/437-runtime-audit/settings/native-voice-activation-phrase-dark.webp) |
+| Voice activation | rows `Start phrase` ("Hey Maus") and `Stop phrase` ("Stop listening"), toggles `Hands-free voice activation` and `Keep recordings on this device`, `Done` | [dark](../assets/437-runtime-audit/settings/native-handsfree-configure-dark.webp), [light](../assets/437-runtime-audit/settings/light-voice-activation.webp) |
+| Voice activation, phrase expanded | entry `Start phrase`, `Test`, `Record phrase` | [dark](../assets/437-runtime-audit/settings/native-voice-activation-phrase-dark.webp), [light](../assets/437-runtime-audit/settings/light-voice-activation-phrase.webp) |
 | Text insertion options | combos `Default insertion method` reading `Paste (clipboard)` and `Default paste binding` reading `Default (Shift+Insert)`, empty state "No apps registered yet. Start dictating in an app and it will appear here.", `Close` | [dark](../assets/437-runtime-audit/settings/native-text-insertion-dark.webp), [method menu](../assets/437-runtime-audit/settings/native-text-insertion-menu-dark.webp), [simulated typing](../assets/437-runtime-audit/settings/native-text-insertion-simulated-dark.webp), [light](../assets/437-runtime-audit/settings/light-text-insertion.webp) |
-| Keyboard shortcuts | six entries named `<action> Primary shortcut` for Assistant mode, Cancel transcription, Open chat, Add to dictionary, Next writing style and Previous writing style, one `Add another` per row, section heading `Style switching`, `Close` | [dark](../assets/437-runtime-audit/settings/native-hotkey-shortcuts-dark.webp) |
-| Style hotkeys | 14 entries named `Shortcut for <style>` covering Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets, Concise, Notes and the five local styles, `Cancel`, `Save` | [dark](../assets/437-runtime-audit/settings/native-style-hotkeys-dark.webp), [one field mid-edit](../assets/437-runtime-audit/settings/native-style-hotkeys-typed-dark.webp) |
+| Keyboard shortcuts | six entries named `<action> Primary shortcut` for Assistant mode, Cancel transcription, Open chat, Add to dictionary, Next writing style and Previous writing style, one `Add another` per row, section heading `Style switching`, `Close` | [dark](../assets/437-runtime-audit/settings/native-hotkey-shortcuts-dark.webp), [light](../assets/437-runtime-audit/settings/light-keyboard-shortcuts.webp) |
+| Style hotkeys | 14 entries named `Shortcut for <style>` covering Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets, Concise, Notes and the five local styles, `Cancel`, `Save` | [dark](../assets/437-runtime-audit/settings/native-style-hotkeys-dark.webp), [one field mid-edit](../assets/437-runtime-audit/settings/native-style-hotkeys-typed-dark.webp), [light](../assets/437-runtime-audit/settings/light-style-hotkeys.webp) |
 | Diagnostics | `Open logs folder`, two paragraphs on what the bundle includes, sections `Version` (0.1.6), `User` (`local-user-id`), `Processing` (transcription local, post processing none, agent mode none, styling mode manual), `Close`, `Download` | [dark](../assets/437-runtime-audit/settings/native-diagnostics-dark.webp), [light](../assets/437-runtime-audit/settings/light-diagnostics.webp) |
 | AI post processing | empty state "No API keys yet", `Add API key`, then the form with `Key name`, `Provider`, `API key`, and per provider `Base URL`, `API key (optional)` and `Include /v1 path` with `About the /v1 path setting`, mode tabs `API`, `Local`, `Off` | [empty](../assets/437-runtime-audit/settings/native-add-api-key-card-dark.webp), [form](../assets/437-runtime-audit/settings/native-add-api-key-dark.webp), [provider menu](../assets/437-runtime-audit/settings/native-add-api-key-providers-dark.webp), [Ollama](../assets/437-runtime-audit/settings/native-add-api-key-ollama-dark.webp), [OpenAI Compatible](../assets/437-runtime-audit/settings/native-add-api-key-openai-compatible-dark.webp), [Local tab](../assets/437-runtime-audit/settings/native-add-api-key-api-tab-dark.webp), [light empty](../assets/437-runtime-audit/settings/light-add-api-key-card.webp), [light form](../assets/437-runtime-audit/settings/light-add-api-key-form.webp) |
 | Assistant mode | entry `Assistant hotkey`, toggles `Assistant mode` and `Power mode`, `Done`, and the nested `Enable power mode?` confirmation | [dark](../assets/437-runtime-audit/settings/native-assistant-mode-dark.webp), [power confirmation](../assets/437-runtime-audit/settings/native-assistant-power-mode-dark.webp), [light power confirmation](../assets/437-runtime-audit/settings/light-power-mode.webp) |
 | Join the beta channel | `Cancel`, `Join beta`, opened by the `Beta` tab of `Update channel` | [dark](../assets/437-runtime-audit/settings/native-update-channel-beta-confirm-dark.webp), [light](../assets/437-runtime-audit/settings/light-beta-confirm.webp) |
 | Multi-device | toggles `Receive from another device` and `Send to another device`, `Copy invite`, `Import invite`, `Start receiver automatically`, `Receiver port` with `Apply`, `Device ID`, `Connect address`, `Shared secret`, `Add device`, `Close` | [dark](../assets/437-runtime-audit/settings/native-multi-device-dark.webp), [receiver on](../assets/437-runtime-audit/settings/native-multi-device-receive-dark.webp), [both on](../assets/437-runtime-audit/settings/native-multi-device-both-dark.webp), [send blocked](../assets/437-runtime-audit/settings/native-multi-device-send-blocked-dark.webp), [light](../assets/437-runtime-audit/settings/light-multi-device.webp) |
 | Add trusted device | entries `Name`, `Device ID`, `Receiver address`, `Shared secret`, combo `Role` and combo `Platform`, `Cancel`, `Save`, and the validation message the empty save draws | [form](../assets/437-runtime-audit/settings/native-multi-device-add-device-dark.webp), [invalid save](../assets/437-runtime-audit/settings/native-add-device-invalid-dark.webp), [light invalid save](../assets/437-runtime-audit/settings/light-add-device-invalid.webp) |
-| Import pairing invite | entry, `Pair` disabled while the entry is empty, `Cancel` | [dark](../assets/437-runtime-audit/settings/native-import-invite-dark.webp) |
-| Configure input permissions | `Cancel`, `Continue`, body "This requires administrator privileges to configure global input capture (uinput/udev). Continue?" | [confirm](../assets/437-runtime-audit/settings/native-input-permissions-dark.webp), [after Continue](../assets/437-runtime-audit/settings/native-input-permissions-continue-dark.webp) |
-| Create a backup | `Backup password` and `Confirm password` with "At least 8 characters" and "mausVoice cannot recover this password. Without it, the backup cannot be opened.", then "Saving your backup" with `Encrypt the file`, a progress bar and `Stop backup`, then "Backup ready" with the saved path, a counts table, `Show in folder`, `Create another` and `Done` | [passphrase](../assets/437-runtime-audit/settings/create-backup-passphrase-dark.webp), [progress](../assets/437-runtime-audit/settings/create-backup-progress-dark.webp), [done](../assets/437-runtime-audit/settings/create-backup-done-dark.webp) |
-| Restore from a backup | `Choose file`, "Review this backup" with the same counts, "This replaces your current data. It cannot be undone here.", `Type restore to confirm.`, then "Restoring your backup" with `Open the backup`, `Replace your data`, "Cleaning up the file" and `Stop` | [empty](../assets/437-runtime-audit/settings/restore-backup-dark.webp), [file chosen](../assets/437-runtime-audit/settings/restore-backup-filled-dark.webp), [review](../assets/437-runtime-audit/settings/restore-backup-review-dark.webp), [confirm typed](../assets/437-runtime-audit/settings/restore-backup-confirm-typed-dark.webp), [restoring](../assets/437-runtime-audit/settings/restore-backup-restoring-dark.webp), [progress](../assets/437-runtime-audit/settings/restore-backup-progress-dark.webp) |
+| Import pairing invite | entry, `Pair` disabled while the entry is empty, `Cancel` | [dark](../assets/437-runtime-audit/settings/native-import-invite-dark.webp), [light](../assets/437-runtime-audit/settings/light-import-invite.webp) |
+| Configure input permissions | `Cancel`, `Continue`, body "This requires administrator privileges to configure global input capture (uinput/udev). Continue?" | [confirm](../assets/437-runtime-audit/settings/native-input-permissions-dark.webp), [after Continue](../assets/437-runtime-audit/settings/native-input-permissions-continue-dark.webp), [light](../assets/437-runtime-audit/settings/light-input-permissions.webp) |
+| Create a backup | `Backup password` and `Confirm password` with "At least 8 characters" and "mausVoice cannot recover this password. Without it, the backup cannot be opened.", then "Saving your backup" with `Encrypt the file`, a progress bar and `Stop backup`, then "Backup ready" with the saved path, a counts table, `Show in folder`, `Create another` and `Done` | [passphrase](../assets/437-runtime-audit/settings/create-backup-passphrase-dark.webp), [progress](../assets/437-runtime-audit/settings/create-backup-progress-dark.webp), [done](../assets/437-runtime-audit/settings/create-backup-done-dark.webp), [light](../assets/437-runtime-audit/settings/light-create-backup.webp) |
+| Restore from a backup | `Choose file`, "Review this backup" with the same counts, "This replaces your current data. It cannot be undone here.", `Type restore to confirm.`, then "Restoring your backup" with `Open the backup`, `Replace your data`, "Cleaning up the file" and `Stop` | [empty](../assets/437-runtime-audit/settings/restore-backup-dark.webp), [file chosen](../assets/437-runtime-audit/settings/restore-backup-filled-dark.webp), [review](../assets/437-runtime-audit/settings/restore-backup-review-dark.webp), [confirm typed](../assets/437-runtime-audit/settings/restore-backup-confirm-typed-dark.webp), [restoring](../assets/437-runtime-audit/settings/restore-backup-restoring-dark.webp), [progress](../assets/437-runtime-audit/settings/restore-backup-progress-dark.webp), [light](../assets/437-runtime-audit/settings/light-restore-backup.webp) |
 
 The frames and the tree record these results:
 
@@ -802,13 +818,13 @@ The frames and the tree record these results:
   above, byte for byte, but neither was executed. Linux is the only platform with a
   packaged run.
 - The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
-- Eight of the sixteen dialogs have light frames, nine frames because AI post
-  processing has both its empty state and its form. The theme menu at the top left
-  offers `Light`, `Dark` and `System`, and clicking `Light` switched the running
-  window, which is how the light frames were taken. The other eight, Voice
-  activation, its expanded phrase row, Keyboard shortcuts, Style hotkeys, Import
-  pairing invite, Configure input permissions, Create a backup and Restore from a
-  backup, have dark frames only.
+- All sixteen dialogs now have a light frame. Eight were taken in the packaged
+  window after the theme menu switched it to `Light`, which is nine frames because
+  AI post processing has an empty state and a form. The other eight were taken on
+  the simulated desktop, described above, at 1280 by 860 and 2x. The light frames
+  of Create a backup and Restore from a backup show the first step only, because the
+  progress, review and restoring steps need a backup file the preview does not have.
+  Those later steps remain dark only.
 - The app window vanished once mid-run. `/tmp/app.log` records
   `Unhandled rejection: window.destroy not allowed. Permissions associated with this
   command: core:window:allow-destroy` at 19:51:17 and the X root was black from then
@@ -851,6 +867,9 @@ ln -sfn "$PWD/apps/desktop/node_modules" ../mausVoice-base437/apps/desktop/node_
 
 npm install --prefix "${TMPDIR:-/tmp}/ui-capture-deps" playwright-core@1.49.1
 npm install --prefix "${TMPDIR:-/tmp}/imgdiff" pngjs pixelmatch
+# settings light frames: open /?previewDialog=<id>, or click the pane row on
+# /dashboard/settings/<pane>, then Page.captureScreenshot in webp at quality 90
+# at 1280 by 860 with deviceScaleFactor 2
 # state-gated: open ?scenario=populated&previewDialog=<id> on 1420 (head) and 1421 (base)
 # core: node "${TMPDIR:-/tmp}/cap/tour2.mjs" dark|light
 # expanded: node "${TMPDIR:-/tmp}/cap/tour3.mjs" dark|light
