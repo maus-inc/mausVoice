@@ -33,7 +33,7 @@ const artworkDir = join(
 /** Vendored marks, so the artwork and contrast tables cannot go stale. */
 const LOGO_FILES = readdirSync(artworkDir)
   .filter((file) => file.endsWith(".svg"))
-  .sort();
+  .sort((a, b) => a.localeCompare(b));
 const readLogo = (file) => readFileSync(join(artworkDir, file), "utf8");
 const logoId = (file) => file.replace(/\.svg$/, "");
 const logoRootFill = (file) =>
@@ -76,18 +76,22 @@ const colourMarks = LOGO_FILES.filter(
   (file) => logoRootFill(file) !== "currentColor" && !isPairMember(file),
 );
 const pairSummary = [...pairBaseIds]
-  .sort()
+  .sort((a, b) => a.localeCompare(b))
   .map((base) => {
     const sibling = pairedMarks.find((file) => pairNames(file) === base);
     return `\`${base}\` with \`${logoId(sibling)}\``;
   })
   .join(", ");
 
+/** Marks as inline code, the form every table cell uses. */
+const codeList = (files) =>
+  files.map((file) => `\`${logoId(file)}\``).join(", ");
+
 const artworkTable = [
   "| Kind | Marks | Rule |",
   "| --- | --- | --- |",
-  `| Colour | ${colourMarks.map((f) => `\`${logoId(f)}\``).join(", ")} | drawn exactly as published, one file for both schemes |`,
-  `| Ink | ${inkMarks.map((f) => `\`${logoId(f)}\``).join(", ")} | \`currentColor\`, so the mark follows the surrounding text ink |`,
+  `| Colour | ${codeList(colourMarks)} | drawn exactly as published, one file for both schemes |`,
+  `| Ink | ${codeList(inkMarks)} | \`currentColor\`, so the mark follows the surrounding text ink |`,
   `| Per-scheme pair | ${pairSummary} | the base file on light, the \`-dark\` or \`-mono\` sibling on onyx |`,
 ].join("\n");
 
