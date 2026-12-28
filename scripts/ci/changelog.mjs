@@ -57,6 +57,39 @@ function parseEntryHeading(line) {
   return { version, date: match[3] };
 }
 
+function advanceFence(line, fence) {
+  const match = CODE_FENCE.exec(line);
+  if (!match) return { fence, isCode: false };
+  const marker = match[1][0];
+  if (!fence) return { fence: marker, isCode: true };
+  return { fence: marker === fence ? null : fence, isCode: true };
+}
+
+function startEntry(line, lineNumber) {
+  const heading = parseEntryHeading(line);
+  if (!heading) {
+    throw new Error(
+      `CHANGELOG.md:${lineNumber} has a malformed version heading: ${line.trim()}. ` +
+        "Expected '## [<version>] - <YYYY-MM-DD>'. Only release entries may use '##'.",
+    );
+  }
+  return { ...heading, body: [], line: lineNumber };
+}
+
+function assertUniqueVersions(entries) {
+  const seen = new Map();
+  for (const entry of entries) {
+    const previous = seen.get(entry.version);
+    if (previous) {
+      throw new Error(
+        `CHANGELOG.md has duplicate entries for ${entry.version} on lines ` +
+          `${previous.line} and ${entry.line}. A version may appear only once.`,
+      );
+    }
+    seen.set(entry.version, entry);
+  }
+}
+
 /**
  * Parses every version entry in a changelog.
  *
@@ -83,48 +116,21 @@ export function parseChangelog(markdown) {
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-
-    const fenceMatch = CODE_FENCE.exec(line);
-    if (fenceMatch) {
-      const marker = fenceMatch[1][0];
-      if (!fence) fence = marker;
-      else if (marker === fence) fence = null;
+    const state = advanceFence(line, fence);
+    fence = state.fence;
+    if (state.isCode || fence) {
       if (current) current.body.push(line);
       continue;
     }
-    if (fence) {
+    if (!LEVEL_TWO_HEADING.test(line)) {
       if (current) current.body.push(line);
       continue;
     }
-
-    if (LEVEL_TWO_HEADING.test(line)) {
-      const heading = parseEntryHeading(line);
-      if (!heading) {
-        throw new Error(
-          `CHANGELOG.md:${index + 1} has a malformed version heading: ${line.trim()}. ` +
-            "Expected '## [<version>] - <YYYY-MM-DD>'. Only release entries may use '##'.",
-        );
-      }
-      finish();
-      current = { ...heading, body: [], line: index + 1 };
-      continue;
-    }
-
-    if (current) current.body.push(line);
+    finish();
+    current = startEntry(line, index + 1);
   }
   finish();
-
-  const seen = new Map();
-  for (const entry of entries) {
-    const previous = seen.get(entry.version);
-    if (previous) {
-      throw new Error(
-        `CHANGELOG.md has duplicate entries for ${entry.version} on lines ` +
-          `${previous.line} and ${entry.line}. A version may appear only once.`,
-      );
-    }
-    seen.set(entry.version, entry);
-  }
+  assertUniqueVersions(entries);
   return entries;
 }
 
