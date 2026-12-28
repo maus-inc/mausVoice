@@ -6,8 +6,13 @@ import {
 } from "../state/settings.state";
 import { getAppState, produceAppState, setAppState } from "../store";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
+import { showErrorSnackbar } from "./app.actions";
 import {
+  cancelLocalTranscriptionModelDownload,
+  deleteLocalTranscriptionModel,
+  downloadLocalTranscriptionModel,
   refreshLocalTranscriptionModelStatuses,
+  selectLocalTranscriptionModel,
   selectValidLocalTranscriptionFallbackModel,
 } from "./settings-local-transcription.actions";
 
@@ -16,6 +21,8 @@ const { manager, setPreferredModel } = vi.hoisted(() => ({
     listModelStatuses: vi.fn(),
     getModelStatus: vi.fn(),
     deleteModel: vi.fn(),
+    downloadModel: vi.fn(),
+    cancelModelDownload: vi.fn(),
   },
   setPreferredModel: vi.fn(),
 }));
@@ -291,5 +298,432 @@ describe("refreshLocalTranscriptionModelStatuses", () => {
     const statuses =
       getAppState().settings.aiTranscription.localModelManagement.modelStatuses;
     expect(statuses.tiny).toMatchObject({ downloaded: false, valid: false });
+  });
+});
+
+const downloadSnapshot = (
+  status: "pending" | "running" | "paused" | "completed" | "failed",
+  overrides: Record<string, unknown> = {},
+) => ({
+  jobId: "job-1",
+  model: "tiny" as LocalWhisperModel,
+  status,
+  bytesDownloaded: 1,
+  totalBytes: 2,
+  progress: 0.5,
+  error: null,
+  ...overrides,
+});
+
+const seedDownload = (snapshot: ReturnType<typeof downloadSnapshot>) => {
+  seedState({ modelSize: "tiny", statuses: statusMap({}) });
+  produceAppState((draft) => {
+    draft.settings.aiTranscription.localModelManagement.modelDownloads.tiny =
+      snapshot as never;
+  });
+};
+
+describe("downloadLocalTranscriptionModel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) =>
+        Promise.resolve(status(model, false, false)),
+    );
+  });
+
+  it("keeps a failed attempt in the row instead of resetting to Download", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    seedDownload(downloadSnapshot("running"));
+    // A seeded running snapshot is "in progress", so start from idle instead.
+    produceAppState((draft) => {
+      delete draft.settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny;
+    });
+    manager.downloadModel.mockRejectedValue(new Error("network down"));
+
+    await downloadLocalTranscriptionModel("tiny");
+
+    const download =
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny;
+    expect(download).toMatchObject({
+      status: "failed",
+      error: "network down",
+    });
+    expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalled();
+  });
+
+  it("records a failure that happened before any progress arrived", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.downloadModel.mockRejectedValue(new Error("request failed"));
+
+    await downloadLocalTranscriptionModel("tiny");
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toMatchObject({ status: "failed", error: "request failed" });
+  });
+
+  it("clears the completed snapshot when the model then fails to load", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.downloadModel.mockImplementation(
+      async ({ onProgress }: { onProgress?: (snapshot: unknown) => void }) => {
+        onProgress?.(downloadSnapshot("completed", { progress: 1 }));
+        throw new Error(
+          "cannot validate 'tiny' without a working ONNX Runtime",
+        );
+      },
+    );
+    const failedCheck = {
+      ...status("tiny", true, false),
+      checked: true,
+      validationError: "cannot validate 'tiny' without a working ONNX Runtime",
+    };
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({ tiny: failedCheck }),
+    );
+    manager.getModelStatus.mockResolvedValue(failedCheck);
+
+    await downloadLocalTranscriptionModel("tiny");
+
+    // The bytes arrived, so the row must report the load failure, not a
+    // permanent verification spinner.
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toBeUndefined();
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses
+        .tiny,
+    ).toMatchObject({ downloaded: true, checked: true, valid: false });
+  });
+
+  it("leaves a paused job paused when its request rejects", async () => {
+    seedDownload(downloadSnapshot("paused"));
+    manager.downloadModel.mockRejectedValue(new Error("aborted"));
+
+    await downloadLocalTranscriptionModel("tiny");
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toMatchObject({ status: "paused" });
+  });
+
+  it("does not start a second transfer for a model already downloading", async () => {
+    seedDownload(downloadSnapshot("running"));
+
+    await downloadLocalTranscriptionModel("tiny");
+
+    expect(manager.downloadModel).not.toHaveBeenCalled();
+  });
+});
+
+describe("selectLocalTranscriptionModel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("selects an already validated model without loading it again", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({ base: status("base", true, true) }),
+    });
+
+    await expect(selectLocalTranscriptionModel("base")).resolves.toBe(true);
+
+    expect(manager.getModelStatus).not.toHaveBeenCalled();
+    expect(setPreferredModel).toHaveBeenCalledWith("base");
+  });
+
+  it("validates a downloaded but unchecked model before selecting it", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        base: {
+          ...status("base", true, false),
+          checked: false,
+          validationError: null,
+        },
+      }),
+    });
+    manager.getModelStatus.mockResolvedValue(status("base", true, true));
+
+    await expect(selectLocalTranscriptionModel("base")).resolves.toBe(true);
+
+    expect(manager.getModelStatus).toHaveBeenCalledWith({
+      model: "base",
+      preferGpu: false,
+      validate: true,
+    });
+    expect(setPreferredModel).toHaveBeenCalledWith("base");
+    const management =
+      getAppState().settings.aiTranscription.localModelManagement;
+    expect(management.modelStatuses.base).toMatchObject({ valid: true });
+    expect(management.modelSelectionValidations.base).toBeUndefined();
+  });
+
+  it("refuses a model that fails its check and keeps the status", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        "canary-1b": {
+          ...status("canary-1b", true, false),
+          checked: false,
+          validationError: null,
+        },
+      }),
+    });
+    manager.getModelStatus.mockResolvedValue({
+      ...status("canary-1b", true, false),
+      checked: true,
+      validationError: "digest mismatch",
+    });
+
+    await expect(selectLocalTranscriptionModel("canary-1b")).resolves.toBe(
+      false,
+    );
+
+    expect(setPreferredModel).not.toHaveBeenCalled();
+    expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalledWith(
+      "digest mismatch",
+    );
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses[
+        "canary-1b"
+      ],
+    ).toMatchObject({ valid: false, checked: true });
+  });
+
+  it("does not overwrite a model the user picks while the check runs", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        base: { ...status("base", true, false), checked: false },
+      }),
+    });
+    manager.getModelStatus.mockImplementation(() => {
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.modelSize = "small";
+      });
+      return Promise.resolve(status("base", true, true));
+    });
+
+    await expect(selectLocalTranscriptionModel("base")).resolves.toBe(false);
+
+    expect(setPreferredModel).not.toHaveBeenCalled();
+  });
+
+  it("refuses a model that is not downloaded", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+
+    await expect(selectLocalTranscriptionModel("base")).resolves.toBe(false);
+
+    expect(manager.getModelStatus).not.toHaveBeenCalled();
+    expect(setPreferredModel).not.toHaveBeenCalled();
+  });
+
+  it("refuses a model whose last check failed", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        base: {
+          ...status("base", true, false),
+          checked: true,
+          validationError: "damaged",
+        },
+      }),
+    });
+
+    await expect(selectLocalTranscriptionModel("base")).resolves.toBe(false);
+
+    expect(manager.getModelStatus).not.toHaveBeenCalled();
+    expect(setPreferredModel).not.toHaveBeenCalled();
+  });
+
+  it("ignores a second selection request while a check is running", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        base: { ...status("base", true, false), checked: false },
+      }),
+    });
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.localModelManagement.modelSelectionValidations.base = true;
+    });
+
+    await expect(selectLocalTranscriptionModel("base")).resolves.toBe(false);
+
+    expect(manager.getModelStatus).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleteLocalTranscriptionModel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("stops reporting the artifact and selects a valid replacement", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        tiny: status("tiny", true, true),
+        base: status("base", true, true),
+      }),
+    });
+    manager.deleteModel.mockResolvedValue(status("tiny", false, false));
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({
+        tiny: status("tiny", false, false),
+        base: status("base", true, true),
+      }),
+    );
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) =>
+        Promise.resolve(status(model, model === "base", true)),
+    );
+
+    await deleteLocalTranscriptionModel("tiny");
+
+    expect(setPreferredModel).toHaveBeenCalledWith("base");
+    expect(manager.getModelStatus).toHaveBeenCalledWith({
+      model: "base",
+      preferGpu: false,
+      validate: true,
+    });
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses
+        .tiny,
+    ).toMatchObject({ downloaded: false });
+  });
+
+  it("keeps the installed state when the backend refuses the delete", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({ tiny: status("tiny", true, true) }),
+    });
+    manager.deleteModel.mockRejectedValue(new Error("permission denied"));
+
+    await deleteLocalTranscriptionModel("tiny");
+
+    expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalled();
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses
+        .tiny,
+    ).toMatchObject({ downloaded: true, valid: true });
+    expect(manager.listModelStatuses).not.toHaveBeenCalled();
+    expect(setPreferredModel).not.toHaveBeenCalled();
+  });
+
+  it("leaves the saved selection uninstalled when nothing else validates", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        tiny: status("tiny", true, true),
+        base: status("base", true, true),
+      }),
+    });
+    manager.deleteModel.mockResolvedValue(status("tiny", false, false));
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({
+        tiny: status("tiny", false, false),
+        base: status("base", true, true),
+      }),
+    );
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) =>
+        Promise.resolve(status(model, model === "base", false)),
+    );
+
+    await deleteLocalTranscriptionModel("tiny");
+
+    expect(setPreferredModel).not.toHaveBeenCalled();
+    expect(getAppState().settings.aiTranscription.modelSize).toBe("tiny");
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses
+        .tiny,
+    ).toMatchObject({ downloaded: false, valid: false });
+  });
+});
+
+describe("downloadLocalTranscriptionModel validation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("reports a transfer that fails validation as a model problem", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", true, false));
+    manager.downloadModel.mockImplementation(
+      async ({ onProgress }: { onProgress?: (s: unknown) => void }) => {
+        onProgress?.(downloadSnapshot("completed"));
+        throw new Error("ggml_load_failed");
+      },
+    );
+
+    await downloadLocalTranscriptionModel("tiny");
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toBeUndefined();
+    expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalledWith(
+      expect.stringContaining("could not be loaded"),
+    );
+  });
+});
+
+describe("cancelLocalTranscriptionModelDownload", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("does not turn a cancelled attempt into a failure", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
+    manager.cancelModelDownload.mockResolvedValue({
+      ...downloadSnapshot("running"),
+      status: "canceled",
+    });
+    let rejectDownload: ((error: Error) => void) | undefined;
+    manager.downloadModel.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          rejectDownload = reject;
+        }),
+    );
+
+    const download = downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(1),
+    );
+    await cancelLocalTranscriptionModelDownload("tiny");
+    rejectDownload?.(new Error("aborted"));
+    await download;
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toBeUndefined();
+    expect(vi.mocked(showErrorSnackbar)).not.toHaveBeenCalled();
+  });
+
+  it("lets a later attempt fail normally after a cancel", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
+    manager.downloadModel.mockRejectedValue(new Error("network down"));
+
+    await downloadLocalTranscriptionModel("tiny");
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toMatchObject({ status: "failed", error: "network down" });
   });
 });

@@ -1,0 +1,541 @@
+// @vitest-environment jsdom
+import { ThemeProvider } from "@mui/material";
+import { IntlProvider } from "react-intl";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { INITIAL_APP_STATE } from "../../../state/app.state";
+import { produceAppState, setAppState } from "../../../store";
+import { ensureUiHarness } from "../../../../test/helpers/jsdom-ui-harness";
+import type { SystemCapabilities } from "../../../types/system-capabilities.types";
+import type { LocalWhisperModel } from "../../../utils/local-transcription.utils";
+
+const mocks = vi.hoisted(() => ({
+  refreshDevices: vi.fn(),
+  refreshStatuses: vi.fn(),
+  fallback: vi.fn(),
+  selectModel: vi.fn(),
+  download: vi.fn(),
+  pause: vi.fn(),
+  resume: vi.fn(),
+  cancel: vi.fn(),
+  delete: vi.fn(),
+  setDevice: vi.fn(),
+}));
+
+vi.mock("../../../actions/settings-local-transcription.actions", () => ({
+  refreshLocalTranscriptionDevices: mocks.refreshDevices,
+  refreshLocalTranscriptionModelStatuses: mocks.refreshStatuses,
+  selectValidLocalTranscriptionFallbackModel: mocks.fallback,
+  selectLocalTranscriptionModel: mocks.selectModel,
+  downloadLocalTranscriptionModel: mocks.download,
+  pauseLocalTranscriptionModelDownload: mocks.pause,
+  resumeLocalTranscriptionModelDownload: mocks.resume,
+  cancelLocalTranscriptionModelDownload: mocks.cancel,
+  deleteLocalTranscriptionModel: mocks.delete,
+}));
+
+vi.mock("../../../actions/user.actions", () => ({
+  setPreferredTranscriptionDevice: mocks.setDevice,
+}));
+
+let capabilities: SystemCapabilities | null = {
+  ramGb: 8,
+  cpuCores: 4,
+  gpus: [],
+};
+
+vi.mock("../../../hooks/system-capabilities.hooks", () => ({
+  useSystemCapabilities: () => ({ capabilities, loading: false }),
+}));
+
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlWithIdsModule } =
+    await import("../../../../test/helpers/react-intl-mock");
+  return reactIntlWithIdsModule(importOriginal);
+});
+
+import en from "../../../i18n/locales/en.json";
+import { theme } from "../../../theme";
+
+import { LocalModelManager } from "./LocalModelManager";
+
+ensureUiHarness();
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
+
+const status = (
+  model: LocalWhisperModel,
+  {
+    downloaded,
+    checked,
+    valid,
+    validationError = null,
+  }: {
+    downloaded: boolean;
+    checked: boolean;
+    valid: boolean;
+    validationError?: string | null;
+  },
+) => ({
+  model,
+  downloaded,
+  checked,
+  valid,
+  fileBytes: downloaded ? 1024 : null,
+  validationError,
+});
+
+type DownloadState = "pending" | "running" | "paused" | "completed" | "failed";
+
+const seed = ({
+  modelSize = "tiny",
+  statuses = {},
+  downloads = {},
+  devices = [{ id: "cpu", name: "CPU", mode: "cpu" }],
+  statusesLoaded = true,
+}: {
+  modelSize?: string;
+  statuses?: Partial<Record<LocalWhisperModel, ReturnType<typeof status>>>;
+  downloads?: Partial<Record<LocalWhisperModel, DownloadState>>;
+  devices?: Array<{ id: string; name: string; mode: "cpu" | "gpu" }>;
+  statusesLoaded?: boolean;
+} = {}) => {
+  setAppState(structuredClone(INITIAL_APP_STATE), true);
+  produceAppState((draft) => {
+    draft.settings.aiTranscription.mode = "local";
+    draft.settings.aiTranscription.modelSize = modelSize;
+    draft.settings.aiTranscription.device = devices[0]?.id ?? "cpu";
+    draft.settings.aiTranscription.availableDevices = devices as never;
+    const management = draft.settings.aiTranscription.localModelManagement;
+    management.modelStatusesLoaded = statusesLoaded;
+    for (const [model, entry] of Object.entries(statuses)) {
+      if (entry) {
+        management.modelStatuses[model as LocalWhisperModel] = entry;
+      }
+    }
+    for (const [model, state] of Object.entries(downloads)) {
+      if (state) {
+        management.modelDownloads[model as LocalWhisperModel] = {
+          jobId: `job-${model}`,
+          model: model as LocalWhisperModel,
+          status: state,
+          bytesDownloaded: 100,
+          totalBytes: 200,
+          progress: 0.5,
+          error: state === "failed" ? "network down" : null,
+        } as never;
+      }
+    }
+  });
+};
+
+const renderManager = async (): Promise<{
+  container: HTMLDivElement;
+  root: Root;
+}> => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      createElement(
+        ThemeProvider,
+        { theme },
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(LocalModelManager, {}),
+        ),
+      ),
+    );
+  });
+  return { container, root };
+};
+
+const buttonWithText = (
+  container: HTMLElement,
+  text: string,
+): HTMLButtonElement | undefined =>
+  Array.from(container.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === text,
+  );
+
+const buttonLabelled = (
+  container: HTMLElement,
+  label: string,
+): HTMLButtonElement | undefined =>
+  Array.from(container.querySelectorAll("button")).find(
+    (button) => button.getAttribute("aria-label") === label,
+  );
+
+const typeInto = async (input: HTMLInputElement, value: string) => {
+  const setter = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )?.set;
+  await act(async () => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+
+describe("LocalModelManager", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    for (const mock of Object.values(mocks)) {
+      mock.mockResolvedValue(undefined);
+    }
+    capabilities = { ramGb: 8, cpuCores: 4, gpus: [] };
+    seed();
+    ({ container, root } = await renderManager());
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  });
+
+  it("lists every downloadable model with its size", () => {
+    for (const name of [
+      "NVIDIA Parakeet CTC 0.6B",
+      "NVIDIA Parakeet TDT 0.6B",
+      "NVIDIA Canary 1B",
+      "SenseVoice",
+      "Whisper Tiny",
+      "Whisper Base",
+      "Whisper Small",
+      "Whisper Medium",
+      "Whisper Large v3 Turbo",
+      "Whisper Large v3",
+    ]) {
+      expect(container.textContent, name).toContain(name);
+    }
+    expect(container.textContent).toContain("613 MB");
+    expect(container.textContent).toContain("3.1 GB");
+    expect(container.textContent).toContain("Available models");
+  });
+
+  it("narrows the list from the search field and restores it on clear", async () => {
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Search models..."]',
+    );
+    expect(input).not.toBeNull();
+
+    await typeInto(input as HTMLInputElement, "parakeet");
+
+    expect(container.textContent).toContain("2 of 10 models");
+    expect(container.textContent).toContain("NVIDIA Parakeet CTC 0.6B");
+    expect(container.textContent).not.toContain("Whisper Large v3");
+
+    await typeInto(input as HTMLInputElement, "");
+    expect(container.textContent).toContain("Whisper Large v3");
+  });
+
+  it("shows a clearable empty state when nothing matches", async () => {
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Search models..."]',
+    );
+    await typeInto(input as HTMLInputElement, "zzzz");
+
+    expect(container.textContent).toContain("No models match");
+    expect(container.textContent).toContain('"zzzz"');
+
+    const clear = buttonWithText(container, "Clear search");
+    expect(clear).toBeDefined();
+    await act(async () => {
+      clear?.click();
+    });
+
+    expect(container.textContent).toContain("Whisper Large v3");
+  });
+
+  it("makes an installed, validated model selectable by a labelled button", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        tiny: status("tiny", { downloaded: true, checked: true, valid: true }),
+        base: status("base", { downloaded: true, checked: true, valid: true }),
+      },
+    });
+    ({ container, root } = await renderManager());
+
+    const useBase = buttonLabelled(container, "Use Whisper Base");
+    expect(useBase).toBeDefined();
+    expect(container.textContent).toContain("Selected");
+    // The active model is not offered as another action.
+    expect(buttonLabelled(container, "Use Whisper Tiny")).toBeUndefined();
+
+    await act(async () => {
+      useBase?.click();
+    });
+    expect(mocks.selectModel).toHaveBeenCalledWith("base");
+  });
+
+  it("never routes a nested action through model selection", async () => {
+    const download = buttonLabelled(container, "Download Whisper Base");
+    expect(download).toBeDefined();
+
+    await act(async () => {
+      download?.click();
+    });
+
+    expect(mocks.download).toHaveBeenCalledWith("base");
+    expect(mocks.selectModel).not.toHaveBeenCalled();
+  });
+
+  it("offers validation for a downloaded model that was never checked", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        base: status("base", {
+          downloaded: true,
+          checked: false,
+          valid: false,
+        }),
+      },
+    });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("Not checked yet.");
+    expect(buttonLabelled(container, "Use Whisper Base")).toBeDefined();
+    // An unchecked install can still be removed without validating it first.
+    expect(buttonLabelled(container, "Delete Whisper Base")).toBeDefined();
+  });
+
+  it("reports a running transfer with pause and cancel, not download", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({ downloads: { tiny: "running" } });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("Downloading...");
+    expect(container.textContent).toContain("50%");
+    expect(container.textContent).toContain("100 B of 200 B");
+    expect(buttonWithText(container, "Pause")).toBeDefined();
+    expect(buttonWithText(container, "Cancel")).toBeDefined();
+    expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
+    expect(
+      container.querySelector(
+        '[aria-label="Download progress for Whisper Tiny"]',
+      ),
+    ).not.toBeNull();
+  });
+
+  it("resumes a paused transfer", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({ downloads: { tiny: "paused" } });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("Paused");
+    const resume = buttonWithText(container, "Resume");
+    await act(async () => {
+      resume?.click();
+    });
+    expect(mocks.resume).toHaveBeenCalledWith("tiny");
+  });
+
+  it("keeps a failed download visible with retry and its details", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({ downloads: { tiny: "failed" } });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("Download failed");
+    const retry = buttonWithText(container, "Retry");
+    expect(retry).toBeDefined();
+    // The raw backend text stays behind the disclosure, not in the row.
+    const raw = container.querySelector("pre");
+    expect(raw?.textContent).toContain("network down");
+    expect(raw?.closest(".MuiCollapse-root")?.className).toContain(
+      "MuiCollapse-hidden",
+    );
+
+    const details = buttonWithText(container, "Details");
+    expect(details?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      details?.click();
+    });
+
+    expect(raw?.closest(".MuiCollapse-root")?.className).not.toContain(
+      "MuiCollapse-hidden",
+    );
+    expect(buttonWithText(container, "Hide details")).toBeDefined();
+
+    await act(async () => {
+      retry?.click();
+    });
+    expect(mocks.download).toHaveBeenCalledWith("tiny");
+  });
+
+  it("does not offer a re-download when the runtime itself is missing", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        "canary-1b": status("canary-1b", {
+          downloaded: true,
+          checked: true,
+          valid: false,
+          validationError:
+            "cannot validate 'canary-1b' without a working ONNX Runtime",
+        }),
+      },
+    });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain(
+      "The local runtime could not load this model.",
+    );
+    expect(
+      buttonLabelled(container, "Download NVIDIA Canary 1B"),
+    ).toBeUndefined();
+    expect(buttonWithText(container, "Delete")).toBeDefined();
+  });
+
+  it("deletes an installed model from its own row", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        base: status("base", { downloaded: true, checked: true, valid: true }),
+      },
+    });
+    ({ container, root } = await renderManager());
+
+    const row = Array.from(container.querySelectorAll("div")).find((element) =>
+      element.textContent?.startsWith("Whisper Base"),
+    );
+    const del = row ? buttonWithText(row as HTMLElement, "Delete") : undefined;
+    expect(del).toBeDefined();
+    await act(async () => {
+      del?.click();
+    });
+    expect(mocks.delete).toHaveBeenCalledWith("base");
+    expect(mocks.selectModel).not.toHaveBeenCalled();
+  });
+
+  it("says the device is still being read rather than guessing", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({ statusesLoaded: false });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("Checking status...");
+    expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
+    expect(buttonLabelled(container, "Use Whisper Tiny")).toBeUndefined();
+  });
+
+  it("reports the real hardware and offers the available devices", () => {
+    expect(container.textContent).toContain("8 GB RAM");
+    expect(container.textContent).toContain("4 cores");
+    expect(container.textContent).toContain("No compatible GPU");
+    expect(
+      container.querySelector('[aria-label="Processing device"]'),
+    ).not.toBeNull();
+  });
+
+  it("names the GPU and the families it does not accelerate", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    capabilities = {
+      ramGb: 16,
+      cpuCores: 8,
+      gpus: [
+        {
+          name: "NVIDIA GeForce RTX 4060",
+          vendor: 0x10de,
+          device: 1,
+          deviceType: "DiscreteGpu",
+          backend: "Vulkan",
+        },
+      ],
+    };
+    seed({
+      devices: [
+        { id: "cpu", name: "CPU", mode: "cpu" },
+        { id: "gpu:0", name: "NVIDIA GeForce RTX 4060", mode: "gpu" },
+      ],
+    });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("NVIDIA GeForce RTX 4060");
+    expect(container.textContent).toContain(
+      "Whisper can use the GPU. Parakeet, Canary and SenseVoice run on the CPU.",
+    );
+    expect(container.textContent).toContain("CPU or GPU");
+    expect(container.textContent).toContain("CPU only");
+  });
+
+  it("keeps independent downloads apart", () => {
+    act(() => {
+      seed({
+        statuses: {},
+        downloads: { tiny: "running", base: "paused" },
+      });
+    });
+    expect(
+      buttonLabelled(container, "Pause Whisper Tiny download"),
+    ).toBeDefined();
+    expect(
+      buttonLabelled(container, "Resume Whisper Base download"),
+    ).toBeDefined();
+  });
+
+  it("restores an in-flight download after the surface remounts", async () => {
+    act(() => root.unmount());
+    seed({ downloads: { tiny: "running" } });
+    ({ container, root } = await renderManager());
+    expect(
+      buttonLabelled(container, "Pause Whisper Tiny download"),
+    ).toBeDefined();
+    expect(
+      buttonLabelled(container, "Cancel Whisper Tiny download"),
+    ).toBeDefined();
+  });
+
+  it("keeps a GPU preference while showing CPU-only rows honestly", () => {
+    act(() => {
+      seed({
+        statuses: {
+          base: status("base", {
+            downloaded: true,
+            checked: true,
+            valid: true,
+          }),
+        },
+        devices: [
+          { id: "gpu:0", name: "GPU", mode: "gpu" },
+          { id: "cpu", name: "CPU", mode: "cpu" },
+        ],
+      });
+    });
+    expect(container.textContent).toContain("CPU only");
+    expect(container.textContent).not.toContain("Device list unavailable");
+  });
+
+  it("says the device list is unavailable instead of an empty form", () => {
+    act(() => {
+      seed({ devices: [] });
+    });
+    expect(container.textContent).toContain("Device list unavailable");
+  });
+});

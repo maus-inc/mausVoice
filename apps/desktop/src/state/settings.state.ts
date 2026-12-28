@@ -11,7 +11,12 @@ import type {
   LocalSidecarModelStatus,
 } from "../sidecars";
 import {
+  isLocalModelUsable,
+  resolveLocalModelPresentation,
+} from "../utils/local-model-presentation";
+import {
   LOCAL_WHISPER_MODELS,
+  normalizeLocalWhisperModel,
   type LocalWhisperModel,
 } from "../utils/local-transcription.utils";
 import {
@@ -44,6 +49,8 @@ export type LocalTranscriptionModelManagementState = {
     Record<LocalWhisperModel, LocalSidecarDownloadSnapshot>
   >;
   modelDeletes: Partial<Record<LocalWhisperModel, boolean>>;
+  /** A selection-triggered validation is running for this model. */
+  modelSelectionValidations: Partial<Record<LocalWhisperModel, boolean>>;
 };
 
 export type SettingsTranscriptionState = {
@@ -157,15 +164,19 @@ export const isLocalTranscriptionModelDownloadPaused = (
 export const isLocalTranscriptionModelSelectable = (
   transcription: SettingsTranscriptionState,
   model: LocalWhisperModel,
-): boolean => {
-  const status = transcription.localModelManagement.modelStatuses[model];
-  // An unchecked model is selectable because selecting it triggers validation.
-  // A model that was checked and failed is not.
-  if (!status?.downloaded) {
-    return false;
-  }
-  return !status.checked || status.valid;
-};
+): boolean =>
+  isLocalModelUsable(
+    resolveLocalModelPresentation({
+      status: transcription.localModelManagement.modelStatuses[model] ?? null,
+      download: transcription.localModelManagement.modelDownloads[model],
+      deleting: Boolean(transcription.localModelManagement.modelDeletes[model]),
+      validating: Boolean(
+        transcription.localModelManagement.modelSelectionValidations[model],
+      ),
+      statusesLoaded: transcription.localModelManagement.modelStatusesLoaded,
+      active: normalizeLocalWhisperModel(transcription.modelSize) === model,
+    }),
+  );
 
 export const INITIAL_SETTINGS_STATE: SettingsState = {
   changePasswordDialogOpen: false,
@@ -202,6 +213,7 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
       modelStatusesLoaded: false,
       modelDownloads: {},
       modelDeletes: {},
+      modelSelectionValidations: {},
     },
   },
   aiPostProcessing: {

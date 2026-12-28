@@ -1,10 +1,21 @@
-import { LocalWhisperModel } from "./local-transcription.utils";
-import { SystemCapabilities } from "../types/system-capabilities.types";
+import type { GpuInfo } from "../types/gpu.types";
+import type { SystemCapabilities } from "../types/system-capabilities.types";
+import {
+  localModelSupportsGpu,
+  type LocalWhisperModel,
+} from "./local-transcription.utils";
 
 /**
- * Device-fit tiers for local transcription models, RAM-driven with a GPU
- * relaxing the tier by one step. Purely advisory: selections are never
- * hard-blocked, but discouraged combos get the strongest wording.
+ * Device-fit tiers for local transcription models, RAM-driven.
+ *
+ * The GPU raises the ceiling only for a family that can actually use it.
+ * Whisper runs through whisper.cpp, which has a GPU build; Parakeet, Canary and
+ * SenseVoice load through ONNX Runtime or sherpa-onnx, which the sidecar runs
+ * on the CPU even when the GPU sidecar is selected. Relaxing their tier on a GPU
+ * promise made the panel imply acceleration those models never receive.
+ *
+ * Purely advisory: selections are never hard-blocked, but discouraged combos get
+ * the strongest wording.
  */
 export type ModelFitLevel =
   "recommended" | "acceptable" | "caution" | "discouraged";
@@ -22,35 +33,56 @@ const MODEL_TIER: Record<LocalWhisperModel, number> = {
   large: 3,
 };
 
-const hasUsableGpu = (capabilities: SystemCapabilities | null): boolean =>
-  capabilities?.gpus.some(
+/** The discrete Vulkan adapter the transcription GPU sidecar can start on. */
+export const getUsableGpu = (
+  capabilities: SystemCapabilities | null,
+): GpuInfo | null =>
+  capabilities?.gpus.find(
     (info) => info.backend === "Vulkan" && info.deviceType === "DiscreteGpu",
-  ) ?? false;
+  ) ?? null;
+
+const hasUsableGpu = (capabilities: SystemCapabilities | null): boolean =>
+  getUsableGpu(capabilities) != null;
 
 /**
- * Highest model tier the device can comfortably run: 0 = tiny/base/parakeet-ctc,
- * 1 = small/parakeet-tdt, 2 = medium/turbo/canary, 3 = large. A usable GPU raises the
- * ceiling by one tier.
+ * Highest model tier the device can run from RAM alone: 0 =
+ * tiny/base/parakeet-ctc, 1 = small/parakeet-tdt, 2 = medium/turbo/canary, 3 =
+ * large.
  */
+const getRamModelTier = (capabilities: SystemCapabilities | null): number => {
+  const ramGb = capabilities?.ramGb ?? 0;
+  if (ramGb < 4) {
+    return 0;
+  }
+  if (ramGb < 8) {
+    return 1;
+  }
+  if (ramGb < 16) {
+    return 2;
+  }
+  return 3;
+};
+
+/** The ceiling with a usable GPU relaxing it by one tier. */
 export const getDeviceModelTier = (
   capabilities: SystemCapabilities | null,
 ): number => {
-  const ramGb = capabilities?.ramGb ?? 0;
-  let tier: number;
-  if (ramGb < 4) {
-    tier = 0;
-  } else if (ramGb < 8) {
-    tier = 1;
-  } else if (ramGb < 16) {
-    tier = 2;
-  } else {
-    tier = 3;
-  }
+  const tier = getRamModelTier(capabilities);
+  return hasUsableGpu(capabilities) ? Math.min(3, tier + 1) : tier;
+};
 
-  if (hasUsableGpu(capabilities)) {
-    tier = Math.min(3, tier + 1);
+/**
+ * The ceiling for one model. Only a model whose runtime the GPU accelerates
+ * gets the GPU step, so an ONNX model's fit is judged on RAM alone.
+ */
+export const getModelDeviceTier = (
+  capabilities: SystemCapabilities | null,
+  model: LocalWhisperModel,
+): number => {
+  const tier = getRamModelTier(capabilities);
+  if (localModelSupportsGpu(model) && hasUsableGpu(capabilities)) {
+    return Math.min(3, tier + 1);
   }
-
   return tier;
 };
 
@@ -64,7 +96,7 @@ export const getModelFit = (
   capabilities: SystemCapabilities | null,
   model: LocalWhisperModel,
 ): ModelFit => {
-  const deviceTier = getDeviceModelTier(capabilities);
+  const deviceTier = getModelDeviceTier(capabilities, model);
   const tierGap = deviceTier - MODEL_TIER[model];
 
   if (tierGap >= 1) {
@@ -96,15 +128,26 @@ export const getRecommendedModel = (
   }
 };
 
-export const formatCapabilitySummary = (
+export type HardwareSummary = {
+  ramGb: number;
+  cpuCores: number;
+  /** The adapter the GPU sidecar can use, or null when none was found. */
+  gpu: GpuInfo | null;
+};
+
+/**
+ * The real values a hardware line reports. `null` means the capabilities have
+ * not answered, which is distinct from an answered machine with no GPU.
+ */
+export const getHardwareSummary = (
   capabilities: SystemCapabilities | null,
-): string => {
+): HardwareSummary | null => {
   if (!capabilities) {
-    return "";
+    return null;
   }
-  const ram = `${Math.round(capabilities.ramGb)} GB RAM`;
-  const cores =
-    capabilities.cpuCores > 0 ? `${capabilities.cpuCores} cores` : null;
-  const gpu = hasUsableGpu(capabilities) ? "GPU" : "no GPU";
-  return [ram, cores, gpu].filter(Boolean).join(", ");
+  return {
+    ramGb: capabilities.ramGb,
+    cpuCores: capabilities.cpuCores,
+    gpu: getUsableGpu(capabilities),
+  };
 };

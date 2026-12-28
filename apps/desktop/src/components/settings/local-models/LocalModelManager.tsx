@@ -1,0 +1,220 @@
+import { Stack } from "@mui/material";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { FormattedMessage, useIntl } from "react-intl";
+import {
+  cancelLocalTranscriptionModelDownload,
+  deleteLocalTranscriptionModel,
+  downloadLocalTranscriptionModel,
+  pauseLocalTranscriptionModelDownload,
+  refreshLocalTranscriptionDevices,
+  refreshLocalTranscriptionModelStatuses,
+  resumeLocalTranscriptionModelDownload,
+  selectValidLocalTranscriptionFallbackModel,
+  selectLocalTranscriptionModel,
+} from "../../../actions/settings-local-transcription.actions";
+import { setPreferredTranscriptionDevice } from "../../../actions/user.actions";
+import {
+  isLocalTranscriptionModelSelectable,
+  type SettingsTranscriptionState,
+} from "../../../state/settings.state";
+import { useAppStore } from "../../../store";
+import { CPU_DEVICE_VALUE } from "../../../types/ai.types";
+import { useSystemCapabilities } from "../../../hooks/system-capabilities.hooks";
+import { resolveLocalModelPresentation } from "../../../utils/local-model-presentation";
+import {
+  getHardwareSummary,
+  getModelFit,
+  getRecommendedModel,
+  getUsableGpu,
+} from "../../../utils/model-recommendation.utils";
+import {
+  normalizeLocalWhisperModel,
+  type LocalWhisperModel,
+} from "../../../utils/local-transcription.utils";
+import { EmptyState } from "../../common/EmptyState";
+import { filterModelCatalogue, LOCAL_MODEL_CATALOGUE } from "./model-catalogue";
+import { ModelCatalogueHeader } from "./ModelCatalogueHeader";
+import { ModelRow } from "./ModelRow";
+
+/**
+ * The stored device, or the first available one when the saved id is no longer
+ * offered (for example a GPU device on a machine whose GPU sidecar did not
+ * start). The refresh action persists the same fallback, so the control and the
+ * store agree.
+ */
+const resolveDeviceSelectValue = (
+  transcription: SettingsTranscriptionState,
+): string => {
+  if (
+    transcription.availableDevices.some(
+      (device) => device.id === transcription.device,
+    )
+  ) {
+    return transcription.device;
+  }
+  return transcription.availableDevices[0]?.id ?? CPU_DEVICE_VALUE;
+};
+
+export type LocalModelManagerProps = {
+  /** Tighter rows for the onboarding column. */
+  compact?: boolean;
+};
+
+/**
+ * The one local model catalogue. Settings and onboarding both render it, so a
+ * download started in one context reports the same state in the other.
+ */
+export const LocalModelManager = ({
+  compact = false,
+}: LocalModelManagerProps) => {
+  const intl = useIntl();
+  const transcription = useAppStore((state) => state.settings.aiTranscription);
+  const management = transcription.localModelManagement;
+  const { capabilities, loading: capabilitiesLoading } =
+    useSystemCapabilities(true);
+  const [search, setSearch] = useState("");
+
+  const activeModel = normalizeLocalWhisperModel(transcription.modelSize);
+  const deviceValue = resolveDeviceSelectValue(transcription);
+  const gpuAvailable = getUsableGpu(capabilities) != null;
+  const gpuSelected =
+    transcription.availableDevices.find((device) => device.id === deviceValue)
+      ?.mode === "gpu";
+
+  useEffect(() => {
+    void refreshLocalTranscriptionDevices();
+  }, []);
+
+  useEffect(() => {
+    void refreshLocalTranscriptionModelStatuses();
+  }, [transcription.device, activeModel]);
+
+  useEffect(() => {
+    if (!management.modelStatusesLoaded) {
+      return;
+    }
+
+    if (isLocalTranscriptionModelSelectable(transcription, activeModel)) {
+      return;
+    }
+
+    // Only a validated candidate may be chosen automatically. An unchecked
+    // model is selectable by hand so it can be validated, but falling back to
+    // one would validate it, reset the other candidate to unchecked, and let
+    // the next pass pick that one again.
+    selectValidLocalTranscriptionFallbackModel().catch((error) => {
+      console.error("Local transcription model fallback failed", error);
+    });
+  }, [transcription, management.modelStatusesLoaded, activeModel]);
+
+  const handleDeviceChange = useCallback((device: string) => {
+    void setPreferredTranscriptionDevice(device).catch(() => {});
+  }, []);
+
+  const handleSearchChange = useCallback((value: string) => {
+    setSearch(value);
+  }, []);
+
+  const handleSelect = useCallback((model: LocalWhisperModel) => {
+    void selectLocalTranscriptionModel(model);
+  }, []);
+
+  const handleDownload = useCallback((model: LocalWhisperModel) => {
+    void downloadLocalTranscriptionModel(model);
+  }, []);
+
+  const handlePause = useCallback((model: LocalWhisperModel) => {
+    void pauseLocalTranscriptionModelDownload(model);
+  }, []);
+
+  const handleResume = useCallback((model: LocalWhisperModel) => {
+    void resumeLocalTranscriptionModelDownload(model);
+  }, []);
+
+  const handleCancel = useCallback((model: LocalWhisperModel) => {
+    void cancelLocalTranscriptionModelDownload(model);
+  }, []);
+
+  const handleDelete = useCallback((model: LocalWhisperModel) => {
+    void deleteLocalTranscriptionModel(model);
+  }, []);
+
+  const entries = useMemo(
+    () => filterModelCatalogue(LOCAL_MODEL_CATALOGUE, search, intl),
+    [search, intl],
+  );
+  const recommendedModel = capabilities
+    ? getRecommendedModel(capabilities)
+    : null;
+
+  return (
+    <Stack spacing={2} sx={{ width: "100%", minWidth: 0 }}>
+      <ModelCatalogueHeader
+        search={search}
+        onSearchChange={handleSearchChange}
+        summary={getHardwareSummary(capabilities)}
+        summaryLoading={capabilitiesLoading}
+        devices={transcription.availableDevices}
+        devicesLoading={transcription.availableDevicesLoading}
+        device={deviceValue}
+        onDeviceChange={handleDeviceChange}
+        matchCount={entries.length}
+        totalCount={LOCAL_MODEL_CATALOGUE.length}
+      />
+
+      {entries.length === 0 ? (
+        <EmptyState
+          density="compact"
+          title={<FormattedMessage defaultMessage="No models match" />}
+          description={
+            <FormattedMessage
+              defaultMessage="Nothing matches {query}."
+              values={{ query: `"${search.trim()}"` }}
+            />
+          }
+          action={{
+            label: <FormattedMessage defaultMessage="Clear search" />,
+            onClick: () => setSearch(""),
+            variant: "outlined",
+          }}
+        />
+      ) : (
+        <Stack spacing={1.25} sx={{ width: "100%", minWidth: 0 }}>
+          {entries.map((entry) => {
+            const active = entry.id === activeModel;
+            const presentation = resolveLocalModelPresentation({
+              status: management.modelStatuses[entry.id] ?? null,
+              download: management.modelDownloads[entry.id],
+              deleting: Boolean(management.modelDeletes[entry.id]),
+              validating: Boolean(
+                management.modelSelectionValidations[entry.id],
+              ),
+              statusesLoaded: management.modelStatusesLoaded,
+              active,
+            });
+
+            return (
+              <ModelRow
+                key={entry.id}
+                entry={entry}
+                presentation={presentation}
+                active={active}
+                fit={capabilities ? getModelFit(capabilities, entry.id) : null}
+                recommended={entry.id === recommendedModel}
+                compact={compact}
+                gpuAvailable={gpuAvailable}
+                gpuSelected={gpuSelected}
+                onSelect={handleSelect}
+                onDownload={handleDownload}
+                onPause={handlePause}
+                onResume={handleResume}
+                onCancel={handleCancel}
+                onDelete={handleDelete}
+              />
+            );
+          })}
+        </Stack>
+      )}
+    </Stack>
+  );
+};

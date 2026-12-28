@@ -18,6 +18,7 @@ import {
   normalizeTranscriptionDevice,
 } from "../utils/local-transcription.utils";
 import { getEffectiveTranscriptionMode } from "../utils/user.utils";
+import { toErrorMessage } from "../sidecars/sidecar.utils";
 import { showErrorSnackbar } from "./app.actions";
 import {
   setPreferredTranscriptionDevice,
@@ -94,6 +95,13 @@ export const refreshLocalTranscriptionDevices = async ({
 };
 
 let modelStatusRefreshGeneration = 0;
+
+/**
+ * The transfer each model currently has in flight. A cancel or delete removes
+ * the entry, so the request that is still unwinding cannot report its own
+ * cancellation as a failure the user has to dismiss.
+ */
+const activeDownloadAttempts = new Map<LocalWhisperModel, symbol>();
 
 const applyModelStatusRefresh = (
   generation: number,
@@ -236,6 +244,10 @@ export const downloadLocalTranscriptionModel = async (
 
   const sidecarManager = getLocalTranscriptionSidecarManager();
   const preferGpu = getPreferGpu(state);
+  const attempt = Symbol(model);
+  activeDownloadAttempts.set(model, attempt);
+  const ownsAttempt = (): boolean =>
+    activeDownloadAttempts.get(model) === attempt;
 
   try {
     const finalStatus = await sidecarManager.downloadModel({
@@ -255,7 +267,7 @@ export const downloadLocalTranscriptionModel = async (
       },
     });
 
-    if (finalStatus?.downloaded && finalStatus?.valid) {
+    if (ownsAttempt() && finalStatus?.downloaded && finalStatus?.valid) {
       produceAppState((draft) => {
         delete draft.settings.aiTranscription.localModelManagement
           .modelDownloads[model];
@@ -263,16 +275,141 @@ export const downloadLocalTranscriptionModel = async (
       await refreshLocalTranscriptionModelStatuses({ showErrors: false });
     }
   } catch (error) {
+    if (!ownsAttempt()) {
+      return;
+    }
     const current =
       getAppState().settings.aiTranscription.localModelManagement
         .modelDownloads[model];
-    if (current?.status !== "paused" && current?.status !== "canceled") {
-      produceAppState((draft) => {
-        delete draft.settings.aiTranscription.localModelManagement
-          .modelDownloads[model];
-      });
-      showErrorSnackbar(`Unable to download '${model}' model: ${error}`);
+    if (current?.status === "paused" || current?.status === "canceled") {
+      return;
     }
+
+    const message = toErrorMessage(error);
+    const transferCompleted =
+      getAppState().settings.aiTranscription.localModelManagement
+        .modelDownloads[model]?.status === "completed";
+    produceAppState((draft) => {
+      const downloads =
+        draft.settings.aiTranscription.localModelManagement.modelDownloads;
+      const latest = downloads[model];
+      // A completed job did write the bytes, so this failure is the model
+      // failing to load, not the transfer. Clearing the snapshot lets the
+      // status below report the real verdict instead of a permanent spinner.
+      if (latest?.status === "completed") {
+        delete downloads[model];
+        return;
+      }
+      // Keep the failure in the row. Deleting the snapshot here is what made
+      // a failed download silently return to "Download" with no explanation.
+      downloads[model] = {
+        jobId: latest?.jobId ?? `failed-${model}`,
+        model,
+        status: "failed",
+        bytesDownloaded: latest?.bytesDownloaded ?? 0,
+        totalBytes: latest?.totalBytes ?? null,
+        progress: latest?.progress ?? null,
+        error: message,
+      };
+    });
+    await refreshLocalTranscriptionModelStatuses({ showErrors: false });
+    showErrorSnackbar(
+      transferCompleted
+        ? `The '${model}' model downloaded but could not be loaded: ${message}`
+        : `Unable to download '${model}' model: ${message}`,
+    );
+  } finally {
+    if (ownsAttempt()) {
+      activeDownloadAttempts.delete(model);
+    }
+  }
+};
+
+/**
+ * Makes a downloaded model the active one.
+ *
+ * A model the runtime has already loaded is selected directly. An unchecked
+ * model is validated first, and only a passing validation commits the
+ * selection; a user choice made while that ran wins over this one.
+ */
+export const selectLocalTranscriptionModel = async (
+  model: LocalWhisperModel,
+): Promise<boolean> => {
+  const state = getAppState();
+  if (getEffectiveTranscriptionMode(state) !== "local") {
+    return false;
+  }
+
+  const normalized = normalizeLocalWhisperModel(model);
+  const management = state.settings.aiTranscription.localModelManagement;
+  const status = management.modelStatuses[normalized];
+
+  if (!status?.downloaded) {
+    showErrorSnackbar("Download this model before selecting it.");
+    return false;
+  }
+
+  if (status.checked && !status.valid) {
+    showErrorSnackbar(
+      "This model did not pass its check. Download it again before selecting it.",
+    );
+    return false;
+  }
+
+  if (status.checked && status.valid) {
+    await setPreferredTranscriptionModelSize(normalized);
+    return true;
+  }
+
+  if (management.modelSelectionValidations[normalized]) {
+    return false;
+  }
+
+  const selectionAtStart = state.settings.aiTranscription.modelSize;
+  produceAppState((draft) => {
+    draft.settings.aiTranscription.localModelManagement.modelSelectionValidations[
+      normalized
+    ] = true;
+  });
+
+  try {
+    const validated =
+      await getLocalTranscriptionSidecarManager().getModelStatus({
+        model: normalized,
+        preferGpu: getPreferGpu(state),
+        validate: true,
+      });
+
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.localModelManagement.modelStatuses[
+        normalized
+      ] = validated;
+    });
+
+    if (!validated.downloaded || !validated.valid) {
+      showErrorSnackbar(
+        validated.validationError ??
+          `'${normalized}' did not pass its check and was not selected.`,
+      );
+      return false;
+    }
+
+    if (getAppState().settings.aiTranscription.modelSize !== selectionAtStart) {
+      return false;
+    }
+
+    await setPreferredTranscriptionModelSize(normalized);
+    return true;
+  } catch (error) {
+    showErrorSnackbar(
+      `Unable to check '${normalized}' model: ${toErrorMessage(error)}`,
+    );
+    return false;
+  } finally {
+    produceAppState((draft) => {
+      delete draft.settings.aiTranscription.localModelManagement
+        .modelSelectionValidations[normalized];
+    });
   }
 };
 
@@ -324,8 +461,11 @@ export const cancelLocalTranscriptionModelDownload = async (
       model,
       preferGpu,
     });
+    activeDownloadAttempts.delete(model);
   } catch (error) {
-    showErrorSnackbar(`Unable to cancel download for '${model}': ${error}`);
+    showErrorSnackbar(
+      `Unable to cancel download for '${model}': ${toErrorMessage(error)}`,
+    );
   } finally {
     produceAppState((draft) => {
       delete draft.settings.aiTranscription.localModelManagement.modelDownloads[
@@ -358,8 +498,35 @@ export const deleteLocalTranscriptionModel = async (
 
   try {
     await sidecarManager.deleteModel({ model, preferGpu });
+    activeDownloadAttempts.delete(model);
+
+    // The backend confirmed the files are gone, so the row must stop reporting
+    // them as installed even if the status refresh below fails.
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.localModelManagement.modelStatuses[model] =
+        {
+          model,
+          downloaded: false,
+          valid: false,
+          checked: false,
+          fileBytes: null,
+          validationError: null,
+        };
+    });
+
+    const activeModel = normalizeLocalWhisperModel(
+      getAppState().settings.aiTranscription.modelSize,
+    );
+    if (activeModel === model) {
+      // Pick a replacement before the refresh, so the refresh validates the
+      // model that will actually be used. No valid candidate leaves the saved
+      // selection in place, and the row reports it as not installed.
+      await selectValidLocalTranscriptionFallbackModel();
+    }
+
     return await refreshLocalTranscriptionModelStatuses({ showErrors: false });
   } catch (error) {
+    // The artifact is still on disk; the row keeps its installed state.
     showErrorSnackbar(`Unable to delete '${model}' model: ${error}`);
     return null;
   } finally {

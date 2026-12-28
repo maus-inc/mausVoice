@@ -23,10 +23,13 @@ const useIntlMock = (): Partial<IntlShape> => {
   ) => descriptor.defaultMessage ?? "") as IntlShape["formatMessage"];
   const formatDate = ((): string => "date") as IntlShape["formatDate"];
   const formatTime = ((): string => "time") as IntlShape["formatTime"];
+  const formatNumber = ((value: number) =>
+    String(value)) as IntlShape["formatNumber"];
   return {
     formatMessage,
     formatDate,
     formatTime,
+    formatNumber,
   };
 };
 
