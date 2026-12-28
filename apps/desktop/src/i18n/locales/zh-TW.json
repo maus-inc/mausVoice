@@ -1249,6 +1249,7 @@
   "replaces_only_the_path_after_the_base_url_for_open_webui_ent": "僅取代基礎 URL 之後的路徑。使用 Open WebUI 時請輸入 /v1/audio/transcriptions 並關閉「包含 /v1 路徑」；否則請留空。",
   "replacing_your_data": "正在取代您的資料",
   "requests_accessibility_and_microphone_access_so_the_pill_can": "請求「輔助功能」與「麥克風」存取權，讓語音輸入小工具能為您輸入文字。系統設定中會出現提示。",
+  "required": "必填",
   "required_changes_not_saved": "必填。變更尚未儲存。",
   "resend": "重新傳送",
   "reset_data": "重設資料",

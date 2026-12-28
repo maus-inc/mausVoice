@@ -20,6 +20,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import type { Theme } from "@mui/material/styles";
 import {
   API_KEY_PROVIDERS,
   type ApiKeyProvider,
@@ -286,7 +287,7 @@ const configWithCustomApiKeyRequirement = (
   };
 };
 
-const apiKeyAttentionAlertSx = {
+const apiKeyAttentionAlertSx = (theme: Theme) => ({
   py: 0.5,
   boxShadow: "none",
   alignItems: "center",
@@ -295,7 +296,7 @@ const apiKeyAttentionAlertSx = {
     alignItems: "center",
     pl: 1.5,
   },
-  "@media (max-width:599.95px)": {
+  [theme.breakpoints.down("sm")]: {
     display: "grid",
     gridTemplateColumns: "auto minmax(0, 1fr)",
     alignItems: "start",
@@ -317,7 +318,7 @@ const apiKeyAttentionAlertSx = {
       pt: 0,
     },
   },
-} as const;
+});
 
 const buildAddApiKeyOptionalFields = (
   fieldValues: Record<string, string>,

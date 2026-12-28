@@ -1249,6 +1249,7 @@
   "replaces_only_the_path_after_the_base_url_for_open_webui_ent": "Ersetzt nur den Pfad nach der Basis-URL. Für Open WebUI /v1/audio/transcriptions eingeben und „Include /v1 path“ deaktivieren; andernfalls leer lassen.",
   "replacing_your_data": "Deine Daten werden ersetzt",
   "requests_accessibility_and_microphone_access_so_the_pill_can": "Fordert Bedienungshilfen- und Mikrofonzugriff an, damit die Pille für dich tippen kann. Du wirst in den Systemeinstellungen dazu aufgefordert.",
+  "required": "Erforderlich",
   "required_changes_not_saved": "Erforderlich. Änderungen nicht gespeichert.",
   "resend": "Erneut senden",
   "reset_data": "Daten zurücksetzen",

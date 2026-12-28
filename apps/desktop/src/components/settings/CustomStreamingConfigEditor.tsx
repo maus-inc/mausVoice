@@ -18,6 +18,7 @@ import type {
 import { useEffect, useId, useMemo, useState } from "react";
 import { useIntl } from "react-intl";
 import type { ReactNode } from "react";
+import { visuallyHidden } from "../../styles/a11y";
 import { DEFAULT_CUSTOM_WEBSOCKET_CONFIG } from "../../utils/custom-streaming.utils";
 import { customStreamingEditorMessagesByCopy } from "./CustomStreamingConfigEditor.messages";
 
@@ -129,28 +130,72 @@ const flatSelectMenuProps = {
   },
 };
 
-const defaultAuthFor = (
-  type: CustomStreamingAuth["type"],
-): CustomStreamingAuth => {
-  switch (type) {
+const KEYWORDS_LABEL = "Keywords (comma separated)";
+
+const AUTH_DEFAULTS = {
+  none: { type: "none" },
+  bearer: { type: "bearer" },
+  header: { type: "header", headerName: "X-API-Key" },
+  query: { type: "query", parameterName: "api_key" },
+  subprotocol: { type: "subprotocol", protocolPrefix: "" },
+  "temporary-token": {
+    type: "temporary-token",
+    tokenUrl: "https://",
+    tokenPath: "access_token",
+    tokenPayload: {},
+    tokenTarget: "bearer",
+    timeoutMs: 10_000,
+  },
+} as const satisfies Record<CustomStreamingAuth["type"], CustomStreamingAuth>;
+
+// Saved JSON is only shape-checked, so an auth object can arrive without the
+// fields its type requires. Merging the type defaults keeps structured mode
+// from rendering empty required inputs and persisting them unchanged.
+const completeAuth = (auth: CustomStreamingAuth): CustomStreamingAuth => {
+  switch (auth.type) {
+    case "none":
+    case "bearer":
+      return auth;
     case "header":
-      return { type, headerName: "X-API-Key" };
+      return { ...AUTH_DEFAULTS.header, ...auth };
     case "query":
-      return { type, parameterName: "api_key" };
+      return { ...AUTH_DEFAULTS.query, ...auth };
     case "subprotocol":
-      return { type, protocolPrefix: "" };
+      return { ...AUTH_DEFAULTS.subprotocol, ...auth };
     case "temporary-token":
-      return {
-        type,
-        tokenUrl: "https://",
-        tokenPath: "access_token",
-        tokenPayload: {},
-        tokenTarget: "bearer",
-        timeoutMs: 10_000,
-      };
+      return { ...AUTH_DEFAULTS["temporary-token"], ...auth };
     default:
-      return { type };
+      return AUTH_DEFAULTS.bearer;
   }
+};
+
+type Keepalive = NonNullable<CustomWebSocketTranscriptionConfig["keepalive"]>;
+
+const KEEPALIVE_DEFAULT_INTERVAL_MS = 30_000;
+
+// `text` keepalive carries a string payload; `ping` and `json` carry JSON.
+// Reusing an incompatible payload would fail validation as soon as the mode
+// changes, so fall back to a payload the new mode accepts.
+const keepalivePayloadFor = (
+  mode: Keepalive["mode"],
+  current: unknown,
+): unknown =>
+  current !== undefined && (mode !== "text" || typeof current === "string")
+    ? current
+    : mode === "text"
+      ? "ping"
+      : { type: "ping" };
+
+const completeKeepalive = (
+  keepalive: Partial<Keepalive> | null | undefined,
+): CustomWebSocketTranscriptionConfig["keepalive"] => {
+  if (!keepalive) return null;
+  const mode = keepalive.mode ?? "ping";
+  return {
+    intervalMs: keepalive.intervalMs ?? KEEPALIVE_DEFAULT_INTERVAL_MS,
+    mode,
+    payload: keepalivePayloadFor(mode, keepalive.payload),
+  };
 };
 
 const parse = (value: string): CustomWebSocketTranscriptionConfig | null => {
@@ -162,9 +207,9 @@ const parse = (value: string): CustomWebSocketTranscriptionConfig | null => {
     return {
       ...defaults,
       ...saved,
-      auth: saved.auth ?? defaults.auth,
+      auth: saved.auth ? completeAuth(saved.auth) : defaults.auth,
       reconnect: { ...defaults.reconnect, ...saved.reconnect },
-      keepalive: saved.keepalive ?? defaults.keepalive,
+      keepalive: completeKeepalive(saved.keepalive),
       audio: { ...defaults.audio, ...saved.audio },
       initialization: { ...defaults.initialization, ...saved.initialization },
       transcriptMapping: {
@@ -296,7 +341,8 @@ const StructuredStreamingConfigEditor = ({
   const [drafts, setDrafts] = useState<{
     json: Record<string, string>;
     invalid: Record<string, boolean>;
-  }>({ json: {}, invalid: {} });
+    text: Record<string, string>;
+  }>({ json: {}, invalid: {}, text: {} });
   useEffect(() => {
     onInvalidJsonChange?.(Object.values(drafts.invalid).some(Boolean));
   }, [drafts.invalid, onInvalidJsonChange]);
@@ -317,6 +363,7 @@ const StructuredStreamingConfigEditor = ({
       error?: boolean;
       multiline?: boolean;
       minRows?: number;
+      onBlur?: () => void;
     } = {},
   ) => (
     <TextField
@@ -346,12 +393,14 @@ const StructuredStreamingConfigEditor = ({
           parsed = JSON.parse(raw);
         } catch {
           setDrafts((previous) => ({
+            ...previous,
             json: { ...previous.json, [label]: raw },
             invalid: { ...previous.invalid, [label]: true },
           }));
           return;
         }
         setDrafts((previous) => ({
+          ...previous,
           json: { ...previous.json, [label]: raw },
           invalid: { ...previous.invalid, [label]: false },
         }));
@@ -474,10 +523,10 @@ const StructuredStreamingConfigEditor = ({
                   const invalid = { ...previous.invalid };
                   delete json["Token request JSON payload"];
                   delete invalid["Token request JSON payload"];
-                  return { json, invalid };
+                  return { ...previous, json, invalid };
                 });
               }
-              const auth = defaultAuthFor(type);
+              const auth = { ...AUTH_DEFAULTS[type] };
               update((current) => ({ ...current, auth }));
             }}
           >
@@ -529,7 +578,7 @@ const StructuredStreamingConfigEditor = ({
           )}
           {renderAuthType(config.auth, "temporary-token", (auth) => (
             <>
-              <Alert severity="warning">
+              <Alert severity="warning" sx={{ gridColumn: "1 / -1" }}>
                 {format(
                   "The saved API key is sent as Bearer authorization to this HTTPS token endpoint, and its response token is sent only to the configured WebSocket endpoint using the selected target.",
                 )}
@@ -664,7 +713,7 @@ const StructuredStreamingConfigEditor = ({
             config.auth.type !== "none" &&
               config.auth.type !== "temporary-token",
             () => (
-              <Alert severity="info">
+              <Alert severity="info" sx={{ gridColumn: "1 / -1" }}>
                 {format(
                   "The API key is kept in encrypted key storage, then sent using the selected authentication method. Query authentication puts it in the WebSocket URL; subprotocol authentication sends it in the handshake. Credentials are not copied into the static configuration or application logs.",
                 )}
@@ -695,16 +744,29 @@ const StructuredStreamingConfigEditor = ({
             update((current) => ({ ...current, prompt })),
           )}
           {input(
-            "Keywords (comma separated)",
-            config.keywords.join(", "),
-            (raw) =>
+            KEYWORDS_LABEL,
+            drafts.text[KEYWORDS_LABEL] ?? config.keywords.join(", "),
+            (raw) => {
+              setDrafts((previous) => ({
+                ...previous,
+                text: { ...previous.text, [KEYWORDS_LABEL]: raw },
+              }));
               update((current) => ({
                 ...current,
                 keywords: raw
                   .split(",")
                   .map((word) => word.trim())
                   .filter(Boolean),
-              })),
+              }));
+            },
+            {
+              onBlur: () =>
+                setDrafts((previous) => {
+                  const text = { ...previous.text };
+                  delete text[KEYWORDS_LABEL];
+                  return { ...previous, text };
+                }),
+            },
           )}
           {input(
             "Audio sample rate (Hz)",
@@ -829,7 +891,7 @@ const StructuredStreamingConfigEditor = ({
                   const invalid = { ...previous.invalid };
                   delete json["Keepalive payload"];
                   delete invalid["Keepalive payload"];
-                  return { json, invalid };
+                  return { ...previous, json, invalid };
                 });
               }
               update((current) => ({
@@ -838,9 +900,14 @@ const StructuredStreamingConfigEditor = ({
                   mode === "off"
                     ? null
                     : {
-                        intervalMs: current.keepalive?.intervalMs ?? 30_000,
-                        mode: mode as "ping" | "text" | "json",
-                        payload: current.keepalive?.payload ?? { type: "ping" },
+                        intervalMs:
+                          current.keepalive?.intervalMs ??
+                          KEEPALIVE_DEFAULT_INTERVAL_MS,
+                        mode: mode as Keepalive["mode"],
+                        payload: keepalivePayloadFor(
+                          mode as Keepalive["mode"],
+                          current.keepalive?.payload,
+                        ),
                       },
               }));
             }}
@@ -1109,7 +1176,6 @@ export const CustomStreamingConfigEditor = ({
     <Box
       role={required ? "group" : undefined}
       aria-labelledby={required ? labelId : undefined}
-      aria-required={required || undefined}
       sx={{ display: "grid", gap: 1, minWidth: 0 }}
     >
       {required && (
@@ -1117,6 +1183,9 @@ export const CustomStreamingConfigEditor = ({
           {format("Streaming configuration (JSON)")}
           <Box component="span" aria-hidden="true">
             *
+          </Box>
+          <Box component="span" sx={visuallyHidden}>
+            {format("Required")}
           </Box>
         </Typography>
       )}
