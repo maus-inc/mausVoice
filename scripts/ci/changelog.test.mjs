@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { after, describe, it } from "node:test";
+
+import {
+  extractReleaseNotes,
+  normalizeVersionToken,
+  parseChangelog,
+} from "./changelog.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const script = join(here, "changelog.mjs");
+const tempDirs = [];
+
+const fixture = `# Changelog
+
+Intro text that is not part of any entry.
+
+## [0.1.6] - 2026-12-28
+
+### Highlights
+
+- Stable **notes** with [a link](https://example.com).
+
+### Added
+
+| Feature | Detail |
+| --- | --- |
+| Tables | render |
+
+## [0.1.6-beta.2] - 2026-12-20
+
+Beta two.
+
+## [0.1.6-beta.1] - 2026-12-10
+
+Beta one.
+
+## [0.1.5] - 2026-11-01
+
+Older notes.
+`;
+
+const entry = (version, date, body) => `## [${version}] - ${date}\n\n${body}\n`;
+
+after(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+describe("changelog parsing", () => {
+  it("matches an exact stable version and keeps Markdown structure", () => {
+    assert.equal(
+      extractReleaseNotes(fixture, "0.1.6"),
+      [
+        "### Highlights",
+        "",
+        "- Stable **notes** with [a link](https://example.com).",
+        "",
+        "### Added",
+        "",
+        "| Feature | Detail |",
+        "| --- | --- |",
+        "| Tables | render |",
+      ].join("\n"),
+    );
+  });
+
+  it("separates multiple prerelease iterations from stable and each other", () => {
+    assert.equal(extractReleaseNotes(fixture, "0.1.6-beta.1"), "Beta one.");
+    assert.equal(extractReleaseNotes(fixture, "0.1.6-beta.2"), "Beta two.");
+    assert.notEqual(
+      extractReleaseNotes(fixture, "0.1.6-beta.1"),
+      extractReleaseNotes(fixture, "0.1.6-beta.2"),
+    );
+  });
+
+  it("keeps historical entries addressable", () => {
+    assert.equal(extractReleaseNotes(fixture, "0.1.5"), "Older notes.");
+  });
+
+  it("accepts brackets, a leading v and optional sections", () => {
+    const markdown = [
+      "## 0.2.0 - 2027-01-01",
+      "",
+      "### Fixed",
+      "",
+      "- Only one section is present.",
+      "",
+      "## v0.1.9 - 2026-12-31",
+      "",
+      "Short entry.",
+      "",
+    ].join("\n");
+    assert.equal(
+      extractReleaseNotes(markdown, "0.2.0"),
+      "### Fixed\n\n- Only one section is present.",
+    );
+    assert.equal(extractReleaseNotes(markdown, "v0.1.9"), "Short entry.");
+    assert.equal(normalizeVersionToken("v0.1.9"), "0.1.9");
+  });
+
+  it("treats Windows and Unix line endings the same", () => {
+    const unix = extractReleaseNotes(fixture, "0.1.6");
+    const windows = extractReleaseNotes(
+      fixture.replaceAll("\n", "\r\n"),
+      "0.1.6",
+    );
+    assert.equal(windows, unix);
+  });
+
+  it("does not treat a heading inside a fenced block as an entry", () => {
+    const markdown = [
+      entry(
+        "0.1.6",
+        "2026-12-28",
+        ["```markdown", "## [9.9.9] - 2030-01-01", "```"].join("\n"),
+      ),
+    ].join("\n");
+    const entries = parseChangelog(markdown);
+    assert.deepEqual(
+      entries.map((value) => value.version),
+      ["0.1.6"],
+    );
+    assert.match(extractReleaseNotes(markdown, "0.1.6"), /9\.9\.9/);
+  });
+
+  it("keeps an empty entry parseable but refuses to publish it", () => {
+    const markdown = entry("0.1.6", "2026-12-28", "");
+    assert.equal(parseChangelog(markdown)[0].notes, "");
+    assert.throws(
+      () => extractReleaseNotes(markdown, "0.1.6"),
+      /entry for 0\.1\.6 is empty/,
+    );
+  });
+
+  it("fails when the version has no entry", () => {
+    assert.throws(
+      () => extractReleaseNotes(fixture, "0.1.7"),
+      /no entry for 0\.1\.7/,
+    );
+  });
+
+  it("fails on duplicate version headings", () => {
+    const markdown =
+      entry("0.1.6", "2026-12-28", "One.") +
+      entry("0.1.6", "2026-12-29", "Two.");
+    assert.throws(
+      () => parseChangelog(markdown),
+      /duplicate entries for 0\.1\.6/,
+    );
+  });
+
+  it("fails on a malformed level-two heading", () => {
+    for (const heading of [
+      "## 0.1.6",
+      "## [0.1.6]",
+      "## [0.1.6] - 28-12-2026",
+      "## [0.1.6] - 2026-13-01",
+      "## [not-a-version] - 2026-12-28",
+      "## Notes - 2026-12-28",
+    ]) {
+      assert.throws(
+        () => parseChangelog(`${heading}\n\nBody.\n`),
+        /malformed version heading/,
+        heading,
+      );
+    }
+  });
+
+  it("rejects an invalid target version", () => {
+    assert.throws(
+      () => extractReleaseNotes(fixture, "1.2"),
+      /Invalid release version/,
+    );
+    assert.throws(
+      () => extractReleaseNotes(fixture, "1.2.3.4"),
+      /Invalid release version/,
+    );
+  });
+});
+
+describe("changelog CLI", () => {
+  const run = (env, args) => {
+    const cwd = mkdtempSync(join(tmpdir(), "changelog-cli-"));
+    tempDirs.push(cwd);
+    try {
+      return {
+        ok: true,
+        stdout: execFileSync(process.execPath, [script, ...args], {
+          cwd,
+          encoding: "utf8",
+          env: { ...process.env, ...env },
+          stdio: "pipe",
+        }),
+      };
+    } catch (error) {
+      return { ok: false, stderr: `${error.stderr ?? ""}` };
+    }
+  };
+
+  it("passes when the entry exists", () => {
+    const file = mkdtempSync(join(tmpdir(), "changelog-file-"));
+    tempDirs.push(file);
+    const changelog = join(file, "CHANGELOG.md");
+    writeFileSync(changelog, fixture);
+    const result = run({ CHANGELOG_FILE: changelog }, ["--check", "0.1.6"]);
+    assert.ok(result.ok, result.stderr);
+    assert.match(result.stdout, /has release notes for 0\.1\.6/);
+  });
+
+  it("prints the notes for inspection", () => {
+    const file = mkdtempSync(join(tmpdir(), "changelog-print-"));
+    tempDirs.push(file);
+    const changelog = join(file, "CHANGELOG.md");
+    writeFileSync(changelog, fixture);
+    const result = run({ CHANGELOG_FILE: changelog }, ["--print", "0.1.5"]);
+    assert.ok(result.ok, result.stderr);
+    assert.equal(result.stdout.trim(), "Older notes.");
+  });
+
+  it("fails the step before publication when the entry is missing", () => {
+    const file = mkdtempSync(join(tmpdir(), "changelog-missing-"));
+    tempDirs.push(file);
+    const changelog = join(file, "CHANGELOG.md");
+    writeFileSync(changelog, fixture);
+    const result = run({ CHANGELOG_FILE: changelog }, ["--check", "0.1.7"]);
+    assert.equal(result.ok, false);
+    assert.match(
+      result.stderr,
+      /::error::CHANGELOG\.md has no entry for 0\.1\.7/,
+    );
+  });
+
+  it("reads the repository CHANGELOG by default", () => {
+    const result = run({ CHANGELOG_FILE: "" }, ["--check", "0.1.6"]);
+    assert.ok(result.ok, result.stderr);
+    assert.match(
+      readFileSync(join(here, "../../CHANGELOG.md"), "utf8"),
+      /## \[0\.1\.6\]/,
+    );
+  });
+});

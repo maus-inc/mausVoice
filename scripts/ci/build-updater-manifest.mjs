@@ -246,7 +246,6 @@ async function main() {
   const artifactsRoot = path.resolve(process.env.ARTIFACTS_DIR ?? "dist");
   const version = process.env.RELEASE_VERSION ?? "";
   const tag = process.env.RELEASE_TAG ?? "";
-  const notes = await readReleaseNotes();
   // GitHub Actions always sets GITHUB_REPOSITORY, so the fallback only applies
   // to local runs and fixture tests. It is intentionally the upstream repo
   // because shipped clients resolve latest.json from maus-inc/mausVoice — but
@@ -270,6 +269,7 @@ async function main() {
     throw new Error("Refusing to build an updater manifest for a prerelease");
   }
 
+  const notes = await readReleaseNotes();
   const files = await walkDirectory(artifactsRoot);
   const platforms = buildPlatforms(files, { repository, tag });
 

@@ -92,6 +92,7 @@ const runReleaseScript = (artifacts, env = {}, scriptPath = script) =>
       RELEASE_VERSION: "0.1.7",
       RELEASE_TAG: "mausVoice-v0.1.7",
       RELEASE_PRERELEASE: "false",
+      RELEASE_NOTES: "Release notes.",
       ARTIFACTS_DIR: artifacts,
       ...env,
     },

@@ -79,6 +79,73 @@ describe("fetchChangelog", () => {
     ]);
   });
 
+  it("returns only the curated What's new section of a release body", async () => {
+    const body = [
+      "<details>",
+      "<summary><b>What's new</b></summary>",
+      "",
+      "### Added",
+      "",
+      "- Curated **notes**.",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary><b>What's changed</b></summary>",
+      "",
+      "## What's Changed",
+      "* Technical by @someone in https://github.com/maus-inc/mausVoice/pull/1",
+      "",
+      "</details>",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+      "| --- | --- |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("### Added\n\n- Curated **notes**.");
+    expect(entry?.body).not.toContain("What's Changed");
+    expect(entry?.body).not.toContain("Downloads");
+  });
+
+  it("reads the older '## What's new' heading form up to the next section", async () => {
+    const body = [
+      "# mausVoice v0.1.3",
+      "",
+      "## What's new",
+      "",
+      "Older **notes**.",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("Older **notes**.");
+  });
+
+  it("does not turn a downloads-only body into user-facing notes", async () => {
+    const body = [
+      "# mausVoice v0.1.3",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("");
+  });
+
   it("marks prereleases and falls back to the tag for links", async () => {
     fetchMock.mockResolvedValue(
       okResponse([row({ prerelease: true, html_url: null, name: null })]),
