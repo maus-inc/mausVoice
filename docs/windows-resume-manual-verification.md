@@ -89,6 +89,36 @@ and restoring the machine, and a guest reports the resume only when its host doe
 physical hardware, or a machine whose firmware sleep state is real rather than a guest
 power-off.
 
+## What the installer contains
+
+The tester can check, before touching the machine, that the installer carries the recovery
+code the scenarios exercise. The main binary sits in the MSI's `Path` stream, and these
+strings are what `platform/resume.rs` writes and what the checker reads:
+
+```bash
+pip install olefile cabarchive
+python3 - <<'PY'
+import olefile, cabarchive, subprocess
+msi = "mausVoice_0.1.6_x64_en-US.msi"
+ole = olefile.OleFileIO(msi)
+big = max(("/".join(e) for e in ole.listdir()), key=lambda n: ole.get_size(n))
+arc = cabarchive.CabArchive(ole.openstream(big).read())
+for name in arc:
+    if arc[name].buf[:2] != b"MZ" or len(arc[name].buf) < 50_000_000:
+        continue
+    open("/tmp/main.exe", "wb").write(arc[name].buf)
+strings = subprocess.run(["strings", "-a", "/tmp/main.exe"], capture_output=True, text=True).stdout
+for needle in ["lifecycle: resume episode", "a session unlock arrived after the keyboard step",
+               "no capture stream is held", "is not present on host",
+               "Native pill overlay restarted after its process exited"]:
+    print("yes" if needle in strings else "NO ", needle)
+PY
+```
+
+Both installers of run `52198537152` printed `yes` for every line: the x64 `Path` stream is
+59,622,400 bytes and the ARM64 one is 50,916,352. A build that printed `NO` would be a
+build without the recovery code, and the pass would prove nothing.
+
 ## Before you start
 
 1. Install the build under test and launch it.
