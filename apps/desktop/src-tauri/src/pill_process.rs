@@ -3455,6 +3455,25 @@ mod pill_publish_tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn a_newer_frame_for_a_key_replaces_the_one_still_waiting() {
+        // The retry carries the newest value for a key, never the first one it
+        // missed. Otherwise a preference set to false during a stall would reach
+        // the pill after the user set it back to true and had that accepted.
+        let process = stalled_process();
+        let off = r#"{"type":"boundary_deformation","enabled":false}"#;
+        let on = r#"{"type":"boundary_deformation","enabled":true}"#;
+        assert!(process.0.send_state(off, "boundary_deformation").is_ok());
+        assert!(process.0.send_state(on, "boundary_deformation").is_ok());
+        assert_eq!(
+            retained_message(&process.0, "boundary_deformation").as_deref(),
+            Some(on),
+            "a retry must carry the newest value for the key"
+        );
+        assert_eq!(process.0.pipe.retained.lock().unwrap().frames.len(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn a_one_shot_frame_is_not_kept_for_a_replay() {
         // The caller shows a failed outcome on the app window. A copy kept here
         // would be written later, so the pill would draw the same banner twice.
