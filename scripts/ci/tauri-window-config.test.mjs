@@ -71,6 +71,22 @@ const differences = (file, window) => {
   );
 };
 
+test("the window can be snapped into a zone on a common screen", () => {
+  // Microsoft: "Your app should support a minimum width of at most 500
+  // effective pixels (epx) to support snap layouts across the most common
+  // screen sizes." A wider minimum makes the narrower zones reject the window
+  // even when the hit test and the flyout are correct, and the failure looks
+  // like a broken Snap Layouts implementation rather than a size limit.
+  // https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu
+  assert.ok(
+    BASE.minWidth <= 500,
+    `minWidth ${BASE.minWidth} exceeds the 500 epx Snap Layouts floor`,
+  );
+  // The renderer was inspected at this width, so the floor is a verified size
+  // rather than a number the layout has never seen.
+  assert.ok(BASE.minWidth >= 330, "the bar needs room for its three 40px cells");
+});
+
 test("the base window stays frameless so Windows keeps the custom caption", () => {
   assert.equal(BASE.decorations, false);
   assert.equal(BASE.titleBarStyle, undefined);

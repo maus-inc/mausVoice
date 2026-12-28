@@ -16,7 +16,7 @@
         "title": "mausVoice",
         "width": 1100,
         "height": 700,
-        "minWidth": 800,
+        "minWidth": 500,
         "minHeight": 600,
         "center": true,
         "visible": false,

@@ -15,7 +15,7 @@ sidebar:
 | Chats               | Saved Assistant conversations; shown only when Assistant is enabled                          | `/dashboard/chats`          |
 | Settings            | Devices, processing, provider keys, permissions, privacy, diagnostics, and advanced behavior | `/dashboard/settings`       |
 
-Settings remains anchored at the bottom of the desktop sidebar; an available-update tile can appear above it. On narrow window widths, the persistent sidebar is hidden, so use the available compact navigation rather than resizing below the configured 800 px minimum.
+Settings remains anchored at the bottom of the desktop sidebar; an available-update tile can appear above it. On narrow window widths, the persistent sidebar is hidden, so use the available compact navigation rather than resizing below the configured 500 px minimum.
 
 `/` redirects to `/dashboard`, after which the active guard graph chooses among the welcome, onboarding, and dashboard states. The current build initializes its local personal profile automatically, so a new, not-yet-onboarded profile proceeds to `/onboarding`; no guard transition targets `/login`. The router still declares `/login`, and account-oriented components remain in the source tree, but they are retained legacy implementation rather than an active authentication flow. User instructions should name the visible screen or control instead of telling people to type these webview-internal URLs.
 
