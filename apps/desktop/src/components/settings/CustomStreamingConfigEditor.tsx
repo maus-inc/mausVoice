@@ -173,18 +173,20 @@ type Keepalive = NonNullable<CustomWebSocketTranscriptionConfig["keepalive"]>;
 
 const KEEPALIVE_DEFAULT_INTERVAL_MS = 30_000;
 
+const defaultKeepalivePayload = (mode: Keepalive["mode"]): unknown =>
+  mode === "text" ? "ping" : { type: "ping" };
+
 // `text` keepalive carries a string payload; `ping` and `json` carry JSON.
 // Reusing an incompatible payload would fail validation as soon as the mode
 // changes, so fall back to a payload the new mode accepts.
 const keepalivePayloadFor = (
   mode: Keepalive["mode"],
   current: unknown,
-): unknown =>
-  current !== undefined && (mode !== "text" || typeof current === "string")
-    ? current
-    : mode === "text"
-      ? "ping"
-      : { type: "ping" };
+): unknown => {
+  const carriedOver =
+    current !== undefined && (mode !== "text" || typeof current === "string");
+  return carriedOver ? current : defaultKeepalivePayload(mode);
+};
 
 const completeKeepalive = (
   keepalive: Partial<Keepalive> | null | undefined,
