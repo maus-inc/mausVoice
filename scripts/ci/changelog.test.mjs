@@ -128,6 +128,41 @@ describe("changelog parsing", () => {
     assert.match(extractReleaseNotes(markdown, "0.1.6"), /9\.9\.9/);
   });
 
+  it("accepts an indented heading and rejects indented or bare non-entry headings", () => {
+    const indented = ["  ## [0.1.6] - 2026-12-28", "", "Indented notes.", ""];
+    assert.equal(
+      extractReleaseNotes(indented.join("\n"), "0.1.6"),
+      "Indented notes.",
+    );
+    for (const heading of ["  ## Notes", "##"]) {
+      assert.throws(
+        () =>
+          parseChangelog(
+            entry("0.1.6", "2026-12-28", "Notes.") + `${heading}\n\nBody.\n`,
+          ),
+        /malformed version heading/,
+        heading,
+      );
+    }
+  });
+
+  it("keeps a shorter inner fence from closing a longer outer fence", () => {
+    const body = ["````markdown", "```", "## Example", "```", "````"].join(
+      "\n",
+    );
+    const markdown =
+      entry("0.1.6", "2026-12-28", body) +
+      entry("0.1.5", "2026-11-01", "Older.");
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.5"), "Older.");
+  });
+
+  it("does not close a fence on a line with trailing text", () => {
+    const body = ["```", "```markdown", "still inside", "```"].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
   it("keeps an empty entry parseable but refuses to publish it", () => {
     const markdown = entry("0.1.6", "2026-12-28", "");
     assert.equal(parseChangelog(markdown)[0].notes, "");

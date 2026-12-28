@@ -31,9 +31,8 @@ export const DEFAULT_CHANGELOG_PATH = path.resolve(
 );
 
 const ENTRY_HEADING =
-  /^##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
-const LEVEL_TWO_HEADING = /^##[ \t]+\S/;
-const CODE_FENCE = /^[ \t]{0,3}(`{3,}|~{3,})/;
+  /^ {0,3}##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
+const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
 
 export function normalizeVersionToken(token) {
   return String(token ?? "")
@@ -57,12 +56,21 @@ function parseEntryHeading(line) {
   return { version, date: match[3] };
 }
 
+function isClosingFence(line, { marker, length }) {
+  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return Boolean(match) && match[1][0] === marker && match[1].length >= length;
+}
+
 function advanceFence(line, fence) {
-  const match = CODE_FENCE.exec(line);
-  if (!match) return { fence, isCode: false };
-  const marker = match[1][0];
-  if (!fence) return { fence: marker, isCode: true };
-  return { fence: marker === fence ? null : fence, isCode: true };
+  if (fence) {
+    return { fence: isClosingFence(line, fence) ? null : fence, isCode: true };
+  }
+  const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!open) return { fence: null, isCode: false };
+  return {
+    fence: { marker: open[1][0], length: open[1].length },
+    isCode: true,
+  };
 }
 
 function startEntry(line, lineNumber) {

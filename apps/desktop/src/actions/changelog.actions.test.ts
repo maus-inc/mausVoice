@@ -112,6 +112,43 @@ describe("fetchChangelog", () => {
     expect(entry?.body).not.toContain("Downloads");
   });
 
+  it("keeps the whole What's new block when it holds a nested details block", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- First change.",
+      "",
+      "<details><summary>Migration notes</summary>",
+      "",
+      "Old settings move to the new file.",
+      "",
+      "</details>",
+      "",
+      "- Second change.",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>What's changed</summary>",
+      "",
+      "## What's Changed",
+      "* Technical by @someone in https://github.com/maus-inc/mausVoice/pull/1",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toContain("- First change.");
+    expect(entry?.body).toContain(
+      "<details><summary>Migration notes</summary>",
+    );
+    expect(entry?.body).toContain("- Second change.");
+    expect(entry?.body).not.toContain("Technical by @someone");
+  });
+
   it("reads the older '## What's new' heading form up to the next section", async () => {
     const body = [
       "# mausVoice v0.1.3",

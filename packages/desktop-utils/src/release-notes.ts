@@ -8,8 +8,9 @@
  * technical history or the downloads table that sit beside them.
  */
 
-const DETAILS_BLOCK =
-  /<details\b[^>]*>\s*<summary\b[^>]*>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/gi;
+const DETAILS_OPEN = /<details\b[^>]*>/gi;
+const DETAILS_TAG = /<(\/?)details\b[^>]*>/gi;
+const SUMMARY_AT_START = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
 const WHATS_NEW_TITLE = /what['\u2019]?s\s+new/i;
 const WHATS_NEW_HEADING = /^(#{2,6})[ \t]+what['\u2019]?s\s+new[ \t]*$/im;
 const TECHNICAL_SECTION =
@@ -22,16 +23,49 @@ const stripTags = (value: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+const bodyUntilOuterDetailsCloses = (
+  source: string,
+  start: number,
+): string | null => {
+  DETAILS_TAG.lastIndex = start;
+  let depth = 1;
+  for (
+    let match = DETAILS_TAG.exec(source);
+    match;
+    match = DETAILS_TAG.exec(source)
+  ) {
+    depth += match[1] ? -1 : 1;
+    if (depth === 0) return source.slice(start, match.index);
+  }
+  return null;
+};
+
+const whatsNewBody = (source: string, open: RegExpExecArray): string | null => {
+  const afterOpen = (open.index ?? 0) + open[0].length;
+  const summary = SUMMARY_AT_START.exec(source.slice(afterOpen));
+  if (!summary || !WHATS_NEW_TITLE.test(stripTags(summary[1] ?? ""))) {
+    return null;
+  }
+  return bodyUntilOuterDetailsCloses(source, afterOpen + summary[0].length);
+};
+
+const whatsNewDetails = (source: string): string | null => {
+  for (const open of source.matchAll(DETAILS_OPEN)) {
+    const notes = whatsNewBody(source, open);
+    if (notes !== null) return notes;
+  }
+  return null;
+};
+
 export const extractWhatsNew = (body: string | null | undefined): string => {
   const source = (body ?? "").replace(/\r\n?/g, "\n");
   if (!source.trim()) {
     return "";
   }
 
-  for (const match of source.matchAll(DETAILS_BLOCK)) {
-    if (WHATS_NEW_TITLE.test(stripTags(match[1] ?? ""))) {
-      return (match[2] ?? "").trim();
-    }
+  const detailsNotes = whatsNewDetails(source);
+  if (detailsNotes !== null) {
+    return detailsNotes.trim();
   }
 
   const heading = WHATS_NEW_HEADING.exec(source);

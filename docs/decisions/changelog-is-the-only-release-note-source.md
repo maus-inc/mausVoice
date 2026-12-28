@@ -1,6 +1,7 @@
 # CHANGELOG.md is the only release-note source
 
 Date: 2026-12-28
+Status: accepted
 Issue: #578
 
 ## Context

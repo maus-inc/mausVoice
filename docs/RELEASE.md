@@ -120,7 +120,7 @@ Open `https://github.com/maus-inc/mausVoice/releases` and check:
 | Release shows `github-actions[bot]`                 | `RELEASE_TOKEN` secret missing/wrong. Set it again: `gh secret set RELEASE_TOKEN --repo maus-inc/mausVoice --body "$(gh auth token)"` (or a fine-grained PAT with repo contents).     |
 | Tag already exists                                  | You're releasing a version that was already tagged. Pick a new version or delete the old tag (only if you're sure).                                                                   |
 | No Linux `.AppImage`                                | The matrix bundles `deb,rpm,appimage`; if AppImage packaging fails the whole Linux job fails. Check the log for linuxdeploy errors.                                                    |
-| Body looks wrong                                    | `scripts/ci/generate-release-body.mjs` builds the release description from the matching `CHANGELOG.md` entry. You can run it locally with `ARTIFACTS_DIR=... RELEASE_TAG=... CHANGELOG_FILE=...` to preview. |
+| Body looks wrong                                    | `scripts/ci/generate-release-body.mjs` builds the release description from the matching `CHANGELOG.md` entry. You can run it locally with `ARTIFACTS_DIR=... RELEASE_VERSION=... RELEASE_TAG=... CHANGELOG_FILE=...` to preview. |
 | Publish fails: `UPDATER_*` "are not configured"     | Expected fail-closed gate, for either channel. The only way through is to set the `UPDATER_*` secrets and rerun -- releasing as a prerelease hits the same gate, because it runs before the channel is chosen. |
 
 ## How the pieces fit
