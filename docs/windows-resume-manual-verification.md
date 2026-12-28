@@ -26,7 +26,10 @@ sidecar and the transcription binaries are the ones a user gets.
 
 ## The build under test
 
-The artifacts built from head `22527c27d40af21f6a08616c64993b9875042a51`, the head that carries this procedure. Every digest below was measured from a download of that run, twice, and the two downloads agreed:
+The artifacts from the workflow run below, which built `22527c27d40af21f6a08616c64993b9875042a51`. Later commits touch only this
+document, so the installers are the ones the app ships. Every digest was measured from a
+download of that run, twice, and the two downloads agreed. A re-run of the workflow builds
+different bytes, so hash what you download from this run and not what another run produced:
 
 | | |
 | --- | --- |
