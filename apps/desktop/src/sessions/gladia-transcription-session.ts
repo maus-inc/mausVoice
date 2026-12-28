@@ -1,6 +1,7 @@
 import {
   convertFloat32ToPCM16,
   createGladiaStreamingSession,
+  type GladiaFinalizationSettlement,
   type GladiaStreamingSession,
   normalizeGladiaModel,
 } from "@maus-inc/voice-ai";
@@ -69,6 +70,7 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   private readonly warningSet = new Set<string>();
   private generation = 0;
   private finalized = false;
+  private lastSettlement: GladiaFinalizationSettlement | null = null;
   private streamReady = false;
   private readyPromise: Promise<void> | null = null;
   private readyResolve: (() => void) | null = null;
@@ -464,10 +466,10 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
     this.pump?.flushPendingSamples(true, true);
   }
 
-  private finalizeStream(
+  private async finalizeStream(
     session: GladiaStreamingSession,
   ): Promise<TranscriptionSessionResult> {
-    return finalizeStreamingSession({
+    const result = await finalizeStreamingSession({
       session,
       providerLabel: "Gladia",
       modelSize: normalizeGladiaModel(this.model),
@@ -475,6 +477,8 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
       logError: (message, ...args) => getLogger().error(message, ...args),
       getWarnings: () => [...this.warnings, ...session.getWarnings()],
     });
+    this.lastSettlement = session.getSettlement?.() ?? null;
+    return result;
   }
 
   private async recoverEmptyStream(
@@ -611,11 +615,18 @@ export class GladiaTranscriptionSession implements TranscriptionSession {
   ): boolean {
     const prefs =
       options?.transcriptionPrefsSnapshot ?? this.transcriptionPrefsSnapshot;
-    const reportedIncomplete = streamed.warnings.some((warning) =>
-      /finalization timed out|only a partial transcript|ended unexpectedly|finalization failed/iu.test(
-        warning,
-      ),
-    );
+    // Gate on the SDK's settlement when it reports one: only a confirmed end is
+    // complete, and a timeout, a failed finalize, or a session that never
+    // validated its endpoint all leave audio worth retrying. The warning text is
+    // the fallback only for a session that does not report a settlement.
+    const reportedIncomplete =
+      this.lastSettlement !== null
+        ? this.lastSettlement !== "confirmed"
+        : streamed.warnings.some((warning) =>
+            /finalization timed out|only a partial transcript|ended unexpectedly|finalization failed/iu.test(
+              warning,
+            ),
+          );
     return (
       (!streamed.rawTranscript?.trim() || reportedIncomplete) &&
       Boolean(audio.sampleRate) &&

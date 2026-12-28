@@ -40,11 +40,19 @@ export type GladiaTranscribeAudioOutput = {
   warnings: string[];
 };
 
+export type GladiaFinalizationSettlement =
+  | "confirmed"
+  | "timeout"
+  | "failed"
+  | "not_open";
+
 export type GladiaStreamingSession = {
   sendAudio: (audio: ArrayBuffer) => void;
   finalize: () => Promise<string>;
   cleanup: () => void;
   getWarnings: () => string[];
+  /** How the last finalize settled, so callers gate recovery structurally. */
+  getSettlement: () => GladiaFinalizationSettlement;
 };
 
 export type CreateGladiaStreamingSessionArgs = {
@@ -464,6 +472,7 @@ export const createGladiaStreamingSession = ({
   let ended = false;
   let endedResolve: (() => void) | null = null;
   let finalizePromise: Promise<string> | null = null;
+  let settlement: GladiaFinalizationSettlement = "not_open";
   let deletionPromise: Promise<void> | null = null;
 
   const validationPromise = new Promise<void>((resolve) => {
@@ -686,6 +695,7 @@ export const createGladiaStreamingSession = ({
             endedPromise,
             deadline,
           );
+          settlement = finalizedBeforeDeadline ? "confirmed" : "timeout";
           if (!finalizedBeforeDeadline) {
             addWarning(
               "Gladia finalization timed out; using finalized text received so far.",
@@ -695,6 +705,7 @@ export const createGladiaStreamingSession = ({
           }
         }
       } catch (error) {
+        settlement = "failed";
         addWarning(`Gladia finalization failed: ${errorMessage(error)}`);
         endSessionSafely();
         finishEnded();
@@ -737,6 +748,7 @@ export const createGladiaStreamingSession = ({
     finalize,
     cleanup,
     getWarnings: () => deduplicate(warnings),
+    getSettlement: () => settlement,
   };
 };
 
