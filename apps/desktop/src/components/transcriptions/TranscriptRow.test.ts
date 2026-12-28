@@ -337,7 +337,14 @@ describe("TranscriptionRow card composition", () => {
     expect(styles.border).toBeUndefined();
     const before = styles["&::before"] as Record<string, unknown>;
     expect(before.opacity).toBe(0);
-    expect(String(before.background)).toContain("linear-gradient(180deg");
+    const background = String(before.background);
+    expect(background).toContain("linear-gradient(180deg");
+    // The stops must resolve through the variable. A gradient handed to the hex
+    // parser as `var(...)` parses to zero channels and paints an opaque black
+    // band over the card, so no `rgba()` stop may appear here.
+    expect(background).toContain("var(--app-palette-level1)");
+    expect(background).toContain("color-mix(in srgb");
+    expect(background).not.toContain("rgba(");
     expect(styles["&:hover::before, &[data-menu-open='true']::before"]).toEqual(
       {
         opacity: 1,
@@ -375,19 +382,24 @@ describe("TranscriptionRow card composition", () => {
   });
 
   it("narrows and edge-fades the card divider across light and dark modes", () => {
-    const dividerStyles = (
-      transcriptionDividerSx(theme) as Record<string, unknown>
-    )["&.MuiDivider-root"] as Record<string, unknown>;
+    const dividerStyles = (transcriptionDividerSx() as Record<string, unknown>)[
+      "&.MuiDivider-root"
+    ] as Record<string, unknown>;
     expect(dividerStyles.width).toBe("64%");
     expect(dividerStyles.margin).toBe("4px auto");
     expect(dividerStyles.height).toBe("1px");
     expect(dividerStyles.borderWidth).toBe(0);
     expect(dividerStyles.borderBottomWidth).toBe(0);
+    // One gradient for both schemes. Its stops read the registered ink
+    // variable, which resolves to dark ink in light and white in dark, so a
+    // scheme flip fades the fade instead of swapping it.
     expect(String(dividerStyles.background)).toContain("linear-gradient(90deg");
-    const darkRules = Object.entries(dividerStyles).find(([key]) =>
-      key.includes("dark"),
-    )?.[1] as Record<string, unknown> | undefined;
-    expect(String(darkRules?.background)).toContain("linear-gradient(90deg");
+    expect(String(dividerStyles.background)).toContain(
+      "var(--app-palette-text-primary)",
+    );
+    expect(Object.keys(dividerStyles).some((key) => key.includes("dark"))).toBe(
+      false,
+    );
   });
 
   it("marks remote and sent records with chips next to the date", async () => {

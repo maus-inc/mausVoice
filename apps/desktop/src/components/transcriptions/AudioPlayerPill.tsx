@@ -8,7 +8,7 @@ import {
   WAVEFORM_BAR_GAP,
 } from "../../utils/audio-playback.utils";
 import { transcriptionAudioCache } from "../../utils/transcription-audio-cache";
-import { ink, onDark } from "../../styles/palette";
+import { inkVar } from "../../styles/palette";
 import { AudioPlaybackButton } from "./AudioPlaybackButton";
 import { AudioWaveformBars } from "./AudioWaveformBars";
 import { useWaveformLayout } from "./audio-pill-geometry";
@@ -143,9 +143,9 @@ export const AudioPlayerPill = ({
           lineHeight: 1,
           fontFeatureSettings: '"tnum"',
           minWidth: 28,
-          color: ink(0.62),
+          color: inkVar(0.62),
           ...theme.applyStyles("dark", {
-            color: onDark(0.66),
+            color: inkVar(0.66),
           }),
         })}
       >

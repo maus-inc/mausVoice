@@ -17,6 +17,7 @@ reviews:
       - ^main$
       - ^0\.1\.6$
       - ^arena/0\.1\.6-consolidation$
+      - ^0\.1\.6$
   auto_approvals:
     enabled: true
     allow_author_approval: true

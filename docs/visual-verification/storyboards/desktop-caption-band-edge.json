@@ -1,0 +1,119 @@
+{
+  "name": "desktop-caption-band-edge",
+  "description": "The shared sticky caption band's lower edge on Settings, Dictation. Content sinks under the band, the grain and the blur ramp with the scrollbar, and the treatment clears again as the pane returns to the top. One surface, one theme, short on purpose: the edge is the only thing that moves.",
+  "url": "http://127.0.0.1:1420/dashboard/settings/dictation?previewPopup=hidden",
+  "colorScheme": "dark",
+  "viewport": {
+    "width": 1280,
+    "height": 860
+  },
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 1200,
+  "tailMs": 900,
+  "steps": [
+    {
+      "action": "badge",
+      "text": "caption band edge"
+    },
+    {
+      "action": "subtitle",
+      "text": "Settings, Dictation: no treatment at the top of the pane"
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "screenshot",
+      "label": "top"
+    },
+    {
+      "action": "move",
+      "x": 760,
+      "y": 430,
+      "ms": 500
+    },
+    {
+      "action": "subtitle",
+      "text": "Scrolling: content sinks under the band and dissolves into it"
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 300
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 300
+    },
+    {
+      "action": "scroll",
+      "dy": 120
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "scrolled"
+    },
+    {
+      "action": "wait",
+      "ms": 600
+    },
+    {
+      "action": "subtitle",
+      "text": "Back to the top: the treatment clears with the scrollbar"
+    },
+    {
+      "action": "scroll",
+      "dy": -160
+    },
+    {
+      "action": "wait",
+      "ms": 300
+    },
+    {
+      "action": "scroll",
+      "dy": -160
+    },
+    {
+      "action": "wait",
+      "ms": 300
+    },
+    {
+      "action": "scroll",
+      "dy": -80
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "cleared"
+    },
+    {
+      "action": "wait",
+      "ms": 600
+    }
+  ]
+}
