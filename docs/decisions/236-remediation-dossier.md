@@ -2,88 +2,87 @@
 
 Date: 2026-12-26. Author: MausAgent, for Owie6789.
 
+This file records the decisions the remediation took and the reasons for them. The
+per-head status, the gate results and the thread verdicts live in the folded blocks of
+pull request 574, because those change with every commit and a copy here goes stale.
+
 ## State this record answers for
 
-- Pull request 236 ("0.1.6 consolidation: every open PR except 208") was merged into `0.1.6` at 2026-12-26T20:37:18Z by Owie6789, merge commit `d2832ad3e9b3dbe07d0bf8a88505c3aadb26f483`, head `1e6ad2354ac310916ba1364629ec439c31630cc7`.
-- `gh pr reopen 236` returns "can't be reopened because it was already merged". An open, unmerged, clean 236 cannot exist again.
-- The remediation ships as pull request 574, branch `integration/236-remediation`, base `0.1.6`.
+- Pull request 236 ("0.1.6 consolidation: every open PR except 208") was merged into
+  `0.1.6` at 2026-12-26T20:37:18Z by Owie6789, merge commit
+  `d2832ad3e9b3dbe07d0bf8a88505c3aadb26f483`, head
+  `1e6ad2354ac310916ba1364629ec439c31630cc7`.
+- `gh pr reopen 236` returns "can't be reopened because it was already merged". An open,
+  unmerged, clean 236 cannot exist again.
+- The remediation ships as pull request 574, branch `integration/236-remediation`, base
+  `0.1.6`. That base is the only merge target this work has.
 
-## The 13 acceptance items
+## What a remediation of 236 has to satisfy
 
-The list a remediation of this work has to satisfy. Each item's status is measured against
-one head, so it is recorded per head in the folded acceptance block of the pull request
-that ships the work. A check count, a gate result or a head SHA written into this file goes
-stale at the next commit, and a stale status is worse than a pointer to the live one.
+These requirements do not change between heads, which is why they belong here.
 
-1. 236 is open and unmerged. Violated and irreversible: the merge commit and timestamp above are the record, and GitHub refuses the reopen.
-2. 236 was reviewed and green before it merged. Violated: it merged with five red checks (Gitleaks, Full-diff coding standards review, Kilo Code Review, CodeAnt SAST, CodeAnt Quality Gates). This is the reason the remediation exists.
-3. Every recovered review thread is remediated or dispositioned. Method and counts below.
-4. Review rounds from more than one reviewer cover the integrated head. CodeRabbit reviews a `main` base only (`.coderabbit.yaml`), and this work bases on `0.1.6`, so its rounds are requested explicitly; CodeAnt reviews the head itself.
-5. Sonar reports zero new issues, zero hotspots and zero duplication on a head that carries the fixes.
+1. 236 is open and unmerged. Violated and irreversible. The merge commit above is the
+   record, and GitHub refuses the reopen.
+2. 236 was reviewed and green before it merged. Violated. It merged with five red checks
+   (Gitleaks, Full-diff coding standards review, Kilo Code Review, CodeAnt SAST, CodeAnt
+   Quality Gates), which is the reason this work exists.
+3. Every recovered review thread is remediated or dispositioned with evidence.
+4. Review rounds from more than one reviewer cover the integrated head. CodeRabbit
+   reviews a `main` base only (`.coderabbit.yaml`), so its rounds on this base are
+   requested by comment. CodeAnt reviews the head itself.
+5. Sonar reports zero new issues, zero hotspots and zero duplication on a head that
+   carries the fixes.
 6. Every required check passes on the shipped head.
-7. The fixes are delivered on a pull request against the correct base, `0.1.6`, never `main`.
-8. A standards attestation covers the full diff, and its receipt names the head it was built from.
+7. The fixes ship on a pull request against `0.1.6`, never `main`.
+8. A standards attestation covers the full diff and its receipt names the head it was
+   built from.
 9. The pull request body keeps its four unfolded sections and folds every log.
-10. No force push, no commit on the base, and the base merged into the branch rather than the reverse.
-11. Every fix carries a test that fails without it. Measured by mutation, not asserted: for example adding `--all-targets` to the desktop clippy line in `lint-desktop.yml` makes the guard fail with its own message.
-12. A durable record exists: this file for the decisions, the pull request for the per-head status.
+10. No force push, no commit on the base, and the base merges into the branch rather than
+    the reverse.
+11. Every fix carries a test that fails without it, measured by mutation rather than
+    asserted. Adding `--all-targets` to the desktop clippy line in `lint-desktop.yml`
+    makes the guard fail with its own message.
+12. A durable record exists. This file holds the decisions, and the pull request holds
+    the per-head status.
 13. The report names the tool output or API response behind every claim.
 
-## Thread triage on 236
+## How the 236 threads were triaged
 
-Method, reproducible from the GitHub API.
+The method, reproducible from the GitHub API at the date above.
 
-1. Fetched every review thread with `PullRequest.reviewThreads`, first 100 per page with its own cursor: 1219 threads, 390 unresolved.
-2. Deduplicated by path and normalised first-comment body: 386 unique unresolved findings, so the bot population is not as large as the raw count suggests.
-3. Compared each finding's longest backticked code snippet against the file at the integration head. 300 findings quote code that no longer exists, which means the head already rewrote the region. 86 quote code that is still present.
-4. Read all 86. Split them into advisory (style, `useCallback`, comment wording, i18n key churn), unverifiable on Linux (macOS and Windows only crates), and real defects.
-5. Fixed the real ones that need no platform to prove: the false clippy rationale in `scripts/ci/windows-tauri-imports.test.mjs` with a new assertion that checks the claim, the `TypeError` path in `scripts/ci/verify-sherpa-archives.test.mjs`, which now fails with its assertion message instead of a null dereference when the pattern stops matching, the 2-4px drift in `apps/preview/src/lib/registry.ts` and `apps/preview/scripts/write-specs.mjs` with regenerated specs, and the removed helper still mocked in `apps/desktop/src/actions/pill-review.actions.test.ts`.
+1. Fetched every review thread with `PullRequest.reviewThreads`, 100 per page with its own
+   cursor: 1219 threads, 390 unresolved.
+2. Deduplicated by path and normalised first-comment body: 386 unique unresolved
+   findings.
+3. Compared each finding's longest backticked snippet against the file at the integration
+   head. 300 findings quote code the head no longer contains. 86 quote code that is still
+   present.
+4. Read all 86. Split them into advisory (style, `useCallback`, comment wording, i18n key
+   churn), unverifiable on Linux (macOS and Windows crates only), and real defects.
 
-Earlier rounds fixed the findings that touch shipped behaviour: the quoted-secret redaction in `packages/utilities/src/error.ts`, digest normalisation and symlink coverage in `patches/sherpa-onnx-sys-1.13.5/build.rs`, the Windows test list in `scripts/ci/sherpa-build-script-tests.mjs`, and the seeded lockfile copy in the same harness.
+The measurement is worth keeping because the raw thread count overstates the work by
+about three times, and because a snippet check alone is not a triage. A rewritten region
+still holds its old neighbours, so the first pass through these threads read findings as
+live where the head had already closed them.
 
-## The advisory tail
+## Decisions taken
 
-The remaining findings in the 86 are guard-precision suggestions, comment nitpicks, and six open holes in the two contract test files, listed in the verdict table above. None of the six changes what the release workflow does today. Each one means the test that guards it would not notice a specific regression, so they are worth a focused follow-up and not worth a half-understood parser rewrite inside this branch.
-
-The bots re-reviewed the integrated head themselves: CodeAnt raised four findings on 574, verified all four as addressed, and approved, with zero unresolved threads on that pull request. That is the current review surface for the integrated tree, and it is cleaner than the per-PR threads the 236 era left behind.
-
-The i18n key truncation findings name a 60 character limit in `createMessageId`. The limit is by design, so those are not defects.
-
-The macOS and Windows only findings cannot be proved on this Linux sandbox. `packages/rust_macos_pill`, `packages/rust_windows_pill` and `#[cfg(windows)]` code are exercised only by their CI jobs, and the release the job evidence names is `Test Rust Transcription (Windows)` and `Build Desktop (macOS)` on 574.
-
-## Visual evidence
-
-The only user-visible change in this round is copy, the waveform bar width claim in the preview. It was captured from `apps/preview` at `#/c/audio-player-pill` in dark and light after the fix, and both frames were inspected. The dark frame is embedded in the 574 description and pinned at `e85c1658`. It shows `Bars 2-3px`, `Spec value: 2-3px bars`, `MIN 2 / MAX 3 wide` and the rendered spec line `bars width clamp 2-3`, so the surface and the constants agree.
-
-## Critical and security threads, verdict per thread
-
-Second pass, 2026-12-26, head `10516a53` on 574. The first pass checked snippets for presence, which misread a rewritten region as an open finding. This pass re-read every thread at the head and classified it against the code, not against its quoted snippet.
-
-The 15 threads the bots rated critical or security, with the verdict and the evidence for it.
-
-| Thread | Path | Verdict at head | Evidence |
-| --- | --- | --- | --- |
-| `PRRT_kwDOTuyUgs6or247` | `patches/sherpa-onnx-sys-1.13.5/build.rs` | Fixed | `digest_covers_a_symlink_target` retargets a library link and asserts the digest changes. The walk reads `fs::read_link` and hashes the target text. |
-| `PRRT_kwDOTuyUgs6ot44D` | `patches/sherpa-onnx-sys-1.13.5/build.rs` | Fixed | Same code path. A kind byte keeps a file and a symlink apart when they hash to the same content, and a symlink added where a library is expected joins the digest. |
-| `PRRT_kwDOTuyUgs6otHIp` | `apps/desktop/src-tauri/src/system/paths.rs` | Fixed | `prepare_staging_and_verify_legacy_files` verifies the database, `-wal`, `-shm` and `-journal` and returns `wal_copy_failed` or `journal_copy_failed` on a non-regular file, so a partial copy cannot report success. |
-| `PRRT_kwDOTuyUgs6otVdd` | `apps/desktop/src-tauri/src/platform/keyboard.rs` | Fixed | `publish_child_stdin` holds `combo_store` then `child_stdin_store` across the write and the install. A stop that lands mid-spawn is answered by `should_discard_spawned_child` on the stop epoch, which kills this child by id and clears the stdin slot in the same hold. |
-| `PRRT_kwDOTuyUgs6ot4y4` | `apps/desktop/src-tauri/src/system/crypto.rs` | Accepted, needs a design decision | The fallback hashes the machine id when the OS exposes one. Where it does not, home and user are the only stable inputs, so a database copied to a host with the same profile decrypts. The remedy is an OS keychain or a required build secret. Neither belongs in a remediation branch, and both change how existing rows are keyed. Recorded as a follow-up. |
-| `PRRT_kwDOTuyUgs6or4D3` | `apps/desktop/src/components/onboarding/SignInForm.tsx` | Fixed | The `uidChanged` branch in `AppSideEffects.tsx` resets `onboardingNameDraft` and `onboardingNameDraftUserId`, so the next signed-in user does not inherit the draft. |
-| `PRRT_kwDOTuyUgs6oxCzX` | `apps/docs/src/content/docs/getting-started/install-macos.md` | Fixed | Line 42 at the head reads `System Settings -> Privacy & Security`, which is the panel macOS ships. The invented `Privacy and data` name the finding quoted is gone. |
-| `PRRT_kwDOTuyUgs6pHvMV` | `scripts/ci/release-shell-contracts.test.mjs` | Fixed this round | The per-job guard rejected only a missing block. It now also refuses `write-all` and `read-all`, and refuses a block that names no scope. `refuses a job that grants every scope with write-all` fails without the change and the committed `release.yml` still passes. |
-| `PRRT_kwDOTuyUgs6pHvMN` | `scripts/ci/release-shell-contracts.test.mjs` | Open | `extractSteps` skips a step with no `name:`, so an unnamed pre-verdict step is not ordered by the scan assertion. A fix changes the step parser, and every assertion built on it needs to be re-proved. Handed to a focused follow-up. |
-| `PRRT_kwDOTuyUgs6pFt_D` | `scripts/ci/release-shell-contracts.test.mjs` | Open | The pre-verdict script pattern matches `scripts/ci/` paths only, so a relative script elsewhere in the checkout is not caught. Same parser, same follow-up. |
-| `PRRT_kwDOTuyUgs6pR9yq` | `scripts/ci/release-shell-contracts.test.mjs` | Open | Same root cause as the row above, reached through a different literal. |
-| `PRRT_kwDOTuyUgs6pMXiM` | `scripts/ci/release-shell-contracts.test.mjs` | Open | `--help` anywhere in a step body marks it a capability probe, so a real scan that mentions the flag leaves the ordering check. Needs the probe test anchored to the command position. |
-| `PRRT_kwDOTuyUgs6pMXiY` | `scripts/ci/release-shell-contracts.test.mjs` | Open | `--source "$CHECKOUT"` is compared as a literal, so the resolved path never matches. Needs variable resolution in the scan-argument parser. |
-| `PRRT_kwDOTuyUgs6pMXie` | `scripts/ci/release-shell-contracts.test.mjs` | Open | The environment assertion matches across jobs, so the publish job's `environment: release` satisfies it for the signing build. Needs the match bounded to the step's own job. |
-| `PRRT_kwDOTuyUgs6pfrgQ` | `scripts/ci/pr28-contracts.test.mjs` | Open | The secret-reference scan matches dot access only, so `secrets['GROQ_API_KEY']` is invisible to it. Needs the bracket form in the same pattern. |
-
-Two lessons for the next editor. A presence check on a quoted snippet is not a triage: a rewritten region still contains its old neighbours, and the first pass read 86 findings as live where the head had already closed most of them. And a guard whose only exercise is today's workflows proves nothing, which is why the `write-all` case arrived with a workflow that the repository does not contain.
-
-## What a successor should do
-
-- Treat 574 as the delivery vehicle. Merging it is a human decision and needs the exact wording from `AGENTS.md`.
-- If Kilo's findings matter, read them at `app.kilo.ai/code-reviews/d5d852fe-b6da-4f8c-8cc0-302c5526c054`. Only the human can start or read that review.
-- Open one focused follow-up per remaining advisory cluster if the team wants the guard test tightened. Do not batch them, and do not reopen 236 to hold them; it is merged and immutable.
-- Decide how the no-machine-id fallback in `apps/desktop/src-tauri/src/system/crypto.rs` should be keyed. An OS keychain or a required build secret both close it, and both need a migration that re-encrypts rows written under the current derivation.
+- The no-machine-id fallback in `apps/desktop/src-tauri/src/system/crypto.rs` keeps
+  hashing the per-install secret file. Where the OS exposes no device id, the home
+  directory and user name are the only stable inputs, so a database copied to a host with
+  the same profile would decrypt. The remedy is an OS keychain or a required build secret.
+  Both change how existing rows are keyed and need a migration that re-encrypts them, so
+  neither belongs in this branch. Recorded here as a follow-up that needs a decision
+  before it is built.
+- `createMessageId` truncates an i18n key at 60 characters by design. The findings that
+  call the truncation a defect are not defects.
+- The guard precision holes in `scripts/ci/release-shell-contracts.test.mjs` and
+  `scripts/ci/pr28-contracts.test.mjs` were closed on this branch rather than deferred.
+  Each guard now tests the resolved path instead of a literal, reads a step even when it
+  has no `name:`, bounds the release-environment match to the job that declares it,
+  recognises `secrets['NAME']`, resolves a checkout named through a workflow variable and
+  reads a `--help` probe at the command position. Each change came with a case that fails
+  without it.
+- The macOS and Windows only crates are verified by their CI jobs, not on the Linux
+  sandbox. `Test Rust Transcription (Windows)` and `Build Desktop (macOS)` on 574 are the
+  evidence for those paths.

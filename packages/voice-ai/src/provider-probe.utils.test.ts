@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { probeCredentialStatus } from "./provider-probe.utils";
+import type { CustomFetch } from "./types";
 
 describe("probeCredentialStatus", () => {
   it("answers from the status and tolerates a response with no body", async () => {
@@ -11,16 +12,16 @@ describe("probeCredentialStatus", () => {
       probeCredentialStatus({
         url: "https://example.test/key",
         init: {},
-        customFetch,
+        customFetch: customFetch as CustomFetch,
       }),
     ).resolves.toBe(true);
   });
 
   it("aborts a request the endpoint never answers", async () => {
     const customFetch = vi.fn(
-      (_url: string, init: RequestInit) =>
+      (_input: string | URL | Request, init?: RequestInit) =>
         new Promise<Response>((_resolve, reject) => {
-          init.signal?.addEventListener("abort", () =>
+          init?.signal?.addEventListener("abort", () =>
             reject(init.signal?.reason),
           );
         }),
@@ -30,7 +31,7 @@ describe("probeCredentialStatus", () => {
       probeCredentialStatus({
         url: "https://example.test/key",
         init: {},
-        customFetch,
+        customFetch: customFetch as CustomFetch,
         timeoutMs: 10,
       }),
     ).rejects.toBeDefined();

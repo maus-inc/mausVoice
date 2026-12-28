@@ -247,11 +247,37 @@ const closesFence = (marker: string, opener: string): boolean =>
 // GitHub Flavored Markdown tables have a header row followed by a delimiter
 // row. The delimiter contains only optional alignment colons and hyphens.
 // Recognizing that pair lets the scrubber preserve every table cell verbatim.
-const tableCells = (line: string): string[] =>
-  line
-    .trim()
-    .replace(/^\||\|\r?$/g, "")
-    .split("|");
+const isEscapedAt = (text: string, index: number): boolean => {
+  let backslashes = 0;
+  for (
+    let cursor = index - 1;
+    cursor >= 0 && text[cursor] === "\\";
+    cursor -= 1
+  ) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+};
+
+// A cell may hold an escaped pipe, so `| a \| b | c |` is a two-cell row. A
+// plain split counts three and then rejects a table GFM does render.
+const tableCells = (line: string): string[] => {
+  let body = line.trim();
+  if (body.startsWith("|")) body = body.slice(1);
+  const last = body.length - 1;
+  if (last >= 0 && body[last] === "|" && !isEscapedAt(body, last)) {
+    body = body.slice(0, last);
+  }
+  const cells: string[] = [];
+  let start = 0;
+  for (let index = 0; index < body.length; index += 1) {
+    if (body[index] !== "|" || isEscapedAt(body, index)) continue;
+    cells.push(body.slice(start, index));
+    start = index + 1;
+  }
+  cells.push(body.slice(start));
+  return cells;
+};
 
 const isMarkdownTableDelimiter = (line: string): boolean => {
   const cells = tableCells(line);

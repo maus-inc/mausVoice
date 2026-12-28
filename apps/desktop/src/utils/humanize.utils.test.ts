@@ -273,3 +273,13 @@ describe("a header and delimiter with different cell counts", () => {
     expect(result).toContain("Use | use");
   });
 });
+
+describe("a table whose cell holds an escaped pipe", () => {
+  it("is preserved verbatim, because the escaped pipe is not a separator", () => {
+    const table = ["| a \\| b | c |", "| --- | --- |", "| utilize | x |"].join(
+      "\n",
+    );
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+});
