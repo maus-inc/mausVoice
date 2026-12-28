@@ -41,10 +41,7 @@ export type GladiaTranscribeAudioOutput = {
 };
 
 export type GladiaFinalizationSettlement =
-  | "confirmed"
-  | "timeout"
-  | "failed"
-  | "not_open";
+  "confirmed" | "timeout" | "failed" | "not_open";
 
 export type GladiaStreamingSession = {
   sendAudio: (audio: ArrayBuffer) => void;
