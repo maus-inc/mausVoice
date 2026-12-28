@@ -26,28 +26,30 @@ sidecar and the transcription binaries are the ones a user gets.
 
 ## The build under test
 
-The Windows x64 artifact built from head `cb9aecd8ad7d4f40245112171e349a5417f3fc67`, the head that carries this procedure:
+The artifacts built from head `22527c27d40af21f6a08616c64993b9875042a51`, the head that carries this procedure. Every digest below was measured from a download of that run, twice, and the two downloads agreed:
 
 | | |
 | --- | --- |
-| Artifact | `mausvoice-windows-x64`, 69,029,388 bytes |
-| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52172761715` |
-| Head | `cb9aecd8ad7d4f40245112171e349a5417f3fc67` |
-| MSI | `mausVoice_0.1.6_x64_en-US.msi`, 39,448,576 bytes |
-| MSI SHA-256 | `5f1abeceae467b87014fcf3c82e649d602216d2a164f77fc1c32076969f3e1c8` |
-| Setup SHA-256 | `4e475358b3c5ddc94054e92843515f7c9a77f88d5d073d05fd3d4199bac96f78` |
+| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52198537152` |
+| Head | `22527c27d40af21f6a08616c64993b9875042a51` |
+| x64 artifact | `mausvoice-windows-x64` |
+| x64 MSI | `mausVoice_0.1.6_x64_en-US.msi`, 39,452,672 bytes, `8265c24cc2e37d4a3c81aff456aa95bfc1763fdf70fb7780e31c3456ab872c72` |
+| x64 setup | `mausVoice_0.1.6_x64-setup.exe`, 30,124,738 bytes, `252452bf82e03112d641e64f0028ee6f5e616ae08288118740a97b0da0ecc8a0` |
+| ARM64 artifact | `mausvoice-windows-arm64` |
+| ARM64 MSI | `mausVoice_0.1.6_arm64_en-US.msi`, 38,039,552 bytes, `30f98bbc12294c48b1cded14293540fdd9b486336fee7428ab9bd0ccf2b6ddab` |
+| ARM64 setup | `mausVoice_0.1.6_arm64-setup.exe`, 27,978,328 bytes, `9464a2526238e02465ab97cd94de8db7e378a9324441f8b4f7959e03462c172d` |
 
 ```bash
-gh run download 52172761715 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
-find resume-build-1 -name '*.msi' -exec sha256sum {} +   # equals the MSI digest above for this run
-find resume-build-1 -name '*.exe' -exec sha256sum {} +   # equals the setup digest above, when you install that one
+gh run download 52198537152 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
+find resume-build-1 -name '*.msi' -exec sha256sum {} +   # equals the x64 MSI digest above
+find resume-build-1 -name '*.exe' -exec sha256sum {} +   # equals the x64 setup digest, when you install that one
 ```
 
 On an ARM64 machine download the other artifact, and hash the installer you will actually
 run rather than the one you happened to fetch:
 
 ```bash
-gh run download 52172761715 --repo maus-inc/mausVoice --name mausvoice-windows-arm64 --dir resume-build-arm
+gh run download 52198537152 --repo maus-inc/mausVoice --name mausvoice-windows-arm64 --dir resume-build-arm
 find resume-build-arm -name '*.msi' -exec sha256sum {} +   # equals the ARM64 MSI digest above
 find resume-build-arm -name '*.exe' -exec sha256sum {} +   # equals the ARM64 setup digest, if you use it
 ```
@@ -73,8 +75,8 @@ the acceptance criterion is met only when the pass below runs on each of them.
 
 | Configuration | Artifact | Requirement |
 | --- | --- | --- |
-| Windows 10 or 11, x64 | `mausvoice-windows-x64`, MSI `5f1abeceae467b87014fcf3c82e649d602216d2a164f77fc1c32076969f3e1c8`, setup `4e475358b3c5ddc94054e92843515f7c9a77f88d5d073d05fd3d4199bac96f78` | required |
-| Windows 11, ARM64 | `mausvoice-windows-arm64`, MSI `627d810911ee8808a58662d46f82d3a17fbb4f81646e4eefe7b80e7ed9f1daaf`, setup `8337d237f529088d7f634e11fce9fb97d76f8957f41a9f2ef8b9cf594682b978` | required on an ARM64 device |
+| Windows 10 or 11, x64 | `mausvoice-windows-x64` | required |
+| Windows 11, ARM64 | `mausvoice-windows-arm64` | required on an ARM64 device |
 
 An x64 installer runs on ARM64 Windows through emulation, so the ARM64 pass needs the
 ARM64 artifact. Hash the installer you install, whichever of the two it is.
