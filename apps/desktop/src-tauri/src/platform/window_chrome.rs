@@ -104,12 +104,12 @@ mod windows_impl {
             HWND(self.parent as _)
         }
 
-        fn is_child(&self, hwnd: HWND) -> bool {
-            self.child == hwnd.0 as isize
-        }
-
         fn is_parent(&self, hwnd: HWND) -> bool {
             self.parent == hwnd.0 as isize
+        }
+
+        fn is_child(&self, hwnd: HWND) -> bool {
+            self.child == hwnd.0 as isize
         }
 
         /// What an emit needs, so the slot can be released first.
@@ -445,7 +445,11 @@ mod windows_impl {
             return Ok(());
         }
         let Some(rect) = rect else {
-            detach();
+            // Any window can mount a bar, and every one of them clears its rect
+            // on unmount. Only the window the slot belongs to may release it.
+            if owns_overlay(window, &label) {
+                detach();
+            }
             return Ok(());
         };
 
@@ -497,6 +501,30 @@ mod windows_impl {
             pressed: false,
         });
         Ok(())
+    }
+
+    /// Whether a stored overlay belongs to the window asking for it.
+    fn owner_matches(
+        overlay_parent: isize,
+        overlay_label: &str,
+        window: HWND,
+        label: &str,
+    ) -> bool {
+        overlay_parent == window.0 as isize && overlay_label == label
+    }
+
+    /// Whether the slot holds the overlay this window owns.
+    fn owns_overlay(window: HWND, label: &str) -> bool {
+        let slot = overlay_slot();
+        let Ok(guard) = slot.lock() else {
+            return false;
+        };
+        let Some(overlay) = guard.as_ref() else {
+            return false;
+        };
+        let parent = overlay.parent;
+        let owner = overlay.label.as_str();
+        owner_matches(parent, owner, window, label)
     }
 
     /// Removes the overlay, leaving the app window as it was.
@@ -558,6 +586,16 @@ mod windows_impl {
             assert_eq!(physical.left, 10);
             assert_eq!(physical.right, 50);
             assert_eq!(physical.bottom, 40);
+        }
+
+        #[test]
+        fn only_the_owning_window_can_release_the_overlay() {
+            // A second window clears its rect on unmount, and an overlay that
+            // belongs to another window must survive that.
+            let owner = HWND(1 as _);
+            assert!(owner_matches(1, "main", owner, "main"));
+            assert!(!owner_matches(2, "main", owner, "main"));
+            assert!(!owner_matches(1, "settings", owner, "main"));
         }
     }
 }

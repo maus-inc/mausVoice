@@ -378,7 +378,7 @@ export const TitlebarDemo = () => (
     </DemoSection>
     <DemoSection
       title="WindowResizeHandles"
-      hint="Eight invisible edge/corner grips for the frameless window. They render only where the OS frame is ours (Windows and the browser preview), never on macOS or Linux, where the native frame already resizes."
+      hint="Eight invisible edge/corner grips for the frameless window. They render only on a native Windows host, where the OS frame is ours. macOS and Linux keep their native frame, and this preview renders none because no native window sits behind it."
     >
       <Matrix>
         <State label="mounted (invisible)" wide>

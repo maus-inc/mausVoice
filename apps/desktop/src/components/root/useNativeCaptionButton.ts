@@ -109,6 +109,7 @@ export const useMaximizeHitRect = ({
     const cell = cellRef.current;
     if (!bar || !cell) return;
     let lastSent = "";
+    let inFlight: string | null = null;
     const report = (rect: DOMRect | null) => {
       // A zero-sized cell is one that has not been laid out yet, and an overlay
       // sized to it would be an invisible window that still swallows clicks.
@@ -124,11 +125,21 @@ export const useMaximizeHitRect = ({
           }
         : { rect: null };
       const key = JSON.stringify(payload);
-      if (key === lastSent) return;
-      lastSent = key;
+      // A key is recorded only once the command settles, so a rectangle the
+      // backend never received is reported again by the next identical one
+      // instead of being deduped into silence.
+      if (key === lastSent || key === inFlight) return;
+      inFlight = key;
       // A window that closed under the command is not an error worth surfacing:
       // the overlay it would have moved is gone with it.
-      invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, payload).catch(() => undefined);
+      void invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, payload)
+        .then(() => {
+          lastSent = key;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (inFlight === key) inFlight = null;
+        });
     };
     report(cell.getBoundingClientRect());
     const observer = new ResizeObserver(() => {
@@ -137,7 +148,9 @@ export const useMaximizeHitRect = ({
     observer.observe(bar);
     return () => {
       observer.disconnect();
-      if (lastSent) report(null);
+      // A rectangle still in flight may yet build an overlay, so the clear is
+      // sent for it too.
+      if (lastSent || inFlight) report(null);
     };
   }, [enabled, barRef, cellRef]);
 };

@@ -493,6 +493,57 @@ describe("TitleBar on Windows and Linux", () => {
     expect(call?.[1]).toEqual({ rect: null });
   });
 
+  it("retries the rectangle after a failed overlay command", async () => {
+    // The report is deduped by its rounded rectangle, so a key recorded before
+    // the command settles would swallow every later identical report. A
+    // rejection has to leave the key unrecorded so the next one tries again.
+    const original = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = () =>
+      ({
+        x: 1000,
+        y: 0,
+        width: 40,
+        height: 40,
+        top: 0,
+        left: 1000,
+        right: 1040,
+        bottom: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const callbacks: Array<() => void> = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const previous = globalThis.ResizeObserver;
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
+      FakeResizeObserver;
+    invokeMock.mockImplementation((command: unknown) =>
+      command === "window_chrome_set_maximize_hit_rect"
+        ? Promise.reject(new Error("window is not ready"))
+        : Promise.resolve(null),
+    );
+    const rectCalls = () =>
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "window_chrome_set_maximize_hit_rect",
+      );
+    try {
+      await renderBar();
+      expect(rectCalls()).toHaveLength(1);
+      invokeMock.mockImplementation(() => Promise.resolve(null));
+      await act(async () => {
+        for (const callback of callbacks) callback();
+      });
+      expect(rectCalls()).toHaveLength(2);
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+    }
+  });
+
   it("puts caption buttons right of the logo with stable glyphs", async () => {
     await renderBar();
 
