@@ -40,3 +40,31 @@ numbers mean.
 - Inside a band at the input's right edge, two suppressed frames match and the
   frame with the native rule restored differs. The band excludes the text and
   caret area, so a caret blink cannot pass for a reveal control.
+
+## Header edge grain
+
+The same run opens the layout demo route, scrolls the `CollapsingHeaderPage`
+pane so the sticky caption band's edge strip reaches full opacity, and captures
+the strip three ways: as shipped, with `backdrop-filter` disabled, and with the
+strip hidden.
+
+The captures read the screen, not `CapturePreviewAsync`, because that API
+renders the page without composited filters. A synthetic striped bar with one
+filtered band runs first as a control, so a flat strip measurement means the
+engine drew no blur rather than that the capture was blind.
+
+The checks that gate the run:
+
+- The control changes thousands of pixels, which proves the grab sees a filter.
+- The strip computes a backdrop filter, reaches `opacity: 1` when the pane is
+  scrolled, and is 32px tall.
+- The strip paints over the content it crosses: the no-filter frame and the
+  hidden frame differ by thousands of pixels.
+
+The strip's own blur count is printed and not asserted, twice: once as
+shipped, and once with `mask-image` removed from both frames so the count is
+the filter alone. Measured on the windows-2022 runner, whose WebView2 runtime
+is 131.0.2903.86, the control changes 21592 pixels and the strip changes 3. The
+second count answers the follow-up question, whether the mask is what
+suppresses the filter on a given runtime. Chromium 156 and Edge 143 both show
+the blur, and both counts are in the run log for the next runtime that moves.

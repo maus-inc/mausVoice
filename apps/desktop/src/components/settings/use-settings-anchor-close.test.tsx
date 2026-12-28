@@ -16,11 +16,20 @@ const Probe = ({
   searching: boolean;
   focus: (key: string) => void;
 }) => {
-  const closedByHit = useSearchCloseAnchor(hash, searching, focus);
+  const markClosedWithoutRestore = useSearchCloseAnchor(hash, searching, focus);
   return createElement(
-    "button",
-    { onClick: closedByHit, type: "button" },
-    "open a hit",
+    "div",
+    null,
+    createElement(
+      "button",
+      { onClick: markClosedWithoutRestore, type: "button" },
+      "open a hit",
+    ),
+    createElement(
+      "button",
+      { onClick: markClosedWithoutRestore, type: "button", "data-clear": "" },
+      "clear search",
+    ),
   );
 };
 
@@ -44,11 +53,16 @@ describe("search closing on an anchored Settings page", () => {
         container.querySelector("button")?.click();
       });
     };
+    const clear = () => {
+      act(() => {
+        container.querySelector<HTMLButtonElement>("[data-clear]")?.click();
+      });
+    };
     const unmount = () => {
       act(() => root.unmount());
       container.remove();
     };
-    return { render, hit, unmount, focus };
+    return { render, hit, clear, unmount, focus };
   };
 
   it("brings the addressed row back when the results close by hand", () => {
@@ -71,6 +85,22 @@ describe("search closing on an anchored Settings page", () => {
       render(hash, true);
       render(hash, false);
       expect(focus).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("does not scroll back to the addressed row when the results are cleared", () => {
+    const { render, clear, unmount, focus } = mount();
+    const hash = "#setting-hands_free_output_delay";
+    try {
+      render(hash, false);
+      render(hash, true);
+      // The clear control hands focus to the search field, so it must not also
+      // restore the anchor row and scroll the pane away from that field.
+      clear();
+      render(hash, false);
+      expect(focus).not.toHaveBeenCalled();
     } finally {
       unmount();
     }

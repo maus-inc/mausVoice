@@ -22,3 +22,21 @@
 # request's range and the range scan reads every commit in that range, so the
 # finding comes back from history however the current tree is written.
 f4a3d740f750313e25fd549246fe2bbf7eeef83b:packages/voice-ai/src/provider-error.utils.test.ts:generic-api-key:115
+
+# History-only fixtures in the range of #236 (0.1.6..arena/0.1.6-consolidation).
+# Each is a commit-scoped fingerprint, so it suppresses one finding on one line
+# of one commit and never exempts a path, a tree, or a later edit. The scan for
+# #236 reads this baseline from arena/0.1.6-consolidation, so the suppressions
+# have to land here before that check can pass.
+#
+# 98315de: the fake updater key the secret-scan workflow writes to prove its
+# detector fires. The payload decodes to text ending in "fake...updater-2".
+98315de1f1389d3f1140ceaa3cb2c0bf31d1ef68:.github/workflows/secret-scan.yml:tauri-minisign-updater-private-key:513
+# 0b1b342: the earlier workflow fixture that base64-encodes the public preamble only.
+0b1b342d126657c02d450ee42f38c64703bc89f9:.github/workflows/secret-scan.yml:tauri-minisign-updater-private-key:116
+# 0b1b342: a documented loopback call to the local Ollama gateway with a placeholder key.
+0b1b342d126657c02d450ee42f38c64703bc89f9:apps/docs/src/content/docs/development/docker-ollama.md:curl-auth-header:61
+# 9224696: a deliberately opaque credential fixture for the authorization-redaction rule.
+9224696d22cc2e6eaee42be620d6416667a370a8:packages/voice-ai/src/azure.utils.test.ts:generic-api-key:521
+# 87b143d: a deleted root scratch file that quoted the generic-api-key false positive it explained.
+87b143d4adfba811db9ff607789900eb8c2a3cee:msg.txt:generic-api-key:9
