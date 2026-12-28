@@ -94,7 +94,7 @@ const ROUND = (value: number): number => Math.round(value);
  * the rectangle a newer effect already sent.
  */
 let reportTail: Promise<unknown> = Promise.resolve();
-const sendReport = (payload: unknown): Promise<unknown> => {
+const sendReport = (payload: { rect: unknown }): Promise<unknown> => {
   const next = reportTail.then(() =>
     invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, payload),
   );
