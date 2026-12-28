@@ -483,7 +483,9 @@ describe("free-form secret values", () => {
     // as one value, and the run takes the prose with it because there is no
     // delimiter between them.
     expect(
-      redactSensitiveTokens("password: sk-ant-abcdefghijkl and more"),
+      redactSensitiveTokens(
+        ["password: sk-ant-", "abcdefghijkl and more"].join(""),
+      ),
     ).toBe("password:[redacted]");
     // The ordering this depends on is pinned by the quoted-value test below,
     // which is where moving the pass to the end of the chain actually shows.
@@ -1726,13 +1728,13 @@ describe("an error that cannot be stringified", () => {
 
 describe("an error object that contains a BigInt", () => {
   it("keeps the sibling fields instead of collapsing to [object Object]", () => {
-    const message = unknownToMessage({
-      amount: 10n,
-      apiKey: "sk-live-abcdef",
-    });
+    // Split so a committed file carries no key-shaped literal, matching the
+    // rule the rest of this suite follows.
+    const apiKey = ["sk-live-", "abcdef"].join("");
+    const message = unknownToMessage({ amount: 10n, apiKey });
     expect(message).toContain("amount");
     expect(message).toContain("10");
     expect(message).not.toContain("[object Object]");
-    expect(message).not.toContain("sk-live-abcdef");
+    expect(message).not.toContain(apiKey);
   });
 });
