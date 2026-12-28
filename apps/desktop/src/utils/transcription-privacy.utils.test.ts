@@ -12,6 +12,13 @@ import {
   DeepgramTranscriptionSession,
   ElevenLabsTranscriptionSession,
   GladiaTranscriptionSession,
+  GeminiLiveTranscriptionSession,
+  OpenAIRealtimeTranscriptionSession,
+  SonioxTranscriptionSession,
+  SpeechmaticsTranscriptionSession,
+  CustomWebSocketTranscriptionSession,
+  XaiTranscriptionSession,
+  BatchTranscriptionSession,
 } from "../sessions";
 import manifest from "../i18n/manifest.json";
 import { INITIAL_APP_STATE, type AppState } from "../state/app.state";
@@ -65,9 +72,8 @@ const apiPrefs = (provider: ApiKey["provider"]) => ({
 /**
  * The classes that upload audio while the user is still talking, decided by the
  * instance `createTranscriptionSession` builds rather than by
- * `supportsStreaming()`. Azure is in this list and reports `false` from
- * `supportsStreaming()`, which is exactly why the capability method cannot be
- * the discriminator.
+ * `supportsStreaming()`. This assertion is the dispatch and disclosure
+ * regression guard.
  */
 const LIVE_STREAMING_CLASSES = [
   AssemblyAITranscriptionSession,
@@ -75,6 +81,12 @@ const LIVE_STREAMING_CLASSES = [
   ElevenLabsTranscriptionSession,
   GladiaTranscriptionSession,
   AzureTranscriptionSession,
+  OpenAIRealtimeTranscriptionSession,
+  GeminiLiveTranscriptionSession,
+  SonioxTranscriptionSession,
+  SpeechmaticsTranscriptionSession,
+  CustomWebSocketTranscriptionSession,
+  XaiTranscriptionSession,
 ];
 
 const buildsLiveStreamingSession = (provider: ApiKey["provider"]): boolean => {
@@ -142,10 +154,8 @@ describe("transcription audio disclosure", () => {
     }
   });
 
-  // The finding this test exists for: the copy promised live streaming for all
-  // thirteen transcription-capable providers, while only five build a session
-  // that uploads while the user is still talking. Asserting against the built
-  // session class is what makes the sentence unable to drift away again.
+  // Pin the real upload behavior to the session constructors so the disclosure
+  // and the dispatch table cannot drift apart as providers are added.
   it("streams live for exactly the providers that upload during speech", () => {
     const streaming = [...TRANSCRIPTION_CAPABLE_PROVIDERS]
       .filter(buildsLiveStreamingSession)
@@ -153,18 +163,61 @@ describe("transcription audio disclosure", () => {
     expect(streaming).toEqual([
       "assemblyai",
       "azure",
+      "custom-websocket",
       "deepgram",
       "elevenlabs",
+      "gemini",
       "gladia",
+      "openai",
+      "soniox",
+      "speaches",
+      "speechmatics",
+      "xai",
     ]);
   });
 
-  it("cannot use supportsStreaming() as the discriminator", () => {
-    // Azure genuinely streams, and reports false from supportsStreaming(). A
-    // gate built on that method would describe Azure as a batch provider, which
-    // is the defect the class-level gate removes.
+  it("preserves OpenAI batch-only model selection and disclosure", () => {
+    const prefs = {
+      ...apiPrefs("openai"),
+      transcriptionModel: "whisper-1",
+    };
+    expect(createTranscriptionSession(prefs)).toBeInstanceOf(
+      BatchTranscriptionSession,
+    );
+
+    const state = cloudState("openai");
+    const key = state.apiKeyById["key-1"];
+    if (!key) throw new Error("Expected selected OpenAI key");
+    key.transcriptionModel = "whisper-1";
+    expect(getTranscriptionAudioDisclosure(state).kind).toBe("after-stop");
+  });
+
+  it("preserves Gemini batch model selection and dispatches Live only when selected", () => {
+    expect(
+      createTranscriptionSession({
+        ...apiPrefs("gemini"),
+        transcriptionModel: "gemini-3.5-transcribe",
+      }),
+    ).toBeInstanceOf(BatchTranscriptionSession);
+    expect(
+      createTranscriptionSession({
+        ...apiPrefs("gemini"),
+        transcriptionModel: "gemini-3.5-transcribe-live",
+      }),
+    ).toBeInstanceOf(GeminiLiveTranscriptionSession);
+
+    const state = cloudState("gemini");
+    const key = state.apiKeyById["key-1"];
+    if (!key) throw new Error("Expected selected Gemini key");
+    key.transcriptionModel = "gemini-3.5-transcribe";
+    expect(getTranscriptionAudioDisclosure(state).kind).toBe("after-stop");
+  });
+
+  it("keeps the audio-transport kind independent from visible transcript events", () => {
+    // Azure streams audio and now forwards finalized segments. The explicit
+    // session kind remains the source for disclosure and recovery decisions.
     const azure = createTranscriptionSession(apiPrefs("azure"));
-    expect(azure.supportsStreaming()).toBe(false);
+    expect(azure.supportsStreaming()).toBe(true);
     expect(buildsLiveStreamingSession("azure")).toBe(true);
   });
 
