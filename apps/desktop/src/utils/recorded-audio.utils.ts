@@ -224,11 +224,10 @@ const decodeBinary = (bytes: Uint8Array): StopRecordingResponse => {
 const isSampleArray = (value: unknown): value is Float32Array | number[] => {
   if (value instanceof Float32Array) return true;
   if (!Array.isArray(value)) return false;
-  // An index walk rather than `every`: `every` skips the holes of a sparse
-  // array, and `Float32Array.from` fills each hole with NaN, which reached the
-  // recording as a silent sample.
-  for (let index = 0; index < value.length; index += 1) {
-    const sample = value[index];
+  // Not `every`, which skips the holes of a sparse array: `Float32Array.from`
+  // fills each hole with NaN, and that reached the recording as a silent sample.
+  // A `for...of` walk visits a hole as `undefined`, so the type test rejects it.
+  for (const sample of value) {
     if (typeof sample !== "number" || !Number.isFinite(sample)) return false;
   }
   return true;
