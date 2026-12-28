@@ -95,6 +95,10 @@ import {
 import { BaseBackupRepo, LocalBackupRepo } from "./backup.repo";
 import { BaseStorageRepo, LocalStorageRepo } from "./storage.repo";
 import { BaseTermRepo, LocalTermRepo } from "./term.repo";
+import {
+  BaseWindowChromeRepo,
+  LocalWindowChromeRepo,
+} from "./window-chrome.repo";
 import { BaseToneRepo, LocalToneRepo } from "./tone.repo";
 import { ToolRepo } from "./tool.repo";
 import {
@@ -162,6 +166,10 @@ export const getAppTargetRepo = (): BaseAppTargetRepo => {
 
 export const getTermRepo = (): BaseTermRepo => {
   return new LocalTermRepo();
+};
+
+export const getWindowChromeRepo = (): BaseWindowChromeRepo => {
+  return new LocalWindowChromeRepo();
 };
 
 export const getHotkeyRepo = (): BaseHotkeyRepo => {

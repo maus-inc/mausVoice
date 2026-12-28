@@ -1,6 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
+import { setMaximizeHitRect } from "../../actions/window-chrome.actions";
 import { hasNativeWindow } from "../../utils/env.utils";
 
 /**
@@ -16,9 +16,6 @@ import { hasNativeWindow } from "../../utils/env.utils";
 const CAPTION_MAXIMIZE_HOVER_EVENT = "caption-maximize-hover";
 const CAPTION_MAXIMIZE_PRESS_EVENT = "caption-maximize-press";
 const CAPTION_MAXIMIZE_CLICK_EVENT = "caption-maximize-click";
-
-/** Command that tells the native overlay where the maximize cell is. */
-const SET_MAXIMIZE_HIT_RECT_COMMAND = "window_chrome_set_maximize_hit_rect";
 
 export type CaptionCellState = "rest" | "hover" | "pressed";
 
@@ -38,7 +35,12 @@ export const useNativeMaximizeButton = ({
   enabled: boolean;
   onActivate: () => void;
 }): CaptionCellState => {
-  const [state, setState] = useState<CaptionCellState>(REST);
+  // Hover and the button state are tracked apart because a press survives the
+  // pointer leaving the cell. The cell reads as pressed only while both are
+  // true, so dragging off it un-presses and dragging back re-presses, which is
+  // what the platform caption does with a held mouse button.
+  const [hovered, setHovered] = useState(false);
+  const [active, setActive] = useState(false);
   // The listener closes over the first render's callback otherwise, and
   // `onActivate` is rebuilt whenever the optimistic maximize state changes.
   const activateRef = useRef(onActivate);
@@ -46,7 +48,8 @@ export const useNativeMaximizeButton = ({
 
   useEffect(() => {
     if (!enabled || !hasNativeWindow()) {
-      setState(REST);
+      setHovered(false);
+      setActive(false);
       return;
     }
     let canceled = false;
@@ -61,17 +64,10 @@ export const useNativeMaximizeButton = ({
         })
         .catch(() => undefined);
     };
-    bind(CAPTION_MAXIMIZE_HOVER_EVENT, (hover) =>
-      setState((current) => {
-        if (!hover) return REST;
-        return current === "pressed" ? current : "hover";
-      }),
-    );
-    bind(CAPTION_MAXIMIZE_PRESS_EVENT, (pressed) =>
-      setState((current) =>
-        pressed ? "pressed" : current === "pressed" ? "hover" : current,
-      ),
-    );
+    bind(CAPTION_MAXIMIZE_HOVER_EVENT, setHovered);
+    // Only a release or a lost capture ends a press. Hover alone cannot end
+    // one, or a release outside the cell would leave the cell stuck pressed.
+    bind(CAPTION_MAXIMIZE_PRESS_EVENT, setActive);
     bind(CAPTION_MAXIMIZE_CLICK_EVENT, () => activateRef.current());
 
     return () => {
@@ -80,27 +76,11 @@ export const useNativeMaximizeButton = ({
     };
   }, [enabled]);
 
-  return state;
+  if (active) return hovered ? "pressed" : REST;
+  return hovered ? "hover" : REST;
 };
 
 const ROUND = (value: number): number => Math.round(value);
-
-/**
- * Serialises every report sent to the one native overlay.
- *
- * The overlay belongs to the window rather than to a render pass, so an effect
- * that is replaced and its replacement both write to the same child window.
- * Chaining the commands in call order is what keeps a clear from landing after
- * the rectangle a newer effect already sent, whichever effect sent it.
- */
-let reportTail: Promise<unknown> = Promise.resolve();
-const sendReport = (payload: { rect: unknown }): Promise<unknown> => {
-  const sent = reportTail.then(() =>
-    invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, payload),
-  );
-  reportTail = sent.catch(() => undefined);
-  return sent;
-};
 
 export const useMaximizeHitRect = ({
   enabled,
@@ -126,24 +106,22 @@ export const useMaximizeHitRect = ({
       // A zero-sized cell is one that has not been laid out yet, and an overlay
       // sized to it would be an invisible window that still swallows clicks.
       const sized = rect !== null && rect.width > 0 && rect.height > 0;
-      const payload = sized
+      const target = sized
         ? {
-            rect: {
-              x: ROUND(rect.x),
-              y: ROUND(rect.y),
-              width: ROUND(rect.width),
-              height: ROUND(rect.height),
-            },
+            x: ROUND(rect.x),
+            y: ROUND(rect.y),
+            width: ROUND(rect.width),
+            height: ROUND(rect.height),
           }
-        : { rect: null };
-      const key = JSON.stringify(payload);
+        : null;
+      const key = JSON.stringify(target);
       if (key === wanted) return;
       wanted = key;
       // A window that closed under the command is not an error worth surfacing:
       // the overlay it would have moved is gone with it. A report the backend
       // never applied is forgotten, so the next identical one is sent again
       // instead of being deduped into silence.
-      void sendReport(payload)
+      void setMaximizeHitRect(target)
         .then(() => {
           placed = sized;
         })

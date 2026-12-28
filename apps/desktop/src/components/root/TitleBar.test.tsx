@@ -83,6 +83,13 @@ vi.mock("../../utils/env.utils", () => ({
   hasNativeWindow: () => platformState.native && platformState.window,
 }));
 
+vi.mock("../../repos", () => ({
+  getWindowChromeRepo: () => ({
+    setMaximizeHitRect: (rect: unknown) =>
+      invokeMock("window_chrome_set_maximize_hit_rect", { rect }),
+  }),
+}));
+
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
 }));
@@ -442,6 +449,34 @@ describe("TitleBar on Windows and Linux", () => {
     expect(fill()).toBe(RESTING);
   });
 
+  it("keeps a held press when the pointer leaves the maximize cell", async () => {
+    await renderBar();
+    const maximize = requireByLabel("Maximize");
+    const fill = () => getComputedStyle(maximize).backgroundColor;
+    const emit = async (event: string, payload: unknown) => {
+      await act(async () => {
+        for (const handler of eventListeners.get(event) ?? []) {
+          handler({ payload });
+        }
+      });
+    };
+
+    await emit("caption-maximize-hover", true);
+    await emit("caption-maximize-press", true);
+    const pressed = fill();
+    // Dragging off the cell un-presses it without ending the press.
+    await emit("caption-maximize-hover", false);
+    expect(fill()).not.toBe(pressed);
+    // Dragging back on re-presses, because the button is still down.
+    await emit("caption-maximize-hover", true);
+    expect(fill()).toBe(pressed);
+    // A release outside the cell ends the press, so the cell cannot stick.
+    await emit("caption-maximize-hover", false);
+    await emit("caption-maximize-press", false);
+    await emit("caption-maximize-hover", true);
+    expect(fill()).not.toBe(pressed);
+  });
+
   it("toggles maximize from the native overlay's click message", async () => {
     await renderBar();
     await act(async () => {
@@ -723,6 +758,10 @@ describe("TitleBar on Windows and Linux", () => {
       // the one that was already acknowledged.
       expect(lefts()).toEqual([1000, 960, 1000]);
     } finally {
+      // A rectangle left unresolved would block every later report, because
+      // the queue that orders them outlives this test.
+      for (const resolve of pending.splice(0)) resolve();
+      invokeMock.mockImplementation(() => Promise.resolve(null));
       Element.prototype.getBoundingClientRect = original;
       (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
     }
