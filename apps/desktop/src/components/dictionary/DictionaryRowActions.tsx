@@ -4,8 +4,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 
 /**
  * Global terms are organization-managed. The disabled badge is the only
- * control those rows get, which keeps the right-click menu in lockstep with
- * the inline surface.
+ * control those rows get.
  */
 export const DictionaryRowActions = ({
   isGlobal,
