@@ -79,7 +79,7 @@ the rules and the tests, rather than describing a screenshot you could not take.
 
 Nothing installed for a capture goes into the repository. A browser, an automation
 package and a capture script all live outside the working tree, as
-`docs/visual-verification/pr-293-home-metric-grid.md` records. The repository has no
+`docs/visual-verification/harness.md` records. The repository has no
 browser dependency and must not gain one for a screenshot.
 
 Prefer the scripts that already implement this. `scripts/verify/` holds a pinned capture

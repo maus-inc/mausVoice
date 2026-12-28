@@ -42,6 +42,12 @@ dist
 apps/desktop/src/i18n/locales/.cache/
 apps/desktop/src-tauri/icons/nsis-sidebar.bmp
 apps/windows-installer/src-tauri/installer/mausVoice_Setup.exe
+# .NET build output for the WebView2 probe. `dotnet run --project
+# scripts/verify/webview2 -c Release` regenerates it, and the workflow uploads
+# its captures from bin/, so nothing under these two directories belongs in
+# version control.
+scripts/verify/webview2/bin/
+scripts/verify/webview2/obj/
 
 
 # Lockfiles (npm/yarn — we use pnpm)
@@ -148,9 +154,11 @@ reports/pr*/
 # Screenshots from `scripts/verify/*`. The scripts write them next to the JSON
 # measurements they also produce, and only the JSON is committed: a binary in a
 # diff is a review cost a reviewer cannot read, and it goes stale the moment a
-# colour token changes. The README under `reports/ui-verify` says so, and until
-# this rule existed nothing enforced it.
-reports/ui-verify/*.png
+# colour token changes. `engineering/ui-verification/README.md` says so, and
+# until this rule existed nothing enforced it. The pattern is recursive because
+# the scripts write into subdirectories such as `settings-compare/`, and the
+# older single-level pattern left those captures tracked.
+reports/ui-verify/**/*.png
 
 # The block above was repeated 3 more times, byte for byte. `.gitignore`
 # semantics make the later entries no-ops, so the only effect was that a
