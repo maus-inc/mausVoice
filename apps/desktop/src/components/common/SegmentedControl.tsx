@@ -1,7 +1,6 @@
-import { Box, Tab, Tabs, useTheme } from "@mui/material";
+import { Box, Tab, Tabs } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { SyntheticEvent, useId } from "react";
-import { accent } from "../../styles/palette";
 import { springSnappy } from "../../styles/motion";
 
 export type SegmentedControlOption<Value extends string> = {
@@ -35,12 +34,7 @@ const activeIndicatorSx = {
   pointerEvents: "none",
 } as const;
 
-const tabSx = (theme: {
-  applyStyles: (
-    scheme: "dark",
-    styles: Record<string, unknown>,
-  ) => Record<string, unknown>;
-}) => ({
+const tabSx = {
   textTransform: "none",
   minHeight: "unset",
   minWidth: 0,
@@ -70,16 +64,11 @@ const tabSx = (theme: {
     borderRadius: "inherit",
     border: "2px solid",
     // The chrome accent, the same tint `theme.ts` gives every other focus ring.
-    // It is a literal rather than a token key because the accent is the one
-    // palette entry with an alpha and a per-scheme pair, and a token key cannot
-    // carry either. This element is also outside the theme's own focus rule, so
-    // nothing else supplies it here.
-    borderColor: `rgba(${accent.light.rgb}, 0.7)`,
+    // It reads the registered focus-ring variable rather than a literal, so the
+    // ring fades with the palette instead of swapping in one frame.
+    borderColor: "var(--app-focus-ring)",
     pointerEvents: "none",
     zIndex: 2,
-    ...theme.applyStyles("dark", {
-      borderColor: `rgba(${accent.dark.rgb}, 0.75)`,
-    }),
   },
   "@media (hover: hover)": {
     "&:hover:not(.Mui-selected)": {
@@ -87,7 +76,7 @@ const tabSx = (theme: {
       bgcolor: "action.hover",
     },
   },
-});
+};
 
 export const SegmentedControl = <Value extends string>({
   value,
@@ -97,7 +86,6 @@ export const SegmentedControl = <Value extends string>({
   allowReselect = false,
   align = "start",
 }: SegmentedControlProps<Value>) => {
-  const theme = useTheme();
   const reduceMotion = useReducedMotion();
   // Scoped per control instance so multiple SegmentedControls on one page
   // don't share a layout animation.
@@ -186,7 +174,7 @@ export const SegmentedControl = <Value extends string>({
                 {activeIndicator(index === activeIndex)}
               </>
             }
-            sx={tabSx(theme)}
+            sx={tabSx}
             onClick={
               allowReselect && option.value === value && !option.disabled
                 ? () => onChange(option.value)

@@ -559,11 +559,8 @@ export const theme = createTheme({
           // something other than the accent, so a switch looked like a
           // different kind of control from the row beside it.
           "& .MuiSwitch-switchBase.Mui-focusVisible + .MuiSwitch-track": {
-            outline: `2px solid rgba(${accent.light.rgb}, 0.7)`,
+            outline: "2px solid var(--app-focus-ring)",
             outlineOffset: 2,
-            ...theme.applyStyles("dark", {
-              outline: `2px solid rgba(${accent.dark.rgb}, 0.75)`,
-            }),
           },
           // A switch can be inert without being `disabled`. The settings use
           // `aria-disabled` where the control has to stay reachable -- a native

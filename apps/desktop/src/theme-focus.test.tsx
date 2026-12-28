@@ -63,10 +63,12 @@ describe("switch keyboard focus", () => {
       expect(track).not.toBeNull();
       const outline = getComputedStyle(track!).outline;
       expect(outline).toContain("2px solid");
-      // The accent is the chrome tint every other ring uses. A ring in
-      // `text.primary` passed the checks above while being the one control in
-      // the app that did not match its neighbours.
-      expect(outline).toContain("rgba(");
+      // The accent is the chrome tint every other ring uses, read through the
+      // registered variable so it fades with the palette. A literal here passed
+      // the colour checks below while being the one control in the app that
+      // snapped on a scheme change, and `src/styles/scheme-paint.test.ts` fails
+      // any scheme-conditional paint that is not a registered variable.
+      expect(outline).toContain("var(--app-focus-ring)");
       expect(outline).not.toContain("rgb(0, 0, 0)");
     } finally {
       act(() => root.unmount());
