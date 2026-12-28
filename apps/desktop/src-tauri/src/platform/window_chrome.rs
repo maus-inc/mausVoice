@@ -207,17 +207,16 @@ mod windows_impl {
     }
 
     /// Sets or clears the hover state.
+    ///
+    /// Hover never clears the press. A press that leaves the cell and comes back
+    /// still counts, which is what a native caption button does, and the press
+    /// ends on release or on losing the capture, not on moving.
     fn set_hovered(hwnd: HWND, hovered: bool) {
         let target = {
             let slot = overlay_slot();
             let Ok(mut guard) = slot.lock() else { return };
             match guard.as_mut() {
-                Some(overlay) if overlay.is_child(hwnd) => {
-                    if !hovered {
-                        overlay.pressed = false;
-                    }
-                    Some(overlay.emit_target())
-                }
+                Some(overlay) if overlay.is_child(hwnd) => Some(overlay.emit_target()),
                 _ => None,
             }
         };

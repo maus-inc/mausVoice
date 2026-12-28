@@ -544,6 +544,66 @@ describe("TitleBar on Windows and Linux", () => {
     }
   });
 
+  it("clears a placed overlay on unmount even after a later report failed", async () => {
+    // A rejected report empties the pending key, but the rectangle the backend
+    // already holds is still on screen, so unmount has to clear it.
+    const original = Element.prototype.getBoundingClientRect;
+    let left = 1000;
+    Element.prototype.getBoundingClientRect = () =>
+      ({
+        x: left,
+        y: 0,
+        width: 40,
+        height: 40,
+        top: 0,
+        left,
+        right: left + 40,
+        bottom: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const callbacks: Array<() => void> = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const previous = globalThis.ResizeObserver;
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
+      FakeResizeObserver;
+    let call = 0;
+    invokeMock.mockImplementation((command: unknown) => {
+      if (command !== "window_chrome_set_maximize_hit_rect") {
+        return Promise.resolve(null);
+      }
+      call += 1;
+      return call === 1
+        ? Promise.resolve(null)
+        : Promise.reject(new Error("window is not ready"));
+    });
+    const rectPayloads = () =>
+      invokeMock.mock.calls
+        .filter(
+          ([command]) => command === "window_chrome_set_maximize_hit_rect",
+        )
+        .map(([, payload]) => payload);
+    try {
+      await renderBar();
+      left = 960;
+      await act(async () => {
+        for (const callback of callbacks) callback();
+      });
+      await act(async () => {
+        root.render(null);
+      });
+      expect(rectPayloads().at(-1)).toEqual({ rect: null });
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+    }
+  });
+
   it("sends one rectangle at a time and never drops a return to an earlier one", async () => {
     // Two reports can be in flight at once only if the hook does not wait, and
     // the backend applies whichever lands last, so an older rectangle can win.

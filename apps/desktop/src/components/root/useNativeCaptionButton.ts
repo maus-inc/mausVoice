@@ -86,6 +86,23 @@ export const useNativeMaximizeButton = ({
 const ROUND = (value: number): number => Math.round(value);
 
 /**
+ * Serialises every report sent to the one native overlay.
+ *
+ * The overlay belongs to the window rather than to a render pass, so an effect
+ * that is replaced and a replacement that follows it both write to the same
+ * child window. Chaining the commands is what keeps a clear from landing after
+ * the rectangle a newer effect already sent.
+ */
+let reportTail: Promise<unknown> = Promise.resolve();
+const sendReport = (payload: unknown): Promise<unknown> => {
+  const next = reportTail.then(() =>
+    invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, payload),
+  );
+  reportTail = next.catch(() => undefined);
+  return next;
+};
+
+/**
  * Reports the maximize cell's position to the native overlay.
  *
  * The overlay is a real window, so it has to be moved whenever the cell moves,
@@ -108,22 +125,29 @@ export const useMaximizeHitRect = ({
     const bar = barRef.current;
     const cell = cellRef.current;
     if (!bar || !cell) return;
-    // Reports are sent one at a time, newest last, because the commands run as
-    // independent async work and a rectangle that arrives after a newer one
-    // would leave the overlay on the wrong cell. `wanted` is the newest key the
-    // caller asked for, settled or not, so returning to an older rectangle is a
-    // real change and not a duplicate.
+    // Only the newest rectangle waits behind an unsettled one, because a resize
+    // drag changes the rect on every tick and the intermediate positions are
+    // not worth a command each. `wanted` is the newest key the caller asked
+    // for, settled or not, so returning to an older rectangle is a real change
+    // and not a duplicate.
     let wanted: string | null = null;
     let queued: string | null = null;
     let busy = false;
+    // Whether the backend is holding a rectangle for this window, which decides
+    // whether unmount has anything to clear.
+    let placed = false;
     const flush = () => {
       if (busy || queued === null) return;
       const key = queued;
+      const payload = JSON.parse(key) as { rect: unknown };
       queued = null;
       busy = true;
       // A window that closed under the command is not an error worth surfacing:
       // the overlay it would have moved is gone with it.
-      void invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, JSON.parse(key))
+      void sendReport(payload)
+        .then(() => {
+          placed = payload.rect !== null;
+        })
         .catch(() => {
           // Forget a report the backend never applied, so the next identical
           // rectangle is sent again instead of being deduped into silence.
@@ -161,9 +185,10 @@ export const useMaximizeHitRect = ({
     observer.observe(bar);
     return () => {
       observer.disconnect();
-      // The clear goes through the same queue, so it lands after any rectangle
-      // still in flight instead of racing it and losing to it.
-      if (wanted !== null) report(null);
+      // The clear is queued behind anything still in flight, and `placed` is
+      // what decides whether there is an overlay to clear: a rejected report
+      // leaves `wanted` empty while an earlier rectangle is still on screen.
+      if (placed || wanted !== null) report(null);
     };
   }, [enabled, barRef, cellRef]);
 };
