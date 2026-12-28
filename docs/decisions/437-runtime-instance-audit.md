@@ -721,10 +721,11 @@ pane, `Create a backup` and `Restore from a backup`. Frames were taken with
 `Emulation.setDeviceMetricsOverride` at 1280 by 860 with `deviceScaleFactor: 2` and
 `Page.captureScreenshot` in `webp` at quality 90, after the document reported
 `colorScheme: light` and the dialog was on screen. The `create-backup` opener in
-`src/preview/dialog-capture.ts` was added for this pass. Each of the eight frames
-shows the step its dark frame shows, except the two backup flows, whose light frame
-is the first step because the later steps run against a file the preview does not
-have.
+`src/preview/dialog-capture.ts` was added for this pass. Seven of the eight frames
+show a state their dark frame also shows. The eighth, Create a backup, shows the
+first step, because its later steps run against a file the preview does not have.
+Restore from a backup shows the step its dark `restore-backup-dark.webp` frame
+shows, the empty first step.
 
 | Dialog | Controls the runtime exposes | Frames |
 | --- | --- | --- |
