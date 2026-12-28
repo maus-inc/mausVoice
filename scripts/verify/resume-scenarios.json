@@ -54,8 +54,9 @@
     },
     {
       "name": "mic-connected",
-      "description": "Resume with the configured microphone still connected. The audio step reports ok only when a stream was held, so run this one with the keep-ready hold on.",
-      "expectEpisodes": 1
+      "description": "Resume with the configured microphone still connected. The audio step reports ok only when a stream was held, so run this one with the keep-ready hold on, and start a dictation after the resume either way so the log names the device.",
+      "expectEpisodes": 1,
+      "expectDeviceAfterEpisode": true
     },
     {
       "name": "device-disconnected",

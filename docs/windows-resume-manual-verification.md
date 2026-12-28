@@ -245,8 +245,14 @@ scenario.
    dictate once so a stream is held, sleep, resume. Expect `audio=ok` and either the
    stream still delivering or one reopen.
 8. **Lock, then unlock.** Windows key, L. Unlock with your password or PIN.
-9. **Resume with the configured microphone still connected.** This is the case in
-   scenario 1. Confirm the log names the same microphone as before the sleep.
+9. **Resume with the configured microphone still connected.** Sleep and resume, then
+   start and stop a dictation. Expect `audio=ok` when a stream was held (enable the
+   keep-ready setting and dictate once before sleeping) and `audio=skipped` with
+   `no capture stream is held` when none was. Either way the dictation you start after
+   the resume logs `started on device '<name>'`, and that name has to match the
+   microphone the log named before the sleep. The checker fails the scenario with
+   `device-not-named-after-episode` when no dictation follows the resume, because a
+   line from before the sleep would not show that the microphone survived it.
 10. **Resume after the device changed.** Enable the keep-ready setting and dictate once,
     so a stream is held on the microphone you picked. Note its name. Sleep. While
     suspended, unplug that microphone, and leave the second microphone connected.
@@ -361,7 +367,10 @@ the checker command beside each row so the log it read can be found again.
 
 Scenario 9 has no `audio=ok` expectation, because the audio step reports `skipped` when no
 stream was held, and that is a healthy resume. Run it with the keep-ready hold on and a
-dictation before sleeping if you want the step to report `ok`. Scenario 10 needs the audio
+dictation before sleeping if you want the step to report `ok`. Either way it requires a
+dictation after the resume, because `started on device '<name>'` is the only line that
+names the microphone in the `skipped` case, and the checker fails with
+`device-not-named-after-episode` when that line is missing. Scenario 10 needs the audio
 step to fail with `no input device` and a warning naming the device before it, so an
 audio failure for another reason, such as a busy device, does not pass it.
 

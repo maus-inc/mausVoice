@@ -639,6 +639,40 @@ test("the log path is read whether it comes before or after the flags", () => {
   });
 });
 
+test("a dictation started before the resume cannot answer for the microphone", () => {
+  const log = [
+    line("audio", "started on device 'Studio Mic'"),
+    episode({ steps: "keyboard=ok, audio=skipped, pill=skipped" }),
+  ].join("\n");
+  const result = checkResumeLog(parseResumeLog(log), {
+    expectDeviceAfterEpisode: true,
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.problems.map((problem) => problem.rule),
+    ["device-not-named-after-episode"],
+  );
+});
+
+test("a dictation started after the resume names the microphone", () => {
+  const log = [
+    episode({ steps: "keyboard=ok, audio=skipped, pill=skipped" }),
+    line("audio", "started on device 'Studio Mic'"),
+  ].join("\n");
+  const result = checkResumeLog(parseResumeLog(log), {
+    expectDeviceAfterEpisode: true,
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result.problems));
+});
+
+test("the microphone rule stays off for scenarios that do not ask for it", () => {
+  const result = checkResumeLog(parseResumeLog(episode({})));
+
+  assert.equal(result.ok, true, JSON.stringify(result.problems));
+});
+
 test("every manifest entry is a complete scenario", () => {
   const { scenarios } = JSON.parse(
     readFileSync(

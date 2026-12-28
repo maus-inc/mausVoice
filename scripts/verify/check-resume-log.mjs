@@ -62,7 +62,10 @@ const stepStatus = (verb) => {
 /** A line that arrives while an episode is open belongs to it. */
 const attach = (state, line) => {
   if (state.open) state.open.lines.push(line);
-  else state.outside.push(line);
+  else {
+    state.outside.push(line);
+    if (state.episodes.length) state.afterEpisodes.push(line);
+  }
 };
 
 const openEpisode = (state, match, line) => {
@@ -130,14 +133,20 @@ const applyLine = (state, line) => {
  *
  * A line that belongs to no episode is kept in `outside`, because the pill
  * restart and the device warning are logged by their own modules and the
- * checks look for them inside the episode that caused them.
+ * checks look for them inside the episode that caused them. `afterEpisodes`
+ * holds only the ones that arrived once an episode had finished, which is what
+ * separates what a person did after a resume from what they did before it.
  */
 export function parseResumeLog(text) {
-  const state = { episodes: [], outside: [], open: null };
+  const state = { episodes: [], outside: [], afterEpisodes: [], open: null };
   for (const line of text.split(/\r?\n/)) {
     if (line.trim()) applyLine(state, line);
   }
-  return { episodes: state.episodes, outside: state.outside };
+  return {
+    episodes: state.episodes,
+    outside: state.outside,
+    afterEpisodes: state.afterEpisodes,
+  };
 }
 
 const detailIndexes = (episode, pattern) => {
@@ -297,6 +306,23 @@ const audioDetailProblems = (episodes, requiredAudioDetail) => {
   ];
 };
 
+// A resume with no held stream logs `audio=skipped` and names no device, so the
+// only post-resume evidence about the microphone is the line a dictation logs
+// when it starts. `afterEpisodes` excludes a dictation started before the sleep,
+// which would otherwise answer for the one that follows it.
+const STARTED_DEVICE = /started on device '.*'/;
+const deviceAfterEpisodeProblems = (afterEpisodes, expected) => {
+  if (!expected) return [];
+  if (afterEpisodes.some((line) => STARTED_DEVICE.test(line))) return [];
+  return [
+    {
+      rule: "device-not-named-after-episode",
+      message:
+        "no dictation started after the resume episode, so the log never names the microphone that was used",
+    },
+  ];
+};
+
 const logProblems = (episodes, expectedEpisodes) => {
   const problems = [];
   const numbers = episodes.map((episode) => episode.number);
@@ -330,6 +356,7 @@ export function checkResumeLog(parsed, options = {}) {
     expectedSteps = [],
     allowDegraded = false,
     requiredAudioDetail,
+    expectDeviceAfterEpisode = false,
   } = options;
   const problems = [];
 
@@ -348,6 +375,12 @@ export function checkResumeLog(parsed, options = {}) {
   problems.push(...logProblems(parsed.episodes, expectedEpisodes));
   problems.push(...stepExpectationProblems(parsed.episodes, expectedSteps));
   problems.push(...audioDetailProblems(parsed.episodes, requiredAudioDetail));
+  problems.push(
+    ...deviceAfterEpisodeProblems(
+      parsed.afterEpisodes ?? [],
+      expectDeviceAfterEpisode,
+    ),
+  );
   return { ok: problems.length === 0, problems, episodes: parsed.episodes };
 }
 
@@ -379,6 +412,7 @@ const scenarioNamed = (name) => {
       expectedSteps: scenario.expectSteps ?? [],
       allowDegraded: scenario.allowDegraded === true,
       requiredAudioDetail: scenario.requiredAudioDetail,
+      expectDeviceAfterEpisode: scenario.expectDeviceAfterEpisode === true,
     },
   };
 };
