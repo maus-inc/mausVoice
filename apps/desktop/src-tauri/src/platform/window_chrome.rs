@@ -60,10 +60,10 @@ mod windows_impl {
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, IsWindow, RegisterClassExW,
-        SetWindowPos, HTMAXBUTTON, HWND_TOP, SWP_NOACTIVATE, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
-        WM_DPICHANGED, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-        WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SIZE, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
-        WS_VISIBLE,
+        ClientToScreen, SetWindowPos, HTMAXBUTTON, HWND_TOP, SWP_NOACTIVATE, WINDOW_EX_STYLE,
+        WM_CAPTURECHANGED, WM_DPICHANGED, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST,
+        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SIZE, WNDCLASSEXW,
+        WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
     };
 
     use super::MaximizeHitRect;
@@ -261,14 +261,9 @@ mod windows_impl {
         }
     }
 
-    /// Whether the release point, in screen coordinates, is still inside the
-    /// overlay. A press that ends outside the cell is a cancel, which is what a
-    /// native caption button does.
-    fn release_inside(hwnd: HWND, lparam: LPARAM) -> bool {
-        let point = POINT {
-            x: (lparam.0 & 0xFFFF) as i16 as i32,
-            y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
-        };
+    /// Whether a screen point is still inside the overlay. A press that ends
+    /// outside the cell is a cancel, which is what a native caption button does.
+    fn point_inside(hwnd: HWND, point: POINT) -> bool {
         let mut rect = RECT::default();
         unsafe {
             if GetWindowRect(hwnd, &mut rect).is_err() {
@@ -276,6 +271,39 @@ mod windows_impl {
             }
         }
         point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
+    }
+
+    /// Pointer position from a non-client message, which is already in screen
+    /// coordinates.
+    fn non_client_point(lparam: LPARAM) -> POINT {
+        POINT {
+            x: (lparam.0 & 0xFFFF) as i16 as i32,
+            y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+        }
+    }
+
+    /// Pointer position from a client message, converted to screen coordinates
+    /// so both kinds of release compare against the same rectangle.
+    fn client_point(hwnd: HWND, lparam: LPARAM) -> POINT {
+        let mut point = non_client_point(lparam);
+        unsafe {
+            let _ = ClientToScreen(hwnd, &mut point);
+        }
+        point
+    }
+
+    /// Ends a press that started on the overlay. A release inside the cell is a
+    /// click; one outside is the cancel a native caption button performs.
+    fn finish_press(hwnd: HWND, point: POINT) {
+        let inside = point_inside(hwnd, point);
+        if inside {
+            take_click(hwnd);
+        }
+        set_hovered(hwnd, inside);
+        set_pressed(hwnd, false);
+        unsafe {
+            let _ = ReleaseCapture();
+        }
     }
 
     unsafe extern "system" fn child_proc(
@@ -312,14 +340,23 @@ mod windows_impl {
                 return LRESULT(0);
             }
             WM_NCLBUTTONUP => {
-                if release_inside(hwnd, lparam) {
-                    take_click(hwnd);
-                }
-                set_pressed(hwnd, false);
-                unsafe {
-                    let _ = ReleaseCapture();
-                }
+                finish_press(hwnd, non_client_point(lparam));
                 return LRESULT(0);
+            }
+            // Windows documents `WM_NCLBUTTONUP` as not posted to a window that
+            // holds the mouse capture, and the press below takes it so the
+            // release lands somewhere. The release therefore arrives as a client
+            // message with client coordinates, and without this arm the click
+            // would never fire and the capture would never be released.
+            WM_LBUTTONUP => {
+                finish_press(hwnd, client_point(hwnd, lparam));
+                return LRESULT(0);
+            }
+            // Moves arrive as client messages while the capture is held, so
+            // hover has to follow the same rectangle the release uses.
+            WM_MOUSEMOVE => {
+                let inside = point_inside(hwnd, client_point(hwnd, lparam));
+                set_hovered(hwnd, inside);
             }
             WM_CAPTURECHANGED => set_pressed(hwnd, false),
             _ => {}

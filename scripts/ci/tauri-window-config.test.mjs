@@ -71,20 +71,19 @@ const differences = (file, window) => {
   );
 };
 
-test("the window can be snapped into a zone on a common screen", () => {
-  // Microsoft: "Your app should support a minimum width of at most 500
-  // effective pixels (epx) to support snap layouts across the most common
-  // screen sizes." A wider minimum makes the narrower zones reject the window
-  // even when the hit test and the flyout are correct, and the failure looks
-  // like a broken Snap Layouts implementation rather than a size limit.
+test("the minimum width keeps the shell's navigation reachable", () => {
+  // `apps/desktop/src/components/dashboard/DashboardPage.tsx` hides the sidebar
+  // at MUI's `sm` breakpoint and nothing replaces it, so a window narrower than
+  // 600 has no way to reach Settings or any other destination. Microsoft asks
+  // for a minimum of at most 500 epx so the narrower snap zones accept the
+  // window, and this app cannot go there until a compact navigation surface
+  // exists, so the minimum stays at the widest of the two constraints and the
+  // Snap Layouts claim stops at zones at least this wide.
   // https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu
   assert.ok(
-    BASE.minWidth <= 500,
-    `minWidth ${BASE.minWidth} exceeds the 500 epx Snap Layouts floor`,
+    BASE.minWidth >= 600,
+    `minWidth ${BASE.minWidth} is below the shell's navigation breakpoint`,
   );
-  // The renderer was inspected at this width, so the floor is a verified size
-  // rather than a number the layout has never seen.
-  assert.ok(BASE.minWidth >= 330, "the bar needs room for its three 40px cells");
 });
 
 test("the base window stays frameless so Windows keeps the custom caption", () => {

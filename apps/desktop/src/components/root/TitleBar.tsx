@@ -411,7 +411,6 @@ const neutralCaptionFill = (dark: boolean, pressed: boolean): string => {
   return dark ? fills.dark : fills.light;
 };
 
-/** Fill for the close cell, hover and press. */
 const closeCaptionFill = (dark: boolean, pressed: boolean): string => {
   const fills = pressed ? captionCloseActive : captionCloseHover;
   return dark ? fills.dark : fills.light;

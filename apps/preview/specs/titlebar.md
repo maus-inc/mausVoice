@@ -18,7 +18,7 @@ Toggle transitions 150ms easeOut (bg/color/transform). Choosing Light, Dark or S
 
 ## States
 
-light/dark/system · roomy (>627px, including the 500px minWidth) / compact controls (≤627px, wordmark kept) / ellipsis truncation / wordmark hidden (≤261–267px) · maximized/unmaximized icon · hover/press on controls · drag/double-click (Tauri only) · resize grips (Tauri only).
+light/dark/system · roomy (>627px, including 800px minWidth) / compact controls (≤627px, wordmark kept) / ellipsis truncation / wordmark hidden (≤261–267px) · maximized/unmaximized icon · hover/press on controls · drag/double-click (Tauri only) · resize grips (Tauri only).
 
 ## Accessibility
 

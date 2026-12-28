@@ -108,8 +108,32 @@ export const useMaximizeHitRect = ({
     const bar = barRef.current;
     const cell = cellRef.current;
     if (!bar || !cell) return;
-    let lastSent = "";
-    let inFlight: string | null = null;
+    // Reports are sent one at a time, newest last, because the commands run as
+    // independent async work and a rectangle that arrives after a newer one
+    // would leave the overlay on the wrong cell. `wanted` is the newest key the
+    // caller asked for, settled or not, so returning to an older rectangle is a
+    // real change and not a duplicate.
+    let wanted: string | null = null;
+    let queued: string | null = null;
+    let busy = false;
+    const flush = () => {
+      if (busy || queued === null) return;
+      const key = queued;
+      queued = null;
+      busy = true;
+      // A window that closed under the command is not an error worth surfacing:
+      // the overlay it would have moved is gone with it.
+      void invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, JSON.parse(key))
+        .catch(() => {
+          // Forget a report the backend never applied, so the next identical
+          // rectangle is sent again instead of being deduped into silence.
+          if (wanted === key) wanted = null;
+        })
+        .finally(() => {
+          busy = false;
+          flush();
+        });
+    };
     const report = (rect: DOMRect | null) => {
       // A zero-sized cell is one that has not been laid out yet, and an overlay
       // sized to it would be an invisible window that still swallows clicks.
@@ -125,21 +149,10 @@ export const useMaximizeHitRect = ({
           }
         : { rect: null };
       const key = JSON.stringify(payload);
-      // A key is recorded only once the command settles, so a rectangle the
-      // backend never received is reported again by the next identical one
-      // instead of being deduped into silence.
-      if (key === lastSent || key === inFlight) return;
-      inFlight = key;
-      // A window that closed under the command is not an error worth surfacing:
-      // the overlay it would have moved is gone with it.
-      void invoke(SET_MAXIMIZE_HIT_RECT_COMMAND, payload)
-        .then(() => {
-          lastSent = key;
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (inFlight === key) inFlight = null;
-        });
+      if (key === wanted) return;
+      wanted = key;
+      queued = key;
+      flush();
     };
     report(cell.getBoundingClientRect());
     const observer = new ResizeObserver(() => {
@@ -148,9 +161,9 @@ export const useMaximizeHitRect = ({
     observer.observe(bar);
     return () => {
       observer.disconnect();
-      // A rectangle still in flight may yet build an overlay, so the clear is
-      // sent for it too.
-      if (lastSent || inFlight) report(null);
+      // The clear goes through the same queue, so it lands after any rectangle
+      // still in flight instead of racing it and losing to it.
+      if (wanted !== null) report(null);
     };
   }, [enabled, barRef, cellRef]);
 };

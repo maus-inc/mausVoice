@@ -544,6 +544,91 @@ describe("TitleBar on Windows and Linux", () => {
     }
   });
 
+  it("sends one rectangle at a time and never drops a return to an earlier one", async () => {
+    // Two reports can be in flight at once only if the hook does not wait, and
+    // the backend applies whichever lands last, so an older rectangle can win.
+    // Returning to the first rectangle while the second is pending is also a
+    // real change: dropping it would leave the overlay on the wrong cell.
+    const original = Element.prototype.getBoundingClientRect;
+    let left = 1000;
+    Element.prototype.getBoundingClientRect = () =>
+      ({
+        x: left,
+        y: 0,
+        width: 40,
+        height: 40,
+        top: 0,
+        left,
+        right: left + 40,
+        bottom: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const callbacks: Array<() => void> = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const previous = globalThis.ResizeObserver;
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
+      FakeResizeObserver;
+    const pending: Array<() => void> = [];
+    invokeMock.mockImplementation((command: unknown) =>
+      command === "window_chrome_set_maximize_hit_rect"
+        ? new Promise((resolve) => {
+            pending.push(() => resolve(null));
+          })
+        : Promise.resolve(null),
+    );
+    const rectCalls = () =>
+      invokeMock.mock.calls.filter(
+        ([command]) => command === "window_chrome_set_maximize_hit_rect",
+      );
+    const lefts = () =>
+      rectCalls().map(
+        ([, payload]) => (payload as { rect: { x: number } | null }).rect?.x,
+      );
+    try {
+      const fire = async () => {
+        await act(async () => {
+          for (const callback of callbacks) callback();
+        });
+      };
+      const settle = async (index: number) => {
+        const resolve = pending[index];
+        if (resolve) {
+          await act(async () => {
+            resolve();
+          });
+        }
+      };
+
+      await renderBar();
+      expect(lefts()).toEqual([1000]);
+
+      left = 960;
+      await fire();
+      // Nothing else goes out while the first command is unsettled, so the two
+      // cannot be applied out of order.
+      expect(lefts()).toEqual([1000]);
+
+      await settle(0);
+      expect(lefts()).toEqual([1000, 960]);
+
+      left = 1000;
+      await fire();
+      await settle(1);
+      // The return to the first rectangle is sent rather than deduped against
+      // the one that was already acknowledged.
+      expect(lefts()).toEqual([1000, 960, 1000]);
+    } finally {
+      Element.prototype.getBoundingClientRect = original;
+      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+    }
+  });
+
   it("puts caption buttons right of the logo with stable glyphs", async () => {
     await renderBar();
 
