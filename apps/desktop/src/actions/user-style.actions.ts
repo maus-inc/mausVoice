@@ -35,18 +35,25 @@ export const selectManualStyleNow = (
     if (!user) return;
     user.selectedToneId = toneId;
     if (source === "explicit") {
-      markExplicitManualStyleChoice(draft, toneId);
+      markExplicitManualStyleChoice(draft, getMyEffectiveUserId(draft), toneId);
     } else {
-      draft.local.explicitManualStyleToneId = null;
+      clearExplicitManualStyleMarker(draft);
     }
   }, lease);
 };
 
+const clearExplicitManualStyleMarker = (draft: AppState): void => {
+  draft.local.explicitManualStyleToneId = null;
+  draft.local.explicitManualStyleUserId = null;
+};
+
 const markExplicitManualStyleChoice = (
   draft: AppState,
+  userId: string,
   toneId: string | null,
 ): void => {
   draft.local.explicitManualStyleToneId = toneId;
+  draft.local.explicitManualStyleUserId = userId;
   draft.local.explicitManualStyleChoiceVersion += 1;
 };
 
@@ -57,7 +64,7 @@ export const getExplicitManualStyleChoiceVersion = (): number =>
 /** The app's remembered style has caught up with the choice; stop protecting it. */
 export const clearExplicitManualStyleChoice = (): void => {
   produceAppState((draft) => {
-    draft.local.explicitManualStyleToneId = null;
+    clearExplicitManualStyleMarker(draft);
   });
 };
 
@@ -73,7 +80,7 @@ export const clearExplicitManualStyleChoiceIfVersion = (
 ): void => {
   produceAppState((draft) => {
     if (draft.local.explicitManualStyleChoiceVersion === version) {
-      draft.local.explicitManualStyleToneId = null;
+      clearExplicitManualStyleMarker(draft);
     }
   });
 };
@@ -161,7 +168,7 @@ export const activateAndSelectTone = async (
     const user = getMyUser(draft);
     if (!user) return;
     activateToneInUser(user, toneId);
-    markExplicitManualStyleChoice(draft, toneId);
+    markExplicitManualStyleChoice(draft, getMyEffectiveUserId(draft), toneId);
   }, lease);
   const intl = getIntl();
   await updateUser(

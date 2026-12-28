@@ -141,6 +141,7 @@
     "@maus-inc/types",
     "@maus-inc/typescript-config",
     "@maus-inc/utilities",
+    "@maus-inc/voice-ai",
     "@tauri-apps/api",
     "morphicons",
     "react-virtuoso",

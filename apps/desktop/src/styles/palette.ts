@@ -126,6 +126,15 @@ export const muiStatusColors = {
   success: "#2e7d32",
 } as const;
 
+/**
+ * MUI's default light action ink, at a given alpha. Same reasoning as
+ * {@link muiStatusColors}: the values are MUI's, not ours, and the
+ * registration list needs a literal for each so the property exists before the
+ * first paint. They are pure black, which is why `ink()` is not the source
+ * here, and one helper keeps the alphas in that list from drifting.
+ */
+export const muiActionInk = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
+
 export const onDark = (alpha: number) => `rgba(${LIGHT_TEXT}, ${alpha})`;
 
 /**
