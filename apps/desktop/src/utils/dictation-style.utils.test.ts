@@ -377,6 +377,7 @@ describe("resolveManualStyleAtStart", () => {
     appToneId: string | null;
     liveToneId?: string;
     explicitToneId?: string | null;
+    adoptedToneId?: string | null;
     activeToneIds?: string[];
   }) =>
     resolveManualStyleAtStart({
@@ -384,6 +385,7 @@ describe("resolveManualStyleAtStart", () => {
       activeToneIds: args.activeToneIds ?? ["polished", "email", "formal"],
       liveToneId: args.liveToneId ?? "email",
       explicitToneId: args.explicitToneId ?? null,
+      adoptedToneId: args.adoptedToneId ?? null,
     });
 
   it("adopts the app style when nothing protects the live selection", () => {
@@ -437,6 +439,50 @@ describe("resolveManualStyleAtStart", () => {
       satisfied: false,
       stale: false,
     });
+  });
+
+  it("puts the choice back after an app replaced the selection", () => {
+    expect(
+      decide({
+        appToneId: "formal",
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: "polished",
+      }),
+    ).toEqual({ kind: "restore", toneId: "email" });
+  });
+
+  it("keeps the choice when it survives an adoption made elsewhere", () => {
+    expect(
+      decide({
+        appToneId: null,
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: "polished",
+      }),
+    ).toEqual({ kind: "restore", toneId: "email" });
+  });
+
+  it("stops protecting an app that already holds the choice", () => {
+    expect(
+      decide({
+        appToneId: "email",
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: "polished",
+      }),
+    ).toEqual({ kind: "keep", satisfied: true, stale: false });
+  });
+
+  it("treats a selection with no adoption behind it as a newer pick", () => {
+    expect(
+      decide({
+        appToneId: "formal",
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: null,
+      }),
+    ).toEqual({ kind: "adopt", toneId: "formal" });
   });
 
   it("does not adopt the style the live selection already names", () => {

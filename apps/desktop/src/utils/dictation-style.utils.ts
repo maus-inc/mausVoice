@@ -174,6 +174,7 @@ export const isActivationComboHeld = (
  */
 export type ManualStyleStartDecision =
   | { kind: "adopt"; toneId: string }
+  | { kind: "restore"; toneId: string }
   | { kind: "keep"; satisfied: boolean; stale: boolean };
 
 export const resolveManualStyleAtStart = (args: {
@@ -181,16 +182,34 @@ export const resolveManualStyleAtStart = (args: {
   activeToneIds: readonly string[];
   liveToneId: string;
   explicitToneId: string | null;
+  adoptedToneId: string | null;
 }): ManualStyleStartDecision => {
-  const { appToneId, activeToneIds, liveToneId, explicitToneId } = args;
+  const {
+    appToneId,
+    activeToneIds,
+    liveToneId,
+    explicitToneId,
+    adoptedToneId,
+  } = args;
+  // The live selection names the choice, or it names a tone an app adopted over
+  // it, which does not supersede it. Any other value is a newer pick made
+  // elsewhere, and that does.
   const explicitChoiceIsLive =
-    explicitToneId !== null && explicitToneId === liveToneId;
+    explicitToneId !== null &&
+    (explicitToneId === liveToneId || liveToneId === adoptedToneId);
   if (explicitChoiceIsLive) {
-    return {
-      kind: "keep",
-      satisfied: appToneId === liveToneId,
-      stale: false,
-    };
+    if (explicitToneId === liveToneId) {
+      return {
+        kind: "keep",
+        satisfied: appToneId === liveToneId,
+        stale: false,
+      };
+    }
+    // The app's own style replaced the choice during an earlier start. The
+    // choice is still the newest decision for this app, so it goes back.
+    return appToneId === explicitToneId
+      ? { kind: "keep", satisfied: true, stale: false }
+      : { kind: "restore", toneId: explicitToneId };
   }
   const appToneIsUsable =
     appToneId !== null && activeToneIds.includes(appToneId);

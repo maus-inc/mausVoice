@@ -16,7 +16,9 @@ export type ManualStyleSource =
   /** The person chose it: a chevron, an arrow, a shortcut, or the editor. */
   | "explicit"
   /** The focused app's remembered style was loaded for this recording. */
-  | "adopted";
+  | "adopted"
+  /** The person's own choice was put back after an app replaced it. */
+  | "restored";
 
 /**
  * Write the manual selection and its provenance in one state transition.
@@ -36,9 +38,12 @@ export const selectManualStyleNow = (
     user.selectedToneId = toneId;
     if (source === "explicit") {
       markExplicitManualStyleChoice(draft, getMyEffectiveUserId(draft), toneId);
-    } else {
-      clearExplicitManualStyleMarker(draft);
+      return;
     }
+    // An app replacing the live selection says nothing about the person's
+    // choice elsewhere, so the marker and its per-app protection stay. Only
+    // the provenance of the selection moves.
+    draft.local.adoptedManualStyleToneId = source === "adopted" ? toneId : null;
   }, lease);
 };
 
@@ -46,6 +51,8 @@ const clearExplicitManualStyleMarker = (draft: AppState): void => {
   draft.local.explicitManualStyleToneId = null;
   draft.local.explicitManualStyleUserId = null;
   draft.local.explicitManualStyleSatisfiedAppTargetIds = [];
+  // Provenance only means something next to the choice it belongs to.
+  draft.local.adoptedManualStyleToneId = null;
 };
 
 const markExplicitManualStyleChoice = (
@@ -57,6 +64,7 @@ const markExplicitManualStyleChoice = (
   draft.local.explicitManualStyleUserId = userId;
   draft.local.explicitManualStyleChoiceVersion += 1;
   draft.local.explicitManualStyleSatisfiedAppTargetIds = [];
+  draft.local.adoptedManualStyleToneId = null;
 };
 
 const addSatisfiedAppTarget = (draft: AppState, appTargetId: string): void => {

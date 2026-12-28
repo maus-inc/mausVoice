@@ -563,21 +563,34 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
   }
 
   const state = getAppState();
+  const userId = getMyEffectiveUserId(state);
   // A marker left by a previous account on this installation is not this
-  // person's choice, so it must not keep their style instead of the app's.
-  const explicitToneId =
-    state.local.explicitManualStyleUserId === getMyEffectiveUserId(state)
-      ? (state.local.explicitManualStyleToneId ?? null)
-      : null;
+  // person's choice, so it must not keep their style instead of the app's. It
+  // is dropped here rather than merely ignored, or it would outlive the account
+  // that wrote it.
+  if (
+    state.local.explicitManualStyleUserId !== userId &&
+    state.local.explicitManualStyleToneId !== null
+  ) {
+    clearExplicitManualStyleChoice();
+  }
+  const ownsChoice = state.local.explicitManualStyleUserId === userId;
+  const explicitToneId = ownsChoice
+    ? (state.local.explicitManualStyleToneId ?? null)
+    : null;
   // An app this choice already reached needs no protection here, and another
   // app's catch-up must not release it for this one.
   const alreadySatisfied =
     state.local.explicitManualStyleSatisfiedAppTargetIds.includes(appTargetId);
+  const adoptedToneId = ownsChoice
+    ? state.local.adoptedManualStyleToneId
+    : null;
   const decision = resolveManualStyleAtStart({
     appToneId: getRec(state.appTargetById, appTargetId)?.toneId ?? null,
     activeToneIds: getActiveManualToneIds(state),
     liveToneId: getManuallySelectedToneId(state),
     explicitToneId: alreadySatisfied ? null : explicitToneId,
+    adoptedToneId: alreadySatisfied ? null : adoptedToneId,
   });
   if (decision.kind === "keep") {
     if (decision.satisfied) {
@@ -588,12 +601,13 @@ export const loadManualStyleForCurrentApp = async (): Promise<void> => {
     return;
   }
   try {
-    await setSelectedToneId(decision.toneId, undefined, "adopted");
+    const source = decision.kind === "adopt" ? "adopted" : "restored";
+    await setSelectedToneId(decision.toneId, undefined, source);
   } catch (error) {
     // Only the preference write failed, so the take still starts. The failed
     // write re-reads the row, which can put the stored selection back; either
     // way a preference that did not save is not a reason to fail a recording.
-    getLogger().verbose(`Failed to adopt the app style: ${error}`);
+    getLogger().verbose(`Failed to settle the style at start: ${error}`);
   }
 };
 
