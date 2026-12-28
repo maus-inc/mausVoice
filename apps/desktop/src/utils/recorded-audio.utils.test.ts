@@ -83,8 +83,9 @@ describe("a sample payload that is not sample data", () => {
   it("rejects a sparse array, whose holes would become NaN samples", () => {
     // `Array.prototype.every` skips holes, so a sparse payload passed the old
     // check and `Float32Array.from` then filled each hole with NaN.
-    // eslint-disable-next-line no-sparse-arrays
-    const sparse = [0.5, , 0.75];
+    const sparse = new Array<number>(3);
+    sparse[0] = 0.5;
+    sparse[2] = 0.75;
     const decoded = decodeStopRecordingPayload({
       samples: sparse,
       sampleRate: 16_000,

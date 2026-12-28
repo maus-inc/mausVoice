@@ -34,7 +34,7 @@ export const probeProviderEndpoint = async ({
 };
 
 /** A probe answers within this window, so a hung endpoint cannot hold a settings page. */
-export const PROVIDER_PROBE_TIMEOUT_MS = 10_000;
+const PROVIDER_PROBE_TIMEOUT_MS = 10_000;
 
 export type CredentialProbeArgs = {
   url: string;
