@@ -971,7 +971,21 @@ const ApiKeyCard = ({
             display: "block",
             flex: 1,
             minWidth: 0,
-            m: -1,
+            // The hover background is this button's own box, so the box is
+            // what decides where the highlight ends. A uniform `m: -1`
+            // outdented it on all four sides, which is right against the
+            // card's padding on the left, top and bottom: there the space
+            // it eats belongs to the card, and the padding only has to
+            // bring the text back to the card's content edge. On the right
+            // the neighbour is the actions column, not card padding, so the
+            // same outdent pushed the highlight into the row gap and left
+            // it sitting on the Test button instead of inset like every
+            // other edge. No negative margin there: the highlight stops a
+            // gap short of the actions, and the name still starts on the
+            // card's content edge.
+            ml: -1,
+            mt: -1,
+            mb: -1,
             p: 1,
             border: 0,
             borderRadius: 0.75,
