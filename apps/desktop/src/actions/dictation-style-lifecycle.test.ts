@@ -332,8 +332,10 @@ describe("persistence across recordings", () => {
     await applyWritingStyleSelection("email");
     expect(await runTake()).toBe("email");
 
-    setAppTone(GMAIL, "chat");
-    focusApp("Gmail");
+    // The take wrote the choice into Slack's row, so Slack answers for itself
+    // now. Another app the choice never reached keeps it.
+    setAppTone(SLACK, "chat");
+    focusApp("Slack");
 
     expect(await runTake()).toBe("chat");
   });

@@ -1666,6 +1666,26 @@ describe("a credential that runs past its first token", () => {
       "api_key=[redacted]",
     );
   });
+
+  it("redacts a quoted value that nests another label inside it", () => {
+    // The inner `"password="` is not the end of the value, and reading it as
+    // one left the passphrase beside it readable.
+    expect(redactSensitiveTokens(`api_key="password="alpha beta""`)).toBe(
+      "api_key=[redacted]",
+    );
+    expect(redactSensitiveTokens(`api_key='password='alpha beta''`)).toBe(
+      "api_key=[redacted]",
+    );
+  });
+
+  it("keeps the prose after a closed quoted value", () => {
+    expect(redactSensitiveTokens('api_key="abc" failed')).toBe(
+      "api_key=[redacted] failed",
+    );
+    expect(redactSensitiveTokens('api_key="abc", then retry')).toBe(
+      "api_key=[redacted], then retry",
+    );
+  });
 });
 
 describe("an error that cannot be stringified", () => {

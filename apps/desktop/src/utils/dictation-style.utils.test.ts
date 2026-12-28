@@ -396,14 +396,16 @@ describe("resolveManualStyleAtStart", () => {
   it("keeps an explicit choice the app has not caught up with", () => {
     expect(decide({ appToneId: "formal", explicitToneId: "email" })).toEqual({
       kind: "keep",
-      clearExplicitChoice: false,
+      satisfied: false,
+      stale: false,
     });
   });
 
   it("stops protecting a choice the app already holds", () => {
     expect(decide({ appToneId: "email", explicitToneId: "email" })).toEqual({
       kind: "keep",
-      clearExplicitChoice: true,
+      satisfied: true,
+      stale: false,
     });
   });
 
@@ -421,24 +423,27 @@ describe("resolveManualStyleAtStart", () => {
         liveToneId: "polished",
         explicitToneId: "email",
       }),
-    ).toEqual({ kind: "keep", clearExplicitChoice: true });
+    ).toEqual({ kind: "keep", satisfied: false, stale: true });
   });
 
   it("leaves the selection alone when the app has no usable style", () => {
     expect(decide({ appToneId: null })).toEqual({
       kind: "keep",
-      clearExplicitChoice: false,
+      satisfied: false,
+      stale: false,
     });
     expect(decide({ appToneId: "retired" })).toEqual({
       kind: "keep",
-      clearExplicitChoice: false,
+      satisfied: false,
+      stale: false,
     });
   });
 
   it("does not adopt the style the live selection already names", () => {
     expect(decide({ appToneId: "email" })).toEqual({
       kind: "keep",
-      clearExplicitChoice: false,
+      satisfied: false,
+      stale: false,
     });
   });
 });

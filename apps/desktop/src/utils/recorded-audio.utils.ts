@@ -221,12 +221,18 @@ const decodeBinary = (bytes: Uint8Array): StopRecordingResponse => {
  * admitted them and `Float32Array.from` then read their bytes as samples,
  * which produced a recording of the wrong shape instead of an empty result.
  */
-const isSampleArray = (value: unknown): value is Float32Array | number[] =>
-  value instanceof Float32Array ||
-  (Array.isArray(value) &&
-    value.every(
-      (sample) => typeof sample === "number" && Number.isFinite(sample),
-    ));
+const isSampleArray = (value: unknown): value is Float32Array | number[] => {
+  if (value instanceof Float32Array) return true;
+  if (!Array.isArray(value)) return false;
+  // An index walk rather than `every`: `every` skips the holes of a sparse
+  // array, and `Float32Array.from` fills each hole with NaN, which reached the
+  // recording as a silent sample.
+  for (let index = 0; index < value.length; index += 1) {
+    const sample = value[index];
+    if (typeof sample !== "number" || !Number.isFinite(sample)) return false;
+  }
+  return true;
+};
 
 /**
  * Decode the `stop_recording` IPC body: `[sampleRate u32 LE][f32 LE...]`.

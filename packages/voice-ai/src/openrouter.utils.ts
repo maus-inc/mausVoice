@@ -23,6 +23,7 @@ import {
   isOpenAIOReasoningModel,
   openaiCompatibleStreamChat,
 } from "./openai.utils";
+import { probeCredentialStatus } from "./provider-probe.utils";
 import type { CustomFetch } from "./types";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -299,13 +300,15 @@ export type OpenRouterTestIntegrationArgs = {
 export const openrouterTestIntegration = async ({
   apiKey,
   customFetch = fetch,
-}: OpenRouterTestIntegrationArgs): Promise<boolean> => {
-  const response = await customFetch(`${OPENROUTER_BASE_URL}/key`, {
-    headers: { Authorization: `Bearer ${apiKey.trim()}` },
-    redirect: "error",
+}: OpenRouterTestIntegrationArgs): Promise<boolean> =>
+  probeCredentialStatus({
+    customFetch,
+    url: `${OPENROUTER_BASE_URL}/key`,
+    init: {
+      headers: { Authorization: `Bearer ${apiKey.trim()}` },
+      redirect: "error",
+    },
   });
-  return response.ok;
-};
 
 // ============================================================================
 // Transcribe Audio

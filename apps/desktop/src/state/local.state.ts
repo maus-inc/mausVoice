@@ -32,6 +32,13 @@ export type LocalState = {
    * compares this before clearing, so it cannot erase that newer choice.
    */
   explicitManualStyleChoiceVersion: number;
+  /**
+   * Apps whose remembered style already answers the explicit choice, either
+   * because the app's row was written from it or because the person assigned a
+   * style to that app afterwards. Protection is per app, so a write for one app
+   * never drops it for another. A new choice resets the list.
+   */
+  explicitManualStyleSatisfiedAppTargetIds: string[];
   ephemeralSessionActive: boolean;
   /** Onboarding flow version last seen. Migrations never replay steps. */
   onboardingFlowVersion: number;
@@ -75,6 +82,7 @@ export const INITIAL_LOCAL_STATE: LocalState = {
   explicitManualStyleToneId: null,
   explicitManualStyleUserId: null,
   explicitManualStyleChoiceVersion: 0,
+  explicitManualStyleSatisfiedAppTargetIds: [],
   ephemeralSessionActive: false,
   onboardingFlowVersion: 0,
   dismissedTipIds: [],

@@ -40,6 +40,16 @@ vi.mock("../store", () => ({
   // beginEditWatch clears any pending auto-learn proposal through the store.
   produceAppState: produceAppStateMock,
 }));
+const { beginEditWatchMock, supersedeEditWatchMock } = vi.hoisted(() => ({
+  beginEditWatchMock: vi.fn(),
+  supersedeEditWatchMock: vi.fn(),
+}));
+
+vi.mock("../actions/edit-watch.actions", () => ({
+  beginEditWatch: beginEditWatchMock,
+  supersedeEditWatch: supersedeEditWatchMock,
+}));
+
 vi.mock("./user.utils", () => ({
   getMyUserPreferences: getPrefsMock,
 }));
@@ -97,6 +107,8 @@ describe("routeTranscriptOutput hands-free delay", () => {
     vi.useFakeTimers();
     invokeMock.mockReset();
     reviewTranscriptBeforeInsertMock.mockReset();
+    beginEditWatchMock.mockReset();
+    supersedeEditWatchMock.mockReset();
     beginClipboardFallbackOutputMock.mockReset();
     completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
     let outputGeneration = 0;
@@ -1040,6 +1052,8 @@ describe("a clipboard-only paste", () => {
     invokeMock.mockReset();
     produceAppStateMock.mockReset();
     reviewTranscriptBeforeInsertMock.mockReset();
+    beginEditWatchMock.mockReset();
+    supersedeEditWatchMock.mockReset();
     beginClipboardFallbackOutputMock.mockReset();
     completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
     beginClipboardFallbackOutputMock.mockImplementation(() => 1);
@@ -1071,12 +1085,15 @@ describe("a clipboard-only paste", () => {
   it("does not start an edit watch, because nothing was inserted", async () => {
     invokeMock.mockResolvedValue("copied_to_clipboard");
     await route();
-    expect(produceAppStateMock).not.toHaveBeenCalled();
+    expect(beginEditWatchMock).not.toHaveBeenCalled();
+    // The previous dictation's proposal must not stay answerable.
+    expect(supersedeEditWatchMock).toHaveBeenCalledTimes(1);
   });
 
   it("starts the edit watch after a real paste", async () => {
     invokeMock.mockResolvedValue("pasted");
     await route();
-    expect(produceAppStateMock).toHaveBeenCalled();
+    expect(beginEditWatchMock).toHaveBeenCalledWith("final words");
+    expect(supersedeEditWatchMock).not.toHaveBeenCalled();
   });
 });

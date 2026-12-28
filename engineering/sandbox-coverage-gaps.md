@@ -497,6 +497,8 @@ tar -xf rust-1.97.0-x86_64-unknown-linux-gnu.tar.xz
 
 # GTK, WebKit and PulseAudio headers and libraries
 cat system/debian12-dev-sysroot.tar.xz.part-* > /tmp/sysroot.tar.xz
+# The destination must exist before the extraction, or tar fails on a fresh sandbox.
+mkdir -p /tmp/sysroot
 tar -xf /tmp/sysroot.tar.xz -C /tmp/sysroot
 
 S=/tmp/sysroot

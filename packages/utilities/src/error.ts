@@ -534,6 +534,16 @@ const AUTHORIZATION_SCHEME = new RegExp(
   String.raw`\b(authorization|proxy-authorization)\s*([:=])\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?([^\r\n]*)`,
   "gi",
 );
+// A quoted value whose closing quote is really the opening quote of a label
+// nested inside it, as in `api_key="password="alpha beta""`. The quoted pass
+// reads the inner `"password="` as the whole value and would leave `alpha beta`
+// in the clear, so this pass runs first and takes the run to the end of the
+// line. The marker is a label and its separator sitting just before a closing
+// quote, which no ordinary value ends with.
+const NESTED_LABEL_QUOTED_SECRET = new RegExp(
+  String.raw`${SECRET_LABEL}\s*([:=])\s*(?:"(?:\\.|[^"\\])*${CREDENTIAL_LABEL_CORE}\s*[:=]"|'(?:\\.|[^'\\])*${CREDENTIAL_LABEL_CORE}\s*[:=]')[^\r\n]*`,
+  "gi",
+);
 // A quoted value that never closes. The quoted pass needs both quotes, and the
 // bare passes refuse a value that opens with one, so without this the fallback
 // masks only the first word and prints the rest of the passphrase.
@@ -949,8 +959,12 @@ export const redactSensitiveTokens = (message: string): string =>
     )
     .replace(BEARER_TOKEN, "Bearer [redacted]")
     .replace(PROVIDER_KEY_PREFIX, REDACTED)
-    .replace(UNTERMINATED_QUOTED_SECRET, "$1$2[redacted]")
+    // A closed quoted value is consumed before the unterminated rule sees the
+    // text: otherwise that rule can match from a label to a quote much later on
+    // the line and leave the words between them readable.
+    .replace(NESTED_LABEL_QUOTED_SECRET, "$1$2[redacted]")
     .replace(LABELED_SECRET_QUOTED, "$1$2[redacted]")
+    .replace(UNTERMINATED_QUOTED_SECRET, "$1$2[redacted]")
     .replace(
       LABELED_SECRET_BARE,
       (match, label: string, sep: string, rawValue: string) => {

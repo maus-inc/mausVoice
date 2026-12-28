@@ -20,6 +20,18 @@ import { describe, it } from "node:test";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (p) => readFileSync(resolve(repoRoot, p), "utf8");
 
+// Every `cargo clippy` command in a workflow, with a backslash continuation
+// joined first so flags on a following line are judged with the command they
+// belong to. A line-split reader saw only `cargo clippy \` and so missed a
+// wrapped `--all-targets` on the desktop crate.
+const clippyCommands = (workflowText) =>
+  workflowText
+    .replace(/\\\r?\n\s*/g, " ")
+    .split("\n")
+    .filter(
+      (line) => /cargo clippy/.test(line) && !line.trimStart().startsWith("#"),
+    );
+
 const MODULES = ["apps/desktop/src-tauri/src/platform/windows/position.rs"];
 
 // The one job in this repository that compiles that tree.
@@ -743,6 +755,20 @@ describe("macOS-gated coverage is recorded, not silent", () => {
     );
   });
 
+  it("reads a wrapped clippy command as one command", () => {
+    const wrapped = [
+      "      - name: Lint desktop",
+      "        run: |",
+      "          cargo clippy \\",
+      "            --all-targets \\",
+      "            --locked -- -D warnings",
+    ].join("\n");
+    const commands = clippyCommands(wrapped);
+    assert.equal(commands.length, 1, "one wrapped command, not three lines");
+    assert.match(commands[0], /--all-targets/);
+    assert.doesNotMatch(commands[0], /--manifest-path/);
+  });
+
   it("keeps formatting checked for the desktop crate", () => {
     // The macOS job's `fmt` step was removed as an exact duplicate of this, so
     // this is now the only thing asserting `src-tauri` formatting.
@@ -780,12 +806,9 @@ describe("macOS-gated coverage is recorded, not silent", () => {
     // own clippy line must stay flag-free. If the workflow starts covering the
     // desktop crate, this assertion fails and the comment above is re-derived
     // rather than left stating a property that no longer holds.
-    const lintLines = read(".github/workflows/lint-desktop.yml")
-      .split("\n")
-      .filter(
-        (line) =>
-          /cargo clippy/.test(line) && !line.trimStart().startsWith("#"),
-      );
+    const lintLines = clippyCommands(
+      read(".github/workflows/lint-desktop.yml"),
+    );
     const desktopLint = lintLines.filter(
       (line) => !/--manifest-path/.test(line),
     );

@@ -44,19 +44,60 @@ pub fn init_fallback_secret_dir(dir: PathBuf) {
 
 /// Read the per-install fallback secret, creating it on first use.
 ///
-/// Created with `create_new` and mode 0600 so two processes starting together cannot pick
-/// different secrets, and so the file is not readable by another account. A create that
-/// loses the race re-reads the winner's file, which is what keeps both processes agreeing.
+/// A new secret is written under a temporary name and only linked into place once every
+/// byte is on disk, so the final name never holds a partial file. A create that loses the
+/// race re-reads the winner's file, and both processes then use those same bytes.
 fn persisted_fallback_secret(dir: &Path) -> std::io::Result<Vec<u8>> {
     let path = dir.join(FALLBACK_SECRET_FILE);
-    if let Ok(bytes) = std::fs::read(&path) {
-        if bytes.len() >= FALLBACK_SECRET_LEN {
-            return Ok(bytes);
-        }
+    if let Some(secret) = read_fallback_secret(&path)? {
+        return Ok(secret);
     }
     std::fs::create_dir_all(dir)?;
     let mut secret = vec![0u8; FALLBACK_SECRET_LEN];
     OsRng.fill_bytes(&mut secret);
+    publish_fallback_secret(dir, &path, &secret)?;
+    read_fallback_secret(&path)?.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("{FALLBACK_SECRET_FILE} is missing right after it was written"),
+        )
+    })
+}
+
+/// Read the secret file, accepting only the exact length.
+///
+/// `Ok(None)` means no file yet. Any other length is an error rather than a shorter
+/// secret: a truncated file is a failed write, and deriving a key from those bytes would
+/// produce rows no other run can decrypt.
+fn read_fallback_secret(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) if bytes.len() == FALLBACK_SECRET_LEN => Ok(Some(bytes)),
+        Ok(bytes) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "{FALLBACK_SECRET_FILE} holds {} bytes, expected {FALLBACK_SECRET_LEN}",
+                bytes.len()
+            ),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Write the secret to a temporary file, sync it, then give it the final name.
+///
+/// `hard_link` is the publish step because it never replaces an existing file, so two
+/// processes starting together keep one secret. A filesystem without hard links falls back
+/// to a rename, and the caller re-reads the file afterwards, which settles any disagreement.
+fn publish_fallback_secret(dir: &Path, path: &Path, secret: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut nonce = [0u8; 8];
+    OsRng.fill_bytes(&mut nonce);
+    let temp = dir.join(format!(
+        "{FALLBACK_SECRET_FILE}.{}-{}.tmp",
+        std::process::id(),
+        general_purpose::URL_SAFE_NO_PAD.encode(nonce)
+    ));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -64,16 +105,24 @@ fn persisted_fallback_secret(dir: &Path) -> std::io::Result<Vec<u8>> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    match options.open(&path) {
-        Ok(mut file) => {
-            use std::io::Write;
-            file.write_all(&secret)?;
-            file.sync_all()?;
-            Ok(secret)
+    let published = (|| {
+        let mut file = options.open(&temp)?;
+        file.write_all(secret)?;
+        file.sync_all()?;
+        drop(file);
+        match std::fs::hard_link(&temp, path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(error) => {
+                log::warn!(
+                    "could not link {FALLBACK_SECRET_FILE} into place ({error}); renaming instead"
+                );
+                std::fs::rename(&temp, path)
+            }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => std::fs::read(&path),
-        Err(error) => Err(error),
-    }
+    })();
+    let _ = std::fs::remove_file(&temp);
+    published
 }
 
 /// The device fallback derivation. `machine` is the OS device id and `install` the
@@ -140,70 +189,86 @@ pub struct ProtectedApiKey {
 // Prefers a value baked in at build time (option_env!), then a runtime env var.
 // Falls back to a built-in secret so running from source never hard-fails;
 // setting MAUSVOICE_API_KEY_SECRET at build time is recommended for shipped builds.
-pub fn runtime_secret() -> &'static [u8] {
-    RUNTIME_SECRET
-        .get_or_init(|| {
-            if let Some(value) = option_env!("MAUSVOICE_API_KEY_SECRET") {
-                if !value.is_empty() {
-                    return value.as_bytes().to_vec();
-                }
-            }
-            match std::env::var(SECRET_ENV) {
-                Ok(value) if !value.is_empty() => value.into_bytes(),
-                _ => {
-                    LOGGED_FALLBACK.get_or_init(|| {
-                        log::warn!(
-                            "{SECRET_ENV} not set; using a per-machine fallback secret. Set this \
-                             at build time to protect stored API keys at rest."
-                        );
-                    });
-                    {
-                        // Fallback secret. Instead of a static published default, derive it from
-                        // the host's stable device id (Windows MachineGuid / macOS IOPlatformUUID /
-                        // Linux machine-id) plus the user profile, so the secret is unique per
-                        // machine and does not travel with the database. A copied DB cannot be
-                        // decrypted on another host without its machine id.
-                        // A device id is the strongest material and does not travel with the
-                        // data. A host that exposes none gets a random per-install secret kept
-                        // beside the config instead; before that, such a host hashed its user
-                        // profile alone, which a copied database carries with it.
-                        let machine = crate::system::machine_id::machine_id();
-                        let install = if machine.is_some() {
-                            None
-                        } else {
-                            FALLBACK_SECRET_DIR.get().and_then(|dir| {
-                                persisted_fallback_secret(dir)
-                                    .map_err(|error| {
-                                        log::warn!(
-                                            "could not read the per-install fallback secret: {error}"
-                                        );
-                                        error
-                                    })
-                                    .ok()
-                            })
-                        };
-                        derive_device_fallback_secret(machine, install.as_deref())
-                    }
-                }
-            }
-        })
-        .as_slice()
+pub fn runtime_secret() -> Result<&'static [u8], CryptoError> {
+    if let Some(secret) = RUNTIME_SECRET.get() {
+        return Ok(secret.as_slice());
+    }
+    let derived = derive_runtime_secret()?;
+    Ok(RUNTIME_SECRET.get_or_init(|| derived).as_slice())
 }
 
-pub fn protect_api_key(key: &str) -> ProtectedApiKey {
-    let secret = runtime_secret();
+/// Derive the secret stored credentials are protected under.
+///
+/// The result is cached by the caller only once it is complete. A fallback that needs the
+/// per-install secret is not cached while that file cannot be read, because the cached
+/// value would differ from the one a later run reads and every row written meanwhile would
+/// be undecryptable.
+fn derive_runtime_secret() -> Result<Vec<u8>, CryptoError> {
+    if let Some(value) = option_env!("MAUSVOICE_API_KEY_SECRET") {
+        if !value.is_empty() {
+            return Ok(value.as_bytes().to_vec());
+        }
+    }
+    match std::env::var(SECRET_ENV) {
+        Ok(value) if !value.is_empty() => Ok(value.into_bytes()),
+        _ => {
+            LOGGED_FALLBACK.get_or_init(|| {
+                log::warn!(
+                    "{SECRET_ENV} not set; using a per-machine fallback secret. Set this \
+                     at build time to protect stored API keys at rest."
+                );
+            });
+            // Fallback secret. Instead of a static published default, derive it from
+            // the host's stable device id (Windows MachineGuid / macOS IOPlatformUUID /
+            // Linux machine-id) plus the user profile, so the secret is unique per
+            // machine and does not travel with the database. A copied DB cannot be
+            // decrypted on another host without its machine id.
+            // A device id is the strongest material and does not travel with the
+            // data. A host that exposes none gets a random per-install secret kept
+            // beside the config instead; before that, such a host hashed its user
+            // profile alone, which a copied database carries with it.
+            let machine = crate::system::machine_id::machine_id();
+            let install = if machine.is_some() {
+                None
+            } else {
+                install_secret_for_runtime()?
+            };
+            Ok(derive_device_fallback_secret(machine, install.as_deref()))
+        }
+    }
+}
+
+/// The per-install secret for a host with no device id.
+///
+/// A read failure is an error, not a quieter derivation, so the next attempt retries
+/// instead of settling for the profile-only secret this build no longer writes.
+fn install_secret_for_runtime() -> Result<Option<Vec<u8>>, CryptoError> {
+    let Some(dir) = FALLBACK_SECRET_DIR.get() else {
+        // Setup has not pointed the fallback at a directory, so this host has no
+        // per-install secret and the profile-only derivation is the whole answer.
+        log::warn!("no directory for the per-install fallback secret; using the device profile");
+        return Ok(None);
+    };
+    persisted_fallback_secret(dir).map(Some).map_err(|error| {
+        log::warn!("could not read the per-install fallback secret: {error}");
+        CryptoError::SecretUnavailable(error.to_string())
+    })
+}
+
+pub fn protect_api_key(key: &str) -> Result<ProtectedApiKey, CryptoError> {
+    let secret = runtime_secret()?;
     let nonce = generate_nonce();
     let cipher = cipher_for(secret, &nonce);
     let ciphertext = cipher
         .encrypt(XNonce::from_slice(&nonce), key.as_bytes())
         .expect("XChaCha20-Poly1305 encryption failed");
 
-    ProtectedApiKey {
+    Ok(ProtectedApiKey {
         salt_b64: general_purpose::STANDARD.encode(nonce),
         hash_b64: general_purpose::STANDARD.encode(hash_key(secret, &nonce, key.as_bytes())),
         ciphertext_b64: general_purpose::STANDARD.encode(ciphertext),
         key_suffix: compute_key_suffix(key),
-    }
+    })
 }
 
 pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, CryptoError> {
@@ -223,7 +288,7 @@ pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, Cr
         .map_err(|err| CryptoError::Base64(err.to_string()))?;
 
     let mut last_error = None;
-    let candidates = decryption_candidates();
+    let candidates = decryption_candidates()?;
 
     for secret in candidates {
         let cipher = cipher_for(secret, &nonce);
@@ -253,19 +318,19 @@ pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, Cr
 // on a host with an id. The pre-install derivation covers rows written on a host without
 // one, before the per-install secret file existed. The legacy derivation covers rows from
 // the version before the device id was part of the hash.
-fn decryption_candidates() -> Vec<&'static [u8]> {
+fn decryption_candidates() -> Result<Vec<&'static [u8]>, CryptoError> {
     let explicit = option_env!("MAUSVOICE_API_KEY_SECRET").is_some()
         || std::env::var(SECRET_ENV)
             .map(|value| !value.is_empty())
             .unwrap_or(false);
     if explicit {
-        return vec![runtime_secret()];
+        return Ok(vec![runtime_secret()?]);
     }
-    vec![
-        runtime_secret(),
+    Ok(vec![
+        runtime_secret()?,
         pre_install_fallback_secret(),
         legacy_fallback_secret(),
-    ]
+    ])
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -449,6 +514,8 @@ pub enum CryptoError {
     LegacyFormat,
     #[error("failed to decrypt stored API key: {0}")]
     Decryption(String),
+    #[error("the API key secret is unavailable: {0}")]
+    SecretUnavailable(String),
 }
 
 fn cipher_for(secret: &[u8], nonce: &[u8]) -> XChaCha20Poly1305 {
@@ -502,7 +569,7 @@ mod tests {
 
     #[test]
     fn round_trips_a_key() {
-        let protected = protect_api_key("gsk_super_secret_value");
+        let protected = protect_api_key("gsk_super_secret_value").expect("protect");
         let revealed =
             reveal_api_key(&protected.salt_b64, &protected.ciphertext_b64).expect("reveal");
         assert_eq!(revealed, "gsk_super_secret_value");
@@ -538,7 +605,7 @@ mod tests {
 
     #[test]
     fn ignores_base_url_for_providers_that_do_not_read_it() {
-        let key = protect_api_key("gsk_valid_key");
+        let key = protect_api_key("gsk_valid_key").expect("protect");
         let inspection = inspect_api_key_credential(
             "groq",
             &key.salt_b64,
@@ -553,7 +620,7 @@ mod tests {
 
     #[test]
     fn rejects_an_invalid_base_url_for_providers_that_read_it() {
-        let empty = protect_api_key("");
+        let empty = protect_api_key("").expect("protect");
         for provider in ["ollama", "speaches"] {
             let inspection = inspect_api_key_credential(
                 provider,
@@ -583,15 +650,15 @@ mod tests {
 
     #[test]
     fn uses_a_fresh_nonce_per_call() {
-        let a = protect_api_key("same-key");
-        let b = protect_api_key("same-key");
+        let a = protect_api_key("same-key").expect("protect");
+        let b = protect_api_key("same-key").expect("protect");
         assert_ne!(a.salt_b64, b.salt_b64);
         assert_ne!(a.ciphertext_b64, b.ciphertext_b64);
     }
 
     #[test]
     fn rejects_tampered_ciphertext() {
-        let protected = protect_api_key("gsk_tamper_target");
+        let protected = protect_api_key("gsk_tamper_target").expect("protect");
         let mut raw = general_purpose::STANDARD
             .decode(&protected.ciphertext_b64)
             .expect("decode");
@@ -602,7 +669,7 @@ mod tests {
 
     #[test]
     fn exposes_last_four_as_suffix() {
-        let protected = protect_api_key("abcdef1234");
+        let protected = protect_api_key("abcdef1234").expect("protect");
         assert_eq!(protected.key_suffix.as_deref(), Some("1234"));
     }
 
@@ -669,7 +736,7 @@ mod tests {
 
     #[test]
     fn classifies_empty_key_according_to_provider_requirements() {
-        let empty = protect_api_key("");
+        let empty = protect_api_key("").expect("protect");
 
         let groq =
             inspect_api_key_credential("groq", &empty.salt_b64, &empty.ciphertext_b64, None, None);
@@ -752,7 +819,7 @@ mod tests {
 
     #[test]
     fn rejects_control_characters_and_missing_azure_region() {
-        let bad_key = protect_api_key("gsk_line1\nline2");
+        let bad_key = protect_api_key("gsk_line1\nline2").expect("protect");
         let bad = inspect_api_key_credential(
             "groq",
             &bad_key.salt_b64,
@@ -764,7 +831,7 @@ mod tests {
         assert_eq!(bad.status, ApiKeyCredentialStatus::InvalidFormat);
         assert_eq!(bad.issue, Some(ApiKeyCredentialIssue::InvalidKeyFormat));
 
-        let good_azure = protect_api_key("azure_valid_key_1234");
+        let good_azure = protect_api_key("azure_valid_key_1234").expect("protect");
         let missing_region = inspect_api_key_credential(
             "azure",
             &good_azure.salt_b64,
@@ -848,7 +915,7 @@ mod tests {
 
     #[test]
     fn rejects_endpoint_urls_with_embedded_credentials() {
-        let empty = protect_api_key("");
+        let empty = protect_api_key("").expect("protect");
         for endpoint in [
             "http://user:pass@localhost:8000/v1",
             "http://user@localhost:8000/v1",
@@ -869,7 +936,7 @@ mod tests {
             );
         }
 
-        let good_azure = protect_api_key("azure_valid_key_1234");
+        let good_azure = protect_api_key("azure_valid_key_1234").expect("protect");
         let azure_with_userinfo = inspect_api_key_credential(
             "azure",
             &good_azure.salt_b64,
@@ -934,6 +1001,37 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o077, 0, "group and other must not read the secret");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_a_secret_file_of_the_wrong_length() {
+        let dir = temp_dir("wrong-length");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join(FALLBACK_SECRET_FILE);
+        // A truncated write is not a shorter secret: deriving from it would produce
+        // rows no other run can decrypt.
+        std::fs::write(&path, [7u8; FALLBACK_SECRET_LEN - 1]).expect("write short");
+        assert!(persisted_fallback_secret(&dir).is_err());
+        std::fs::write(&path, [7u8; FALLBACK_SECRET_LEN + 1]).expect("write long");
+        assert!(persisted_fallback_secret(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn publishes_the_secret_without_leaving_a_temporary_file() {
+        let dir = temp_dir("publish");
+        persisted_fallback_secret(&dir).expect("create");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name != FALLBACK_SECRET_FILE)
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files left behind: {leftovers:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

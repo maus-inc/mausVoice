@@ -45,6 +45,7 @@ export const selectManualStyleNow = (
 const clearExplicitManualStyleMarker = (draft: AppState): void => {
   draft.local.explicitManualStyleToneId = null;
   draft.local.explicitManualStyleUserId = null;
+  draft.local.explicitManualStyleSatisfiedAppTargetIds = [];
 };
 
 const markExplicitManualStyleChoice = (
@@ -55,13 +56,19 @@ const markExplicitManualStyleChoice = (
   draft.local.explicitManualStyleToneId = toneId;
   draft.local.explicitManualStyleUserId = userId;
   draft.local.explicitManualStyleChoiceVersion += 1;
+  draft.local.explicitManualStyleSatisfiedAppTargetIds = [];
+};
+
+const addSatisfiedAppTarget = (draft: AppState, appTargetId: string): void => {
+  const ids = draft.local.explicitManualStyleSatisfiedAppTargetIds;
+  if (!ids.includes(appTargetId)) ids.push(appTargetId);
 };
 
 /** The version of the current explicit choice, read before a write starts. */
 export const getExplicitManualStyleChoiceVersion = (): number =>
   getAppState().local.explicitManualStyleChoiceVersion;
 
-/** The app's remembered style has caught up with the choice; stop protecting it. */
+/** The marker no longer names the live selection, so drop it entirely. */
 export const clearExplicitManualStyleChoice = (): void => {
   produceAppState((draft) => {
     clearExplicitManualStyleMarker(draft);
@@ -69,18 +76,32 @@ export const clearExplicitManualStyleChoice = (): void => {
 };
 
 /**
- * Clear the protection only while no choice was made since `version` was read.
+ * This app's remembered style now answers the choice, so stop protecting the
+ * choice here. Other apps keep theirs, because an assignment to one app says
+ * nothing about what the person chose for the rest.
+ */
+export const markExplicitManualStyleSatisfiedForApp = (
+  appTargetId: string,
+): void => {
+  produceAppState((draft) => {
+    addSatisfiedAppTarget(draft, appTargetId);
+  });
+};
+
+/**
+ * Mark one app satisfied only while no choice was made since `version` was read.
  *
  * A write that finishes after the person picked again must leave that newer
- * choice protected, including a repeat pick of the same style, which comparing
- * style ids cannot tell apart from the choice the write was started for.
+ * choice protecting every app, including a repeat pick of the same style, which
+ * comparing style ids cannot tell apart from the choice the write started for.
  */
-export const clearExplicitManualStyleChoiceIfVersion = (
+export const markExplicitManualStyleSatisfiedForAppIfVersion = (
   version: number,
+  appTargetId: string,
 ): void => {
   produceAppState((draft) => {
     if (draft.local.explicitManualStyleChoiceVersion === version) {
-      clearExplicitManualStyleMarker(draft);
+      addSatisfiedAppTarget(draft, appTargetId);
     }
   });
 };

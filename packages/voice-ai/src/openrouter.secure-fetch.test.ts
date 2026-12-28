@@ -177,11 +177,33 @@ describe("openrouter production paths thread the caller's fetch", () => {
     ).resolves.toBe(true);
     expect(customFetch).toHaveBeenCalledWith(
       "https://openrouter.ai/api/v1/key",
-      {
+      expect.objectContaining({
         headers: { Authorization: "Bearer test-key" },
         redirect: "error",
-      },
+        // The probe is bounded, so a hung endpoint cannot hold the settings page.
+        signal: expect.any(AbortSignal),
+      }),
     );
+  });
+
+  it("releases the probe response body it never reads", async () => {
+    vi.resetModules();
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const response = new Response("{}", { status: 200 });
+    Object.defineProperty(response, "body", {
+      value: { cancel },
+      configurable: true,
+    });
+    const customFetch = vi.fn().mockResolvedValue(response);
+    const { openrouterTestIntegration } = await import("./openrouter.utils");
+
+    await expect(
+      openrouterTestIntegration({
+        apiKey: "test-key",
+        customFetch: customFetch as CustomFetch,
+      }),
+    ).resolves.toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it("reports a rejected key as a failed probe", async () => {

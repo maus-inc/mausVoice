@@ -211,13 +211,17 @@ const readTableBlock = (
   startIndex: number,
 ): { text: string; nextIndex: number } | null => {
   const line = lines[startIndex];
-  if (
-    !isMarkdownTableRow(line) ||
-    !isMarkdownTableDelimiter(lines[startIndex + 1] ?? "")
-  ) {
+  const delimiter = lines[startIndex + 1] ?? "";
+  if (!isMarkdownTableRow(line) || !isMarkdownTableDelimiter(delimiter)) {
     return null;
   }
-  const tableLines = [line, lines[startIndex + 1]];
+  // GFM recognises a table only when the header and delimiter hold the same
+  // number of cells. Preserving a mismatched pair would shield prose from
+  // scrubbing for something no renderer draws as a table.
+  if (tableCells(line).length !== tableCells(delimiter).length) {
+    return null;
+  }
+  const tableLines = [line, delimiter];
   let nextIndex = startIndex + 2;
   while (nextIndex < lines.length && isMarkdownTableRow(lines[nextIndex])) {
     tableLines.push(lines[nextIndex]);
@@ -243,11 +247,14 @@ const closesFence = (marker: string, opener: string): boolean =>
 // GitHub Flavored Markdown tables have a header row followed by a delimiter
 // row. The delimiter contains only optional alignment colons and hyphens.
 // Recognizing that pair lets the scrubber preserve every table cell verbatim.
-const isMarkdownTableDelimiter = (line: string): boolean => {
-  const cells = line
+const tableCells = (line: string): string[] =>
+  line
     .trim()
     .replace(/^\||\|\r?$/g, "")
     .split("|");
+
+const isMarkdownTableDelimiter = (line: string): boolean => {
+  const cells = tableCells(line);
   // A single-column table is valid GFM, and its delimiter row still needs a
   // pipe. Without that test a bare `---` would read as a table and shield the
   // prose after it.

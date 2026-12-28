@@ -3391,7 +3391,7 @@ pub async fn api_key_create(
         transcription_path,
     } = api_key;
 
-    let protected = protect_api_key(&key);
+    let protected = protect_api_key(&key).map_err(|error| error.to_string())?;
     let created_at = current_timestamp_millis()?;
 
     let stored = ApiKey {
@@ -3450,7 +3450,7 @@ pub async fn api_key_update(
     let _write_guard = acquire_local_data_write_guard().await?;
     let (salt, key_hash, key_ciphertext, key_suffix) = match request.key.as_deref() {
         Some(raw_key) if !raw_key.is_empty() => {
-            let protected = protect_api_key(raw_key);
+            let protected = protect_api_key(raw_key).map_err(|error| error.to_string())?;
             (
                 Some(protected.salt_b64),
                 Some(protected.hash_b64),
@@ -3472,7 +3472,7 @@ pub async fn api_key_update(
                 .as_ref()
                 .is_some_and(|k| crate::system::crypto::provider_allows_empty_key(&k.provider))
             {
-                let protected = protect_api_key("");
+                let protected = protect_api_key("").map_err(|error| error.to_string())?;
                 (
                     Some(protected.salt_b64),
                     Some(protected.hash_b64),

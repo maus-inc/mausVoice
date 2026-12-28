@@ -5,6 +5,7 @@ import {
   type LiveV2SampleRate,
   type LiveV2WebSocketMessage,
 } from "@gladiaio/sdk";
+import { probeCredentialStatus } from "./provider-probe.utils";
 
 export const GLADIA_API_ORIGIN = "https://api.gladia.io";
 export const GLADIA_WEBSOCKET_ORIGIN = "wss://api.gladia.io";
@@ -227,21 +228,14 @@ export const gladiaTestIntegration = async ({
 }): Promise<boolean> => {
   try {
     const normalizedApiKey = requireGladiaApiKey(apiKey);
-    const controller = new AbortController();
-    const abortTimer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const response = await customFetch(
-        `${GLADIA_API_ORIGIN}/v2/pre-recorded?limit=1`,
-        {
-          headers: { "x-gladia-key": normalizedApiKey },
-          redirect: "error",
-          signal: controller.signal,
-        },
-      );
-      return response.ok;
-    } finally {
-      clearTimeout(abortTimer);
-    }
+    return await probeCredentialStatus({
+      customFetch,
+      url: `${GLADIA_API_ORIGIN}/v2/pre-recorded?limit=1`,
+      init: {
+        headers: { "x-gladia-key": normalizedApiKey },
+        redirect: "error",
+      },
+    });
   } catch {
     return false;
   }

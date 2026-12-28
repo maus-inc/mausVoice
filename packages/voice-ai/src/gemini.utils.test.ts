@@ -1364,6 +1364,45 @@ describe("Gemini retry policy edge cases", () => {
     expect(caller.signal.aborted).toBe(false);
   });
 
+  it("combines the cancel and the deadline without AbortSignal.any", async () => {
+    // WebKit shipped `AbortSignal.timeout` before `AbortSignal.any`, and the
+    // manual combine is what keeps both conditions alive there.
+    const original = AbortSignal.any;
+    // @ts-expect-error -- the runtime under test has no AbortSignal.any.
+    AbortSignal.any = undefined;
+    try {
+      const caller = new AbortController();
+      const attemptSignal = geminiPollAttemptSignal(caller.signal, 60_000);
+      const reason = new DOMException("cancelled by the user", "AbortError");
+      caller.abort(reason);
+      expect(attemptSignal.aborted).toBe(true);
+      expect(attemptSignal.reason).toBe(reason);
+    } finally {
+      AbortSignal.any = original;
+    }
+  });
+
+  it("still enforces the deadline without AbortSignal.any", async () => {
+    const original = AbortSignal.any;
+    // @ts-expect-error -- the runtime under test has no AbortSignal.any.
+    AbortSignal.any = undefined;
+    try {
+      const caller = new AbortController();
+      const attemptSignal = geminiPollAttemptSignal(caller.signal, 20);
+      const aborted = new Promise<unknown>((resolve) => {
+        attemptSignal.addEventListener(
+          "abort",
+          () => resolve(attemptSignal.reason),
+          { once: true },
+        );
+      });
+      await expect(aborted).resolves.toBeInstanceOf(DOMException);
+      expect(caller.signal.aborted).toBe(false);
+    } finally {
+      AbortSignal.any = original;
+    }
+  });
+
   it("keeps the caller's cancel as the reason a poll attempt stops", async () => {
     const caller = new AbortController();
     const attemptSignal = geminiPollAttemptSignal(caller.signal, 60_000);
@@ -1581,6 +1620,59 @@ describe("Gemini Files API edge cases", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("stops polling on a permanent status instead of spending the deadline", async () => {
+    // A 403 will not fix itself. Polling it for 30s and then falling back is the
+    // same outcome much later, so the poll gives up on the first answer and the
+    // Files path falls back immediately.
+    let polls = 0;
+    const customFetch = vi
+      .fn()
+      .mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes("/upload/v1beta/files") && init?.method === "POST") {
+          return Promise.resolve(
+            new Response(JSON.stringify({}), {
+              status: 200,
+              headers: {
+                "x-goog-upload-url": "https://upload.example.com/resumable",
+              },
+            }),
+          );
+        }
+        if (url.includes("upload.example.com")) {
+          return Promise.resolve(
+            jsonResponse({
+              file: {
+                uri: "https://generativelanguage.googleapis.com/v1beta/files/denied",
+                mimeType: "audio/wav",
+              },
+            }),
+          );
+        }
+        if (url.includes("/v1beta/files/denied") && init?.method === "GET") {
+          polls += 1;
+          return Promise.resolve(new Response("forbidden", { status: 403 }));
+        }
+        if (url.includes("/v1beta/files/denied") && init?.method === "DELETE") {
+          return Promise.resolve(new Response(null, { status: 200 }));
+        }
+        return Promise.resolve(
+          jsonResponse({
+            candidates: [{ content: { parts: [{ text: "inline" }] } }],
+          }),
+        );
+      });
+
+    await expect(
+      geminiTranscribeAudio({
+        apiKey: "k",
+        model: "gemini-3.5-transcribe",
+        blob: new Uint8Array([1, 2, 3]).buffer,
+        customFetch,
+      }),
+    ).resolves.toEqual({ text: "inline", wordsUsed: 1 });
+    expect(polls).toBe(1);
   });
 
   it("falls back when the uploaded file reports FAILED", async () => {

@@ -218,6 +218,11 @@ pub fn surface_dashboard_window(window: &tauri::WebviewWindow) -> Result<(), Str
                     "{err}; the direct surface left the window minimized"
                 ));
             }
+            // The platform path clears the WebView2 keepalive only where it
+            // confirmed the window on screen, so this fallback has to do it for
+            // the dashboard it just surfaced.
+            #[cfg(target_os = "windows")]
+            window::release_webview_keepalive_if_on_screen(window);
             Ok(())
         }
     }

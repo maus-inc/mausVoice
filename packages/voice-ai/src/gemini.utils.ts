@@ -782,10 +782,34 @@ const filePollInterval = (attempt: number): number =>
 export const geminiPollAttemptSignal = (
   signal: AbortSignal | undefined,
   remainingMs: number,
-): AbortSignal =>
-  signal
-    ? AbortSignal.any([signal, AbortSignal.timeout(remainingMs)])
-    : AbortSignal.timeout(remainingMs);
+): AbortSignal => {
+  // WebKit shipped `AbortSignal.timeout` before `AbortSignal.any`, so the
+  // combine is feature-checked rather than assumed. Without either primitive the
+  // caller's signal is all there is, and the deadline is still enforced between
+  // attempts.
+  if (typeof AbortSignal.timeout !== "function") {
+    return signal ?? new AbortController().signal;
+  }
+  const deadline = AbortSignal.timeout(remainingMs);
+  if (!signal) {
+    return deadline;
+  }
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([signal, deadline]);
+  }
+  // Both conditions still end the attempt: the caller cancelling, and the
+  // deadline expiring.
+  const controller = new AbortController();
+  const abort = (source: AbortSignal): void => controller.abort(source.reason);
+  for (const source of [signal, deadline]) {
+    if (source.aborted) {
+      abort(source);
+      break;
+    }
+    source.addEventListener("abort", () => abort(source), { once: true });
+  }
+  return controller.signal;
+};
 
 /**
  * The wait after an attempt, clamped to the deadline that remains, so the last
@@ -883,7 +907,14 @@ const waitForGeminiFileActive = async (
       );
     } catch (error) {
       if (signal?.aborted) throw error;
-      return false;
+      // The attempt signal firing means this poll ran out of deadline, which is
+      // the one failure that ends the wait quietly. A permanent status or a
+      // FAILED state is rethrown so the caller reports the real cause instead of
+      // a generic "never became ACTIVE".
+      if (attemptSignal.aborted) {
+        return false;
+      }
+      throw error;
     }
     if (outcome === "active") {
       return true;

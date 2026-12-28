@@ -32,3 +32,42 @@ export const probeProviderEndpoint = async ({
   }
   return true;
 };
+
+/** A probe answers within this window, so a hung endpoint cannot hold a settings page. */
+export const PROVIDER_PROBE_TIMEOUT_MS = 10_000;
+
+export type CredentialProbeArgs = {
+  url: string;
+  init: RequestInit;
+  customFetch?: CustomFetch;
+  timeoutMs?: number;
+};
+
+/**
+ * Answer whether a credential probe succeeded, bounded in time and with the
+ * unused body released.
+ *
+ * Nothing reads the body, and a webview that leaves it open keeps the connection
+ * alive until its own timeout, so it is cancelled best-effort. A cancel that
+ * fails does not change the answer.
+ */
+export const probeCredentialStatus = async ({
+  url,
+  init,
+  customFetch = fetch,
+  timeoutMs = PROVIDER_PROBE_TIMEOUT_MS,
+}: CredentialProbeArgs): Promise<boolean> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await customFetch(url, {
+      ...init,
+      signal: controller.signal,
+    });
+    const ok = response.ok;
+    await response.body?.cancel().catch(() => undefined);
+    return ok;
+  } finally {
+    clearTimeout(timer);
+  }
+};

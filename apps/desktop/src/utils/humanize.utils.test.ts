@@ -264,3 +264,12 @@ describe("a single-column table", () => {
     expect(result).toContain(table);
   });
 });
+
+describe("a header and delimiter with different cell counts", () => {
+  it("is scrubbed as prose, because GFM does not draw it as a table", () => {
+    const notATable = ["Use | utilize", "| --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).not.toContain(notATable);
+    expect(result).toContain("Use | use");
+  });
+});

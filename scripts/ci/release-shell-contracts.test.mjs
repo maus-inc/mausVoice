@@ -89,11 +89,33 @@ const expandWorkflowVars = (value, workflowText = "") => {
 // A `gitleaks detect` line that only asks for help. Hoisted to module scope so the test
 // below can exercise it directly: a filter exercised only through the workflow it guards
 // cannot be shown to fail, which is how `--help` matched anywhere came to hide a real scan.
+// Strip a trailing shell comment without touching a `#` inside quotes: a probe
+// that passes `--config 'scan#target'` keeps its argument, and only a `#` at the
+// start of a token begins a comment.
+const stripShellComment = (line) => {
+  let quote = null;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === "#" && (index === 0 || /\s/.test(line[index - 1]))) {
+      return line.slice(0, index);
+    }
+  }
+  return line;
+};
+
 const gitleaksHelpProbe = (code) =>
   code
     .replace(/\\\r?\n/g, " ")
     .split("\n")
-    .map((line) => line.replace(/\s+#.*$/, ""))
+    .map(stripShellComment)
     .some((line) => /^\s*gitleaks\s+detect\b[\s\S]*?--help\b/.test(line));
 
 // Extract the steps of a workflow file as { name, shell, shells, run } records.
@@ -288,7 +310,7 @@ function assertJobDeclaresReleaseEnvironment(workflowText, jobName) {
   assert.ok(job, `the workflow must declare a ${jobName} job`);
   assert.match(
     job.body,
-    /^\s{4}environment:\s*release\s*$/m,
+    /^\s{4}environment:\s*release\s*(?:#.*)?$/m,
     `${jobName} job must require 'environment: release' in its own block`,
   );
 }
@@ -851,9 +873,11 @@ describe("release workflow shell contracts", () => {
       const code = step.run
         .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
         .join("\n");
-      assert.doesNotMatch(
-        code,
-        BRANCH_SCRIPT,
+      // The shared predicate, not the extension-only pattern: an extensionless
+      // `scripts/ci/run` is branch code too, and testing the narrower regex here
+      // let it through while the tests below claimed it was covered.
+      assert.ok(
+        !resolvesBranchScript(code),
         `${step.name} runs BEFORE the verdict and resolves a script out of the ` +
           "scanned checkout, so the branch under review can forge both inputs the " +
           "verdict compares (../trusted-scanner/.git and ../trusted-scanner/gitleaks.toml)",
@@ -2328,6 +2352,22 @@ describe("release workflow shell contracts", () => {
     }
   });
 
+  it("accepts a trailing comment on the release environment line", () => {
+    const workflow = [
+      "jobs:",
+      "  build:",
+      "    runs-on: ubuntu-latest",
+      "    permissions: {}",
+      "    environment: release # signs with the release environment",
+      "    steps:",
+      "      - run: echo sign",
+      "",
+    ].join("\n");
+    assert.doesNotThrow(() =>
+      assertJobDeclaresReleaseEnvironment(workflow, "build"),
+    );
+  });
+
   it("refuses a workflow where only publish declares the release environment", () => {
     const workflow = [
       "jobs:",
@@ -2541,6 +2581,29 @@ describe("the workflow parser sees what the guards depend on", () => {
       "echo second",
     ]);
     for (const step of steps) assert.match(step.name, /^unnamed</);
+  });
+
+  it("keeps a quoted # inside a probe argument", () => {
+    assert.equal(
+      gitleaksHelpProbe("gitleaks detect --config 'scan#target' --help"),
+      true,
+      "the quoted # is part of the argument, so the --help still reads as a probe",
+    );
+    assert.equal(
+      gitleaksHelpProbe('gitleaks detect --source "a#b" # see --help'),
+      false,
+      "a scan whose only --help is in a real comment is a scan",
+    );
+    assert.equal(
+      stripShellComment("echo hi # trailing"),
+      "echo hi ",
+      "an unquoted # at a token start begins a comment",
+    );
+    assert.equal(
+      stripShellComment("echo 'a # b'"),
+      "echo 'a # b'",
+      "a # inside quotes is not a comment",
+    );
   });
 
   it("reads a --help probe from the command, not from any mention of the flag", () => {

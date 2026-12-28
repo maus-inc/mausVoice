@@ -34,10 +34,16 @@ export const isTerminalHttpStatus = (status: number): boolean =>
 
 /**
  * Statuses the same request can survive by being sent again: a timeout the
- * server reports (408), a request that was retried too early (425), a rate
- * limit (429), and any server-side failure (5xx). 408 was the one this policy
- * disagreed with at a call site, which treated the whole sub-500 range except
- * 429 as permanent and so failed a transient timeout on the first attempt.
+ * server reports (408), a request that was retried too early (425) and a rate
+ * limit (429). 408 was the one this policy disagreed with at a call site, which
+ * treated the whole sub-500 range except 429 as permanent and so failed a
+ * transient timeout on the first attempt.
+ *
+ * 5xx is deliberately absent. A server failure is retryable only where the
+ * caller owns the attempt budget and the endpoint has no side effect to repeat,
+ * so each caller decides that for itself: the Gemini path retries a 5xx itself
+ * and asks this helper only about the statuses below. A client rejection (4xx)
+ * is never retryable, because the same request fails the same way.
  */
 const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([408, 425, 429]);
 

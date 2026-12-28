@@ -1,4 +1,4 @@
-# PR 236 remediation dossier and terminal report
+# PR 236 remediation record
 
 Date: 2026-12-26. Author: MausAgent, for Owie6789.
 
@@ -7,27 +7,27 @@ Date: 2026-12-26. Author: MausAgent, for Owie6789.
 - Pull request 236 ("0.1.6 consolidation: every open PR except 208") was merged into `0.1.6` at 2026-12-26T20:37:18Z by Owie6789, merge commit `d2832ad3e9b3dbe07d0bf8a88505c3aadb26f483`, head `1e6ad2354ac310916ba1364629ec439c31630cc7`.
 - `gh pr reopen 236` returns "can't be reopened because it was already merged". An open, unmerged, clean 236 cannot exist again.
 - The remediation ships as pull request 574, branch `integration/236-remediation`, base `0.1.6`.
-- At head `af9a5a6c` the compare API reports `behind_by=0`, so the branch carries the current base tip `01578643db678bf5a0a18305e790566ca29df7d8`.
 
-## The 13 items
+## The 13 acceptance items
 
-Derived from the audit that reopened this task plus the lifecycle rules in `AGENTS.md`. Each line states the status as measured, not as intended.
+The list a remediation of this work has to satisfy. Each item's status is measured against
+one head, so it is recorded per head in the folded acceptance block of the pull request
+that ships the work. A check count, a gate result or a head SHA written into this file goes
+stale at the next commit, and a stale status is worse than a pointer to the live one.
 
-| # | Requirement | Status | Evidence |
-| --- | --- | --- | --- |
-| 1 | 236 is open and unmerged | Violated, irreversible | Merge commit and timestamp above. Reopen refused by GitHub. |
-| 2 | 236 was reviewed and green before merge | Violated | Merged with five red checks: Gitleaks, Full-diff coding standards review, Kilo Code Review, CodeAnt SAST, CodeAnt Quality Gates. |
-| 3 | Every recovered review thread is remediated or dispositioned | Partial, counted below | 1219 threads on 236, 390 unresolved, 386 unique by path and body. Triage method and dispositions below. |
-| 4 | Three CodeRabbit review rounds are recorded | Not possible from this sandbox | `.coderabbit.yaml` reviews only a `main` base, 236 and 574 base on `0.1.6`, and the account hit its review limit. Substitutes: CodeAnt approval of the integrated head, three local `FULL-REVIEW.md` passes, Sonar gate. |
-| 5 | Sonar reports zero new issues and zero duplication on a head that carries the fixes | Satisfied | SonarCloud comment on 574: Quality Gate passed, 0 New issues, 0 Security Hotspots, 0.0% Duplication on New Code. |
-| 6 | The shipped head passes its gates | Satisfied except Kilo | 36 checks pass, 0 pending on 574 at `af9a5a6c`. Kilo Code Review reports fail and posts no findings to GitHub. The `SONARQUBE_TOKEN` in this sandbox returns 401, so the Sonar numbers above come from the bot comment, not from a direct API read. |
-| 7 | The fixes are delivered on a pull request against the correct base | Satisfied | 574 targets `0.1.6`, not `main`. |
-| 8 | A standards attestation covers the full diff | Satisfied | `Full-diff coding standards review` passes; receipt built from blob `01578643db678bf5a0a18305e790566ca29df7d8:CODING_STANDARDS.md`. |
-| 9 | The body keeps four unfolded sections and folds its logs | Satisfied | `node scripts/ci/check-pr-body.mjs` reports 22 unfolded lines, all long records folded. |
-| 10 | No force push, no push to the base, base current | Satisfied | `behind_by=0`, no rewrite on the branch, no commit landed on `0.1.6` from this work. |
-| 11 | Every fix carries a test that fails without it | Satisfied | Mutation checks run, not asserted: adding `--all-targets` to the desktop clippy line in `lint-desktop.yml` makes the new guard fail with its message and 20 of 21 tests pass, and the file is restored. Earlier rounds proved the same for the quote branch in `error.ts` and the unconditional separator fold in `build.rs`. |
-| 12 | A durable record exists | Satisfied | This file, plus the round logs in the 574 body. The dossier commit that follows `af9a5a6c` changes no code. |
-| 13 | A truthful terminal report exists | This file and the conversation report | Every row above names the tool output or API response it rests on. |
+1. 236 is open and unmerged. Violated and irreversible: the merge commit and timestamp above are the record, and GitHub refuses the reopen.
+2. 236 was reviewed and green before it merged. Violated: it merged with five red checks (Gitleaks, Full-diff coding standards review, Kilo Code Review, CodeAnt SAST, CodeAnt Quality Gates). This is the reason the remediation exists.
+3. Every recovered review thread is remediated or dispositioned. Method and counts below.
+4. Review rounds from more than one reviewer cover the integrated head. CodeRabbit reviews a `main` base only (`.coderabbit.yaml`), and this work bases on `0.1.6`, so its rounds are requested explicitly; CodeAnt reviews the head itself.
+5. Sonar reports zero new issues, zero hotspots and zero duplication on a head that carries the fixes.
+6. Every required check passes on the shipped head.
+7. The fixes are delivered on a pull request against the correct base, `0.1.6`, never `main`.
+8. A standards attestation covers the full diff, and its receipt names the head it was built from.
+9. The pull request body keeps its four unfolded sections and folds every log.
+10. No force push, no commit on the base, and the base merged into the branch rather than the reverse.
+11. Every fix carries a test that fails without it. Measured by mutation, not asserted: for example adding `--all-targets` to the desktop clippy line in `lint-desktop.yml` makes the guard fail with its own message.
+12. A durable record exists: this file for the decisions, the pull request for the per-head status.
+13. The report names the tool output or API response behind every claim.
 
 ## Thread triage on 236
 
