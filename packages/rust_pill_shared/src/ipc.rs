@@ -208,36 +208,60 @@ struct FrameFailure {
 /// that lock forever and stop every other choice from reaching any pill. This bounds the
 /// wait.
 ///
-/// A timeout that wrote no bytes leaves the pipe framed, so the writer is kept and a
-/// later record can go through once the pill reads again. Any other failure, and a
-/// timeout after a partial frame, drops the writer: appending after a partial frame
-/// would corrupt the next record, so the pill is treated as gone and the next start
-/// replays the choices.
+/// `torn` carries whether the stream currently ends part way through a record. A write
+/// that times out having sent nothing leaves the pipe framed and the record intact, so
+/// the record can be retried. A write that times out part way through tears the line: the
+/// bytes already written have no delimiter, so `torn` is set and the next record starts
+/// with one. That costs the torn record, which the caller retries, and keeps the channel
+/// usable, which is the difference between losing a frame and losing the pill for the
+/// session.
 #[cfg(unix)]
 pub fn write_complete_line_within<W: Write + std::os::fd::AsRawFd>(
     writer: &mut Option<W>,
     record: &[u8],
     budget: std::time::Duration,
+    torn: &mut bool,
 ) -> io::Result<()> {
-    let mut frame = Vec::with_capacity(record.len() + 1);
+    let mut frame = Vec::with_capacity(record.len() + 2);
+    if *torn {
+        frame.push(b'\n');
+    }
     frame.extend_from_slice(record);
     frame.push(b'\n');
-    match writer.as_ref() {
-        Some(open) => match write_frame_within(open.as_raw_fd(), &frame, budget) {
-            Ok(()) => Ok(()),
-            Err(failure) => {
-                let untouched =
-                    failure.sent == 0 && failure.error.kind() == io::ErrorKind::TimedOut;
-                if !untouched {
-                    *writer = None;
-                }
-                Err(failure.error)
-            }
-        },
-        None => Err(io::Error::new(
+    // A zero budget is a try, not a wait, and the only try that cannot tear the
+    // line is one the pipe takes whole: a write of at most `PIPE_BUF` is atomic,
+    // a larger one can land part way. So a large record is reported as a busy
+    // pipe and left for the caller to retry.
+    if budget.is_zero() && frame.len() as u64 > libc::PIPE_BUF as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the pill pipe cannot take a record this large without waiting",
+        ));
+    }
+    let Some(open) = writer.as_ref() else {
+        return Err(io::Error::new(
             io::ErrorKind::BrokenPipe,
             "pill IPC writer is unavailable",
-        )),
+        ));
+    };
+    match write_frame_within(open.as_raw_fd(), &frame, budget) {
+        Ok(()) => {
+            *torn = false;
+            Ok(())
+        }
+        Err(failure) => {
+            // Any byte that reached the pipe may be the last one before the
+            // record ends, so the stream has to be treated as torn. A failure
+            // that sent nothing leaves framing exactly as it was.
+            *torn = *torn || failure.sent > 0;
+            // A pill that is merely not reading is still alive and its pipe is
+            // intact, so the writer is kept for the retry. Only a channel that
+            // cannot take a record at all is given up.
+            if failure.error.kind() != io::ErrorKind::TimedOut {
+                *writer = None;
+            }
+            Err(failure.error)
+        }
     }
 }
 
@@ -365,7 +389,8 @@ mod bounded_write_tests {
             reader.read_exact(&mut got).unwrap();
             (got, expected)
         });
-        write_complete_line_within(&mut writer, record, Duration::from_secs(5)).unwrap();
+        write_complete_line_within(&mut writer, record, Duration::from_secs(5), &mut false)
+            .unwrap();
         assert!(writer.is_some(), "a successful write keeps the writer");
         let (got, expected) = handle.join().unwrap();
         assert_eq!(got, expected);
@@ -384,28 +409,67 @@ mod bounded_write_tests {
             reader.take(len as u64).read_to_end(&mut got).unwrap();
             got
         });
-        write_complete_line_within(&mut writer, &record, Duration::from_secs(10)).unwrap();
+        write_complete_line_within(&mut writer, &record, Duration::from_secs(10), &mut false)
+            .unwrap();
         let got = handle.join().unwrap();
         assert_eq!(got.len(), len);
         assert_eq!(got.last(), Some(&b'\n'));
     }
 
     #[test]
-    fn a_pill_that_stops_reading_fails_within_the_budget_and_drops_the_writer() {
-        let (_reader, writer) = pipe();
+    fn a_torn_record_is_closed_so_the_channel_survives() {
+        use std::io::Read;
+        let (mut reader, writer) = pipe();
         let mut writer = Some(writer);
-        // Far more than a pipe holds, with nobody reading.
+        // Larger than the pipe, with nobody reading, so the write lands part of
+        // the record and then times out: the line is torn.
         let record = vec![b'x'; 1024 * 1024];
+        let mut torn = false;
         let started = Instant::now();
-        let error = write_complete_line_within(&mut writer, &record, Duration::from_millis(100))
-            .expect_err("a stalled pill must not block the write");
+        let error =
+            write_complete_line_within(&mut writer, &record, Duration::from_millis(100), &mut torn)
+                .expect_err("a stalled pill must not block the write");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "the wait must be bounded, took {:?}",
             started.elapsed()
         );
-        assert!(writer.is_none(), "a timed-out pipe is never written again");
+        assert!(
+            writer.is_some(),
+            "a pill that is not reading is still alive, so the channel is kept"
+        );
+        assert!(torn, "a record that lands part way leaves the line open");
+
+        // The pill reads again. The next record starts with the delimiter the torn
+        // line was missing, so it arrives whole and on its own line.
+        let next = br#"{"type":"phase","phase":"idle","seq":2}"#;
+        let handle = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            reader.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        write_complete_line_within(&mut writer, next, Duration::from_secs(10), &mut torn).unwrap();
+        assert!(!torn, "a delivered record leaves the stream framed");
+        drop(writer);
+        let bytes = handle.join().unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.split_inclusive('\n');
+        let torn_line = lines.next().expect("the torn record reaches the reader");
+        assert_eq!(
+            torn_line.matches('\n').count(),
+            1,
+            "the torn record ends at the delimiter that closed it"
+        );
+        assert!(
+            !torn_line.contains('{'),
+            "the record after a torn one must not be joined onto it"
+        );
+        assert_eq!(
+            lines.next(),
+            Some(&format!("{}\n", String::from_utf8_lossy(next))[..]),
+            "the record after a torn one must start on its own line"
+        );
     }
 
     #[test]
@@ -432,19 +496,22 @@ mod bounded_write_tests {
         assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, 0) }, 0);
 
         let mut writer = Some(writer);
+        let mut torn = false;
         let record = br#"{"type":"stop"}"#;
-        let error = write_complete_line_within(&mut writer, record, Duration::from_millis(50))
-            .expect_err("a full pipe must time out");
+        let error =
+            write_complete_line_within(&mut writer, record, Duration::from_millis(50), &mut torn)
+                .expect_err("a full pipe must time out");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         assert!(
             writer.is_some(),
             "no byte reached the pipe, so the frame is intact and the writer is kept"
         );
+        assert!(!torn, "a write that sent nothing leaves the stream framed");
 
         // The pill reads again: drain the filler, then the record must arrive whole.
         let mut drained = vec![0u8; filled];
         reader.read_exact(&mut drained).unwrap();
-        write_complete_line_within(&mut writer, record, Duration::from_secs(1)).unwrap();
+        write_complete_line_within(&mut writer, record, Duration::from_secs(1), &mut torn).unwrap();
         let mut got = vec![0u8; record.len() + 1];
         reader.read_exact(&mut got).unwrap();
         assert_eq!(&got[..record.len()], record);
@@ -456,8 +523,9 @@ mod bounded_write_tests {
         let (reader, writer) = pipe();
         drop(reader);
         let mut writer = Some(writer);
-        let error = write_complete_line_within(&mut writer, b"{}", Duration::from_secs(1))
-            .expect_err("no reader remains");
+        let error =
+            write_complete_line_within(&mut writer, b"{}", Duration::from_secs(1), &mut false)
+                .expect_err("no reader remains");
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
         assert!(writer.is_none());
     }
@@ -465,8 +533,9 @@ mod bounded_write_tests {
     #[test]
     fn a_missing_writer_is_a_broken_pipe() {
         let mut writer: Option<File> = None;
-        let error = write_complete_line_within(&mut writer, b"{}", Duration::from_secs(1))
-            .expect_err("no writer");
+        let error =
+            write_complete_line_within(&mut writer, b"{}", Duration::from_secs(1), &mut false)
+                .expect_err("no writer");
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 }
