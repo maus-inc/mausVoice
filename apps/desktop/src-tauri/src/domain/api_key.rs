@@ -116,22 +116,11 @@ fn has_credential_fields(value: &serde_json::Value, in_auth: bool) -> bool {
             if !in_auth && name == "auth" {
                 return has_credential_fields(nested, true);
             }
-            if in_auth
-                && AUTH_SETTINGS_FIELDS.contains(&canonical.as_str())
-                && matches!(
-                    name.as_str(),
-                    "type"
-                        | "tokenUrl"
-                        | "tokenPath"
-                        | "tokenPayload"
-                        | "tokenTarget"
-                        | "headerName"
-                        | "parameterName"
-                        | "protocolPrefix"
-                        | "timeoutMs"
-                )
-            {
-                return name == "tokenPayload" && has_credential_fields(nested, false);
+            if in_auth && AUTH_SETTINGS_FIELDS.contains(&canonical.as_str()) {
+                // The key names a setting rather than a credential, but its
+                // value is still scanned: a malformed value such as
+                // `headerName: {"api_key": "..."}` must not reach storage.
+                return has_credential_fields(nested, false);
             }
             is_credential_field_name(name) || has_credential_fields(nested, false)
         }),
@@ -486,6 +475,22 @@ mod tests {
         value["auth"]["tokenTarget"] = json!("header");
         value["auth"]["headerName"] = json!("X-Access-Key");
         assert!(normalize_custom_streaming_config(Some(&value.to_string())).is_ok());
+    }
+
+    #[test]
+    fn config_storage_gate_rejects_credentials_nested_in_auth_metadata_fields() {
+        for field in ["headerName", "parameterName", "tokenTarget", "type"] {
+            let mut value = valid_custom_config();
+            value["auth"][field] = json!({ "api_key": "plaintext-secret" });
+            assert!(
+                normalize_custom_streaming_config(Some(&value.to_string())).is_err(),
+                "auth.{field} must not carry a credential into storage"
+            );
+        }
+
+        let mut value = valid_custom_config();
+        value["auth"]["HeaderName"] = json!({ "api_key": "plaintext-secret" });
+        assert!(normalize_custom_streaming_config(Some(&value.to_string())).is_err());
     }
 
     #[test]
