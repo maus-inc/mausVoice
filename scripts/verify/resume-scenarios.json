@@ -54,16 +54,16 @@
     },
     {
       "name": "mic-connected",
-      "description": "Resume with the configured microphone still connected.",
-      "expectEpisodes": 1,
-      "expectSteps": ["audio=ok"]
+      "description": "Resume with the configured microphone still connected. The audio step reports ok only when a stream was held, so run this one with the keep-ready hold on.",
+      "expectEpisodes": 1
     },
     {
       "name": "device-disconnected",
       "description": "Resume after the configured microphone was disconnected.",
       "expectEpisodes": 1,
       "allowDegraded": true,
-      "expectSteps": ["audio=failed"]
+      "expectSteps": ["audio=failed"],
+      "requiredAudioDetail": "no input device"
     }
   ]
 }

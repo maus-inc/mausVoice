@@ -40,6 +40,16 @@ The Windows x64 artifact built from head `cb9aecd8ad7d4f40245112171e349a5417f3fc
 ```bash
 gh run download 52172761715 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
 find resume-build-1 -name '*.msi' -exec sha256sum {} +   # equals the MSI digest above for this run
+find resume-build-1 -name '*.exe' -exec sha256sum {} +   # equals the setup digest above, when you install that one
+```
+
+On an ARM64 machine download the other artifact, and hash the installer you will actually
+run rather than the one you happened to fetch:
+
+```bash
+gh run download 52172761715 --repo maus-inc/mausVoice --name mausvoice-windows-arm64 --dir resume-build-arm
+find resume-build-arm -name '*.msi' -exec sha256sum {} +   # equals the ARM64 MSI digest above
+find resume-build-arm -name '*.exe' -exec sha256sum {} +   # equals the ARM64 setup digest, if you use it
 ```
 
 The artifact keeps the installer's own subdirectory, so the MSI lands under
@@ -63,8 +73,11 @@ the acceptance criterion is met only when the pass below runs on each of them.
 
 | Configuration | Artifact | Requirement |
 | --- | --- | --- |
-| Windows 10 or 11, x64 | `mausvoice-windows-x64` | required |
-| Windows 11, ARM64 | `mausvoice-windows-arm64`, MSI `627d810911ee8808a58662d46f82d3a17fbb4f81646e4eefe7b80e7ed9f1daaf` | required on an ARM64 device |
+| Windows 10 or 11, x64 | `mausvoice-windows-x64`, MSI `5f1abeceae467b87014fcf3c82e649d602216d2a164f77fc1c32076969f3e1c8`, setup `4e475358b3c5ddc94054e92843515f7c9a77f88d5d073d05fd3d4199bac96f78` | required |
+| Windows 11, ARM64 | `mausvoice-windows-arm64`, MSI `627d810911ee8808a58662d46f82d3a17fbb4f81646e4eefe7b80e7ed9f1daaf`, setup `8337d237f529088d7f634e11fce9fb97d76f8957f41a9f2ef8b9cf594682b978` | required on an ARM64 device |
+
+An x64 installer runs on ARM64 Windows through emulation, so the ARM64 pass needs the
+ARM64 artifact. Hash the installer you install, whichever of the two it is.
 
 A virtual machine does not satisfy this. The pass depends on the host firmware suspending
 and restoring the machine, and a guest reports the resume only when its host does. Use
@@ -276,6 +289,12 @@ checker's exit code is the verdict, so a row is `pass` only when the command exi
 | 8 lock-unlock | | | `--scenario lock-unlock` |
 | 9 mic-connected | | | `--scenario mic-connected` |
 | 10 device-disconnected | | | `--scenario device-disconnected` |
+
+Scenario 9 has no `audio=ok` expectation, because the audio step reports `skipped` when no
+stream was held, and that is a healthy resume. Run it with the keep-ready hold on and a
+dictation before sleeping if you want the step to report `ok`. Scenario 10 needs the audio
+step to fail with `no input device` and a warning naming the device before it, so an
+audio failure for another reason, such as a busy device, does not pass it.
 
 For each scenario, note the episode line, the signal list, the step outcomes including
 `pill`, and whether the post-resume checks passed. A scenario that produced `degraded` is useful

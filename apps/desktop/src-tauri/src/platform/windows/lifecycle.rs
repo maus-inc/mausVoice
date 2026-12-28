@@ -650,7 +650,7 @@ mod imp {
             );
         }
 
-        const WTS_SESSION_LOCK: u32 = 0x1;
+        const WTS_SESSION_LOCK: u32 = 0x7;
 
         /// Windows sends both resume events for a wake a person or a device
         /// caused, `AUTOMATIC` and then `SUSPEND`. The coordinator collapses the

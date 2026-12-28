@@ -274,6 +274,29 @@ const stepExpectationProblems = (episodes, expectedSteps) =>
       message: `no episode reports ${step}, which this scenario expects`,
     }));
 
+// A failed audio step can fail for several reasons, and only one of them is the
+// device that was chosen going away. A scenario about that device needs the
+// reason named, or any failure at all would satisfy it.
+const audioDetailProblems = (episodes, requiredAudioDetail) => {
+  if (!requiredAudioDetail) return [];
+  const failed = episodes
+    .flatMap((episode) => episode.steps ?? [])
+    .filter((step) => step.subsystem === "audio" && step.status === "failed");
+  if (failed.some((step) => step.detail.includes(requiredAudioDetail))) {
+    return [];
+  }
+  return [
+    {
+      rule: "expected-audio-detail-missing",
+      message: failed.length
+        ? `the audio step failed with ${failed
+            .map((step) => `"${step.detail}"`)
+            .join(", ")}, and this scenario needs "${requiredAudioDetail}"`
+        : `no episode reports a failed audio step, and this scenario needs one naming "${requiredAudioDetail}"`,
+    },
+  ];
+};
+
 const logProblems = (episodes, expectedEpisodes) => {
   const problems = [];
   const numbers = episodes.map((episode) => episode.number);
@@ -306,6 +329,7 @@ export function checkResumeLog(parsed, options = {}) {
     expectedEpisodes,
     expectedSteps = [],
     allowDegraded = false,
+    requiredAudioDetail,
   } = options;
   const problems = [];
 
@@ -323,6 +347,7 @@ export function checkResumeLog(parsed, options = {}) {
 
   problems.push(...logProblems(parsed.episodes, expectedEpisodes));
   problems.push(...stepExpectationProblems(parsed.episodes, expectedSteps));
+  problems.push(...audioDetailProblems(parsed.episodes, requiredAudioDetail));
   return { ok: problems.length === 0, problems, episodes: parsed.episodes };
 }
 
@@ -353,6 +378,7 @@ const scenarioNamed = (name) => {
       expectedEpisodes: scenario.expectEpisodes,
       expectedSteps: scenario.expectSteps ?? [],
       allowDegraded: scenario.allowDegraded === true,
+      requiredAudioDetail: scenario.requiredAudioDetail,
     },
   };
 };

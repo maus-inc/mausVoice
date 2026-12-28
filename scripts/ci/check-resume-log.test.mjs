@@ -21,12 +21,23 @@ import { checkResumeLog, parseResumeLog } from "../verify/check-resume-log.mjs";
 const line = (target, message) =>
   `[2026-12-26][10:00:00][INFO][${target}] ${message}`;
 
+const audioLine = (steps, detail) => {
+  if (steps.includes("audio=ok"))
+    return `lifecycle: audio recovered in 120ms: ${detail}`;
+  if (steps.includes("audio=failed")) {
+    return `lifecycle: audio did not recover in 120ms: ${detail}`;
+  }
+  return `lifecycle: audio skipped: ${detail}`;
+};
+
 const episode = ({
   number = 1,
   signals = "apm_resume",
   status = "recovered",
   steps = "keyboard=ok, audio=skipped, pill=skipped",
   duration = 693,
+  audioDetail = "no capture stream is held",
+  deviceWarning = false,
 } = {}) =>
   [
     line(
@@ -37,7 +48,15 @@ const episode = ({
       "lifecycle",
       `lifecycle: keyboard recovered in 640ms: restarted, health healthy_grab`,
     ),
-    line("lifecycle", `lifecycle: audio skipped: no capture stream is held`),
+    ...(deviceWarning
+      ? [
+          line(
+            "lifecycle",
+            `lifecycle: the selected input device "Studio Mic" is not present on host`,
+          ),
+        ]
+      : []),
+    line("lifecycle", audioLine(steps, audioDetail)),
     line(
       "lifecycle",
       `lifecycle: pill skipped: the pill process is still running`,
@@ -535,15 +554,33 @@ test("a named scenario applies the flags the manifest records", () => {
 
 test("a scenario that expects a failed audio step rejects one that worked", () => {
   const recovered = episode({ steps: "keyboard=ok, audio=ok, pill=skipped" });
-  const failed = episode({ steps: "keyboard=ok, audio=failed, pill=skipped" });
 
   withLog(recovered, (log) => {
     const run = runChecker([log, "--scenario", "device-disconnected"]);
     assert.equal(run.status, 1, run.stdout);
     assert.match(run.stdout, /audio=failed/);
   });
+});
 
-  withLog(failed, (log) => {
+test("the disconnected-device scenario needs the missing-device reason", () => {
+  const busy = episode({
+    steps: "keyboard=ok, audio=failed, pill=skipped",
+    audioDetail: "stream build: device busy",
+  });
+  const gone = episode({
+    steps: "keyboard=ok, audio=failed, pill=skipped",
+    audioDetail: "no input device is available",
+    deviceWarning: true,
+  });
+
+  withLog(busy, (log) => {
+    const run = runChecker([log, "--scenario", "device-disconnected"]);
+    assert.equal(run.status, 1, run.stdout);
+    assert.match(run.stdout, /FAIL expected-audio-detail-missing/);
+    assert.match(run.stdout, /device busy/);
+  });
+
+  withLog(gone, (log) => {
     const run = runChecker([log, "--scenario", "device-disconnected"]);
     assert.equal(run.status, 0, run.stdout);
   });
