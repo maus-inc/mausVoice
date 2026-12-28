@@ -106,7 +106,6 @@ python3 check-installer.py resume-build-1/msi/mausVoice_0.1.6_x64_en-US.msi
 import cabarchive
 import olefile
 import sys
-import tempfile
 
 msi = sys.argv[1]
 if not olefile.isOleFile(msi):
@@ -115,8 +114,6 @@ ole = olefile.OleFileIO(msi)
 big = max(("/".join(e) for e in ole.listdir()), key=lambda n: ole.get_size(n))
 arc = cabarchive.CabArchive(ole.openstream(big).read())
 
-# Exactly one entry is the app. Zero matches means the walk found nothing, and a file
-# left by an earlier run would report the previous installer's strings as this one's.
 mains = [
     name
     for name in arc
@@ -125,13 +122,7 @@ mains = [
 if len(mains) != 1:
     sys.exit(f"expected one app binary in {msi}, found {len(mains)}")
 
-with tempfile.NamedTemporaryFile(suffix=".exe", delete=False) as handle:
-    handle.write(arc[mains[0]].buf)
-    extracted = handle.name
-
-with open(extracted, "rb") as handle:
-    binary = handle.read()
-
+binary = arc[mains[0]].buf
 missing = [
     needle
     for needle in [
