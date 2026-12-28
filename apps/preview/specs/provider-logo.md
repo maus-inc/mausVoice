@@ -17,14 +17,12 @@ Vendored SVG in `apps/desktop/src/assets/provider-logos/`, generated into
 hot-linked: the Tauri CSP allows `img-src 'self' asset: data: blob:` only, and a
 remote fetch would tell a third party that settings were opened.
 
-Three kinds of mark, one rule each. The tables below are read from the vendored
-files when this spec is generated, so they cannot drift from the artwork:
+Three kinds of mark, one rule each. The list below is read from the vendored
+files when this spec is generated, so it cannot drift from the artwork:
 
-| Kind            | Marks                                                                                                     | Rule                                                           |
-| --------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Colour          | `azure`, `cerebras`, `claude`, `deepseek`, `gemini`, `groq`                                               | drawn exactly as published, one file for both schemes          |
-| Ink             | `assemblyai`, `deepgram`, `elevenlabs`, `ollama`, `openai`, `soniox`, `xai`                               | `currentColor`, so the mark follows the surrounding text ink   |
-| Per-scheme pair | `gladia` with `gladia-dark`, `openrouter` with `openrouter-mono`, `speechmatics` with `speechmatics-dark` | the base file on light, the `-dark` or `-mono` sibling on onyx |
+- **Colour marks**: `azure`, `cerebras`, `claude`, `deepseek`, `gemini`, `groq`. Drawn exactly as published, one file for both schemes.
+- **Ink marks**: `assemblyai`, `deepgram`, `elevenlabs`, `ollama`, `openai`, `soniox`, `xai`. Drawn in `currentColor`, so the mark follows the surrounding text ink.
+- **Per-scheme pairs**: `gladia` with `gladia-dark`, `openrouter` with `openrouter-mono`, `speechmatics` with `speechmatics-dark`. The base file on light, the `-dark` or `-mono` sibling on onyx.
 
 A mark is never recoloured, tinted with the app palette, put on a coloured chip,
 outlined, rotated or stretched. A provider with no verifiable published mark

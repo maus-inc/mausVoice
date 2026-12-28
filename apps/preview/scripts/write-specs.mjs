@@ -83,16 +83,14 @@ const pairSummary = [...pairBaseIds]
   })
   .join(", ");
 
-/** Marks as inline code, the form every table cell uses. */
+/** Marks as inline code, the form the artwork list uses. */
 const codeList = (files) =>
   files.map((file) => `\`${logoId(file)}\``).join(", ");
 
-const artworkTable = [
-  "| Kind | Marks | Rule |",
-  "| --- | --- | --- |",
-  `| Colour | ${codeList(colourMarks)} | drawn exactly as published, one file for both schemes |`,
-  `| Ink | ${codeList(inkMarks)} | \`currentColor\`, so the mark follows the surrounding text ink |`,
-  `| Per-scheme pair | ${pairSummary} | the base file on light, the \`-dark\` or \`-mono\` sibling on onyx |`,
+const artworkList = [
+  `- **Colour marks**: ${codeList(colourMarks)}. Drawn exactly as published, one file for both schemes.`,
+  `- **Ink marks**: ${codeList(inkMarks)}. Drawn in \`currentColor\`, so the mark follows the surrounding text ink.`,
+  `- **Per-scheme pairs**: ${pairSummary}. The base file on light, the \`-dark\` or \`-mono\` sibling on onyx.`,
 ].join("\n");
 
 const contrastRows = LOGO_FILES.filter(
@@ -946,10 +944,10 @@ Vendored SVG in \`apps/desktop/src/assets/provider-logos/\`, generated into
 hot-linked: the Tauri CSP allows \`img-src 'self' asset: data: blob:\` only, and a
 remote fetch would tell a third party that settings were opened.
 
-Three kinds of mark, one rule each. The tables below are read from the vendored
-files when this spec is generated, so they cannot drift from the artwork:
+Three kinds of mark, one rule each. The list below is read from the vendored
+files when this spec is generated, so it cannot drift from the artwork:
 
-${artworkTable}
+${artworkList}
 
 A mark is never recoloured, tinted with the app palette, put on a coloured chip,
 outlined, rotated or stretched. A provider with no verifiable published mark
