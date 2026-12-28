@@ -701,8 +701,8 @@ Six results that the frames and the tree record:
 The table carries 17 rows for the sixteen dialogs, because voice activation has a
 second row for its expanded phrase state. The same packaged run then pressed the row
 that opens each dialog, captured the frame, and read the AT-SPI tree while the dialog
-was on screen. Every frame from that
-run is a root capture of a window at 0,0 at 1500 by 1100, checked by trimming the
+was on screen. Every frame from the packaged run is a root capture of a window at
+0,0 at 1500 by 1100, checked by trimming the
 frame against black before it was kept. The ten light frames taken later on the
 simulated desktop are the exception and are described below. Four frames from the first pass failed that check
 because the window sat at 729,450 at 772 by 651, and were captured again. The window
@@ -720,11 +720,12 @@ clicking the row that opens it: `Hands-free voice activation` then `Configure`,
 `Start phrase` for the expanded row, `Keyboard shortcuts`, `Style hotkeys`,
 `Multi-device` then `Import invite`, `Configure input permissions` on the System
 pane, `Create a backup` and `Restore from a backup`. `Audio` and `Assistant mode`
-come from their openers, `audio` and `agent-mode`, added for the same reason. Frames were taken with
+come from the `audio` and `agent-mode` openers. Frames were taken with
 `Emulation.setDeviceMetricsOverride` at 1280 by 860 with `deviceScaleFactor: 2` and
 `Page.captureScreenshot` in `webp` at quality 90, after the document reported
-`colorScheme: light` and the dialog was on screen. The `create-backup` and `audio` openers in
-`src/preview/dialog-capture.ts` were added for these passes. Nine of the ten frames
+`colorScheme: light` and the dialog was on screen. The `create-backup` and `audio`
+openers in `src/preview/dialog-capture.ts` were added for these passes;
+`agent-mode` was already in the file. Nine of the ten frames
 show a state their dark frame also shows, down to the toggle and slider values: the
 Audio frame carries `Interaction feedback` off, `Pill click volume` at 0.35 and
 `Dim audio while dictating` at 1.0, and the Assistant mode frame carries the tab on
