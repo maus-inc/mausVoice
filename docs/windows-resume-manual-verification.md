@@ -259,6 +259,24 @@ the resume.
 
 ## Recording the result
 
+Copy this table into the issue and fill one row per scenario per configuration. The
+checker's exit code is the verdict, so a row is `pass` only when the command exited 0.
+
+| Scenario | x64 | ARM64 | Checker command |
+| --- | --- | --- | --- |
+| 1 sleep-resume | | | `--scenario sleep-resume` |
+| 2 hibernation-restore | | | `--scenario hibernation-restore` |
+| 3 repeated-cycles | | | `--scenario repeated-cycles` |
+| 4 sleep-idle | | | `--scenario sleep-idle` |
+| 5 sleep-minimized | | | `--scenario sleep-minimized` |
+| 6 sleep-pill-active | | | `--scenario sleep-pill-active` |
+| 6b pill-killed | | | `--scenario pill-killed` |
+| 6c no-sleep | | | `--scenario no-sleep` |
+| 7 keep-ready-hold | | | `--scenario keep-ready-hold` |
+| 8 lock-unlock | | | `--scenario lock-unlock` |
+| 9 mic-connected | | | `--scenario mic-connected` |
+| 10 device-disconnected | | | `--scenario device-disconnected` |
+
 For each scenario, note the episode line, the signal list, the step outcomes including
 `pill`, and whether the post-resume checks passed. A scenario that produced `degraded` is useful
 evidence: attach the log lines around it, which name the subsystem and its reason.
