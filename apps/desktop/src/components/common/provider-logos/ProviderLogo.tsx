@@ -66,25 +66,9 @@ export type ProviderLogoProps = Omit<BoxProps, "children"> & {
 };
 
 /**
- * A provider's own mark, at the size the surface needs.
- *
- * Colour is the provider's decision, not ours: the artwork is used exactly as
- * published (see `src/assets/provider-logos/README.md`), so this component only
- * chooses *which* file to draw — the white sibling on the onyx surface for the
- * one mark that is dark-only, and nothing else. It never tints, inverts,
- * outlines or recolours, which is also why it is not a lucide glyph.
- *
- * The box is square and the SVG keeps its own `viewBox`, so a wider-than-tall
- * mark letterboxes inside the box instead of stretching.
- */
-/**
  * The artwork file for a provider on a given surface, or `null` when the
- * provider has no verified mark.
- *
- * Resolving the file used to sit inline in the component as a two-level
- * optional chain, which read as one more branch in a render path that already
- * had several. Naming it keeps the component to the single decision it makes —
- * a mark or nothing — and puts the light/dark/both precedence in one place.
+ * provider has no verified mark. The light/dark/both precedence lives here so
+ * the component keeps the single decision it makes, a mark or nothing.
  */
 const artworkFor = (
   provider: ApiKeyProvider,
@@ -98,6 +82,18 @@ const artworkFor = (
   return preferred ?? art.both ?? null;
 };
 
+/**
+ * A provider's own mark, at the size the surface needs.
+ *
+ * Colour is the provider's decision, not ours: the artwork is used exactly as
+ * published (see `src/assets/provider-logos/README.md`), so this component only
+ * chooses *which* file to draw, including the per-scheme sibling where a mark
+ * needs one. It never tints, inverts, outlines or recolours, which is also why
+ * it is not a lucide glyph.
+ *
+ * The box is square and the SVG keeps its own `viewBox`, so a wider-than-tall
+ * mark letterboxes inside the box instead of stretching.
+ */
 export const ProviderLogo = ({
   provider,
   size = 18,

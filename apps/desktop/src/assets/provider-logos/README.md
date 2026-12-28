@@ -73,12 +73,14 @@ That leaves three kinds of mark, and one rule each:
    `groq`) carry their own fills and one file serves both schemes. Each clears
    the 3:1 contrast floor for a non-text graphic on both app surfaces.
 2. **Ink marks** (`assemblyai`, `deepgram`, `elevenlabs`, `ollama`, `openai`,
-   `xai`) are published as a single colour with no brand chrome. They are drawn
-   in `currentColor` and inherit the surrounding text ink, near-black on white,
-   off-white on onyx — which is exactly the "positive / reversed" pair each of
-   these brands publishes. AssemblyAI is here because its mark is published in
-   black or white only: the indigo two-tone rendering that circulates is not the
-   brand's colour, and it measured 2.47:1 on the onyx surface anyway.
+   `soniox`, `xai`) are published as a single colour with no brand chrome. They
+   are drawn in `currentColor` and inherit the surrounding text ink, near-black
+   on white, off-white on onyx, which is exactly the "positive / reversed" pair
+   each of these brands publishes. AssemblyAI is here because its mark is
+   published in black or white only: the indigo two-tone rendering that
+   circulates is not the brand's colour, and it measured 2.47:1 on the onyx
+   surface anyway. Soniox is here for the same reason, its mark is black with no
+   second colour in the published file.
 3. **Per-scheme pairs** exist where the brand's only colour cannot clear the
    floor on one surface and the brand publishes an alternative:
    - **Gladia** publishes its mark on a navy tile. The tile is background, not
