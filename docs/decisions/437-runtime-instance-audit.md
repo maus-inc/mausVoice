@@ -698,8 +698,10 @@ Six results that the frames and the tree record:
 
 ## Settings dialogs opened from the panes (16)
 
-The same packaged run then pressed the row that opens each dialog, captured the
-frame, and read the AT-SPI tree while the dialog was on screen. Every frame from that
+The table carries 17 rows for the sixteen dialogs, because voice activation has a
+second row for its expanded phrase state. The same packaged run then pressed the row
+that opens each dialog, captured the frame, and read the AT-SPI tree while the dialog
+was on screen. Every frame from that
 run is a root capture of a window at 0,0 at 1500 by 1100, checked by trimming the
 frame against black before it was kept. The ten light frames taken later on the
 simulated desktop are the exception and are described below. Four frames from the first pass failed that check
