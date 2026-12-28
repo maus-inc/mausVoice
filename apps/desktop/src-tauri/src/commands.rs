@@ -366,7 +366,7 @@ use crate::platform::{ChunkCallback, LevelCallback};
 
 #[path = "../../../../packages/rust_transcription/src/audio.rs"]
 mod shared_audio;
-use crate::system::crypto::protect_api_key;
+use crate::system::crypto::{protect_api_key, protect_api_key_for_provider};
 use crate::system::StorageRepo;
 use rodio::Source;
 use sqlx::Row;
@@ -3391,7 +3391,8 @@ pub async fn api_key_create(
         transcription_path,
     } = api_key;
 
-    let protected = protect_api_key(&key).map_err(|error| error.to_string())?;
+    let protected =
+        protect_api_key_for_provider(&provider, &key).map_err(|error| error.to_string())?;
     let created_at = current_timestamp_millis()?;
 
     let stored = ApiKey {
@@ -3468,11 +3469,13 @@ pub async fn api_key_update(
                 .map_err(|err| err.to_string())?
                 .into_iter()
                 .find(|k| k.id == request.id);
-            if existing
+            let existing_provider = existing
                 .as_ref()
-                .is_some_and(|k| crate::system::crypto::provider_allows_empty_key(&k.provider))
-            {
-                let protected = protect_api_key("").map_err(|error| error.to_string())?;
+                .map(|k| k.provider.clone())
+                .filter(|provider| crate::system::crypto::provider_allows_empty_key(provider));
+            if let Some(existing_provider) = existing_provider {
+                let protected = protect_api_key_for_provider(&existing_provider, "")
+                    .map_err(|error| error.to_string())?;
                 (
                     Some(protected.salt_b64),
                     Some(protected.hash_b64),

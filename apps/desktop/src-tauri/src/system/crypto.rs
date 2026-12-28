@@ -271,6 +271,28 @@ pub fn protect_api_key(key: &str) -> Result<ProtectedApiKey, CryptoError> {
     })
 }
 
+/// Protect a credential for storage, keeping a keyless provider keyless.
+///
+/// An empty key for a provider that runs without one is stored as the empty
+/// representation `inspect_api_key_credential` already accepts. Encrypting the empty
+/// string instead would tie the row to the per-install secret, and on a host that cannot
+/// store that file a provider the person configured for a local server would refuse to
+/// save for no reason of theirs.
+pub fn protect_api_key_for_provider(
+    provider: &str,
+    key: &str,
+) -> Result<ProtectedApiKey, CryptoError> {
+    if key.is_empty() && provider_allows_empty_key(provider) {
+        return Ok(ProtectedApiKey {
+            salt_b64: String::new(),
+            hash_b64: String::new(),
+            ciphertext_b64: String::new(),
+            key_suffix: None,
+        });
+    }
+    protect_api_key(key)
+}
+
 pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, CryptoError> {
     let nonce = general_purpose::STANDARD
         .decode(salt_b64)
@@ -287,12 +309,24 @@ pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, Cr
         .decode(ciphertext_b64)
         .map_err(|err| CryptoError::Base64(err.to_string()))?;
 
-    let mut last_error = None;
-    let candidates = decryption_candidates()?;
+    decrypt_with_candidates(decryption_candidates(), &nonce, ciphertext.as_ref())
+}
 
-    for secret in candidates {
-        let cipher = cipher_for(secret, &nonce);
-        match cipher.decrypt(XNonce::from_slice(&nonce), ciphertext.as_ref()) {
+/// The secrets to try, and the storage error that kept one of them out.
+struct DecryptionCandidates {
+    secrets: Vec<&'static [u8]>,
+    storage_error: Option<CryptoError>,
+}
+
+fn decrypt_with_candidates(
+    candidates: DecryptionCandidates,
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> Result<String, CryptoError> {
+    let mut last_error = None;
+    for secret in candidates.secrets {
+        let cipher = cipher_for(secret, nonce);
+        match cipher.decrypt(XNonce::from_slice(nonce), ciphertext) {
             Ok(plaintext) => {
                 return String::from_utf8(plaintext)
                     .map_err(|err| CryptoError::InvalidUtf8(err.to_string()));
@@ -302,7 +336,11 @@ pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, Cr
             }
         }
     }
-
+    // A row from before the per-install secret existed opens without it, so the storage
+    // error is reported only when no derivation could read the row.
+    if let Some(error) = candidates.storage_error {
+        return Err(error);
+    }
     Err(CryptoError::Decryption(
         last_error
             .map(|err| err.to_string())
@@ -318,19 +356,47 @@ pub fn reveal_api_key(salt_b64: &str, ciphertext_b64: &str) -> Result<String, Cr
 // on a host with an id. The pre-install derivation covers rows written on a host without
 // one, before the per-install secret file existed. The legacy derivation covers rows from
 // the version before the device id was part of the hash.
-fn decryption_candidates() -> Result<Vec<&'static [u8]>, CryptoError> {
+fn decryption_candidates() -> DecryptionCandidates {
     let explicit = option_env!("MAUSVOICE_API_KEY_SECRET").is_some()
         || std::env::var(SECRET_ENV)
             .map(|value| !value.is_empty())
             .unwrap_or(false);
+    decryption_secrets(runtime_secret(), explicit)
+}
+
+fn decryption_secrets(
+    runtime: Result<&'static [u8], CryptoError>,
+    explicit: bool,
+) -> DecryptionCandidates {
+    // Every row written under an explicit secret used it, so an unreadable runtime
+    // secret leaves nothing else to try there.
     if explicit {
-        return Ok(vec![runtime_secret()?]);
+        return match runtime {
+            Ok(secret) => DecryptionCandidates {
+                secrets: vec![secret],
+                storage_error: None,
+            },
+            Err(error) => DecryptionCandidates {
+                secrets: Vec::new(),
+                storage_error: Some(error),
+            },
+        };
     }
-    Ok(vec![
-        runtime_secret()?,
-        pre_install_fallback_secret(),
-        legacy_fallback_secret(),
-    ])
+    // A runtime secret this host cannot store must not stop an older derivation from
+    // opening the row. Those rows predate the per-install file, and refusing to read
+    // them would report a valid credential as one that needs re-entry.
+    let mut secrets = Vec::new();
+    let mut storage_error = None;
+    match runtime {
+        Ok(secret) => secrets.push(secret),
+        Err(error) => storage_error = Some(error),
+    }
+    secrets.push(pre_install_fallback_secret());
+    secrets.push(legacy_fallback_secret());
+    DecryptionCandidates {
+        secrets,
+        storage_error,
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -692,6 +758,82 @@ mod tests {
 
         let revealed = reveal_api_key(&salt_b64, &ciphertext_b64).expect("legacy row decrypts");
         assert_eq!(revealed, "gsk_legacy_row_value");
+    }
+
+    #[test]
+    fn opens_a_pre_install_row_when_the_secret_file_cannot_be_stored() {
+        let nonce = generate_nonce();
+        let cipher = cipher_for(pre_install_fallback_secret(), &nonce);
+        let ciphertext = cipher
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                b"gsk_pre_install_row".as_slice(),
+            )
+            .expect("encrypt");
+        let candidates = decryption_secrets(
+            Err(CryptoError::SecretUnavailable("no config dir".to_string())),
+            false,
+        );
+
+        let revealed =
+            decrypt_with_candidates(candidates, &nonce, ciphertext.as_slice()).expect("decrypt");
+
+        assert_eq!(revealed, "gsk_pre_install_row");
+    }
+
+    #[test]
+    fn reports_the_storage_error_when_no_derivation_opens_the_row() {
+        let nonce = generate_nonce();
+        let cipher = cipher_for(b"a secret no derivation holds", &nonce);
+        let ciphertext = cipher
+            .encrypt(XNonce::from_slice(&nonce), b"gsk_unknown".as_slice())
+            .expect("encrypt");
+        let candidates = decryption_secrets(
+            Err(CryptoError::SecretUnavailable("no config dir".to_string())),
+            false,
+        );
+
+        let error = decrypt_with_candidates(candidates, &nonce, ciphertext.as_slice())
+            .expect_err("nothing can read the row");
+
+        assert!(matches!(error, CryptoError::SecretUnavailable(_)));
+    }
+
+    #[test]
+    fn keeps_an_explicit_secret_fail_closed() {
+        let candidates = decryption_secrets(
+            Err(CryptoError::SecretUnavailable("no config dir".to_string())),
+            true,
+        );
+
+        assert!(candidates.secrets.is_empty());
+        assert!(candidates.storage_error.is_some());
+    }
+
+    #[test]
+    fn stores_no_ciphertext_for_an_empty_key_on_a_keyless_provider() {
+        let protected = protect_api_key_for_provider("ollama", "").expect("protect");
+
+        assert!(protected.salt_b64.is_empty());
+        assert!(protected.hash_b64.is_empty());
+        assert!(protected.ciphertext_b64.is_empty());
+        assert_eq!(protected.key_suffix, None);
+        let inspection = inspect_api_key_credential(
+            "ollama",
+            &protected.salt_b64,
+            &protected.ciphertext_b64,
+            None,
+            None,
+        );
+        assert_eq!(inspection.status, ApiKeyCredentialStatus::Usable);
+    }
+
+    #[test]
+    fn still_encrypts_an_empty_key_for_a_provider_that_requires_one() {
+        let protected = protect_api_key_for_provider("openai", "").expect("protect");
+
+        assert!(!protected.ciphertext_b64.is_empty());
+        assert!(!protected.salt_b64.is_empty());
     }
 
     #[test]
