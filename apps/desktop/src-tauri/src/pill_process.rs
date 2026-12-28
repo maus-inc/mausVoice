@@ -351,10 +351,12 @@ impl PillProcess {
     /// Write one frame of state the pill draws, keeping the newest frame for
     /// `key` when the pill is not reading.
     ///
-    /// A write that times out having sent nothing leaves the pipe framed, so the
-    /// frame is intact and the pill is still alive. It is replayed when the pipe
-    /// drains, which is the only way a phase that ends a recording reaches the
-    /// pill after the last frame the app sends.
+    /// `Ok` means the frame reaches the pill, either now or when the pipe
+    /// drains: a frame a busy pipe refused is the newest state for its key, and
+    /// the retry thread owns its delivery from that point. A caller reports
+    /// success on `Ok`, so a busy pipe must not read as a failed choice the user
+    /// made. `Err` means the frame cannot be delivered at all, because the
+    /// channel is closed.
     pub fn send_state(&self, message: &str, key: &'static str) -> Result<(), String> {
         self.send_with(message, Some(key))
     }
@@ -375,16 +377,22 @@ impl PillProcess {
         let written = self
             .pipe
             .write_record(&mut stdin, message, self.pipe.budget_until(deadline));
-        if let Some(key) = key {
-            match &written {
-                Ok(()) => self.clear_retained(key),
-                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                    self.retain_until_delivered(key, message);
+        match written {
+            Ok(()) => {
+                if let Some(key) = key {
+                    self.clear_retained(key);
                 }
-                Err(_) => {}
+                Ok(())
             }
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => match key {
+                Some(key) => {
+                    self.retain_until_delivered(key, message);
+                    Ok(())
+                }
+                None => Err(format!("failed to write to pill process: {error}")),
+            },
+            Err(error) => Err(format!("failed to write to pill process: {error}")),
         }
-        written.map_err(|err| format!("failed to write to pill process: {err}"))
     }
 
     fn drain_retained(&self, stdin: &mut Option<ChildStdin>, deadline: Instant) {
@@ -430,6 +438,11 @@ impl PillProcess {
         }
         frame.extend_from_slice(msg.as_bytes());
         frame.push(b'\n');
+        // The delimiter this frame may have to close counts against the atomic
+        // size, or the write could land part way.
+        if frame.len() >= libc::PIPE_BUF {
+            return Err("pill level frame exceeds PIPE_BUF".into());
+        }
         let mut guard = match self.pipe.stdin.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::WouldBlock) => return Ok(()),
@@ -3301,7 +3314,9 @@ mod pill_publish_tests {
         }
 
         let phase = r#"{"type":"phase","phase":"idle","seq":1}"#;
-        assert!(process.0.send_state(phase, "phase").is_err());
+        // A busy pipe is not a failed choice: the frame is the newest state for
+        // its key and the retry thread owns it, so the caller is told it stands.
+        assert!(process.0.send_state(phase, "phase").is_ok());
         assert_eq!(
             retained_message(&process.0, "phase").as_deref(),
             Some(phase),
@@ -3371,7 +3386,7 @@ mod pill_publish_tests {
         // The last bytes, so even the phase record cannot be written.
         while process.0.send("{}").is_ok() {}
         let idle = r#"{"type":"phase","phase":"idle","seq":7}"#;
-        assert!(process.0.send_state(idle, "phase").is_err());
+        assert!(process.0.send_state(idle, "phase").is_ok());
         assert_eq!(retained_message(&process.0, "phase").as_deref(), Some(idle));
 
         // No send follows. The reader must still see the phase once the child
@@ -3422,11 +3437,11 @@ mod pill_publish_tests {
         let process = stalled_process();
         let phase = r#"{"type":"phase","phase":"recording","seq":1}"#;
         let preference = r#"{"type":"boundary_deformation","enabled":true}"#;
-        assert!(process.0.send_state(phase, "phase").is_err());
+        assert!(process.0.send_state(phase, "phase").is_ok());
         assert!(process
             .0
             .send_state(preference, "boundary_deformation")
-            .is_err());
+            .is_ok());
         assert_eq!(
             retained_message(&process.0, "phase").as_deref(),
             Some(phase)
@@ -3455,6 +3470,25 @@ mod pill_publish_tests {
         assert!(
             process.0.pipe.retained.lock().unwrap().is_empty(),
             "a command or a terminal outcome must never be replayed"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_closed_channel_fails_a_state_frame_instead_of_retaining_it() {
+        // The other half of the contract: a frame is reported as delivered
+        // because a retry will carry it, so a channel that can carry nothing has
+        // to fail loudly or the caller would tell the user a choice stands when
+        // it was dropped.
+        let process = stalled_process();
+        *process.0.pipe.stdin.lock().unwrap() = None;
+        assert!(process
+            .0
+            .send_state(r#"{"type":"phase","phase":"idle"}"#, "phase")
+            .is_err());
+        assert!(
+            process.0.pipe.retained.lock().unwrap().is_empty(),
+            "a frame the channel cannot carry must not be kept for a retry"
         );
     }
 

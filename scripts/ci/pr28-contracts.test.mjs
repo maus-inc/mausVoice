@@ -4937,7 +4937,10 @@ describe("native gesture adapter contracts", () => {
       /set_edit_text/,
     );
     // Pill choices are sent while the delivery lock is held. On Unix a stalled pill
-    // must fail within a budget instead of holding that lock for ever.
+    // must fail within a budget instead of holding that lock for ever, and a state
+    // frame the busy pipe refused is kept per key for a retry rather than reported
+    // as a choice the user lost. Levels keep their own try-write path, so a 60 Hz
+    // stream can never queue behind a stalled one.
     const pillProcessSource = readRaw(
       "apps/desktop/src-tauri/src/pill_process.rs",
     );
@@ -4947,7 +4950,19 @@ describe("native gesture adapter contracts", () => {
     );
     assert.match(
       pillProcessSource,
-      /#\[cfg\(unix\)\]\s*let budget = if self\.stalled\.load\(Ordering::Relaxed\) \{\s*Duration::ZERO\s*\} else \{\s*PILL_WRITE_BUDGET\s*\};\s*#\[cfg\(unix\)\]\s*let written\s*=\s*rust_pill_shared::ipc::write_complete_line_within\(\s*&mut stdin,\s*msg\.as_bytes\(\),\s*budget,?\s*\);/,
+      /rust_pill_shared::ipc::write_complete_line_within\(\s*stdin,\s*message\.as_bytes\(\),\s*budget,\s*&mut torn,\s*\)/,
+    );
+    assert.match(
+      pillProcessSource,
+      /Err\(error\) if error\.kind\(\) == std::io::ErrorKind::TimedOut => match key \{\s*Some\(key\) => \{\s*self\.retain_until_delivered\(key, message\);\s*Ok\(\(\)\)/,
+    );
+    assert.match(pillProcessSource, /self\.pipe\.stdin\.try_lock\(\)/);
+    // A zero budget is a try, and the only try that cannot tear a record is one
+    // the pipe takes whole, so a record over PIPE_BUF is reported busy instead.
+    const ipcSource = readRaw("packages/rust_pill_shared/src/ipc.rs");
+    assert.match(
+      ipcSource,
+      /if budget\.is_zero\(\) && frame\.len\(\) as u64 > libc::PIPE_BUF as u64 \{/,
     );
     // Closing a confirmed assistant session clears its unsent draft. An editor
     // invalidation only hides the control and must keep the draft.
@@ -5070,7 +5085,7 @@ describe("native gesture adapter contracts", () => {
     for (const [name, message] of [
       [
         "pillProcess",
-        /pill\.send\(&crate::pill_preferences::boundary_deformation_message\(/,
+        /pill\.send_state\(\s*&crate::pill_preferences::boundary_deformation_message\(/,
       ],
       [
         "macOverlay",
@@ -5096,7 +5111,7 @@ describe("native gesture adapter contracts", () => {
       [
         "pillProcess",
         "pub fn notify_pill_loading_indicator<",
-        /pill\.send\(&crate::pill_preferences::loading_indicator_message\(style\)\)/,
+        /pill\.send_state\(\s*&crate::pill_preferences::loading_indicator_message\(style\),\s*"loading_indicator",?\s*\)/,
       ],
       [
         "macOverlay",
