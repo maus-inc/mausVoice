@@ -160,6 +160,25 @@ describe("custom streaming configuration", () => {
     );
   });
 
+  it("rejects a credential pasted into an ordinary header or query value", () => {
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        headers: { "X-Trace": "sk-live-abc123" },
+      }),
+    ).toContain(
+      "The X-Trace header value looks like a credential. Configure it through the Authentication section.",
+    );
+    expect(
+      validateCustomWebSocketConfig({
+        ...config(),
+        queryParams: { trace: "ghp_exampletoken" },
+      }),
+    ).toContain(
+      "A query parameter value looks like a credential. Configure it through the Authentication section.",
+    );
+  });
+
   it("rejects access-key names outside encrypted auth", () => {
     for (const name of [
       "X-Customer-Access-Key",

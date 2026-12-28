@@ -91,6 +91,32 @@ const isCredentialHeader = (name: string): boolean =>
   CREDENTIAL_HEADERS.has(name.toLowerCase()) || hasCredentialSegment(name);
 const isCredentialQueryKey = (name: string): boolean =>
   CREDENTIAL_QUERY_KEYS.has(name.toLowerCase()) || hasCredentialSegment(name);
+
+// The key-name checks stop a credential from being stored under an
+// authentication-shaped name. These catch the other half: a secret pasted into
+// an ordinary header or query value. The static configuration is stored without
+// the API-key encryption, so a value that looks like a token must be refused
+// here instead of being persisted in plaintext.
+const CREDENTIAL_VALUE_PREFIXES = [
+  "sk-",
+  "sk_live_",
+  "sk_test_",
+  "ghp_",
+  "gho_",
+  "ghs_",
+  "github_pat_",
+  "xoxb-",
+  "xoxp-",
+  "AKIA",
+  "AIza",
+  "-----BEGIN",
+  "Bearer ",
+  "Basic ",
+];
+const looksLikeCredentialValue = (value: string): boolean => {
+  const trimmed = value.trim();
+  return CREDENTIAL_VALUE_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+};
 const TEMPLATE_VARIABLES = new Set([
   "model",
   "language",
@@ -563,6 +589,11 @@ const validateQueryParams = (
       "Configure authentication query parameters through the Authentication section.",
     );
   }
+  if (Object.values(config.queryParams).some(looksLikeCredentialValue)) {
+    issues.push(
+      "A query parameter value looks like a credential. Configure it through the Authentication section.",
+    );
+  }
 };
 
 const validateHeader = (key: string): string | null => {
@@ -637,6 +668,11 @@ const validateHeaders = (
     if (nameIssue) issues.push(nameIssue);
     if (!isValidHeaderValue(value)) {
       issues.push(`The ${key} header value contains unsupported characters.`);
+    }
+    if (looksLikeCredentialValue(value)) {
+      issues.push(
+        `The ${key} header value looks like a credential. Configure it through the Authentication section.`,
+      );
     }
   }
 };
