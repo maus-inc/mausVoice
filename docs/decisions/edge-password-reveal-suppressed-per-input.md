@@ -50,11 +50,12 @@ preview app (`pnpm --filter @maus-inc/preview dev`, route
   `aria-label` between `Show password` and `Hide password`.
 
 Windows WebView2 was unverified at first, because the Arena agent sandbox has no
-Windows host and nothing in this repository drove a WebView2 UI. That gap is now
-closed by `scripts/verify/webview2/Program.cs` and the `Verify WebView2 password
-reveal` workflow. The probe hosts the built preview app in the real WebView2
-runtime on `windows-2022`, maps `apps/preview/dist` to the virtual host
-`https://mausvoice.preview/`, and measures the field with the suppression on and
+Windows host and nothing in this repository drove a WebView2 UI. That gap was
+closed at the time by `scripts/verify/webview2/Program.cs` and the `Verify
+WebView2 password reveal` workflow, both since removed (see the correction at the
+end). The probe hosted the built preview app in the real WebView2 runtime on
+`windows-2022`, mapped `apps/preview/dist` to the virtual host
+`https://mausvoice.preview/`, and measured the field with the suppression on and
 off. Run 51525463262 on head `bd0937d` reported:
 
 - `webview2-runtime: 131.0.2903.86`, user agent
@@ -92,17 +93,12 @@ reveal and the second glyph could not appear.
 
 The jsdom test stays as the cheap regression guard, because it fails when the
 selector is widened or dropped. It does not replace the engine runs, so a future
-change to the field should repeat the WebView2 probe with
-`gh workflow run verify-webview2.yml` and inspect the uploaded captures.
+change to the field has to repeat the engine measurement on a Windows host.
 
-The WebView2 probe needs the whole workspace built, because the preview renders
+The WebView2 probe needed the whole workspace built, because the preview renders
 desktop components that import shared packages the preview does not declare.
-Serving the built folder from a virtual host avoids a server process, which the
+Serving the built folder from a virtual host avoided a server process, which the
 runner kills between steps.
-
-The probe runs on pull requests that touch the preview, the settings components
-or the workflow itself, so a change that drops or widens the selector fails on
-the platform the issue reports.
 
 ## What the probe asserts
 
@@ -137,3 +133,22 @@ characters in the field. All twelve checks passed.
 - Revealing the value changes 5269 pixels in the text area, so the probe proves
   the custom toggle does something visible rather than only flipping the input
   type.
+
+## Correction, 2026-12-28
+
+The probe and its workflow are deleted. `scripts/verify/webview2/` and
+`.github/workflows/verify-webview2.yml` no longer exist, so the two paragraphs
+above no longer describe anything a reader can run.
+
+The measurement they record still stands. Run `51525463262` on head `bd0937d`
+hosted the built preview in WebView2 `131.0.2903.86` and reported the values in
+the Decision section above. The workflow cost about 14 Windows runner jobs a
+day, each rebuilding the whole workspace, and it triggered on `theme.ts`,
+`styles/`, `apps/preview/` and the lockfile, so most pull requests paid for it.
+It never failed on an assertion in 389 runs. The assertion it guarded is scoped
+to `BackupPasswordField` and the jsdom test covers a widened or dropped
+selector, so the automatic Windows run was disproportionate to the risk.
+
+A future change to that field still needs a real WebView2 check. Do it by hand
+on a Windows host, or reinstate a probe scoped to
+`apps/desktop/src/components/settings/**` rather than to every style change.

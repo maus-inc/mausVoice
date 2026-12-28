@@ -42,12 +42,6 @@ dist
 apps/desktop/src/i18n/locales/.cache/
 apps/desktop/src-tauri/icons/nsis-sidebar.bmp
 apps/windows-installer/src-tauri/installer/mausVoice_Setup.exe
-# .NET build output for the WebView2 probe. `dotnet run --project
-# scripts/verify/webview2 -c Release` regenerates it, and the workflow uploads
-# its captures from bin/, so nothing under these two directories belongs in
-# version control.
-scripts/verify/webview2/bin/
-scripts/verify/webview2/obj/
 
 
 # Lockfiles (npm/yarn — we use pnpm)
