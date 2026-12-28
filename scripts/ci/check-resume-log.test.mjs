@@ -667,6 +667,39 @@ test("a dictation started after the resume names the microphone", () => {
   assert.equal(result.ok, true, JSON.stringify(result.problems));
 });
 
+test("a dictation between two episodes cannot answer for the last one", () => {
+  const log = [
+    episode({ number: 1, signals: "apm_resume" }),
+    line("audio", "started on device 'Studio Mic'"),
+    episode({ number: 2, signals: "apm_resume" }),
+  ].join("\n");
+  const result = checkResumeLog(parseResumeLog(log), {
+    expectedEpisodes: 2,
+    expectDeviceAfterEpisode: true,
+  });
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.problems.map((problem) => problem.rule),
+    ["device-not-named-after-episode"],
+  );
+});
+
+test("a dictation after the last of two episodes names the microphone", () => {
+  const log = [
+    episode({ number: 1, signals: "apm_resume" }),
+    line("audio", "started on device 'Studio Mic'"),
+    episode({ number: 2, signals: "apm_resume" }),
+    line("audio", "started on device 'Studio Mic' on the held stream"),
+  ].join("\n");
+  const result = checkResumeLog(parseResumeLog(log), {
+    expectedEpisodes: 2,
+    expectDeviceAfterEpisode: true,
+  });
+
+  assert.equal(result.ok, true, JSON.stringify(result.problems));
+});
+
 test("the microphone rule stays off for scenarios that do not ask for it", () => {
   const result = checkResumeLog(parseResumeLog(episode({})));
 

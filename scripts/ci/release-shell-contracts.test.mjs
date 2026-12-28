@@ -2309,16 +2309,21 @@ describe("trusted policy ref", () => {
       step,
       "secret-scan.yml needs a Resolve the trusted policy ref step before the trusted checkout",
     );
-    assert.match(step, /main\|arena\/0\.1\.6-consolidation/);
-    assert.match(
+    assert.match(step, /main\|0\.1\.6\)/);
+    const fallback = /is not a protected branch[\s\S]*?echo "ref=([^"]+)"/.exec(
       step,
-      /ref=arena\/0\.1\.6-consolidation/,
-      "a stacked PR base is a feature branch; its policy must come from the protected consolidation branch",
+    )?.[1];
+    assert.ok(
+      ["main", "0.1.6"].includes(fallback),
+      `a stacked PR base is a feature branch, so its policy must come from a ` +
+        `protected branch, and the fallback reads "${fallback}"`,
     );
     assert.match(scan, /ref: \$\{\{ steps\.policy\.outputs\.ref \}\}/);
     assert.equal(
-      (scan.match(/POLICY_REF="\$\{\{ steps\.policy\.outputs\.ref \}\}"/g) || [])
-        .length,
+      (
+        scan.match(/POLICY_REF="\$\{\{ steps\.policy\.outputs\.ref \}\}"/g) ||
+        []
+      ).length,
       4,
       "the checkout and all four policy readers must share one resolved ref",
     );

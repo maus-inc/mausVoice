@@ -2820,6 +2820,14 @@ mod cpal_impl {
             trace.mark(AudioStartupStage::StreamReused);
             trace.mark(AudioStartupStage::StreamStarted);
 
+            // The cold path names its device after the sink starts, and a resume
+            // investigation reads that line to learn which microphone served the
+            // press. A reused stream has to name it too, or the held path is the
+            // one case with no device in the log.
+            log::info!(
+                "started on device '{}' on the held stream",
+                warm.device_label
+            );
             let (buffer, seed_len) = warm.sink.start_recording_trimmed(
                 level_emitter,
                 chunk_emitter,

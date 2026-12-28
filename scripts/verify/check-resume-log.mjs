@@ -76,6 +76,7 @@ const openEpisode = (state, match, line) => {
     lines: [line],
   };
   state.episodes.push(state.open);
+  state.afterEpisodes = [];
 };
 
 const closeEpisode = (state, match, line) => {
@@ -134,8 +135,9 @@ const applyLine = (state, line) => {
  * A line that belongs to no episode is kept in `outside`, because the pill
  * restart and the device warning are logged by their own modules and the
  * checks look for them inside the episode that caused them. `afterEpisodes`
- * holds only the ones that arrived once an episode had finished, which is what
- * separates what a person did after a resume from what they did before it.
+ * holds only the ones that arrived after the last episode finished, which is
+ * what separates what a person did after the final resume from what they did
+ * before it or between two episodes.
  */
 export function parseResumeLog(text) {
   const state = { episodes: [], outside: [], afterEpisodes: [], open: null };

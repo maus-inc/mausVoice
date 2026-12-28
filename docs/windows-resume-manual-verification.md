@@ -249,10 +249,12 @@ scenario.
    start and stop a dictation. Expect `audio=ok` when a stream was held (enable the
    keep-ready setting and dictate once before sleeping) and `audio=skipped` with
    `no capture stream is held` when none was. Either way the dictation you start after
-   the resume logs `started on device '<name>'`, and that name has to match the
+   the resume logs `started on device '<name>'`, as `started on device '<name>' on the
+   held stream` when the keep-ready hold served it, and that name has to match the
    microphone the log named before the sleep. The checker fails the scenario with
-   `device-not-named-after-episode` when no dictation follows the resume, because a
-   line from before the sleep would not show that the microphone survived it.
+   `device-not-named-after-episode` when no dictation follows the last episode, because
+   a line from before the sleep, or from between two episodes, would not show that the
+   microphone survived the last resume.
 10. **Resume after the device changed.** Enable the keep-ready setting and dictate once,
     so a stream is held on the microphone you picked. Note its name. Sleep. While
     suspended, unplug that microphone, and leave the second microphone connected.
@@ -369,8 +371,9 @@ Scenario 9 has no `audio=ok` expectation, because the audio step reports `skippe
 stream was held, and that is a healthy resume. Run it with the keep-ready hold on and a
 dictation before sleeping if you want the step to report `ok`. Either way it requires a
 dictation after the resume, because `started on device '<name>'` is the only line that
-names the microphone in the `skipped` case, and the checker fails with
-`device-not-named-after-episode` when that line is missing. Scenario 10 needs the audio
+names the microphone in the `skipped` case, and a held stream adds `on the held stream`
+to it. The checker fails with `device-not-named-after-episode` when that line is missing
+after the last episode. Scenario 10 needs the audio
 step to fail with `no input device` and a warning naming the device before it, so an
 audio failure for another reason, such as a busy device, does not pass it.
 
