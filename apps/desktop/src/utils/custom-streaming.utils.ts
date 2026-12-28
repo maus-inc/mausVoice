@@ -400,10 +400,11 @@ const joinResponseChunks = (
   return bytes;
 };
 
-const readBoundedJsonResponse = async (
+export const readBoundedJsonResponse = async (
   response: Response,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<unknown> => {
+  const abortSignal = signal ?? new AbortController().signal;
   const contentLength = response.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_JSON_BYTES) {
     cancelResponseBody(response);
@@ -411,7 +412,7 @@ const readBoundedJsonResponse = async (
   }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Token endpoint returned invalid JSON.");
-  const { chunks, byteLength } = await readBoundedChunks(reader, signal);
+  const { chunks, byteLength } = await readBoundedChunks(reader, abortSignal);
   const body = new TextDecoder().decode(joinResponseChunks(chunks, byteLength));
   try {
     return JSON.parse(body) as unknown;

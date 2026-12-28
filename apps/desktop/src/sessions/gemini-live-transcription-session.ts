@@ -4,6 +4,7 @@ import {
 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
+import { readBoundedJsonResponse } from "../utils/custom-streaming.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
@@ -97,7 +98,10 @@ const getEphemeralToken = async (
       `Gemini Live credential request failed (${response.status})`,
     );
   }
-  const result = (await response.json()) as GeminiTokenResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal,
+  )) as GeminiTokenResponse;
   if (
     typeof result.name !== "string" ||
     result.name.trim().length === 0 ||

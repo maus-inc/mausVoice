@@ -1,6 +1,7 @@
 import { convertFloat32ToPCM16 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
+import { readBoundedJsonResponse } from "../utils/custom-streaming.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
 import { createAudioChunkPump } from "../utils/audio-chunking.utils";
@@ -65,7 +66,10 @@ const getTemporaryApiKey = async (
   if (!response.ok) {
     throw new Error(`Soniox credential request failed (${response.status})`);
   }
-  const result = (await response.json()) as SonioxTokenResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal,
+  )) as SonioxTokenResponse;
   if (
     typeof result.api_key !== "string" ||
     !result.api_key.trim() ||

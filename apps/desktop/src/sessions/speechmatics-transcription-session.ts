@@ -1,6 +1,7 @@
 import { convertFloat32ToPCM16 } from "@maus-inc/voice-ai";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
+import { readBoundedJsonResponse } from "../utils/custom-streaming.utils";
 import { toSpeechmaticsLanguageCode } from "../utils/speechmatics.utils";
 import { secureFetch } from "../utils/secure-fetch.utils";
 import { loadMyEffectiveDictationLanguage } from "../utils/user.utils";
@@ -64,7 +65,10 @@ const requestTemporaryKey = async (
       `Speechmatics credential request failed (${response.status})`,
     );
   }
-  const payload = (await response.json()) as TemporaryKeyResponse;
+  const payload = (await readBoundedJsonResponse(
+    response,
+    signal,
+  )) as TemporaryKeyResponse;
   if (
     typeof payload.key_value !== "string" ||
     !payload.key_value.trim() ||

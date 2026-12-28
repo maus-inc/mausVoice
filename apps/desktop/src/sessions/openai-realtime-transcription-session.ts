@@ -19,6 +19,7 @@ import { getStartupAbortReason } from "./provider-startup.utils";
 import { NativeWebSocketAdapter } from "./native-websocket-adapter";
 import {
   buildOpenAIRealtimeConnectArgs,
+  readBoundedJsonResponse,
   type StreamingTemplateContext,
 } from "../utils/custom-streaming.utils";
 
@@ -141,7 +142,10 @@ const getOpenAIClientSecret = async (
       `OpenAI Realtime credential request failed (${response.status})`,
     );
   }
-  const result = (await response.json()) as OpenAIClientSecretResponse;
+  const result = (await readBoundedJsonResponse(
+    response,
+    signal,
+  )) as OpenAIClientSecretResponse;
   return validateOpenAIClientSecret(result);
 };
 
