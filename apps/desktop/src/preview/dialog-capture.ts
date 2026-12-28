@@ -250,6 +250,11 @@ const openers: Record<string, () => void> = {
       draft.settings.createBackupDialogOpen = true;
     });
   },
+  audio: () => {
+    produceAppState((draft) => {
+      draft.settings.audioDialogOpen = true;
+    });
+  },
   "tone-create": () => {
     produceAppState((draft) => {
       draft.toneEditor = {

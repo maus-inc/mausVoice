@@ -2,7 +2,7 @@
 
 This is the per-instance interaction audit the overlay queue lacked. The seven round
 tables below hold 86 rows and 85 unique instance ids, because `dictation-language` is
-driven in two rounds. Every row carries a dark frame and a light frame, and the 318
+driven in two rounds. Every row carries a dark frame and a light frame, and the 327
 relative links in this record resolve to files in the tree. A status-only trigger that
 renders no overlay, `system-terms`, is recorded in the accessibility section rather
 than in a table. The composition of each round is in its section heading.
@@ -701,7 +701,7 @@ Six results that the frames and the tree record:
 The same packaged run then pressed the row that opens each dialog, captured the
 frame, and read the AT-SPI tree while the dialog was on screen. Every frame from that
 run is a root capture of a window at 0,0 at 1500 by 1100, checked by trimming the
-frame against black before it was kept. The eight light frames taken later on the
+frame against black before it was kept. The ten light frames taken later on the
 simulated desktop are the exception and are described below. Four frames from the first pass failed that check
 because the window sat at 729,450 at 772 by 651, and were captured again. The window
 drifted to 730,450 at full size once more later in the run, which put a capture
@@ -717,20 +717,24 @@ components against the fake bridge, and each dialog was opened from its own pane
 clicking the row that opens it: `Hands-free voice activation` then `Configure`,
 `Start phrase` for the expanded row, `Keyboard shortcuts`, `Style hotkeys`,
 `Multi-device` then `Import invite`, `Configure input permissions` on the System
-pane, `Create a backup` and `Restore from a backup`. Frames were taken with
+pane, `Create a backup` and `Restore from a backup`. `Audio` and `Assistant mode`
+come from their openers, `audio` and `agent-mode`, added for the same reason. Frames were taken with
 `Emulation.setDeviceMetricsOverride` at 1280 by 860 with `deviceScaleFactor: 2` and
 `Page.captureScreenshot` in `webp` at quality 90, after the document reported
-`colorScheme: light` and the dialog was on screen. The `create-backup` opener in
-`src/preview/dialog-capture.ts` was added for this pass. Seven of the eight frames
-show a state their dark frame also shows. The eighth, Create a backup, shows the
-first step, because its later steps run against a file the preview does not have.
-Restore from a backup shows the step its dark `restore-backup-dark.webp` frame
-shows, the empty first step.
+`colorScheme: light` and the dialog was on screen. The `create-backup` and `audio` openers in
+`src/preview/dialog-capture.ts` were added for these passes. Nine of the ten frames
+show a state their dark frame also shows, down to the toggle and slider values: the
+Audio frame carries `Interaction feedback` off, `Pill click volume` at 0.35 and
+`Dim audio while dictating` at 1.0, and the Assistant mode frame carries the tab on
+`Off`, both toggles off and `Done`. The tenth, Create a backup, shows the first step,
+because its later steps run against a file the preview does not have. Restore from a
+backup shows the step its dark `restore-backup-dark.webp` frame shows, the empty
+first step.
 
 | Dialog | Controls the runtime exposes | Frames |
 | --- | --- | --- |
 | Microphone settings | combo `Microphone`, `Refresh devices`, toggles `Keep the microphone ready` and `Stay ready after a dictation`, slider `Audio kept before the press` at 0.5, `Record` which becomes `Finish` while capturing, `Play` disabled until a clip exists, `Close`, `Save changes` disabled with no pending change | [idle](../assets/437-runtime-audit/settings/native-microphone-dark.webp), [recording](../assets/437-runtime-audit/settings/native-microphone-recording-dark.webp), [recorded](../assets/437-runtime-audit/settings/native-microphone-recorded-dark.webp), [playing](../assets/437-runtime-audit/settings/native-microphone-playing-dark.webp), [tone](../assets/437-runtime-audit/settings/native-microphone-tone-dark.webp), [light](../assets/437-runtime-audit/settings/light-microphone.webp) |
-| Audio | toggle `Interaction feedback`, sliders `Pill click volume` at 0.35 and `Dim audio while dictating` at 1.0, two `Close` controls, one in the header and one in the footer | [dark](../assets/437-runtime-audit/settings/native-audio-dark.webp) |
+| Audio | toggle `Interaction feedback`, sliders `Pill click volume` at 0.35 and `Dim audio while dictating` at 1.0, two `Close` controls, one in the header and one in the footer | [dark](../assets/437-runtime-audit/settings/native-audio-dark.webp), [light](../assets/437-runtime-audit/settings/light-audio.webp) |
 | Voice activation | rows `Start phrase` ("Hey Maus") and `Stop phrase` ("Stop listening"), toggles `Hands-free voice activation` and `Keep recordings on this device`, `Done` | [dark](../assets/437-runtime-audit/settings/native-handsfree-configure-dark.webp), [light](../assets/437-runtime-audit/settings/light-voice-activation.webp) |
 | Voice activation, phrase expanded | entry `Start phrase`, `Test`, `Record phrase` | [dark](../assets/437-runtime-audit/settings/native-voice-activation-phrase-dark.webp), [light](../assets/437-runtime-audit/settings/light-voice-activation-phrase.webp) |
 | Text insertion options | combos `Default insertion method` reading `Paste (clipboard)` and `Default paste binding` reading `Default (Shift+Insert)`, empty state "No apps registered yet. Start dictating in an app and it will appear here.", `Close` | [dark](../assets/437-runtime-audit/settings/native-text-insertion-dark.webp), [method menu](../assets/437-runtime-audit/settings/native-text-insertion-menu-dark.webp), [simulated typing](../assets/437-runtime-audit/settings/native-text-insertion-simulated-dark.webp), [light](../assets/437-runtime-audit/settings/light-text-insertion.webp) |
@@ -738,7 +742,7 @@ shows, the empty first step.
 | Style hotkeys | 14 entries named `Shortcut for <style>` covering Polished, Verbatim, Email, Chat, Formal, Prompt, Bullets, Concise, Notes and the five local styles, `Cancel`, `Save` | [dark](../assets/437-runtime-audit/settings/native-style-hotkeys-dark.webp), [one field mid-edit](../assets/437-runtime-audit/settings/native-style-hotkeys-typed-dark.webp), [light](../assets/437-runtime-audit/settings/light-style-hotkeys.webp) |
 | Diagnostics | `Open logs folder`, two paragraphs on what the bundle includes, sections `Version` (0.1.6), `User` (`local-user-id`), `Processing` (transcription local, post processing none, agent mode none, styling mode manual), `Close`, `Download` | [dark](../assets/437-runtime-audit/settings/native-diagnostics-dark.webp), [light](../assets/437-runtime-audit/settings/light-diagnostics.webp) |
 | AI post processing | empty state "No API keys yet", `Add API key`, then the form with `Key name`, `Provider`, `API key`, and per provider `Base URL`, `API key (optional)` and `Include /v1 path` with `About the /v1 path setting`, mode tabs `API`, `Local`, `Off` | [empty](../assets/437-runtime-audit/settings/native-add-api-key-card-dark.webp), [form](../assets/437-runtime-audit/settings/native-add-api-key-dark.webp), [provider menu](../assets/437-runtime-audit/settings/native-add-api-key-providers-dark.webp), [Ollama](../assets/437-runtime-audit/settings/native-add-api-key-ollama-dark.webp), [OpenAI Compatible](../assets/437-runtime-audit/settings/native-add-api-key-openai-compatible-dark.webp), [Local tab](../assets/437-runtime-audit/settings/native-add-api-key-api-tab-dark.webp), [light empty](../assets/437-runtime-audit/settings/light-add-api-key-card.webp), [light form](../assets/437-runtime-audit/settings/light-add-api-key-form.webp) |
-| Assistant mode | entry `Assistant hotkey`, toggles `Assistant mode` and `Power mode`, `Done`, and the nested `Enable power mode?` confirmation | [dark](../assets/437-runtime-audit/settings/native-assistant-mode-dark.webp), [power confirmation](../assets/437-runtime-audit/settings/native-assistant-power-mode-dark.webp), [light power confirmation](../assets/437-runtime-audit/settings/light-power-mode.webp) |
+| Assistant mode | entry `Assistant hotkey`, toggles `Assistant mode` and `Power mode`, `Done`, and the nested `Enable power mode?` confirmation | [dark](../assets/437-runtime-audit/settings/native-assistant-mode-dark.webp), [power confirmation](../assets/437-runtime-audit/settings/native-assistant-power-mode-dark.webp), [light](../assets/437-runtime-audit/settings/light-assistant-mode.webp), [light power confirmation](../assets/437-runtime-audit/settings/light-power-mode.webp) |
 | Join the beta channel | `Cancel`, `Join beta`, opened by the `Beta` tab of `Update channel` | [dark](../assets/437-runtime-audit/settings/native-update-channel-beta-confirm-dark.webp), [light](../assets/437-runtime-audit/settings/light-beta-confirm.webp) |
 | Multi-device | toggles `Receive from another device` and `Send to another device`, `Copy invite`, `Import invite`, `Start receiver automatically`, `Receiver port` with `Apply`, `Device ID`, `Connect address`, `Shared secret`, `Add device`, `Close` | [dark](../assets/437-runtime-audit/settings/native-multi-device-dark.webp), [receiver on](../assets/437-runtime-audit/settings/native-multi-device-receive-dark.webp), [both on](../assets/437-runtime-audit/settings/native-multi-device-both-dark.webp), [send blocked](../assets/437-runtime-audit/settings/native-multi-device-send-blocked-dark.webp), [light](../assets/437-runtime-audit/settings/light-multi-device.webp) |
 | Add trusted device | entries `Name`, `Device ID`, `Receiver address`, `Shared secret`, combo `Role` and combo `Platform`, `Cancel`, `Save`, and the validation message the empty save draws | [form](../assets/437-runtime-audit/settings/native-multi-device-add-device-dark.webp), [invalid save](../assets/437-runtime-audit/settings/native-add-device-invalid-dark.webp), [light invalid save](../assets/437-runtime-audit/settings/light-add-device-invalid.webp) |
@@ -819,13 +823,17 @@ The frames and the tree record these results:
   above, byte for byte, but neither was executed. Linux is the only platform with a
   packaged run.
 - The WebDriver suite. `tauri-driver` and `WebKitWebDriver` are not installed.
-- All sixteen dialogs now have a light frame. Eight were taken in the packaged
-  window after the theme menu switched it to `Light`, which is nine frames because
-  AI post processing has an empty state and a form. The other eight were taken on
-  the simulated desktop, described above, at 1280 by 860 and 2x. The light frames
-  of Create a backup and Restore from a backup show the first step only, because the
-  progress, review and restoring steps need a backup file the preview does not have.
-  Those later steps remain dark only.
+- All sixteen dialogs now have a light frame, and every row of the seven tables
+  carries one beside its dark frames. Nine frames came from the packaged window
+  after the theme menu switched it to `Light`. They cover seven dialogs, because AI
+  post processing has an empty state and a form, and the Assistant mode frame there
+  is its nested power confirmation rather than the dialog. The other ten frames were
+  taken on the simulated desktop, described above, at 1280 by 860 and 2x. They cover
+  the nine dialogs the packaged run left without a light dialog frame, and the tenth
+  is the phrase-expanded state of voice activation. The light frames of Create a
+  backup and Restore from a backup show the first step only, because the progress,
+  review and restoring steps need a backup file the preview does not have. Those
+  later steps remain dark only.
 - The app window vanished once mid-run. `/tmp/app.log` records
   `Unhandled rejection: window.destroy not allowed. Permissions associated with this
   command: core:window:allow-destroy` at 19:51:17 and the X root was black from then
