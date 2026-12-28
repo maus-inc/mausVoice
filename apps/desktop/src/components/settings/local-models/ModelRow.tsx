@@ -26,6 +26,35 @@ import {
   type LocalModelCatalogueEntry,
 } from "./model-catalogue";
 
+const statusColor = (
+  failure: string | null,
+  kind: LocalModelPresentation["kind"],
+): string => {
+  if (failure) {
+    return "error.main";
+  }
+  return kind === "paused" ? "warning.main" : "text.secondary";
+};
+
+const formatTransferBytes = (
+  progress: ModelDownloadProgress | null,
+  intl: IntlShape,
+): string | null => {
+  if (progress?.totalBytes != null) {
+    return intl.formatMessage(
+      { defaultMessage: "{downloaded} of {total}" },
+      {
+        downloaded: formatSize(progress.downloadedBytes),
+        total: formatSize(progress.totalBytes),
+      },
+    );
+  }
+  if (progress && progress.downloadedBytes > 0) {
+    return formatSize(progress.downloadedBytes);
+  }
+  return null;
+};
+
 const ProgressLine = ({
   progress,
   label,
@@ -36,18 +65,7 @@ const ProgressLine = ({
   paused: boolean;
 }) => {
   const intl = useIntl();
-  const bytes =
-    progress?.totalBytes != null
-      ? intl.formatMessage(
-          { defaultMessage: "{downloaded} of {total}" },
-          {
-            downloaded: formatSize(progress.downloadedBytes),
-            total: formatSize(progress.totalBytes),
-          },
-        )
-      : progress && progress.downloadedBytes > 0
-        ? formatSize(progress.downloadedBytes)
-        : null;
+  const bytes = formatTransferBytes(progress, intl);
 
   return (
     <Stack spacing={0.5}>
@@ -184,6 +202,18 @@ const fitNote = (fit: ModelFit | null): React.ReactNode => {
   return null;
 };
 
+const renderDownloadLabel = (
+  kind: LocalModelPresentation["kind"],
+): React.ReactNode => {
+  if (kind === "download-failed") {
+    return <FormattedMessage defaultMessage="Retry" />;
+  }
+  if (kind === "validation-failed") {
+    return <FormattedMessage defaultMessage="Download again" />;
+  }
+  return <FormattedMessage defaultMessage="Download" />;
+};
+
 const failureMessage = (
   presentation: LocalModelPresentation,
 ): string | null => {
@@ -235,14 +265,7 @@ const renderActions = ({
 > & { intl: IntlShape }): React.ReactNode => {
   const model = entry.id;
   const modelName = intl.formatMessage(entry.name);
-  const downloadLabel =
-    presentation.kind === "download-failed" ? (
-      <FormattedMessage defaultMessage="Retry" />
-    ) : presentation.kind === "validation-failed" ? (
-      <FormattedMessage defaultMessage="Download again" />
-    ) : (
-      <FormattedMessage defaultMessage="Download" />
-    );
+  const downloadLabel = renderDownloadLabel(presentation.kind);
   const downloadAction = (
     <Button
       size="small"
@@ -499,11 +522,7 @@ export const ModelRow = ({
         <Typography
           variant="caption"
           sx={{
-            color: failure
-              ? "error.main"
-              : presentation.kind === "paused"
-                ? "warning.main"
-                : "text.secondary",
+            color: statusColor(failure, presentation.kind),
           }}
         >
           {status}

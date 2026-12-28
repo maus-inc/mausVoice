@@ -115,6 +115,59 @@ export const isValidationRuntimeUnavailable = (
 const isConfirmedReady = (status: ModelStatusState | null): boolean =>
   Boolean(status?.downloaded && status.checked && status.valid);
 
+const resolveTransferPresentation = (
+  download: ModelDownloadState,
+): LocalModelPresentation | null => {
+  switch (download.status) {
+    case "pending":
+      return { kind: "pending" };
+    case "running":
+      return { kind: "downloading", progress: toDownloadProgress(download) };
+    case "paused":
+      return { kind: "paused", progress: toDownloadProgress(download) };
+    case "completed":
+      // The job finished writing bytes; the runtime has not confirmed the
+      // artifact yet. This is its own state, not "Downloaded".
+      return { kind: "verifying", cause: "download" };
+    case "failed":
+      return { kind: "download-failed", message: download.error };
+    case "canceled":
+      // A cancelled attempt leaves nothing behind; the status decides.
+      return null;
+  }
+};
+
+const resolveStatusPresentation = (
+  status: ModelStatusState,
+  active: boolean,
+): LocalModelPresentation => {
+  if (!status.downloaded) {
+    // No artifact on disk, and the latest job failed. The backend keeps that
+    // error after the job is gone, so the failure survives a dialog reopen.
+    return status.validationError
+      ? { kind: "download-failed", message: status.validationError }
+      : { kind: "not-installed" };
+  }
+
+  if (!status.checked) {
+    // A timeout is not a failure. The load keeps running, so the row shows
+    // verification instead of a verdict.
+    return status.validationError
+      ? { kind: "verifying", cause: "validation" }
+      : { kind: "unchecked" };
+  }
+
+  if (status.valid) {
+    return { kind: "ready", active };
+  }
+
+  return {
+    kind: "validation-failed",
+    message: status.validationError,
+    runtimeUnavailable: isValidationRuntimeUnavailable(status.validationError),
+  };
+};
+
 export const resolveLocalModelPresentation = (
   input: LocalModelPresentationInput,
 ): LocalModelPresentation => {
@@ -132,22 +185,9 @@ export const resolveLocalModelPresentation = (
   }
 
   if (download) {
-    switch (download.status) {
-      case "pending":
-        return { kind: "pending" };
-      case "running":
-        return { kind: "downloading", progress: toDownloadProgress(download) };
-      case "paused":
-        return { kind: "paused", progress: toDownloadProgress(download) };
-      case "completed":
-        // The job finished writing bytes; the runtime has not confirmed the
-        // artifact yet. This is its own state, not "Downloaded".
-        return { kind: "verifying", cause: "download" };
-      case "failed":
-        return { kind: "download-failed", message: download.error };
-      case "canceled":
-        // A cancelled attempt leaves nothing behind; the status below decides.
-        break;
+    const transfer = resolveTransferPresentation(download);
+    if (transfer) {
+      return transfer;
     }
   }
 
@@ -159,33 +199,7 @@ export const resolveLocalModelPresentation = (
     return statusesLoaded ? { kind: "not-installed" } : { kind: "unknown" };
   }
 
-  if (status.downloaded) {
-    if (!status.checked) {
-      // A timeout is not a failure. The load keeps running, so the row shows
-      // verification instead of a verdict.
-      return status.validationError
-        ? { kind: "verifying", cause: "validation" }
-        : { kind: "unchecked" };
-    }
-    if (status.valid) {
-      return { kind: "ready", active: input.active };
-    }
-    return {
-      kind: "validation-failed",
-      message: status.validationError,
-      runtimeUnavailable: isValidationRuntimeUnavailable(
-        status.validationError,
-      ),
-    };
-  }
-
-  if (status.validationError) {
-    // No artifact on disk, and the latest job failed. The backend keeps that
-    // error after the job is gone, so the failure survives a dialog reopen.
-    return { kind: "download-failed", message: status.validationError };
-  }
-
-  return { kind: "not-installed" };
+  return resolveStatusPresentation(status, input.active);
 };
 
 /**
