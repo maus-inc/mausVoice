@@ -89,7 +89,7 @@ The window is a flat canvas with two chrome surfaces on it. The routed content a
 - `raisedEdge` casts the rail onto the canvas beside it. It is skewed sideways on purpose: a symmetrical shadow makes a rail look like it is hovering in the middle of the window.
 - In dark, that cast does almost nothing. A near-black canvas swallows a black shadow, so the rail separates on its hairline and on the wash being one tier lighter than `level0`. If dark separation ever reads as too weak, raise the wash alpha before reaching for a stronger shadow.
 - The rail is flush against the window's left edge, square there and rounded on its right. It draws a hairline only on that right edge: the other three run into the window frame or into bare canvas, where a 1px line has nothing to separate.
-- Corner radius 16 for the rail, against 14 for cards inside it, and 12 for the caption buttons.
+- Corner radius 16 for the rail and 14 for cards inside it. Caption cells have no radius at all; they are full-height squares against the window edge.
 
 ## Scrolling
 
@@ -103,24 +103,28 @@ The window does not scroll. The document clips itself in `MuiCssBaseline`, `AppV
 
 ## Window controls
 
-The Windows and Linux caption buttons are three square targets inset from the bar edges, not three flush strips, so the bar's own material is visible between them and against the window edge. That is what separates a control cluster from a row of divider lines. Geometry lives in `titleBarGeometry.ts`, which the resize grips also read, so the cluster and the grips cannot disagree.
+The three caption cells sit flush against each other and against the window's right edge, each a square as tall as the bar. `titleBarGeometry.ts` holds that geometry and the resize grips read the same module, so the cluster and the grips cannot disagree. The approved Windows reference fixes the layout: no gap between cells, no inset from the edge, no rounding, so a hover fill reaches the window edge and the cluster reads as part of the chrome.
 
-- Hover and press are neutral for all three, close included. `captionButtonHover` and `captionButtonActive` in `palette.ts` hold the values. A red close button advertises a destructive action, and this window intercepts `CloseRequested` to hide to tray, so nothing is discarded. Do not reintroduce a danger fill here; `error.main` stays for actions that actually destroy data.
-- Each button rests at `captionButtonRestOpacity` with its glyph at `captionButtonGlyph`, and hover and press both clear that per-button dim. The cluster's separate focus dim rides the wrapper, so the two multiply: a hovered button on an unfocused window renders at the focus dim, not at full. That is intended, since a hovered button in a window the user has stepped away from should not out-shine the ones beside it. A cluster that vanished entirely would take the only visible cue that the window has controls.
-- Transitions read `var(--duration-fast)` rather than a literal, so the cluster follows the same clock as the rest of the chrome and drops to 1ms under `prefers-reduced-motion`.
-- Press scales the target to 0.95 and ramps the fill, rather than swapping in a gradient.
-- The maximize glyph is a single wide rounded rectangle in both window states. Swapping to an overlapping restore pair mid-gesture reads as a different control, and the pair needs more width than the box it stands for, so it sits off-centre in a square target. The accessible name still changes between Maximize and Restore.
-- `-webkit-corner-smoothing: 60%` keeps the rounded corners from being shaved flat by the compositor on a translucent target. It lives on `.caption-button` in `styles/caption.css`, not in the component's `sx`, because MUI's style system drops properties it does not recognise. It is a no-op on non-Chromium engines.
+- Only Windows paints cells. macOS keeps the operating system's traffic lights over a reserved leading inset, and Linux hands the frame to the desktop environment, so neither bar draws window controls.
+- Hover and press fill the whole cell. Minimize and maximize take the neutral wash from `captionButtonHover` and `captionButtonActive` in `palette.ts`. Close takes the platform red from `captionCloseHover` with a white glyph, which is what the reference draws and what the native Windows close button does. The window still intercepts `CloseRequested` and hides to tray, so the red is the platform's own language and not a claim that closing discards data.
+- Cells rest transparent, with the glyph at `captionButtonGlyph` and the focus dim on the wrapper. A hovered cell on an unfocused window renders at the focus dim, not at full.
+- Transitions read `var(--duration-fast)`, so the cluster follows the chrome clock and drops to 1ms under `prefers-reduced-motion`.
+- No transform is animated. A scaled glyph is resampled, and resampling is what makes a 2px stroke look soft at the moment it moves.
+- Glyphs are SVG paths in `CaptionGlyphs.tsx` rather than icon components, because the 16px box, the 2px stroke and the whole-pixel edges are what keep them sharp at 100% display scaling. The cross is smaller than the maximize outline, as the reference draws it.
+- The maximize glyph is a single wide rounded rectangle in both window states. Swapping to a restore pair mid-gesture reads as a different control, and the pair needs more width than the box it stands for. The accessible name still changes between Maximize and Restore.
+- Windows 11 shows the Snap Layouts flyout for the window that answers `WM_NCHITTEST` with `HTMAXBUTTON`. WebView2 answers for the pixels it covers, so `platform::window_chrome` parents a transparent native child window over the maximize cell and returns that code for it. The renderer reports the cell's rectangle through `window_chrome_set_maximize_hit_rect`, because the cell is laid out by the bar's flex row and a second copy of that arithmetic in Rust goes stale as soon as the bar is restyled. While the overlay owns the cell, hover, press and click arrive as events from the overlay instead of as DOM events, which is what `useNativeCaptionButton` bridges.
 
 ## Custom chrome
 
-- Frameless custom `TitleBar` (drag region + window controls), height 40px, all geometry in `titleBarGeometry.ts`. macOS gets traffic lights on the left; Windows and Linux get caption buttons on the right.
-- Traffic lights keep a 12px painted dot inside a 24px hit box. WCAG 2.2 SC 2.5.8 measures the clickable box, not the glyph. Do not flatten them into uniform dots.
-- The close button tints like its neighbours. `captionButtonHover` and `captionButtonActive` in `palette.ts` hold the values, and the glyph keeps its resting colour. The main window intercepts `CloseRequested` and hides to tray, so closing discards nothing and a destructive fill is a false signal.
-- `decorations: false` also removes the OS resize border, so `WindowResizeHandles` supplies eight invisible edge/corner grips that hand the gesture back to the window manager. With right-side caption buttons the East grip starts below the caption row and NorthEast is a `CORNER`-wide strip inside the top `EDGE` band, so diagonal resize stays reachable without reaching into the button body.
+- The `TitleBar` is the app's header at 40px, with all geometry in `titleBarGeometry.ts`. It is frameless only on Windows, where it also carries the drag surface and the window controls. `tauri.macos.conf.json` sets `titleBarStyle: Overlay` so AppKit draws the traffic lights over the bar's leading inset, and `tauri.linux.conf.json` turns decorations back on so the desktop environment draws the frame.
+- The renderer never paints traffic lights. `MAC_TRAFFIC_LIGHT_INSET` reserves the space for the native ones and mirrors `trafficLightPosition` in `tauri.macos.conf.json`, and `scripts/ci/tauri-window-config.test.mjs` fails if the two drift apart. The inset is wider than the three native lights so the theme toggle never lands underneath one.
+- The close cell takes the red hover and a white glyph, as described under window controls. The main window intercepts `CloseRequested` and hides to tray, so the red is the platform's own close-button language rather than a claim that data is discarded.
+- `decorations: false` on Windows also removes the OS resize border, so `WindowResizeHandles` supplies eight invisible edge/corner grips that hand the gesture back to the window manager. The East strip starts at `CORNER` from the top, so the whole right edge resizes alongside the caption cells, and NorthEast is a `CORNER` by `CORNER` square over the close cell's corner, so a diagonal drag from the corner works instead of sliding along a 4px strip.
+- The main window's `minWidth` stays at 800 logical pixels, and that limit is the reason Snap Layouts is only available for zones at least that wide. Microsoft asks for a minimum of at most 500 effective pixels so the narrower zones accept the window, and this shell cannot go there yet: `apps/desktop/src/components/dashboard/DashboardPage.tsx` hides the sidebar below MUI's `sm` breakpoint and nothing replaces it, so a 500 pixel window would have no way to reach Settings. The renderer does hold at 500 and 330 in both themes, so the missing piece is a compact navigation surface rather than the content layout. `scripts/ci/tauri-window-config.test.mjs` and `apps/desktop/src/tauri-conf.test.ts` both fail below 600, and the second one also fails if the wordmark would hide at the shipped minimum. Do not claim full Snap Layout compatibility while the minimum is above 500.
 - Every window command used by the chrome (`start-dragging`, `start-resize-dragging`, `minimize`, `maximize`, `unmaximize`, `close`) must be listed in `src-tauri/capabilities/default.json`; `core:window:default` grants none of them and the controls fail silently without them.
-- Chrome glyphs are lucide nodes rendered through `MorphNavIcon` (`snappy` spring) so state swaps morph instead of cutting.
-- Known Tauri limitation: with `decorations: false` the window cannot be dragged while unfocused (`tauri-apps/tauri#4316`).
+- The three cells label themselves with the platform's own tooltip, and on Windows 11 the maximize cell cannot: the native overlay that shows the Snap Layouts flyout owns the pointer, so the cell opens a MUI tooltip from the overlay's hover event instead. The other two cells keep the `title` attribute.
+- Chrome glyphs are the SVG paths in `CaptionGlyphs.tsx`. They do not morph: a window control that animates between two shapes reads as an unfinished gesture while the window is moving.
+- Known Tauri limitation: with `decorations: false` the window cannot be dragged while unfocused (`tauri-apps/tauri#4316`). It applies to Windows, which is now the only platform that ships frameless.
 
 ## Toasts
 
@@ -236,7 +240,10 @@ choice below names what it rules out.
 ## Icons
 
 - lucide (stroke 1.9) is the only icon family. MUI icons only inside sanctioned
-  third-party mockups (TutorialForm). Chrome glyphs morph via MorphNavIcon.
+  third-party mockups (TutorialForm). Window caption glyphs are the one
+  exception: they are SVG paths in `CaptionGlyphs.tsx`, because a caption glyph
+  needs a whole-pixel stroke on a 16px grid and an icon component cannot
+  guarantee that.
 - Third-party provider marks are the exception, and only for identity: each
   provider's own artwork in its published colours, from
   `src/assets/provider-logos/`, via `ProviderLogo`. Never recoloured, never

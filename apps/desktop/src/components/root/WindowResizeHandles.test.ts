@@ -1,130 +1,64 @@
 import { describe, expect, it } from "vitest";
 import {
-  CAPTION_CLUSTER_PAD_RIGHT,
-  captionButtonSize,
-  captionClusterWidth,
+  CAPTION_CELL_SIZE,
   CORNER,
   EDGE,
-  hasRightCaptionButtons,
   TITLE_BAR_HEIGHT,
+  titleBarChrome,
 } from "./titleBarGeometry";
 import { getGrips } from "./WindowResizeHandles";
 
 const WINDOW = { width: 1000, height: 700 };
-/**
- * Height of the top frame band. On Windows/Linux this band is intentionally a
- * resize target across the caption buttons (like a native Windows frame's top
- * border); everything below it must belong to the buttons. See getGrips.
- */
 const FRAME = EDGE;
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 
+const startEdge = (
+  start: number | undefined,
+  end: number | undefined,
+  size: number | undefined,
+  extent: number,
+): number => start ?? extent - (end ?? 0) - (size ?? 0);
+
+const endEdge = (
+  start: number,
+  size: number | undefined,
+  end: number | undefined,
+  extent: number,
+): number => (size !== undefined ? start + size : extent - (end ?? 0));
+
 const toRect = (p: Record<string, number>): Rect => {
-  const left = p.left ?? WINDOW.width - (p.right ?? 0) - (p.width ?? 0);
-  const top = p.top ?? WINDOW.height - (p.bottom ?? 0) - (p.height ?? 0);
-  const right =
-    p.width !== undefined ? left + p.width : WINDOW.width - (p.right ?? 0);
-  const bottom =
-    p.height !== undefined ? top + p.height : WINDOW.height - (p.bottom ?? 0);
-  return { left, top, right, bottom };
+  const left = startEdge(p.left, p.right, p.width, WINDOW.width);
+  const top = startEdge(p.top, p.bottom, p.height, WINDOW.height);
+  return {
+    left,
+    top,
+    right: endEdge(left, p.width, p.right, WINDOW.width),
+    bottom: endEdge(top, p.height, p.bottom, WINDOW.height),
+  };
 };
 
-const overlaps = (a: Rect, b: Rect) =>
-  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-
-const gripRect = (grips: ReturnType<typeof getGrips>, direction: string) => {
-  const grip = grips.find((g) => g.direction === direction);
+const gripRect = (direction: string) => {
+  const grip = getGrips().find((g) => g.direction === direction);
   if (!grip) throw new Error(`Expected a grip for direction "${direction}"`);
   return toRect(grip.position);
 };
 
-describe("hasRightCaptionButtons", () => {
+describe("which platforms get explicit resize grips", () => {
   it.each([
     ["windows", true],
-    ["linux", true],
-    ["macos", false],
     ["unknown", true],
+    ["macos", false],
+    ["linux", false],
   ] as const)("%s -> %s", (platform, expected) => {
-    expect(hasRightCaptionButtons(platform)).toBe(expected);
+    expect(titleBarChrome(platform).resizeGrips).toBe(expected);
   });
 });
 
-describe("getGrips with right-side caption buttons (Windows/Linux)", () => {
-  const grips = getGrips(true);
-
-  it("leave the close button clickable below the top frame row", () => {
-    // Geometry comes from titleBarGeometry, the same source TitleBar uses, so
-    // resizing the caption buttons moves this guard with them. The cluster is
-    // three inset squares plus gaps and trailing padding, so the close button
-    // stops short of the window edge by that trailing padding.
-    const clickable: Rect = {
-      left: WINDOW.width - CAPTION_CLUSTER_PAD_RIGHT - captionButtonSize(false),
-      top: FRAME,
-      right: WINDOW.width,
-      bottom: TITLE_BAR_HEIGHT,
-    };
-    for (const grip of grips) {
-      expect(overlaps(toRect(grip.position), clickable), grip.direction).toBe(
-        false,
-      );
-    }
-  });
-
-  it("keeps every grip over the caption row inside the top frame band", () => {
-    // The row spans the whole bar. Its buttons are centred inside it by CSS, so
-    // pinning a vertical position here would only add a second copy of that
-    // rule for the assertion to drift from.
-    const captionRow: Rect = {
-      left: WINDOW.width - captionClusterWidth(false),
-      top: 0,
-      right: WINDOW.width,
-      bottom: TITLE_BAR_HEIGHT,
-    };
-    for (const grip of grips) {
-      const rect = toRect(grip.position);
-      if (!overlaps(rect, captionRow)) continue;
-      expect(rect.bottom, grip.direction).toBeLessThanOrEqual(FRAME);
-    }
-  });
-
-  it("keeps top-right diagonal resize acquirable along the top edge", () => {
-    const rect = gripRect(grips, "NorthEast");
-    // A frame-sized square is too small to hit reliably; the strip spans the
-    // full corner width (derived from the shared constant, not a literal).
-    expect(rect.right - rect.left).toBe(CORNER);
-    expect(rect.right).toBe(WINDOW.width);
-    expect(rect.top).toBe(0);
-  });
-
-  it("starts the East grip directly below the caption row", () => {
-    expect(gripRect(grips, "East").top).toBe(TITLE_BAR_HEIGHT);
-  });
-});
-
-describe("getGrips without right-side caption buttons (macOS)", () => {
-  const grips = getGrips(false);
-
-  it("keeps the full right edge resizable", () => {
-    const east = gripRect(grips, "East");
-    const northEast = gripRect(grips, "NorthEast");
-    // East picks up exactly where the NorthEast corner ends: no dead band.
-    expect(east.top).toBe(northEast.bottom);
-    expect(east.top).toBeLessThan(TITLE_BAR_HEIGHT);
-  });
-
-  it("keeps the regular square NorthEast corner", () => {
-    const rect = gripRect(grips, "NorthEast");
-    expect(rect.right - rect.left).toBe(CORNER);
-    expect(rect.bottom - rect.top).toBe(CORNER);
-  });
-});
-
-it.each([true, false])(
-  "covers every edge and corner (right captions: %s)",
-  (rightCaptions) => {
+describe("grip layout", () => {
+  it("covers every edge and corner exactly once", () => {
     expect(
-      getGrips(rightCaptions)
+      getGrips()
         .map((g) => g.direction)
         .sort(),
     ).toEqual(
@@ -139,5 +73,63 @@ it.each([true, false])(
         "West",
       ].sort(),
     );
-  },
-);
+  });
+
+  it("keeps the whole right edge resizable, including alongside the caption cells", () => {
+    const east = gripRect("East");
+    const northEast = gripRect("NorthEast");
+    // East picks up exactly where the NorthEast corner ends: no dead band, and
+    // the strip reaches the top of the window rather than stopping below the
+    // bar, which is what a native frame does.
+    expect(east.top).toBe(northEast.bottom);
+    expect(east.top).toBeLessThan(TITLE_BAR_HEIGHT);
+    expect(northEast.top).toBe(0);
+    expect(northEast.right).toBe(WINDOW.width);
+  });
+
+  it("gives the top-right corner a square diagonal target", () => {
+    const rect = gripRect("NorthEast");
+    expect(rect.right - rect.left).toBe(CORNER);
+    expect(rect.bottom - rect.top).toBe(CORNER);
+  });
+
+  it("keeps every grip inside the frame thickness except the corner squares", () => {
+    for (const grip of getGrips()) {
+      const rect = toRect(grip.position);
+      const width = rect.right - rect.left;
+      const height = rect.bottom - rect.top;
+      if (
+        grip.direction.includes("North") ||
+        grip.direction.includes("South")
+      ) {
+        expect(height, grip.direction).toBe(
+          grip.direction.length > 5 ? CORNER : FRAME,
+        );
+      }
+      if (grip.direction.includes("East") || grip.direction.includes("West")) {
+        expect(width, grip.direction).toBe(
+          grip.direction.length > 4 ? CORNER : FRAME,
+        );
+      }
+    }
+  });
+
+  it("leaves the centre of the close cell reachable", () => {
+    // The corner square covers the top-right CORNER of the close cell, which is
+    // the same corner a native frame gives to the diagonal resize, and the East
+    // strip covers the outer EDGE pixels. The middle of the cell must still
+    // reach the button, or the control would be unusable from its own centre.
+    const centreX = WINDOW.width - CAPTION_CELL_SIZE / 2;
+    const centreY = TITLE_BAR_HEIGHT / 2;
+    const covering = getGrips()
+      .map((grip) => toRect(grip.position))
+      .filter(
+        (rect) =>
+          centreX > rect.left &&
+          centreX < rect.right &&
+          centreY > rect.top &&
+          centreY < rect.bottom,
+      );
+    expect(covering).toEqual([]);
+  });
+});
