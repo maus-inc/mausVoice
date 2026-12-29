@@ -352,6 +352,32 @@ describe("persistence across recordings", () => {
   });
 });
 
+describe("a choice the live selection has superseded", () => {
+  it("is dropped before an app style is adopted, so it cannot come back", async () => {
+    await applyWritingStyleSelection("email");
+    // A newer pick arrived by a route that does not own the marker, which is
+    // the state the resolver already classifies as stale.
+    produceAppState((draft) => {
+      const user = draft.userById[LOCAL_USER_ID];
+      if (user) user.selectedToneId = "default";
+    });
+
+    selectManualStyleNow("news", "adopted");
+
+    expect(getAppState().local.explicitManualStyleToneId).toBeNull();
+    expect(getAppState().local.adoptedManualStyleToneId).toBe("news");
+  });
+
+  it("survives an adoption while it still names the live selection", async () => {
+    await applyWritingStyleSelection("email");
+
+    selectManualStyleNow("news", "adopted");
+
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+    expect(getAppState().local.adoptedManualStyleToneId).toBe("news");
+  });
+});
+
 describe("automatic styling", () => {
   it("uses the app's style and leaves the manual selection alone", async () => {
     produceAppState((draft) => {

@@ -35,14 +35,25 @@ export const selectManualStyleNow = (
   produceAppState((draft) => {
     const user = getMyUser(draft);
     if (!user) return;
+    const previousLive = user.selectedToneId ?? null;
+    const previousAdopted = draft.local.adoptedManualStyleToneId;
+    // A marker that already stopped naming the live selection protects nothing.
+    // Adoption is the one write that can make such a marker name the live value
+    // again, because the resolver reads the adopted value as proof the choice
+    // still stands, so it is dropped here before the adoption is recorded.
+    const markerNamesLiveSelection =
+      draft.local.explicitManualStyleToneId !== null &&
+      (draft.local.explicitManualStyleToneId === previousLive ||
+        (previousAdopted !== null && previousLive === previousAdopted));
     user.selectedToneId = toneId;
     if (source === "explicit") {
       markExplicitManualStyleChoice(draft, getMyEffectiveUserId(draft), toneId);
       return;
     }
     // An app replacing the live selection says nothing about the person's
-    // choice elsewhere, so the marker and its per-app protection stay. Only
-    // the provenance of the selection moves.
+    // choice elsewhere, so a marker that still names the live selection and its
+    // per-app protection stay. Only the provenance of the selection moves.
+    if (!markerNamesLiveSelection) clearExplicitManualStyleMarker(draft);
     draft.local.adoptedManualStyleToneId = source === "adopted" ? toneId : null;
   }, lease);
 };
