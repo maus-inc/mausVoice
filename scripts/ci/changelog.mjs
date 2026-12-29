@@ -33,6 +33,11 @@ export const DEFAULT_CHANGELOG_PATH = path.resolve(
 const ENTRY_HEADING =
   /^ {0,3}##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
 const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
+const HEADING_ONLY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const DETAILS_OPEN_TAG = /<details\b/gi;
+const DETAILS_CLOSE_TAG = /<\/details\s*>/gi;
+
+const countTags = (line, pattern) => (line.match(pattern) ?? []).length;
 
 export function normalizeVersionToken(token) {
   return String(token ?? "")
@@ -58,7 +63,9 @@ function parseEntryHeading(line) {
 
 function isClosingFence(line, { marker, length }) {
   const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-  return Boolean(match) && match[1].startsWith(marker) && match[1].length >= length;
+  return (
+    Boolean(match) && match[1].startsWith(marker) && match[1].length >= length
+  );
 }
 
 function advanceFence(line, fence) {
@@ -81,7 +88,13 @@ function startEntry(line, lineNumber) {
         "Expected '## [<version>] - <YYYY-MM-DD>'. Only release entries may use '##'.",
     );
   }
-  return { ...heading, body: [], line: lineNumber };
+  return {
+    ...heading,
+    body: [],
+    line: lineNumber,
+    detailsDepth: 0,
+    hasContent: false,
+  };
 }
 
 function assertUniqueVersions(entries) {
@@ -98,11 +111,49 @@ function assertUniqueVersions(entries) {
   }
 }
 
+const addContent = (entry, line) => {
+  if (!entry) return;
+  entry.body.push(line);
+  if (line.trim()) entry.hasContent = true;
+};
+
+const addNoteLine = (entry, line, lineNumber) => {
+  if (!entry) return;
+  entry.body.push(line);
+  if (line.trim() && !HEADING_ONLY.test(line)) entry.hasContent = true;
+  entry.detailsDepth +=
+    countTags(line, DETAILS_OPEN_TAG) - countTags(line, DETAILS_CLOSE_TAG);
+  if (entry.detailsDepth < 0) {
+    throw new Error(
+      `CHANGELOG.md:${lineNumber} closes a <details> block that entry ` +
+        `${entry.version} never opened.`,
+    );
+  }
+};
+
+const finishEntry = (entries, entry) => {
+  if (!entry) return;
+  if (entry.detailsDepth !== 0) {
+    throw new Error(
+      `CHANGELOG.md entry for ${entry.version} on line ${entry.line} has unbalanced ` +
+        "<details> tags. Open and close every block so the desktop notes are complete.",
+    );
+  }
+  entries.push({
+    version: entry.version,
+    date: entry.date,
+    notes: normalizeReleaseNotes(entry.body.join("\n")),
+    line: entry.line,
+    hasContent: entry.hasContent,
+  });
+};
+
 /**
  * Parses every version entry in a changelog.
  *
- * @throws when a level-two heading is not a valid entry or a version appears
- * twice, because either makes the release ambiguous.
+ * @throws when a level-two heading is not a valid entry, a version appears
+ * twice, a code fence is left open, details tags do not balance, because each
+ * makes the release ambiguous or the notes incomplete.
  */
 export function parseChangelog(markdown) {
   const lines = String(markdown ?? "")
@@ -110,34 +161,33 @@ export function parseChangelog(markdown) {
     .split("\n");
   const entries = [];
   let fence = null;
+  let fenceLine = 0;
   let current = null;
-
-  const finish = () => {
-    if (!current) return;
-    entries.push({
-      version: current.version,
-      date: current.date,
-      notes: normalizeReleaseNotes(current.body.join("\n")),
-      line: current.line,
-    });
-  };
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
+    const wasInFence = fence !== null;
     const state = advanceFence(line, fence);
     fence = state.fence;
+    if (fence && !wasInFence) fenceLine = index + 1;
     if (state.isCode || fence) {
-      if (current) current.body.push(line);
+      addContent(current, line);
       continue;
     }
     if (!LEVEL_TWO_HEADING.test(line)) {
-      if (current) current.body.push(line);
+      addNoteLine(current, line, index + 1);
       continue;
     }
-    finish();
+    finishEntry(entries, current);
     current = startEntry(line, index + 1);
   }
-  finish();
+  if (fence) {
+    throw new Error(
+      `CHANGELOG.md has an unclosed code fence that starts on line ${fenceLine}. ` +
+        "Close it before the file ends so the notes are read as written.",
+    );
+  }
+  finishEntry(entries, current);
   assertUniqueVersions(entries);
   return entries;
 }
@@ -163,7 +213,7 @@ export function extractReleaseNotes(markdown, version) {
         "section before publishing this release.",
     );
   }
-  if (!entry.notes) {
+  if (!entry.notes || !entry.hasContent) {
     throw new Error(
       `CHANGELOG.md entry for ${target} is empty. Add the user-facing notes before publishing.`,
     );

@@ -163,6 +163,44 @@ describe("changelog parsing", () => {
     assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
   });
 
+  it("rejects a fence that is still open at the end of the file", () => {
+    const markdown =
+      entry("0.1.6", "2026-12-28", ["```markdown", "unclosed"].join("\n")) +
+      entry("0.1.5", "2026-11-01", "Older.");
+    assert.throws(() => parseChangelog(markdown), /unclosed code fence/);
+  });
+
+  it("counts details tags only outside fenced code", () => {
+    const body = ["```html", "<details>", "```", "", "- Real change."].join(
+      "\n",
+    );
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
+  it("rejects an entry whose details blocks do not balance", () => {
+    const unclosed = entry(
+      "0.1.6",
+      "2026-12-28",
+      ["<details>", "<summary>More</summary>", "", "- Hidden."].join("\n"),
+    );
+    assert.throws(() => parseChangelog(unclosed), /unbalanced <details> tags/);
+    const strayClose = entry("0.1.6", "2026-12-28", "</details>");
+    assert.throws(() => parseChangelog(strayClose), /closes a <details> block/);
+  });
+
+  it("refuses to publish an entry that is only headings", () => {
+    const markdown = entry(
+      "0.1.6",
+      "2026-12-28",
+      ["### Added", "#### Fixed"].join("\n"),
+    );
+    assert.throws(
+      () => extractReleaseNotes(markdown, "0.1.6"),
+      /entry for 0\.1\.6 is empty/,
+    );
+  });
+
   it("keeps an empty entry parseable but refuses to publish it", () => {
     const markdown = entry("0.1.6", "2026-12-28", "");
     assert.equal(parseChangelog(markdown)[0].notes, "");
