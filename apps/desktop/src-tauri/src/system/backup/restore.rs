@@ -1209,7 +1209,7 @@ async fn install_staged_database(db_path: &Path, staged_db: &Path) -> BackupResu
         .ok_or_else(|| BackupError::Io("The database path has no parent folder.".to_string()))?;
     let staged = parent.join(format!(".restore-install-{}.tmp", std::process::id()));
     let outcome = stage_and_swap_database(db_path, staged_db, &staged).await;
-    let _ = std::fs::remove_file(&staged);
+    let _ = tokio::fs::remove_file(&staged).await;
     outcome
 }
 

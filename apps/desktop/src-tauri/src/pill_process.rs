@@ -3784,7 +3784,6 @@ mod pill_lifecycle_tests {
         let script = write_stand_in_pill("exec cat");
         let (mut child, mut stdin, stdout) =
             spawn_pill_child(&script, None).expect("spawn the stand-in pill");
-        let _ = std::fs::remove_file(&script);
 
         // Both directions travel the pipes this process holds. A frame written
         // on stdin is echoed on stdout, so neither channel is the terminal or
@@ -3803,6 +3802,7 @@ mod pill_lifecycle_tests {
         // the session that minted its ids.
         drop(stdin);
         let status = child.wait().expect("reap the stand-in pill");
+        let _ = std::fs::remove_file(&script);
         assert!(status.success(), "the child must end on EOF, got {status}");
         drop(reader);
     }
@@ -3819,7 +3819,6 @@ mod pill_lifecycle_tests {
         let script = write_stand_in_pill("exec cat");
         let (mut child, stdin, stdout) =
             spawn_pill_child(&script, None).expect("spawn the stand-in pill");
-        let _ = std::fs::remove_file(&script);
 
         let pid = child.id();
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))
@@ -3842,5 +3841,6 @@ mod pill_lifecycle_tests {
         drop(stdin);
         drop(stdout);
         let _ = child.wait();
+        let _ = std::fs::remove_file(&script);
     }
 }

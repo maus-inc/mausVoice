@@ -625,6 +625,141 @@ fn run_command_status(program: &str, args: &[&str]) -> Result<(), String> {
     }
 }
 
+fn remove_stale_kde_desktop_files(apps_dir: &Path) -> Result<bool, String> {
+    let mut changed = false;
+    let Ok(entries) = fs::read_dir(apps_dir) else {
+        return Ok(changed);
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if !(name.ends_with(".desktop")
+            && (name.starts_with(KDE_DESKTOP_PREFIX)
+                || name.starts_with(LEGACY_VOQILL_HOTKEY_PREFIX)))
+        {
+            continue;
+        }
+        match fs::remove_file(entry.path()) {
+            Ok(()) => changed = true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "Failed to remove a stale KDE desktop file: {error}"
+                ))
+            }
+        }
+    }
+    Ok(changed)
+}
+
+fn remove_legacy_kde_service_groups(kwriteconfig: &str, shortcuts_rc: &Path) {
+    let Ok(content) = fs::read_to_string(shortcuts_rc) else {
+        return;
+    };
+    for line in content.lines() {
+        if line.starts_with("[services][")
+            && line.ends_with(']')
+            && line.contains(KDE_DESKTOP_PREFIX)
+        {
+            // Extract the nested group name: [services][name.desktop] -> name.desktop
+            let inner = &line["[services][".len()..line.len() - 1];
+            let _ = Command::new(kwriteconfig)
+                .args(["--file", "kglobalshortcutsrc"])
+                .arg("--group")
+                .arg("services")
+                .arg("--group")
+                .arg(inner)
+                .args(["--key", "_launch", "--delete"])
+                .status();
+        }
+    }
+}
+
+fn write_kde_desktop_file(
+    apps_dir: &Path,
+    script_path: &Path,
+    binding: &CompositorBinding,
+    shortcut: &str,
+) -> Result<(String, bool), String> {
+    let desktop_name = format!(
+        "{KDE_DESKTOP_PREFIX}{}.desktop",
+        sanitize_action_for_path(&binding.action_name)
+    );
+    let friendly = format!("mausVoice {}", binding.action_name);
+    let desktop_path = apps_dir.join(&desktop_name);
+    let desktop_content = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name={friendly}\n\
+         Exec={script} {action}\n\
+         NoDisplay=true\n\
+         X-KDE-Shortcuts={shortcut}\n",
+        action = binding.action_name,
+        script = script_path.display(),
+    );
+    if fs::read_to_string(&desktop_path).ok().as_deref() == Some(desktop_content.as_str()) {
+        return Ok((desktop_name, false));
+    }
+    write_atomically(&desktop_path, desktop_content.as_bytes())
+        .map_err(|err| format!("Failed to write KDE desktop file: {err}"))?;
+    Ok((desktop_name, true))
+}
+
+fn register_kde_shortcut(
+    kwriteconfig: &str,
+    desktop_name: &str,
+    shortcut: &str,
+    action_name: &str,
+) -> Result<(), String> {
+    run_command_status(
+        kwriteconfig,
+        &[
+            "--file",
+            "kglobalshortcutsrc",
+            "--group",
+            "services",
+            "--group",
+            desktop_name,
+            "--key",
+            "_launch",
+            shortcut,
+        ],
+    )
+    .map_err(|err| format!("Failed to register the KDE shortcut for '{action_name}': {err}"))
+}
+
+fn rebuild_kde_sycoca(desktop_files_changed: bool) {
+    // Rebuild the sycoca cache only when the .desktop files actually changed.
+    // It indexes service directories, so a re-sync with identical bindings has
+    // nothing to rebuild and would otherwise stall the desktop for nothing.
+    if !desktop_files_changed {
+        return;
+    }
+    if Command::new("kbuildsycoca6")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_err()
+    {
+        let _ = Command::new("kbuildsycoca5")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+fn restart_kglobalaccel() {
+    // Restart kglobalaccel so it loads the new service shortcuts.
+    // It auto-relaunches via D-Bus activation on next use.
+    let _ = Command::new("kquitapp6")
+        .arg("kglobalaccel6")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), String> {
     let apps_dir = data_home().join("applications");
     fs::create_dir_all(&apps_dir)
@@ -633,50 +768,8 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
     let kwriteconfig = kwriteconfig_cmd();
     let shortcuts_rc = config_home().join("kglobalshortcutsrc");
 
-    let mut desktop_files_changed = false;
-
-    // Clean up legacy mausVoice desktop files and their [services] entries
-    if let Ok(entries) = fs::read_dir(&apps_dir) {
-        for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str() {
-                if name.ends_with(".desktop")
-                    && (name.starts_with(KDE_DESKTOP_PREFIX)
-                        || name.starts_with(LEGACY_VOQILL_HOTKEY_PREFIX))
-                {
-                    match fs::remove_file(entry.path()) {
-                        Ok(()) => desktop_files_changed = true,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => {
-                            return Err(format!(
-                                "Failed to remove a stale KDE desktop file: {error}"
-                            ))
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Remove old [services] groups from kglobalshortcutsrc
-    if let Ok(content) = fs::read_to_string(&shortcuts_rc) {
-        for line in content.lines() {
-            if line.starts_with("[services][")
-                && line.ends_with(']')
-                && line.contains(KDE_DESKTOP_PREFIX)
-            {
-                // Extract the nested group name: [services][name.desktop] -> name.desktop
-                let inner = &line["[services][".len()..line.len() - 1];
-                let _ = Command::new(kwriteconfig)
-                    .args(["--file", "kglobalshortcutsrc"])
-                    .arg("--group")
-                    .arg("services")
-                    .arg("--group")
-                    .arg(inner)
-                    .args(["--key", "_launch", "--delete"])
-                    .status();
-            }
-        }
-    }
+    let mut desktop_files_changed = remove_stale_kde_desktop_files(&apps_dir)?;
+    remove_legacy_kde_service_groups(kwriteconfig, &shortcuts_rc);
 
     let mut synced = 0;
     for binding in bindings {
@@ -691,81 +784,16 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
             continue;
         }
 
-        let kde_shortcut = keys_to_kde_binding(&binding.keys);
-        let desktop_name = format!(
-            "{KDE_DESKTOP_PREFIX}{}.desktop",
-            sanitize_action_for_path(&binding.action_name)
-        );
-        let friendly = format!("mausVoice {}", binding.action_name);
-
-        // Write .desktop file with X-KDE-Shortcuts so KDE recognises it
-        let desktop_path = apps_dir.join(&desktop_name);
-        let desktop_content = format!(
-            "[Desktop Entry]\n\
-             Type=Application\n\
-             Name={friendly}\n\
-             Exec={script} {action}\n\
-             NoDisplay=true\n\
-             X-KDE-Shortcuts={shortcut}\n",
-            action = binding.action_name,
-            script = script_path.display(),
-            shortcut = kde_shortcut,
-        );
-        if fs::read_to_string(&desktop_path).ok().as_deref() != Some(desktop_content.as_str()) {
-            write_atomically(&desktop_path, desktop_content.as_bytes())
-                .map_err(|err| format!("Failed to write KDE desktop file: {err}"))?;
-            desktop_files_changed = true;
-        }
-
-        // Register in [services] section of kglobalshortcutsrc. A non-zero exit
-        // wrote nothing, so it fails the sync instead of being counted.
-        run_command_status(
-            kwriteconfig,
-            &[
-                "--file",
-                "kglobalshortcutsrc",
-                "--group",
-                "services",
-                "--group",
-                desktop_name.as_str(),
-                "--key",
-                "_launch",
-                kde_shortcut.as_str(),
-            ],
-        )
-        .map_err(|err| {
-            format!(
-                "Failed to register the KDE shortcut for '{}': {err}",
-                binding.action_name
-            )
-        })?;
-
+        let shortcut = keys_to_kde_binding(&binding.keys);
+        let (desktop_name, changed) =
+            write_kde_desktop_file(&apps_dir, script_path, binding, &shortcut)?;
+        desktop_files_changed |= changed;
+        register_kde_shortcut(kwriteconfig, &desktop_name, &shortcut, &binding.action_name)?;
         synced += 1;
     }
 
-    // Rebuild the sycoca cache only when the .desktop files actually changed.
-    // It indexes service directories, so a re-sync with identical bindings has
-    // nothing to rebuild and would otherwise stall the desktop for nothing.
-    if desktop_files_changed
-        && Command::new("kbuildsycoca6")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_err()
-    {
-        let _ = Command::new("kbuildsycoca5")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-
-    // Restart kglobalaccel so it loads the new service shortcuts.
-    // It auto-relaunches via D-Bus activation on next use.
-    let _ = Command::new("kquitapp6")
-        .arg("kglobalaccel6")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    rebuild_kde_sycoca(desktop_files_changed);
+    restart_kglobalaccel();
 
     log::info!("Synced {synced} KDE compositor hotkeys");
     Ok(())
