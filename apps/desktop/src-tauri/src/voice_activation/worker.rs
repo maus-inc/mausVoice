@@ -932,6 +932,10 @@ impl Worker {
     /// recovery reopens or confirms the held stream and only counts when it
     /// delivers, so its count is the evidence that the earlier verdict is void.
     fn apply_capture_recovery(&mut self) {
+        // Asked on every iteration, not only while unavailable, because the
+        // count has to be consumed as it happens. A recovery recorded while the
+        // worker was armed, then a real microphone failure after it, would
+        // otherwise look like a fresh recovery and clear a genuine failure.
         let generation = self.recorder.capture_recovery_generation();
         if generation == self.capture_recovery_seen {
             return;
