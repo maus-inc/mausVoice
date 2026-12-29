@@ -1,11 +1,10 @@
-import { Globe, Trash2 } from "lucide-react";
+import { Globe, Minus } from "lucide-react";
 import { IconButton, Tooltip } from "@mui/material";
 import { FormattedMessage, useIntl } from "react-intl";
 
 /**
  * Global terms are organization-managed. The disabled badge is the only
- * control those rows get, which keeps the right-click menu in lockstep with
- * the inline surface.
+ * control those rows get.
  */
 export const DictionaryRowActions = ({
   isGlobal,
@@ -48,7 +47,7 @@ export const DictionaryRowActions = ({
       }}
       size="small"
     >
-      <Trash2 size={16} strokeWidth={1.9} />
+      <Minus size={16} strokeWidth={1.9} />
     </IconButton>
   );
 };
