@@ -1,4 +1,11 @@
-import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Collapse,
+  Stack,
+  Typography,
+  type Theme,
+} from "@mui/material";
 import {
   Check,
   Download,
@@ -706,6 +713,238 @@ const ModelRowSelectTarget = ({
   );
 };
 
+/** The row frame. Kept out of the component so the JSX stays one shape. */
+const rowFrameSx = (selectedRing: boolean, compact: boolean) => (t: Theme) => ({
+  border: 1,
+  borderColor: "divider",
+  borderRadius: 1,
+  overflow: "hidden",
+  containerType: "inline-size" as const,
+  px: 2,
+  py: compact ? 1 : 1.25,
+  transition: cssTransition("border-color"),
+  ...(selectedRing ? selectedOutlineSx(t) : null),
+});
+
+/** The muted line under a row: transfer bytes while moving, facts otherwise. */
+const rowDetail = (
+  entry: LocalModelCatalogueEntry,
+  presentation: LocalModelPresentation,
+  intl: IntlShape,
+  gpu: { gpuAvailable: boolean; gpuSelected: boolean },
+): string => {
+  const transfer = formatTransferBytes(rowFlags(presentation).progress, intl);
+  if (transfer) {
+    return transfer;
+  }
+  return [
+    intl.formatMessage(getModelAcceleration(entry, gpu)),
+    entry.runtimeLabel,
+    intl.formatMessage(entry.languages),
+  ].join(" · ");
+};
+
+/** The failure disclosure, or nothing when the row has not failed. */
+const ModelRowFailure = ({
+  failure,
+  id,
+  open,
+}: {
+  failure: string | null;
+  id: string;
+  open: boolean;
+}) => {
+  if (!failure) {
+    return null;
+  }
+  return (
+    <Box sx={{ color: "text.secondary", pl: 5.5 }}>
+      <ModelFailureMessage message={failure} id={id} open={open} />
+    </Box>
+  );
+};
+
+/**
+ * The two comparative columns. They drop out under a 700 px container, because
+ * a squeezed scale reads as a shorter bar rather than a smaller row.
+ */
+const ModelRowScales = ({
+  entry,
+  compact,
+}: {
+  entry: LocalModelCatalogueEntry;
+  compact: boolean;
+}) => {
+  const intl = useIntl();
+  if (compact) {
+    return null;
+  }
+  const description = intl.formatMessage({
+    defaultMessage:
+      "Relative ranking from each model's documented strengths. Not a benchmark.",
+  });
+  return (
+    <Stack
+      direction="row"
+      spacing={1.5}
+      sx={{
+        alignItems: "flex-end",
+        flexShrink: 0,
+        display: "none",
+        "@container (min-width: 700px)": { display: "flex" },
+      }}
+    >
+      <ModelScale
+        label={intl.formatMessage({ defaultMessage: "Speed" })}
+        value={entry.speed}
+        description={description}
+      />
+      <ModelScale
+        label={intl.formatMessage({ defaultMessage: "Accuracy" })}
+        value={entry.accuracy}
+        description={description}
+      />
+    </Stack>
+  );
+};
+
+/** The size slot and the per-model action buttons, at one fixed width. */
+const ModelRowControls = ({
+  compact,
+  name,
+  sizeLabel,
+  presentation,
+  progress,
+  showProgress,
+  actions,
+}: {
+  compact: boolean;
+  name: string;
+  sizeLabel: string;
+  presentation: LocalModelPresentation;
+  progress: ModelDownloadProgress | null;
+  showProgress: boolean;
+  actions: React.ReactNode;
+}) => {
+  const intl = useIntl();
+  return (
+    <Stack
+      direction="row"
+      spacing={1.5}
+      sx={{
+        alignItems: "center",
+        justifyContent: "flex-end",
+        flexShrink: 0,
+        ...(compact ? null : { width: CONTROLS_WIDTH }),
+      }}
+    >
+      {showProgress ? (
+        <ModelProgressRing
+          percent={progress?.percent ?? null}
+          label={intl.formatMessage(
+            { defaultMessage: "Download progress for {model}" },
+            { model: name },
+          )}
+          paused={presentation.kind === "paused"}
+        />
+      ) : (
+        <ModelSizeLabel label={sizeLabel} />
+      )}
+      <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
+        {actions}
+      </Stack>
+    </Stack>
+  );
+};
+
+/**
+ * Everything between the frame and the failure line. Separated from `ModelRow`
+ * so the frame owns the state and this owns the layout.
+ */
+const ModelRowContent = ({
+  entry,
+  presentation,
+  active,
+  fit,
+  recommended,
+  compact,
+  gpu,
+  failureOpen,
+  detailsId,
+  onToggleFailure,
+  onSelect,
+  actions,
+}: {
+  entry: LocalModelCatalogueEntry;
+  presentation: LocalModelPresentation;
+  active: boolean;
+  fit: ModelFit | null;
+  recommended: boolean;
+  compact: boolean;
+  gpu: { gpuAvailable: boolean; gpuSelected: boolean };
+  failureOpen: boolean;
+  detailsId: string;
+  onToggleFailure: () => void;
+  onSelect: (model: LocalWhisperModel) => void;
+  actions: React.ReactNode;
+}) => {
+  const intl = useIntl();
+  const { selectable, selectedRing, progress, showProgress } =
+    rowFlags(presentation);
+  const name = intl.formatMessage(entry.name);
+  const failure = failureMessage(presentation);
+  const showFailureToggle = Boolean(failure) && !selectable;
+
+  return (
+    <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+      <ModelMark family={entry.family} />
+
+      <ModelRowSelectTarget
+        selectable={selectable}
+        label={intl.formatMessage(
+          { defaultMessage: "Use {model}" },
+          { model: name },
+        )}
+        onSelect={() => onSelect(entry.id)}
+      >
+        <ModelRowIdentity
+          name={name}
+          description={intl.formatMessage(entry.description)}
+          detail={rowDetail(entry, presentation, intl, gpu)}
+          status={statusText(presentation, active)}
+          statusKind={presentation.kind}
+          failure={failure}
+          recommended={recommended}
+          selectedRing={selectedRing}
+          note={fitNote(fit)}
+          fitLevel={fit?.level}
+          trailing={
+            showFailureToggle ? (
+              <ModelFailureToggle
+                open={failureOpen}
+                onToggle={onToggleFailure}
+                id={detailsId}
+              />
+            ) : null
+          }
+        />
+      </ModelRowSelectTarget>
+
+      <ModelRowScales entry={entry} compact={compact} />
+
+      <ModelRowControls
+        compact={compact}
+        name={name}
+        sizeLabel={formatModelSize(entry.size, intl)}
+        presentation={presentation}
+        progress={progress}
+        showProgress={showProgress}
+        actions={actions}
+      />
+    </Stack>
+  );
+};
+
 export const ModelRow = ({
   entry,
   presentation,
@@ -725,10 +964,7 @@ export const ModelRow = ({
   const intl = useIntl();
   const detailsId = useId();
   const [failureOpen, setFailureOpen] = useState(false);
-  const { selectable, selectedRing, progress, showProgress, busy } =
-    rowFlags(presentation);
-
-  const name = intl.formatMessage(entry.name);
+  const { selectedRing, busy } = rowFlags(presentation);
   const actionContext: ActionContext = {
     entry,
     presentation,
@@ -740,136 +976,27 @@ export const ModelRow = ({
     intl,
   };
 
-  // A failing row is never selectable, so the toggle never nests inside the
-  // select button. The two are kept coupled here rather than relying on the
-  // presentation union to stay that way.
-  const failure = failureMessage(presentation);
-  const status = statusText(presentation, active);
-  const transferBytes = formatTransferBytes(progress, intl);
-  const detail =
-    transferBytes ??
-    [
-      intl.formatMessage(
-        getModelAcceleration(entry, { gpuAvailable, gpuSelected }),
-      ),
-      entry.runtimeLabel,
-      intl.formatMessage(entry.languages),
-    ].join(" · ");
-  const scaleDescription = intl.formatMessage({
-    defaultMessage:
-      "Relative ranking from each model's documented strengths. Not a benchmark.",
-  });
-
   return (
-    <Box
-      aria-busy={busy || undefined}
-      sx={(t) => ({
-        border: 1,
-        borderColor: "divider",
-        borderRadius: 1,
-        overflow: "hidden",
-        containerType: "inline-size",
-        px: 2,
-        py: compact ? 1 : 1.25,
-        transition: cssTransition("border-color"),
-        ...(selectedRing ? selectedOutlineSx(t) : null),
-      })}
-    >
-      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
-        <ModelMark family={entry.family} />
-
-        <ModelRowSelectTarget
-          selectable={selectable}
-          label={intl.formatMessage(
-            { defaultMessage: "Use {model}" },
-            { model: name },
-          )}
-          onSelect={() => onSelect(entry.id)}
-        >
-          <ModelRowIdentity
-            name={name}
-            description={intl.formatMessage(entry.description)}
-            detail={detail}
-            status={status}
-            statusKind={presentation.kind}
-            failure={failure}
-            recommended={recommended}
-            selectedRing={selectedRing}
-            note={fitNote(fit)}
-            fitLevel={fit?.level}
-            trailing={
-              failure && !selectable ? (
-                <ModelFailureToggle
-                  open={failureOpen}
-                  onToggle={() => setFailureOpen((value) => !value)}
-                  id={detailsId}
-                />
-              ) : null
-            }
-          />
-        </ModelRowSelectTarget>
-
-        {!compact && (
-          <Stack
-            direction="row"
-            spacing={1.5}
-            sx={{
-              alignItems: "flex-end",
-              flexShrink: 0,
-              display: "none",
-              "@container (min-width: 700px)": { display: "flex" },
-            }}
-          >
-            <ModelScale
-              label={intl.formatMessage({ defaultMessage: "Speed" })}
-              value={entry.speed}
-              description={scaleDescription}
-            />
-            <ModelScale
-              label={intl.formatMessage({ defaultMessage: "Accuracy" })}
-              value={entry.accuracy}
-              description={scaleDescription}
-            />
-          </Stack>
-        )}
-
-        <Stack
-          direction="row"
-          spacing={1.5}
-          sx={{
-            alignItems: "center",
-            justifyContent: "flex-end",
-            flexShrink: 0,
-            ...(compact ? null : { width: CONTROLS_WIDTH }),
-          }}
-        >
-          {showProgress ? (
-            <ModelProgressRing
-              percent={progress?.percent ?? null}
-              label={intl.formatMessage(
-                { defaultMessage: "Download progress for {model}" },
-                { model: name },
-              )}
-              paused={presentation.kind === "paused"}
-            />
-          ) : (
-            <ModelSizeLabel label={formatModelSize(entry.size, intl)} />
-          )}
-          <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
-            {renderActions(actionContext)}
-          </Stack>
-        </Stack>
-      </Stack>
-
-      {failure && (
-        <Box sx={{ color: "text.secondary", pl: 5.5 }}>
-          <ModelFailureMessage
-            message={failure}
-            id={detailsId}
-            open={failureOpen}
-          />
-        </Box>
-      )}
+    <Box aria-busy={busy || undefined} sx={rowFrameSx(selectedRing, compact)}>
+      <ModelRowContent
+        entry={entry}
+        presentation={presentation}
+        active={active}
+        fit={fit}
+        recommended={recommended}
+        compact={compact}
+        gpu={{ gpuAvailable, gpuSelected }}
+        failureOpen={failureOpen}
+        detailsId={detailsId}
+        onToggleFailure={() => setFailureOpen((value) => !value)}
+        onSelect={onSelect}
+        actions={renderActions(actionContext)}
+      />
+      <ModelRowFailure
+        failure={failureMessage(presentation)}
+        id={detailsId}
+        open={failureOpen}
+      />
     </Box>
   );
 };
