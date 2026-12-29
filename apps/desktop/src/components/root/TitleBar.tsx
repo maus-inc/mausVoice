@@ -433,11 +433,10 @@ const captionCellSx = (
 ) => {
   const fill = kind === "close" ? closeCaptionFill : neutralCaptionFill;
   const pressed = state === "pressed";
-  const restColour = captionButtonGlyph[dark ? "dark" : "light"];
+  const glyphTone = dark ? "dark" : "light";
+  const restColour = captionButtonGlyph[glyphTone];
   const hoverColour =
-    kind === "close"
-      ? captionCloseGlyph
-      : captionButtonGlyphHover[dark ? "dark" : "light"];
+    kind === "close" ? captionCloseGlyph : captionButtonGlyphHover[glyphTone];
   return {
     width: CAPTION_CELL_SIZE,
     height: CAPTION_CELL_SIZE,
