@@ -166,11 +166,15 @@ scan did not use runtime coverage. Bare JSON output is informational and exits
 The scan also reported limits that need investigation before relying on these
 counts for cleanup:
 
-- The initial scan found an absent `apps/firebase/functions` workspace. It is
-  now removed from `pnpm-workspace.yaml`, so that path no longer makes catalog
-  analysis incomplete.
+- The scan reported an absent `apps/firebase/functions` workspace, and the
+  pattern stayed in `pnpm-workspace.yaml` until it was removed on 2026-12-28.
+  Nothing in the repository ever resolved that path. The same run now reports
+  no missing workspace directory.
 - Six workspace glob matches are Rust or font directories without a
-  `package.json`. Fallow marked workspace analysis as degraded.
+  `package.json`. Fallow marks workspace analysis as degraded. The `packages/*`
+  glob stays as it is, so a TypeScript package added under `packages/` is
+  picked up without a config edit, and the six directories cost one diagnostic
+  each rather than a wrong result.
 - Three minified vendor files were excluded by Fallow's default ignore rules.
 - The initial scan had no configured architecture boundaries or rule packs.
   The current configuration adds the scoped boundary policies described above;

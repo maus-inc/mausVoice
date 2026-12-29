@@ -2,12 +2,11 @@ import type { ReactNode } from "react";
 import { registerAppNavigation } from "./utils/app-navigation";
 import { createBrowserRouter, Outlet, RouterProvider } from "react-router-dom";
 import { ComposerPage } from "./components/composer/ComposerPage.tsx";
-import { PageLayout } from "./components/common/PageLayout.tsx";
 import DashboardPage from "./components/dashboard/DashboardPage.tsx";
 import LoginPage from "./components/login/LoginPage.tsx";
 import OnboardingPage from "./components/onboarding/OnboardingPage.tsx";
+import { AppWrapper } from "./components/root/AppWrapper.tsx";
 import ErrorBoundary from "./components/root/ErrorBoundary.tsx";
-import { AppHeader } from "./components/root/Header.tsx";
 import Root from "./components/root/Root.tsx";
 import { Guard } from "./components/routing/Guard.tsx";
 import { Redirect } from "./components/routing/Redirectors.tsx";
@@ -21,14 +20,6 @@ import ShortcutsSettingsPage from "./components/settings/pages/ShortcutsSettings
 import SystemSettingsPage from "./components/settings/pages/SystemSettingsPage.tsx";
 import WelcomePage from "./components/welcome/WelcomePage.tsx";
 import { dashboardRouteLoaders } from "./utils/route-prefetch";
-
-const AppWrapper = () => {
-  return (
-    <PageLayout header={<AppHeader />}>
-      <Outlet />
-    </PageLayout>
-  );
-};
 
 const appRoutes = (root: ReactNode) => [
   {
