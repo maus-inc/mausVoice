@@ -214,6 +214,12 @@ describe("changelog parsing", () => {
     assert.equal(parseChangelog(markdown).length, 1);
   });
 
+  it("ignores a details tag inside a code span that wraps a line", () => {
+    const body = ["A `helper <details>", "closes` call."].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
   it("rejects a close that comes before an open on the same line", () => {
     const markdown = entry("0.1.6", "2026-12-28", "</details><details>");
     assert.throws(() => parseChangelog(markdown), /closes a <details> block/);

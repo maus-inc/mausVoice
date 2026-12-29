@@ -35,10 +35,7 @@ const ENTRY_HEADING =
 const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
 const HEADING_ONLY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const DETAILS_TAG = /<(\/?)details\b[^>]*>/gi;
-const INCOMPLETE_TAG = /<(\/?)details\b[^>]*$/i;
 const INLINE_CODE = /(`+)[\s\S]*?\1/g;
-
-const stripInlineCode = (line) => line.replace(INLINE_CODE, "");
 
 export function normalizeVersionToken(token) {
   return String(token ?? "")
@@ -100,9 +97,8 @@ function startEntry(line, lineNumber) {
   return {
     ...heading,
     body: [],
+    fenced: new Set(),
     line: lineNumber,
-    detailsDepth: 0,
-    pendingTag: "",
     hasContent: false,
   };
 }
@@ -121,47 +117,69 @@ function assertUniqueVersions(entries) {
   }
 }
 
+const insideRanges = (ranges, index) =>
+  ranges.some(([start, end]) => index >= start && index < end);
+
 const addContent = (entry, line) => {
   if (!entry) return;
+  entry.fenced.add(entry.body.length);
   entry.body.push(line);
   if (line.trim()) entry.hasContent = true;
 };
 
-const scanDetailsTags = (entry, text, lineNumber) => {
-  for (const match of text.matchAll(DETAILS_TAG)) {
-    if (!match[1]) {
-      entry.detailsDepth += 1;
-      continue;
-    }
-    if (entry.detailsDepth === 0) {
-      throw new Error(
-        `CHANGELOG.md:${lineNumber} closes a <details> block that entry ` +
-          `${entry.version} never opened.`,
-      );
-    }
-    entry.detailsDepth -= 1;
-  }
-};
-
-// A tag whose bracket sits on a later line is complete there, so the fragment
-// waits for the line that finishes it. A fragment that never closes is prose.
-const applyDetailsTags = (entry, line, lineNumber) => {
-  const text = entry.pendingTag + stripInlineCode(line);
-  const tail = INCOMPLETE_TAG.exec(text);
-  entry.pendingTag = tail ? text.slice(tail.index) : "";
-  scanDetailsTags(entry, tail ? text.slice(0, tail.index) : text, lineNumber);
-};
-
-const addNoteLine = (entry, line, lineNumber) => {
+const addNoteLine = (entry, line) => {
   if (!entry) return;
   entry.body.push(line);
   if (line.trim() && !HEADING_ONLY.test(line)) entry.hasContent = true;
-  applyDetailsTags(entry, line, lineNumber);
+};
+
+const fencedRanges = ({ body, fenced }) => {
+  const ranges = [];
+  let offset = 0;
+  body.forEach((line, index) => {
+    if (fenced.has(index)) ranges.push([offset, offset + line.length]);
+    offset += line.length + 1;
+  });
+  return ranges;
+};
+
+const codeSpanRanges = (text, fences) =>
+  [...text.matchAll(INLINE_CODE)]
+    .map((match) => [match.index ?? 0, (match.index ?? 0) + match[0].length])
+    .filter(([start]) => !insideRanges(fences, start));
+
+const countLinesBefore = (text, index) =>
+  text.slice(0, index).split("\n").length;
+
+// Tags are read in encounter order over the whole entry, so a close that
+// arrives before any open fails and a tag wrapped across lines still counts.
+const detailsDepth = (entry) => {
+  const text = entry.body.join("\n");
+  const fences = fencedRanges(entry);
+  const skips = fences.concat(codeSpanRanges(text, fences));
+  let depth = 0;
+  for (const match of text.matchAll(DETAILS_TAG)) {
+    const start = match.index ?? 0;
+    if (insideRanges(skips, start)) continue;
+    if (!match[1]) {
+      depth += 1;
+      continue;
+    }
+    if (depth === 0) {
+      const line = entry.line + countLinesBefore(text, start);
+      throw new Error(
+        `CHANGELOG.md:${line} closes a <details> block that entry ` +
+          `${entry.version} never opened.`,
+      );
+    }
+    depth -= 1;
+  }
+  return depth;
 };
 
 const finishEntry = (entries, entry) => {
   if (!entry) return;
-  if (entry.detailsDepth !== 0) {
+  if (detailsDepth(entry) !== 0) {
     throw new Error(
       `CHANGELOG.md entry for ${entry.version} on line ${entry.line} has unbalanced ` +
         "<details> tags. Open and close every block so the desktop notes are complete.",
@@ -203,7 +221,7 @@ export function parseChangelog(markdown) {
       continue;
     }
     if (!LEVEL_TWO_HEADING.test(line)) {
-      addNoteLine(current, line, index + 1);
+      addNoteLine(current, line);
       continue;
     }
     finishEntry(entries, current);

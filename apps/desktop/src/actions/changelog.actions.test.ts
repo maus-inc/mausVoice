@@ -253,6 +253,27 @@ describe("fetchChangelog", () => {
     );
   });
 
+  it("ignores a details tag inside a code span that wraps a line", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "A `helper <details>",
+      "closes` call.",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "A `helper <details>\ncloses` call.\n\n- Another change.",
+    );
+  });
+
   it("ignores a details block shown inside a fenced example", async () => {
     const body = [
       "```html",

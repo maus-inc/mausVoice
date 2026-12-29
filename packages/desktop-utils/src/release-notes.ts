@@ -73,15 +73,11 @@ const insideRanges = (ranges: Range[], index: number): boolean =>
 
 const codeSpanRanges = (source: string, fences: Range[]): Range[] => {
   const ranges: Range[] = [];
-  let offset = 0;
-  for (const line of source.split("\n")) {
-    if (!insideRanges(fences, offset)) {
-      for (const match of line.matchAll(INLINE_CODE)) {
-        const start = offset + (match.index ?? 0);
-        ranges.push([start, start + match[0].length]);
-      }
+  for (const match of source.matchAll(INLINE_CODE)) {
+    const start = match.index ?? 0;
+    if (!insideRanges(fences, start)) {
+      ranges.push([start, start + match[0].length]);
     }
-    offset += line.length + 1;
   }
   return ranges;
 };
