@@ -66,8 +66,7 @@ const fencedRanges = (source: string): Range[] => {
   return ranges;
 };
 
-const INLINE_CODE = /(`+)[\s\S]*?\1/g;
-const BLANK_LINE = /\n[ \t]*\n/;
+const INLINE_CODE = /(`+)(?:[^\n]|\n(?!\s*\n))*?\1/g;
 
 const insideRanges = (ranges: Range[], index: number): boolean =>
   ranges.some(([start, end]) => index >= start && index < end);
@@ -80,7 +79,6 @@ const codeSpanRanges = (source: string, fences: Range[]): Range[] => {
   for (const match of source.matchAll(INLINE_CODE)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
-    if (BLANK_LINE.test(match[0])) continue;
     if (!overlapsRanges(fences, start, end)) {
       ranges.push([start, end]);
     }

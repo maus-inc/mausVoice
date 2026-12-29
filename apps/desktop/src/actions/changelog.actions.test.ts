@@ -253,6 +253,26 @@ describe("fetchChangelog", () => {
     );
   });
 
+  it("keeps a later code span after a stray backtick", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "Fixed a stray ` in the parser.",
+      "",
+      "A `<details>` note.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "Fixed a stray ` in the parser.\n\nA `<details>` note.",
+    );
+  });
+
   it("does not let a backtick in a fence pair with one outside it", async () => {
     const body = [
       "<details>",
