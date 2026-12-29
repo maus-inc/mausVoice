@@ -26,13 +26,19 @@ allowlist, the checked-in ruleset copy and the assertion that reads it.
 
 ## What changed
 
-- `.github/workflows/secret-scan.yml` allows `main|0.1.6` as a base, and the
+- The base added `0.1.6` to the resolver's allowlist in `47b9c2fc`, which is
+  what makes a pull request based on `0.1.6` read its own base commit.
+- This branch removes the dead ref from the fallback too.
+  `.github/workflows/secret-scan.yml` allows `main|0.1.6` as a base, and the
   fallback for any other base reads `0.1.6`. Both are protected branches, so the
-  policy still comes from a ref the pull request cannot write. The fallback is
-  not `main` for the push path, which stays fail closed on an all-zero `before`.
+  policy still comes from a ref the pull request cannot write. The push path
+  stays fail closed on an all-zero `before`, so it never falls back.
 - `scripts/ci/rulesets/branch-protection.json` and
   `scripts/ci/repo-protection.test.mjs` name `refs/heads/0.1.6`, so the checked-in
   record matches the applied ruleset.
+- `scripts/ci/release-shell-contracts.test.mjs` reads the fallback branch out of
+  the workflow and asserts it is one of the protected branches, instead of
+  matching the old branch name.
 
 ## What future work should reuse
 
