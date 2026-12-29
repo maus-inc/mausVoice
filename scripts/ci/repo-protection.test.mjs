@@ -13,7 +13,7 @@ describe("repository protection rulesets", () => {
     assert.equal(ruleset.enforcement, "active");
     assert.deepEqual(ruleset.conditions.ref_name.include, [
       "refs/heads/main",
-      "refs/heads/arena/0.1.6-consolidation",
+      "refs/heads/0.1.6",
     ]);
     assert.deepEqual(ruleset.bypass_actors, []);
 
