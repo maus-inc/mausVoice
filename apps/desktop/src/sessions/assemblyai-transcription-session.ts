@@ -1,4 +1,5 @@
 import { getAppState } from "../store";
+import type { RecordingSessionOptions } from "../types/transcription-session.types";
 import { getLogger } from "../utils/log.utils";
 import {
   ASSEMBLYAI_STREAMING_KEYTERMS_BUDGET,
@@ -154,7 +155,7 @@ export const startAssemblyAIStreaming = async (
       const error = new Error(
         describeProviderError(data, "AssemblyAI rejected the session"),
       );
-      getLogger().error(`[${LOGGER_PREFIX}] Error from server:`, data);
+      getLogger().error(`[${LOGGER_PREFIX}] Error event received`, data.type);
       if (!settler.settled) {
         settler.rejectStartup(error);
         return;
@@ -252,35 +253,38 @@ export class AssemblyAITranscriptionSession extends BaseApiTranscriptionSession 
   }
 
   supportsStreaming(): boolean {
-    return true;
+    return !this.isUsingBatchFallback;
   }
 
   async onRecordingStart(
     sampleRate: number,
     signal?: AbortSignal,
+    options?: RecordingSessionOptions,
   ): Promise<void> {
-    try {
-      getLogger().info("[AssemblyAI] Starting streaming session...");
-      const { terms: keyterms, warning } = buildProviderVocabulary(
-        collectDictionaryEntries(getAppState()),
-        ASSEMBLYAI_STREAMING_KEYTERMS_BUDGET,
-        "AssemblyAI",
-      );
-      if (warning) {
-        getLogger().warning(warning);
-      }
-      if (signal?.aborted) throw getStartupAbortReason(signal);
-      this.streamSession = await startAssemblyAIStreaming(
-        this.apiKey,
-        sampleRate,
-        keyterms,
-        this.interimCallback ?? undefined,
-        signal,
-      );
-      getLogger().info("[AssemblyAI] Streaming session started successfully");
-    } catch (error) {
-      getLogger().error("[AssemblyAI] Failed to start streaming:", error);
-      throw error;
-    }
+    await this.startRealtimeWithBatchFallback(
+      async () => {
+        getLogger().info("[AssemblyAI] Starting streaming session...");
+        const { terms: keyterms, warning } = buildProviderVocabulary(
+          collectDictionaryEntries(getAppState()),
+          ASSEMBLYAI_STREAMING_KEYTERMS_BUDGET,
+          "AssemblyAI",
+        );
+        if (warning) {
+          getLogger().warning(warning);
+        }
+        if (signal?.aborted) throw getStartupAbortReason(signal);
+        this.streamSession = await startAssemblyAIStreaming(
+          this.apiKey,
+          sampleRate,
+          keyterms,
+          (text) => this.emitInterimResult(text),
+          signal,
+        );
+        getLogger().info("[AssemblyAI] Streaming session started successfully");
+      },
+      sampleRate,
+      signal,
+      options,
+    );
   }
 }

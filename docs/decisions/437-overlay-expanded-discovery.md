@@ -3,7 +3,7 @@
 This is a reproducible **candidate list**, not a completed inventory or interaction audit.
 Run `node apps/desktop/scripts/overlay-discovery.mjs` from the repository root after
 installing the workspace dependencies. The command emits JSON; this snapshot records
-175 syntactic candidates across 85 files among 757 non-test TypeScript source files in the refreshed local scan.
+175 syntactic candidates across 85 files among 774 non-test TypeScript source files in the refreshed local scan.
 
 The scan recognizes selected component-name suffixes, named import aliases, MUI
 namespace imports, React createElement calls and literal dialog roles. It deliberately
@@ -62,7 +62,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/AIPostProcessingDialog.tsx` | `Dialog:136` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionConfiguration.tsx` | `Select:856` (jsx), `Select:906` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | `Dialog:27` (jsx) |
-| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenRouterModelPicker:677` (jsx), `OllamaModelPicker:691` (jsx), `OpenAICompatibleModelPicker:708` (jsx), `GenericModelPicker:722` (jsx), `Autocomplete:799` (jsx), `Tooltip:882` (jsx), `Dialog:1700` (jsx) |
+| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenRouterModelPicker:1095` (jsx), `OllamaModelPicker:1109` (jsx), `OpenAICompatibleModelPicker:1063` (jsx), `GenericModelPicker:1129` (jsx), `Autocomplete:1206` (jsx), `Tooltip:1289` (jsx), `Dialog:2222` (jsx) |
 | `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | `Dialog:87` (jsx), `Select:128` (jsx), `Select:210` (jsx), `Select:432` (jsx), `Select:475` (jsx) |
 | `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:72` (jsx) |
 | `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:46` (jsx) |
@@ -80,7 +80,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/PillLoadingIndicatorSetting.tsx` | `SettingSelect:137` (jsx) |
 | `apps/desktop/src/components/settings/PillLocateModifierSetting.tsx` | `SettingSelect:95` (jsx) |
 | `apps/desktop/src/components/settings/ProfileDialog.tsx` | `Dialog:307` (jsx), `ConfirmDialog:436` (jsx) |
-| `apps/desktop/src/components/settings/ProviderFormFields.tsx` | `Tooltip:68` (jsx) |
+| `apps/desktop/src/components/settings/ProviderFormFields.tsx` | `Tooltip:147` (jsx) |
 | `apps/desktop/src/components/settings/SettingRowControls.tsx` | `Select:66` (jsx) |
 | `apps/desktop/src/components/settings/SettingSummaryRow.tsx` | `ConditionalTooltip:218` (jsx) |
 | `apps/desktop/src/components/settings/ShortcutsDialog.tsx` | `Dialog:181` (jsx) |
@@ -112,4 +112,4 @@ call site is not an inspected surface.
 
 ## Snapshot scope and status
 
-This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `00bbb61b` and adding the `viewport` token module: **175 syntactic candidates across 85 files** in **757 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
+This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `74a248e8` and adding the `viewport` token module: **175 syntactic candidates across 85 files** in **774 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
