@@ -113,11 +113,11 @@ test("keeps source discovery and queue reconciliation synchronized", async () =>
     sites.map(({ file, component, line }) => `${file}:${component}:${line}`),
   );
 
-  assert.equal(files.length, 766, "update the recorded source-file count");
-  assert.equal(sites.length, 174, "update the recorded candidate count");
+  assert.equal(files.length, 770, "update the recorded source-file count");
+  assert.equal(sites.length, 175, "update the recorded candidate count");
   assert.equal(
     new Set(sites.map(({ file }) => file)).size,
-    84,
+    85,
     "update the recorded candidate-file count",
   );
   assert.deepEqual([...listedSites].sort(), [...discoveredSites].sort());

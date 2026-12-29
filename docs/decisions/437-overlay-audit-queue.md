@@ -119,7 +119,7 @@ recognize different syntactic patterns and both include false positives. Keep
 all of these rows open until the current source is tied to an actual instance,
 route and trigger, or a precise removal/inapplicability explanation is recorded.
 
-Expanded-scan paths not represented in the historical queue (22):
+Expanded-scan paths not represented in the historical queue (23):
 
 - `apps/desktop/src/components/dashboard/DashboardPage.tsx`
 - `apps/desktop/src/components/dictionary/DictionaryPage.tsx`
@@ -127,6 +127,7 @@ Expanded-scan paths not represented in the historical queue (22):
 - `apps/desktop/src/components/onboarding/TipToaster.tsx`
 - `apps/desktop/src/components/root/AppWithLoading.tsx`
 - `apps/desktop/src/components/root/RootDialogs.tsx`
+- `apps/desktop/src/components/root/TitleBar.tsx`
 - `apps/desktop/src/components/settings/AITranscriptionConfiguration.tsx`
 - `apps/desktop/src/components/settings/BackupDialogShell.tsx`
 - `apps/desktop/src/components/settings/FreeSoloModelAutocomplete.tsx`

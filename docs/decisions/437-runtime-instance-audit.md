@@ -434,9 +434,10 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-84 unique instances in 85 rows now have runtime evidence across the seven capture rounds, and every
-surface the scanner discovered resolves to one of them or to a file that renders no
-overlay of its own. The table below is the file-level reconciliation for all 85
+84 unique instances in 85 rows now have runtime evidence across the seven capture rounds. Every
+surface the scanner discovered resolves to one of them, to a file that renders no
+overlay of its own, or to the one Windows-only caption tooltip recorded under remaining
+gaps with the reason no frame exists. The table below is the file-level reconciliation for all 85
 candidate files. Each row names the driven instance that renders the file's sites,
 or the code fact that makes the site a wrapper with no surface of its own.
 
@@ -483,6 +484,7 @@ same holds for the popover, tooltip, section and hook wrappers, and for the
 | `components/root/RootDialogs.tsx` | `RetranscribeDialog:23`, `ToneEditorDialog:24`, `AITranscriptionDialog:25`, `AIPostProcessingDialog:26`, `AIAgentModeDialog:27`, `ProfileDialog:28`, `MicrophoneDialog:29`, `AudioDialog:30`, `ShortcutsDialog:31`, `CreateBackupDialog:32`, `RestoreBackupDialog:33`, `DeleteAccountDialog:34`, `ChangePasswordDialog:35`, `MultiDeviceDialog:36`, `DictationLanguageDialog:37`, `StyleHotkeysDialog:38`, `AppKeybindingsDialog:39`, `DiagnosticsDialog:40` | dialog caller | the mount for every settings dialog framed in this record, from `shortcuts` to `system-diagnostics` |
 | `components/root/SenderReceiverChip.tsx` | `Tooltip:35` | tooltip caller | a header chip tooltip with no surface of its own; covered by the shared tooltip rules |
 | `components/root/ThemeModeToggle.tsx` | `Menu:226` | menu or tip caller | `theme-menu` |
+| `components/root/TitleBar.tsx` | `Tooltip:520` | tooltip caller | the maximize cell's label, which only the Windows caption overlay opens; recorded under remaining gaps |
 | `components/root/UpdateDialog.tsx` | `Dialog:346`, `ChangelogDialog:474` | dialog owner | `update`, and the caller of `changelog` |
 | `components/settings/AIAgentModeDialog.tsx` | `Dialog:136`, `Dialog:304` | dialog owner | `agent-mode`, with the assistant row in `ai-assistant` |
 | `components/settings/AIPostProcessingDialog.tsx` | `Dialog:136` | dialog owner | `ai-postprocessing`, `ollama-model-picker`, `openai-compatible-picker`, `generic-model-picker` and `local-profile-delete` |
@@ -878,6 +880,17 @@ The frames and the tree record these results:
   here, because the sandbox has no `/dev/input`, no `/dev/uinput` and no compositor.
 - OS display scaling inside the packaged app at 125 percent. 150 and 200 percent are
   captured above.
+- The maximize cell's caption tooltip, `Tooltip:520` in `components/root/TitleBar.tsx`.
+  Base `506f8aa5f` added it with the Windows caption overlay, and it opens only from
+  `caption-maximize-hover`, which the native child window emits when it owns the pointer.
+  `useNativeMaximizeButton` binds no listener unless `hasNativeWindow()` is true, and
+  `utils/env.utils.ts:25` returns false whenever `__FAKE_TAURI_HOST__` is set, which both
+  preview hosts set by construction (`apps/preview/verify-harness/fake-tauri.ts:29`). The
+  simulated desktop therefore renders the cell but can never put it in the `hover` state
+  the tooltip waits for, and Linux reaches no Windows caption cells at all. The behaviour
+  is proved in jsdom instead, at `TitleBar.test.tsx:561`, which asserts the label appears
+  only after `tooltipOpenDelayMs`, reads `Maximize`, and closes when the pointer leaves.
+  A frame needs a Windows 11 desktop with the overlay running, which this sandbox is not.
 - The queue at [437-overlay-audit-queue.md](437-overlay-audit-queue.md) remains the
   candidate list for native and platform surfaces that the preview rounds cannot
   reach. Every surface the round-four and round-seven reconciliations listed as

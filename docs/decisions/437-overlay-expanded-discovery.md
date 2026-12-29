@@ -3,7 +3,7 @@
 This is a reproducible **candidate list**, not a completed inventory or interaction audit.
 Run `node apps/desktop/scripts/overlay-discovery.mjs` from the repository root after
 installing the workspace dependencies. The command emits JSON; this snapshot records
-174 syntactic candidates across 84 files among 766 non-test TypeScript source files in the refreshed local scan.
+175 syntactic candidates across 85 files among 770 non-test TypeScript source files in the refreshed local scan.
 
 The scan recognizes selected component-name suffixes, named import aliases, MUI
 namespace imports, React createElement calls and literal dialog roles. It deliberately
@@ -56,6 +56,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/root/RootDialogs.tsx` | `RetranscribeDialog:23` (jsx), `ToneEditorDialog:24` (jsx), `AITranscriptionDialog:25` (jsx), `AIPostProcessingDialog:26` (jsx), `AIAgentModeDialog:27` (jsx), `ProfileDialog:28` (jsx), `MicrophoneDialog:29` (jsx), `AudioDialog:30` (jsx), `ShortcutsDialog:31` (jsx), `CreateBackupDialog:32` (jsx), `RestoreBackupDialog:33` (jsx), `DeleteAccountDialog:34` (jsx), `ChangePasswordDialog:35` (jsx), `MultiDeviceDialog:36` (jsx), `DictationLanguageDialog:37` (jsx), `StyleHotkeysDialog:38` (jsx), `AppKeybindingsDialog:39` (jsx), `DiagnosticsDialog:40` (jsx) |
 | `apps/desktop/src/components/root/SenderReceiverChip.tsx` | `Tooltip:35` (jsx) |
 | `apps/desktop/src/components/root/ThemeModeToggle.tsx` | `Menu:226` (jsx) |
+| `apps/desktop/src/components/root/TitleBar.tsx` | `Tooltip:520` (jsx) |
 | `apps/desktop/src/components/root/UpdateDialog.tsx` | `Dialog:346` (jsx), `ChangelogDialog:474` (jsx) |
 | `apps/desktop/src/components/settings/AIAgentModeDialog.tsx` | `Dialog:139` (jsx), `Dialog:288` (jsx) |
 | `apps/desktop/src/components/settings/AIPostProcessingDialog.tsx` | `Dialog:134` (jsx) |
@@ -111,4 +112,4 @@ call site is not an inspected surface.
 
 ## Snapshot scope and status
 
-This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `3efc5d6b` and adding the `viewport` token module: **174 syntactic candidates across 84 files** in **766 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
+This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `506f8aa5f`, which added the native caption overlay, and adding the `viewport` token module: **175 syntactic candidates across 85 files** in **770 non-test TypeScript source files**. The new candidate is the maximize cell's tooltip in `TitleBar.tsx`, which the caption overlay drives from a native hover event. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
