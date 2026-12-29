@@ -49,6 +49,9 @@ on:
       # most likely to break it and the one that would not start the job.
       - "scripts/verify/**"
       - "scripts/ci/windows-tauri-imports.test.mjs"
+      # Reads the three tauri config files and the title-bar geometry, so an
+      # edit to any of them has to start the job that runs it.
+      - "scripts/ci/tauri-window-config.test.mjs"
       # Every suite this workflow runs, and the config `dev-surface-contracts`
       # reads. A guard whose own edit does not match the trigger filter does not
       # run for the change most likely to break it, and the guard is then only
@@ -160,6 +163,9 @@ on:
       - ".agents/skills/ui-capture/**"
       - "scripts/verify/**"
       - "scripts/ci/windows-tauri-imports.test.mjs"
+      # Reads the three tauri config files and the title-bar geometry, so an
+      # edit to any of them has to start the job that runs it.
+      - "scripts/ci/tauri-window-config.test.mjs"
       - "scripts/ci/check-workspace-hygiene.test.mjs"
       - ".deepsource.toml"
       - "scripts/ci/cargo-lock-builds.test.mjs"
@@ -556,6 +562,11 @@ jobs:
         # exists to catch -- it only surfaced when the helper moved out of
         # `cdp.mjs` and the guard re-read the tree.
         run: node --test scripts/ci/verify-wait-for-truthy.test.mjs
+      - name: Test per-platform window chrome configuration
+        # The window frame is decided by three tauri config files and the
+        # traffic-light inset in the renderer. This guard holds the two sides of
+        # that pairing together so a platform cannot lose its frame silently.
+        run: node --test scripts/ci/tauri-window-config.test.mjs
       - name: Test Windows-only Rust module imports
         # No runner in this repository compiles
         # apps/desktop/src-tauri/src/platform/windows/** on Linux, so an
@@ -657,15 +668,19 @@ jobs:
           }
           echo "WebView2 runtime installed: $present"
 
-      - name: Run the Windows-gated keepalive and dispatch tests
+      - name: Run the Windows-gated keepalive, dispatch and window chrome tests
         # These drive real Win32 message loops, so this is the only job where
         # they execute: every other desktop job is on Linux or macOS and never
-        # compiles them. The manifest is named on the command rather than left to
-        # the step's working directory, so the crate this run covers is visible
-        # to a reader and to the guard that records it. Two filters rather than
-        # one, because a wide filter would let an unrelated platform's failure
-        # decide this job's outcome. The count check refuses a run that matched
-        # no test, which would otherwise report success over an empty filter.
+        # compiles them. The window chrome tests are the hit-rect arithmetic the
+        # Snap Layouts overlay depends on and the rule that only the owning
+        # window releases it, and until this filter existed they were compiled by
+        # clippy and never run. The manifest is named on the command rather than
+        # left to the step's working directory, so the crate this run covers is
+        # visible to a reader and to the guard that records it. Three filters
+        # rather than one, because a wide filter would let an unrelated
+        # platform's failure decide this job's outcome. The count check refuses a
+        # run that matched no test, which would otherwise report success over an
+        # empty filter.
         env:
           TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
         shell: bash
@@ -675,7 +690,7 @@ jobs:
           # exit status instead, so a failure arrives with its output attached.
           set +e
           status=0
-          for filter in 'platform::windows::' 'system::dispatch_health::'; do
+          for filter in 'platform::windows::' 'platform::window_chrome::' 'system::dispatch_health::'; do
             echo "::group::$filter"
             log="$RUNNER_TEMP/windows-gated-${filter//:/_}.log"
             cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --lib -- "$filter" >"$log" 2>&1
