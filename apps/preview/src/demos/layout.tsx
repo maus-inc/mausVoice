@@ -309,7 +309,7 @@ export const TitlebarDemo = () => (
   <>
     <DemoSection
       title="TitleBar (real, Tauri-guarded)"
-      hint="Frameless chrome: 40px, level1 @ 0.88/0.92 + blur(18px) saturate(1.2) + titleBarShadow. Drag region + double-click maximize; window controls no-op in a plain browser (isTauriRuntime gate). Glyphs morph through MorphNavIcon."
+      hint="Platform chrome from titleBarChrome(): Windows paints flush full-height caption cells with custom SVG glyphs, macOS reserves the native traffic lights' inset, Linux leaves the frame to the window manager. The preview reports macOS; override the platform through the capture harness to inspect the others."
     >
       <TryIt>
         open the theme menu (left) — it drives the real MUI color scheme.
@@ -378,7 +378,7 @@ export const TitlebarDemo = () => (
     </DemoSection>
     <DemoSection
       title="WindowResizeHandles"
-      hint="Eight invisible edge/corner grips handing resize to the window manager. Rendered here invisibly, as in production — hover the demo edges in the desktop app."
+      hint="Eight invisible edge/corner grips for the frameless window. They render only on a native Windows host, where the OS frame is ours. macOS and Linux keep their native frame, and this preview renders none because no native window sits behind it."
     >
       <Matrix>
         <State label="mounted (invisible)" wide>
@@ -388,7 +388,7 @@ export const TitlebarDemo = () => (
               <History fontSize="small" />
               <Typography variant="bodySmall" color="text.secondary">
                 Handles are transparent by design; they only exist to catch edge
-                drags under decorations:false.
+                drags where the window is frameless.
               </Typography>
             </Stack>
           </Box>

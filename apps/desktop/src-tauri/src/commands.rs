@@ -8495,6 +8495,27 @@ pub async fn floating_window_create(
     })
 }
 
+/// Tells the native caption overlay where the maximize cell is.
+///
+/// Windows 11 shows the Snap Layouts flyout for whatever window answers
+/// `WM_NCHITTEST` with `HTMAXBUTTON`, and the WebView2 child answers that for
+/// the pixels it covers, so a native overlay is placed over the maximize cell to
+/// answer for it. The renderer reports the cell's rectangle here, in CSS pixels,
+/// because the cell is laid out by the bar's flex row and a second copy of that
+/// arithmetic in Rust goes stale the moment the bar is restyled.
+///
+/// `None` clears the overlay, which is what the renderer sends when the bar
+/// unmounts. Every other platform accepts the call and does nothing: macOS keeps
+/// its native traffic lights and Linux keeps the window manager's decorations.
+#[tauri::command]
+#[specta::specta]
+pub async fn window_chrome_set_maximize_hit_rect(
+    window: tauri::WebviewWindow,
+    rect: Option<crate::platform::window_chrome::MaximizeHitRect>,
+) -> Result<(), String> {
+    crate::platform::window_chrome::set_maximize_hit_rect(&window, rect)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn floating_window_destroy(id: String, app: AppHandle) -> Result<(), String> {

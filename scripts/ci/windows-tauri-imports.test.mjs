@@ -366,7 +366,11 @@ describe("Windows-gated coverage is recorded, not silent", () => {
       /the WebView2 runtime did not install/,
       "an install that produced no runtime must fail the job",
     );
-    for (const filter of ["platform::windows::", "system::dispatch_health::"]) {
+    for (const filter of [
+      "platform::windows::",
+      "platform::window_chrome::",
+      "system::dispatch_health::",
+    ]) {
       assert.ok(
         windowsJobBody.text.includes(`'${filter}'`),
         `${filter} names a module whose tests execute on Windows; dropping it ` +

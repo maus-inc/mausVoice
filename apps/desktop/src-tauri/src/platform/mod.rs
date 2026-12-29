@@ -80,6 +80,7 @@ pub mod audio_stage;
 
 // The surfacing rule is pure data and is tested on every platform, so it is not
 // `cfg`-gated either.
+pub mod window_chrome;
 pub mod window_surface;
 
 #[cfg(target_os = "linux")]
