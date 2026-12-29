@@ -75,9 +75,11 @@ cannot be lost in a later restyle.
 - `scripts/ci/tauri-window-config.test.mjs` asserts the three configurations,
   reads `TITLE_BAR_HEIGHT` and the traffic-light inset out of the renderer, and
   fails when the pairing drifts. Changing the bar height to 44 fails it.
-- `apps/preview` renders the bar at 550 by 40 for all three platforms in both
-  themes, which is the only surface that shows hover and press for the DOM
-  cells.
+- `apps/preview` renders the real bar in its layout demo at the preview's own
+  width, and it reports macOS unless the capture harness overrides the
+  platform, so the default page shows the reserved traffic-light inset and the
+  harness is what reaches the Windows caption cells and their hover and press
+  colours.
 - The Snap Layouts flyout itself needs a Windows 11 desktop with a pointer. No
   runner in this repository drives one, so the flyout is unverified by CI and
   has to be checked by hand on that machine.

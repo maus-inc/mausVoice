@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { setMaximizeHitRect } from "../../actions/window-chrome.actions";
+import type { MaximizeHitRect } from "../../repos/window-chrome.repo";
 import { hasNativeWindow } from "../../utils/env.utils";
 
 /**
@@ -99,9 +100,44 @@ export const useMaximizeHitRect = ({
     // `wanted` is the newest key this effect asked for, settled or not, so a
     // repeat is dropped and a return to an earlier rectangle is not.
     let wanted: string | null = null;
+    // The newest rectangle asked for but not yet handed to the queue. A resize
+    // drag reports on every tick and the backend answers one at a time, so the
+    // intermediate rectangles are replaced rather than replayed: only the last
+    // one describes where the overlay belongs.
+    let pending: { target: MaximizeHitRect | null; key: string } | null = null;
+    // The rectangle the backend most recently accepted, so a pending report
+    // that matches it needs no command at all.
+    let accepted: string | null = null;
+    let sending = false;
     // Whether the backend holds a rectangle for this window, which decides
     // whether unmount has anything to clear.
     let placed = false;
+    const send = () => {
+      if (sending || pending === null) return;
+      if (pending.key === accepted) {
+        pending = null;
+        return;
+      }
+      const { target, key } = pending;
+      pending = null;
+      sending = true;
+      // A window that closed under the command is not an error worth surfacing:
+      // the overlay it would have moved is gone with it. A report the backend
+      // never applied is forgotten, so the next identical one is sent again
+      // instead of being deduped into silence.
+      void setMaximizeHitRect(target)
+        .then(() => {
+          placed = target !== null;
+          accepted = key;
+        })
+        .catch(() => {
+          if (wanted === key) wanted = null;
+        })
+        .finally(() => {
+          sending = false;
+          send();
+        });
+    };
     const report = (rect: DOMRect | null) => {
       // A zero-sized cell is one that has not been laid out yet, and an overlay
       // sized to it would be an invisible window that still swallows clicks.
@@ -117,17 +153,8 @@ export const useMaximizeHitRect = ({
       const key = JSON.stringify(target);
       if (key === wanted) return;
       wanted = key;
-      // A window that closed under the command is not an error worth surfacing:
-      // the overlay it would have moved is gone with it. A report the backend
-      // never applied is forgotten, so the next identical one is sent again
-      // instead of being deduped into silence.
-      void setMaximizeHitRect(target)
-        .then(() => {
-          placed = sized;
-        })
-        .catch(() => {
-          if (wanted === key) wanted = null;
-        });
+      pending = { target, key };
+      send();
     };
     report(cell.getBoundingClientRect());
     const observer = new ResizeObserver(() => {

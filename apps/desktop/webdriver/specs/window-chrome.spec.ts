@@ -121,9 +121,12 @@ const motifClearsDecorations = (hints: string): boolean => {
   if (fields.length < 3) return false;
   const [flags, , decorations] = fields;
   if ((flags & MOTIF_DECORATIONS_FLAG) === 0) return false;
-  // `MWM_DECOR_ALL` is itself a decoration bit. A value without it still
-  // enables every bit it does set, so only a zero decorations field asks the
-  // window manager for no frame at all.
+  // Motif reads the field two ways and both agree on zero. With
+  // `MWM_DECOR_ALL` set every decoration is on and the rest of the field is
+  // ignored, so a nonzero field with that bit never asks for no frame. Without
+  // it each set bit enables one decoration, so a field of zero leaves nothing.
+  // Mutter checks `decorations == 0` and Openbox only reaches its undecorated
+  // branch with `MWM_DECOR_ALL` clear and no handle or title bit.
   return decorations === 0;
 };
 

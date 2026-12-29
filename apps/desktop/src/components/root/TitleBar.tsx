@@ -530,16 +530,44 @@ const CaptionCell = ({
   );
 };
 
+/** The pause the platform leaves before it shows a caption tooltip. */
+const TOOLTIP_OPEN_DELAY = 500;
+
 /**
- * Only the overlay cell needs its own tooltip. It sits under a native child
- * that takes the pointer the `title` attribute would need, so the label has to
- * follow the overlay's hover event, and every other cell keeps the platform
- * tooltip.
+ * `value` once it has held for `delayMs`, and `false` the moment it drops.
+ * A hover that crosses the cell should not leave a label behind it, and the
+ * platform shows its own caption tooltips after a pause, so the overlay cell
+ * waits the same way instead of flashing.
  */
-const overlayTooltipOpen = (
+const useHeldFlag = (value: boolean, delayMs: number): boolean => {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!value) {
+      setHeld(false);
+      return;
+    }
+    const timer = setTimeout(() => setHeld(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return held;
+};
+
+/**
+ * The tooltip state for the maximize cell, and `undefined` for a cell the
+ * renderer still hit-tests. Only the overlay cell needs one: it sits under a
+ * native child that takes the pointer the `title` attribute would need, so the
+ * label has to follow the overlay's hover event instead.
+ */
+const useOverlayTooltip = (
   nativeCells: boolean,
   state: CaptionCellState,
-): boolean | undefined => (nativeCells ? state === "hover" : undefined);
+): boolean | undefined => {
+  const held = useHeldFlag(
+    nativeCells && state === "hover",
+    TOOLTIP_OPEN_DELAY,
+  );
+  return nativeCells ? held : undefined;
+};
 
 type CaptionClusterProps = {
   dark: boolean;
@@ -549,7 +577,8 @@ type CaptionClusterProps = {
   closeLabel: string;
   maximizeState: CaptionCellState;
   maximizeCellRef: React.Ref<HTMLButtonElement>;
-  maximizeTooltipOpen?: boolean;
+  /** Set while a native overlay owns the pointer over the maximize cell. */
+  nativeCaptionCells: boolean;
   onMinimize: WindowControlHandler;
   onToggleMax: WindowControlHandler;
   onClose: WindowControlHandler;
@@ -571,53 +600,59 @@ const CaptionCluster = ({
   closeLabel,
   maximizeState,
   maximizeCellRef,
-  maximizeTooltipOpen,
+  nativeCaptionCells,
   onMinimize,
   onToggleMax,
   onClose,
-}: CaptionClusterProps) => (
-  <Stack
-    direction="row"
-    sx={{
-      alignItems: "stretch",
-      alignSelf: "stretch",
-      flexShrink: 0,
-      position: "relative",
-      zIndex: 1,
-      // Focus dimming rides the wrapper so the three dim as one group. There is
-      // no second, per-button opacity: two multiplications made an unfocused
-      // cluster dim to the point the glyphs stopped reading.
-      opacity: focused ? 1 : 0.7,
-    }}
-  >
-    <CaptionCell
-      label={minimizeLabel}
-      glyph="minimize"
-      kind="neutral"
-      dark={dark}
-      state="rest"
-      onClick={onMinimize}
-    />
-    <CaptionCell
-      label={maximizeLabel}
-      glyph="maximize"
-      kind="neutral"
-      dark={dark}
-      state={maximizeState}
-      onClick={onToggleMax}
-      cellRef={maximizeCellRef}
-      tooltipOpen={maximizeTooltipOpen}
-    />
-    <CaptionCell
-      label={closeLabel}
-      glyph="close"
-      kind="close"
-      dark={dark}
-      state="rest"
-      onClick={onClose}
-    />
-  </Stack>
-);
+}: CaptionClusterProps) => {
+  const maximizeTooltipOpen = useOverlayTooltip(
+    nativeCaptionCells,
+    maximizeState,
+  );
+  return (
+    <Stack
+      direction="row"
+      sx={{
+        alignItems: "stretch",
+        alignSelf: "stretch",
+        flexShrink: 0,
+        position: "relative",
+        zIndex: 1,
+        // Focus dimming rides the wrapper so the three dim as one group. There is
+        // no second, per-button opacity: two multiplications made an unfocused
+        // cluster dim to the point the glyphs stopped reading.
+        opacity: focused ? 1 : 0.7,
+      }}
+    >
+      <CaptionCell
+        label={minimizeLabel}
+        glyph="minimize"
+        kind="neutral"
+        dark={dark}
+        state="rest"
+        onClick={onMinimize}
+      />
+      <CaptionCell
+        label={maximizeLabel}
+        glyph="maximize"
+        kind="neutral"
+        dark={dark}
+        state={maximizeState}
+        onClick={onToggleMax}
+        cellRef={maximizeCellRef}
+        tooltipOpen={maximizeTooltipOpen}
+      />
+      <CaptionCell
+        label={closeLabel}
+        glyph="close"
+        kind="close"
+        dark={dark}
+        state="rest"
+        onClick={onClose}
+      />
+    </Stack>
+  );
+};
 
 /**
  * Horizontal bar padding on each side.
@@ -834,10 +869,7 @@ export const TitleBar = () => {
             closeLabel={closeLabel}
             maximizeState={maximizeState}
             maximizeCellRef={maximizeCellRef}
-            maximizeTooltipOpen={overlayTooltipOpen(
-              nativeCaptionCells,
-              maximizeState,
-            )}
+            nativeCaptionCells={nativeCaptionCells}
             onMinimize={minimize}
             onToggleMax={toggleMax}
             onClose={close}

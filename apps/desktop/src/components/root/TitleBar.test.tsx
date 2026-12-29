@@ -129,6 +129,8 @@ import { TitleBar } from "./TitleBar";
 import {
   CAPTION_CELL_SIZE,
   compactChromeThreshold,
+  COMPACT_LOGO_WORDMARK_GAP,
+  LOGO_WORDMARK_GAP,
   MIN_TARGET_SIZE,
   isCompactWidth,
   isWordmarkHidden,
@@ -193,6 +195,20 @@ const renderBar = async () => {
 /** Read a px dimension off MUI's emotion classes; jsdom reports 0 for layout. */
 const pxOf = (element: HTMLElement, property: "width" | "height"): number =>
   Number.parseFloat(getComputedStyle(element)[property]) || 0;
+
+/**
+ * The gap between the mark and the wordmark, which is the measurement the
+ * density changes: the caption cells keep their size at both densities, so a
+ * test that reads them cannot tell which tick won.
+ */
+const logoWordmarkGap = (): number => {
+  const wordmark = Array.from(document.querySelectorAll("span")).find(
+    (span) => span.textContent === "mausVoice",
+  );
+  const row = wordmark?.parentElement;
+  if (!row) throw new Error("No wordmark row rendered");
+  return Number.parseFloat(getComputedStyle(row).gap) || 0;
+};
 
 const buttonByLabel = (label: string) =>
   document.querySelector(`button[aria-label="${label}"]`) as HTMLElement | null;
@@ -467,6 +483,14 @@ describe("TitleBar on Windows and Linux", () => {
 
     expect(tooltip()).toBeNull();
     await emit(true);
+    // The platform shows its own caption tooltips after a pause, so the cell
+    // waits rather than flashing a label as the pointer crosses the cluster.
+    expect(tooltip()).toBeNull();
+    for (let wait = 0; wait < 40 && !tooltip(); wait += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
     expect(tooltip()?.textContent).toBe("Maximize");
     await emit(false);
     // The exit transition keeps the popper mounted for a frame or two, so the
@@ -790,6 +814,86 @@ describe("TitleBar on Windows and Linux", () => {
     } finally {
       // A rectangle left unresolved would block every later report, because
       // the queue that orders them outlives this test.
+      for (const resolve of pending.splice(0)) resolve();
+      invokeMock.mockImplementation(() => Promise.resolve(null));
+      Element.prototype.getBoundingClientRect = original;
+      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+    }
+  });
+
+  it("sends only the newest rectangle when ticks arrive during a resize", async () => {
+    // A resize drag reports on every tick. Each report waits for the backend,
+    // so replaying them all leaves the overlay chasing the pointer through
+    // rectangles the window has already left. Only the last one matters.
+    const original = Element.prototype.getBoundingClientRect;
+    let left = 1000;
+    Element.prototype.getBoundingClientRect = () =>
+      ({
+        x: left,
+        y: 0,
+        width: 40,
+        height: 40,
+        top: 0,
+        left,
+        right: left + 40,
+        bottom: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const callbacks: Array<() => void> = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const previous = globalThis.ResizeObserver;
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
+      FakeResizeObserver;
+    const pending: Array<() => void> = [];
+    invokeMock.mockImplementation((command: unknown) =>
+      command === "window_chrome_set_maximize_hit_rect"
+        ? new Promise((resolve) => {
+            pending.push(() => resolve(null));
+          })
+        : Promise.resolve(null),
+    );
+    const lefts = () =>
+      invokeMock.mock.calls
+        .filter(
+          ([command]) => command === "window_chrome_set_maximize_hit_rect",
+        )
+        .map(
+          ([, payload]) => (payload as { rect: { x: number } | null }).rect?.x,
+        );
+    try {
+      const fire = async () => {
+        await act(async () => {
+          for (const callback of callbacks) callback();
+        });
+      };
+
+      await renderBar();
+      expect(lefts()).toEqual([1000]);
+
+      for (const next of [980, 960, 940]) {
+        left = next;
+        await fire();
+      }
+      // Everything after the in-flight command collapses into one report.
+      expect(lefts()).toEqual([1000]);
+
+      await act(async () => {
+        pending[0]?.();
+      });
+      expect(lefts()).toEqual([1000, 940]);
+      await act(async () => {
+        pending[1]?.();
+      });
+      // The intermediate rectangles are gone, and the newest one is what the
+      // overlay ends on.
+      expect(lefts()).toEqual([1000, 940]);
+    } finally {
       for (const resolve of pending.splice(0)) resolve();
       invokeMock.mockImplementation(() => Promise.resolve(null));
       Element.prototype.getBoundingClientRect = original;
@@ -1176,6 +1280,9 @@ it("keeps the wordmark and roomy controls at 800px window width", async () => {
   );
   expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
+  // A roomy bar keeps the wider gap, which is the density the reorder test
+  // proves it does not fall back to.
+  expect(logoWordmarkGap()).toBe(LOGO_WORDMARK_GAP);
 });
 
 it("measures its own container when the host has no native window", async () => {
@@ -1224,6 +1331,9 @@ it("truncates the wordmark at compact window widths without resizing the cells",
   expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
   expect(getComputedStyle(wordmark!).textOverflow).toBe("ellipsis");
+  // The other side of the density the reorder test reads: a narrow bar tightens
+  // the mark-to-wordmark gap, which is the one measurement that moves.
+  expect(logoWordmarkGap()).toBe(COMPACT_LOGO_WORDMARK_GAP);
 });
 
 it("truncates before hiding and hides the wordmark only when space genuinely runs out", async () => {
@@ -1333,18 +1443,20 @@ it("keeps the newest density when resize ticks resolve out of order", async () =
     fireResize?.();
   });
 
-  // The newer tick lands first and compacts the bar.
+  // The newer tick lands first and compacts the bar. The mark-to-wordmark gap
+  // is the measurement that moves with the density, so it is what proves which
+  // tick the bar is wearing.
   await act(async () => {
     resolveNarrow({ width: 560, height: 500 });
   });
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
+  expect(logoWordmarkGap()).toBe(COMPACT_LOGO_WORDMARK_GAP);
 
   // The older, wider tick now lands late. It must be discarded rather than
   // widening the bar back to a size the window is no longer at.
   await act(async () => {
     resolveWide({ width: 1280, height: 800 });
   });
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
+  expect(logoWordmarkGap()).toBe(COMPACT_LOGO_WORDMARK_GAP);
 });
 
 it("registers a single onResized listener", async () => {
