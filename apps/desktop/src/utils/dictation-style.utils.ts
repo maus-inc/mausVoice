@@ -167,8 +167,10 @@ export const isActivationComboHeld = (
  * `liveToneId` is the style the pill names, not the raw stored selection: the
  * recording has to use what the person sees.
  *
- * Protection is per app. `satisfied` says this app's row already answers the
- * choice, so the caller stops protecting the choice here and nowhere else.
+ * Protection is per app. `satisfied` says this start already uses the choice,
+ * so the caller stops protecting the choice here and nowhere else. An app row
+ * that holds the choice while the pill names another style is not satisfied:
+ * the recording would use the style the person did not pick.
  * `stale` says the marker no longer names the live selection, so it protects
  * nothing and the caller can drop it.
  */
@@ -206,10 +208,11 @@ export const resolveManualStyleAtStart = (args: {
       };
     }
     // The app's own style replaced the choice during an earlier start. The
-    // choice is still the newest decision for this app, so it goes back.
-    return appToneId === explicitToneId
-      ? { kind: "keep", satisfied: true, stale: false }
-      : { kind: "restore", toneId: explicitToneId };
+    // choice is still the newest decision for this app, so it goes back. The
+    // app already holding the choice does not settle this start: the recording
+    // uses the live selection, which is the app's style here, so the choice is
+    // restored whether or not the app's row matches it.
+    return { kind: "restore", toneId: explicitToneId };
   }
   const appToneIsUsable =
     appToneId !== null && activeToneIds.includes(appToneId);

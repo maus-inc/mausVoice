@@ -91,6 +91,16 @@ describe("extractAutoLearnTerms", () => {
     expect(learn("I said A", "I said B")).toEqual([]);
   });
 
+  it("does not let a combining mark lift a single letter over the floor", () => {
+    // The token length counted the mark, so a corrected "A" with an accent
+    // became a two-character term and the common-word check no longer saw "a".
+    expect(learn("I said A", "I said A\u0301")).toEqual([]);
+    // A real name keeps its mark and stays learnable.
+    expect(learn("her name is Jose", "her name is Jose\u0301")).toEqual([
+      "Jose\u0301",
+    ]);
+  });
+
   it("learns a casing-only correction (the word exists, capitalization changed)", () => {
     // The STT engine wrote the right letters but lowercase; the user's
     // capital is the proper-noun signal. A case-insensitive diff made this

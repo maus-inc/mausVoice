@@ -520,15 +520,30 @@ export const computeRemovedTokens = (
   return computeAddedTokens(from, to);
 };
 
+// Combining marks are stripped before the lookup, so a decomposed "A\u0301"
+// reads as "a" and stays out of the dictionary. The floor below counts base
+// letters for the same reason: the mark must not lift a single letter over it.
+const COMBINING_MARK_PATTERN = /\p{M}+/gu;
+const baseForm = (word: string): string =>
+  word.normalize("NFD").replace(COMBINING_MARK_PATTERN, "");
+
 const isCommonWord = (word: string): boolean =>
-  COMMON_WORDS.has(word.toLowerCase());
+  COMMON_WORDS.has(baseForm(word).toLowerCase());
+
+const baseLetterCount = (token: string): number =>
+  Array.from(baseForm(token)).filter((character) =>
+    LETTER_PATTERN.test(character),
+  ).length;
 
 const isLearnableProperNoun = (token: string): boolean => {
   if (!LETTER_PATTERN.test(token)) {
     return false;
   }
 
-  if (token.length < MIN_TERM_LENGTH || token.length > MAX_TERM_LENGTH) {
+  if (
+    baseLetterCount(token) < MIN_TERM_LENGTH ||
+    token.length > MAX_TERM_LENGTH
+  ) {
     return false;
   }
 

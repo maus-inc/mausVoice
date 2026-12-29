@@ -779,12 +779,13 @@ describe("macOS-gated coverage is recorded, not silent", () => {
     );
   });
 
-  it("keeps the Windows job, which is the only --all-targets authority", () => {
+  it("keeps the Windows job's own --all-targets coverage", () => {
     // The Windows record above already asserts its own job exists. This is the
-    // other direction: `lint-desktop.yml` lints the desktop crate without
-    // `--all-targets` on every platform, and passes the flag only for the three
-    // native pill crates. The Windows job is therefore the only authority for the
-    // desktop crate's test and bench code, and dropping it would remove that.
+    // other direction: the job must keep compiling the desktop crate's test and
+    // bench code on a Windows runner, because `#[cfg(windows)]` code does not
+    // compile on the Linux runners at all. That coverage also exists in
+    // `test-desktop-unit.yml`, which runs the same flag for the desktop crate,
+    // so this job is one authority rather than the only one.
     const windowsJob = jobBlocks(read(WINDOWS_JOB_WORKFLOW)).find(
       (entry) => entry.name === WINDOWS_JOB,
     );
@@ -797,41 +798,8 @@ describe("macOS-gated coverage is recorded, not silent", () => {
     assert.match(
       windowsJob.text,
       /cargo clippy .*--all-targets.* -D warnings/,
-      `${WINDOWS_JOB} must keep --all-targets: \`lint-desktop.yml\` lints the ` +
-        "desktop crate without that flag on every platform, so this job is the " +
-        "only authority for the crate's test and bench code",
+      `${WINDOWS_JOB} must keep --all-targets, which is what compiles the ` +
+        "desktop crate's test and bench code for Windows",
     );
-    // The rationale above is checkable, so check it. Every `--all-targets` clippy
-    // line in `lint-desktop.yml` must name a native pill crate; the desktop crate's
-    // own clippy line must stay flag-free. If the workflow starts covering the
-    // desktop crate, this assertion fails and the comment above is re-derived
-    // rather than left stating a property that no longer holds.
-    const lintLines = clippyCommands(
-      read(".github/workflows/lint-desktop.yml"),
-    );
-    const desktopLint = lintLines.filter(
-      (line) => !/--manifest-path/.test(line),
-    );
-    assert.ok(
-      desktopLint.length > 0,
-      "`lint-desktop.yml` must keep a clippy run for the desktop crate itself",
-    );
-    for (const line of desktopLint) {
-      assert.doesNotMatch(
-        line,
-        /--all-targets/,
-        "`lint-desktop.yml` must leave --all-targets to the pill manifests, " +
-          `because the Windows job is the desktop crate's only coverage there: ${line.trim()}`,
-      );
-    }
-    for (const line of lintLines.filter((entry) =>
-      /--all-targets/.test(entry),
-    )) {
-      assert.match(
-        line,
-        /--manifest-path packages\/rust_/,
-        "`--all-targets` in `lint-desktop.yml` must stay scoped to a native pill crate",
-      );
-    }
   });
 });

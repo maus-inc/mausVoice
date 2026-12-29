@@ -67,13 +67,14 @@ live where the head had already closed them.
 
 ## Decisions taken
 
-- The no-machine-id fallback in `apps/desktop/src-tauri/src/system/crypto.rs` keeps
-  hashing the per-install secret file. Where the OS exposes no device id, the home
-  directory and user name are the only stable inputs, so a database copied to a host with
-  the same profile would decrypt. The remedy is an OS keychain or a required build secret.
-  Both change how existing rows are keyed and need a migration that re-encrypts them, so
-  neither belongs in this branch. Recorded here as a follow-up that needs a decision
-  before it is built.
+- The no-machine-id fallback in `apps/desktop/src-tauri/src/system/crypto.rs` hashes a
+  per-install secret file that lives outside the database, so a database copied on its own
+  no longer decrypts on another host. The read boundary that remains is narrower: rows
+  written under the earlier profile-only derivation, which used the home directory and
+  user name and no secret file, still open on any host with the same profile. Migrating
+  those rows to the per-install derivation is the follow-up that needs a decision before
+  it is built, and the remedy for the hosts that can offer one is an OS keychain or a
+  required build secret.
 - `createMessageId` truncates an i18n key at 60 characters by design. The findings that
   call the truncation a defect are not defects.
 - The guard precision holes in `scripts/ci/release-shell-contracts.test.mjs` and

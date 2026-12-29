@@ -670,6 +670,20 @@ const quotedValueEnd = (text: string, index: number): number => {
  * split a single run between them and multiply that further. Each character here
  * has exactly one reading.
  */
+/**
+ * Whether the value starting at `index` opens on a quote that is itself
+ * escaped, as in `password=\"x\"` or `password=\\\"x\\\"`. Such a value comes
+ * from a header embedded in a quoted string, where the delimiter depth cannot
+ * be recovered: pairing the opening run with the next one splits a value that
+ * holds an escaped quote, and the tail then reads as prose.
+ * `password=\"alpha charlie\" omega\"` lost `charlie\" omega\"` that way.
+ */
+const opensOnEscapedQuote = (text: string, index: number): boolean => {
+  let cursor = index;
+  while (text[cursor] === "\\") cursor += 1;
+  return cursor > index && (text[cursor] === '"' || text[cursor] === "'");
+};
+
 const parameterEnd = (text: string, index: number): number => {
   let cursor = spaceEnd(text, index);
   if (text[cursor] === ",") cursor = spaceEnd(text, cursor + 1);
@@ -687,6 +701,9 @@ const parameterEnd = (text: string, index: number): number => {
     const quoted = quotedValueEnd(text, cursor);
     return quoted === cursor ? text.length : quoted;
   }
+  // `tokenEnd` reads a lone backslash as nothing, so the entry would end at the
+  // `=` and the value's tail would read as prose. See `opensOnEscapedQuote`.
+  if (opensOnEscapedQuote(text, cursor)) return text.length;
   return tokenEnd(text, cursor);
 };
 
@@ -716,6 +733,9 @@ export const schemeValueEnd = (text: string): number => {
       if (quoted !== end) {
         return quoted;
       }
+      // The rest of the line is the only reading that cannot leak an escaped
+      // delimiter's value. See `opensOnEscapedQuote`.
+      if (opensOnEscapedQuote(text, end)) return text.length;
     }
     const parameter = parameterEnd(text, end);
     if (parameter !== end) {

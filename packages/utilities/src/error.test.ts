@@ -704,6 +704,30 @@ describe("authorization scheme credentials", () => {
     ).toBe("authorization: Bearer [redacted] value");
   });
 
+  it("redacts a header whose delimiters are escaped inside a quoted string", () => {
+    // A header embedded in a JSON error body carries `\"` where the header had
+    // `"`. `tokenEnd` reads a lone backslash as nothing, so the value ended at
+    // the `=` and the tail of the password read as prose: `password=\"alpha
+    // charlie\" omega\"` left `charlie\" omega\"` in the clear. The escaped
+    // delimiter has no recoverable depth, so the rest of the line goes.
+    const quote = String.fromCharCode(34);
+    const backslash = String.fromCharCode(92);
+    const escaped = (text: string) => text.split(quote).join(backslash + quote);
+    const password = `alpha charlie${backslash}${quote} omega`;
+    const header = escaped(
+      `authorization=Digest username=${quote}u${quote}, password=${quote}${password}${quote}`,
+    );
+    for (const form of [
+      header,
+      escaped(header),
+      `{${quote}message${quote}:${quote}${header}${quote}}`,
+    ]) {
+      const out = redactSensitiveTokens(form);
+      expect(out).not.toContain("charlie");
+      expect(out).not.toContain("omega");
+    }
+  });
+
   it("stops at the end of a scheme's parameters rather than eating what follows", () => {
     // Asserted on `schemeValueEnd` directly, because that is the only level
     // where the difference is observable. Through `redactSensitiveTokens` the

@@ -463,7 +463,10 @@ describe("resolveManualStyleAtStart", () => {
     ).toEqual({ kind: "restore", toneId: "email" });
   });
 
-  it("stops protecting an app that already holds the choice", () => {
+  it("restores the choice even when the app's row already holds it", () => {
+    // The row matching the choice is not the same as the start using it. The
+    // recording reads the live selection, which is still the app's style, so
+    // this start restores the choice instead of keeping it.
     expect(
       decide({
         appToneId: "email",
@@ -471,7 +474,7 @@ describe("resolveManualStyleAtStart", () => {
         explicitToneId: "email",
         adoptedToneId: "polished",
       }),
-    ).toEqual({ kind: "keep", satisfied: true, stale: false });
+    ).toEqual({ kind: "restore", toneId: "email" });
   });
 
   it("treats a selection with no adoption behind it as a newer pick", () => {

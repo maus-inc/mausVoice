@@ -308,7 +308,9 @@ function jobBlocks(workflowText) {
   const jobs = [];
   let current = null;
   for (const line of lines.slice(jobsAt + 1)) {
-    const start = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
+    // A trailing comment is legal YAML and does not change the job's identity,
+    // so `build: # signing job` is the same block as `build:`.
+    const start = /^ {2}([A-Za-z0-9_-]+):\s*(?:#.*)?$/.exec(line);
     if (start) {
       current = { name: start[1], body: [] };
       jobs.push(current);
