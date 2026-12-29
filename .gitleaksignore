@@ -26,8 +26,8 @@ f4a3d740f750313e25fd549246fe2bbf7eeef83b:packages/voice-ai/src/provider-error.ut
 # History-only fixtures in the range of #236 (0.1.6..arena/0.1.6-consolidation).
 # Each is a commit-scoped fingerprint, so it suppresses one finding on one line
 # of one commit and never exempts a path, a tree, or a later edit. The scan for
-# #236 reads this baseline from arena/0.1.6-consolidation, so the suppressions
-# have to land here before that check can pass.
+# #236 read this baseline from arena/0.1.6-consolidation, the protected branch at
+# the time; the trusted baseline now comes from 0.1.6.
 #
 # 98315de: the fake updater key the secret-scan workflow writes to prove its
 # detector fires. The payload decodes to text ending in "fake...updater-2".

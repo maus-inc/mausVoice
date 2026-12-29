@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Applies the repository rulesets that protect main, the consolidation branch,
-# and release tags. Run with a token that can administer the repository.
+# Applies the repository rulesets that protect main, the 0.1.6 integration
+# branch, and release tags. Run with a token that can administer the repository.
 set -euo pipefail
 repo="${1:-maus-inc/mausVoice}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
