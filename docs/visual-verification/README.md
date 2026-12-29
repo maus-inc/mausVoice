@@ -93,7 +93,7 @@ surface they cover is the surface you changed, and treat their geometry JSON as 
 measurement in section 3. The `/tmp` route below still applies to a surface they do not
 cover, such as a dashboard route reached only through the mocked desktop app.
 
-The documented pattern, from that record: a `/tmp` directory outside the repository,
+The documented pattern, in the recipe below: a `/tmp` directory outside the repository,
 `puppeteer-core` plus one Chromium payload, and a script that walks the routes.
 
 The repository provides two throwaway Chromium paths on restricted Linux x86-64 hosts, neither requiring browser download CDNs:

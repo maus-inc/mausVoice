@@ -100,11 +100,13 @@ desktop components that import shared packages the preview does not declare.
 Serving the built folder from a virtual host avoided a server process, which the
 runner kills between steps.
 
-## What the probe asserts
+## What the probe asserted
 
-The probe fails unless all of these hold on the Windows run. It reads the
-computed rules rather than a screenshot alone, because a screenshot cannot tell
-a hidden control from a control that was never drawn.
+These were the probe's assertions on the Windows run. The probe and its workflow
+have since been removed, so the list is historical: it records what the
+measurement covered and what a replacement must reproduce. It read the computed
+rules rather than a screenshot alone, because a screenshot cannot tell a hidden
+control from a control that was never drawn.
 
 - The engine supports `input::-ms-reveal`.
 - Every `::-ms-reveal` rule carries `display: none` in its declaration text, so

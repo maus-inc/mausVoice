@@ -361,6 +361,13 @@ ${advice}`,
       `NON_CONNECT_HOSTS entries no longer referenced in the scanned sources — remove them (or move them to KNOWN_NON_SOURCE_REFS):\n  ${stale.join("\n  ")}`,
     ).toEqual([]);
 
+    // www.youtube.com is exempt from connect-src because no source fetches it.
+    // The collector above skips exempt hosts, so a new fetch would pass unseen.
+    expect(
+      corpus.includes("www.youtube.com"),
+      "www.youtube.com is exempt from connect-src; a source literal is a real fetch the exemption would hide",
+    ).toBe(false);
+
     const staleNonSource = [...KNOWN_NON_SOURCE_REFS.keys()].filter(
       (host) => !tauriConfRaw.includes(host),
     );
