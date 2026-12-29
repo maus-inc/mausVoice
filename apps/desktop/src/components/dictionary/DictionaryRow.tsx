@@ -1,14 +1,6 @@
-import { Trash2 } from "lucide-react";
 import { Stack } from "@mui/material";
 import { getRec } from "@maus-inc/utilities";
-import { useMemo } from "react";
-import { useIntl } from "react-intl";
 import { useAppStore } from "../../store";
-import {
-  isEditableTarget,
-  useContextMenu,
-  type ContextMenuItem,
-} from "../common/ContextMenu";
 import { DictionaryRowActions } from "./DictionaryRowActions";
 import { DictionaryTermFields, FieldLineAnchor } from "./DictionaryTermFields";
 import { useDictionaryDraft } from "./use-dictionary-draft";
@@ -19,7 +11,6 @@ export type DictionaryRowProps = {
 };
 
 export const DictionaryRow = ({ id }: DictionaryRowProps) => {
-  const intl = useIntl();
   const term = useAppStore((state) => getRec(state.termById, id));
   const draft = useDictionaryDraft(term);
   const isReplacement = term?.isReplacement ?? true;
@@ -31,62 +22,31 @@ export const DictionaryRow = ({ id }: DictionaryRowProps) => {
     destinationValue: draft.destinationValue,
     isReplacement,
   });
-  const ctxMenu = useContextMenu();
-
-  // Global terms are organization-managed. Keep the right-click surface in
-  // lockstep with the disabled inline controls: never offer a delete path the
-  // normal UI intentionally withholds.
-  const contextMenuItems = useMemo<ContextMenuItem[]>(
-    () =>
-      isGlobal
-        ? []
-        : [
-            {
-              label: intl.formatMessage({ defaultMessage: "Delete" }),
-              icon: <Trash2 size={16} strokeWidth={1.9} />,
-              danger: true,
-              onClick: handleDelete,
-            },
-          ],
-    [handleDelete, intl, isGlobal],
-  );
 
   if (!term) {
     return null;
   }
 
   return (
-    <>
-      {ctxMenu.renderMenu()}
-      <Stack
-        data-dictionary-row={id}
-        direction="row"
-        spacing={2}
-        onContextMenu={(e) => {
-          // Let the provider's document listener handle inputs/textareas and
-          // contenteditables so their Cut/Copy/Paste menu is not replaced by
-          // this row-level Delete action.
-          if (isEditableTarget(e.target) || contextMenuItems.length === 0) {
-            return;
-          }
-          ctxMenu.handleContextMenu(e.nativeEvent, contextMenuItems);
-        }}
-        sx={{ alignItems: "flex-start", py: 1 }}
-      >
-        <DictionaryTermFields
-          draft={draft}
-          isReplacement={isReplacement}
+    <Stack
+      data-dictionary-row={id}
+      direction="row"
+      spacing={2}
+      sx={{ alignItems: "flex-start", py: 1 }}
+    >
+      <DictionaryTermFields
+        draft={draft}
+        isReplacement={isReplacement}
+        isGlobal={isGlobal}
+        onCommit={handleCommit}
+      />
+      <FieldLineAnchor>
+        <DictionaryRowActions
           isGlobal={isGlobal}
-          onCommit={handleCommit}
+          termSourceValue={term.sourceValue}
+          onDelete={handleDelete}
         />
-        <FieldLineAnchor>
-          <DictionaryRowActions
-            isGlobal={isGlobal}
-            termSourceValue={term.sourceValue}
-            onDelete={handleDelete}
-          />
-        </FieldLineAnchor>
-      </Stack>
-    </>
+      </FieldLineAnchor>
+    </Stack>
   );
 };

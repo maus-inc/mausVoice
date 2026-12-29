@@ -800,7 +800,7 @@ Re-measure rather than trusting a count or configuration note that may have move
 
 Durable engineering memory lives in `docs/decisions/`, described in `docs/decisions/README.md`. Research notes, decision records and measurements belong there, never in a PR description. Attach them to a PR by path in a collapsible block. Never write secrets, tokens or raw provider output into `docs/decisions/`.
 
-Long research and review reports sit at the repository root: `FULL-REVIEW.md`, `CORRECTIVE-REVIEW.md`, `AUTO-LEARN-DICTIONARY-REVIEW.md` and `REVIEW.md`. `reports/` holds measured deep dives. Read the report that owns the area you are about to touch before you change it.
+Long research and review reports sit at the repository root: `FULL-REVIEW.md` and `REVIEW.md`. `reports/` holds measured deep dives. Read the report that owns the area you are about to touch before you change it.
 
 When a decision reverses an earlier one, edit the record and add a dated correction rather than deleting the history. `docs/decisions/no-playwright-harness.md` carries a correction written that way.
 

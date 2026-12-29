@@ -79,7 +79,7 @@ the rules and the tests, rather than describing a screenshot you could not take.
 
 Nothing installed for a capture goes into the repository. A browser, an automation
 package and a capture script all live outside the working tree, as
-`docs/visual-verification/pr-293-home-metric-grid.md` records. The repository has no
+`docs/visual-verification/harness.md` records. The repository has no
 browser dependency and must not gain one for a screenshot.
 
 Prefer the scripts that already implement this. `scripts/verify/` holds a pinned capture
@@ -93,7 +93,7 @@ surface they cover is the surface you changed, and treat their geometry JSON as 
 measurement in section 3. The `/tmp` route below still applies to a surface they do not
 cover, such as a dashboard route reached only through the mocked desktop app.
 
-The documented pattern, from that record: a `/tmp` directory outside the repository,
+The documented pattern, in the recipe below: a `/tmp` directory outside the repository,
 `puppeteer-core` plus one Chromium payload, and a script that walks the routes.
 
 The repository provides two throwaway Chromium paths on restricted Linux x86-64 hosts, neither requiring browser download CDNs:

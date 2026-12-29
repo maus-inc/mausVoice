@@ -128,6 +128,12 @@ for the workflow run, and this report is updated only from an actual run.
 These are repository settings. A workflow file cannot perform them, and this
 branch does not change them.
 
+Correction, 2026-12-28: the integration branch is `0.1.6`. Read
+`arena/0.1.6-consolidation` in this section as the branch it named on the audit
+date. The current target is recorded in
+`docs/security/481-repository-protection.md` and the correction in
+`docs/decisions/481-ci-cd-security-hardening.md`.
+
 1. Protect `main` and `arena/0.1.6-consolidation`: require a pull request, one
    approving review, CODEOWNERS review, up-to-date branches, and the
    always-running checks `Gitleaks updater-key scan`, `Changed-code audit`,

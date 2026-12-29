@@ -89,8 +89,6 @@ const NON_CONNECT_HOSTS = new Map<string, string>([
     "example endpoint in a settings placeholder; connection uses the configured native WebSocket host, not this literal",
   ],
   ["maus-inc.github.io", "openUrl link + OpenRouter HTTP-Referer header value"],
-  // <iframe> embeds are governed by frame-src, asserted separately below.
-  ["www.youtube.com", "iframe embed — validated against frame-src"],
   // Never fetched by the webview: doc links, XML namespaces, and the fatal
   // error overlay's copy of the custom protocol origin.
   ["tauri.localhost", "fatal-error overlay text naming the app's own origin"],
@@ -110,6 +108,10 @@ const NON_CONNECT_HOSTS = new Map<string, string>([
  */
 const KNOWN_NON_SOURCE_REFS = new Map<string, string>([
   ["schema.tauri.app", "JSON $schema reference in tauri.conf.json"],
+  [
+    "www.youtube.com",
+    "frame-src entry in tauri.conf.json — no scanned source embeds it today; the allowance is kept per docs/decisions/consolidation-supersedes-parallel-refactor.md",
+  ],
   [
     "www.youtube-nocookie.com",
     "frame-src entry in tauri.conf.json — validated against frame-src below",
@@ -358,6 +360,13 @@ ${advice}`,
       stale,
       `NON_CONNECT_HOSTS entries no longer referenced in the scanned sources — remove them (or move them to KNOWN_NON_SOURCE_REFS):\n  ${stale.join("\n  ")}`,
     ).toEqual([]);
+
+    // www.youtube.com is exempt from connect-src because no source fetches it.
+    // The collector above skips exempt hosts, so a new fetch would pass unseen.
+    expect(
+      corpus.toLowerCase().includes("www.youtube.com"),
+      "www.youtube.com is exempt from connect-src; a source literal is a real fetch the exemption would hide",
+    ).toBe(false);
 
     const staleNonSource = [...KNOWN_NON_SOURCE_REFS.keys()].filter(
       (host) => !tauriConfRaw.includes(host),
