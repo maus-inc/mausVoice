@@ -19,6 +19,18 @@ const RUNTIME_LABELS: Record<LocalModelRuntime, string> = {
   "sherpa-onnx": "sherpa-onnx",
 };
 
+/**
+ * A relative ranking on a six-step scale, not a measured score.
+ *
+ * The app publishes no benchmark table for these ten models, so the only honest
+ * comparative signal is the ordering each model's own shipped description
+ * already states: Tiny is "fastest, lowest accuracy", Large v3 is "highest
+ * accuracy", TDT is "state-of-the-art speed & accuracy", and so on. The table
+ * below turns those sentences into a position, which is why every entry cites
+ * the description it came from.
+ */
+export type ModelScaleStep = 1 | 2 | 3 | 4 | 5 | 6;
+
 export type LocalModelCatalogueEntry = {
   id: LocalWhisperModel;
   name: MessageDescriptor;
@@ -30,6 +42,43 @@ export type LocalModelCatalogueEntry = {
   languages: MessageDescriptor;
   size: LocalModelSize;
   supportsGpu: boolean;
+  speed: ModelScaleStep;
+  accuracy: ModelScaleStep;
+};
+
+/**
+ * The comparative ranking, keyed by model.
+ *
+ * `speed` follows the download-size and runtime claims the picker already made
+ * ("Fastest", "Ultra-fast", "Fast large model", "requires GPU"); `accuracy`
+ * follows the same sentences ("lowest accuracy", "Highest accuracy") plus the
+ * Whisper size ordering, which is the only cross-size accuracy claim the app
+ * documents. No entry is a fabricated benchmark.
+ */
+const MODEL_SCALE: Record<
+  LocalWhisperModel,
+  { speed: ModelScaleStep; accuracy: ModelScaleStep }
+> = {
+  // "Ultra-fast English dictation, zero hallucination loops"
+  "parakeet-ctc-0.6b": { speed: 6, accuracy: 4 },
+  // "State-of-the-art English dictation speed & accuracy"
+  "parakeet-tdt-0.6b": { speed: 6, accuracy: 5 },
+  // "Multilingual STT + automatic punctuation & casing"
+  "canary-1b": { speed: 4, accuracy: 4 },
+  // "Multilingual local ASR with strong silence handling (no punctuation)"
+  "sense-voice": { speed: 5, accuracy: 3 },
+  // "Fastest, lowest accuracy"
+  tiny: { speed: 6, accuracy: 2 },
+  // "Great balance of speed and accuracy"
+  base: { speed: 5, accuracy: 3 },
+  // "Recommended with GPU acceleration"
+  small: { speed: 4, accuracy: 4 },
+  // "Balanced quality and speed"
+  medium: { speed: 3, accuracy: 5 },
+  // "Fast large model, great accuracy"
+  turbo: { speed: 5, accuracy: 5 },
+  // "Highest accuracy, requires GPU"
+  large: { speed: 2, accuracy: 6 },
 };
 
 const toCatalogueEntry = (id: LocalWhisperModel): LocalModelCatalogueEntry => {
@@ -45,6 +94,8 @@ const toCatalogueEntry = (id: LocalWhisperModel): LocalModelCatalogueEntry => {
     languages: meta.languages,
     size: meta.size,
     supportsGpu: meta.supportsGpu,
+    speed: MODEL_SCALE[id].speed,
+    accuracy: MODEL_SCALE[id].accuracy,
   };
 };
 

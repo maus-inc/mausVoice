@@ -20,7 +20,15 @@ export const formatDuration = (ms: number | undefined) => {
   return `${minutes}m ${remainingSeconds.toFixed(0)}s`;
 };
 
-export const formatSize = (bytes: number | undefined) => {
+export type FormatSizeOptions = {
+  /** Whole units below a gigabyte, matching the catalogue's download sizes. */
+  compact?: boolean;
+};
+
+export const formatSize = (
+  bytes: number | undefined,
+  { compact = false }: FormatSizeOptions = {},
+) => {
   if (!Number.isFinite(bytes)) {
     return "0 B";
   }
@@ -30,11 +38,15 @@ export const formatSize = (bytes: number | undefined) => {
   }
   const kilobytes = value / 1024;
   if (kilobytes < 1024) {
-    return `${kilobytes.toFixed(1)} KB`;
+    return compact
+      ? `${kilobytes.toFixed(0)} KB`
+      : `${kilobytes.toFixed(1)} KB`;
   }
   const megabytes = kilobytes / 1024;
   if (megabytes < 1024) {
-    return `${megabytes.toFixed(2)} MB`;
+    return compact
+      ? `${megabytes.toFixed(0)} MB`
+      : `${megabytes.toFixed(2)} MB`;
   }
   const gigabytes = megabytes / 1024;
   return `${gigabytes.toFixed(2)} GB`;

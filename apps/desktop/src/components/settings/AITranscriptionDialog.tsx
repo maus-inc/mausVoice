@@ -29,7 +29,7 @@ export const AITranscriptionDialog = () => {
       onClose={closeDialog}
       maxWidth="md"
       fullWidth
-      slotProps={{ paper: { sx: { maxWidth: 760 } } }}
+      slotProps={{ paper: { sx: { maxWidth: 860 } } }}
     >
       <DialogTitle sx={{ display: "flex", alignItems: "center" }}>
         <FormattedMessage defaultMessage="AI transcription" />

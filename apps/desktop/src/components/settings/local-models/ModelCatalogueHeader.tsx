@@ -1,9 +1,15 @@
-import { Box, Divider, Stack, TextField, Typography } from "@mui/material";
-import { Boxes } from "lucide-react";
+import {
+  Divider,
+  InputAdornment,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { Search } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { LocalSidecarDevice } from "../../../sidecars";
 import type { HardwareSummary } from "../../../utils/model-recommendation.utils";
-import { settingGlyphProps } from "../setting-row-chassis";
+import { settingSearchGlyphProps } from "../setting-row-chassis";
 import { HardwareSummary as HardwareSummaryLine } from "./HardwareSummary";
 
 export type ModelCatalogueHeaderProps = {
@@ -49,47 +55,38 @@ export const ModelCatalogueHeader = ({
           gap: 1.5,
         }}
       >
-        <Typography component="h3" variant="h6" sx={{ flex: "1 1 auto" }}>
+        <Typography component="h3" variant="h5" sx={{ flex: "1 1 auto" }}>
           <FormattedMessage defaultMessage="Models" />
         </Typography>
-        <Stack
-          direction="row"
-          sx={{
-            alignItems: "center",
-            gap: 1,
-            flex: "0 1 300px",
-            minWidth: 200,
+        <TextField
+          value={search}
+          onChange={(event) => onSearchChange(event.target.value)}
+          size="small"
+          type="search"
+          placeholder={intl.formatMessage({
+            defaultMessage: "Search models...",
+          })}
+          slotProps={{
+            htmlInput: {
+              "aria-label": intl.formatMessage({
+                defaultMessage: "Search models...",
+              }),
+            },
+            input: {
+              startAdornment: (
+                <InputAdornment position="start">
+                  <Search {...settingSearchGlyphProps} aria-hidden="true" />
+                </InputAdornment>
+              ),
+            },
           }}
-        >
-          <Box
-            component="span"
-            sx={{
-              display: "inline-flex",
-              color: "text.secondary",
-              flexShrink: 0,
-            }}
-          >
-            <Boxes {...settingGlyphProps} size={18} aria-hidden="true" />
-          </Box>
-          <TextField
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            size="small"
-            type="search"
-            placeholder={intl.formatMessage({
-              defaultMessage: "Search models...",
-            })}
-            slotProps={{
-              htmlInput: {
-                "aria-label": intl.formatMessage({
-                  defaultMessage: "Search models...",
-                }),
-              },
-            }}
-            fullWidth
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: 1 } }}
-          />
-        </Stack>
+          sx={{
+            flex: "0 1 280px",
+            minWidth: 180,
+            "& .MuiOutlinedInput-root": { borderRadius: 1 },
+            "& .MuiInputAdornment-root": { color: "text.secondary", mr: 0.5 },
+          }}
+        />
       </Stack>
 
       <Stack direction="row" useFlexGap sx={{ alignItems: "center", gap: 1.5 }}>

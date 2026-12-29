@@ -1,12 +1,12 @@
+import { Box, Button, Collapse, Stack, Typography } from "@mui/material";
 import {
-  Box,
-  Button,
-  Collapse,
-  LinearProgress,
-  Stack,
-  Typography,
-} from "@mui/material";
-import { Check, Pause, Play, Trash2, TriangleAlert } from "lucide-react";
+  Check,
+  Download,
+  Pause,
+  Play,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react";
 import { useId, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import {
@@ -25,6 +25,9 @@ import {
   getModelAcceleration,
   type LocalModelCatalogueEntry,
 } from "./model-catalogue";
+import { ModelMark } from "./ModelMarks";
+import { ModelProgressRing } from "./ModelProgressRing";
+import { ModelScale } from "./ModelScale";
 
 const statusColor = (
   failure: string | null,
@@ -44,113 +47,93 @@ const formatTransferBytes = (
     return intl.formatMessage(
       { defaultMessage: "{downloaded} of {total}" },
       {
-        downloaded: formatSize(progress.downloadedBytes),
-        total: formatSize(progress.totalBytes),
+        downloaded: formatSize(progress.downloadedBytes, { compact: true }),
+        total: formatSize(progress.totalBytes, { compact: true }),
       },
     );
   }
   if (progress && progress.downloadedBytes > 0) {
-    return formatSize(progress.downloadedBytes);
+    return formatSize(progress.downloadedBytes, { compact: true });
   }
   return null;
 };
 
-const ProgressLine = ({
-  progress,
-  label,
-  paused,
+/** The pill every row action uses, so the four states cannot drift apart. */
+const actionPillSx = {
+  borderRadius: 999,
+  minWidth: 0,
+  px: 2,
+  height: 32,
+  fontSize: 13,
+  fontWeight: 600,
+  lineHeight: 1,
+  textTransform: "none",
+  boxShadow: "none",
+  "& .MuiButton-startIcon": { mr: 0.75, ml: 0 },
+} as const;
+
+const ModelFailureToggle = ({
+  open,
+  onToggle,
+  id,
 }: {
-  progress: ModelDownloadProgress | null;
-  label: string;
-  paused: boolean;
-}) => {
-  const intl = useIntl();
-  const percent = progress?.percent ?? null;
-  const caption = [
-    percent != null ? `${percent}%` : null,
-    formatTransferBytes(progress, intl),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  open: boolean;
+  onToggle: () => void;
+  id: string;
+}) => (
+  <Button
+    size="small"
+    variant="text"
+    color="inherit"
+    aria-expanded={open}
+    aria-controls={id}
+    onClick={onToggle}
+    sx={{
+      minWidth: 0,
+      p: 0,
+      ml: 0.5,
+      typography: "caption",
+      color: "inherit",
+      textDecoration: "underline",
+      textUnderlineOffset: "2px",
+    }}
+  >
+    {open ? (
+      <FormattedMessage defaultMessage="Hide details" />
+    ) : (
+      <FormattedMessage defaultMessage="Details" />
+    )}
+  </Button>
+);
 
-  return (
-    <Stack spacing={0.5}>
-      <LinearProgress
-        color={paused ? "warning" : "primary"}
-        variant={percent != null ? "determinate" : "indeterminate"}
-        value={percent ?? undefined}
-        aria-label={label}
-        sx={{ borderRadius: 999, height: 4 }}
-      />
-      {caption && (
-        <Typography
-          variant="caption"
-          color={paused ? "warning.main" : "text.secondary"}
-          sx={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {caption}
-        </Typography>
-      )}
-    </Stack>
-  );
-};
-
-const ModelFailureDetails = ({
+const ModelFailureMessage = ({
   message,
   id,
+  open,
 }: {
   message: string;
   id: string;
-}) => {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <>
-      <Button
-        size="small"
-        variant="text"
-        color="inherit"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen((value) => !value);
-        }}
-        sx={{
-          minWidth: 0,
-          px: 0.5,
-          py: 0,
-          typography: "caption",
-          color: "inherit",
-        }}
-      >
-        {open ? (
-          <FormattedMessage defaultMessage="Hide details" />
-        ) : (
-          <FormattedMessage defaultMessage="Details" />
-        )}
-      </Button>
-      <Collapse in={open}>
-        <Typography
-          id={id}
-          component="pre"
-          variant="caption"
-          sx={{
-            m: 0,
-            mt: 0.5,
-            maxHeight: 120,
-            overflow: "auto",
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            color: "text.secondary",
-          }}
-        >
-          {message}
-        </Typography>
-      </Collapse>
-    </>
-  );
-};
+  open: boolean;
+}) => (
+  <Collapse in={open}>
+    <Typography
+      id={id}
+      component="pre"
+      variant="caption"
+      sx={{
+        m: 0,
+        mt: 0.5,
+        maxHeight: 120,
+        overflow: "auto",
+        whiteSpace: "pre-wrap",
+        overflowWrap: "anywhere",
+        color: "text.secondary",
+      }}
+    >
+      {message}
+    </Typography>
+  </Collapse>
+);
 
 const transferStatusText = (
   presentation: LocalModelPresentation,
@@ -320,6 +303,7 @@ const downloadAction = ({
   <Button
     size="small"
     variant="contained"
+    sx={actionPillSx}
     onClick={() => onDownload(entry.id)}
     aria-label={intl.formatMessage(
       { defaultMessage: "Download {model}" },
@@ -335,7 +319,7 @@ const cancelAction = ({ entry, onCancel, intl }: ActionContext) => (
     size="small"
     variant="text"
     color="inherit"
-    sx={{ color: "text.secondary" }}
+    sx={{ ...actionPillSx, color: "text.secondary" }}
     onClick={() => onCancel(entry.id)}
     aria-label={intl.formatMessage(
       { defaultMessage: "Cancel {model} download" },
@@ -351,6 +335,7 @@ const deleteAction = ({ entry, onDelete, intl }: ActionContext) => (
     size="small"
     variant="outlined"
     color="error"
+    sx={actionPillSx}
     startIcon={<Trash2 {...settingGlyphProps} size={16} aria-hidden="true" />}
     onClick={() => onDelete(entry.id)}
     aria-label={intl.formatMessage(
@@ -379,6 +364,7 @@ const TransferButton = ({
     startIcon={icon}
     onClick={onClick}
     aria-label={label}
+    sx={actionPillSx}
   >
     {children}
   </Button>
@@ -474,14 +460,47 @@ const rowFlags = (presentation: LocalModelPresentation) => {
   };
 };
 
+/**
+ * The control column. Fixed, so the action button and the size sit at the same
+ * x on every row and the comparative columns to their left never shift.
+ */
+const CONTROLS_WIDTH = 216;
+const SIZE_SLOT_WIDTH = 76;
+
+/** The muted size of a model that is not transferring. */
+const ModelSizeLabel = ({ label }: { label: string }) => (
+  <Stack
+    direction="row"
+    spacing={0.5}
+    sx={{
+      alignItems: "center",
+      justifyContent: "flex-end",
+      width: SIZE_SLOT_WIDTH,
+      color: "text.secondary",
+      whiteSpace: "nowrap",
+      fontVariantNumeric: "tabular-nums",
+      flexShrink: 0,
+    }}
+  >
+    <Download size={14} strokeWidth={1.9} aria-hidden="true" />
+    <Typography variant="caption" sx={{ color: "inherit" }}>
+      {label}
+    </Typography>
+  </Stack>
+);
+
 const ModelRowHeading = ({
   name,
   recommended,
   selectedRing,
+  note,
+  fitLevel,
 }: {
   name: string;
   recommended: boolean;
   selectedRing: boolean;
+  note: React.ReactNode;
+  fitLevel: ModelFit["level"] | undefined;
 }) => (
   <Stack
     direction="row"
@@ -498,9 +517,8 @@ const ModelRowHeading = ({
       <Box
         component="span"
         sx={{
-          border: 1,
-          borderColor: "divider",
-          borderRadius: 0.5,
+          bgcolor: "action.hover",
+          borderRadius: 999,
           px: 0.75,
           py: 0.125,
           fontSize: 11,
@@ -510,6 +528,22 @@ const ModelRowHeading = ({
         }}
       >
         <FormattedMessage defaultMessage="Recommended" />
+      </Box>
+    )}
+    {note && (
+      <Box
+        component="span"
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 0.5,
+          fontSize: 11,
+          lineHeight: 1.6,
+          color: fitLevel === "discouraged" ? "error.main" : "warning.main",
+        }}
+      >
+        <TriangleAlert size={13} strokeWidth={1.9} aria-hidden="true" />
+        {note}
       </Box>
     )}
     {selectedRing && (
@@ -523,101 +557,82 @@ const ModelRowHeading = ({
   </Stack>
 );
 
-const ModelRowFacts = ({
-  languages,
-  acceleration,
-  note,
-  fitLevel,
+/**
+ * The secondary line under a model's name.
+ *
+ * It leads with the state the sidecar reported and then the facts that decide
+ * whether the model suits this machine: the acceleration it can use, the runtime
+ * that loads it, and the languages it covers. During a transfer the bytes stand
+ * in for those facts, so the row keeps one line in every state.
+ */
+const ModelRowDetail = ({
   status,
-  showProgress,
+  statusKind,
   failure,
+  detail,
+  trailing,
 }: {
-  languages: string;
-  acceleration: string;
-  note: React.ReactNode;
-  fitLevel: ModelFit["level"] | undefined;
   status: React.ReactNode;
-  showProgress: boolean;
+  statusKind: LocalModelPresentation["kind"];
   failure: string | null;
+  detail: string;
+  trailing?: React.ReactNode;
 }) => (
   <Typography
     variant="caption"
     sx={{
       color: "text.secondary",
       overflowWrap: "anywhere",
-      display: "flex",
-      alignItems: "center",
-      columnGap: 0.75,
-      rowGap: 0.25,
-      flexWrap: "wrap",
+      fontVariantNumeric: "tabular-nums",
     }}
   >
-    <span>{`${languages} · ${acceleration}`}</span>
-    {note && (
-      <Box
-        component="span"
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 0.5,
-          color: fitLevel === "discouraged" ? "error.main" : "warning.main",
-        }}
-      >
-        <TriangleAlert size={14} strokeWidth={1.9} aria-hidden="true" />
-        {note}
-      </Box>
+    {status && (
+      <>
+        <Box component="span" sx={{ color: statusColor(failure, statusKind) }}>
+          {status}
+        </Box>
+        <Box component="span" aria-hidden="true">
+          {" · "}
+        </Box>
+      </>
     )}
-    {status && !showProgress && !failure && (
-      <Box
-        component="span"
-        sx={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 0.5,
-          color: "inherit",
-        }}
-      >
-        <span aria-hidden="true">·</span>
-        {status}
-      </Box>
-    )}
+    <span>{detail}</span>
+    {trailing}
   </Typography>
 );
 
 const ModelRowIdentity = ({
   name,
   description,
-  languages,
-  acceleration,
+  detail,
+  status,
+  statusKind,
+  failure,
   recommended,
   selectedRing,
   note,
   fitLevel,
-  status,
-  showProgress,
-  failure,
-  statusKind,
-  detailsId,
+  trailing,
 }: {
   name: string;
   description: string;
-  languages: string;
-  acceleration: string;
+  detail: string;
+  status: React.ReactNode;
+  statusKind: LocalModelPresentation["kind"];
+  failure: string | null;
   recommended: boolean;
   selectedRing: boolean;
   note: React.ReactNode;
   fitLevel: ModelFit["level"] | undefined;
-  status: React.ReactNode;
-  showProgress: boolean;
-  failure: string | null;
-  statusKind: LocalModelPresentation["kind"];
-  detailsId: string;
+  trailing?: React.ReactNode;
 }) => (
   <Stack spacing={0.25} sx={{ minWidth: 0 }}>
     <ModelRowHeading
       name={name}
       recommended={recommended}
       selectedRing={selectedRing}
+      note={note}
+      fitLevel={fitLevel}
     />
     <Typography
       variant="caption"
@@ -625,28 +640,13 @@ const ModelRowIdentity = ({
     >
       {description}
     </Typography>
-    <ModelRowFacts
-      languages={languages}
-      acceleration={acceleration}
-      note={note}
-      fitLevel={fitLevel}
+    <ModelRowDetail
       status={status}
-      showProgress={showProgress}
+      statusKind={statusKind}
       failure={failure}
+      detail={detail}
+      trailing={trailing}
     />
-    {status && (showProgress || failure) && (
-      <Typography
-        variant="caption"
-        sx={{ color: statusColor(failure, statusKind) }}
-      >
-        {status}
-      </Typography>
-    )}
-    {failure && (
-      <Box sx={{ color: "text.secondary" }}>
-        <ModelFailureDetails message={failure} id={detailsId} />
-      </Box>
-    )}
   </Stack>
 );
 
@@ -724,6 +724,7 @@ export const ModelRow = ({
 }: ModelRowProps) => {
   const intl = useIntl();
   const detailsId = useId();
+  const [failureOpen, setFailureOpen] = useState(false);
   const { selectable, selectedRing, progress, showProgress, busy } =
     rowFlags(presentation);
 
@@ -739,25 +740,22 @@ export const ModelRow = ({
     intl,
   };
 
-  const identity = (
-    <ModelRowIdentity
-      name={name}
-      description={intl.formatMessage(entry.description)}
-      languages={intl.formatMessage(entry.languages)}
-      acceleration={intl.formatMessage(
+  const failure = failureMessage(presentation);
+  const status = statusText(presentation, active);
+  const transferBytes = formatTransferBytes(progress, intl);
+  const detail =
+    transferBytes ??
+    [
+      intl.formatMessage(
         getModelAcceleration(entry, { gpuAvailable, gpuSelected }),
-      )}
-      recommended={recommended}
-      selectedRing={selectedRing}
-      note={fitNote(fit)}
-      fitLevel={fit?.level}
-      status={statusText(presentation, active)}
-      showProgress={showProgress}
-      failure={failureMessage(presentation)}
-      statusKind={presentation.kind}
-      detailsId={detailsId}
-    />
-  );
+      ),
+      entry.runtimeLabel,
+      intl.formatMessage(entry.languages),
+    ].join(" · ");
+  const scaleDescription = intl.formatMessage({
+    defaultMessage:
+      "Relative ranking from each model's documented strengths. Not a benchmark.",
+  });
 
   return (
     <Box
@@ -767,61 +765,108 @@ export const ModelRow = ({
         borderColor: "divider",
         borderRadius: 1,
         overflow: "hidden",
-        px: 1.5,
-        py: compact ? 0.75 : 1,
+        containerType: "inline-size",
+        px: 2,
+        py: compact ? 1 : 1.25,
         transition: cssTransition("border-color"),
         ...(selectedRing ? selectedOutlineSx(t) : null),
       })}
     >
-      <Stack spacing={showProgress ? 1 : 0}>
-        <Stack
-          direction="row"
-          spacing={2}
-          sx={{ alignItems: "center", justifyContent: "space-between" }}
-        >
-          <ModelRowSelectTarget
-            selectable={selectable}
-            label={intl.formatMessage(
-              { defaultMessage: "Use {model}" },
-              { model: name },
-            )}
-            onSelect={() => onSelect(entry.id)}
-          >
-            {identity}
-          </ModelRowSelectTarget>
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+        <ModelMark family={entry.family} />
 
+        <ModelRowSelectTarget
+          selectable={selectable}
+          label={intl.formatMessage(
+            { defaultMessage: "Use {model}" },
+            { model: name },
+          )}
+          onSelect={() => onSelect(entry.id)}
+        >
+          <ModelRowIdentity
+            name={name}
+            description={intl.formatMessage(entry.description)}
+            detail={detail}
+            status={status}
+            statusKind={presentation.kind}
+            failure={failure}
+            recommended={recommended}
+            selectedRing={selectedRing}
+            note={fitNote(fit)}
+            fitLevel={fit?.level}
+            trailing={
+              failure ? (
+                <ModelFailureToggle
+                  open={failureOpen}
+                  onToggle={() => setFailureOpen((value) => !value)}
+                  id={detailsId}
+                />
+              ) : null
+            }
+          />
+        </ModelRowSelectTarget>
+
+        {!compact && (
           <Stack
             direction="row"
             spacing={1.5}
-            sx={{ alignItems: "center", flexShrink: 0 }}
+            sx={{
+              alignItems: "flex-end",
+              flexShrink: 0,
+              display: "none",
+              "@container (min-width: 700px)": { display: "flex" },
+            }}
           >
-            <Typography
-              variant="caption"
-              sx={{
-                color: "text.secondary",
-                whiteSpace: "nowrap",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {formatModelSize(entry.size, intl)}
-            </Typography>
-            <Stack direction="row" spacing={0.5} sx={{ alignItems: "center" }}>
-              {renderActions(actionContext)}
-            </Stack>
+            <ModelScale
+              label={intl.formatMessage({ defaultMessage: "Speed" })}
+              value={entry.speed}
+              description={scaleDescription}
+            />
+            <ModelScale
+              label={intl.formatMessage({ defaultMessage: "Accuracy" })}
+              value={entry.accuracy}
+              description={scaleDescription}
+            />
+          </Stack>
+        )}
+
+        <Stack
+          direction="row"
+          spacing={1.5}
+          sx={{
+            alignItems: "center",
+            justifyContent: "flex-end",
+            flexShrink: 0,
+            ...(compact ? null : { width: CONTROLS_WIDTH }),
+          }}
+        >
+          {showProgress ? (
+            <ModelProgressRing
+              percent={progress?.percent ?? null}
+              label={intl.formatMessage(
+                { defaultMessage: "Download progress for {model}" },
+                { model: name },
+              )}
+              paused={presentation.kind === "paused"}
+            />
+          ) : (
+            <ModelSizeLabel label={formatModelSize(entry.size, intl)} />
+          )}
+          <Stack direction="row" spacing={0.75} sx={{ alignItems: "center" }}>
+            {renderActions(actionContext)}
           </Stack>
         </Stack>
-
-        {showProgress && (
-          <ProgressLine
-            progress={progress}
-            label={intl.formatMessage(
-              { defaultMessage: "Download progress for {model}" },
-              { model: name },
-            )}
-            paused={presentation.kind === "paused"}
-          />
-        )}
       </Stack>
+
+      {failure && (
+        <Box sx={{ color: "text.secondary", pl: 5.5 }}>
+          <ModelFailureMessage
+            message={failure}
+            id={detailsId}
+            open={failureOpen}
+          />
+        </Box>
+      )}
     </Box>
   );
 };

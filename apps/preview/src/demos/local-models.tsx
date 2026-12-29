@@ -1,0 +1,259 @@
+/**
+ * Local model catalogue, recreated from the real header, row and scale.
+ *
+ * `LocalModelManager` reads the store and the sidecar, so a demo cannot mount
+ * it. The pieces it composes are prop-driven, and those are the pieces a
+ * reviewer needs to see: the masthead, every row state, and the two comparative
+ * columns. The frame copies the shipped dialog's paper, width and footer so the
+ * capture matches what a person sees.
+ */
+import { Box, Button, Divider, Paper, Stack } from "@mui/material";
+import type { Theme } from "@mui/material/styles";
+import { useState } from "react";
+import { useIntl } from "react-intl";
+import { LocalSidecarDevice } from "@desktop/sidecars";
+import { dialogPaperSx } from "@desktop/styles/dialog-paper";
+import {
+  LOCAL_MODEL_CATALOGUE,
+  type LocalModelCatalogueEntry,
+} from "@desktop/components/settings/local-models/model-catalogue";
+import { ModelCatalogueHeader } from "@desktop/components/settings/local-models/ModelCatalogueHeader";
+import { ModelRow } from "@desktop/components/settings/local-models/ModelRow";
+import type { LocalModelPresentation } from "@desktop/utils/local-model-presentation";
+import type {
+  HardwareSummary,
+  ModelFit,
+} from "@desktop/utils/model-recommendation.utils";
+import { DemoSection, State } from "../components/demo-ui";
+
+const SUMMARY: HardwareSummary = {
+  ramGb: 16,
+  cpuCores: 8,
+  gpu: {
+    name: "NVIDIA GeForce RTX 4060",
+    vendor: 0x10de,
+    device: 1,
+    deviceType: "DiscreteGpu",
+    backend: "Vulkan",
+  },
+};
+
+const DEVICES: LocalSidecarDevice[] = [
+  { id: "cpu", name: "CPU", mode: "cpu" },
+  { id: "gpu:0", name: "NVIDIA GeForce RTX 4060", mode: "gpu" },
+];
+
+const entry = (
+  id: LocalModelCatalogueEntry["id"],
+): LocalModelCatalogueEntry => {
+  const found = LOCAL_MODEL_CATALOGUE.find((item) => item.id === id);
+  if (!found) {
+    throw new Error(`No catalogue entry for ${id}`);
+  }
+  return found;
+};
+
+const progress = (
+  percent: number,
+  bytes = 512_000_000,
+  total = 670_000_000,
+) => ({
+  percent,
+  downloadedBytes: bytes,
+  totalBytes: total,
+});
+
+const PRESENTATIONS: Array<{
+  label: string;
+  entry: LocalModelCatalogueEntry;
+  presentation: LocalModelPresentation;
+  active?: boolean;
+  fit?: ModelFit | null;
+  recommended?: boolean;
+}> = [
+  {
+    label: "ready · selected",
+    entry: entry("tiny"),
+    presentation: { kind: "ready", active: true },
+    active: true,
+    recommended: false,
+  },
+  {
+    label: "ready · installed",
+    entry: entry("base"),
+    presentation: { kind: "ready", active: false },
+    recommended: true,
+    fit: { level: "recommended", tierGap: 1 },
+  },
+  {
+    label: "downloading",
+    entry: entry("parakeet-tdt-0.6b"),
+    presentation: { kind: "downloading", progress: progress(80) },
+  },
+  {
+    label: "paused",
+    entry: entry("small"),
+    presentation: { kind: "paused", progress: progress(42) },
+  },
+  {
+    label: "verifying",
+    entry: entry("medium"),
+    presentation: { kind: "verifying", cause: "download" },
+  },
+  {
+    label: "not installed",
+    entry: entry("turbo"),
+    presentation: { kind: "not-installed" },
+  },
+  {
+    label: "download failed",
+    entry: entry("canary-1b"),
+    presentation: {
+      kind: "download-failed",
+      message: "Request failed: connection reset by peer",
+    },
+  },
+  {
+    label: "check failed",
+    entry: entry("large"),
+    presentation: {
+      kind: "validation-failed",
+      message: "cannot validate 'large' without a working ONNX Runtime",
+      runtimeUnavailable: true,
+    },
+    fit: { level: "discouraged", tierGap: -2 },
+  },
+  {
+    label: "not checked yet",
+    entry: entry("sense-voice"),
+    presentation: { kind: "unchecked" },
+  },
+  {
+    label: "checking status",
+    entry: entry("parakeet-ctc-0.6b"),
+    presentation: { kind: "unknown" },
+  },
+];
+
+const noop = () => {};
+
+const RowFixture = ({
+  item,
+  compact = false,
+}: {
+  item: (typeof PRESENTATIONS)[number];
+  compact?: boolean;
+}) => (
+  <ModelRow
+    entry={item.entry}
+    presentation={item.presentation}
+    active={item.active ?? false}
+    fit={item.fit ?? null}
+    recommended={item.recommended ?? false}
+    compact={compact}
+    gpuAvailable
+    gpuSelected
+    onSelect={noop}
+    onDownload={noop}
+    onPause={noop}
+    onResume={noop}
+    onCancel={noop}
+    onDelete={noop}
+  />
+);
+
+const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
+  const intl = useIntl();
+  const [search, setSearch] = useState("");
+  const entries = LOCAL_MODEL_CATALOGUE.filter((item) =>
+    intl.formatMessage(item.name).toLowerCase().includes(search.toLowerCase()),
+  );
+
+  return (
+    <Paper
+      variant="flat"
+      sx={(theme: Theme) => ({
+        ...dialogPaperSx(theme),
+        width: "100%",
+        maxWidth: 860,
+        overflow: "hidden",
+      })}
+    >
+      <Stack spacing={2} sx={{ px: 3, pt: 3 }}>
+        <ModelCatalogueHeader
+          search={search}
+          onSearchChange={setSearch}
+          summary={SUMMARY}
+          summaryLoading={false}
+          devices={DEVICES}
+          devicesLoading={false}
+          device="gpu:0"
+          onDeviceChange={noop}
+          matchCount={entries.length}
+          totalCount={LOCAL_MODEL_CATALOGUE.length}
+        />
+        <Stack spacing={1.25}>
+          {entries.map((item) => (
+            <RowFixture
+              key={item.id}
+              compact={compact}
+              item={{
+                label: item.id,
+                entry: item,
+                presentation:
+                  item.id === "tiny"
+                    ? { kind: "ready", active: true }
+                    : { kind: "not-installed" },
+                active: item.id === "tiny",
+              }}
+            />
+          ))}
+        </Stack>
+      </Stack>
+      <Divider sx={{ mt: 2 }} />
+      <Stack
+        direction="row"
+        sx={{ px: 3, py: 1.5, justifyContent: "flex-end" }}
+      >
+        <Button>Done</Button>
+      </Stack>
+    </Paper>
+  );
+};
+
+export const LocalModelCatalogueDemo = () => (
+  <Box>
+    <DemoSection
+      title="Catalogue surface"
+      hint="Header, ten rows and the fixed footer at the shipped 860 px dialog width."
+    >
+      <CatalogueSurface />
+    </DemoSection>
+
+    <DemoSection
+      title="Row states"
+      hint="One row per presentation the sidecar can report. Every row keeps the same columns, so only the action slot changes."
+    >
+      <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 860 }}>
+        {PRESENTATIONS.map((item) => (
+          <State key={item.label} label={item.label} wide>
+            <Box sx={{ width: "100%" }}>
+              <RowFixture item={item} />
+            </Box>
+          </State>
+        ))}
+      </Stack>
+    </DemoSection>
+
+    <DemoSection
+      title="Onboarding column"
+      hint="Compact rows drop the comparative columns and keep the action."
+    >
+      <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 720 }}>
+        {PRESENTATIONS.slice(0, 4).map((item) => (
+          <RowFixture key={item.label} item={item} compact />
+        ))}
+      </Stack>
+    </DemoSection>
+  </Box>
+);

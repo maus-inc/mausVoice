@@ -256,6 +256,20 @@ describe("LocalModelManager", () => {
     expect(container.textContent).toContain("Whisper Large v3");
   });
 
+  it("states what each model runs on and how the two ranks compare", async () => {
+    expect(container.textContent).toContain("ONNX Runtime");
+    expect(container.textContent).toContain("sherpa-onnx");
+    expect(container.textContent).toContain("whisper.cpp (GGML)");
+    expect(container.textContent).toContain("Multilingual");
+
+    const speed = container.querySelector('[aria-label^="Speed:"]');
+    const accuracy = container.querySelector('[aria-label^="Accuracy:"]');
+    expect(speed?.getAttribute("aria-label")).toMatch(/^Speed: [1-6] of 6\. /);
+    expect(accuracy?.getAttribute("aria-label")).toMatch(
+      /^Accuracy: [1-6] of 6\. /,
+    );
+  });
+
   it("makes an installed, validated model selectable by a labelled button", async () => {
     await act(async () => {
       root.unmount();
