@@ -6303,6 +6303,36 @@ mod cpal_impl {
         }
 
         #[test]
+        fn a_callback_that_faulted_does_not_prove_delivery() {
+            let clean = StreamSink::new(SinkMode::Discard);
+            let writer = Arc::clone(&clean);
+            let caller = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(10));
+                writer.deliver(&[0.1]);
+            });
+            assert!(LocalRecordingManager::warm_delivers_within(
+                &clean,
+                Duration::from_millis(200)
+            ));
+            caller.join().unwrap();
+
+            // A valid prefix with an invalid tail moves the counter and kills
+            // the stream in the same callback, so the increment alone is not
+            // proof that the device delivers.
+            let faulted = StreamSink::new(SinkMode::Discard);
+            let writer = Arc::clone(&faulted);
+            let caller = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(10));
+                writer.deliver(&[0.1, f32::NAN]);
+            });
+            assert!(!LocalRecordingManager::warm_delivers_within(
+                &faulted,
+                Duration::from_millis(200)
+            ));
+            caller.join().unwrap();
+        }
+
+        #[test]
         fn a_manager_with_nothing_held_is_not_ready() {
             let manager = LocalRecordingManager::new();
 
