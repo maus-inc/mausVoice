@@ -100,16 +100,16 @@ const motifHints = (): string | null => {
 
 /** `MWM_HINTS_DECORATIONS` in the flags field of `_MOTIF_WM_HINTS`. */
 const MOTIF_DECORATIONS_FLAG = 0x2;
-/** `MWM_DECOR_ALL` in the decorations field. Zero means no frame at all. */
-const MOTIF_DECOR_ALL = 0x1;
 
 /**
  * Whether the window asked the window manager to draw no frame.
  *
  * `xprop` prints five unsigned fields in the order flags, functions,
  * decorations, input mode, status, so the frame request is the decorations bit
- * in the flags field plus a decorations value without `MWM_DECOR_ALL`. A
- * property that is missing, or shorter than those two fields, requests nothing.
+ * in the flags field plus a decorations field. `MWM_DECOR_ALL` is itself a bit
+ * and each remaining bit enables one decoration, so only a zero decorations
+ * field asks for no frame at all. A property that is missing, or shorter than
+ * those two fields, requests nothing.
  */
 const motifClearsDecorations = (hints: string): boolean => {
   const listed = hints.match(/=([\s\S]*)$/)?.[1];
@@ -121,7 +121,10 @@ const motifClearsDecorations = (hints: string): boolean => {
   if (fields.length < 3) return false;
   const [flags, , decorations] = fields;
   if ((flags & MOTIF_DECORATIONS_FLAG) === 0) return false;
-  return (decorations & MOTIF_DECOR_ALL) === 0;
+  // `MWM_DECOR_ALL` is itself a decoration bit. A value without it still
+  // enables every bit it does set, so only a zero decorations field asks the
+  // window manager for no frame at all.
+  return decorations === 0;
 };
 
 describe("native window chrome", () => {

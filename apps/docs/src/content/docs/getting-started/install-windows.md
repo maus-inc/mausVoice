@@ -24,7 +24,7 @@ The installer includes the WebView2 bootstrapper required by the Tauri interface
 
 ## Window frame
 
-Windows keeps the custom title bar, with minimize, maximize and close drawn as three square cells at the right edge. Hovering the maximize cell shows the Windows 11 Snap Layouts flyout, so the window snaps the same way a window with a native frame does. Closing the window hides mausVoice to the notification area rather than ending the process.
+Windows keeps the custom title bar, with minimize, maximize and close drawn as three square cells at the right edge. Hovering the maximize cell shows the Windows 11 Snap Layouts flyout, so the window snaps the same way a window with a native frame does. The flyout needs Windows 11, and a zone has to fit the window's 800 logical pixel minimum width, so the narrowest zones stay unavailable until the shell gains a compact navigation surface. Closing the window hides mausVoice to the notification area rather than ending the process.
 
 ## Input setup
 

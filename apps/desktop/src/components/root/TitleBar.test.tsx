@@ -449,6 +449,36 @@ describe("TitleBar on Windows and Linux", () => {
     expect(fill()).toBe(RESTING);
   });
 
+  it("shows the maximize cell's tooltip while the native overlay owns it", async () => {
+    // Windows 11 puts a native child over the cell so the Snap Layouts flyout
+    // can appear, and that window takes the pointer the `title` attribute
+    // needs. The hover event is the only signal the renderer gets, so the
+    // tooltip has to open from it or the cell loses its label.
+    await renderBar();
+    const emit = async (payload: boolean) => {
+      await act(async () => {
+        for (const handler of eventListeners.get("caption-maximize-hover") ??
+          []) {
+          handler({ payload });
+        }
+      });
+    };
+    const tooltip = () => document.querySelector('[role="tooltip"]');
+
+    expect(tooltip()).toBeNull();
+    await emit(true);
+    expect(tooltip()?.textContent).toBe("Maximize");
+    await emit(false);
+    // The exit transition keeps the popper mounted for a frame or two, so the
+    // assertion waits for the unmount rather than reading the same tick.
+    for (let frame = 0; frame < 50 && tooltip(); frame += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(tooltip()).toBeNull();
+  });
+
   it("keeps a held press when the pointer leaves the maximize cell", async () => {
     await renderBar();
     const maximize = requireByLabel("Maximize");

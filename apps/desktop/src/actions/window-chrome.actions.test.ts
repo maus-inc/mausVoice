@@ -39,9 +39,20 @@ describe("window chrome actions", () => {
       await flush();
       expect(setMaximizeHitRect.mock.calls).toEqual([[RECT], [null]]);
     } finally {
-      // A gate left closed would block the queue this module shares.
-      for (const open of gates.splice(0)) open();
-      await Promise.allSettled([first, second]);
+      // A gate left closed would block the queue this module shares. The queue
+      // opens the next gate only after the previous command settles, so a
+      // single pass releases the first and leaves the second closed, which is
+      // the hang this loop exists to avoid.
+      const settled = Promise.allSettled([first, second]);
+      let done = false;
+      void settled.then(() => {
+        done = true;
+      });
+      for (let round = 0; round < 10 && !done; round += 1) {
+        for (const open of gates.splice(0)) open();
+        await flush();
+      }
+      await settled;
     }
   });
 

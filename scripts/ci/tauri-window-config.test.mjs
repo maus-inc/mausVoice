@@ -56,6 +56,7 @@ const ALLOWED = {
   "tauri.macos.conf.json": [
     "decorations",
     "titleBarStyle",
+    "hiddenTitle",
     "trafficLightPosition",
   ],
   "tauri.linux.conf.json": ["decorations"],
@@ -98,6 +99,9 @@ test("the macOS window keeps a native title bar with the traffic lights over it"
   // build error.
   assert.equal(MACOS.decorations, true);
   assert.equal(MACOS.titleBarStyle, "Overlay");
+  // AppKit draws the window title centred in that bar, and the renderer draws
+  // the wordmark at the leading edge, so without this the name appears twice.
+  assert.equal(MACOS.hiddenTitle, true);
   assert.ok(MACOS.trafficLightPosition, "the lights need a stated position");
 });
 

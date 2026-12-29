@@ -67,25 +67,26 @@ cannot be lost in a later restyle.
 
 ## Verification
 
-- `cargo clippy --locked --target x86_64-pc-windows-msvc -- -D warnings` passes
-  from a Linux sandbox against the vendored Windows std, which is the only local
-  check that compiles the Windows-only module. It was not run on Windows itself,
-  so the runtime behaviour of the overlay is unverified here and needs a Windows
-  machine. `cargo clippy --all-targets` on the `rust-windows-gated` job is what
-  compiles the module's `cfg(test)` code.
+- `cargo clippy --all-targets -- -D warnings` on the `rust-windows-gated` job
+  compiles the Windows-only module and its `cfg(test)` cases, and the same job
+  now runs `cargo test --lib -- platform::window_chrome::` against a provisioned
+  WebView2 runtime. That filter is the only place the hit-rect arithmetic and
+  the overlay-ownership rule execute natively.
 - `scripts/ci/tauri-window-config.test.mjs` asserts the three configurations,
   reads `TITLE_BAR_HEIGHT` and the traffic-light inset out of the renderer, and
   fails when the pairing drifts. Changing the bar height to 44 fails it.
-- Rendered chrome was inspected in `apps/preview` at 550 by 40 for all three
-  platforms in both themes, including hover and press states.
+- `apps/preview` renders the bar at 550 by 40 for all three platforms in both
+  themes, which is the only surface that shows hover and press for the DOM
+  cells.
+- The Snap Layouts flyout itself needs a Windows 11 desktop with a pointer. No
+  runner in this repository drives one, so the flyout is unverified by CI and
+  has to be checked by hand on that machine.
 
-## What the rendered capture caught
+## Where the pointer colour comes from
 
-The first implementation computed the cell's pointer colour from the state prop
-and reused that value inside the `:hover` rule. The close cell's state is always
-`rest`, because its hover is pure CSS, so the rule resolved to the resting glyph
-colour. On the dark bar that is near-white and looked correct. On the light bar
-it painted a near-black cross on the red fill. Only the screenshot showed it,
-because jsdom never applies a pseudo-class and the test asserted the fill and not
-the glyph colour. The rule now reads the hover colour directly, and
-`TitleBar.test.tsx` asserts the close cell's hover glyph is white.
+A cell's pointer colour must be read from the colour the pseudo-class uses, not
+from the state prop. The close cell's state is always `rest` because its hover
+is pure CSS, so a rule that reused the prop's colour painted a near-black cross
+on the red fill in the light theme. jsdom never applies a pseudo-class, so only
+the rendered surface showed it, and `TitleBar.test.tsx` now asserts the close
+cell's hover glyph is white.

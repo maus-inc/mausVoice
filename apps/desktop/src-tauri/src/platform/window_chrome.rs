@@ -75,6 +75,10 @@ mod windows_impl {
     const PRESS_EVENT: &str = "caption-maximize-press";
     const CLICK_EVENT: &str = "caption-maximize-click";
 
+    /// The hit-test answer that passes the message to the window below.
+    const HIT_TEST_TRANSPARENT: isize =
+        windows::Win32::UI::WindowsAndMessaging::HTTRANSPARENT as isize;
+
     const CHILD_CLASS: PCWSTR = windows::core::w!("mausvoice_caption_overlay");
     const PARENT_SUBCLASS_ID: usize = 2;
 
@@ -157,6 +161,26 @@ mod windows_impl {
 
     fn overlay_slot() -> &'static Mutex<Option<Overlay>> {
         OVERLAY.get_or_init(|| Mutex::new(None))
+    }
+
+    /// Height of the renderer's top resize strip in physical pixels.
+    ///
+    /// `EDGE` in `apps/desktop/src/components/root/titleBarGeometry.ts` is 4
+    /// logical pixels, and this is the only native surface over that strip, so
+    /// it scales the same number rather than reading the system frame metrics.
+    fn resize_strip_height(dpi: u32) -> i32 {
+        let scale = if dpi == 0 { 1.0 } else { f64::from(dpi) / 96.0 };
+        ((4.0 * scale).round() as i32).max(1)
+    }
+
+    /// Whether a screen point is inside the strip the resize grip owns.
+    fn in_top_resize_strip(hwnd: HWND, point: POINT) -> bool {
+        let mut rect = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
+            return false;
+        }
+        let strip = resize_strip_height(unsafe { GetDpiForWindow(hwnd) });
+        point.y >= rect.top && point.y < rect.top + strip
     }
 
     /// Logical rect to physical pixels for the window's current DPI.
@@ -319,7 +343,17 @@ mod windows_impl {
         lparam: LPARAM,
     ) -> LRESULT {
         match message {
-            WM_NCHITTEST => return LRESULT(HTMAXBUTTON as isize),
+            // The renderer's North resize grip sits above the bar and covers
+            // the top few pixels of this cell, so the overlay reports itself
+            // transparent there and the WebView receives the hit. Returning
+            // HTMAXBUTTON over the whole cell took that strip away from the one
+            // edge the frame cannot reach through its own border.
+            WM_NCHITTEST => {
+                if in_top_resize_strip(hwnd, non_client_point(lparam)) {
+                    return LRESULT(HIT_TEST_TRANSPARENT);
+                }
+                return LRESULT(HTMAXBUTTON as isize);
+            }
             WM_NCMOUSEMOVE => {
                 set_hovered(hwnd, true);
                 // Non-client tracking needs its own request. Without it the
@@ -626,6 +660,19 @@ mod windows_impl {
             assert_eq!(physical.left, 10);
             assert_eq!(physical.right, 50);
             assert_eq!(physical.bottom, 40);
+        }
+
+        #[test]
+        fn the_resize_strip_matches_the_renderers_edge_at_every_scale() {
+            // `EDGE` is 4 logical pixels in the renderer, so the strip this
+            // window yields back to the WebView has to be the same 4 at 96 DPI,
+            // and must never round down to nothing on a scaled display.
+            assert_eq!(resize_strip_height(96), 4);
+            assert_eq!(resize_strip_height(120), 5);
+            assert_eq!(resize_strip_height(144), 6);
+            assert_eq!(resize_strip_height(192), 8);
+            assert_eq!(resize_strip_height(0), 4);
+            assert_eq!(resize_strip_height(1), 1);
         }
 
         #[test]

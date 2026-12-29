@@ -1,4 +1,4 @@
-import { Box, Stack } from "@mui/material";
+import { Box, Stack, Tooltip } from "@mui/material";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
@@ -482,6 +482,13 @@ type CaptionCellProps = {
   state: CaptionCellState;
   onClick: WindowControlHandler;
   cellRef?: React.Ref<HTMLButtonElement>;
+  /**
+   * Set when the native overlay owns the pointer over this cell, which is what
+   * lets the tooltip open from a hover event instead of a CSS hover. Left
+   * undefined on a cell the renderer still hit-tests, where the `title`
+   * attribute already shows the platform's own tooltip.
+   */
+  tooltipOpen?: boolean;
 };
 
 const CaptionCell = ({
@@ -492,19 +499,36 @@ const CaptionCell = ({
   state,
   onClick,
   cellRef,
-}: CaptionCellProps) => (
-  <Box
-    component="button"
-    type="button"
-    ref={cellRef}
-    aria-label={label}
-    title={label}
-    onClick={onClick}
-    sx={captionCellSx(dark, kind, state)}
-  >
-    <CaptionGlyph name={glyph} />
-  </Box>
-);
+  tooltipOpen,
+}: CaptionCellProps) => {
+  const cell = (
+    <Box
+      component="button"
+      type="button"
+      ref={cellRef}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      sx={captionCellSx(dark, kind, state)}
+    >
+      <CaptionGlyph name={glyph} />
+    </Box>
+  );
+  if (tooltipOpen === undefined) return cell;
+  return (
+    <Tooltip
+      title={label}
+      open={tooltipOpen}
+      disableHoverListener
+      disableFocusListener
+      disableTouchListener
+      placement="bottom"
+      arrow
+    >
+      {cell}
+    </Tooltip>
+  );
+};
 
 type CaptionClusterProps = {
   dark: boolean;
@@ -514,6 +538,7 @@ type CaptionClusterProps = {
   closeLabel: string;
   maximizeState: CaptionCellState;
   maximizeCellRef: React.Ref<HTMLButtonElement>;
+  maximizeTooltipOpen?: boolean;
   onMinimize: WindowControlHandler;
   onToggleMax: WindowControlHandler;
   onClose: WindowControlHandler;
@@ -535,6 +560,7 @@ const CaptionCluster = ({
   closeLabel,
   maximizeState,
   maximizeCellRef,
+  maximizeTooltipOpen,
   onMinimize,
   onToggleMax,
   onClose,
@@ -569,6 +595,7 @@ const CaptionCluster = ({
       state={maximizeState}
       onClick={onToggleMax}
       cellRef={maximizeCellRef}
+      tooltipOpen={maximizeTooltipOpen}
     />
     <CaptionCell
       label={closeLabel}
@@ -796,6 +823,9 @@ export const TitleBar = () => {
             closeLabel={closeLabel}
             maximizeState={maximizeState}
             maximizeCellRef={maximizeCellRef}
+            maximizeTooltipOpen={
+              nativeCaptionCells ? maximizeState === "hover" : undefined
+            }
             onMinimize={minimize}
             onToggleMax={toggleMax}
             onClose={close}
