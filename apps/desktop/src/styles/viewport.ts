@@ -1,3 +1,5 @@
+import type { SxProps, Theme } from "@mui/material/styles";
+
 /**
  * Viewport thresholds for the compact dialog shell.
  *
@@ -9,6 +11,7 @@ const COMPACT_DIALOG_WIDTH_PX = 480;
 const COMPACT_DIALOG_HEIGHT_PX = 500;
 const COMPACT_DIALOG_TIGHT_HEIGHT_PX = 240;
 const COMPACT_DIALOG_SHORT_HEIGHT_PX = 420;
+const COMPACT_DIALOG_CONTAINER_PX = 220;
 
 /** Below the compact width, whatever the height. */
 export const compactDialogWidthQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}px)`;
@@ -19,5 +22,60 @@ export const compactDialogQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}
 /** Below the compact width and the tight height, where the body folds hardest. */
 export const compactDialogTightQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}px) and (max-height: ${COMPACT_DIALOG_TIGHT_HEIGHT_PX}px)`;
 
+/** Paper narrower than this, measured on the dialog itself rather than the window. */
+export const compactDialogContainerQuery = `@container (max-width: ${COMPACT_DIALOG_CONTAINER_PX}px)`;
+
 /** Narrow window, or a short one, which both crowd the dialog header. */
 export const compactDialogOrShortQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}px), (max-height: ${COMPACT_DIALOG_SHORT_HEIGHT_PX}px)`;
+
+/**
+ * Paper slot overrides shared by the settings dialogs that fill the window on a
+ * small viewport. A dialog adds only the rules that differ for its own body.
+ */
+const compactDialogPaperFrame = (
+  tightExtras: Record<string, SxProps<Theme>> = {},
+) => ({
+  [compactDialogQuery]: {
+    m: 1.5,
+    width: "calc(100% - 24px)",
+    maxHeight: "calc(100% - 24px)",
+  },
+  [compactDialogTightQuery]: {
+    m: 0,
+    width: "100%",
+    maxWidth: "100%",
+    maxHeight: "100%",
+    borderRadius: 0,
+    "& .MuiDialogTitle-root": {
+      px: 1.5,
+      py: 0.5,
+      fontSize: (theme: Theme) => theme.typography.titleSmall?.fontSize ?? 15,
+      lineHeight: (theme: Theme) =>
+        theme.typography.titleSmall?.lineHeight ?? 1.35,
+    },
+    "& .MuiDialogContent-root": { px: 1, py: 0.75 },
+    "& .MuiDialogActions-root": { px: 1, py: 0.5 },
+    "& .MuiDialogActions-root .MuiButton-root": { minHeight: 36, py: 0.5 },
+    ...tightExtras,
+  },
+});
+
+/**
+ * The full paper slot value for a compact settings dialog. The container rules
+ * are the ones every dialog in this family shares; a dialog adds only its own.
+ */
+export const compactDialogPaperSx = ({
+  container = {},
+  tight = {},
+}: {
+  container?: Record<string, SxProps<Theme>>;
+  tight?: Record<string, SxProps<Theme>>;
+} = {}) => ({
+  containerType: "inline-size",
+  [compactDialogContainerQuery]: {
+    "& .MuiDialogContent-root": { px: 1 },
+    "& [data-api-key-id]": { p: 0.5 },
+    ...container,
+  },
+  ...compactDialogPaperFrame(tight),
+});

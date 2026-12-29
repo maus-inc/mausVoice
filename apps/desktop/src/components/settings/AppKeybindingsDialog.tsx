@@ -13,7 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import { AppTarget } from "@maus-inc/types";
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import { useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
@@ -27,6 +27,40 @@ import { getMyUserPreferences } from "../../utils/user.utils";
 import { ElasticSlider } from "../common/ElasticSlider";
 import { StorageImage } from "../common/StorageImage";
 import { withSelectListboxLabel } from "../common/chromeMenu";
+
+const BindingRow = ({ children }: { children: ReactNode }) => (
+  <Stack
+    direction={{ xs: "column", sm: "row" }}
+    spacing={1.5}
+    useFlexGap
+    sx={{
+      alignItems: { xs: "stretch", sm: "center" },
+      justifyContent: "space-between",
+      backgroundColor: "level1",
+      mb: 2,
+      borderRadius: 1,
+      px: 1.5,
+      py: 1,
+    }}
+  >
+    {children}
+  </Stack>
+);
+
+const BindingLabel = ({
+  label,
+  description,
+}: {
+  label: ReactNode;
+  description: ReactNode;
+}) => (
+  <Stack sx={{ minWidth: 0 }}>
+    <Typography variant="body2">{label}</Typography>
+    <Typography variant="caption" sx={{ color: "text.secondary" }}>
+      {description}
+    </Typography>
+  </Stack>
+);
 
 export const AppKeybindingsDialog = () => {
   const intl = useIntl();
@@ -98,33 +132,15 @@ export const AppKeybindingsDialog = () => {
         >
           <FormattedMessage defaultMessage="Choose how mausVoice inserts text and which paste shortcut to use when paste insertion is selected." />
         </Typography>
-        <Stack
-          direction={{ xs: "column", sm: "row" }}
-          spacing={1.5}
-          useFlexGap
-          sx={{
-            alignItems: { xs: "stretch", sm: "center" },
-            justifyContent: "space-between",
-            backgroundColor: "level1",
-            mb: 2,
-            borderRadius: 1,
-            px: 1.5,
-            py: 1,
-          }}
-        >
-          <Stack sx={{ minWidth: 0 }}>
-            <Typography variant="body2">
+        <BindingRow>
+          <BindingLabel
+            label={
               <FormattedMessage defaultMessage="Default insertion method" />
-            </Typography>
-            <Typography
-              variant="caption"
-              sx={{
-                color: "text.secondary",
-              }}
-            >
+            }
+            description={
               <FormattedMessage defaultMessage="How text is inserted into applications" />
-            </Typography>
-          </Stack>
+            }
+          />
           <Select
             value={defaultInsertionMethod}
             inputProps={{ "aria-label": defaultInsertionMethodLabel }}
@@ -141,7 +157,7 @@ export const AppKeybindingsDialog = () => {
               <FormattedMessage defaultMessage="Simulated typing" />
             </MenuItem>
           </Select>
-        </Stack>
+        </BindingRow>
         {defaultInsertionMethod === "type" && (
           <Stack
             sx={{
@@ -180,33 +196,15 @@ export const AppKeybindingsDialog = () => {
           </Stack>
         )}
         {defaultInsertionMethod === "paste" && (
-          <Stack
-            direction={{ xs: "column", sm: "row" }}
-            spacing={1.5}
-            useFlexGap
-            sx={{
-              alignItems: { xs: "stretch", sm: "center" },
-              justifyContent: "space-between",
-              backgroundColor: "level1",
-              mb: 2,
-              borderRadius: 1,
-              px: 1.5,
-              py: 1,
-            }}
-          >
-            <Stack sx={{ minWidth: 0 }}>
-              <Typography variant="body2">
+          <BindingRow>
+            <BindingLabel
+              label={
                 <FormattedMessage defaultMessage="Default paste binding" />
-              </Typography>
-              <Typography
-                variant="caption"
-                sx={{
-                  color: "text.secondary",
-                }}
-              >
+              }
+              description={
                 <FormattedMessage defaultMessage="Used for unregistered apps and as the default for new apps" />
-              </Typography>
-            </Stack>
+              }
+            />
             <Select
               value={defaultPasteKeybind}
               inputProps={{ "aria-label": defaultPasteBindingLabel }}
@@ -226,7 +224,7 @@ export const AppKeybindingsDialog = () => {
                 <FormattedMessage defaultMessage="Terminal (Ctrl+Shift+V)" />
               </MenuItem>
             </Select>
-          </Stack>
+          </BindingRow>
         )}
         {sortedTargets.length === 0 ? (
           <Typography

@@ -263,6 +263,35 @@ const ClearLocalDataBody = ({
   </DialogContent>
 );
 
+const visibleBounds = (button: HTMLElement) => {
+  const paper = button.closest('[role="dialog"]')?.getBoundingClientRect();
+  return {
+    top: Math.max(0, paper?.top ?? 0),
+    left: Math.max(0, paper?.left ?? 0),
+    bottom: Math.min(window.innerHeight, paper?.bottom ?? Infinity),
+    right: Math.min(window.innerWidth, paper?.right ?? Infinity),
+  };
+};
+
+const isOutsideBounds = (
+  rect: DOMRect,
+  bounds: ReturnType<typeof visibleBounds>,
+) =>
+  [
+    rect.top < bounds.top,
+    rect.left < bounds.left,
+    rect.bottom > bounds.bottom,
+    rect.right > bounds.right,
+  ].some(Boolean);
+
+// A clearing dialog can grow past the viewport once its error banner appears,
+// so the focused confirm button is scrolled back into the visible area.
+const revealFocusedButton = (button: HTMLButtonElement): void => {
+  const rect = button.getBoundingClientRect();
+  if (!isOutsideBounds(rect, visibleBounds(button))) return;
+  button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+};
+
 const ClearLocalDataActions = ({
   isClearing,
   clearStarted,
@@ -282,16 +311,7 @@ const ClearLocalDataActions = ({
   useLayoutEffect(() => {
     const button = confirmRef.current;
     if (!isClearing || !button || document.activeElement !== button) return;
-    const rect = button.getBoundingClientRect();
-    const paper = button.closest('[role="dialog"]')?.getBoundingClientRect();
-    if (
-      rect.top < Math.max(0, paper?.top ?? 0) ||
-      rect.left < Math.max(0, paper?.left ?? 0) ||
-      rect.bottom > Math.min(window.innerHeight, paper?.bottom ?? Infinity) ||
-      rect.right > Math.min(window.innerWidth, paper?.right ?? Infinity)
-    ) {
-      button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    }
+    revealFocusedButton(button);
   }, [isClearing]);
 
   return (

@@ -260,31 +260,35 @@ const readFieldText = async (): Promise<string | null> => {
  * the last by a fixed interval, and a timer that measured the target app after
  * it settled has no reason to be measured twice at once.
  */
+const watchIsInactive = (snapshot: WatchSnapshot): boolean =>
+  activeWatch !== snapshot || stopWatchForPrivateMode();
+
+const latchBaseline = (snapshot: WatchSnapshot, fieldText: string): void => {
+  const occurrences = countDictationOccurrences(snapshot.text, fieldText);
+  const isNewerPaste =
+    !snapshot.baselineText || occurrences > snapshot.baselineOccurrences;
+  if (occurrences === 0 || !isNewerPaste) return;
+  snapshot.baselineText = fieldText;
+  snapshot.baselineOccurrences = occurrences;
+};
+
+const captureOnce = async (snapshot: WatchSnapshot): Promise<void> => {
+  try {
+    const fieldText = await readFieldText();
+    if (watchIsInactive(snapshot)) return;
+    if (fieldText) latchBaseline(snapshot, fieldText);
+  } catch (error) {
+    stopWatchForPrivateMode();
+    getLogger().warning(`Edit watch baseline capture failed: ${error}`);
+  }
+};
+
 const captureBaseline = async (
   snapshot: WatchSnapshot,
   attemptsLeft = BASELINE_CAPTURE_ATTEMPTS,
 ): Promise<void> => {
-  if (activeWatch !== snapshot || stopWatchForPrivateMode()) {
-    return;
-  }
-
-  try {
-    const fieldText = await readFieldText();
-    if (activeWatch !== snapshot || stopWatchForPrivateMode()) {
-      return;
-    }
-    if (fieldText) {
-      const occurrences = countDictationOccurrences(snapshot.text, fieldText);
-      const isNewerPaste =
-        !snapshot.baselineText || occurrences > snapshot.baselineOccurrences;
-      if (occurrences > 0 && isNewerPaste) {
-        snapshot.baselineText = fieldText;
-        snapshot.baselineOccurrences = occurrences;
-      }
-    }
-  } catch (error) {
-    stopWatchForPrivateMode();
-    getLogger().warning(`Edit watch baseline capture failed: ${error}`);
+  if (!watchIsInactive(snapshot)) {
+    await captureOnce(snapshot);
   }
 
   await delayed(BASELINE_CAPTURE_INTERVAL_MS);

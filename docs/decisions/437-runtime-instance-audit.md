@@ -2,10 +2,11 @@
 
 This is the per-instance interaction audit the overlay queue lacked. The seven round
 tables below hold 86 rows and 85 unique instance ids, because `dictation-language` is
-driven in two rounds. Every row carries a dark frame and a light frame, and the 327
-relative links in this record resolve to files in the tree. A status-only trigger that
-renders no overlay, `system-terms`, is recorded in the accessibility section rather
-than in a table. The composition of each round is in its section heading.
+driven in two rounds. Every row carries at least one dark frame and at least one light
+frame, the record holds 328 relative links to 327 files, and every one of those links
+resolves in the tree. A status-only trigger that renders no overlay, `system-terms`, is
+recorded in the accessibility section rather than in a table. The composition of each
+round is in its section heading.
 
 - Core 20: head `acc1d607`, base `6f49a2c2`.
 - Expanded 23: head `273bd0fc`, base `00bbb61b`.
@@ -864,6 +865,63 @@ The frames and the tree record these results:
   reach. Every surface the round-four and round-seven reconciliations listed as
   unframed is framed above, and each round heading states how many of its
   candidates that round closed.
+
+## Re-check the record
+
+The counts above are mechanical. The block below prints them and fails when a round row
+misses a theme or links a file that is not in the tree. It reads the record and the
+images beside it and captures nothing. The light-frame brightness check was run with
+Pillow over the same rows on 2026-12-26: every row's light frames measured brighter than
+its dark frames, and the three dimmest light frames, `light-power-mode.webp`,
+`light-add-device-invalid.webp` and `light-import-invite.webp`, are light dialogs under a
+dimmed backdrop rather than mislabelled dark frames.
+
+```bash
+python3 - <<'PY'
+import collections, os, re
+doc = "docs/decisions/437-runtime-instance-audit.md"
+root = os.path.dirname(doc)
+text = open(doc).read()
+tables, current, start = [], [], 0
+for number, line in enumerate(text.split("\n"), 1):
+    if line.strip().startswith("|"):
+        start = start or number
+        current.append(line)
+    elif current:
+        tables.append((start, current))
+        current = []
+if current:
+    tables.append((start, current))
+rows = []
+for start, table in tables:
+    head = table[0].lower()
+    if "dark" not in head or "light" not in head:
+        continue
+    if "instance" not in head and "| id |" not in head:
+        continue
+    columns = [cell.strip().lower() for cell in table[0].strip().strip("|").split("|")]
+    name = columns.index("instance") if "instance" in columns else columns.index("id")
+    for row in table[2:]:
+        cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+        match = re.fullmatch(r"`([^`]+)`", cells[name]) if len(cells) > name else None
+        if match:
+            rows.append((match.group(1), row, start))
+links = lambda text: [l for l in re.findall(r"\]\(([^)]+)\)", text) if not l.startswith("http")]
+path = lambda link: os.path.normpath(os.path.join(root, link.split("#")[0]))
+ids = [name for name, _, _ in rows]
+print(f"rows {len(rows)} unique {len(set(ids))} repeats "
+      f"{[n for n, c in collections.Counter(ids).items() if c > 1]}")
+for name, row, line in rows:
+    dark = [l for l in links(row) if "dark" in l]
+    light = [l for l in links(row) if "light" in l]
+    assert dark and light, f"{name} at line {line} misses a theme"
+    for link in links(row):
+        assert os.path.exists(path(link)), f"{name} at line {line} links a missing {link}"
+relative = links(text)
+print(f"relative links {len(relative)} files {len({path(l) for l in relative})}")
+print("every round row carries both themes, every link resolves")
+PY
+```
 
 ## Reproduce
 

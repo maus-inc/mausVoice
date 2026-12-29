@@ -164,10 +164,7 @@ const seedGenericModelPicker = () => {
       baseUrl: "http://127.0.0.1:8080",
       azureRegion: "eastus",
     };
-    if (!draft.settings.apiKeys.some((key) => key.id === apiKey.id)) {
-      draft.settings.apiKeys = [...draft.settings.apiKeys, apiKey];
-      draft.apiKeyById[apiKey.id] = apiKey;
-    }
+    upsertPreviewApiKey(draft, apiKey);
     draft.settings.aiPostProcessing.mode = "api";
     draft.settings.aiPostProcessing.selectedApiKeyId = apiKey.id;
     draft.settings.aiPostProcessingDialogOpen = true;
@@ -384,10 +381,7 @@ const openers: Record<string, () => void> = {
         credentialStatus: "usable" as const,
         transcriptionModel: "scribe_v1",
       };
-      if (!draft.settings.apiKeys.some((key) => key.id === apiKey.id)) {
-        draft.settings.apiKeys = [...draft.settings.apiKeys, apiKey];
-        draft.apiKeyById[apiKey.id] = apiKey;
-      }
+      upsertPreviewApiKey(draft, apiKey);
       draft.settings.aiTranscription.mode = "api";
       draft.settings.aiTranscription.selectedApiKeyId = apiKey.id;
       draft.settings.apiKeysStatus = "success";

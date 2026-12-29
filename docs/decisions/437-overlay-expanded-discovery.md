@@ -58,12 +58,12 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/root/SenderReceiverChip.tsx` | `Tooltip:35` (jsx) |
 | `apps/desktop/src/components/root/ThemeModeToggle.tsx` | `Menu:226` (jsx) |
 | `apps/desktop/src/components/root/UpdateDialog.tsx` | `Dialog:346` (jsx), `ChangelogDialog:474` (jsx) |
-| `apps/desktop/src/components/settings/AIAgentModeDialog.tsx` | `Dialog:136` (jsx), `Dialog:304` (jsx) |
-| `apps/desktop/src/components/settings/AIPostProcessingDialog.tsx` | `Dialog:136` (jsx) |
+| `apps/desktop/src/components/settings/AIAgentModeDialog.tsx` | `Dialog:139` (jsx), `Dialog:288` (jsx) |
+| `apps/desktop/src/components/settings/AIPostProcessingDialog.tsx` | `Dialog:134` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionConfiguration.tsx` | `Select:856` (jsx), `Select:906` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | `Dialog:27` (jsx) |
-| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenRouterModelPicker:1095` (jsx), `OllamaModelPicker:1109` (jsx), `OpenAICompatibleModelPicker:1063` (jsx), `GenericModelPicker:1129` (jsx), `Autocomplete:1206` (jsx), `Tooltip:1289` (jsx), `Dialog:2222` (jsx) |
-| `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | `Dialog:87` (jsx), `Select:128` (jsx), `Select:210` (jsx), `Select:432` (jsx), `Select:475` (jsx) |
+| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1181` (jsx), `OpenRouterModelPicker:1213` (jsx), `OllamaModelPicker:1227` (jsx), `GenericModelPicker:1247` (jsx), `Autocomplete:1324` (jsx), `Tooltip:1407` (jsx), `Dialog:2340` (jsx) |
+| `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | `Dialog:121` (jsx), `Select:144` (jsx), `Select:208` (jsx), `Select:430` (jsx), `Select:473` (jsx) |
 | `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:72` (jsx) |
 | `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:46` (jsx) |
 | `apps/desktop/src/components/settings/ChangePasswordDialog.tsx` | `Dialog:102` (jsx) |
@@ -93,7 +93,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/pages/SystemSettingsPage.tsx` | `ConfirmDialog:273` (jsx) |
 | `apps/desktop/src/components/styling/AppStylingLayout.tsx` | `ToneSelect:159` (jsx) |
 | `apps/desktop/src/components/styling/AppStylingRow.tsx` | `ToneSelect:154` (jsx), `MenuPopoverBuilder:174` (jsx) |
-| `apps/desktop/src/components/styling/ManualAddStyle.tsx` | `MenuPopoverBuilder:146` (jsx) |
+| `apps/desktop/src/components/styling/ManualAddStyle.tsx` | `MenuPopoverBuilder:192` (jsx) |
 | `apps/desktop/src/components/styling/ManualStylingRow.tsx` | `ConfirmDialog:220` (jsx), `StatusTooltip:259` (jsx), `MenuPopoverBuilder:267` (jsx), `ToneDeleteDialog:429` (jsx) |
 | `apps/desktop/src/components/styling/StylingDialog.tsx` | `Dialog:52` (jsx), `StatusTooltip:76` (jsx), `Tooltip:85` (jsx) |
 | `apps/desktop/src/components/styling/StylingPage.tsx` | `StylingDialog:25` (jsx) |

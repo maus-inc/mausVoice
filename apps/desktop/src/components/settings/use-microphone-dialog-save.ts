@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useIntl } from "react-intl";
+import { useIntl, type IntlShape } from "react-intl";
 import { toast } from "sonner";
 
 import { setPreferredMicrophone } from "../../actions/user.actions";
@@ -37,6 +37,53 @@ const useMicrophoneSaveFeedback = (open: boolean) => {
     contentRef,
     beginSessionCheck,
   };
+};
+
+const unconfirmedMessage = (intl: IntlShape) =>
+  intl.formatMessage({
+    defaultMessage:
+      "The microphone preference could not be confirmed and may change later. Further edits could be overwritten.",
+  });
+
+const saveBlocked = (
+  hasChanges: boolean,
+  saving: boolean,
+  inFlight: boolean,
+): boolean => !hasChanges || saving || inFlight;
+
+/**
+ * Reports an acknowledged write. A later acknowledged write cannot prove an
+ * earlier detached one has settled, so the warning survives for this mounted
+ * dialog lifetime.
+ */
+const reportConfirmedSave = ({
+  isCurrent,
+  saveError,
+  intl,
+  onSaved,
+  setHasChanges,
+  setSaveSuccess,
+}: {
+  isCurrent: boolean;
+  saveError: boolean;
+  intl: IntlShape;
+  onSaved: () => void;
+  setHasChanges: (value: boolean) => void;
+  setSaveSuccess: (value: boolean) => void;
+}): void => {
+  if (isCurrent) {
+    onSaved();
+    setHasChanges(false);
+    if (!saveError) setSaveSuccess(true);
+    return;
+  }
+  if (saveError) {
+    toast.error(unconfirmedMessage(intl));
+    return;
+  }
+  toast.success(intl.formatMessage({ defaultMessage: "Preference saved." }), {
+    duration: 5000,
+  });
 };
 
 /**
@@ -124,7 +171,7 @@ export const useMicrophoneDialogSave = ({
   );
 
   const save = useCallback(async () => {
-    if (!hasChanges || saving || saveInFlight.current) {
+    if (saveBlocked(hasChanges, saving, saveInFlight.current)) {
       return;
     }
 
@@ -132,33 +179,22 @@ export const useMicrophoneDialogSave = ({
     const isCurrent = beginSessionCheck();
     setSaving(true);
     setSaveSuccess(false);
-    const unconfirmedMessage = () =>
-      intl.formatMessage({
-        defaultMessage:
-          "The microphone preference could not be confirmed and may change later. Further edits could be overwritten.",
-      });
 
     try {
       await setPreferredMicrophone(selected ?? null);
-      if (isCurrent()) {
-        onSaved();
-        setHasChanges(false);
-        // An acknowledged later write cannot prove an earlier detached write
-        // has settled. Keep the warning for this mounted dialog lifetime.
-        if (!saveError) setSaveSuccess(true);
-      } else if (saveError) {
-        toast.error(unconfirmedMessage());
-      } else {
-        toast.success(
-          intl.formatMessage({ defaultMessage: "Preference saved." }),
-          { duration: 5000 },
-        );
-      }
+      reportConfirmedSave({
+        isCurrent: isCurrent(),
+        saveError,
+        intl,
+        onSaved,
+        setHasChanges,
+        setSaveSuccess,
+      });
     } catch {
       // A rejection may outlive a closed/reopened dialog and still affect the
       // same preference, so it is relevant to the current dialog as well.
       setSaveError(true);
-      if (!isCurrent()) toast.error(unconfirmedMessage());
+      if (!isCurrent()) toast.error(unconfirmedMessage(intl));
     } finally {
       saveInFlight.current = false;
       setSaving(false);

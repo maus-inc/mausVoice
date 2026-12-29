@@ -11,14 +11,12 @@ import { FormattedMessage } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
 import { cssTransition } from "../../styles/motion";
 import {
+  compactDialogTitleSx,
   DialogTitleWithClose,
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
 import { AIPostProcessingConfiguration } from "./AIPostProcessingConfiguration";
-import {
-  compactDialogQuery,
-  compactDialogTightQuery,
-} from "../../styles/viewport";
+import { compactDialogPaperSx } from "../../styles/viewport";
 
 /**
  * Reads whether the dialog body has more content below the fold.
@@ -141,56 +139,14 @@ export const AIPostProcessingDialog = () => {
       aria-labelledby={titleId}
       slotProps={{
         paper: {
-          sx: {
-            containerType: "inline-size",
-            "@container (max-width: 220px)": {
-              "& .MuiDialogContent-root": { px: 1 },
-              "& [data-api-key-id]": { p: 0.5 },
-            },
-            [compactDialogQuery]: {
-              m: 1.5,
-              width: "calc(100% - 24px)",
-              maxHeight: "calc(100% - 24px)",
-            },
-            [compactDialogTightQuery]: {
-              m: 0,
-              width: "100%",
-              maxWidth: "100%",
-              maxHeight: "100%",
-              borderRadius: 0,
-              "& .MuiDialogTitle-root": {
-                px: 1.5,
-                pt: 0.5,
-                pb: 0.5,
-                fontSize: (theme) =>
-                  theme.typography.titleSmall?.fontSize ?? 15,
-                lineHeight: (theme) =>
-                  theme.typography.titleSmall?.lineHeight ?? 1.35,
-              },
-              "& .MuiDialogContent-root": { px: 1, py: 0.75 },
-              "& .MuiDialogActions-root": { px: 1, py: 0.5 },
-              "& .MuiDialogActions-root .MuiButton-root": {
-                minHeight: 36,
-                py: 0.5,
-              },
-            },
-          },
+          sx: compactDialogPaperSx(),
         },
       }}
     >
       <DialogTitleWithClose
         onClose={handleClose}
         titleId={titleId}
-        sx={{
-          [compactDialogQuery]: {
-            px: 2,
-            pt: 1,
-            pb: 0.5,
-            fontSize: (theme) => theme.typography.titleMedium?.fontSize ?? 17,
-            lineHeight: (theme) =>
-              theme.typography.titleMedium?.lineHeight ?? 1.35,
-          },
-        }}
+        sx={compactDialogTitleSx}
       >
         <FormattedMessage defaultMessage="AI post processing" />
       </DialogTitleWithClose>

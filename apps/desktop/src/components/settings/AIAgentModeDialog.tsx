@@ -22,12 +22,15 @@ import { AGENT_DICTATE_HOTKEY } from "../../utils/keyboard.utils";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import {
   DialogTitleWithClose,
+  compactDialogTitleSx,
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
+import type { Theme } from "@mui/material/styles";
 import { SettingSection } from "../common/SettingSection";
 import { AIAgentModeConfiguration } from "./AIAgentModeConfiguration";
 import { HotkeySetting } from "./HotkeySetting";
 import {
+  compactDialogPaperSx,
   compactDialogQuery,
   compactDialogTightQuery,
 } from "../../styles/viewport";
@@ -151,9 +154,8 @@ export const AIAgentModeDialog = () => {
             },
           },
           paper: {
-            sx: {
-              containerType: "inline-size",
-              "@container (max-width: 220px)": {
+            sx: compactDialogPaperSx({
+              container: {
                 "& .MuiDialogContent-root": {
                   flex: "0 0 auto",
                   overflow: "visible",
@@ -173,25 +175,7 @@ export const AIAgentModeDialog = () => {
                   },
                 },
               },
-              [compactDialogQuery]: {
-                m: 1.5,
-                width: "calc(100% - 24px)",
-                maxHeight: "calc(100% - 24px)",
-              },
-              [compactDialogTightQuery]: {
-                m: 0,
-                width: "100%",
-                maxWidth: "100%",
-                maxHeight: "100%",
-                borderRadius: 0,
-                "& .MuiDialogTitle-root": {
-                  px: 1.5,
-                  py: 0.5,
-                  fontSize: (theme) =>
-                    theme.typography.titleSmall?.fontSize ?? 15,
-                  lineHeight: (theme) =>
-                    theme.typography.titleSmall?.lineHeight ?? 1.35,
-                },
+              tight: {
                 // When both compact-width and short-height rules apply, keep the
                 // warning copy scrollable so its acknowledgement actions stay visible.
                 "& .MuiDialogContent-root.MuiDialogContent-root": {
@@ -212,15 +196,15 @@ export const AIAgentModeDialog = () => {
                   minHeight: 32,
                   px: 0.75,
                   py: 0.25,
-                  fontSize: (theme) =>
+                  fontSize: (theme: Theme) =>
                     theme.typography.labelSmall?.fontSize ?? 12,
-                  lineHeight: (theme) =>
+                  lineHeight: (theme: Theme) =>
                     theme.typography.labelSmall?.lineHeight ?? 1.3,
                   whiteSpace: "normal",
                   overflowWrap: "anywhere",
                 },
               },
-            },
+            }),
           },
         }}
       >
@@ -309,73 +293,33 @@ export const AIAgentModeDialog = () => {
         aria-labelledby={titleId}
         slotProps={{
           paper: {
-            sx: {
-              containerType: "inline-size",
-              "@container (max-width: 220px)": {
-                "& .MuiDialogContent-root": { px: 1 },
-                "& [data-api-key-id]": { p: 0.5 },
+            sx: compactDialogPaperSx({
+              container: {
                 "& .MuiStack-root": { minWidth: 0 },
                 "& .MuiTabs-root": { minWidth: 0 },
                 "& .MuiTabs-list": { width: "100%" },
                 "& .MuiTab-root": { px: 0.5 },
               },
-              [compactDialogQuery]: {
-                m: 1.5,
-                width: "calc(100% - 24px)",
-                maxHeight: "calc(100% - 24px)",
-              },
-              [compactDialogTightQuery]: {
-                m: 0,
-                width: "100%",
-                maxWidth: "100%",
-                maxHeight: "100%",
-                borderRadius: 0,
-                "& .MuiDialogTitle-root": {
-                  px: 1.5,
-                  py: 0.5,
-                  fontSize: (theme) =>
-                    theme.typography.titleSmall?.fontSize ?? 15,
-                  lineHeight: (theme) =>
-                    theme.typography.titleSmall?.lineHeight ?? 1.35,
-                },
-                "& .MuiDialogContent-root": { px: 1, py: 0.75 },
-                "& .MuiDialogActions-root": { px: 1, py: 0.5 },
-                "& .MuiDialogActions-root .MuiButton-root": {
-                  minHeight: 36,
-                  py: 0.5,
-                },
-              },
-            },
+            }),
           },
         }}
       >
         <DialogTitleWithClose
           onClose={handleClose}
           titleId={titleId}
-          sx={{
-            [compactDialogQuery]: {
-              px: 2,
-              pt: 1,
-              pb: 0.5,
-              fontSize: (theme) => theme.typography.titleMedium?.fontSize ?? 17,
-              lineHeight: (theme) =>
-                theme.typography.titleMedium?.lineHeight ?? 1.35,
-              flexWrap: "wrap",
-              "& > span": {
+          sx={[
+            compactDialogTitleSx,
+            {
+              [compactDialogQuery]: {
                 flexWrap: "wrap",
-                overflowWrap: "anywhere",
+                "& > span": {
+                  flexWrap: "wrap",
+                  overflowWrap: "anywhere",
+                },
               },
+              [compactDialogTightQuery]: { flexWrap: "nowrap" },
             },
-            [compactDialogTightQuery]: {
-              px: 1.5,
-              pt: 0.5,
-              pb: 0.5,
-              fontSize: (theme) => theme.typography.titleSmall?.fontSize ?? 15,
-              lineHeight: (theme) =>
-                theme.typography.titleSmall?.lineHeight ?? 1.35,
-              flexWrap: "nowrap",
-            },
-          }}
+          ]}
         >
           <FormattedMessage defaultMessage="Assistant mode" />
           <Chip label="Beta" size="small" color="primary" />

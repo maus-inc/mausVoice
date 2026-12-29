@@ -237,20 +237,24 @@ const isSafeInteger = (value: unknown): value is number =>
 
 const asRecord = (value: unknown): WireRecord => value as WireRecord;
 
+const PREVIEW_BATCH_TERM_FIELDS = {
+  id: "string",
+  createdAt: "number",
+  createdByUserId: "string",
+  sourceValue: "string",
+  destinationValue: "string",
+  isReplacement: "boolean",
+  isDeleted: "boolean",
+} as const;
+
 // Match the native Term shape before mutating any preview rows.
 const isPreviewBatchTerm = (value: unknown): value is WireRecord => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const term = asRecord(value);
-  return (
-    typeof term.id === "string" &&
-    typeof term.createdAt === "number" &&
-    Number.isSafeInteger(term.createdAt) &&
-    typeof term.createdByUserId === "string" &&
-    typeof term.sourceValue === "string" &&
-    typeof term.destinationValue === "string" &&
-    typeof term.isReplacement === "boolean" &&
-    typeof term.isDeleted === "boolean"
+  const matchesFields = Object.entries(PREVIEW_BATCH_TERM_FIELDS).every(
+    ([field, type]) => typeof term[field] === type,
   );
+  return matchesFields && isSafeInteger(term.createdAt);
 };
 const isDenseStringArray = (value: unknown): value is string[] => {
   if (!Array.isArray(value)) return false;
@@ -608,6 +612,35 @@ const PREVIEW_OLLAMA_MODELS = [
 
 const PREVIEW_AZURE_DEPLOYMENTS = ["gpt-4o-mini", "gpt-4.1-mini", "o4-mini"];
 
+const LOOPBACK_HOSTNAMES = ["127.0.0.1", "localhost", "[::1]"];
+
+// Each catalog path answers with the shape its own provider returns, so the
+// Ollama and OpenAI Compatible pickers never look like the same source.
+const PREVIEW_MODEL_CATALOGS: [
+  matches: (path: string) => boolean,
+  body: unknown,
+][] = [
+  [
+    (path) => path === "/api/tags",
+    { models: PREVIEW_OLLAMA_MODELS.map((name) => ({ name })) },
+  ],
+  [
+    (path) => path === "/openai/models",
+    { data: PREVIEW_AZURE_DEPLOYMENTS.map((id) => ({ id })) },
+  ],
+  [
+    (path) => path === "/v1/models" || path.endsWith("/models"),
+    { data: PREVIEW_OLLAMA_MODELS.map((id) => ({ id })) },
+  ],
+  [(path) => path === "", { status: "ok" }],
+];
+
+const previewCatalogBody = (path: string): unknown => {
+  const catalog = PREVIEW_MODEL_CATALOGS.find(([matches]) => matches(path));
+  if (!catalog) throw new PreviewOperationError("network provider request");
+  return catalog[1];
+};
+
 class PreviewRuntime {
   private database: PreviewDatabase = toDatabase(
     createPreviewScenario("populated").data,
@@ -947,71 +980,64 @@ class PreviewRuntime {
     }
   }
 
-  private createTermBatch(args: WireRecord): WireRecord[] {
-    if (
-      this.backupRestoreState !== null ||
-      args.generation !== this.writeGeneration
-    )
+  private assertWritable(generation: unknown): void {
+    if (this.backupRestoreState !== null || generation !== this.writeGeneration)
       throw new Error("Local data is being cleared");
+  }
+
+  private assertUnusedTermIds(terms: WireRecord[]): void {
+    const ids = terms.map((term) => String(term.id));
+    const distinct = new Set(ids);
+    const conflicts =
+      distinct.size !== ids.length ||
+      ids.some((id) => this.database.terms.has(id));
+    if (conflicts) throw new Error("Term batch contains a conflicting ID");
+  }
+
+  private createTermBatch(args: WireRecord): WireRecord[] {
+    this.assertWritable(args.generation);
     if (!Array.isArray(args.terms) || !args.terms.every(isPreviewBatchTerm))
       throw new Error("Invalid term batch");
     const terms = args.terms.map((term) => clone(asRecord(term)));
-    const ids = new Set<string>();
-    for (const term of terms) {
-      if (
-        typeof term.id !== "string" ||
-        ids.has(term.id) ||
-        this.database.terms.has(term.id)
-      )
-        throw new Error("Term batch contains a conflicting ID");
-      ids.add(term.id);
-    }
-    for (const term of terms) this.database.terms.set(term.id as string, term);
+    this.assertUnusedTermIds(terms);
+    for (const term of terms) this.database.terms.set(String(term.id), term);
     return clone(terms);
   }
 
   private dispatchTerm(command: string, args: WireRecord): unknown {
-    switch (command) {
-      case "term_list":
-        return getList(this.database.terms).filter(
-          (term) => term.isDeleted !== true,
-        );
-      case "term_create_batch":
-        return this.createTermBatch(args);
-      case "term_create":
-        return this.createTermBatch({ ...args, terms: [args.term] })[0];
-      case "term_update": {
-        if (
-          this.backupRestoreState !== null ||
-          args.generation !== this.writeGeneration
-        )
-          throw new Error("Local data is being cleared");
-        const term = clone(asRecord(args.term));
-        const current = this.database.terms.get(String(term.id));
-        if (!current || current.isDeleted === true)
-          throw new Error("Term not found");
-        const updated = {
-          ...current,
-          sourceValue: term.sourceValue,
-          destinationValue: term.destinationValue,
-          isReplacement: term.isReplacement,
-        };
-        this.database.terms.set(String(term.id), updated);
-        return clone({ ...term, isDeleted: false });
-      }
-      case "term_delete": {
-        if (
-          this.backupRestoreState !== null ||
-          args.generation !== this.writeGeneration
-        )
-          throw new Error("Local data is being cleared");
-        const term = this.database.terms.get(String(args.id));
-        if (term) term.isDeleted = true;
-        return undefined;
-      }
-      default:
-        return this.invokeHistory(command, args);
-    }
+    const handlers: Record<string, (payload: WireRecord) => unknown> = {
+      term_list: () =>
+        getList(this.database.terms).filter((term) => term.isDeleted !== true),
+      term_create_batch: (payload) => this.createTermBatch(payload),
+      term_create: (payload) =>
+        this.createTermBatch({ ...payload, terms: [payload.term] })[0],
+      term_update: (payload) => this.updateTerm(payload),
+      term_delete: (payload) => this.deleteTerm(payload),
+    };
+    const handler = handlers[command];
+    return handler ? handler(args) : this.invokeHistory(command, args);
+  }
+
+  private updateTerm(args: WireRecord): unknown {
+    this.assertWritable(args.generation);
+    const term = clone(asRecord(args.term));
+    const current = this.database.terms.get(String(term.id));
+    if (!current || current.isDeleted === true)
+      throw new Error("Term not found");
+    this.database.terms.set(String(term.id), {
+      ...current,
+      sourceValue: term.sourceValue,
+      destinationValue: term.destinationValue,
+      isReplacement: term.isReplacement,
+    });
+    return clone({ ...term, isDeleted: false });
+  }
+
+  private deleteTerm(args: WireRecord): unknown {
+    this.assertWritable(args.generation);
+    const term = this.database.terms.get(String(args.id));
+    if (term) term.isDeleted = true;
+    return undefined;
   }
 
   private dispatchTone(command: string, args: WireRecord): unknown {
@@ -1044,6 +1070,17 @@ class PreviewRuntime {
    * that provider traffic is never invented here.
    */
   private dispatchPrivateHttp(args: WireRecord): unknown {
+    const path = this.loopbackCatalogPath(args);
+    const body = previewCatalogBody(path);
+    const encoded = btoa(JSON.stringify(body));
+    return {
+      status: 200,
+      headers: { "content-type": "application/json" },
+      bodyBase64: encoded,
+    };
+  }
+
+  private loopbackCatalogPath(args: WireRecord): string {
     const request = asRecord(args.request);
     const rawUrl = typeof request.url === "string" ? request.url : "";
     let url: URL;
@@ -1053,32 +1090,9 @@ class PreviewRuntime {
       throw new PreviewOperationError("Invalid provider URL");
     }
     const loopback =
-      url.protocol === "http:" &&
-      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-    let pathEnd = url.pathname.length;
-    while (pathEnd > 0 && url.pathname[pathEnd - 1] === "/") pathEnd -= 1;
-    const path = url.pathname.slice(0, pathEnd);
-    if (!loopback) {
-      throw new PreviewOperationError("network provider request");
-    }
-    let body: unknown;
-    if (path === "/api/tags") {
-      body = { models: PREVIEW_OLLAMA_MODELS.map((name) => ({ name })) };
-    } else if (path === "/openai/models") {
-      body = { data: PREVIEW_AZURE_DEPLOYMENTS.map((id) => ({ id })) };
-    } else if (path === "/v1/models" || path.endsWith("/models")) {
-      body = { data: PREVIEW_OLLAMA_MODELS.map((id) => ({ id })) };
-    } else if (path === "") {
-      body = { status: "ok" };
-    } else {
-      throw new PreviewOperationError("network provider request");
-    }
-    const encoded = btoa(JSON.stringify(body));
-    return {
-      status: 200,
-      headers: { "content-type": "application/json" },
-      bodyBase64: encoded,
-    };
+      url.protocol === "http:" && LOOPBACK_HOSTNAMES.includes(url.hostname);
+    if (!loopback) throw new PreviewOperationError("network provider request");
+    return url.pathname.replace(/\/+$/, "");
   }
 
   private dispatchApiKey(command: string, args: WireRecord): unknown {

@@ -35,6 +35,8 @@ import {
   useMemo,
   useRef,
   useState,
+  type MutableRefObject,
+  type RefObject,
 } from "react";
 import {
   defineMessages,
@@ -462,21 +464,20 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
       return;
     }
 
-    const shouldRestoreFocus = captureFormFocus(saveRef.current);
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      await onSave(payload);
-      setName("");
-      setFieldValues({});
-      setIncludeV1Path(true);
-    } catch {
-      setRestore(shouldRestoreFocus());
-      // The API-key action already reports persistence errors.
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+    await runApiKeySave(
+      {
+        savingRef,
+        saveRef,
+        setRestore,
+        setSaving,
+        onSuccess: () => {
+          setName("");
+          setFieldValues({});
+          setIncludeV1Path(true);
+        },
+      },
+      () => onSave(payload),
+    );
   }, [
     canSave,
     name,
@@ -542,11 +543,7 @@ const AddApiKeyCard = ({ onSave, onCancel, context }: AddApiKeyCardProps) => {
           </MenuItem>
         ))}
       </TextField>
-      {hasInvalidJsonDraft && (
-        <Alert severity="error">
-          <FormattedMessage defaultMessage="Enter valid JSON before saving or testing this provider." />
-        </Alert>
-      )}
+      <InvalidJsonDraftAlert show={hasInvalidJsonDraft} />
       <ProviderFormFields
         config={config}
         values={fieldValues}
@@ -578,11 +575,13 @@ type EditApiKeyCardProps = {
 
 const EditApiKeyAttentionAlert = ({
   apiKey,
+  canResetKeyless,
   onResetKeyless,
   disabled,
 }: {
   apiKey: SettingsApiKey;
-  onResetKeyless?: () => void;
+  canResetKeyless: boolean;
+  onResetKeyless: () => void;
   disabled: boolean;
 }) => {
   if (!apiKeyNeedsAttention(apiKey)) {
@@ -593,7 +592,7 @@ const EditApiKeyAttentionAlert = ({
       severity="warning"
       sx={apiKeyAttentionAlertSx}
       action={
-        onResetKeyless ? (
+        canResetKeyless ? (
           <Button
             size="small"
             color="inherit"
@@ -767,6 +766,159 @@ const canResetApiKeyToKeyless = (
   (apiKey.provider !== "custom-websocket" ||
     apiKey.customStreamingConfig?.auth.type === "none");
 
+type ApiKeyEditContext = {
+  name: string;
+  fieldValues: ReturnType<typeof buildInitialEditFieldValues>;
+  includeV1Path: boolean;
+  config: ReturnType<typeof configWithCustomApiKeyRequirement>;
+  apiKey: SettingsApiKey;
+  intl: IntlShape;
+};
+
+type ApiKeyEditHandlers = ApiKeyEditContext & {
+  canSave: boolean;
+  savingRef: MutableRefObject<boolean>;
+  saveRef: RefObject<HTMLButtonElement | null>;
+  setRestore: (restore: boolean) => void;
+  onSave: (payload: EditApiKeySaveFields) => Promise<void>;
+  setSaving: (saving: boolean) => void;
+};
+
+const InvalidJsonDraftAlert = ({ show }: { show: boolean }) =>
+  show ? (
+    <Alert severity="error">
+      <FormattedMessage defaultMessage="Enter valid JSON before saving or testing this provider." />
+    </Alert>
+  ) : null;
+
+type ApiKeySaveRun = {
+  savingRef: MutableRefObject<boolean>;
+  saveRef: RefObject<HTMLButtonElement | null>;
+  setRestore: (restore: boolean) => void;
+  setSaving: (saving: boolean) => void;
+  onSuccess?: () => void;
+};
+
+const runApiKeySave = async (
+  run: ApiKeySaveRun,
+  write: () => Promise<void>,
+): Promise<void> => {
+  const shouldRestoreFocus = captureFormFocus(run.saveRef.current);
+  run.savingRef.current = true;
+  run.setSaving(true);
+  try {
+    await write();
+    run.onSuccess?.();
+  } catch {
+    run.setRestore(shouldRestoreFocus());
+    // The API-key action already reports persistence errors.
+  } finally {
+    run.savingRef.current = false;
+    run.setSaving(false);
+  }
+};
+
+const submitApiKeyEdit = async ({
+  canSave,
+  savingRef,
+  name,
+  fieldValues,
+  includeV1Path,
+  config,
+  apiKey,
+  saveRef,
+  setRestore,
+  onSave,
+  intl,
+  setSaving,
+  clearKey = false,
+}: ApiKeyEditHandlers & { clearKey?: boolean }): Promise<void> => {
+  if (!canSave || savingRef.current) return;
+  let payload: EditApiKeySaveFields;
+  try {
+    payload = buildEditApiKeySavePayload({
+      name,
+      fieldValues,
+      clearKey,
+      includeV1Path,
+      config,
+      apiKey,
+    });
+  } catch (error) {
+    showErrorSnackbar(formatApiKeyConfigurationError(error, intl));
+    return;
+  }
+  await runApiKeySave({ savingRef, saveRef, setRestore, setSaving }, () =>
+    onSave(payload),
+  );
+};
+
+const testApiKeyDraft = ({
+  name,
+  fieldValues,
+  includeV1Path,
+  config,
+  apiKey,
+  hasInvalidJsonDraft,
+  onTest,
+  intl,
+}: ApiKeyEditContext & {
+  hasInvalidJsonDraft: boolean;
+  onTest: (overrides: Partial<SettingsApiKey>) => void;
+}): void => {
+  if (hasInvalidJsonDraft) return;
+  let overrides: Partial<SettingsApiKey>;
+  try {
+    overrides = buildApiKeyTestOverrides({
+      name,
+      fieldValues,
+      config,
+      includeV1Path,
+      apiKey,
+    });
+  } catch (error) {
+    showErrorSnackbar(formatApiKeyConfigurationError(error, intl));
+    return;
+  }
+  onTest(overrides);
+};
+
+const useEditApiKeyForm = (apiKey: SettingsApiKey) => {
+  const [formState, setFormState] = useState(() => ({
+    name: apiKey.name,
+    fieldValues: buildInitialEditFieldValues(apiKey),
+    includeV1Path: apiKey.includeV1Path ?? true,
+    hasInvalidJsonDraft: false,
+    saving: false,
+  }));
+  const setSaving = useCallback((value: boolean) => {
+    setFormState((previous) => ({ ...previous, saving: value }));
+  }, []);
+  const handleNameChange = useCallback((value: string) => {
+    setFormState((previous) => ({ ...previous, name: value }));
+  }, []);
+  const handleFieldChange = useCallback((key: string, value: string) => {
+    setFormState((previous) => ({
+      ...previous,
+      fieldValues: { ...previous.fieldValues, [key]: value },
+    }));
+  }, []);
+  const handleInvalidJsonChange = useCallback((invalid: boolean) => {
+    setFormState((previous) => ({ ...previous, hasInvalidJsonDraft: invalid }));
+  }, []);
+  const handleIncludeV1PathChange = useCallback((value: boolean) => {
+    setFormState((previous) => ({ ...previous, includeV1Path: value }));
+  }, []);
+  return {
+    formState,
+    handleNameChange,
+    setSaving,
+    handleFieldChange,
+    handleInvalidJsonChange,
+    handleIncludeV1PathChange,
+  };
+};
+
 const EditApiKeyCard = ({
   apiKey,
   onSave,
@@ -776,13 +928,14 @@ const EditApiKeyCard = ({
   context,
 }: EditApiKeyCardProps) => {
   const intl = useIntl();
-  const [formState, setFormState] = useState(() => ({
-    name: apiKey.name,
-    fieldValues: buildInitialEditFieldValues(apiKey),
-    includeV1Path: apiKey.includeV1Path ?? true,
-    hasInvalidJsonDraft: false,
-    saving: false,
-  }));
+  const {
+    formState,
+    handleNameChange,
+    setSaving,
+    handleFieldChange,
+    handleInvalidJsonChange,
+    handleIncludeV1PathChange,
+  } = useEditApiKeyForm(apiKey);
   const { name, fieldValues, includeV1Path, hasInvalidJsonDraft, saving } =
     formState;
   const savingRef = useRef(false);
@@ -810,49 +963,23 @@ const EditApiKeyCard = ({
     fieldValues,
   );
 
-  const handleFieldChange = useCallback((key: string, value: string) => {
-    setFormState((previous) => ({
-      ...previous,
-      fieldValues: { ...previous.fieldValues, [key]: value },
-    }));
-  }, []);
-  const handleInvalidJsonChange = useCallback((invalid: boolean) => {
-    setFormState((previous) => ({ ...previous, hasInvalidJsonDraft: invalid }));
-  }, []);
-  const handleIncludeV1PathChange = useCallback((value: boolean) => {
-    setFormState((previous) => ({ ...previous, includeV1Path: value }));
-  }, []);
-
   const handleSave = useCallback(
-    async (clearKey = false) => {
-      if (!canSave || savingRef.current) return;
-      let payload: EditApiKeySaveFields;
-      try {
-        payload = buildEditApiKeySavePayload({
-          name,
-          fieldValues,
-          clearKey,
-          includeV1Path,
-          config,
-          apiKey,
-        });
-      } catch (error) {
-        showErrorSnackbar(formatApiKeyConfigurationError(error, intl));
-        return;
-      }
-      const shouldRestoreFocus = captureFormFocus(saveRef.current);
-      savingRef.current = true;
-      setFormState((previous) => ({ ...previous, saving: true }));
-      try {
-        await onSave(payload);
-      } catch {
-        setRestore(shouldRestoreFocus());
-        // The API-key action already reports persistence errors.
-      } finally {
-        savingRef.current = false;
-        setFormState((previous) => ({ ...previous, saving: false }));
-      }
-    },
+    (clearKey = false) =>
+      submitApiKeyEdit({
+        canSave,
+        savingRef,
+        name,
+        fieldValues,
+        clearKey,
+        includeV1Path,
+        config,
+        apiKey,
+        saveRef,
+        setRestore,
+        onSave,
+        intl,
+        setSaving,
+      }),
     [
       canSave,
       name,
@@ -863,35 +990,33 @@ const EditApiKeyCard = ({
       onSave,
       intl,
       setRestore,
+      setSaving,
     ],
   );
 
-  const handleTest = useCallback(() => {
-    if (hasInvalidJsonDraft) return;
-    let overrides: Partial<SettingsApiKey>;
-    try {
-      overrides = buildApiKeyTestOverrides({
+  const handleTest = useCallback(
+    () =>
+      testApiKeyDraft({
         name,
         fieldValues,
-        config,
         includeV1Path,
+        config,
         apiKey,
-      });
-    } catch (error) {
-      showErrorSnackbar(formatApiKeyConfigurationError(error, intl));
-      return;
-    }
-    onTest(overrides);
-  }, [
-    name,
-    fieldValues,
-    config,
-    includeV1Path,
-    apiKey.provider,
-    hasInvalidJsonDraft,
-    onTest,
-    intl,
-  ]);
+        hasInvalidJsonDraft,
+        onTest,
+        intl,
+      }),
+    [
+      name,
+      fieldValues,
+      config,
+      includeV1Path,
+      apiKey,
+      hasInvalidJsonDraft,
+      onTest,
+      intl,
+    ],
+  );
 
   return (
     <Paper
@@ -924,27 +1049,20 @@ const EditApiKeyCard = ({
       </Stack>
       <EditApiKeyAttentionAlert
         apiKey={apiKey}
-        onResetKeyless={
-          canResetToKeyless ? () => void handleSave(true) : undefined
-        }
+        canResetKeyless={canResetToKeyless}
+        onResetKeyless={() => void handleSave(true)}
         disabled={saving || testing}
       />
       <TextField
         autoFocus
         label={<FormattedMessage defaultMessage="Key name" />}
         value={name}
-        onChange={(e) =>
-          setFormState((previous) => ({ ...previous, name: e.target.value }))
-        }
+        onChange={(e) => handleNameChange(e.target.value)}
         size="small"
         fullWidth
         disabled={saving}
       />
-      {hasInvalidJsonDraft && (
-        <Alert severity="error">
-          <FormattedMessage defaultMessage="Enter valid JSON before saving or testing this provider." />
-        </Alert>
-      )}
+      <InvalidJsonDraftAlert show={hasInvalidJsonDraft} />
       <ProviderFormFields
         config={config}
         values={fieldValues}
