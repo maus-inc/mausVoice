@@ -2,7 +2,7 @@
 
 - Status: **reused** — real component/hook/provider from `apps/desktop/src/components/common/`.
 - Source of truth: `ContextMenu.tsx` (provider), `ContextMenuSurface.tsx` (surface), `useContextMenu.tsx` (hook), and `context-menu.constants.ts`.
-- Used in: ChatMessageBubble, ConversationListItem, DictionaryRow, Root (provider), ManualStylingRow, TranscriptRow.
+- Used in: ChatMessageBubble, ConversationListItem, Root (provider), ManualStylingRow, TranscriptRow.
 
 ## Purpose
 
