@@ -460,7 +460,6 @@ const rowFlags = (presentation: LocalModelPresentation) => {
   };
 };
 
-/** A glyph that marks a fact about the model rather than carrying an action. */
 /**
  * Warning ink at 3:1 or better on both surfaces. The light scheme's
  * `warning.main` (#ed6c02) reaches only about 3.1:1 on white, so the darker
@@ -471,6 +470,7 @@ const warningInk = (theme: Theme) =>
     ? theme.palette.warning.dark
     : theme.palette.warning.main;
 
+/** A glyph that marks a fact about the model rather than carrying an action. */
 const RowBadge = ({
   ink,
   label,
