@@ -34,7 +34,7 @@ const ENTRY_HEADING =
   /^ {0,3}##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
 const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
 const HEADING_ONLY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const DETAILS_TAG = /<(\/?)details(?=[\s>])[^>]*>/gi;
+const DETAILS_TAG = /<(\/?)details(?=[\s>])(?:[^>\n]|\n(?!\s*\n))*>/gi;
 const INLINE_CODE = /(`+)(?:[^\n]|\n(?!\s*\n))*?\1/g;
 
 export function normalizeVersionToken(token) {
@@ -120,9 +120,6 @@ function assertUniqueVersions(entries) {
 const insideRanges = (ranges, index) =>
   ranges.some(([start, end]) => index >= start && index < end);
 
-const overlapsRanges = (ranges, start, end) =>
-  ranges.some(([from, to]) => start < to && from < end);
-
 const addContent = (entry, line) => {
   if (!entry) return;
   entry.fenced.add(entry.body.length);
@@ -146,12 +143,30 @@ const fencedRanges = ({ body, fenced }) => {
   return ranges;
 };
 
-// INLINE_CODE stops at a blank line, so a stray backtick never turns later
-// prose into code and never swallows the opener of a later span.
+const spansIn = (text, offset) =>
+  [...text.matchAll(INLINE_CODE)].map((match) => {
+    const start = offset + (match.index ?? 0);
+    return [start, start + match[0].length];
+  });
+
+// INLINE_CODE stops at a blank line, and fenced text is cut out before the
+// scan, so a stray backtick never turns later prose into code and never eats
+// the opener of a real span.
+const textSegments = (text, fences) => {
+  const segments = [];
+  let cursor = 0;
+  for (const [from, to] of fences) {
+    if (from > cursor) segments.push([cursor, from]);
+    cursor = Math.max(cursor, to);
+  }
+  if (cursor < text.length) segments.push([cursor, text.length]);
+  return segments;
+};
+
 const codeSpanRanges = (text, fences) =>
-  [...text.matchAll(INLINE_CODE)]
-    .map((match) => [match.index ?? 0, (match.index ?? 0) + match[0].length])
-    .filter(([start, end]) => !overlapsRanges(fences, start, end));
+  textSegments(text, fences).flatMap(([from, to]) =>
+    spansIn(text.slice(from, to), from),
+  );
 
 const countLinesBefore = (text, index) =>
   text.slice(0, index).split("\n").length;

@@ -201,6 +201,18 @@ describe("changelog parsing", () => {
     assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
   });
 
+  it("keeps a later code span after a backtick inside a fence", () => {
+    const body = ["~~~", "`", "~~~", "A `<details>` note."].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
+  it("counts a details tag whose bracket sits on the next line", () => {
+    const body = ["<details>", "- A note.", "</details", ">"].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(parseChangelog(markdown).length, 1);
+  });
+
   it("keeps a later code span after a stray backtick", () => {
     const body = [
       "- Fixed a stray ` in the parser.",

@@ -8,8 +8,8 @@
  * technical history or the downloads table that sit beside them.
  */
 
-const DETAILS_OPEN = /<details(?=[\s>])[^>\n]*>/gi;
-const DETAILS_TAG = /<(\/?)details(?=[\s>])[^>\n]*>/gi;
+const DETAILS_OPEN = /<details(?=[\s>])(?:[^>\n]|\n(?!\s*\n))*>/gi;
+const DETAILS_TAG = /<(\/?)details(?=[\s>])(?:[^>\n]|\n(?!\s*\n))*>/gi;
 const SUMMARY_AT_START = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
 const WHATS_NEW_TITLE = /what['\u2019]?s\s+new/i;
 const HEADING = /^(#{1,6})[ \t]+\S/;
@@ -71,18 +71,24 @@ const INLINE_CODE = /(`+)(?:[^\n]|\n(?!\s*\n))*?\1/g;
 const insideRanges = (ranges: Range[], index: number): boolean =>
   ranges.some(([start, end]) => index >= start && index < end);
 
-const overlapsRanges = (ranges: Range[], start: number, end: number): boolean =>
-  ranges.some(([from, to]) => start < to && from < end);
+const spansIn = (text: string, offset: number): Range[] =>
+  [...text.matchAll(INLINE_CODE)].map((match) => {
+    const start = offset + (match.index ?? 0);
+    return [start, start + match[0].length];
+  });
 
+// Fenced text is cut out before the scan so a backtick inside a fence cannot
+// pair with one after it and eat the opener of a real span.
 const codeSpanRanges = (source: string, fences: Range[]): Range[] => {
   const ranges: Range[] = [];
-  for (const match of source.matchAll(INLINE_CODE)) {
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
-    if (!overlapsRanges(fences, start, end)) {
-      ranges.push([start, end]);
-    }
+  let cursor = 0;
+  for (const [from, to] of fences) {
+    if (from > cursor)
+      ranges.push(...spansIn(source.slice(cursor, from), cursor));
+    cursor = Math.max(cursor, to);
   }
+  if (cursor < source.length)
+    ranges.push(...spansIn(source.slice(cursor), cursor));
   return ranges;
 };
 

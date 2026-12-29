@@ -253,6 +253,43 @@ describe("fetchChangelog", () => {
     );
   });
 
+  it("keeps a later code span after a backtick inside a fence", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "~~~",
+      "`",
+      "~~~",
+      "",
+      "A `<details>` note.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("~~~\n`\n~~~\n\nA `<details>` note.");
+  });
+
+  it("counts a details tag whose bracket sits on the next line", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- A note.",
+      "",
+      "</details",
+      ">",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- A note.");
+  });
+
   it("keeps a later code span after a stray backtick", async () => {
     const body = [
       "<details>",
