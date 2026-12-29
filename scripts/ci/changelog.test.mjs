@@ -195,6 +195,19 @@ describe("changelog parsing", () => {
     assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
   });
 
+  it("counts a close tag whose bracket sits on the next line", () => {
+    const body = [
+      "<details>",
+      "<summary>More</summary>",
+      "",
+      "- Hidden.",
+      "</details",
+      ">",
+    ].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(parseChangelog(markdown).length, 1);
+  });
+
   it("rejects a close that comes before an open on the same line", () => {
     const markdown = entry("0.1.6", "2026-12-28", "</details><details>");
     assert.throws(() => parseChangelog(markdown), /closes a <details> block/);
