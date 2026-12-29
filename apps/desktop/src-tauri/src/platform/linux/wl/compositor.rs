@@ -625,7 +625,7 @@ fn run_command_status(program: &str, args: &[&str]) -> Result<(), String> {
     }
 }
 
-fn remove_stale_kde_desktop_files(apps_dir: &Path) -> Result<bool, String> {
+fn remove_stale_kde_desktop_files(apps_dir: &Path, keep: &[String]) -> Result<bool, String> {
     let mut changed = false;
     let Ok(entries) = fs::read_dir(apps_dir) else {
         return Ok(changed);
@@ -635,10 +635,10 @@ fn remove_stale_kde_desktop_files(apps_dir: &Path) -> Result<bool, String> {
         let Some(name) = file_name.to_str() else {
             continue;
         };
-        if !(name.ends_with(".desktop")
+        let is_ours = name.ends_with(".desktop")
             && (name.starts_with(KDE_DESKTOP_PREFIX)
-                || name.starts_with(LEGACY_VOQILL_HOTKEY_PREFIX)))
-        {
+                || name.starts_with(LEGACY_VOQILL_HOTKEY_PREFIX));
+        if !is_ours || keep.iter().any(|kept| kept == name) {
             continue;
         }
         match fs::remove_file(entry.path()) {
@@ -677,16 +677,20 @@ fn remove_legacy_kde_service_groups(kwriteconfig: &str, shortcuts_rc: &Path) {
     }
 }
 
+fn kde_desktop_name(action_name: &str) -> String {
+    format!(
+        "{KDE_DESKTOP_PREFIX}{}.desktop",
+        sanitize_action_for_path(action_name)
+    )
+}
+
 fn write_kde_desktop_file(
     apps_dir: &Path,
     script_path: &Path,
     binding: &CompositorBinding,
     shortcut: &str,
 ) -> Result<(String, bool), String> {
-    let desktop_name = format!(
-        "{KDE_DESKTOP_PREFIX}{}.desktop",
-        sanitize_action_for_path(&binding.action_name)
-    );
+    let desktop_name = kde_desktop_name(&binding.action_name);
     let friendly = format!("mausVoice {}", binding.action_name);
     let desktop_path = apps_dir.join(&desktop_name);
     let desktop_content = format!(
@@ -768,9 +772,10 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
     let kwriteconfig = kwriteconfig_cmd();
     let shortcuts_rc = config_home().join("kglobalshortcutsrc");
 
-    let mut desktop_files_changed = remove_stale_kde_desktop_files(&apps_dir)?;
+    let mut desktop_files_changed = false;
     remove_legacy_kde_service_groups(kwriteconfig, &shortcuts_rc);
 
+    let mut desired_names = Vec::new();
     let mut synced = 0;
     for binding in bindings {
         if binding.keys.is_empty() {
@@ -789,8 +794,10 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
             write_kde_desktop_file(&apps_dir, script_path, binding, &shortcut)?;
         desktop_files_changed |= changed;
         register_kde_shortcut(kwriteconfig, &desktop_name, &shortcut, &binding.action_name)?;
+        desired_names.push(desktop_name);
         synced += 1;
     }
+    desktop_files_changed |= remove_stale_kde_desktop_files(&apps_dir, &desired_names)?;
 
     rebuild_kde_sycoca(desktop_files_changed);
     restart_kglobalaccel();
@@ -1239,5 +1246,82 @@ mod compositor_config_tests {
         assert!(saved.contains("user-command"));
         assert!(!saved.contains("mausVoice dictate"));
         assert!(!saved.contains("mausvoice-trigger"));
+    }
+}
+
+#[cfg(test)]
+mod kde_sync_tests {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "mausvoice-kde-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed),
+            ));
+            fs::create_dir(&path).expect("create isolated KDE applications directory");
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn binding(action_name: &str) -> CompositorBinding {
+        CompositorBinding {
+            action_name: action_name.to_string(),
+            keys: vec!["ctrl".to_string(), "KeyA".to_string()],
+        }
+    }
+
+    #[test]
+    fn an_unchanged_binding_reports_no_change_and_keeps_its_file() {
+        let root = ScratchDir::new();
+        let binding = binding("dictate");
+        let name = kde_desktop_name(&binding.action_name);
+        let script = Path::new("/tmp/trigger-hotkey.sh");
+
+        let (_, first) = write_kde_desktop_file(root.path(), script, &binding, "Ctrl+A").unwrap();
+        assert!(first, "the first write creates the file");
+        let (_, second) = write_kde_desktop_file(root.path(), script, &binding, "Ctrl+A").unwrap();
+        assert!(!second, "identical content must not rewrite the file");
+
+        let removed = remove_stale_kde_desktop_files(root.path(), &[name.clone()]).unwrap();
+        assert!(!removed, "a desired file is not stale");
+        assert!(root.path().join(&name).exists());
+    }
+
+    #[test]
+    fn cleanup_removes_only_ours_files_that_are_not_desired() {
+        let root = ScratchDir::new();
+        let kept = kde_desktop_name("dictate");
+        let stale = kde_desktop_name("retired-action");
+        let legacy = format!("{LEGACY_VOQILL_HOTKEY_PREFIX}dictate.desktop");
+        fs::write(root.path().join(&kept), "kept").unwrap();
+        fs::write(root.path().join(&stale), "stale").unwrap();
+        fs::write(root.path().join(&legacy), "legacy").unwrap();
+        fs::write(root.path().join("user-app.desktop"), "user").unwrap();
+
+        let changed = remove_stale_kde_desktop_files(root.path(), &[kept.clone()]).unwrap();
+
+        assert!(changed);
+        assert!(root.path().join(&kept).exists());
+        assert!(!root.path().join(&stale).exists());
+        assert!(!root.path().join(&legacy).exists());
+        assert!(root.path().join("user-app.desktop").exists());
     }
 }
