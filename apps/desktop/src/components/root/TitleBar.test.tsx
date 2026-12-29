@@ -821,6 +821,91 @@ describe("TitleBar on Windows and Linux", () => {
     }
   });
 
+  it("clears before a replacement mount places its rectangle, with one pending", async () => {
+    // The overlay belongs to the window, so a remount writes to the same child.
+    // A rectangle this effect coalesced must not land after the clear, and the
+    // clear itself must not wait behind the in-flight command long enough for
+    // the replacement to enqueue first.
+    const original = Element.prototype.getBoundingClientRect;
+    let left = 1000;
+    Element.prototype.getBoundingClientRect = () =>
+      ({
+        x: left,
+        y: 0,
+        width: 40,
+        height: 40,
+        top: 0,
+        left,
+        right: left + 40,
+        bottom: 40,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    const callbacks: Array<() => void> = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    const previous = globalThis.ResizeObserver;
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
+      FakeResizeObserver;
+    const pending: Array<() => void> = [];
+    invokeMock.mockImplementation((command: unknown) =>
+      command === "window_chrome_set_maximize_hit_rect"
+        ? new Promise((resolve) => {
+            pending.push(() => resolve(null));
+          })
+        : Promise.resolve(null),
+    );
+    const lefts = () =>
+      invokeMock.mock.calls
+        .filter(
+          ([command]) => command === "window_chrome_set_maximize_hit_rect",
+        )
+        .map(
+          ([, payload]) => (payload as { rect: { x: number } | null }).rect?.x,
+        );
+    try {
+      await renderBar();
+      expect(lefts()).toEqual([1000]);
+
+      // A tick lands while the first command is still in flight, so it waits.
+      left = 940;
+      await act(async () => {
+        for (const callback of callbacks) callback();
+      });
+      expect(lefts()).toEqual([1000]);
+
+      await act(async () => {
+        root.render(null);
+      });
+
+      left = 900;
+      await renderBar();
+
+      // The action serialises every report, so the queue drains one command at
+      // a time: the first rectangle, then the clear, then the replacement's
+      // rectangle.
+      for (let step = 0; step < 8 && pending.length > 0; step += 1) {
+        await act(async () => {
+          for (const resolve of pending.splice(0)) resolve();
+          await Promise.resolve();
+        });
+      }
+      // The coalesced 940 never goes out, because the bar it described is gone,
+      // and the replacement's rectangle lands after the clear rather than
+      // before it.
+      expect(lefts()).toEqual([1000, undefined, 900]);
+    } finally {
+      for (const resolve of pending.splice(0)) resolve();
+      invokeMock.mockImplementation(() => Promise.resolve(null));
+      Element.prototype.getBoundingClientRect = original;
+      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+    }
+  });
+
   it("sends only the newest rectangle when ticks arrive during a resize", async () => {
     // A resize drag reports on every tick. Each report waits for the backend,
     // so replaying them all leaves the overlay chasing the pointer through

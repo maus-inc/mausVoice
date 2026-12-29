@@ -109,11 +109,14 @@ export const useMaximizeHitRect = ({
     // that matches it needs no command at all.
     let accepted: string | null = null;
     let sending = false;
+    // Set on the way out, so nothing this effect still holds reaches the
+    // overlay after the clear that replaces it.
+    let disposed = false;
     // Whether the backend holds a rectangle for this window, which decides
     // whether unmount has anything to clear.
     let placed = false;
     const send = () => {
-      if (sending || pending === null) return;
+      if (disposed || sending || pending === null) return;
       if (pending.key === accepted) {
         pending = null;
         return;
@@ -162,11 +165,20 @@ export const useMaximizeHitRect = ({
     });
     observer.observe(bar);
     return () => {
+      disposed = true;
       observer.disconnect();
-      // The clear is queued behind anything still in flight, and `placed` is
-      // what decides whether there is an overlay to clear: a rejected report
-      // leaves `wanted` empty while an earlier rectangle is still on screen.
-      if (placed || wanted !== null) report(null);
+      // A coalesced rectangle describes a bar that is going away, so it is
+      // dropped rather than sent behind the clear. The clear itself goes into
+      // the shared queue here and now: deferring it would let a replacement
+      // mount place its rectangle first and lose the overlay to this clear.
+      // `placed` decides whether there is an overlay to clear, because a
+      // rejected report leaves `wanted` empty while an earlier rectangle is
+      // still on screen.
+      pending = null;
+      if (placed || wanted !== null) {
+        wanted = null;
+        void setMaximizeHitRect(null).catch(() => undefined);
+      }
     };
   }, [enabled, barRef, cellRef]);
 };

@@ -98,6 +98,9 @@ mod windows_impl {
         label: String,
         rect: MaximizeHitRect,
         pressed: bool,
+        /// The hover state last sent to the renderer. `None` until the first
+        /// move, so the first inside move and the first leave both go out.
+        hovered: Option<bool>,
     }
 
     impl Overlay {
@@ -240,7 +243,16 @@ mod windows_impl {
             let slot = overlay_slot();
             let Ok(mut guard) = slot.lock() else { return };
             match guard.as_mut() {
-                Some(overlay) if overlay.is_child(hwnd) => Some(overlay.emit_target()),
+                Some(overlay) if overlay.is_child(hwnd) => {
+                    // A drag delivers a move message for every pixel, and each
+                    // one that re-emitted would cost a Tauri event and a
+                    // renderer update for a state that did not change.
+                    if overlay.hovered == Some(hovered) {
+                        return;
+                    }
+                    overlay.hovered = Some(hovered);
+                    Some(overlay.emit_target())
+                }
                 _ => None,
             }
         };
@@ -573,6 +585,7 @@ mod windows_impl {
             label,
             rect,
             pressed: false,
+            hovered: None,
         });
         Ok(())
     }
