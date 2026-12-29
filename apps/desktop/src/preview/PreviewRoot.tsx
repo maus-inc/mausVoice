@@ -13,7 +13,7 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ContextMenuProvider } from "../components/common/ContextMenu";
 import { usePrewarmDashboardKeycap } from "../components/common/keycap3d.prewarm";
 import { AppViewport } from "../components/root/AppViewport";
