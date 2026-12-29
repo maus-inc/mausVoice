@@ -40,7 +40,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/dashboard/PermissionsDialog.tsx` | `Dialog:322` (jsx) |
 | `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | `ConfirmDialog:495` (jsx), `Dialog:657` (jsx) |
 | `apps/desktop/src/components/dictionary/DictionaryPage.tsx` | `AddTermDialog:236` (jsx) |
-| `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | `Tooltip:22` (jsx) |
+| `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | `StatusTooltip:24` (jsx) |
 | `apps/desktop/src/components/home/ActivityHeatmap.tsx` | `Tooltip:656` (jsx), `HeatmapTooltip:735` (jsx) |
 | `apps/desktop/src/components/home/GettingStartedList.tsx` | `Tooltip:62` (jsx) |
 | `apps/desktop/src/components/home/HomeAnalyticsGrid.tsx` | `Tooltip:165` (jsx) |

@@ -99,7 +99,10 @@ comparison at the head they were taken rather than as a description of the merge
 tree. At that head the delete control is the Minus button in
 `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` named
 `Delete dictionary item {term}`, and `handleDelete` still writes without a
-confirmation step, so row 22 keeps its recorded result.
+confirmation step, so row 22 keeps its recorded result. The managed badge keeps
+the `StatusTooltip` this branch gave it, because a disabled button cannot open
+its label for a keyboard user, so the base's icon and menu removal stand while
+the status stays readable.
 
 
 ## Core interaction results
