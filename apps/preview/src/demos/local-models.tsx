@@ -183,7 +183,7 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
           matchCount={entries.length}
           totalCount={LOCAL_MODEL_CATALOGUE.length}
         />
-        <Stack spacing="6px">
+        <Stack spacing="10px">
           {entries.map((item) => (
             <RowFixture
               key={item.id}

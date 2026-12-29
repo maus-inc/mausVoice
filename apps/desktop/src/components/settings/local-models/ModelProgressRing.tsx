@@ -5,9 +5,6 @@ const RING_STROKE = 1.8;
 const RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-/** The arc an unreported fraction draws, so the ring still reads as a ring. */
-const UNKNOWN_FRACTION_ARC = CIRCUMFERENCE / 4;
-
 export type ModelProgressRingProps = {
   /** 0 to 100, or null while the backend has not reported a fraction. */
   percent: number | null;
@@ -21,11 +18,16 @@ export type ModelProgressRingProps = {
  * number as text, so the reading never depends on the arc and the arc never
  * has to animate to say "still starting". Nothing here moves, which is why the
  * reduced-motion setting has nothing to freeze.
+ *
+ * An unreported fraction draws an empty track, never a fixed arc. A quarter
+ * arc would be indistinguishable from a real 25% report, and the pill writes
+ * "Starting" beside it, so the empty ring says "no number yet" and cannot be
+ * read as one.
  */
 export const ModelProgressRing = ({ percent }: ModelProgressRingProps) => {
   const filled =
     percent == null
-      ? UNKNOWN_FRACTION_ARC
+      ? 0
       : (Math.max(0, Math.min(100, percent)) / 100) * CIRCUMFERENCE;
 
   return (

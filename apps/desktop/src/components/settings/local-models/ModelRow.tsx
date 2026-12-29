@@ -47,10 +47,10 @@ const ROW_MARK_SIZE = 30;
 const ROW_HEIGHT = 58;
 const ACTION_HEIGHT = 28;
 /** The state or size column, wide enough for "Runtime unavailable". */
-const SIZE_SLOT_WIDTH = 96;
-const COMPARISON_COLUMN_WIDTH = 190;
+const SIZE_SLOT_WIDTH = 104;
+const COMPARISON_COLUMN_WIDTH = 196;
 /** Fixed so the size and the action button land at one x on every row. */
-const CONTROLS_COLUMN_WIDTH = 212;
+const CONTROLS_COLUMN_WIDTH = 200;
 const ROW_COLUMN_GAP = "10px";
 const ICON_BUTTON_SIZE = 26;
 
@@ -461,12 +461,22 @@ const rowFlags = (presentation: LocalModelPresentation) => {
 };
 
 /** A glyph that marks a fact about the model rather than carrying an action. */
+/**
+ * Warning ink at 3:1 or better on both surfaces. The light scheme's
+ * `warning.main` (#ed6c02) reaches only about 3.1:1 on white, so the darker
+ * step carries the icon there and the scheme's own main carries it on dark.
+ */
+const warningInk = (theme: Theme) =>
+  theme.palette.mode === "light"
+    ? theme.palette.warning.dark
+    : theme.palette.warning.main;
+
 const RowBadge = ({
   ink,
   label,
   children,
 }: {
-  ink: string;
+  ink: string | ((theme: Theme) => string);
   label: React.ReactNode;
   children: React.ReactNode;
 }) => (
@@ -519,7 +529,7 @@ const ModelNameLine = ({
     </Typography>
     {recommended && (
       <RowBadge
-        ink="warning.main"
+        ink={warningInk}
         label={<FormattedMessage defaultMessage="Recommended" />}
       >
         <Crown size={16} strokeWidth={1.9} aria-hidden="true" />
@@ -527,7 +537,7 @@ const ModelNameLine = ({
     )}
     {note && (
       <RowBadge
-        ink={fitLevel === "discouraged" ? "error.main" : "warning.main"}
+        ink={fitLevel === "discouraged" ? "error.main" : warningInk}
         label={note}
       >
         <TriangleAlert size={16} strokeWidth={1.9} aria-hidden="true" />
@@ -634,14 +644,14 @@ const rowFrameSx = (emphasised: boolean, compact: boolean) => (t: Theme) => ({
   minHeight: compact ? 0 : ROW_HEIGHT,
   containerType: "inline-size" as const,
   px: "14px",
-  py: "10px",
+  py: "8px",
   transition: cssTransition("border-color"),
   "&:hover": { borderColor: "text.disabled" },
   ...(emphasised ? selectedOutlineSx(t) : null),
 });
 
 /**
- * The two comparative columns. They drop out under a 760 px container, because
+ * The two comparative columns. They drop out under a 700 px container, because
  * a squeezed scale reads as a shorter bar rather than a smaller row.
  */
 const ModelRowScales = ({ entry }: { entry: LocalModelCatalogueEntry }) => {
@@ -653,7 +663,7 @@ const ModelRowScales = ({ entry }: { entry: LocalModelCatalogueEntry }) => {
   return (
     <Stack
       direction="row"
-      spacing={1.5}
+      spacing={1}
       sx={{
         alignItems: "center",
         flexShrink: 0,

@@ -163,7 +163,7 @@ export const HardwareSummary = ({
         )}
 
         {devices.length > 1 && (
-          <FormControl size="small" sx={{ minWidth: 0 }}>
+          <FormControl size="small" sx={{ minWidth: 74, flexShrink: 0 }}>
             <Select
               value={device}
               onChange={(event) => onDeviceChange(String(event.target.value))}

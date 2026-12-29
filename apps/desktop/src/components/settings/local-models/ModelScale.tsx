@@ -6,7 +6,7 @@ import type { ModelScaleStep } from "./model-catalogue";
 const SCALE_STEPS = 6;
 
 /** Fixed so the two columns line up down the whole catalogue. */
-const SCALE_WIDTH = 92;
+const SCALE_WIDTH = 94;
 
 export type ModelScaleProps = {
   /** Already-translated label, for example "Speed". */
