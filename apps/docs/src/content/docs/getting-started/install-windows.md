@@ -22,6 +22,10 @@ Both installers contain the same application. Both embed the WebView2 bootstrapp
 
 The installer includes the WebView2 bootstrapper required by the Tauri interface. If installation is interrupted, rerun the same installer before attempting manual WebView repairs.
 
+## Window frame
+
+Windows keeps the custom title bar, with minimize, maximize and close drawn as three square cells at the right edge. Hovering the maximize cell shows the Windows 11 Snap Layouts flyout, so the window snaps the same way a window with a native frame does. The flyout needs Windows 11, and a zone has to fit the window's 800 logical pixel minimum width, so the narrowest zones stay unavailable until the shell gains a compact navigation surface. Closing the window hides mausVoice to the notification area rather than ending the process.
+
 ## Input setup
 
 mausVoice needs more than clipboard access to deliver text into another application. Settings can show a Windows input-setup action that grants administrator privileges and input-capture access; Windows displays a User Account Control prompt when that action runs. Complete it only from the installed mausVoice application.

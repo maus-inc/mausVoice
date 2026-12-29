@@ -1,59 +1,43 @@
-import { Box, IconButton, Stack } from "@mui/material";
+import { Box, Stack, Tooltip } from "@mui/material";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { IconNode } from "lucide";
-import { Minus, Plus, X } from "lucide";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
-import { cssTransition, duration } from "../../styles/motion";
 import {
   captionButtonActive,
   captionButtonGlyph,
+  captionButtonGlyphHover,
   captionButtonHover,
-  captionButtonRestOpacity,
+  captionCloseActive,
+  captionCloseGlyph,
+  captionCloseHover,
   chromeWash,
 } from "../../styles/palette";
+import { tooltipOpenDelayMs } from "../../styles/motion";
 import { hairline, titleBarShadow } from "../../styles/shadows";
 import { hasNativeWindow, isTauriRuntime } from "../../utils/env.utils";
 import { getPlatform, type Platform } from "../../utils/platform.utils";
 import { LogoWithText } from "../common/LogoWithText";
-import { MorphNavIcon } from "../common/MorphNavIcon";
 import { ThemeModeToggle } from "./ThemeModeToggle";
+import { CaptionGlyph, type CaptionGlyphName } from "./CaptionGlyphs";
 import {
-  CAPTION_BUTTON_RADIUS,
-  CAPTION_CLUSTER_GAP,
-  CAPTION_CLUSTER_PAD_RIGHT,
-  captionButtonSize,
-  COMPACT_TRAFFIC_CLUSTER_GAP,
-  hasRightCaptionButtons,
+  CAPTION_CELL_SIZE,
   isCompactWidth,
   isWordmarkHidden,
+  MAC_TRAFFIC_LIGHT_INSET,
   MIN_DRAG_REGION_WIDTH,
   TITLE_BAR_HEIGHT,
-  TRAFFIC_CLUSTER_GAP,
-  TRAFFIC_DOT_SIZE,
-  TRAFFIC_HIT_SIZE,
+  titleBarChrome,
+  type TitleBarChrome,
 } from "./titleBarGeometry";
+import {
+  type CaptionCellState,
+  useMaximizeHitRect,
+  useNativeMaximizeButton,
+} from "./useNativeCaptionButton";
 import { useWindowDrag } from "./useWindowDrag";
 import { WindowResizeHandles } from "./WindowResizeHandles";
-
-/** Window-control glyphs are 16px so they stay optically level with the 18px
- * theme toggle without crowding the button. */
-const CONTROL_ICON_SIZE = 16;
-
-/**
- * The maximize glyph: a wide rounded rectangle rather than a square, and the
- * same glyph in both window states.
- *
- * The Windows maximize button is a single outline. Swapping to an overlapping
- * "restore" pair once the window is maximized reads as a different control
- * mid-gesture, and the pair needs more width than the box it stands for, so it
- * sits visibly off-centre in a square button.
- */
-const MAXIMIZE_GLYPH: IconNode = [
-  ["rect", { x: "3", y: "5", width: "18", height: "14", rx: "2" }],
-];
 
 type WindowSize = { width: number; height: number };
 
@@ -416,50 +400,72 @@ const useWindowControls = (
 };
 
 /**
- * Hover and press share one pair of tokens, press being the stronger of the two.
+ * Fill for the minimize and maximize cells, hover and press.
  *
- * All three buttons resolve their fill through here, which is what keeps close
- * from being special-cased. See `captionButtonHover` for why it must not be.
+ * Both resolve through one factory, so a change to the neutral wash moves both
+ * and the pair can never drift apart. Close is deliberately not part of it: it
+ * carries the platform's own red. Painting all three the same neutral wash is
+ * what made the cluster read as three identical, unlabelled targets.
  */
-const captionButtonFill = (dark: boolean, pressed: boolean): string => {
+const neutralCaptionFill = (dark: boolean, pressed: boolean): string => {
   const fills = pressed ? captionButtonActive : captionButtonHover;
+  return dark ? fills.dark : fills.light;
+};
 
+const closeCaptionFill = (dark: boolean, pressed: boolean): string => {
+  const fills = pressed ? captionCloseActive : captionCloseHover;
   return dark ? fills.dark : fills.light;
 };
 
 /**
- * The window-control buttons, sized and coloured off one factory.
+ * The three caption cells, sized off one geometry source and coloured off two
+ * fill factories.
  *
- * Square targets inset from the bar edges rather than flush strips, so the
- * bar's own material is visible between them and against the window edge. That
- * is what separates a control cluster from a row of divider lines.
+ * `state` is the pointer state the cell is in, which normally arrives from CSS
+ * but on Windows arrives from the native hit-test overlay for the maximize
+ * cell. Both paths have to reach the same paint, so the inline values and the
+ * pseudo-class rules read the same two colours: `state` only decides which of
+ * them applies before any pointer arrives.
  */
-const captionButtonSx = (dark: boolean, compact: boolean) => {
-  const size = captionButtonSize(compact);
-
+const captionCellSx = (
+  dark: boolean,
+  kind: "neutral" | "close",
+  state: CaptionCellState,
+) => {
+  const fill = kind === "close" ? closeCaptionFill : neutralCaptionFill;
+  const pressed = state === "pressed";
+  const glyphTone = dark ? "dark" : "light";
+  const restColour = captionButtonGlyph[glyphTone];
+  const hoverColour =
+    kind === "close" ? captionCloseGlyph : captionButtonGlyphHover[glyphTone];
   return {
-    width: size,
-    height: size,
-    // A string, not a number: MUI multiplies a numeric `borderRadius` by
-    // `theme.shape.borderRadius`, which is 14 here, so `12` would paint 168px.
-    borderRadius: `${CAPTION_BUTTON_RADIUS}px`,
-    color: dark ? captionButtonGlyph.dark : captionButtonGlyph.light,
-    opacity: captionButtonRestOpacity,
-    // Windows corner smoothing cannot be set here: MUI's style system drops
-    // properties it does not recognise, so it lives on `.caption-button` in
-    // `styles/caption.css` instead. The transition reads the shared duration
-    // token rather than a literal because the token collapses to 1ms under
-    // prefers-reduced-motion, and a hand-written value would ignore that.
+    width: CAPTION_CELL_SIZE,
+    height: CAPTION_CELL_SIZE,
+    // Flush, square and full height. The fill has to reach the window edge and
+    // the bar's own material has to be visible only in the strip below, which
+    // is what the native Windows caption looks like.
+    borderRadius: 0,
+    border: "none",
+    padding: 0,
+    margin: 0,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: state === "rest" ? "transparent" : fill(dark, pressed),
+    color: state === "rest" ? restColour : hoverColour,
+    // The transition reads the shared duration token rather than a literal
+    // because the token collapses to 1ms under prefers-reduced-motion. No
+    // transform is animated: a scaled glyph is resampled, and resampling is
+    // exactly what makes a 2px stroke look soft at the moment it moves.
     transition:
-      "background-color var(--duration-fast) ease, color var(--duration-fast) ease, opacity var(--duration-fast) ease, transform var(--duration-fast) ease",
+      "background-color var(--duration-fast) ease, color var(--duration-fast) ease",
     "&:hover": {
-      backgroundColor: captionButtonFill(dark, false),
-      opacity: 1,
+      backgroundColor: fill(dark, false),
+      color: hoverColour,
     },
     "&:active": {
-      backgroundColor: captionButtonFill(dark, true),
-      opacity: 1,
-      transform: "scale(0.95)",
+      backgroundColor: fill(dark, true),
+      color: hoverColour,
     },
     "&:focus-visible": {
       outline: "2px solid",
@@ -469,256 +475,212 @@ const captionButtonSx = (dark: boolean, compact: boolean) => {
   } as const;
 };
 
-/**
- * A macOS-style traffic light.
- *
- * The painted dot stays at `TRAFFIC_DOT_SIZE` because that is the native
- * proportion, but the button itself is `TRAFFIC_HIT_SIZE` square so the target
- * meets the WCAG 2.2 minimum target size. A 12px target is close to
- * unacquirable on a trackpad, which is the "poor icon clarity on small
- * windows" complaint stated as a hit-area problem rather than a glyph problem.
- */
-const TrafficButton = ({
-  label,
-  color,
-  dark,
-  onClick,
-  glyph,
-}: {
+type CaptionCellProps = {
   label: string;
-  color: string;
+  glyph: CaptionGlyphName;
+  kind: "neutral" | "close";
   dark: boolean;
+  state: CaptionCellState;
   onClick: WindowControlHandler;
-  glyph: React.ReactNode;
-}) => (
-  <Box
-    component="button"
-    type="button"
-    aria-label={label}
-    title={label}
-    onClick={onClick}
-    className="traffic-btn"
-    sx={{
-      // The hit target, not the visible dot.
-      width: TRAFFIC_HIT_SIZE,
-      height: TRAFFIC_HIT_SIZE,
-      borderRadius: "50%",
-      border: "none",
-      padding: 0,
-      cursor: "default",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: "transparent",
-      // No hover backplate here. The dot already shows a hover treatment, and
-      // painting one on the 24px box as well makes a single hover read as two
-      // separate highlights. The dot reacting is also what macOS does.
-      "&:focus-visible": {
-        outline: "2px solid",
-        outlineColor: "primary.main",
-        outlineOffset: 2,
-      },
-    }}
-  >
+  cellRef?: React.Ref<HTMLButtonElement>;
+  /**
+   * Set when the native overlay owns the pointer over this cell, which is what
+   * lets the tooltip open from a hover event instead of a CSS hover. Left
+   * undefined on a cell the renderer still hit-tests, where the `title`
+   * attribute already shows the platform's own tooltip.
+   */
+  tooltipOpen?: boolean;
+};
+
+const CaptionCell = ({
+  label,
+  glyph,
+  kind,
+  dark,
+  state,
+  onClick,
+  cellRef,
+  tooltipOpen,
+}: CaptionCellProps) => {
+  const cell = (
     <Box
-      className="traffic-dot"
-      sx={{
-        width: TRAFFIC_DOT_SIZE,
-        height: TRAFFIC_DOT_SIZE,
-        borderRadius: "50%",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: color,
-        color: dark ? "rgba(0, 0, 0, 0.6)" : "rgba(0, 0, 0, 0.55)",
-        transition: cssTransition("filter", duration.instant),
-        // The hover rule lives on the button, not on the dot. The hit target is
-        // six pixels larger on each side than the painted dot, so a `:hover`
-        // scoped to the dot left the outer ring of a perfectly reachable target
-        // dead.
-        ".traffic-btn:hover &": {
-          filter: "brightness(1.08)",
-        },
-        "& .traffic-glyph": {
-          opacity: 0,
-          display: "flex",
-        },
-        ".traffic-btn:hover & .traffic-glyph": {
-          opacity: 0.85,
-        },
-      }}
+      component="button"
+      type="button"
+      ref={cellRef}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      sx={captionCellSx(dark, kind, state)}
     >
-      <span className="traffic-glyph">{glyph}</span>
+      <CaptionGlyph name={glyph} />
     </Box>
-  </Box>
-);
+  );
+  if (tooltipOpen === undefined) return cell;
+  return (
+    <Tooltip
+      title={label}
+      open={tooltipOpen}
+      disableHoverListener
+      disableFocusListener
+      disableTouchListener
+      placement="bottom"
+      arrow
+    >
+      {cell}
+    </Tooltip>
+  );
+};
 
 /**
- * Custom frameless chrome title bar with per-platform control placement.
- * macOS gets left traffic lights; Windows and Linux keep right caption
- * buttons with full-height hover backplates. Glyphs are stable (no morphing,
- * no scale press) so small icons stay crisp.
+ * `value` once it has held for `delayMs`, and `false` the moment it drops.
+ * A hover that crosses the cell should not leave a label behind it, and the
+ * platform shows its own caption tooltips after a pause, so the overlay cell
+ * waits the same way instead of flashing.
  */
-type TrafficLightProps = {
-  focused: boolean;
-  dark: boolean;
-  compact: boolean;
-  closeLabel: string;
-  minimizeLabel: string;
-  maximizeLabel: string;
-  onClose: WindowControlHandler;
-  onMinimize: WindowControlHandler;
-  onToggleMax: WindowControlHandler;
+const useHeldFlag = (value: boolean, delayMs: number): boolean => {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!value) {
+      setHeld(false);
+      return;
+    }
+    const timer = setTimeout(() => setHeld(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return held;
 };
 
-const MacTrafficLights = ({
-  focused,
-  dark,
-  compact,
-  closeLabel,
-  minimizeLabel,
-  maximizeLabel,
-  onClose,
-  onMinimize,
-  onToggleMax,
-}: TrafficLightProps) => (
-  <Stack
-    direction="row"
-    sx={{
-      alignItems: "center",
-      flexShrink: 0,
-      gap: `${compact ? COMPACT_TRAFFIC_CLUSTER_GAP : TRAFFIC_CLUSTER_GAP}px`,
-      position: "relative",
-      zIndex: 1,
-      opacity: focused ? 1 : 0.55,
-    }}
-  >
-    <TrafficButton
-      label={closeLabel}
-      color={focused ? "#FF5F57" : "#8E8E93"}
-      dark={dark}
-      onClick={onClose}
-      glyph={<MorphNavIcon icon={X} size={8} strokeWidth={2.5} />}
-    />
-    <TrafficButton
-      label={minimizeLabel}
-      color={focused ? "#FEBC2E" : "#8E8E93"}
-      dark={dark}
-      onClick={onMinimize}
-      glyph={<MorphNavIcon icon={Minus} size={8} strokeWidth={2.5} />}
-    />
-    <TrafficButton
-      label={maximizeLabel}
-      color={focused ? "#28C840" : "#8E8E93"}
-      dark={dark}
-      onClick={onToggleMax}
-      glyph={<MorphNavIcon icon={Plus} size={8} strokeWidth={2.5} />}
-    />
-  </Stack>
-);
+/**
+ * The tooltip state for the maximize cell, and `undefined` for a cell the
+ * renderer still hit-tests. Only the overlay cell needs one: it sits under a
+ * native child that takes the pointer the `title` attribute would need, so the
+ * label has to follow the overlay's hover event instead.
+ */
+const useOverlayTooltip = (
+  nativeCells: boolean,
+  state: CaptionCellState,
+): boolean | undefined => {
+  const held = useHeldFlag(
+    nativeCells && state === "hover",
+    tooltipOpenDelayMs,
+  );
+  return nativeCells ? held : undefined;
+};
 
-type CaptionButtonProps = {
+type CaptionClusterProps = {
   dark: boolean;
   focused: boolean;
-  compact: boolean;
   minimizeLabel: string;
   maximizeLabel: string;
   closeLabel: string;
+  maximizeState: CaptionCellState;
+  maximizeCellRef: React.Ref<HTMLButtonElement>;
+  /** Set while a native overlay owns the pointer over the maximize cell. */
+  nativeCaptionCells: boolean;
   onMinimize: WindowControlHandler;
   onToggleMax: WindowControlHandler;
   onClose: WindowControlHandler;
 };
 
-const CaptionButtons = ({
+/**
+ * The right-hand window controls.
+ *
+ * Cells sit flush against each other and against the window edge, so the
+ * cluster is 120px of full-height chrome rather than three floating targets.
+ * The maximize cell is the one the native hit-test overlay sits over, which is
+ * why it alone accepts a pointer state from outside CSS.
+ */
+const CaptionCluster = ({
   dark,
   focused,
-  compact,
   minimizeLabel,
   maximizeLabel,
   closeLabel,
+  maximizeState,
+  maximizeCellRef,
+  nativeCaptionCells,
   onMinimize,
   onToggleMax,
   onClose,
-}: CaptionButtonProps) => {
-  const sx = captionButtonSx(dark, compact);
+}: CaptionClusterProps) => {
+  const maximizeTooltipOpen = useOverlayTooltip(
+    nativeCaptionCells,
+    maximizeState,
+  );
   return (
     <Stack
       direction="row"
       sx={{
-        alignItems: "center",
+        alignItems: "stretch",
         alignSelf: "stretch",
         flexShrink: 0,
-        gap: `${CAPTION_CLUSTER_GAP}px`,
-        pr: `${CAPTION_CLUSTER_PAD_RIGHT}px`,
         position: "relative",
         zIndex: 1,
-        // Focus dimming rides the wrapper so the three dim as one group. The
-        // per-button rest opacity lives in `captionButtonSx`, which also owns the
-        // step back to full on hover and press.
-        opacity: focused ? 1 : 0.6,
+        // Focus dimming rides the wrapper so the three dim as one group. There is
+        // no second, per-button opacity: two multiplications made an unfocused
+        // cluster dim to the point the glyphs stopped reading.
+        opacity: focused ? 1 : 0.7,
       }}
     >
-      <IconButton
-        size="small"
+      <CaptionCell
+        label={minimizeLabel}
+        glyph="minimize"
+        kind="neutral"
+        dark={dark}
+        state="rest"
         onClick={onMinimize}
-        aria-label={minimizeLabel}
-        className="caption-button"
-        sx={sx}
-      >
-        <MorphNavIcon icon={Minus} size={CONTROL_ICON_SIZE} strokeWidth={2} />
-      </IconButton>
-      <IconButton
-        size="small"
+      />
+      <CaptionCell
+        label={maximizeLabel}
+        glyph="maximize"
+        kind="neutral"
+        dark={dark}
+        state={maximizeState}
         onClick={onToggleMax}
-        aria-label={maximizeLabel}
-        className="caption-button"
-        sx={sx}
-      >
-        <MorphNavIcon
-          icon={MAXIMIZE_GLYPH}
-          size={CONTROL_ICON_SIZE}
-          strokeWidth={2}
-        />
-      </IconButton>
-      <IconButton
-        size="small"
+        cellRef={maximizeCellRef}
+        tooltipOpen={maximizeTooltipOpen}
+      />
+      <CaptionCell
+        label={closeLabel}
+        glyph="close"
+        kind="close"
+        dark={dark}
+        state="rest"
         onClick={onClose}
-        aria-label={closeLabel}
-        className="caption-button"
-        sx={sx}
-      >
-        <MorphNavIcon icon={X} size={CONTROL_ICON_SIZE} strokeWidth={2} />
-      </IconButton>
+      />
     </Stack>
   );
 };
+
 /**
  * Horizontal bar padding on each side.
  *
- * Traffic lights sit inset from both edges by the same amount; caption
- * buttons sit flush against the right window edge (like native Windows
- * chrome, where the NorthEast resize grip overlaps the close button's outer
- * corner) and only the left edge gets padding. Written as a two-branch
- * function rather than a nested ternary so each platform's rule reads as its
- * own statement.
+ * Caption cells sit flush against the right window edge (like native Windows
+ * chrome, where the NorthEast resize grip overlaps the close cell's outer
+ * corner), so only the left edge gets padding. macOS reserves the native
+ * traffic lights' inset in the leading cluster instead of here, and Linux has
+ * no bar chrome at all, so both edges keep the same padding.
  */
 const titleBarInlinePadding = (
-  trafficLights: boolean,
+  chrome: TitleBarChrome,
   compact: boolean,
 ): { pl: number; pr: number } => {
-  if (trafficLights) {
-    const inset = compact ? 1.25 : 1.5;
-    return { pl: inset, pr: inset };
+  if (chrome.captionCells) {
+    return { pl: compact ? 0.75 : 1, pr: 0 };
   }
-  return { pl: compact ? 0.75 : 1, pr: 0 };
+  const inset = compact ? 1.25 : 1.5;
+  if (chrome.reserveTrafficLights) {
+    return { pl: 0, pr: inset };
+  }
+  return { pl: inset, pr: inset };
 };
 
 const titleBarSx = (
   dark: boolean,
-  trafficLights: boolean,
+  chrome: TitleBarChrome,
   compact: boolean,
 ) => {
-  const { pl, pr } = titleBarInlinePadding(trafficLights, compact);
+  const { pl, pr } = titleBarInlinePadding(chrome, compact);
   return {
     height: TITLE_BAR_HEIGHT,
     flexShrink: 0,
@@ -742,19 +704,18 @@ const titleBarSx = (
 /**
  * Left-cluster inset, mirroring the bar's own left padding one notch lighter
  * so the theme toggle sits closer to the window edge than the bar padding
- * alone would place it. Same two-branch shape as `titleBarInlinePadding`, for
- * the same reason.
+ * alone would place it.
  */
-const leftClusterInlinePadding = (
-  trafficLights: boolean,
+const titleBarClusterInlinePadding = (
+  chrome: TitleBarChrome,
   compact: boolean,
 ): number => {
-  if (trafficLights) return compact ? 0.75 : 1;
-  return compact ? 0.25 : 0.5;
+  if (chrome.captionCells) return compact ? 0.25 : 0.5;
+  return compact ? 0.75 : 1;
 };
 
 const leftClusterSx = (
-  trafficLights: boolean,
+  chrome: TitleBarChrome,
   focused: boolean,
   compact: boolean,
 ) =>
@@ -768,7 +729,7 @@ const leftClusterSx = (
     // `outlineOffset` in `theme.ts`.
     position: "relative",
     zIndex: 1,
-    pl: leftClusterInlinePadding(trafficLights, compact),
+    pl: titleBarClusterInlinePadding(chrome, compact),
     color: "text.primary",
     opacity: focused ? 1 : 0.6,
     pointerEvents: "none",
@@ -778,9 +739,9 @@ export const TitleBar = () => {
   const dark = useIsDarkMode();
   const intl = useIntl();
   const platform = resolveTitleBarPlatform();
-  // Same predicate the resize grips use, so the chrome and the grips can never
-  // disagree. Browser preview ("unknown") gets right-side caption buttons.
-  const trafficLights = !hasRightCaptionButtons(platform);
+  // One answer for every piece of window chrome, so the bar, the resize grips
+  // and the density thresholds can never disagree about who owns the frame.
+  const chrome = titleBarChrome(platform);
   // Maximized flag and bar density come from one subscription: they change in
   // the same event, so reading them separately issued duplicated IPC on every
   // tick of a resize drag.
@@ -799,6 +760,21 @@ export const TitleBar = () => {
     maximizedRef,
     pendingMaximizedRef,
   );
+  const maximizeCellRef = useRef<HTMLButtonElement | null>(null);
+  // Windows only: the maximize cell's hit test belongs to a native child window
+  // so the system Snap Layouts flyout can appear on hover. That window owns the
+  // pointer there, which is why the cell's hover and press state arrives as
+  // events instead of CSS.
+  const nativeCaptionCells = chrome.captionCells && platform === "windows";
+  const maximizeState = useNativeMaximizeButton({
+    enabled: nativeCaptionCells,
+    onActivate: toggleMax,
+  });
+  useMaximizeHitRect({
+    enabled: nativeCaptionCells,
+    barRef: containerRef,
+    cellRef: maximizeCellRef,
+  });
   const {
     onMouseDown: onDragRegionMouseDown,
     onMouseUp: onDragRegionMouseUp,
@@ -818,44 +794,50 @@ export const TitleBar = () => {
         component="header"
         data-focused={focused}
         ref={containerRef}
-        sx={titleBarSx(dark, trafficLights, compact)}
+        sx={titleBarSx(dark, chrome, compact)}
       >
-        {/*
-          Full-bleed drag region. Mouse events are stopped from bubbling to
-          Tauri's document-level `drag.js` listener so stationary clicks do not
-          unmaximize the window and double-clicks do not fire both
-          `internal_toggle_maximize` and `toggleMax`.
-        */}
-        <Box
-          data-tauri-drag-region
-          onMouseDown={onDragRegionMouseDown}
-          onMouseUp={onDragRegionMouseUp}
-          onDoubleClick={onDragRegionDoubleClick}
-          sx={{
-            position: "absolute",
-            inset: 0,
-            zIndex: 0,
-          }}
-        />
+        {chrome.dragRegion ? (
+          /*
+            Full-bleed drag region. Mouse events are stopped from bubbling to
+            Tauri's document-level `drag.js` listener so stationary clicks do not
+            unmaximize the window and double-clicks do not fire both
+            `internal_toggle_maximize` and `toggleMax`.
+          */
+          <Box
+            data-tauri-drag-region
+            onMouseDown={onDragRegionMouseDown}
+            onMouseUp={onDragRegionMouseUp}
+            onDoubleClick={onDragRegionDoubleClick}
+            sx={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 0,
+            }}
+          />
+        ) : null}
 
-        {trafficLights ? (
-          <MacTrafficLights
-            focused={focused}
-            dark={dark}
-            compact={compact}
-            closeLabel={closeLabel}
-            minimizeLabel={minimizeLabel}
-            maximizeLabel={maximizeLabel}
-            onClose={close}
-            onMinimize={minimize}
-            onToggleMax={toggleMax}
+        {chrome.reserveTrafficLights ? (
+          /*
+            The traffic lights are the OS's own: macOS draws them over this band
+            of the bar, so the renderer reserves the space and starts its own
+            controls after it. A spacer rather than bar padding keeps the inset
+            in one place, next to the `trafficLightPosition` it mirrors.
+          */
+          <Box
+            aria-hidden="true"
+            sx={{
+              width: `${MAC_TRAFFIC_LIGHT_INSET}px`,
+              flexShrink: 0,
+              position: "relative",
+              zIndex: 1,
+            }}
           />
         ) : null}
 
         <Stack
           direction="row"
           spacing={compact ? 0.75 : 1}
-          sx={leftClusterSx(trafficLights, focused, compact)}
+          sx={leftClusterSx(chrome, focused, compact)}
         >
           <Box
             sx={{
@@ -877,19 +859,21 @@ export const TitleBar = () => {
           }}
         />
 
-        {trafficLights ? null : (
-          <CaptionButtons
+        {chrome.captionCells ? (
+          <CaptionCluster
             dark={dark}
             focused={focused}
-            compact={compact}
             minimizeLabel={minimizeLabel}
             maximizeLabel={maximizeLabel}
             closeLabel={closeLabel}
+            maximizeState={maximizeState}
+            maximizeCellRef={maximizeCellRef}
+            nativeCaptionCells={nativeCaptionCells}
             onMinimize={minimize}
             onToggleMax={toggleMax}
             onClose={close}
           />
-        )}
+        ) : null}
       </Box>
     </>
   );

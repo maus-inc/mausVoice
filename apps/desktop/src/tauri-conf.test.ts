@@ -112,7 +112,12 @@ describe("tauri.conf.json main window sizing contracts", () => {
   const mainWindow = conf.app?.windows?.[0] ?? {};
 
   it("keeps the title-bar wordmark visible at the configured minimum window size across all platforms", () => {
-    expect(mainWindow.minWidth).toBe(800);
+    // The shell hides its sidebar at MUI's `sm` breakpoint with nothing in its
+    // place, so the window cannot go below 600 without losing navigation.
+    // Microsoft's 500 epx Snap Layouts floor is out of reach until a compact
+    // navigation surface exists, and the wordmark loop below still has to hold
+    // at whatever minimum ships.
+    expect(mainWindow.minWidth).toBeGreaterThanOrEqual(600);
     expect(mainWindow.minHeight).toBe(600);
     for (const platform of ["windows", "linux", "macos"] as const) {
       expect(isWordmarkHidden(mainWindow.minWidth ?? null, platform)).toBe(
