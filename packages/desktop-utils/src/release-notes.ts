@@ -16,6 +16,38 @@ const WHATS_NEW_HEADING = /^(#{2,6})[ \t]+what['\u2019]?s\s+new[ \t]*$/im;
 const TECHNICAL_SECTION =
   /^#{2,6}[ \t]+(?:downloads|installation|what['\u2019]?s\s+changed)[ \t]*$/im;
 const HEADING = /^(#{1,6})[ \t]+\S/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+type Fence = { char: string; length: number } | null;
+type Range = readonly [number, number];
+
+const advanceFence = (line: string, fence: Fence): Fence => {
+  const marker = FENCE.exec(line)?.[1];
+  if (!marker) return fence;
+  if (!fence) return { char: marker[0], length: marker.length };
+  return marker[0] === fence.char && marker.length >= fence.length
+    ? null
+    : fence;
+};
+
+const fencedRanges = (source: string): Range[] => {
+  const ranges: Range[] = [];
+  let fence: Fence = null;
+  let openStart = 0;
+  let offset = 0;
+  for (const line of source.split("\n")) {
+    const next = advanceFence(line, fence);
+    if (!fence && next) openStart = offset;
+    if (fence && !next) ranges.push([openStart, offset + line.length]);
+    fence = next;
+    offset += line.length + 1;
+  }
+  if (fence) ranges.push([openStart, source.length]);
+  return ranges;
+};
+
+const fencedAt = (ranges: Range[], index: number): boolean =>
+  ranges.some(([start, end]) => index >= start && index < end);
 
 const stripTags = (value: string): string =>
   value
@@ -26,6 +58,7 @@ const stripTags = (value: string): string =>
 const bodyUntilOuterDetailsCloses = (
   source: string,
   start: number,
+  fences: Range[],
 ): string | null => {
   DETAILS_TAG.lastIndex = start;
   let depth = 1;
@@ -34,24 +67,34 @@ const bodyUntilOuterDetailsCloses = (
     match;
     match = DETAILS_TAG.exec(source)
   ) {
+    if (fencedAt(fences, match.index)) continue;
     depth += match[1] ? -1 : 1;
     if (depth === 0) return source.slice(start, match.index);
   }
   return null;
 };
 
-const whatsNewBody = (source: string, open: RegExpExecArray): string | null => {
+const whatsNewBody = (
+  source: string,
+  open: RegExpExecArray,
+  fences: Range[],
+): string | null => {
   const afterOpen = (open.index ?? 0) + open[0].length;
   const summary = SUMMARY_AT_START.exec(source.slice(afterOpen));
   if (!summary || !WHATS_NEW_TITLE.test(stripTags(summary[1] ?? ""))) {
     return null;
   }
-  return bodyUntilOuterDetailsCloses(source, afterOpen + summary[0].length);
+  return bodyUntilOuterDetailsCloses(
+    source,
+    afterOpen + summary[0].length,
+    fences,
+  );
 };
 
-const whatsNewDetails = (source: string): string | null => {
+const whatsNewDetails = (source: string, fences: Range[]): string | null => {
   for (const open of source.matchAll(DETAILS_OPEN)) {
-    const notes = whatsNewBody(source, open);
+    if (fencedAt(fences, open.index ?? 0)) continue;
+    const notes = whatsNewBody(source, open, fences);
     if (notes !== null) return notes;
   }
   return null;
@@ -63,7 +106,8 @@ export const extractWhatsNew = (body: string | null | undefined): string => {
     return "";
   }
 
-  const detailsNotes = whatsNewDetails(source);
+  const fences = fencedRanges(source);
+  const detailsNotes = whatsNewDetails(source, fences);
   if (detailsNotes !== null) {
     return detailsNotes.trim();
   }
@@ -73,7 +117,13 @@ export const extractWhatsNew = (body: string | null | undefined): string => {
     const level = heading[1].length;
     const lines = source.slice(heading.index + heading[0].length).split("\n");
     const notes: string[] = [];
+    let fence: Fence = null;
     for (const line of lines) {
+      fence = advanceFence(line, fence);
+      if (fence) {
+        notes.push(line);
+        continue;
+      }
       const next = HEADING.exec(line);
       if (next && next[1].length <= level) {
         break;

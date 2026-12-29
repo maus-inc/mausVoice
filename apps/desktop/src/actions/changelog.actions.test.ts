@@ -149,6 +149,49 @@ describe("fetchChangelog", () => {
     expect(entry?.body).not.toContain("Technical by @someone");
   });
 
+  it("ignores a details tag shown inside a fenced example", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "Example markup:",
+      "",
+      "```html",
+      "</details>",
+      "```",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toContain("```html\n</details>\n```");
+    expect(entry?.body).toContain("- Another change.");
+  });
+
+  it("ignores a details block shown inside a fenced example", async () => {
+    const body = [
+      "```html",
+      "<details><summary>What's new</summary>",
+      "```",
+      "",
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- Real change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- Real change.");
+  });
+
   it("reads the older '## What's new' heading form up to the next section", async () => {
     const body = [
       "# mausVoice v0.1.3",
@@ -166,6 +209,31 @@ describe("fetchChangelog", () => {
     const [entry] = await fetchChangelog();
 
     expect(entry?.body).toBe("Older **notes**.");
+  });
+
+  it("does not stop the older heading form at a heading inside a fence", async () => {
+    const body = [
+      "## What's new",
+      "",
+      "Configuration example:",
+      "",
+      "```markdown",
+      "## Configuration",
+      "```",
+      "",
+      "- Another change.",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "Configuration example:\n\n```markdown\n## Configuration\n```\n\n- Another change.",
+    );
   });
 
   it("does not turn a downloads-only body into user-facing notes", async () => {
