@@ -17,17 +17,9 @@
 // GIF, not MP4: the two files this replaces were GIFs, ffmpeg is not part of
 // this repository's toolchain, and a reviewer can open a GIF without a player.
 
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  writeFileSync,
-  readdirSync,
-} from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { readRegularFile } from "./lib/harness.mjs";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -67,31 +59,12 @@ const RECORDINGS = [
  * the descriptor-based check then rejects it. The read is capped one byte past the
  * frame, so a file that grows after the check is still rejected by `plate`.
  */
-export const readFrameFile = (file) => {
-  const frameBytes = CAPTURE_WIDTH * CAPTURE_HEIGHT * 4;
-  if (constants.O_NOFOLLOW === undefined)
-    throw new Error("frame reads require O_NOFOLLOW");
-  const fd = openSync(
-    file,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size !== frameBytes) {
-      throw new Error(`${file} must be a regular file of ${frameBytes} bytes`);
-    }
-    const buffer = Buffer.alloc(frameBytes + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const count = readSync(fd, buffer, length, buffer.length - length, null);
-      if (count === 0) break;
-      length += count;
-    }
-    return buffer.subarray(0, length);
-  } finally {
-    closeSync(fd);
-  }
-};
+export const readFrameFile = (file) =>
+  readRegularFile({
+    path: file,
+    exact: CAPTURE_WIDTH * CAPTURE_HEIGHT * 4,
+    what: file,
+  });
 
 /** Require the complete, exact sequence produced by a fresh capture. */
 export const framesIn = (dir, prefix, expected) => {

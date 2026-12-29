@@ -15,18 +15,10 @@
 // pixels and the layout are computed, so a re-record is a re-run rather than a redraw.
 
 import { deflateSync } from "node:zlib";
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  openSync,
-  readSync,
-  realpathSync,
-  writeFileSync,
-  mkdirSync,
-} from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { readRegularFile } from "./lib/harness.mjs";
 
 /** The pill canvas the capture tests paint into. Must match the Rust constants. */
 export const CAPTURE_WIDTH = 200;
@@ -229,6 +221,14 @@ export function encodePng(rows, width, height) {
   ]);
 }
 
+function integerOption(options, name, fallback, min, max) {
+  const value = options[name] ?? fallback;
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be an integer from ${min} to ${max}`);
+  }
+  return value;
+}
+
 /**
  * Plate the requested frames into one sheet, one row per state.
  *
@@ -242,18 +242,9 @@ function layoutOptions(options = {}, count) {
   if (!options || typeof options !== "object" || Array.isArray(options)) {
     throw new Error("sheet options must be an object");
   }
-  const factor = options.factor ?? 2;
-  const pad = options.pad ?? 8;
-  const labelHeight = options.labelHeight ?? 14;
-  for (const [name, value, min, max] of [
-    ["factor", factor, 1, 4],
-    ["pad", pad, 0, 64],
-    ["labelHeight", labelHeight, 7, 64],
-  ]) {
-    if (!Number.isInteger(value) || value < min || value > max) {
-      throw new Error(`${name} must be an integer from ${min} to ${max}`);
-    }
-  }
+  const factor = integerOption(options, "factor", 2, 1, 4);
+  const pad = integerOption(options, "pad", 8, 0, 64);
+  const labelHeight = integerOption(options, "labelHeight", 14, 7, 64);
   if (!Number.isInteger(count) || count < 1 || count > 32) {
     throw new Error("sheet must have 1 to 32 plates");
   }
@@ -261,6 +252,12 @@ function layoutOptions(options = {}, count) {
   const height = (CAPTURE_HEIGHT * factor + labelHeight + pad) * count + pad;
   if (width * height > 12_000_000) throw new Error("sheet is too large");
   return { factor, pad, labelHeight };
+}
+
+function clipLabel(text, budget) {
+  return text.length > budget
+    ? `${text.slice(0, budget - 3).join("")}...`
+    : text.join("");
 }
 
 function labelFor(caption, detail, availableWidth) {
@@ -276,11 +273,7 @@ function labelFor(caption, detail, availableWidth) {
   const suffix = detail ? `  ${String(detail).toUpperCase()}` : "";
   const budget = maxChars - Array.from(suffix).length;
   if (budget < 3) throw new Error("sheet label cannot fit its measurement");
-  const clipped =
-    text.length > budget
-      ? `${text.slice(0, budget - 3).join("")}...`
-      : text.join("");
-  return clipped + suffix;
+  return clipLabel(text, budget) + suffix;
 }
 
 export function sheet(plates, options = {}) {
@@ -404,6 +397,21 @@ function drawText(rows, x0, y0, text, width) {
   }
 }
 
+/** The recorder's frame filename, which must be a single path component. */
+const RECORDER_FRAME_NAME = /^(?:lean|edge)?\d{3}\.bgra$/;
+
+const framePathOf = (root, entry) => {
+  if (
+    typeof entry?.file !== "string" ||
+    !RECORDER_FRAME_NAME.test(entry.file)
+  ) {
+    throw new Error(
+      "frame must use a recorder filename inside the capture directory",
+    );
+  }
+  return resolve(root, entry.file);
+};
+
 /**
  * Build a sheet from a capture directory and a manifest.
  *
@@ -417,49 +425,14 @@ export function buildSheet(captureDir, manifest) {
   layoutOptions(manifest?.options, frames.length);
   const root = realpathSync(captureDir);
   const plates = frames.map((entry) => {
-    if (
-      typeof entry?.file !== "string" ||
-      !/^(?:lean|edge)?\d{3}\.bgra$/.test(entry.file)
-    ) {
-      throw new Error(
-        "frame must use a recorder filename inside the capture directory",
-      );
-    }
     // Names are single components, and O_NOFOLLOW refuses a file symlink even
     // if it is swapped after validation. O_NONBLOCK keeps a FIFO with no writer
     // from blocking the open before the descriptor-based type check rejects it.
-    // Check size before reading an untrusted file.
-    if (constants.O_NOFOLLOW === undefined)
-      throw new Error("frame reads require O_NOFOLLOW");
-    const fd = openSync(
-      resolve(root, entry.file),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
-    let bytes;
-    try {
-      const stat = fstatSync(fd);
-      if (!stat.isFile() || stat.size !== CAPTURE_WIDTH * CAPTURE_HEIGHT * 4) {
-        throw new Error(
-          "frame must be a regular BGRA file of the capture size",
-        );
-      }
-      const buffer = Buffer.alloc(CAPTURE_WIDTH * CAPTURE_HEIGHT * 4 + 1);
-      let length = 0;
-      while (length < buffer.length) {
-        const count = readSync(
-          fd,
-          buffer,
-          length,
-          buffer.length - length,
-          null,
-        );
-        if (count === 0) break;
-        length += count;
-      }
-      bytes = buffer.subarray(0, length);
-    } finally {
-      closeSync(fd);
-    }
+    const bytes = readRegularFile({
+      path: framePathOf(root, entry),
+      exact: CAPTURE_WIDTH * CAPTURE_HEIGHT * 4,
+      what: "frame",
+    });
     const frame = readFrame(bytes);
     const rows = composite(frame);
     // The lean goes on the sheet because the shape is subtle by design: the constant
@@ -482,28 +455,7 @@ export function buildSheet(captureDir, manifest) {
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 
 function readBoundedText(path, limit) {
-  if (constants.O_NOFOLLOW === undefined)
-    throw new Error("manifest reads require O_NOFOLLOW");
-  const fd = openSync(
-    path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) throw new Error("manifest must be a regular file");
-    if (stat.size > limit) throw new Error(`manifest exceeds ${limit} bytes`);
-    const buffer = Buffer.alloc(limit + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const count = readSync(fd, buffer, length, buffer.length - length, null);
-      if (count === 0) break;
-      length += count;
-    }
-    if (length > limit) throw new Error(`manifest exceeds ${limit} bytes`);
-    return buffer.subarray(0, length).toString("utf8");
-  } finally {
-    closeSync(fd);
-  }
+  return readRegularFile({ path, limit, what: "manifest" }).toString("utf8");
 }
 
 function main(argv) {

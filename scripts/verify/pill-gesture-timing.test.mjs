@@ -120,9 +120,15 @@ it("brackets the real button commands and stores the measured hold in the timeli
   const press = found(drag, "heldButton = { display: DISPLAY, xdo }");
   const segments = found(drag, "dragSegments(drag.steps)");
   assert.ok(press < down && segments < down);
-  // The press is recorded on the display lock before the button goes down.
-  const record = found(drag, "recordDisplayPress({");
+  // The press is recorded on the display lock before the button goes down. The
+  // write lives in `recordPressOnLock`, so the ordering that matters is its call
+  // site in the drag path, and the helper itself must still write the record.
+  const record = found(drag, "recordPressOnLock(fail)");
   assert.ok(press < record && record < down);
+  assert.match(
+    source,
+    /const recordPressOnLock = \(fail\) => \{[\s\S]*?recordDisplayPress\(\{/,
+  );
   // A confirmed release hands the lock back to this run before the gesture is judged.
   const clear = found(drag, "clearDisplayPress({");
   const heldAt = found(drag, "const heldMs = performance.now() - pressedAt");
@@ -131,9 +137,15 @@ it("brackets the real button commands and stores the measured hold in the timeli
     source.indexOf("const reap ="),
     source.indexOf("// The button this process pressed"),
   );
+  // The kill lives in `stopChildren`, so the ordering is release, then the call
+  // that stops the children, and the helper itself must still send the signal.
   const cleanup = found(reap, "releaseHeldButton()");
-  const kill = found(reap, 'child.kill("SIGTERM")');
-  assert.ok(cleanup < kill);
+  const stop = found(reap, "stopChildren()");
+  assert.ok(cleanup < stop);
+  assert.match(
+    source,
+    /const stopChildren = \(\) => \{[\s\S]*?child\.kill\("SIGTERM"\)/,
+  );
   // The quarantine is written and cleared by one helper, so the run's own quarantine
   // is removed by the exit retry that releases the button.
   assert.match(reap, /finishDisplayLock\(/);
@@ -161,9 +173,15 @@ it("brackets the real button commands and stores the measured hold in the timeli
     drag,
     /releasedAtWall = Date\.now\(\);\s*buttonDown = false;\s*run\("mouseup", "1"\)/,
   );
+  // The still point is computed by `stillAtMs`, called from the step, so the step
+  // must ask for it and the helper must keep the drag-aware sampling rule.
   assert.match(
     step,
-    /movementStillAt\(\s*dragTiming\.travelAtWall,\s*dragTiming\.releasedAtWall,\s*context\.started/,
+    /atMs: stillAtMs\(\{ step, dragTiming, startMs, endMs, context \}\)/,
+  );
+  assert.match(
+    source,
+    /const stillAtMs = \(\{[\s\S]*?movementStillAt\(\s*dragTiming\.travelAtWall,\s*dragTiming\.releasedAtWall,\s*context\.started/,
   );
 });
 

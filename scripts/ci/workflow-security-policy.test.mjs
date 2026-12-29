@@ -353,28 +353,34 @@ describe("pull-request workflows", () => {
 // scripts/ci; inspect every argument before any shell operator or comment.
 // Strips a shell comment from one logical line. A `#` starts a comment only at the
 // start of the line or after whitespace, and only outside single or double quotes.
+const opensComment = (line, i) =>
+  line[i] === "#" && (i === 0 || /\s/.test(line[i - 1]));
+
 const stripShellComment = (line) => {
   let quote = null;
-  for (let i = 0; i < line.length; i += 1) {
+  let i = 0;
+  while (i < line.length) {
     const c = line[i];
     // Single quotes are literal: nothing inside them is an escape or a comment.
     if (quote === "'") {
       if (c === "'") quote = null;
+      i += 1;
       continue;
     }
     // Outside single quotes a backslash escapes the next character, so an escaped quote
     // opens nothing and an escaped hash is not a comment.
     if (c === "\\") {
-      i += 1;
+      i += 2;
       continue;
     }
-    if (quote === '"') {
-      if (c === '"') quote = null;
-    } else if (c === "'" || c === '"') {
+    if (c === quote) {
+      quote = null;
+    } else if (quote === null && (c === "'" || c === '"')) {
       quote = c;
-    } else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
+    } else if (quote === null && opensComment(line, i)) {
       return line.slice(0, i);
     }
+    i += 1;
   }
   return line;
 };

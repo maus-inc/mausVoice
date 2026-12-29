@@ -2,13 +2,16 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  constants,
   existsSync,
+  fstatSync,
   realpathSync,
   mkdirSync,
   renameSync,
   openSync,
   readdirSync,
   readFileSync,
+  readSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -415,6 +418,49 @@ export const listBundled = ({ dir, noun, say, log, fail }) => {
     log(`    ${flow.description ?? flow.name}`);
   }
   log("");
+};
+
+/**
+ * Read a file through a descriptor that cannot follow a symlink, block on a
+ * FIFO, or grow past the caller's bound.
+ *
+ * Frame captures and manifests are operator input to the verification scripts,
+ * so they are read the way a hostile file would be: opened without following a
+ * symlink and without blocking, checked with `fstatSync` before a byte is read,
+ * and bounded while reading rather than after the whole file is in memory.
+ *
+ * `exact` fixes the length (a raw frame is exactly canvas width x height x 4);
+ * `limit` bounds it (a manifest is at most one MiB). A short read is returned
+ * as the short buffer, because the caller's own length check is the one that
+ * names the expected size.
+ */
+export const readRegularFile = ({ path, exact, limit, what = "file" }) => {
+  if (constants.O_NOFOLLOW === undefined)
+    throw new Error(`${what} reads require O_NOFOLLOW`);
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stat = fstatSync(fd);
+    const expectedSize = exact === undefined ? "" : ` of ${exact} bytes`;
+    if (!stat.isFile() || (exact !== undefined && stat.size !== exact))
+      throw new Error(`${what} must be a regular file${expectedSize}`);
+    if (limit !== undefined && stat.size > limit)
+      throw new Error(`${what} exceeds ${limit} bytes`);
+    const buffer = Buffer.alloc((exact ?? limit) + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (limit !== undefined && length > limit)
+      throw new Error(`${what} exceeds ${limit} bytes`);
+    return buffer.subarray(0, length);
+  } finally {
+    closeSync(fd);
+  }
 };
 
 // A scenario drives one synchronous subprocess per segment while the button is held.

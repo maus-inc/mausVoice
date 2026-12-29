@@ -36,35 +36,38 @@ const onBlockOf = (workflow) => {
 };
 
 // The quoted path globs under each event's `paths:` list, keyed by event name.
+const EVENT_HEADER = /^ {2}([a-z_]+):\s*$/;
+const PATHS_HEADER = /^(\s+)paths:\s*$/;
+const PATH_ITEM = /^(\s+)- "([^"]*)"\s*$/;
+const SIBLING_KEY = /^(\s+)[a-z_]+:/;
+
 const pathsByEvent = (workflow) => {
   const events = {};
   let event = null;
-  let inPaths = false;
+  // Indent of the `paths:` key being read, or -1 when no list is open.
   let pathsIndent = -1;
   for (const line of onBlockOf(workflow).split("\n")) {
-    const eventHeader = /^ {2}([a-z_]+):\s*$/.exec(line);
-    if (eventHeader) {
-      event = eventHeader[1];
-      inPaths = false;
+    const header = EVENT_HEADER.exec(line);
+    if (header) {
+      event = header[1];
+      pathsIndent = -1;
       continue;
     }
-    const pathsHeader = /^(\s+)paths:\s*$/.exec(line);
-    if (pathsHeader) {
-      inPaths = true;
-      pathsIndent = pathsHeader[1].length;
+    const paths = PATHS_HEADER.exec(line);
+    if (paths) {
+      pathsIndent = paths[1].length;
       continue;
     }
-    if (inPaths) {
-      const item = /^(\s+)- "([^"]*)"\s*$/.exec(line);
-      if (item && item[1].length > pathsIndent) {
-        if (event) (events[event] ??= []).push(item[2]);
-        continue;
-      }
-      // A sibling key at the list's own indent ends the list, so a later
-      // `branches:` entry is not read as a path.
-      const sibling = /^(\s+)[a-z_]+:/.exec(line);
-      if (sibling && sibling[1].length <= pathsIndent) inPaths = false;
+    if (pathsIndent < 0) continue;
+    const item = PATH_ITEM.exec(line);
+    if (item && item[1].length > pathsIndent) {
+      if (event) (events[event] ??= []).push(item[2]);
+      continue;
     }
+    // A sibling key at the list's own indent ends the list, so a later
+    // `branches:` entry is not read as a path.
+    const sibling = SIBLING_KEY.exec(line);
+    if (sibling && sibling[1].length <= pathsIndent) pathsIndent = -1;
   }
   return events;
 };

@@ -79,6 +79,29 @@ export const createLatestNativePush = <T>(
     retryDelay = Math.min(retryDelay * 2, 30000);
   };
 
+  const markDelivered = (attempt: Choice): void => {
+    attempt.delivered = true;
+    cancelRetry();
+    if (pending === attempt && pendingIsRetry) {
+      pending = null;
+      pendingIsRetry = false;
+    }
+  };
+
+  // A late rejection does not prove the write failed before delivery. Either
+  // outcome may have overwritten a newer choice, so the newest choice is queued
+  // into a distinct, still bounded repair cycle even if earlier retries ran out.
+  const beginRepairCycle = (): void => {
+    if (desired === null) return;
+    desired.delivered = false;
+    epoch = {};
+    cancelRetry();
+    retryDelay = 500;
+    retries = 0;
+    pending = desired;
+    pendingIsRetry = false;
+  };
+
   const start = (): void => {
     if (!running && pending !== null && outstanding < maxOutstanding) {
       running = true;
@@ -101,25 +124,12 @@ export const createLatestNativePush = <T>(
       const settled = (succeeded: boolean) => {
         outstanding -= 1;
         if (succeeded && attempt === desired && issuedAt === epoch) {
-          attempt.delivered = true;
-          cancelRetry();
-          if (pending === attempt && pendingIsRetry) {
-            pending = null;
-            pendingIsRetry = false;
-          }
+          markDelivered(attempt);
         }
-        if (timedOut && desired !== null && !Object.is(desired.value, value)) {
-          // A late rejection does not prove the write failed before delivery.
-          // Either outcome may have overwritten a newer choice.
-          desired.delivered = false;
-          epoch = {};
-          cancelRetry();
-          // Possible stale delivery starts a distinct, still bounded repair
-          // cycle even if earlier delivery retries ran out.
-          retryDelay = 500;
-          retries = 0;
-          pending = desired;
-          pendingIsRetry = false;
+        const newerChoiceLanded =
+          desired !== null && !Object.is(desired.value, value);
+        if (timedOut && newerChoiceLanded) {
+          beginRepairCycle();
         } else if (timedOut && !succeeded) {
           scheduleRetry(attempt);
         }

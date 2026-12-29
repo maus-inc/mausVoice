@@ -13,6 +13,7 @@ import type {
 } from "@maus-inc/types";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { ChangeEvent } from "react";
+import type { AppState } from "../../../state/app.state";
 import { produceAppState, useAppStore } from "../../../store";
 import {
   setDictationPillVisibility,
@@ -35,6 +36,18 @@ import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
 import { useSettingsAvailability } from "../settings-availability";
 import { settingGlyphProps } from "../setting-row-chassis";
 
+const selectPillPreferences = (state: AppState) => {
+  const preferences = getMyUserPreferences(state);
+  return [
+    getEffectivePillVisibility(preferences?.dictationPillVisibility),
+    preferences?.pillResetMonitorStrategy ?? "current",
+    preferences?.pillLocateGestureModifier ?? "none",
+    preferences?.menuBarIconHidden ?? false,
+    state.local.disablePillRewards,
+    preferences?.pillBoundaryDeformation ?? true,
+  ] as const;
+};
+
 export default function AppearanceSettingsPage() {
   const intl = useIntl();
   const availability = useSettingsAvailability();
@@ -45,17 +58,7 @@ export default function AppearanceSettingsPage() {
     menuBarIconHidden,
     disablePillRewards,
     pillBoundaryDeformation,
-  ] = useAppStore((state) => {
-    const preferences = getMyUserPreferences(state);
-    return [
-      getEffectivePillVisibility(preferences?.dictationPillVisibility),
-      preferences?.pillResetMonitorStrategy ?? "current",
-      preferences?.pillLocateGestureModifier ?? "none",
-      preferences?.menuBarIconHidden ?? false,
-      state.local.disablePillRewards,
-      preferences?.pillBoundaryDeformation ?? true,
-    ] as const;
-  });
+  ] = useAppStore(selectPillPreferences);
 
   const handleVisibilityChange = (value: DictationPillVisibility) => {
     logOnRejection(

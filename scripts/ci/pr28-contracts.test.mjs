@@ -79,40 +79,59 @@ function rustCode(text) {
   return chunks.join("") + text.slice(end);
 }
 
+// Skips a `//` comment that starts at `i`, stopping at its newline so line
+// boundaries survive.
+const skipLineComment = (text, i) => {
+  const newline = text.indexOf("\n", i);
+  return newline === -1 ? text.length : newline;
+};
+
+// Skips a `/* ... */` block that starts at `i`. Blocks nest in Rust, so the
+// depth is counted rather than searching for the first `*/`.
+const skipBlockComment = (text, i) => {
+  let depth = 1;
+  i += 2;
+  while (depth && i < text.length) {
+    if (text[i] === "/" && text[i + 1] === "*") {
+      depth += 1;
+      i += 2;
+    } else if (text[i] === "*" && text[i + 1] === "/") {
+      depth -= 1;
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+  assert.equal(depth, 0, "unclosed Rust block comment");
+  return i;
+};
+
+// Reads a `"..."` literal that starts at `i`, so a `//` or `/*` inside it is
+// copied rather than treated as a comment.
+const readStringLiteral = (text, i) => {
+  let end = i + 1;
+  while (end < text.length && text[end] !== '"')
+    end += text[end] === "\\" ? 2 : 1;
+  return [text.slice(i, end + 1), end + 1];
+};
+
 // Removes Rust line and nested block comments, keeping string and char literal
 // contents. The result still holds every string the guards match against.
 function stripRustComments(text) {
   let out = "";
   let i = 0;
   while (i < text.length) {
-    const c = text[i];
-    const next = text[i + 1];
-    if (c === "/" && next === "/") {
-      const nl = text.indexOf("\n", i);
-      i = nl === -1 ? text.length : nl;
-    } else if (c === "/" && next === "*") {
-      let depth = 1;
-      i += 2;
-      while (depth && i < text.length) {
-        if (text[i] === "/" && text[i + 1] === "*") {
-          depth += 1;
-          i += 2;
-        } else if (text[i] === "*" && text[i + 1] === "/") {
-          depth -= 1;
-          i += 2;
-        } else {
-          i += 1;
-        }
-      }
-      assert.equal(depth, 0, "unclosed Rust block comment");
+    if (text[i] === "/" && text[i + 1] === "/") {
+      i = skipLineComment(text, i);
+    } else if (text[i] === "/" && text[i + 1] === "*") {
+      i = skipBlockComment(text, i);
       out += " ";
-    } else if (c === '"') {
-      let j = i + 1;
-      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
-      out += text.slice(i, j + 1);
-      i = j + 1;
+    } else if (text[i] === '"') {
+      const [literal, next] = readStringLiteral(text, i);
+      out += literal;
+      i = next;
     } else {
-      out += c;
+      out += text[i];
       i += 1;
     }
   }

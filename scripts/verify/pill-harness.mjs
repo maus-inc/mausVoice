@@ -809,11 +809,11 @@ const waitChildren = (pending) => {
   }
 };
 
-const reap = () => {
-  // Release while a display we started is still alive. Whether a failed release
-  // needs a quarantine depends on what happens to that display below.
-  const released = releaseHeldButton();
-  const server = xvfb;
+// Every child is waited for, not only the display: the encoder is one of them,
+// and a lock released while it is still writing lets the next run clear the
+// directory under it. A child that ignores SIGTERM is killed rather than waited
+// for forever.
+const stopChildren = () => {
   for (const child of children) {
     try {
       child.kill("SIGTERM");
@@ -821,35 +821,44 @@ const reap = () => {
       // Already gone, which is the state we wanted.
     }
   }
-  // Every child is waited for, not only the display: the encoder is one of them,
-  // and a lock released while it is still writing lets the next run clear the
-  // directory under it. A child that ignores SIGTERM is killed rather than waited
-  // for forever.
   const pending = [...children];
   children.clear();
   waitChildren(pending);
-  // The display lock is released only once the server has exited: a display that
-  // still answers a probe would be picked up by the next run and then vanish under
-  // it when this one's SIGTERM lands. This wait is synchronous, and Node records a
-  // child's exit from the event loop, which does not run during it. The loop below
-  // can therefore see an exit only if it already happened; otherwise the quarantine
-  // is kept, which is the safe default.
-  if (server && server.exitCode === null && server.signalCode === null) {
-    for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
-  }
-  // A display this process started and that no longer answers cannot keep a button
-  // held, so a failed release there needs no quarantine. The probe decides, not the
-  // child's exit state: see displayStoppedForRelease. A display that still answers, a
-  // display another owner started, or a state that cannot be probed keeps the quarantine.
-  // The probe runs only when a release failed on a display this run owns. A release
-  // that succeeded keeps no quarantine whatever the display does, so it is not probed.
-  const displayGone =
-    !released &&
-    displayStoppedForRelease({
-      owned: server !== null && !displayReused,
-      probeAvailable: Boolean(xdotool()),
-      stillAnswers: displayState() !== "down",
-    });
+};
+
+// The display lock is released only once the server has exited: a display that
+// still answers a probe would be picked up by the next run and then vanish under
+// it when this one's SIGTERM lands. This wait is synchronous, and Node records a
+// child's exit from the event loop, which does not run during it, so the loop can
+// see an exit only if it already happened. Otherwise the quarantine is kept, which
+// is the safe default.
+const waitForDisplayExit = (server) => {
+  if (!server || server.exitCode !== null || server.signalCode !== null) return;
+  for (let i = 0; i < 40 && server.exitCode === null; i += 1) sleepSync(50);
+};
+
+// A display this process started and that no longer answers cannot keep a button
+// held, so a failed release there needs no quarantine. The probe decides, not the
+// child's exit state: see displayStoppedForRelease. A display that still answers, a
+// display another owner started, or a state that cannot be probed keeps the
+// quarantine. The probe runs only when a release failed on a display this run owns.
+// A release that succeeded keeps no quarantine whatever the display does.
+const displayGoneAfterFailedRelease = (released, server) =>
+  !released &&
+  displayStoppedForRelease({
+    owned: server !== null && !displayReused,
+    probeAvailable: Boolean(xdotool()),
+    stillAnswers: displayState() !== "down",
+  });
+
+const reap = () => {
+  // Release while a display we started is still alive. Whether a failed release
+  // needs a quarantine depends on what happens to that display below.
+  const released = releaseHeldButton();
+  const server = xvfb;
+  stopChildren();
+  waitForDisplayExit(server);
+  const displayGone = displayGoneAfterFailedRelease(released, server);
   xvfb = null;
   releaseOutput(heldLock);
   heldLock = null;
@@ -1253,6 +1262,41 @@ const holdFor = (step) => step.holdMs || (step.send?.length ? PAINT_MS : 0);
  * click on its own: the first travel step crosses `DRAG_SLOP`, which arms the
  * drag too.
  */
+const MAX_DRAG_DURATION_MS = 60_000;
+
+// A duration is either absent, and the default stands, or a finite number of
+// milliseconds. Anything else fails with the field named: a coerced `NaN` reaches
+// `setTimeout` as zero, so the gesture would run with a stage missing and the clip
+// would be evidence for a drag that never happened. The bound keeps a scenario from
+// holding the button down for days: a finite value is still a hold, and
+// `pressHoldMs`, `moveMs` and `dwellMs` run with the button down. `settleMs` is
+// capped the same way for consistency.
+const dragDuration = (drag, label, fallback, fail) => {
+  const value = drag[label];
+  if (value === undefined) return fallback;
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms < 0)
+    fail(`drag.${label} must be a number of milliseconds`);
+  if (ms > MAX_DRAG_DURATION_MS)
+    fail(`drag.${label} must be at most ${MAX_DRAG_DURATION_MS} milliseconds`);
+  return ms;
+};
+
+// The press is recorded on the display lock before it is issued. If the record
+// cannot be written, the button is not pressed: a press no run can find on the
+// lock is the state this guards against.
+const recordPressOnLock = (fail) => {
+  if (!displayLock) return;
+  try {
+    displayQuarantinedHere = recordDisplayPress({
+      lock: displayLock,
+      display: DISPLAY,
+    }).quarantinedHere;
+  } catch (error) {
+    fail(`cannot record the press on display ${DISPLAY}: ${error.message}`);
+  }
+};
+
 const runDrag = async (drag) => {
   const xdo = tool("xdotool");
   if (!xdo) fail("a drag step needs xdotool; run doctor");
@@ -1267,29 +1311,10 @@ const runDrag = async (drag) => {
   };
   const from = point(drag.from, "from");
   const to = point(drag.to, "to");
-  // A duration is either absent, and the default stands, or a finite number of
-  // milliseconds. Anything else fails with the field named: a coerced `NaN`
-  // reaches `setTimeout` as zero, so the gesture would run with a stage missing
-  // and the clip would be evidence for a drag that never happened.
-  // The bound keeps a scenario from holding the button down for days: a finite
-  // value is still a hold, and `pressHoldMs`, `moveMs` and `dwellMs` run with the
-  // button down. `settleMs` is capped the same way for consistency.
-  const MAX_DRAG_DURATION_MS = 60_000;
-  const duration = (value, fallback, label) => {
-    if (value === undefined) return fallback;
-    const ms = Number(value);
-    if (!Number.isFinite(ms) || ms < 0)
-      fail(`drag.${label} must be a number of milliseconds`);
-    if (ms > MAX_DRAG_DURATION_MS)
-      fail(
-        `drag.${label} must be at most ${MAX_DRAG_DURATION_MS} milliseconds`,
-      );
-    return ms;
-  };
-  const pressHoldMs = duration(drag.pressHoldMs, 700, "pressHoldMs");
-  const moveMs = duration(drag.moveMs, 300, "moveMs");
-  const dwellMs = duration(drag.dwellMs, 220, "dwellMs");
-  const settleMs = duration(drag.settleMs, 900, "settleMs");
+  const pressHoldMs = dragDuration(drag, "pressHoldMs", 700, fail);
+  const moveMs = dragDuration(drag, "moveMs", 300, fail);
+  const dwellMs = dragDuration(drag, "dwellMs", 220, fail);
+  const settleMs = dragDuration(drag, "settleMs", 900, fail);
   // Validate before pressing: each segment is a synchronous subprocess while
   // the button is down, so an unbounded count could leave it held indefinitely.
   let segments;
@@ -1329,16 +1354,7 @@ const runDrag = async (drag) => {
   // written, the button is not pressed: a press no run can find on the lock is the
   // state this guards against. The record is cleared by the normal settle once a
   // release is confirmed, and kept as a quarantine when it is not.
-  if (displayLock) {
-    try {
-      displayQuarantinedHere = recordDisplayPress({
-        lock: displayLock,
-        display: DISPLAY,
-      }).quarantinedHere;
-    } catch (error) {
-      fail(`cannot record the press on display ${DISPLAY}: ${error.message}`);
-    }
-  }
+  recordPressOnLock(fail);
   run("mousedown", "1");
   buttonDown = true;
   let gestureError = null;
@@ -1460,6 +1476,24 @@ const runPointer = async (actions) => {
   }
 };
 
+// Sample stills inside the step, never at its edge: a frame on the boundary
+// carries the next segment's caption and makes the screenshot contradict the
+// thing it is filed under. `sampleAt` moves the point, because the interesting
+// instant of an animation is not always the middle. A drag samples only after the
+// first move and before release: the whole step includes a long settle, while the
+// held interval includes mousedown setup.
+const stillAtMs = ({ step, dragTiming, startMs, endMs, context }) => {
+  if (dragTiming && step.drag.maxHeldMs !== undefined) {
+    return movementStillAt(
+      dragTiming.travelAtWall,
+      dragTiming.releasedAtWall,
+      context.started,
+    );
+  }
+  const sampleAt = Number(step.sampleAt ?? 0.6);
+  return startMs + (endMs - startMs) * sampleAt;
+};
+
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
@@ -1479,27 +1513,14 @@ const runStep = async (context, step) => {
     endMs,
     ...(heldMs === undefined ? {} : { heldMs }),
   });
-  // Sample stills inside the step, never at its edge: a frame on the boundary
-  // carries the next segment's caption and makes the screenshot contradict the
-  // thing it is filed under. `sampleAt` moves the point, because the interesting
-  // instant of an animation is not always the middle.
-  const sampleAt = Number(step.sampleAt ?? 0.6);
-  if (step.label)
+  if (step.label) {
     context.marks.push({
       // The label names a file inside `screenshots/`; `..` in it would write
       // outside the artefacts directory.
       label: safeName(step.label, `shot-${context.marks.length + 1}`),
-      // Sample only after the first move and before release: the whole step
-      // includes a long settle, while the held interval includes mousedown setup.
-      atMs:
-        dragTiming && step.drag.maxHeldMs !== undefined
-          ? movementStillAt(
-              dragTiming.travelAtWall,
-              dragTiming.releasedAtWall,
-              context.started,
-            )
-          : startMs + (endMs - startMs) * sampleAt,
+      atMs: stillAtMs({ step, dragTiming, startMs, endMs, context }),
     });
+  }
   say(`${(endMs / 1000).toFixed(1)}s  ${step.caption ?? ""}`);
 };
 
@@ -1850,6 +1871,42 @@ const parseScenario = (path) => {
   };
 };
 
+// ffmpeg can stop early on a full disk or a display that went away and still leave
+// 20 frames behind: enough to encode, and not enough to be the flow. ffmpeg exits
+// 255 when SIGINT ends it, which is how every recording ends; any other ending
+// means it stopped on its own, and it can do that with a partial frame sequence
+// that still looks like a complete capture. A child that ignored SIGINT and had to
+// be killed reports its signal instead of a code.
+const assertCaptureEnded = ({ framesRaw, captureEnded, captureErr }) => {
+  const frameCount = readdirSync(framesRaw).filter((file) =>
+    file.endsWith(".png"),
+  ).length;
+  if (frameCount < 20)
+    fail(
+      `only ${frameCount} frames were captured. ${captureErr.slice(-300)}`,
+      1,
+    );
+  if (!["exit 0", "exit 255"].includes(captureEnded))
+    fail(
+      `the capture ended with ${captureEnded} after ${frameCount} frames. ${captureErr.slice(-300)}`,
+      1,
+    );
+  return frameCount;
+};
+
+// The rate is the spacing of the frames themselves. `context.started` is before
+// ffmpeg is up and the measurement is after the display is down, so dividing by it
+// counts setup and teardown as capture, understates the rate, and shifts every
+// caption after the first.
+const measureCaptureFps = ({ framesRaw, frameCount, requested }) => {
+  const stamps = readdirSync(framesRaw)
+    .filter((file) => file.endsWith(".png"))
+    .map((file) => statSync(join(framesRaw, file)).mtimeMs)
+    .sort((a, b) => a - b);
+  const span = (stamps.at(-1) - stamps[0]) / 1000;
+  return span > 0 ? Number(((frameCount - 1) / span).toFixed(1)) : requested;
+};
+
 const record = async () => {
   const scenarioPath = requireRecordInputs();
   const { scenario, name, screen, focus, fps, bandHeight } =
@@ -1931,36 +1988,16 @@ const record = async () => {
     await stopDisplay();
   }
 
-  const frameCount = readdirSync(framesRaw).filter((file) =>
-    file.endsWith(".png"),
-  ).length;
-  if (frameCount < 20)
-    fail(
-      `only ${frameCount} frames were captured. ${captureErr.slice(-300)}`,
-      1,
-    );
-  // ffmpeg can stop early on a full disk or a display that went away and still
-  // leave 20 frames behind: enough to encode, and not enough to be the flow.
-  // ffmpeg exits 255 when SIGINT ends it, which is how every recording ends; any
-  // other ending means it stopped on its own, and it can do that with a partial
-  // frame sequence that still looks like a complete capture. A child that ignored
-  // SIGINT and had to be killed reports its signal instead of a code.
-  if (!["exit 0", "exit 255"].includes(captureEnded))
-    fail(
-      `the capture ended with ${captureEnded} after ${frameCount} frames. ${captureErr.slice(-300)}`,
-      1,
-    );
-  // The rate is the spacing of the frames themselves. `context.started` is before
-  // ffmpeg is up and the measurement is after the display is down, so dividing by
-  // it counts setup and teardown as capture, understates the rate, and shifts
-  // every caption after the first.
-  const stamps = readdirSync(framesRaw)
-    .filter((file) => file.endsWith(".png"))
-    .map((file) => statSync(join(framesRaw, file)).mtimeMs)
-    .sort((a, b) => a - b);
-  const span = (stamps.at(-1) - stamps[0]) / 1000;
-  const measuredFps =
-    span > 0 ? Number(((frameCount - 1) / span).toFixed(1)) : fps;
+  const frameCount = assertCaptureEnded({
+    framesRaw,
+    captureEnded,
+    captureErr,
+  });
+  const measuredFps = measureCaptureFps({
+    framesRaw,
+    frameCount,
+    requested: fps,
+  });
 
   const outHeight = Math.round(focus.height * focus.scale);
   // `encode.mjs` writes a `yuv420p` MP4 at this width, which cannot hold an odd
