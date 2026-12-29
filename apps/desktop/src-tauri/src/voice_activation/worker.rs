@@ -36,10 +36,6 @@ const MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES: u32 = 3;
 /// hear anything.
 const CAPTURE_QUIET_LIMIT: Duration = Duration::from_secs(5);
 
-/// Consecutive unanswered health queries before the microphone is reported as
-/// unavailable. The receive loop asks every 200 ms, so this is three seconds,
-/// which outlasts the resume proof that holds the capture worker and still
-/// catches a capture layer that stopped answering for good.
 /// How often the quiet path asks for a block before it reads the health again.
 const QUIET_RECEIVE_TICK_MS: u64 = 200;
 

@@ -3391,12 +3391,9 @@ mod cpal_impl {
             };
             // `Released` is not proof: the replacement was retired and the hold
             // policy asked for no new stream, so nothing demonstrated a working
-            // microphone. `Reopened` passed the delivery proof, and `Healthy` was
-            // the held stream delivering.
-            if matches!(
-                &recovery,
-                AudioRecovery::Healthy | AudioRecovery::Reopened { .. }
-            ) {
+            // microphone. `Reopened` passed the delivery proof, and `Healthy`
+            // already counted itself before returning.
+            if matches!(&recovery, AudioRecovery::Reopened { .. }) {
                 self.resume_recoveries.fetch_add(1, Ordering::SeqCst);
             }
             recovery
