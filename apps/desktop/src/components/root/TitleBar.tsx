@@ -14,6 +14,7 @@ import {
   captionCloseHover,
   chromeWash,
 } from "../../styles/palette";
+import { tooltipOpenDelayMs } from "../../styles/motion";
 import { hairline, titleBarShadow } from "../../styles/shadows";
 import { hasNativeWindow, isTauriRuntime } from "../../utils/env.utils";
 import { getPlatform, type Platform } from "../../utils/platform.utils";
@@ -530,9 +531,6 @@ const CaptionCell = ({
   );
 };
 
-/** The pause the platform leaves before it shows a caption tooltip. */
-const TOOLTIP_OPEN_DELAY = 500;
-
 /**
  * `value` once it has held for `delayMs`, and `false` the moment it drops.
  * A hover that crosses the cell should not leave a label behind it, and the
@@ -564,7 +562,7 @@ const useOverlayTooltip = (
 ): boolean | undefined => {
   const held = useHeldFlag(
     nativeCells && state === "hover",
-    TOOLTIP_OPEN_DELAY,
+    tooltipOpenDelayMs,
   );
   return nativeCells ? held : undefined;
 };

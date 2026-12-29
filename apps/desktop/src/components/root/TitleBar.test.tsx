@@ -231,6 +231,99 @@ const requireDragRegion = (): HTMLElement => {
   return region;
 };
 
+/**
+ * Puts the bar over a container whose right edge the test moves, and a backend
+ * that holds every placement command open until the test settles it. `restore`
+ * must run in a `finally`: a command left unresolved would block the queue the
+ * next test shares.
+ */
+const installRectangleHarness = () => {
+  const original = Element.prototype.getBoundingClientRect;
+  const previous = globalThis.ResizeObserver;
+  const resizeCallbacks: Array<() => void> = [];
+  const pending: Array<() => void> = [];
+  const state = { left: 1000 };
+  let responder: (call: number) => Promise<null> = () =>
+    new Promise<null>((resolve) => {
+      pending.push(() => resolve(null));
+    });
+  let calls = 0;
+
+  Element.prototype.getBoundingClientRect = () =>
+    ({
+      x: state.left,
+      y: 0,
+      width: 40,
+      height: 40,
+      top: 0,
+      left: state.left,
+      right: state.left + 40,
+      bottom: 40,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+  class FakeResizeObserver {
+    constructor(callback: () => void) {
+      resizeCallbacks.push(callback);
+    }
+    observe() {}
+    disconnect() {}
+  }
+  (globalThis as { ResizeObserver: unknown }).ResizeObserver =
+    FakeResizeObserver;
+
+  invokeMock.mockImplementation((command: unknown) => {
+    if (command !== "window_chrome_set_maximize_hit_rect") {
+      return Promise.resolve(null);
+    }
+    calls += 1;
+    return responder(calls);
+  });
+
+  const payloads = () =>
+    invokeMock.mock.calls
+      .filter(([command]) => command === "window_chrome_set_maximize_hit_rect")
+      .map(([, payload]) => payload as { rect: { x: number } | null });
+
+  return {
+    payloads,
+    lefts: () => payloads().map((payload) => payload.rect?.x),
+    setLeft: (next: number) => {
+      state.left = next;
+    },
+    respond: (next: (call: number) => Promise<null>) => {
+      responder = next;
+    },
+    fireResize: async () => {
+      await act(async () => {
+        for (const callback of resizeCallbacks) callback();
+      });
+    },
+    settle: async (index: number) => {
+      const resolve = pending[index];
+      if (resolve) {
+        await act(async () => {
+          resolve();
+        });
+      }
+    },
+    releaseAll: async () => {
+      for (let step = 0; step < 8 && pending.length > 0; step += 1) {
+        await act(async () => {
+          for (const resolve of pending.splice(0)) resolve();
+          await Promise.resolve();
+        });
+      }
+    },
+    restore: () => {
+      for (const resolve of pending.splice(0)) resolve();
+      invokeMock.mockImplementation(() => Promise.resolve(null));
+      Element.prototype.getBoundingClientRect = original;
+      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+    },
+  };
+};
+
 describe("TitleBar on Windows and Linux", () => {
   it("does not let a late initial focus query overwrite a live focus event", async () => {
     let resolve!: (value: boolean) => void;
@@ -546,30 +639,15 @@ describe("TitleBar on Windows and Linux", () => {
   });
 
   it("reports the maximize cell's rectangle so the native overlay can follow it", async () => {
-    const original = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = () =>
-      ({
-        x: 1000,
-        y: 0,
-        width: 40,
-        height: 40,
-        top: 0,
-        left: 1000,
-        right: 1040,
-        bottom: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    const harness = installRectangleHarness();
     try {
       await renderBar();
     } finally {
-      Element.prototype.getBoundingClientRect = original;
+      harness.restore();
     }
-    const call = invokeMock.mock.calls.find(
-      ([command]) => command === "window_chrome_set_maximize_hit_rect",
-    );
-    expect(call?.[1]).toEqual({
-      rect: { x: 1000, y: 0, width: 40, height: 40 },
-    });
+    expect(harness.payloads()).toEqual([
+      { rect: { x: 1000, y: 0, width: 40, height: 40 } },
+    ]);
   });
 
   it("does not report a zero-sized rectangle for an unlaid-out cell", async () => {
@@ -586,50 +664,16 @@ describe("TitleBar on Windows and Linux", () => {
     // The report is deduped by its rounded rectangle, so a key recorded before
     // the command settles would swallow every later identical report. A
     // rejection has to leave the key unrecorded so the next one tries again.
-    const original = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = () =>
-      ({
-        x: 1000,
-        y: 0,
-        width: 40,
-        height: 40,
-        top: 0,
-        left: 1000,
-        right: 1040,
-        bottom: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    const callbacks: Array<() => void> = [];
-    class FakeResizeObserver {
-      constructor(callback: () => void) {
-        callbacks.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    }
-    const previous = globalThis.ResizeObserver;
-    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
-      FakeResizeObserver;
-    invokeMock.mockImplementation((command: unknown) =>
-      command === "window_chrome_set_maximize_hit_rect"
-        ? Promise.reject(new Error("window is not ready"))
-        : Promise.resolve(null),
-    );
-    const rectCalls = () =>
-      invokeMock.mock.calls.filter(
-        ([command]) => command === "window_chrome_set_maximize_hit_rect",
-      );
+    const harness = installRectangleHarness();
+    harness.respond(() => Promise.reject(new Error("window is not ready")));
     try {
       await renderBar();
-      expect(rectCalls()).toHaveLength(1);
-      invokeMock.mockImplementation(() => Promise.resolve(null));
-      await act(async () => {
-        for (const callback of callbacks) callback();
-      });
-      expect(rectCalls()).toHaveLength(2);
+      expect(harness.payloads()).toHaveLength(1);
+      harness.respond(() => Promise.resolve(null));
+      await harness.fireResize();
+      expect(harness.payloads()).toHaveLength(2);
     } finally {
-      Element.prototype.getBoundingClientRect = original;
-      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+      harness.restore();
     }
   });
 
@@ -637,98 +681,43 @@ describe("TitleBar on Windows and Linux", () => {
     // The overlay belongs to the window, so the second mount writes to the same
     // child window. Its rectangle has to land after the first mount's clear, or
     // the clear removes the overlay the new mount just placed.
-    const original = Element.prototype.getBoundingClientRect;
-    Element.prototype.getBoundingClientRect = () =>
-      ({
-        x: 1000,
-        y: 0,
-        width: 40,
-        height: 40,
-        top: 0,
-        left: 1000,
-        right: 1040,
-        bottom: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    const rectPayloads = () =>
-      invokeMock.mock.calls
-        .filter(
-          ([command]) => command === "window_chrome_set_maximize_hit_rect",
-        )
-        .map(([, payload]) => payload);
+    const harness = installRectangleHarness();
+    harness.respond(() => Promise.resolve(null));
     try {
       await renderBar();
       await act(async () => {
         root.render(null);
       });
       await renderBar();
-      const payloads = rectPayloads();
+      const payloads = harness.payloads();
       expect(payloads).toContainEqual({ rect: null });
       expect(payloads.at(-1)).toEqual({
         rect: { x: 1000, y: 0, width: 40, height: 40 },
       });
     } finally {
-      Element.prototype.getBoundingClientRect = original;
+      harness.restore();
     }
   });
 
   it("clears a placed overlay on unmount even after a later report failed", async () => {
     // A rejected report empties the pending key, but the rectangle the backend
     // already holds is still on screen, so unmount has to clear it.
-    const original = Element.prototype.getBoundingClientRect;
-    let left = 1000;
-    Element.prototype.getBoundingClientRect = () =>
-      ({
-        x: left,
-        y: 0,
-        width: 40,
-        height: 40,
-        top: 0,
-        left,
-        right: left + 40,
-        bottom: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    const callbacks: Array<() => void> = [];
-    class FakeResizeObserver {
-      constructor(callback: () => void) {
-        callbacks.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    }
-    const previous = globalThis.ResizeObserver;
-    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
-      FakeResizeObserver;
-    let call = 0;
-    invokeMock.mockImplementation((command: unknown) => {
-      if (command !== "window_chrome_set_maximize_hit_rect") {
-        return Promise.resolve(null);
-      }
-      call += 1;
-      return call === 1
+    const harness = installRectangleHarness();
+    harness.respond((call) =>
+      call === 1
         ? Promise.resolve(null)
-        : Promise.reject(new Error("window is not ready"));
-    });
-    const rectPayloads = () =>
-      invokeMock.mock.calls
-        .filter(
-          ([command]) => command === "window_chrome_set_maximize_hit_rect",
-        )
-        .map(([, payload]) => payload);
+        : Promise.reject(new Error("window is not ready")),
+    );
     try {
       await renderBar();
-      left = 960;
-      await act(async () => {
-        for (const callback of callbacks) callback();
-      });
+      harness.setLeft(960);
+      await harness.fireResize();
       await act(async () => {
         root.render(null);
       });
-      expect(rectPayloads().at(-1)).toEqual({ rect: null });
+      expect(harness.payloads().at(-1)).toEqual({ rect: null });
     } finally {
-      Element.prototype.getBoundingClientRect = original;
-      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+      harness.restore();
     }
   });
 
@@ -737,87 +726,28 @@ describe("TitleBar on Windows and Linux", () => {
     // the backend applies whichever lands last, so an older rectangle can win.
     // Returning to the first rectangle while the second is pending is also a
     // real change: dropping it would leave the overlay on the wrong cell.
-    const original = Element.prototype.getBoundingClientRect;
-    let left = 1000;
-    Element.prototype.getBoundingClientRect = () =>
-      ({
-        x: left,
-        y: 0,
-        width: 40,
-        height: 40,
-        top: 0,
-        left,
-        right: left + 40,
-        bottom: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    const callbacks: Array<() => void> = [];
-    class FakeResizeObserver {
-      constructor(callback: () => void) {
-        callbacks.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    }
-    const previous = globalThis.ResizeObserver;
-    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
-      FakeResizeObserver;
-    const pending: Array<() => void> = [];
-    invokeMock.mockImplementation((command: unknown) =>
-      command === "window_chrome_set_maximize_hit_rect"
-        ? new Promise((resolve) => {
-            pending.push(() => resolve(null));
-          })
-        : Promise.resolve(null),
-    );
-    const rectCalls = () =>
-      invokeMock.mock.calls.filter(
-        ([command]) => command === "window_chrome_set_maximize_hit_rect",
-      );
-    const lefts = () =>
-      rectCalls().map(
-        ([, payload]) => (payload as { rect: { x: number } | null }).rect?.x,
-      );
+    const harness = installRectangleHarness();
     try {
-      const fire = async () => {
-        await act(async () => {
-          for (const callback of callbacks) callback();
-        });
-      };
-      const settle = async (index: number) => {
-        const resolve = pending[index];
-        if (resolve) {
-          await act(async () => {
-            resolve();
-          });
-        }
-      };
-
       await renderBar();
-      expect(lefts()).toEqual([1000]);
+      expect(harness.lefts()).toEqual([1000]);
 
-      left = 960;
-      await fire();
+      harness.setLeft(960);
+      await harness.fireResize();
       // Nothing else goes out while the first command is unsettled, so the two
       // cannot be applied out of order.
-      expect(lefts()).toEqual([1000]);
+      expect(harness.lefts()).toEqual([1000]);
 
-      await settle(0);
-      expect(lefts()).toEqual([1000, 960]);
+      await harness.settle(0);
+      expect(harness.lefts()).toEqual([1000, 960]);
 
-      left = 1000;
-      await fire();
-      await settle(1);
+      harness.setLeft(1000);
+      await harness.fireResize();
+      await harness.settle(1);
       // The return to the first rectangle is sent rather than deduped against
       // the one that was already acknowledged.
-      expect(lefts()).toEqual([1000, 960, 1000]);
+      expect(harness.lefts()).toEqual([1000, 960, 1000]);
     } finally {
-      // A rectangle left unresolved would block every later report, because
-      // the queue that orders them outlives this test.
-      for (const resolve of pending.splice(0)) resolve();
-      invokeMock.mockImplementation(() => Promise.resolve(null));
-      Element.prototype.getBoundingClientRect = original;
-      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+      harness.restore();
     }
   });
 
@@ -826,83 +756,29 @@ describe("TitleBar on Windows and Linux", () => {
     // A rectangle this effect coalesced must not land after the clear, and the
     // clear itself must not wait behind the in-flight command long enough for
     // the replacement to enqueue first.
-    const original = Element.prototype.getBoundingClientRect;
-    let left = 1000;
-    Element.prototype.getBoundingClientRect = () =>
-      ({
-        x: left,
-        y: 0,
-        width: 40,
-        height: 40,
-        top: 0,
-        left,
-        right: left + 40,
-        bottom: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    const callbacks: Array<() => void> = [];
-    class FakeResizeObserver {
-      constructor(callback: () => void) {
-        callbacks.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    }
-    const previous = globalThis.ResizeObserver;
-    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
-      FakeResizeObserver;
-    const pending: Array<() => void> = [];
-    invokeMock.mockImplementation((command: unknown) =>
-      command === "window_chrome_set_maximize_hit_rect"
-        ? new Promise((resolve) => {
-            pending.push(() => resolve(null));
-          })
-        : Promise.resolve(null),
-    );
-    const lefts = () =>
-      invokeMock.mock.calls
-        .filter(
-          ([command]) => command === "window_chrome_set_maximize_hit_rect",
-        )
-        .map(
-          ([, payload]) => (payload as { rect: { x: number } | null }).rect?.x,
-        );
+    const harness = installRectangleHarness();
     try {
       await renderBar();
-      expect(lefts()).toEqual([1000]);
+      expect(harness.lefts()).toEqual([1000]);
 
       // A tick lands while the first command is still in flight, so it waits.
-      left = 940;
-      await act(async () => {
-        for (const callback of callbacks) callback();
-      });
-      expect(lefts()).toEqual([1000]);
+      harness.setLeft(940);
+      await harness.fireResize();
+      expect(harness.lefts()).toEqual([1000]);
 
       await act(async () => {
         root.render(null);
       });
 
-      left = 900;
+      harness.setLeft(900);
       await renderBar();
-
-      // The action serialises every report, so the queue drains one command at
-      // a time: the first rectangle, then the clear, then the replacement's
-      // rectangle.
-      for (let step = 0; step < 8 && pending.length > 0; step += 1) {
-        await act(async () => {
-          for (const resolve of pending.splice(0)) resolve();
-          await Promise.resolve();
-        });
-      }
+      await harness.releaseAll();
       // The coalesced 940 never goes out, because the bar it described is gone,
       // and the replacement's rectangle lands after the clear rather than
       // before it.
-      expect(lefts()).toEqual([1000, undefined, 900]);
+      expect(harness.lefts()).toEqual([1000, undefined, 900]);
     } finally {
-      for (const resolve of pending.splice(0)) resolve();
-      invokeMock.mockImplementation(() => Promise.resolve(null));
-      Element.prototype.getBoundingClientRect = original;
-      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+      harness.restore();
     }
   });
 
@@ -910,79 +786,26 @@ describe("TitleBar on Windows and Linux", () => {
     // A resize drag reports on every tick. Each report waits for the backend,
     // so replaying them all leaves the overlay chasing the pointer through
     // rectangles the window has already left. Only the last one matters.
-    const original = Element.prototype.getBoundingClientRect;
-    let left = 1000;
-    Element.prototype.getBoundingClientRect = () =>
-      ({
-        x: left,
-        y: 0,
-        width: 40,
-        height: 40,
-        top: 0,
-        left,
-        right: left + 40,
-        bottom: 40,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    const callbacks: Array<() => void> = [];
-    class FakeResizeObserver {
-      constructor(callback: () => void) {
-        callbacks.push(callback);
-      }
-      observe() {}
-      disconnect() {}
-    }
-    const previous = globalThis.ResizeObserver;
-    (globalThis as { ResizeObserver: unknown }).ResizeObserver =
-      FakeResizeObserver;
-    const pending: Array<() => void> = [];
-    invokeMock.mockImplementation((command: unknown) =>
-      command === "window_chrome_set_maximize_hit_rect"
-        ? new Promise((resolve) => {
-            pending.push(() => resolve(null));
-          })
-        : Promise.resolve(null),
-    );
-    const lefts = () =>
-      invokeMock.mock.calls
-        .filter(
-          ([command]) => command === "window_chrome_set_maximize_hit_rect",
-        )
-        .map(
-          ([, payload]) => (payload as { rect: { x: number } | null }).rect?.x,
-        );
+    const harness = installRectangleHarness();
     try {
-      const fire = async () => {
-        await act(async () => {
-          for (const callback of callbacks) callback();
-        });
-      };
-
       await renderBar();
-      expect(lefts()).toEqual([1000]);
+      expect(harness.lefts()).toEqual([1000]);
 
       for (const next of [980, 960, 940]) {
-        left = next;
-        await fire();
+        harness.setLeft(next);
+        await harness.fireResize();
       }
       // Everything after the in-flight command collapses into one report.
-      expect(lefts()).toEqual([1000]);
+      expect(harness.lefts()).toEqual([1000]);
 
-      await act(async () => {
-        pending[0]?.();
-      });
-      expect(lefts()).toEqual([1000, 940]);
-      await act(async () => {
-        pending[1]?.();
-      });
+      await harness.settle(0);
+      expect(harness.lefts()).toEqual([1000, 940]);
+      await harness.settle(1);
       // The intermediate rectangles are gone, and the newest one is what the
       // overlay ends on.
-      expect(lefts()).toEqual([1000, 940]);
+      expect(harness.lefts()).toEqual([1000, 940]);
     } finally {
-      for (const resolve of pending.splice(0)) resolve();
-      invokeMock.mockImplementation(() => Promise.resolve(null));
-      Element.prototype.getBoundingClientRect = original;
-      (globalThis as { ResizeObserver: unknown }).ResizeObserver = previous;
+      harness.restore();
     }
   });
 
