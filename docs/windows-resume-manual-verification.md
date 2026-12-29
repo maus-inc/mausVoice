@@ -26,29 +26,25 @@ sidecar and the transcription binaries are the ones a user gets.
 
 ## The build under test
 
-The artifacts from the workflow run below, which built `22527c27d40af21f6a08616c64993b9875042a51`. That head
-predates the line this procedure reads from the held path: a reused stream logs
-`started on device '<name>' on the held stream` only from the commit that added it, and
-`22527c27` does not have it. On that build, run scenario 9 with the keep-ready hold off so
-the device line comes from the cold path, or build a head that carries the held-path line
-and measure that run's digests before trusting them. Every digest below was measured from
-a download of this run, twice, and the two downloads agreed. A re-run of the workflow
-builds different bytes, so hash what you download from this run and not what another run
-produced:
+The artifacts from the workflow run below, which built `54893b2ed26ab7f3184328c7c1e35c984c4c7515`,
+the head of pull request #555. That head carries every line this procedure reads, the held
+path included, so no scenario needs a workaround. Every digest below was measured from two
+downloads of this run, and the two downloads agreed. A re-run of the workflow builds
+different bytes, so hash what you download from this run and not what another run produced:
 
 | | |
 | --- | --- |
-| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52198537152` |
-| Head | `22527c27d40af21f6a08616c64993b9875042a51` |
+| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52453781726` |
+| Head | `54893b2ed26ab7f3184328c7c1e35c984c4c7515` |
 | x64 artifact | `mausvoice-windows-x64` |
-| x64 MSI | `mausVoice_0.1.6_x64_en-US.msi`, 39,452,672 bytes, `8265c24cc2e37d4a3c81aff456aa95bfc1763fdf70fb7780e31c3456ab872c72` |
-| x64 setup | `mausVoice_0.1.6_x64-setup.exe`, 30,124,738 bytes, `252452bf82e03112d641e64f0028ee6f5e616ae08288118740a97b0da0ecc8a0` |
+| x64 MSI | `mausVoice_0.1.6_x64_en-US.msi`, 39,784,448 bytes, `7b0bb343e62154c8b07b827ba1c87f941fc5cb490f1bac1b555fc2aaf7c4862b` |
+| x64 setup | `mausVoice_0.1.6_x64-setup.exe`, 30,393,521 bytes, `cfb84dcddf97460d36df627a39b991ad47e640e122d12f9e4df295132edcbc36` |
 | ARM64 artifact | `mausvoice-windows-arm64` |
-| ARM64 MSI | `mausVoice_0.1.6_arm64_en-US.msi`, 38,039,552 bytes, `30f98bbc12294c48b1cded14293540fdd9b486336fee7428ab9bd0ccf2b6ddab` |
-| ARM64 setup | `mausVoice_0.1.6_arm64-setup.exe`, 27,978,328 bytes, `9464a2526238e02465ab97cd94de8db7e378a9324441f8b4f7959e03462c172d` |
+| ARM64 MSI | `mausVoice_0.1.6_arm64_en-US.msi`, 38,354,944 bytes, `8e0fe8bee869a01327068a91941451f21edecaff3bae07bc28dd1b65a5b5c2bb` |
+| ARM64 setup | `mausVoice_0.1.6_arm64-setup.exe`, 28,186,323 bytes, `2921e0a9771edc401219cb2871b25d71b718ba4884f9604db293c2969cc1f0a9` |
 
 ```bash
-gh run download 52198537152 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
+gh run download 52453781726 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
 find resume-build-1 -name '*.msi' -exec sha256sum {} +   # equals the x64 MSI digest above
 find resume-build-1 -name '*.exe' -exec sha256sum {} +   # equals the x64 setup digest, when you install that one
 ```
@@ -57,7 +53,7 @@ On an ARM64 machine download the other artifact, and hash the installer you will
 run rather than the one you happened to fetch:
 
 ```bash
-gh run download 52198537152 --repo maus-inc/mausVoice --name mausvoice-windows-arm64 --dir resume-build-arm
+gh run download 52453781726 --repo maus-inc/mausVoice --name mausvoice-windows-arm64 --dir resume-build-arm
 find resume-build-arm -name '*.msi' -exec sha256sum {} +   # equals the ARM64 MSI digest above
 find resume-build-arm -name '*.exe' -exec sha256sum {} +   # equals the ARM64 setup digest, if you use it
 ```
@@ -147,8 +143,8 @@ sys.exit(1 if missing else 0)
 It exits 0 when every line is present and 1 with the missing ones named. Run it on the
 ARM64 file in `resume-build-arm/msi/` for the ARM64 configuration.
 
-Both installers of run `52198537152` printed `yes` for every line: the x64 `Path` stream is
-59,622,400 bytes and the ARM64 one is 50,916,352. A build that printed `NO` would be a
+Both installers of run `52453781726` printed `yes` for every line: the x64 `Path` stream is
+60,583,424 bytes and the ARM64 one is 51,654,656. A build that printed `NO` would be a
 build without the recovery code, and the pass would prove nothing.
 
 ## Before you start
