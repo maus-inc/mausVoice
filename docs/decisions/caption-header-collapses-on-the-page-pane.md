@@ -313,9 +313,11 @@ synthetic bar before quoting it.
 
 ## Measured, 2026-12-27: what each engine does with the strip's mask
 
-The WebView2 probe in `scripts/verify/webview2` measures the strip on the
+The WebView2 probe in `scripts/verify/webview2` measured the strip on the
 runtime the Windows app is built against, and the answer differs by engine
-generation.
+generation. The probe and its workflow were removed on 2026-12-28, so the table
+below is a one-time measurement of WebView2 131 rather than something to re-run
+from CI.
 
 | Engine, host | Shipped strip, filter toggled | Mask removed, filter toggled |
 | --- | --- | --- |

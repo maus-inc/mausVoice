@@ -106,7 +106,7 @@ test("V5 rejects a local absolute path a reviewer cannot open", () => {
 
 test("V5 accepts a committed repository path", () => {
   const { failures } = checkVisualEvidence({
-    body: body([md("../assets/settings-icons-account.dark.png")]),
+    body: body([md("../assets/mausvoice-banner.png")]),
     changedPaths: ["apps/desktop/src/components/settings/SettingRow.tsx"],
   });
   assert.deepEqual(failures, []);
