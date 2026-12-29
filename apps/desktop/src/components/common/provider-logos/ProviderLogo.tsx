@@ -7,14 +7,16 @@ import { PROVIDER_LOGOS, type ProviderLogoId } from "./ProviderLogos";
  * Which artwork identifies a provider, per scheme where one file cannot do both.
  *
  * `both` is used on either surface. `light` / `dark` override it where one
- * rendering of a mark sinks into one of the two surfaces. Two providers need
- * that, and neither may be recoloured to avoid it:
+ * rendering of a mark sinks into one of the two surfaces. Three providers need
+ * that, and none may be recoloured to avoid it:
  *
  * - **OpenRouter** publishes a violet mark (`#7624f4`) that measures 2.87:1 on
  *   the onyx surface — under the 3:1 floor for a graphic — so the onyx surface
  *   gets the same silhouette in the text ink.
  * - **Gladia** publishes one markup in navy and one in white, which is exactly
  *   the positive/reversed pair a two-scheme app needs.
+ * - **Speechmatics** publishes its ring in white beside a dark header and in
+ *   dark teal beside the light surfaces, so the pair is theirs as well.
  *
  * Providers absent from this map have no published mark this project could
  * verify (see the asset README), so they render nothing rather than a stand-in
@@ -41,6 +43,8 @@ const ARTWORK: Partial<
   ollama: { both: "ollama" },
   openai: { both: "openai" },
   openrouter: { light: "openrouter", dark: "openrouter-mono" },
+  soniox: { both: "soniox" },
+  speechmatics: { light: "speechmatics", dark: "speechmatics-dark" },
   xai: { both: "xai" },
 };
 
@@ -62,25 +66,9 @@ export type ProviderLogoProps = Omit<BoxProps, "children"> & {
 };
 
 /**
- * A provider's own mark, at the size the surface needs.
- *
- * Colour is the provider's decision, not ours: the artwork is used exactly as
- * published (see `src/assets/provider-logos/README.md`), so this component only
- * chooses *which* file to draw — the white sibling on the onyx surface for the
- * one mark that is dark-only, and nothing else. It never tints, inverts,
- * outlines or recolours, which is also why it is not a lucide glyph.
- *
- * The box is square and the SVG keeps its own `viewBox`, so a wider-than-tall
- * mark letterboxes inside the box instead of stretching.
- */
-/**
  * The artwork file for a provider on a given surface, or `null` when the
- * provider has no verified mark.
- *
- * Resolving the file used to sit inline in the component as a two-level
- * optional chain, which read as one more branch in a render path that already
- * had several. Naming it keeps the component to the single decision it makes —
- * a mark or nothing — and puts the light/dark/both precedence in one place.
+ * provider has no verified mark. The light/dark/both precedence lives here so
+ * the component keeps the single decision it makes, a mark or nothing.
  */
 const artworkFor = (
   provider: ApiKeyProvider,
@@ -94,6 +82,18 @@ const artworkFor = (
   return preferred ?? art.both ?? null;
 };
 
+/**
+ * A provider's own mark, at the size the surface needs.
+ *
+ * Colour is the provider's decision, not ours: the artwork is used exactly as
+ * published (see `src/assets/provider-logos/README.md`), so this component only
+ * chooses *which* file to draw, including the per-scheme sibling where a mark
+ * needs one. It never tints, inverts, outlines or recolours, which is also why
+ * it is not a lucide glyph.
+ *
+ * The box is square and the SVG keeps its own `viewBox`, so a wider-than-tall
+ * mark letterboxes inside the box instead of stretching.
+ */
 export const ProviderLogo = ({
   provider,
   size = 18,

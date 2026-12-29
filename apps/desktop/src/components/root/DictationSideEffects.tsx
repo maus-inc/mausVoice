@@ -68,6 +68,7 @@ import {
   type TranscriptionSessionKind,
 } from "../../sessions";
 import type { AudioChunkAdmission } from "../../sessions/audio-chunk-events";
+import { getLiveProviderStartupTimeoutMs } from "../../sessions/provider-startup.utils";
 import {
   LIVE_PROVIDER_UNAVAILABLE_WARNING,
   shouldForwardInterimSegment,
@@ -88,6 +89,7 @@ import {
   isFinalizeTimeoutError,
 } from "../../sessions/finalize-timeout.utils";
 import { AppState, RecordingMode } from "../../state/app.state";
+import type { TranscriptionPrefs } from "../../types/transcription-prefs.types";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { AgentStrategy } from "../../strategies/agent.strategy";
 import { BaseStrategy } from "../../strategies/base.strategy";
@@ -205,6 +207,7 @@ import { logOnRejection } from "../../utils/promise.utils";
 import {
   getCancelTranscriptPromptMessage,
   getTranscriptionAudioDisclosure,
+  getTranscriptionAudioDisclosureForPrefs,
 } from "../../utils/transcription-privacy.utils";
 import {
   getPillVisibilitySentToNative,
@@ -683,6 +686,67 @@ const resolveRecordingStrategy = (
 ): BaseStrategy => {
   if (currentStrategy) return currentStrategy;
   return mode === "agent" ? new AgentStrategy() : new DictationStrategy();
+};
+
+const resolveSessionKind = (
+  prefs: TranscriptionPrefs,
+): TranscriptionSessionKind =>
+  resolveTranscriptionSessionKind({
+    mode: prefs.mode,
+    provider: getSessionProvider(prefs),
+    transcriptionModel: prefs.mode === "api" ? prefs.transcriptionModel : null,
+    customStreamingConfig:
+      prefs.mode === "api" ? prefs.customStreamingConfig : null,
+    baseUrl: prefs.mode === "api" ? prefs.baseUrl : null,
+  });
+
+const recordingOptionsFor = (
+  prefs: TranscriptionPrefs,
+  dictationLanguage: string | null,
+) => ({
+  dictationLanguage,
+  transcriptionPrefsSnapshot: prefs.mode === "api" ? prefs : undefined,
+});
+
+const recordingStartupContextFor = (
+  prefs: TranscriptionPrefs,
+  dictationLanguage: string | null,
+) => {
+  const recordingOptions = recordingOptionsFor(prefs, dictationLanguage);
+  return {
+    sessionKind: resolveSessionKind(prefs),
+    recordingOptions,
+    startupTimeoutMs: getLiveProviderStartupTimeoutMs(recordingOptions),
+  };
+};
+
+const captureOpenAICompatibleRequestScope = async (
+  prefs: TranscriptionPrefs,
+  isCurrent: () => boolean,
+): Promise<TranscriptionPrefs | null> => {
+  if (
+    prefs.mode !== "api" ||
+    prefs.provider !== "openai-compatible" ||
+    !prefs.baseUrl
+  ) {
+    return prefs;
+  }
+  try {
+    const requestScopeId = await invoke<string>(
+      "openai_compatible_create_request_scope",
+      { apiKeyId: prefs.apiKeyId },
+    );
+    if (!isCurrent()) return null;
+    return { ...prefs, openAICompatibleRequestScopeId: requestScopeId };
+  } catch (error) {
+    // Without the native-issued snapshot, recovery can use only the endpoint
+    // that remains saved at stop. Never pass a renderer URL as authority to
+    // the native HTTP command.
+    getLogger().warning(
+      `Could not capture OpenAI-compatible request scope: ${String(error).slice(0, 120)}`,
+    );
+    return prefs;
+  }
 };
 
 type RawStopResp = {
@@ -1714,6 +1778,30 @@ const readCaptureRefs = (
  * is read after it: building a take there would reserve a slot for a recording
  * the user already cancelled, and run it against a dead session.
  */
+export const createStartupCompletionBarrier = (operationId: number) => {
+  let resolve!: () => void;
+  let providerStartup: Promise<void> | null = null;
+  const entry: PendingProviderStartup = {
+    operationId,
+    promise: new Promise<void>((complete) => {
+      resolve = complete;
+    }),
+  };
+  return {
+    entry,
+    extendUntil(startup: Promise<unknown>): void {
+      providerStartup = startup.then(
+        () => undefined,
+        () => undefined,
+      );
+    },
+    complete(): void {
+      if (providerStartup) void providerStartup.then(resolve);
+      else resolve();
+    },
+  };
+};
+
 const startupCancelledTake = async (
   pending: PendingProviderStartup | null,
   isStillLive: () => boolean,
@@ -1929,6 +2017,9 @@ type DictationTake = CancellableDictationTake & {
   /** 1-based order of the take, for logs. */
   sequence: number;
   session: TranscriptionSession;
+  /** Keeps this take's committed stream callbacks valid after surface detach. */
+  segmentDeliveryLease: { open: boolean };
+  onCancel: () => void;
   strategy: BaseStrategy;
   audio: StopRecordingResponse;
   context: Promise<StopContext>;
@@ -2022,6 +2113,27 @@ type DictationTakeStart =
   | { status: "captured"; take: DictationTake }
   | { status: "failed"; message?: AbortMessage };
 
+const saveTakeStyleForApp = async (
+  take: DictationTake,
+  appTarget: AppTarget | null,
+): Promise<void> => {
+  if (!appTarget) return;
+  await saveManualStyleForApp(
+    appTarget,
+    {
+      toneId: take.liveSelectedToneId,
+      stylingMode: take.stylingModeAtStop,
+      choiceVersion: take.explicitChoiceVersionAtStop,
+    },
+    () => take.cancelled,
+  );
+};
+
+const markTakeTranscriptionComplete = (trace: PipelineTrace | null): void => {
+  markPipeline(trace, "audioFinalized");
+  if (!trace?.marks.transcribed) markPipeline(trace, "transcribed");
+};
+
 type FinalizedRecording = DictationTake & {
   a11yInfo: TextFieldInfo | null;
   appTarget: AppTarget | null;
@@ -2105,6 +2217,35 @@ export async function runCurrentRecordingControl(
   }
 }
 
+const finalizeTakeTranscription = (
+  take: DictationTake,
+): Promise<TranscriptionSessionResult | undefined> => {
+  const finalize = take.session.finalize(take.audio, {
+    dictationLanguage: take.languageCode,
+  });
+  return withTimeout(
+    finalize,
+    FINALIZE_TIMEOUT_MS,
+    FINALIZE_TIMEOUT_LABEL,
+    // Stop the underlying request as well as ending the local wait.
+    () => take.session.cancel?.(),
+  )
+    .catch((error: unknown): TranscriptionSessionResult | undefined => {
+      // Keep the captured audio even when its provider exceeds the outer bound.
+      if (!isFinalizeTimeoutError(error)) throw error;
+      getLogger().error(
+        "Finalize exceeded the outer bound; keeping the recording",
+      );
+      return finalizeTimeoutResult(FINALIZE_TIMEOUT_MS);
+    })
+    .catch((error: unknown): TranscriptionSessionResult | undefined => {
+      getLogger().error(
+        `finalizeCapturedTake: transcription failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return finalizeFailedResult(error);
+    });
+};
+
 export const DictationSideEffects = () => {
   const intl = useIntl();
 
@@ -2116,6 +2257,9 @@ export const DictationSideEffects = () => {
 
   const strategyRef = useRef<BaseStrategy | null>(null);
   const sessionRef = useRef<TranscriptionSession | null>(null);
+  const segmentDeliveryLeasesRef = useRef(
+    new WeakMap<TranscriptionSession, { open: boolean }>(),
+  );
   const audioChunkUnlistenRef = useRef<UnlistenFn | null>(null);
   const audioIntakeRef = useRef<SessionAudioIntake | null>(null);
   const recordingOperationRef = useRef(0);
@@ -2160,6 +2304,12 @@ export const DictationSideEffects = () => {
   const outcomeSessionGateRef = useRef(createOutcomeSessionGate());
   /** Session kind of the open recording; read at stop by the empty-result handler. */
   const recordingSessionKindRef = useRef<TranscriptionSessionKind>("local");
+  const recordingSessionKindBySessionRef = useRef(
+    new WeakMap<TranscriptionSession, TranscriptionSessionKind>(),
+  );
+  const recordingAudioDisclosureRef = useRef(
+    getTranscriptionAudioDisclosure(getAppState()),
+  );
   const providerStartupRef = useRef<PendingProviderStartup | null>(null);
   const providerStartupAbortControllerRef = useRef<AbortController | null>(
     null,
@@ -3145,7 +3295,8 @@ export const DictationSideEffects = () => {
       }
       if (
         recordingSessionKind === "live-streaming" &&
-        audioIntakeDiscontinuous
+        audioIntakeDiscontinuous &&
+        !take.session.usesCapturedAudioForFinalize
       ) {
         // Do not wait for a broken live provider to finalize before preserving
         // the waveform: finalize can hang, reject, or return a plausible but
@@ -3156,40 +3307,7 @@ export const DictationSideEffects = () => {
       getLogger().info("Finalizing transcription session");
       // Transcription needs only the audio, so it starts before the focus
       // context and style persistence below instead of queueing behind them.
-      const finalize = take.session.finalize(audio, {
-        dictationLanguage: take.languageCode,
-      });
-      const transcription = withTimeout(
-        finalize,
-        FINALIZE_TIMEOUT_MS,
-        FINALIZE_TIMEOUT_LABEL,
-        // Rejecting the race alone leaves the provider request, and any native
-        // inference behind it, running with no owner. Cancelling the session
-        // aborts the request so the sidecar can stop the work.
-        () => take.session.cancel?.(),
-      )
-        .catch((error: unknown): TranscriptionSessionResult | undefined => {
-          // The outer bound exists so a hung provider cannot block the stop path
-          // forever. Losing the result with it is not acceptable: the captured
-          // audio is complete, so the stop path keeps it and writes a row whose
-          // warning names the timeout.
-          if (!isFinalizeTimeoutError(error)) {
-            throw error;
-          }
-          getLogger().error(
-            "Finalize exceeded the outer bound; keeping the recording",
-          );
-          return finalizeTimeoutResult(FINALIZE_TIMEOUT_MS);
-        })
-        .catch((error: unknown): TranscriptionSessionResult | undefined => {
-          // A provider or sidecar failure is not a reason to lose a recording the
-          // user already made. The failed result flows into the empty-transcript
-          // branch below, which keeps the audio with a warning that names it.
-          getLogger().error(
-            `finalizeCapturedTake: transcription failed: ${error instanceof Error ? error.message : String(error)}`,
-          );
-          return finalizeFailedResult(error);
-        });
+      const transcription = finalizeTakeTranscription(take);
 
       // Bounded: a focus lookup that never answers must not hold this take's
       // place in the insertion order behind it, because every later take's
@@ -3216,25 +3334,8 @@ export const DictationSideEffects = () => {
       });
       trackAppUsed(appTarget?.name ?? "Unknown");
 
-      if (appTarget) {
-        // Awaited so a fast next dictation cannot read the stale app tone
-        // and clobber the live selection the user just switched to.
-        // The take finalized out of order with the next recording, so the
-        // selection it must save is the one captured at its own stop, under the
-        // mode it stopped in.
-        await saveManualStyleForApp(
-          appTarget,
-          {
-            toneId: take.liveSelectedToneId,
-            stylingMode: take.stylingModeAtStop,
-            choiceVersion: take.explicitChoiceVersionAtStop,
-          },
-          // The save is deferred behind this take's finalize: a cancel that
-          // lands while it waits must not write a selection nobody wants over
-          // the one the next recording has already saved for this app.
-          () => take.cancelled,
-        );
-      }
+      // Awaited so an out-of-order finalize cannot overwrite a newer selection.
+      await saveTakeStyleForApp(take, appTarget);
 
       // Manual mode: ONE style applies to the whole utterance and the LATEST
       // selection while recording wins. The stop snapshot (captured before the
@@ -3265,10 +3366,7 @@ export const DictationSideEffects = () => {
         getLogger().info("dictation take cancelled before delivery");
         return { shouldContinue: false };
       }
-      markPipeline(take.pipelineTrace, "audioFinalized");
-      if (!take.pipelineTrace?.marks.transcribed) {
-        markPipeline(take.pipelineTrace, "transcribed");
-      }
+      markTakeTranscriptionComplete(take.pipelineTrace);
       const trimmedResult = take.voiceActivated
         ? trimVoiceActivatedResult(
             transcribeResult,
@@ -3461,6 +3559,7 @@ export const DictationSideEffects = () => {
           // cancel, and a transcript that arrived too late to be typed is still
           // one they spoke.
           take.deliveryClosed = true;
+          take.segmentDeliveryLease.open = false;
           take.slot.release();
         } finally {
           takeRegistryRef.current.remove(take);
@@ -3670,7 +3769,8 @@ export const DictationSideEffects = () => {
     // recording's own liveness is re-read at.
     const sealLiveAudio = (): boolean => {
       const discontinuous = sealAndCheckLiveAudioDiscontinuity(
-        recordingSessionKindRef.current,
+        recordingSessionKindBySessionRef.current.get(session) ??
+          recordingSessionKindRef.current,
         ownedAudioIntake,
         audio,
       );
@@ -3711,7 +3811,6 @@ export const DictationSideEffects = () => {
       const audioIntakeSubscriptionFailed =
         audioIntakeSubscriptionFailedRef.current;
       const outcomeSession = outcomeSessionGateRef.current.current();
-      const recordingSessionKind = recordingSessionKindRef.current;
       const tones = utteranceTonesRef.current.read();
       // Read once, at this take's own stop. Finalization uses these values
       // instead of the live ones: a switch made while this take finalizes is a
@@ -3754,6 +3853,9 @@ export const DictationSideEffects = () => {
         persistAllowedAtCapture,
       } = captured;
       const { session, strategy } = captured;
+      const recordingSessionKind =
+        recordingSessionKindBySessionRef.current.get(session) ??
+        recordingSessionKindRef.current;
 
       // The second window an abort can land in, and the one wait a stop cannot
       // move behind the gate; the helper says why liveness is read after it.
@@ -3792,10 +3894,18 @@ export const DictationSideEffects = () => {
         audio.trimmedSamples,
       );
 
+      const segmentDeliveryLease = segmentDeliveryLeasesRef.current.get(
+        session,
+      ) ?? { open: false };
+      segmentDeliveryLease.open = true;
       const take: DictationTake = {
         slot: deliveryQueueRef.current.reserve(),
         sequence: ++takeSequenceRef.current,
         session,
+        segmentDeliveryLease,
+        onCancel: () => {
+          segmentDeliveryLease.open = false;
+        },
         strategy,
         audio,
         context,
@@ -4222,6 +4332,10 @@ export const DictationSideEffects = () => {
       voiceStopSealedRef.current = false;
       const clearGeneration = getLocalDataClearGeneration();
       const operationId = ++recordingOperationRef.current;
+      // Publish the whole startup window before the first await. A stop can land
+      // before session initialization begins and must wait for it before finalize.
+      const startupBarrier = createStartupCompletionBarrier(operationId);
+      providerStartupRef.current = startupBarrier.entry;
       // A new recording takes the pill from any take still finishing, so its
       // terminal outcome can no longer paint over this one.
       outcomeSessionGateRef.current.begin();
@@ -4236,108 +4350,94 @@ export const DictationSideEffects = () => {
         lifecycleLogRef.current.record("start-admitted", `op=${operationId}`);
         audioIntakeSubscriptionFailedRef.current = false;
         audioIntakeRef.current = null;
-        const language = resolveDictationLanguage(requestedLanguage, state);
-        // What the provider gets, and what the take carries. The override keeps
-        // the selection itself so the picker still reads "Keyboard layout".
-        //
-        // Resolved into a local first: reading the layout is an await, and an
-        // abort, a clear of local data, or the next start can all land inside it.
-        // Writing the shared ref unconditionally let that late answer overwrite
-        // the language of the recording that actually owns the surface.
-        const resolvedLanguage =
-          await resolveConcreteDictationLanguage(language);
-        // The await above is a place an abort, a clear, or the next start can
-        // land. If one did, the mode, the override, the tracking event and the
-        // strategy slot below all belong to a recording that never opened, so
-        // this start stops here instead of marking an aborted one live.
-        if (
-          !claimResolvedLanguage(
-            resolvedLanguage,
-            {
-              attempt: operationId,
-              currentAttempt: recordingOperationRef.current,
-              survivedNoClear: attemptSurvivedNoClear(clearGeneration),
-            },
-            (claimed) => {
-              recordingLanguageRef.current = claimed;
-            },
-            () => {
-              hasActiveTakeRef.current = false;
-            },
-          )
-        ) {
-          getLogger().warning(
-            "Recording start superseded while resolving its language",
-          );
-          // A clear of local data can supersede this attempt without an abort.
-          // While no newer take owns the operation, the wake is still this
-          // take's, so release it; a newer take overwrites the ref and keeps
-          // its own wake.
-          if (recordingOperationRef.current === operationId) {
-            releaseVoiceTake(voiceActivated);
+        const prepareStartStrategy = async (language: string) => {
+          // Resolve into a local first: the layout lookup suspends, so a clear
+          // or replacement start must not overwrite the current recording.
+          const resolvedLanguage =
+            await resolveConcreteDictationLanguage(language);
+          if (
+            !claimResolvedLanguage(
+              resolvedLanguage,
+              {
+                attempt: operationId,
+                currentAttempt: recordingOperationRef.current,
+                survivedNoClear: attemptSurvivedNoClear(clearGeneration),
+              },
+              (claimed) => {
+                recordingLanguageRef.current = claimed;
+              },
+              () => {
+                hasActiveTakeRef.current = false;
+              },
+            )
+          ) {
+            getLogger().warning(
+              "Recording start superseded while resolving its language",
+            );
+            // A local-data clear can supersede this attempt without an abort.
+            // Release only if this start still owns the voice wake; a newer
+            // start has already replaced the operation and keeps its own wake.
+            if (recordingOperationRef.current === operationId) {
+              releaseVoiceTake(voiceActivated);
+            }
+            return null;
           }
-          return;
-        }
-        produceAppState((draft) => {
-          draft.activeRecordingMode = mode;
-          draft.dictationLanguageOverride = language;
-          if (mode === "agent") draft.assistantInputMode = "voice";
-          else if (!requestedLanguage) draft.local.lastDictatedAt = Date.now();
-        });
-        const announceStart = () => {
-          // Capture has not opened yet: the style load, the app-target lookup
-          // and the audio-intake subscription all run in front of
-          // `start_recording`. An idle pill across that window is
-          // indistinguishable from a press that was ignored, and under the
-          // default while-active visibility it is not on screen at all. The
-          // label goes first, as it does at stop, so the first loading frame
-          // already carries it; the recording phase replaces both the moment
-          // the microphone opens. Agent mode owns its own surface, so it keeps
-          // its presentation.
-          if (mode !== "dictate") return;
-          sendPillStageText(intl.formatMessage({ defaultMessage: "Starting" }));
-          void sendPhaseToPill("loading");
+          produceAppState((draft) => {
+            draft.activeRecordingMode = mode;
+            draft.dictationLanguageOverride = language;
+            if (mode === "agent") draft.assistantInputMode = "voice";
+            else if (!requestedLanguage)
+              draft.local.lastDictatedAt = Date.now();
+          });
+          const announceStart = () => {
+            // Capture has not opened yet: the style load, the app-target lookup
+            // and the audio-intake subscription all run in front of
+            // `start_recording`. An idle pill across that window is
+            // indistinguishable from a press that was ignored, and under the
+            // default while-active visibility it is not on screen at all. The
+            // label goes first, as it does at stop, so the first loading frame
+            // already carries it; the recording phase replaces both the moment
+            // the microphone opens. Agent mode owns its own surface, so it keeps
+            // its presentation.
+            if (mode !== "dictate") return;
+            sendPillStageText(
+              intl.formatMessage({ defaultMessage: "Starting" }),
+            );
+            void sendPhaseToPill("loading");
+          };
+
+          trackStartByMode(mode, requestedLanguage);
+          announceStart();
+
+          const strategy = resolveRecordingStrategy(mode, strategyRef.current);
+          strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail());
+          const validationError = strategy.validateAvailability();
+          if (validationError) {
+            await abortRecording(
+              {
+                title: validationError.title,
+                body: validationError.body,
+              },
+              true,
+            );
+            return null;
+          }
+          if (
+            !settleStyleLoadStart(
+              await prepareAutoStyle(mode, state, operationId),
+              operationId,
+              recordingOperationRef.current,
+              clearGeneration,
+              invalidateRecordingOperation,
+            )
+          ) {
+            return null;
+          }
+          return strategy;
         };
-
-        trackStartByMode(mode, requestedLanguage);
-        announceStart();
-
-        const strategy = resolveRecordingStrategy(mode, strategyRef.current);
-        // Interim segments are inserted while they arrive, so this take must
-        // not paste over an earlier utterance whose transcript is still being
-        // produced. The barrier is the queue as it stands at start: it opens
-        // when every utterance that stopped before this one has delivered.
-        strategy.adoptDeliveryBarrier(deliveryQueueRef.current.tail());
-
-        const validationError = strategy.validateAvailability();
-        if (validationError) {
-          await abortRecording(
-            {
-              title: validationError.title,
-              body: validationError.body,
-            },
-            true,
-          );
-          // A refused voice start never began capture, so the wake must be
-          // released or the worker sits in `WakeDetected` until it times out.
-          // `abortRecording` releases it synchronously before its first await,
-          // so a newer wake admitted during the teardown keeps its own.
-          return;
-        }
-
-        // Extracted with the rest of the start-failure handling. False means a
-        // newer start took over while the style loaded, so the caller must stop.
-        if (
-          !settleStyleLoadStart(
-            await prepareAutoStyle(mode, state, operationId),
-            operationId,
-            recordingOperationRef.current,
-            clearGeneration,
-            invalidateRecordingOperation,
-          )
-        ) {
-          return;
-        }
+        const language = resolveDictationLanguage(requestedLanguage, state);
+        const strategy = await prepareStartStrategy(language);
+        if (!strategy) return;
 
         // Seed the start snapshot after app-based style load. It is the
         // fallback style for the utterance; the snapshot taken at stop (which
@@ -4346,7 +4446,25 @@ export const DictationSideEffects = () => {
         seedDictationStyleAtStart(utteranceTonesRef.current);
 
         const preferredMicrophone = getMyPreferredMicrophone(state);
-        const transcriptPrefs = getTranscriptionPrefs(state);
+        let transcriptPrefs = getTranscriptionPrefs(state);
+        const scopedPrefs = await captureOpenAICompatibleRequestScope(
+          transcriptPrefs,
+          () =>
+            recordingOperationRef.current === operationId &&
+            attemptSurvivedNoClear(clearGeneration),
+        );
+        if (!scopedPrefs) return;
+        transcriptPrefs = scopedPrefs;
+        const {
+          sessionKind: takeSessionKind,
+          recordingOptions,
+          startupTimeoutMs,
+        } = recordingStartupContextFor(
+          transcriptPrefs,
+          recordingLanguageRef.current,
+        );
+        recordingAudioDisclosureRef.current =
+          getTranscriptionAudioDisclosureForPrefs(transcriptPrefs);
         getLogger().info(`Transcription prefs: mode=${transcriptPrefs.mode}`);
         let chunkAdmission: AudioChunkAdmission | null = null;
         const getChunkAdmission = () => chunkAdmission;
@@ -4355,6 +4473,8 @@ export const DictationSideEffects = () => {
           getChunkAdmission,
           voiceActivated,
         );
+        const segmentDeliveryLease = { open: false };
+        segmentDeliveryLeasesRef.current.set(session, segmentDeliveryLease);
         activeSession = session;
         getLogger().info(
           `Created transcription session: ${session.constructor.name}`,
@@ -4384,6 +4504,7 @@ export const DictationSideEffects = () => {
             );
           },
           getChunkAdmission,
+          startupTimeoutMs,
         );
         const startupAudioBuffer = intake.buffer;
         if (!intake.current) {
@@ -4396,10 +4517,8 @@ export const DictationSideEffects = () => {
         // decides whether a lost subscription is a live-provider failure
         // (live-streaming kind) or only lost pause pretranscription
         // (batch/after-stop/local kinds still transcribe the recording).
-        recordingSessionKindRef.current = resolveTranscriptionSessionKind({
-          mode: transcriptPrefs.mode,
-          provider: getSessionProvider(transcriptPrefs),
-        });
+        recordingSessionKindRef.current = takeSessionKind;
+        recordingSessionKindBySessionRef.current.set(session, takeSessionKind);
         releaseAudioIntake(audioChunkUnlistenRef);
         audioChunkUnlistenRef.current = intake.unlisten;
 
@@ -4412,13 +4531,14 @@ export const DictationSideEffects = () => {
               (segment) => {
                 if (
                   shouldForwardInterimSegment(
-                    recordingSessionKindRef.current,
+                    takeSessionKind,
                     intake.hasDiscontinuity(),
                   )
                 ) {
                   strategy.handleInterimSegment(segment);
                 }
               },
+              () => segmentDeliveryLease.open,
             ),
           );
         }
@@ -4514,10 +4634,7 @@ export const DictationSideEffects = () => {
           return;
         }
         const startedSession = session;
-        const sessionKind = resolveTranscriptionSessionKind({
-          mode: transcriptPrefs.mode,
-          provider: getSessionProvider(transcriptPrefs),
-        });
+        const sessionKind = takeSessionKind;
         const cleanupStartedSession = () => {
           try {
             startedSession.cleanup();
@@ -4527,9 +4644,20 @@ export const DictationSideEffects = () => {
             );
           }
         };
-        const replayStartupAudio = () => {
+        const replayStartupAudio = async (signal?: AbortSignal) => {
           startupAudioBuffer.setSink(intake.forward);
-          startupAudioBuffer.replay();
+          if (startedSession.waitForAudioDrain) {
+            await startupAudioBuffer.replayAsync(async (chunk, offset) => {
+              intake.forward(chunk, offset);
+              if (!(await startedSession.waitForAudioDrain?.())) {
+                throw new Error(
+                  "Provider audio startup replay could not drain.",
+                );
+              }
+            }, signal);
+          } else {
+            startupAudioBuffer.replay();
+          }
           startupAudioBuffer.reset();
           audioForwardingReady = true;
         };
@@ -4548,6 +4676,7 @@ export const DictationSideEffects = () => {
             operationId,
             session: startedSession,
             sampleRate,
+            recordingOptions,
             controller,
             isCurrentStart,
             cleanupStartedSession,
@@ -4586,6 +4715,9 @@ export const DictationSideEffects = () => {
             operationId,
             promise: startupPromise,
           };
+          // A stop may already have captured the whole-startup promise above.
+          // Keep that barrier pending through live-provider initialization too.
+          startupBarrier.extendUntil(startupPromise);
           sendPillStageText(
             intl.formatMessage({ defaultMessage: "Connecting" }),
           );
@@ -4600,9 +4732,11 @@ export const DictationSideEffects = () => {
         // The language is part of the recording: a take that outlives the pill
         // must not be transcribed in whatever language is selected when its
         // audio finally reaches the provider.
-        await startedSession.onRecordingStart(sampleRate, undefined, {
-          dictationLanguage: recordingLanguageRef.current,
-        });
+        await startedSession.onRecordingStart(
+          sampleRate,
+          undefined,
+          recordingOptionsFor(transcriptPrefs, recordingLanguageRef.current),
+        );
 
         if (!isCurrentStart()) {
           getLogger().warning("Session was aborted while starting");
@@ -4620,9 +4754,14 @@ export const DictationSideEffects = () => {
         // let a cancel during the phase write leave timers and the volume dim
         // running over a teardown that had already restored both.
         startActiveRecordingEffects();
-        replayStartupAudio();
+        await replayStartupAudio();
       } catch (error) {
         handleStartFailure(error, activeSession, operationId);
+      } finally {
+        startupBarrier.complete();
+        if (providerStartupRef.current === startupBarrier.entry) {
+          providerStartupRef.current = null;
+        }
       }
     },
     [
@@ -4758,7 +4897,7 @@ export const DictationSideEffects = () => {
     // original prompt rather than claim something was sent.
     void showToast({
       message: getCancelTranscriptPromptMessage(
-        getTranscriptionAudioDisclosure(getAppState()),
+        recordingAudioDisclosureRef.current,
         intl,
       ),
       toastType: "info",

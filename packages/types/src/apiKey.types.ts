@@ -1,5 +1,6 @@
 import type { Nullable } from "./common.types";
 import type { OpenRouterConfig } from "./openrouter.types";
+import type { SavedStreamingConfig } from "./customStreaming.types";
 
 export const API_KEY_PROVIDERS = [
   "groq",
@@ -19,6 +20,9 @@ export const API_KEY_PROVIDERS = [
   "cerebras",
   "speaches",
   "xai",
+  "soniox",
+  "speechmatics",
+  "custom-websocket",
 ] as const;
 export type ApiKeyProvider = (typeof API_KEY_PROVIDERS)[number];
 
@@ -49,4 +53,5 @@ export type ApiKey = {
   azureRegion?: string | null;
   includeV1Path?: boolean | null;
   transcriptionPath?: string | null;
+  customStreamingConfig?: SavedStreamingConfig | null;
 };
