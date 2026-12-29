@@ -1796,8 +1796,8 @@ fn publish<R: tauri::Runtime>(
 mod tests {
     use super::{
         accepted_stop_boundary, block_belongs_to_voice_take, capture_is_excluded,
-        capture_recovery_rearms, classify_quiet, guard_window_is_silent, map_device,
-        phrase_span_seconds, plan_gap, process_segment, prune_maps, quiet_candidate,
+        capture_recovery_rearms, capture_recovery_waits, classify_quiet, guard_window_is_silent,
+        map_device, phrase_span_seconds, plan_gap, process_segment, prune_maps, quiet_candidate,
         reconcile_recording, should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter,
         GapPlan, QuietCapture, Sensitivity, UnavailableReason, VaEvent, VaState,
         VoiceActivationMachine, VoiceActivationSegment, WorkerHandle, APPEND_BATCH_SAMPLES,

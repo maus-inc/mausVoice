@@ -855,8 +855,8 @@ mod tests {
     }
 
     /// A drain that hands back each queued batch once, in order.
-    fn drain_once(batches: &[Vec<ResumeSignal>]) -> impl Fn() -> Vec<ResumeSignal> + '_ {
-        let next = std::sync::atomic::AtomicUsize::new(0);
+    fn drain_once(batches: Vec<Vec<ResumeSignal>>) -> impl Fn() -> Vec<ResumeSignal> {
+        let next = AtomicUsize::new(0);
         move || {
             let index = next.fetch_add(1, Ordering::SeqCst);
             batches.get(index).cloned().unwrap_or_default()
@@ -867,7 +867,7 @@ mod tests {
     fn an_unlock_that_arrived_after_the_keyboard_step_asks_the_hook_again() {
         let before = Instant::now();
         let effects = RecheckEffects::default();
-        let drain = drain_once(&[vec![ResumeSignal::SessionUnlock]]);
+        let drain = drain_once(vec![vec![ResumeSignal::SessionUnlock]]);
         let report = run_episode_draining(&effects, 9, &[ResumeSignal::ApmResume], &drain);
 
         assert_eq!(effects.keyboard_calls.load(Ordering::SeqCst), 2);
@@ -892,7 +892,7 @@ mod tests {
         // that re-check produced predates it. Folding it into the report as
         // `keyboard=ok` is the false proof the drain exists to prevent.
         let effects = RecheckEffects::default();
-        let drain = drain_once(&[
+        let drain = drain_once(vec![
             vec![ResumeSignal::SessionUnlock],
             vec![ResumeSignal::SessionUnlock],
         ]);
