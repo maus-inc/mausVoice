@@ -27,8 +27,10 @@ pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
 /// startup path before the renderer loads, which is why it is a column and not
 /// renderer-only state.
 pub const START_MINIMIZED_MIGRATION_SQL: &str = include_str!("migrations/102_start_minimized.sql");
+pub const API_KEY_CUSTOM_STREAMING_CONFIG_MIGRATION_SQL: &str =
+    include_str!("migrations/106_api_key_custom_streaming_config.sql");
 pub const PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL: &str =
-    include_str!("migrations/106_pill_boundary_deformation.sql");
+    include_str!("migrations/107_pill_boundary_deformation.sql");
 pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
     include_str!("migrations/104_voice_activation.sql");
 
@@ -749,34 +751,73 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
         tauri_plugin_sql::Migration {
-            // The base took 102 while this branch was open, so the local style
-            // column takes the next free number. It has never run anywhere but
-            // this branch.
+            // Version 103 is the base branch's local-style profile migration.
             version: 103,
             description: "local_style_profiles",
             sql: LOCAL_STYLE_PROFILES_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
         tauri_plugin_sql::Migration {
-            // The base took 104 for voice activation while this branch was open. The
-            // boundary deformation column is 106, after the base's 105.
+            // The base took 104 for voice activation while this branch was open.
             version: 104,
             description: "voice_activation",
             sql: VOICE_ACTIVATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
         tauri_plugin_sql::Migration {
+            // The updated base reserves version 105 for recovery-pending.
             version: 105,
             description: "recovery_pending",
             sql: RECOVERY_PENDING_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
         tauri_plugin_sql::Migration {
-            // Numbered after the base's 105 (recovery_pending), which shipped first.
+            // This PR's config column follows the base migration to avoid a
+            // version collision on databases upgrading from the updated base.
             version: 106,
+            description: "add_api_key_custom_streaming_config",
+            sql: API_KEY_CUSTOM_STREAMING_CONFIG_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            // The base shipped 106 while this branch was open, so the pill column
+            // takes the next free version rather than renumbering an applied one.
+            version: 107,
             description: "add_pill_boundary_deformation",
             sql: PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]
+}
+
+#[cfg(test)]
+mod migration_contract_tests {
+    use super::migrations;
+    use std::collections::HashSet;
+
+    #[test]
+    fn migration_versions_are_unique_and_custom_config_follows_base_upgrade() {
+        let registered = migrations();
+        let versions = registered
+            .iter()
+            .map(|migration| migration.version)
+            .collect::<HashSet<_>>();
+        assert_eq!(versions.len(), registered.len());
+
+        let recovery_pending = registered
+            .iter()
+            .find(|migration| migration.description == "recovery_pending")
+            .expect("the base recovery marker migration must be registered");
+        let custom_config = registered
+            .iter()
+            .find(|migration| migration.description == "add_api_key_custom_streaming_config")
+            .expect("the custom streaming config migration must be registered");
+        let boundary_deformation = registered
+            .iter()
+            .find(|migration| migration.description == "add_pill_boundary_deformation")
+            .expect("the pill boundary deformation migration must be registered");
+        assert_eq!(recovery_pending.version, 105);
+        assert_eq!(custom_config.version, 106);
+        assert_eq!(boundary_deformation.version, 107);
+    }
 }

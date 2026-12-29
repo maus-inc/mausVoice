@@ -45,10 +45,13 @@ export const closeStreamingSocket = (
   socket: WebSocket | null,
   resetBuffers: () => void,
   loggerPrefix: string,
+  cancelPendingWrites = false,
 ): void => {
   if (socket && socket.readyState !== WebSocket.CLOSED) {
     try {
-      socket.close();
+      const cancel = (socket as WebSocket & { cancel?: () => void }).cancel;
+      if (cancelPendingWrites && cancel) cancel();
+      else socket.close();
     } catch (error) {
       getLogger().warning(
         `[${loggerPrefix}] Failed to close the WebSocket: ${error}`,
@@ -381,6 +384,7 @@ export const createStreamSessionRuntime = (
         resetOwnBuffers?.();
       },
       loggerPrefix,
+      !isFinalized(),
     );
   };
 

@@ -12,7 +12,7 @@ import type { SVGProps } from "react";
 
 type IconProps = SVGProps<SVGSVGElement>;
 
-/** `assemblyai.svg` — drawn at the caller's size, never recoloured. */
+/** `assemblyai.svg` — drawn at the caller's size, painting with the surrounding text colour. */
 const ProviderLogoAssemblyai = (props: IconProps) => (
   <svg
     aria-hidden
@@ -26,7 +26,7 @@ const ProviderLogoAssemblyai = (props: IconProps) => (
   </svg>
 );
 
-/** `azure.svg` — drawn at the caller's size, never recoloured. */
+/** `azure.svg` — drawn at the caller's size, every shape painting itself. */
 const ProviderLogoAzure = (props: IconProps) => (
   <svg aria-hidden focusable="false" viewBox="0 0 256 199" {...props}>
     <path
@@ -37,7 +37,7 @@ const ProviderLogoAzure = (props: IconProps) => (
   </svg>
 );
 
-/** `cerebras.svg` — drawn at the caller's size, never recoloured. */
+/** `cerebras.svg` — drawn at the caller's size, painting with the surrounding text colour. */
 const ProviderLogoCerebras = (props: IconProps) => (
   <svg
     aria-hidden
@@ -54,7 +54,7 @@ const ProviderLogoCerebras = (props: IconProps) => (
   </svg>
 );
 
-/** `claude.svg` — drawn at the caller's size, never recoloured. */
+/** `claude.svg` — drawn at the caller's size, every shape painting itself. */
 const ProviderLogoClaude = (props: IconProps) => (
   <svg aria-hidden focusable="false" viewBox="0 0 256 257" {...props}>
     <path
@@ -64,7 +64,7 @@ const ProviderLogoClaude = (props: IconProps) => (
   </svg>
 );
 
-/** `deepgram.svg` — drawn at the caller's size, never recoloured. */
+/** `deepgram.svg` — drawn at the caller's size, painting with the surrounding text colour. */
 const ProviderLogoDeepgram = (props: IconProps) => (
   <svg
     aria-hidden
@@ -77,7 +77,7 @@ const ProviderLogoDeepgram = (props: IconProps) => (
   </svg>
 );
 
-/** `deepseek.svg` — drawn at the caller's size, never recoloured. */
+/** `deepseek.svg` — drawn at the caller's size, every shape painting itself. */
 const ProviderLogoDeepseek = (props: IconProps) => (
   <svg aria-hidden focusable="false" viewBox="0 0 256 189" {...props}>
     <path
@@ -87,7 +87,7 @@ const ProviderLogoDeepseek = (props: IconProps) => (
   </svg>
 );
 
-/** `elevenlabs.svg` — drawn at the caller's size, never recoloured. */
+/** `elevenlabs.svg` — drawn at the caller's size, painting with the surrounding text colour. */
 const ProviderLogoElevenlabs = (props: IconProps) => (
   <svg
     aria-hidden
@@ -100,7 +100,7 @@ const ProviderLogoElevenlabs = (props: IconProps) => (
   </svg>
 );
 
-/** `gemini.svg` — drawn at the caller's size, never recoloured. */
+/** `gemini.svg` — drawn at the caller's size, every shape painting itself. */
 const ProviderLogoGemini = (props: IconProps) => (
   <svg aria-hidden focusable="false" viewBox="0 0 24 24" {...props}>
     <path
@@ -157,7 +157,7 @@ const ProviderLogoGemini = (props: IconProps) => (
   </svg>
 );
 
-/** `gladia-dark.svg` — drawn at the caller's size, never recoloured. */
+/** `gladia-dark.svg` — drawn at the caller's size, every shape painting itself. */
 const ProviderLogoGladiaDark = (props: IconProps) => (
   <svg
     aria-hidden
@@ -174,7 +174,7 @@ const ProviderLogoGladiaDark = (props: IconProps) => (
   </svg>
 );
 
-/** `gladia.svg` — drawn at the caller's size, never recoloured. */
+/** `gladia.svg` — drawn at the caller's size, every shape painting itself. */
 const ProviderLogoGladia = (props: IconProps) => (
   <svg
     aria-hidden
@@ -191,7 +191,7 @@ const ProviderLogoGladia = (props: IconProps) => (
   </svg>
 );
 
-/** `groq.svg` — drawn at the caller's size, never recoloured. */
+/** `groq.svg` — drawn at the caller's size, in its published ink, never recoloured. */
 const ProviderLogoGroq = (props: IconProps) => (
   <svg
     aria-hidden
@@ -204,7 +204,7 @@ const ProviderLogoGroq = (props: IconProps) => (
   </svg>
 );
 
-/** `ollama.svg` — drawn at the caller's size, never recoloured. */
+/** `ollama.svg` — drawn at the caller's size, painting with the surrounding text colour. */
 const ProviderLogoOllama = (props: IconProps) => (
   <svg
     aria-hidden
@@ -217,7 +217,7 @@ const ProviderLogoOllama = (props: IconProps) => (
   </svg>
 );
 
-/** `openai.svg` — drawn at the caller's size, never recoloured. */
+/** `openai.svg` — drawn at the caller's size, painting with the surrounding text colour. */
 const ProviderLogoOpenai = (props: IconProps) => (
   <svg
     aria-hidden
@@ -230,7 +230,7 @@ const ProviderLogoOpenai = (props: IconProps) => (
   </svg>
 );
 
-/** `openrouter-mono.svg` — drawn at the caller's size, never recoloured. */
+/** `openrouter-mono.svg` — drawn at the caller's size, painting with the surrounding text colour. */
 const ProviderLogoOpenrouterMono = (props: IconProps) => (
   <svg
     aria-hidden
@@ -243,7 +243,7 @@ const ProviderLogoOpenrouterMono = (props: IconProps) => (
   </svg>
 );
 
-/** `openrouter.svg` — drawn at the caller's size, never recoloured. */
+/** `openrouter.svg` — drawn at the caller's size, every shape painting itself. */
 const ProviderLogoOpenrouter = (props: IconProps) => (
   <svg aria-hidden focusable="false" viewBox="0 0 256 181" {...props}>
     <path
@@ -253,7 +253,46 @@ const ProviderLogoOpenrouter = (props: IconProps) => (
   </svg>
 );
 
-/** `xai.svg` — drawn at the caller's size, never recoloured. */
+/** `soniox.svg` — drawn at the caller's size, painting with the surrounding text colour. */
+const ProviderLogoSoniox = (props: IconProps) => (
+  <svg
+    aria-hidden
+    focusable="false"
+    viewBox="0 0 320 320"
+    fill="currentColor"
+    {...props}
+  >
+    <path d="M54 249.519L85.3615 198.616C112.834 216.795 142.941 226.073 167.654 226.073C182.206 226.073 188.854 221.685 188.854 213.285V212.407C188.854 203.129 175.557 199.117 150.342 191.971C103.049 179.559 65.4156 163.636 65.4156 115.366V114.363C65.4156 63.4604 106.186 35 161.382 35C196.381 35 232.635 45.1555 260.108 62.9589L231.381 116.118C206.542 102.327 179.571 93.9268 160.629 93.9268C147.834 93.9268 141.185 98.8164 141.185 105.461V106.339C141.185 115.617 154.859 120.13 180.073 127.653C227.366 140.943 265 157.367 265 203.882V204.759C265 257.543 225.61 285 167.152 285C127.01 284.875 87.2432 273.465 54 249.519Z" />
+  </svg>
+);
+
+/** `speechmatics-dark.svg` — drawn at the caller's size, in its published ink, never recoloured. */
+const ProviderLogoSpeechmaticsDark = (props: IconProps) => (
+  <svg
+    aria-hidden
+    focusable="false"
+    viewBox="0 0 24 24"
+    fill="#FFFFFF"
+    {...props}
+  >
+    <path d="M17.4302 6.65978C16.6044 5.91456 15.6819 5.35866 14.7031 4.98L15.6255 2.58319C12.3224 1.31429 8.43911 2.12799 5.9295 4.90749C4.88619 6.0636 4.20944 7.42112 3.88718 8.83504C3.19835 11.8442 4.12082 15.1272 6.57403 17.3387C7.39982 18.0839 8.33035 18.6439 9.31324 19.0225L8.39077 21.4234C11.6899 22.6842 15.5651 21.8745 18.0707 19.091C19.114 17.9349 19.7907 16.5814 20.113 15.1634C20.8018 12.1543 19.8794 8.8713 17.4262 6.65978H17.4302ZM15.5732 16.8271C14.0263 18.5431 11.6375 19.0427 9.59925 18.2733C8.98695 18.0396 8.40688 17.6932 7.89127 17.2259C5.65961 15.2158 5.48237 11.7757 7.49247 9.54402C9.04738 7.81992 11.4563 7.32042 13.4986 8.11399C14.0988 8.34762 14.6668 8.69003 15.1744 9.14522C17.406 11.1553 17.5833 14.5955 15.5732 16.8271Z" />
+  </svg>
+);
+
+/** `speechmatics.svg` — drawn at the caller's size, in its published ink, never recoloured. */
+const ProviderLogoSpeechmatics = (props: IconProps) => (
+  <svg
+    aria-hidden
+    focusable="false"
+    viewBox="0 0 24 24"
+    fill="#0d3c48"
+    {...props}
+  >
+    <path d="M17.4302 6.65978C16.6044 5.91456 15.6819 5.35866 14.7031 4.98L15.6255 2.58319C12.3224 1.31429 8.43911 2.12799 5.9295 4.90749C4.88619 6.0636 4.20944 7.42112 3.88718 8.83504C3.19835 11.8442 4.12082 15.1272 6.57403 17.3387C7.39982 18.0839 8.33035 18.6439 9.31324 19.0225L8.39077 21.4234C11.6899 22.6842 15.5651 21.8745 18.0707 19.091C19.114 17.9349 19.7907 16.5814 20.113 15.1634C20.8018 12.1543 19.8794 8.8713 17.4262 6.65978H17.4302ZM15.5732 16.8271C14.0263 18.5431 11.6375 19.0427 9.59925 18.2733C8.98695 18.0396 8.40688 17.6932 7.89127 17.2259C5.65961 15.2158 5.48237 11.7757 7.49247 9.54402C9.04738 7.81992 11.4563 7.32042 13.4986 8.11399C14.0988 8.34762 14.6668 8.69003 15.1744 9.14522C17.406 11.1553 17.5833 14.5955 15.5732 16.8271Z" />
+  </svg>
+);
+
+/** `xai.svg` — drawn at the caller's size, painting with the surrounding text colour. */
 const ProviderLogoXai = (props: IconProps) => (
   <svg
     aria-hidden
@@ -288,6 +327,9 @@ export const PROVIDER_LOGOS = {
   openai: ProviderLogoOpenai,
   "openrouter-mono": ProviderLogoOpenrouterMono,
   openrouter: ProviderLogoOpenrouter,
+  soniox: ProviderLogoSoniox,
+  "speechmatics-dark": ProviderLogoSpeechmaticsDark,
+  speechmatics: ProviderLogoSpeechmatics,
   xai: ProviderLogoXai,
 } as const;
 
