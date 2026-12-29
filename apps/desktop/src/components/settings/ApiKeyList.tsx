@@ -1372,7 +1372,13 @@ const ApiKeyCard = ({
             display: "block",
             flex: 1,
             minWidth: 0,
-            m: -1,
+            // The hover background is this box, so the box decides where the
+            // highlight ends. It outdents into the card's own padding on the
+            // left, top and bottom; on the right its neighbour is the actions
+            // column, not card padding, so no negative margin there.
+            ml: -1,
+            mt: -1,
+            mb: -1,
             p: 1,
             border: 0,
             borderRadius: 0.75,
