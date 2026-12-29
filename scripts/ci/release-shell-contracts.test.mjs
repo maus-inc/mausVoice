@@ -2562,7 +2562,7 @@ describe("trusted policy ref", () => {
     assert.match(
       step,
       /ref=0\.1\.6/,
-      "a stacked PR base is a feature branch; its policy must come from the release branch",
+      "a stacked PR base is a feature branch; its policy must come from the protected integration branch",
     );
     assert.doesNotMatch(
       step,
