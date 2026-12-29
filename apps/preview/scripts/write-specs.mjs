@@ -7,15 +7,112 @@
  * Every value below is copied from the cited source file. Anything not
  * derivable is marked UNKNOWN.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import prettier from "prettier";
 import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..", "specs");
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..", "specs");
 mkdirSync(root, { recursive: true });
 
 const D = "apps/desktop/src";
+
+const artworkDir = join(
+  here,
+  "..",
+  "..",
+  "..",
+  "apps",
+  "desktop",
+  "src",
+  "assets",
+  "provider-logos",
+);
+
+/** Vendored marks, so the artwork and contrast tables cannot go stale. */
+const LOGO_FILES = readdirSync(artworkDir)
+  .filter((file) => file.endsWith(".svg"))
+  .sort((a, b) => a.localeCompare(b));
+const readLogo = (file) => readFileSync(join(artworkDir, file), "utf8");
+const logoId = (file) => file.replace(/\.svg$/, "");
+const logoRootFill = (file) =>
+  /<svg[^>]*\sfill="([^"]+)"/.exec(readLogo(file))?.[1] ?? null;
+const logoHexFills = (file) =>
+  [...readLogo(file).matchAll(/fill="(#[0-9a-fA-F]{6})"/g)].map(
+    (match) => match[1],
+  );
+const isPaired = (file) => /-(?:dark|mono)\.svg$/.test(file);
+
+const LIGHT_SURFACE = "#FFFFFF";
+const ONYX_SURFACE = "#161617";
+
+const luminance = (hex) => {
+  const channel = (value) => {
+    const srgb = value / 255;
+    return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  };
+  const [red, green, blue] = [1, 3, 5].map((at) =>
+    Number.parseInt(hex.slice(at, at + 2), 16),
+  );
+  return (
+    0.2126 * channel(red) + 0.7152 * channel(green) + 0.0722 * channel(blue)
+  );
+};
+const contrast = (a, b) => {
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return ((light + 0.05) / (dark + 0.05)).toFixed(2);
+};
+
+const pairNames = (file) => logoId(file).replace(/-dark$|-mono$/, "");
+const pairedMarks = LOGO_FILES.filter(isPaired);
+const pairBaseIds = new Set(pairedMarks.map(pairNames));
+const isPairMember = (file) => isPaired(file) || pairBaseIds.has(logoId(file));
+
+const inkMarks = LOGO_FILES.filter(
+  (file) => logoRootFill(file) === "currentColor" && !isPairMember(file),
+);
+const colourMarks = LOGO_FILES.filter(
+  (file) => logoRootFill(file) !== "currentColor" && !isPairMember(file),
+);
+const pairSummary = [...pairBaseIds]
+  .sort((a, b) => a.localeCompare(b))
+  .map((base) => {
+    const sibling = pairedMarks.find((file) => pairNames(file) === base);
+    return `\`${base}\` with \`${logoId(sibling)}\``;
+  })
+  .join(", ");
+
+/** Marks as inline code, the form the artwork list uses. */
+const codeList = (files) =>
+  files.map((file) => `\`${logoId(file)}\``).join(", ");
+
+const artworkList = [
+  `- **Colour marks**: ${codeList(colourMarks)}. Drawn exactly as published, one file for both schemes.`,
+  `- **Ink marks**: ${codeList(inkMarks)}. Drawn in \`currentColor\`, so the mark follows the surrounding text ink.`,
+  `- **Per-scheme pairs**: ${pairSummary}. The base file on light, the \`-dark\` or \`-mono\` sibling on onyx.`,
+].join("\n");
+
+const contrastRows = LOGO_FILES.filter(
+  (file) => logoRootFill(file) !== "currentColor",
+).map((file) => {
+  const fills = logoHexFills(file);
+  const surfaces = isPairMember(file)
+    ? [isPaired(file) ? ONYX_SURFACE : LIGHT_SURFACE]
+    : [LIGHT_SURFACE, ONYX_SURFACE];
+  const cells = fills.flatMap((fill) =>
+    surfaces.map(
+      (surface) => `\`${fill}\` on \`${surface}\` ${contrast(fill, surface)}`,
+    ),
+  );
+  return `| \`${file}\` | ${cells.join("; ")} |`;
+});
+
+const contrastTable = [
+  "| Mark file | Measured |",
+  "| --- | --- |",
+  ...contrastRows,
+].join("\n");
 
 /** [id, markdown] */
 const SPECS = [
@@ -847,32 +944,23 @@ Vendored SVG in \`apps/desktop/src/assets/provider-logos/\`, generated into
 hot-linked: the Tauri CSP allows \`img-src 'self' asset: data: blob:\` only, and a
 remote fetch would tell a third party that settings were opened.
 
-Three kinds of mark, one rule each:
+Three kinds of mark, one rule each. The list below is read from the vendored
+files when this spec is generated, so it cannot drift from the artwork:
 
-| Kind | Providers | Rule |
-| --- | --- | --- |
-| Colour | AssemblyAI, Azure, Cerebras, Claude, DeepSeek, Gemini, Groq, OpenRouter | drawn exactly as published, one file for both schemes |
-| Ink | Deepgram, ElevenLabs, Ollama, OpenAI, xAI | \`currentColor\`, so the mark follows the surrounding text ink |
-| Per-scheme pair | Gladia (navy / white), OpenRouter on onyx (\`-mono\`) | one file per surface |
+${artworkList}
 
 A mark is never recoloured, tinted with the app palette, put on a coloured chip,
-outlined, rotated or stretched. Three providers — Aldea, Speaches, OpenAI
-compatible — have no verifiable published mark and render nothing.
+outlined, rotated or stretched. A provider with no verifiable published mark
+renders nothing, and the name beside it carries the identity; the asset README
+records which providers those are and why.
 
 ## Contrast
 Colour marks clear the 3:1 floor for a non-text graphic on the surface they are
-drawn on, measured by \`ProviderLogo.test.tsx\`:
+drawn on, measured by \`ProviderLogo.test.tsx\`. Ratios below are computed from
+the same fills at generation time; a paired file is measured only on the surface
+its sibling does not cover, because that is the surface it is used on.
 
-| Mark | Fill | White \`#FFFFFF\` | Onyx \`#161617\` |
-| --- | --- | --- | --- |
-| Azure | \`#0089D6\` | 3.78 | 4.78 |
-| Cerebras | \`#f15a29\` | 3.37 | 5.37 |
-| Claude | \`#d97757\` | 3.12 | 5.79 |
-| DeepSeek | \`#4d6bfe\` | 4.33 | 4.18 |
-| Gemini | \`#3186FF\` | 3.51 | 5.15 |
-| Groq | \`#F55036\` | 3.45 | 5.24 |
-| OpenRouter | \`#7624f4\` | 6.31 | 2.87 → onyx uses the mono mark |
-| Gladia | \`#141A2A\` | 17.34 | 1.04 → onyx uses the white mark |
+${contrastTable}
 
 ## Sizes
 12px (default) and 13px (crisp preset and automatic optical step for wide or
