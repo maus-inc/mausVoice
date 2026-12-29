@@ -12,10 +12,6 @@ export abstract class BaseAuthRepo extends BaseRepo {
   abstract signOut(): Promise<void>;
   abstract signInWithEmail(email: string, password: string): Promise<void>;
   abstract sendPasswordResetRequest(email: string): Promise<void>;
-  abstract signInWithGoogleTokens(
-    idToken: string,
-    accessToken: string,
-  ): Promise<void>;
   abstract signInWithSsoTokens(payload: {
     token: string;
     refreshToken: string;
@@ -61,10 +57,6 @@ export class PersonalAuthRepo extends BaseAuthRepo {
   }
 
   async sendPasswordResetRequest(): Promise<void> {
-    // noop
-  }
-
-  async signInWithGoogleTokens(): Promise<void> {
     // noop
   }
 

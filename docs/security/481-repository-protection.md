@@ -8,7 +8,14 @@ idempotently, and `scripts/ci/repo-protection.test.mjs` keeps the JSON honest.
 
 Name: `Protect integration branches` (id `29369366`)
 
-Targets: `refs/heads/main`, `refs/heads/arena/0.1.6-consolidation`
+Targets: `refs/heads/main`, `refs/heads/0.1.6`
+
+The ruleset protected `refs/heads/arena/0.1.6-consolidation` until 2026-12-28.
+The consolidation branch is retired and 0.1.6 carries the integration work, so
+the target moved with it. PR #576 sat outside protection until the human
+retargeted it to `0.1.6` at 2026-12-28T16:09:50Z. The retired branch no longer
+exists on the remote, and no open pull request targets it. The change is
+recorded in `docs/decisions/481-ci-cd-security-hardening.md`.
 
 Enforcement: active. Bypass actors: none, so administrators are subject too.
 
