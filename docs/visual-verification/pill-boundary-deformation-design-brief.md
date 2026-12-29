@@ -57,6 +57,18 @@ Both suites agree on the mechanism, so the instructions below are not a choice
 between them: the label states what the control does, the helper text answers
 the doubt, and the row asserts nothing it cannot prove.
 
+## Alternatives weighed
+
+The deformation is a new interaction with no shipped precedent in this app, so three
+candidates were built or prototyped before one was kept. Each row names the option,
+the reason it lost, and the evidence that the kept option behaves as claimed.
+
+| Option | Why it was not kept | Evidence for the shipped choice |
+| --- | --- | --- |
+| Window edge only | An exposed monitor edge is measured as pressure, not as depth crossed, so the dent never fires against a screen edge however hard the drag pushes into it | `docs/decisions/a-boundary-owns-the-axis-it-presses-hardest.md`, section Context |
+| Blend both contacts into one weighted average | Two influence systems on one silhouette, which is the incoherence the brief warns against. A maximised window at the bottom of the screen halves both dents and neither reads | `compose_contact` in `packages/rust_pill_shared/src/boundary.rs` |
+| Per-axis winner, deeper wins, an exact tie keeps the window (shipped) | Kept | `the_deeper_boundary_owns_the_axis_and_the_two_never_sum` in `packages/rust_pill_shared/src/boundary.rs` asserts the winner, the tie rule and that composed depth never exceeds one contact |
+
 ## What is wrong today
 
 Measured on the built page (`#/dashboard/settings/appearance`, light scheme),

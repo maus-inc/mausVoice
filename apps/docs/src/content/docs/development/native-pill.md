@@ -67,6 +67,10 @@ The engagement depth includes a small approach response before the pill touches 
 
 A pill near a monitor edge and inside a window is subject to both, so `compose_contact` resolves them per axis rather than blending them: **deeper wins, and an exact tie keeps the window** because it is the boundary the user is looking at and the one that moves when they do. Per-axis rather than whole-contact, so a window edge on x and a screen edge on y both survive instead of one overwriting the other. There is deliberately no second spring and no second influence system; two effects fighting over one silhouette is the incoherence the issue asks to avoid.
 
+### Names for this motion
+
+Three standard names cover what the pill does, so a designer and an engineer can ask for the same thing. The last twelve pixels of a drag past an edge are **rubber-banding**. The settle after release and the recovery of the lean are a **spring**, critically damped so it does not overshoot. The dent is **squash and stretch**, and the lean is a **skew**, kept small so it reads as weight rather than wobble.
+
 ### The spring, and why the sides are held
 
 `BoundaryRig` integrates the pure contact toward the shape actually painted, with the same critically damped spring the pill's other transitions use. Without it a drag across an edge would step between two silhouettes on consecutive frames. It also owns a **lean**: movement along a boundary shears the silhouette in the direction of travel, sprung like a depth so it recovers on its own when the hand stops.
