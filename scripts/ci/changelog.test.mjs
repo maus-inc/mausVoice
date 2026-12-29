@@ -189,6 +189,31 @@ describe("changelog parsing", () => {
     assert.throws(() => parseChangelog(strayClose), /closes a <details> block/);
   });
 
+  it("ignores details tags inside inline code", () => {
+    const body = "Use `<details>` and `</details>` sparingly.";
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
+  it("rejects a close that comes before an open on the same line", () => {
+    const markdown = entry("0.1.6", "2026-12-28", "</details><details>");
+    assert.throws(() => parseChangelog(markdown), /closes a <details> block/);
+  });
+
+  it("does not open a backtick fence whose info string holds a backtick", () => {
+    const body = ["```a`b", "plain text"].join("\n");
+    const markdown =
+      entry("0.1.6", "2026-12-28", body) +
+      entry("0.1.5", "2026-11-01", "Older.");
+    assert.equal(parseChangelog(markdown).length, 2);
+  });
+
+  it("still opens a tilde fence whose info string holds a backtick", () => {
+    const body = ["~~~a`b", "inside", "~~~"].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
   it("refuses to publish an entry that is only headings", () => {
     const markdown = entry(
       "0.1.6",

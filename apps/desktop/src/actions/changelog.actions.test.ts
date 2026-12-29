@@ -215,6 +215,44 @@ describe("fetchChangelog", () => {
     expect(entry?.body).toBe("~~~html\n</details>\n~~~\n\n- Another change.");
   });
 
+  it("keeps inline code that names a details tag", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "Use `<details>` sparingly.",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("Use `<details>` sparingly.\n\n- Another change.");
+  });
+
+  it("does not end the block at a details tag inside inline code", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "Avoid a stray `</details>` in notes.",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "Avoid a stray `</details>` in notes.\n\n- Another change.",
+    );
+  });
+
   it("ignores a details block shown inside a fenced example", async () => {
     const body = [
       "```html",

@@ -24,10 +24,22 @@ type Fence = { char: string; length: number } | null;
 type Range = readonly [number, number];
 type Heading = { level: number; start: number; end: number };
 
+const openFence = (line: string): Fence => {
+  const open = OPEN_FENCE.exec(line);
+  const marker = open?.[1];
+  if (!open || !marker) {
+    return null;
+  }
+  // CommonMark keeps a backtick out of a backtick fence's info string.
+  if (marker.startsWith("`") && open[2].includes("`")) {
+    return null;
+  }
+  return { char: marker[0], length: marker.length };
+};
+
 const advanceFence = (line: string, fence: Fence): Fence => {
   if (!fence) {
-    const open = OPEN_FENCE.exec(line)?.[1];
-    return open ? { char: open[0], length: open.length } : null;
+    return openFence(line);
   }
   const close = CLOSE_FENCE.exec(line)?.[1];
   if (!close) {
@@ -54,8 +66,25 @@ const fencedRanges = (source: string): Range[] => {
   return ranges;
 };
 
-const fencedAt = (ranges: Range[], index: number): boolean =>
+const INLINE_CODE = /(`+)[\s\S]*?\1/g;
+
+const insideRanges = (ranges: Range[], index: number): boolean =>
   ranges.some(([start, end]) => index >= start && index < end);
+
+const codeSpanRanges = (source: string, fences: Range[]): Range[] => {
+  const ranges: Range[] = [];
+  let offset = 0;
+  for (const line of source.split("\n")) {
+    if (!insideRanges(fences, offset)) {
+      for (const match of line.matchAll(INLINE_CODE)) {
+        const start = offset + (match.index ?? 0);
+        ranges.push([start, start + match[0].length]);
+      }
+    }
+    offset += line.length + 1;
+  }
+  return ranges;
+};
 
 const findHeading = (
   source: string,
@@ -64,7 +93,7 @@ const findHeading = (
 ): Heading | null => {
   let offset = 0;
   for (const line of source.split("\n")) {
-    if (!fencedAt(fences, offset)) {
+    if (!insideRanges(fences, offset)) {
       const match = HEADING_LINE.exec(line);
       if (match && title.test(match[2].trim())) {
         return {
@@ -88,7 +117,7 @@ const stripTags = (value: string): string =>
 const bodyUntilOuterDetailsCloses = (
   source: string,
   start: number,
-  fences: Range[],
+  skips: Range[],
 ): string | null => {
   DETAILS_TAG.lastIndex = start;
   let depth = 1;
@@ -97,7 +126,7 @@ const bodyUntilOuterDetailsCloses = (
     match;
     match = DETAILS_TAG.exec(source)
   ) {
-    if (fencedAt(fences, match.index)) continue;
+    if (insideRanges(skips, match.index)) continue;
     depth += match[1] ? -1 : 1;
     if (depth === 0) return source.slice(start, match.index);
   }
@@ -107,7 +136,7 @@ const bodyUntilOuterDetailsCloses = (
 const whatsNewBody = (
   source: string,
   open: RegExpExecArray,
-  fences: Range[],
+  skips: Range[],
 ): string | null => {
   const afterOpen = (open.index ?? 0) + open[0].length;
   const summary = SUMMARY_AT_START.exec(source.slice(afterOpen));
@@ -117,14 +146,14 @@ const whatsNewBody = (
   return bodyUntilOuterDetailsCloses(
     source,
     afterOpen + summary[0].length,
-    fences,
+    skips,
   );
 };
 
-const whatsNewDetails = (source: string, fences: Range[]): string | null => {
+const whatsNewDetails = (source: string, skips: Range[]): string | null => {
   for (const open of source.matchAll(DETAILS_OPEN)) {
-    if (fencedAt(fences, open.index ?? 0)) continue;
-    const notes = whatsNewBody(source, open, fences);
+    if (insideRanges(skips, open.index ?? 0)) continue;
+    const notes = whatsNewBody(source, open, skips);
     if (notes !== null) return notes;
   }
   return null;
@@ -137,7 +166,8 @@ export const extractWhatsNew = (body: string | null | undefined): string => {
   }
 
   const fences = fencedRanges(source);
-  const detailsNotes = whatsNewDetails(source, fences);
+  const skips = fences.concat(codeSpanRanges(source, fences));
+  const detailsNotes = whatsNewDetails(source, skips);
   if (detailsNotes !== null) {
     return detailsNotes.trim();
   }

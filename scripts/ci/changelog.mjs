@@ -34,10 +34,10 @@ const ENTRY_HEADING =
   /^ {0,3}##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
 const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
 const HEADING_ONLY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const DETAILS_OPEN_TAG = /<details\b/gi;
-const DETAILS_CLOSE_TAG = /<\/details\s*>/gi;
+const DETAILS_TAG = /<(\/?)details\b/gi;
+const INLINE_CODE = /(`+)[\s\S]*?\1/g;
 
-const countTags = (line, pattern) => (line.match(pattern) ?? []).length;
+const stripInlineCode = (line) => line.replace(INLINE_CODE, "");
 
 export function normalizeVersionToken(token) {
   return String(token ?? "")
@@ -61,23 +61,31 @@ function parseEntryHeading(line) {
   return { version, date: match[3] };
 }
 
+const OPENING_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)/;
+const CLOSING_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
 function isClosingFence(line, { marker, length }) {
-  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  const match = CLOSING_FENCE.exec(line);
   return (
     Boolean(match) && match[1].startsWith(marker) && match[1].length >= length
   );
+}
+
+// CommonMark keeps a backtick out of a backtick fence's info string, so a
+// backtick opener followed by another backtick is ordinary text.
+function openingFence(line) {
+  const match = OPENING_FENCE.exec(line);
+  if (!match) return null;
+  if (match[1].startsWith("`") && match[2].includes("`")) return null;
+  return { marker: match[1][0], length: match[1].length };
 }
 
 function advanceFence(line, fence) {
   if (fence) {
     return { fence: isClosingFence(line, fence) ? null : fence, isCode: true };
   }
-  const open = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
-  if (!open) return { fence: null, isCode: false };
-  return {
-    fence: { marker: open[1][0], length: open[1].length },
-    isCode: true,
-  };
+  const open = openingFence(line);
+  return open ? { fence: open, isCode: true } : { fence: null, isCode: false };
 }
 
 function startEntry(line, lineNumber) {
@@ -117,18 +125,27 @@ const addContent = (entry, line) => {
   if (line.trim()) entry.hasContent = true;
 };
 
+const applyDetailsTags = (entry, line, lineNumber) => {
+  for (const match of stripInlineCode(line).matchAll(DETAILS_TAG)) {
+    if (!match[1]) {
+      entry.detailsDepth += 1;
+      continue;
+    }
+    if (entry.detailsDepth === 0) {
+      throw new Error(
+        `CHANGELOG.md:${lineNumber} closes a <details> block that entry ` +
+          `${entry.version} never opened.`,
+      );
+    }
+    entry.detailsDepth -= 1;
+  }
+};
+
 const addNoteLine = (entry, line, lineNumber) => {
   if (!entry) return;
   entry.body.push(line);
   if (line.trim() && !HEADING_ONLY.test(line)) entry.hasContent = true;
-  entry.detailsDepth +=
-    countTags(line, DETAILS_OPEN_TAG) - countTags(line, DETAILS_CLOSE_TAG);
-  if (entry.detailsDepth < 0) {
-    throw new Error(
-      `CHANGELOG.md:${lineNumber} closes a <details> block that entry ` +
-        `${entry.version} never opened.`,
-    );
-  }
+  applyDetailsTags(entry, line, lineNumber);
 };
 
 const finishEntry = (entries, entry) => {
