@@ -8,7 +8,6 @@
 //   RELEASE_VERSION    - e.g. 0.1.3
 //   RELEASE_TAG        - e.g. mausVoice-v0.1.3
 //   RELEASE_NOTES_FILE - normalized notes shared with body/changelog
-//   RELEASE_NOTES      - inline fallback for standalone invocations
 //   RELEASE_PRERELEASE - "true" | "false"
 //   OUTPUT_PATH        - where to write latest.json
 //

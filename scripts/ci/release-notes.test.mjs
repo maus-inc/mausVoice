@@ -119,7 +119,7 @@ describe("one release-notes source", () => {
   it("refuses to build a manifest with no notes at all", async () => {
     await assert.rejects(readReleaseNotes({}), /No release notes available/);
     await assert.rejects(
-      readReleaseNotes({ RELEASE_NOTES: "   " }),
+      readReleaseNotes({ RELEASE_NOTES: "- Inline notes." }),
       /No release notes available/,
     );
     const dir = mkdtempSync(join(tmpdir(), "release-notes-empty-"));

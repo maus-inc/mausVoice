@@ -12,15 +12,17 @@ const DETAILS_OPEN = /<details\b[^>]*>/gi;
 const DETAILS_TAG = /<(\/?)details\b[^>]*>/gi;
 const SUMMARY_AT_START = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
 const WHATS_NEW_TITLE = /what['\u2019]?s\s+new/i;
-const WHATS_NEW_HEADING = /^(#{2,6})[ \t]+what['\u2019]?s\s+new[ \t]*$/im;
-const TECHNICAL_SECTION =
-  /^#{2,6}[ \t]+(?:downloads|installation|what['\u2019]?s\s+changed)[ \t]*$/im;
 const HEADING = /^(#{1,6})[ \t]+\S/;
+const HEADING_LINE = /^(#{1,6})[ \t]+(.*)$/;
+const WHATS_NEW_HEADING_TITLE = /^what['\u2019]?s\s+new$/i;
+const TECHNICAL_HEADING_TITLE =
+  /^(?:downloads|installation|what['\u2019]?s\s+changed)$/i;
 const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 type Fence = { char: string; length: number } | null;
 type Range = readonly [number, number];
+type Heading = { level: number; start: number; end: number };
 
 const advanceFence = (line: string, fence: Fence): Fence => {
   if (fence) {
@@ -51,6 +53,28 @@ const fencedRanges = (source: string): Range[] => {
 
 const fencedAt = (ranges: Range[], index: number): boolean =>
   ranges.some(([start, end]) => index >= start && index < end);
+
+const findHeading = (
+  source: string,
+  fences: Range[],
+  title: RegExp,
+): Heading | null => {
+  let offset = 0;
+  for (const line of source.split("\n")) {
+    if (!fencedAt(fences, offset)) {
+      const match = HEADING_LINE.exec(line);
+      if (match && title.test(match[2].trim())) {
+        return {
+          level: match[1].length,
+          start: offset,
+          end: offset + line.length,
+        };
+      }
+    }
+    offset += line.length + 1;
+  }
+  return null;
+};
 
 const stripTags = (value: string): string =>
   value
@@ -115,10 +139,9 @@ export const extractWhatsNew = (body: string | null | undefined): string => {
     return detailsNotes.trim();
   }
 
-  const heading = WHATS_NEW_HEADING.exec(source);
+  const heading = findHeading(source, fences, WHATS_NEW_HEADING_TITLE);
   if (heading) {
-    const level = heading[1].length;
-    const lines = source.slice(heading.index + heading[0].length).split("\n");
+    const lines = source.slice(heading.end).split("\n");
     const notes: string[] = [];
     let fence: Fence = null;
     for (const line of lines) {
@@ -128,7 +151,7 @@ export const extractWhatsNew = (body: string | null | undefined): string => {
         continue;
       }
       const next = HEADING.exec(line);
-      if (next && next[1].length <= level) {
+      if (next && next[1].length <= heading.level) {
         break;
       }
       notes.push(line);
@@ -136,6 +159,13 @@ export const extractWhatsNew = (body: string | null | undefined): string => {
     return notes.join("\n").trim();
   }
 
-  // A body that only carries technical sections has no user-facing notes.
-  return TECHNICAL_SECTION.test(source) ? "" : source.trim();
+  const technical = findHeading(source, fences, TECHNICAL_HEADING_TITLE);
+  if (!technical) {
+    return source.trim();
+  }
+  // A release title above the technical sections is not user-facing notes.
+  return source
+    .slice(0, technical.start)
+    .replace(/^\s*#[ \t]+[^\n]*\n?/, "")
+    .trim();
 };

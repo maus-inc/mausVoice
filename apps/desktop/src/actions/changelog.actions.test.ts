@@ -278,6 +278,44 @@ describe("fetchChangelog", () => {
     );
   });
 
+  it("does not read a What's new heading shown inside a fenced example", async () => {
+    const body = [
+      "Example:",
+      "",
+      "```markdown",
+      "## What's new",
+      "```",
+      "",
+      "## What's new",
+      "",
+      "- Real note.",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- Real note.");
+  });
+
+  it("returns plain notes that sit before a technical section", async () => {
+    const body = [
+      "- Plain note.",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- Plain note.");
+  });
+
   it("does not turn a downloads-only body into user-facing notes", async () => {
     const body = [
       "# mausVoice v0.1.3",
