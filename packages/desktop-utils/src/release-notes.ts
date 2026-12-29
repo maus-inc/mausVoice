@@ -16,18 +16,21 @@ const WHATS_NEW_HEADING = /^(#{2,6})[ \t]+what['\u2019]?s\s+new[ \t]*$/im;
 const TECHNICAL_SECTION =
   /^#{2,6}[ \t]+(?:downloads|installation|what['\u2019]?s\s+changed)[ \t]*$/im;
 const HEADING = /^(#{1,6})[ \t]+\S/;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 type Fence = { char: string; length: number } | null;
 type Range = readonly [number, number];
 
 const advanceFence = (line: string, fence: Fence): Fence => {
-  const marker = FENCE.exec(line)?.[1];
-  if (!marker) return fence;
-  if (!fence) return { char: marker[0], length: marker.length };
-  return marker[0] === fence.char && marker.length >= fence.length
-    ? null
-    : fence;
+  if (fence) {
+    const close = CLOSE_FENCE.exec(line)?.[1];
+    return close && close[0] === fence.char && close.length >= fence.length
+      ? null
+      : fence;
+  }
+  const open = OPEN_FENCE.exec(line)?.[1];
+  return open ? { char: open[0], length: open.length } : null;
 };
 
 const fencedRanges = (source: string): Range[] => {

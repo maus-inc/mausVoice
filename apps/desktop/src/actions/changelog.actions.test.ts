@@ -172,6 +172,48 @@ describe("fetchChangelog", () => {
     expect(entry?.body).toContain("- Another change.");
   });
 
+  it("keeps a fenced example that shows a nested fence", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "```markdown",
+      "```js",
+      "</details>",
+      "```",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toContain("```js\n</details>\n```");
+    expect(entry?.body).toContain("- Another change.");
+  });
+
+  it("closes a tilde fence only on a bare tilde line", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "~~~html",
+      "</details>",
+      "~~~",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toContain("~~~html\n</details>\n~~~");
+    expect(entry?.body).toContain("- Another change.");
+  });
+
   it("ignores a details block shown inside a fenced example", async () => {
     const body = [
       "```html",
