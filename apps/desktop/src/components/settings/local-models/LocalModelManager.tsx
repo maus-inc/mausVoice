@@ -172,6 +172,10 @@ export type LocalModelManagerProps = {
   compact?: boolean;
 };
 
+const retryStatuses = () => {
+  void refreshLocalTranscriptionModelStatuses();
+};
+
 /**
  * Why the rows have no state, and the one control that retries the read.
  *
@@ -179,19 +183,30 @@ export type LocalModelManagerProps = {
  * backend message for a bug report, and this stays on screen so the blank rows
  * are explained and recoverable without closing the dialog.
  */
-const StatusUnavailableNotice = ({ onRetry }: { onRetry: () => void }) => (
-  <Alert
-    severity="error"
-    sx={{ boxShadow: "none", alignItems: "center" }}
-    action={
-      <Button color="inherit" size="small" onClick={onRetry}>
-        <FormattedMessage defaultMessage="Retry" />
-      </Button>
-    }
-  >
-    <FormattedMessage defaultMessage="Could not read the local models." />
-  </Alert>
-);
+const StatusUnavailableNotice = ({
+  error,
+  loaded,
+}: {
+  error: string | null;
+  loaded: boolean;
+}) => {
+  if (!error || loaded) {
+    return null;
+  }
+  return (
+    <Alert
+      severity="error"
+      sx={{ boxShadow: "none", alignItems: "center" }}
+      action={
+        <Button color="inherit" size="small" onClick={retryStatuses}>
+          <FormattedMessage defaultMessage="Retry" />
+        </Button>
+      }
+    >
+      <FormattedMessage defaultMessage="Could not read the local models." />
+    </Alert>
+  );
+};
 
 /**
  * The one local model catalogue. Settings and onboarding both render it, so a
@@ -237,13 +252,6 @@ export const LocalModelManager = ({
     setSearch(value);
   }, []);
 
-  const handleRetryStatuses = useCallback(() => {
-    void refreshLocalTranscriptionModelStatuses();
-  }, []);
-
-  const statusesUnavailable =
-    Boolean(management.modelStatusesError) && !management.modelStatusesLoaded;
-
   const entries = useMemo(
     () => filterModelCatalogue(LOCAL_MODEL_CATALOGUE, search, intl),
     [search, intl],
@@ -267,9 +275,10 @@ export const LocalModelManager = ({
         totalCount={LOCAL_MODEL_CATALOGUE.length}
       />
 
-      {statusesUnavailable && (
-        <StatusUnavailableNotice onRetry={handleRetryStatuses} />
-      )}
+      <StatusUnavailableNotice
+        error={management.modelStatusesError}
+        loaded={management.modelStatusesLoaded}
+      />
 
       {entries.length === 0 ? (
         <EmptyState
