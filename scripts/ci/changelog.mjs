@@ -58,14 +58,14 @@ function parseEntryHeading(line) {
 
 function isClosingFence(line, { marker, length }) {
   const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-  return Boolean(match) && match[1][0] === marker && match[1].length >= length;
+  return Boolean(match) && match[1].startsWith(marker) && match[1].length >= length;
 }
 
 function advanceFence(line, fence) {
   if (fence) {
     return { fence: isClosingFence(line, fence) ? null : fence, isCode: true };
   }
-  const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  const open = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
   if (!open) return { fence: null, isCode: false };
   return {
     fence: { marker: open[1][0], length: open[1].length },

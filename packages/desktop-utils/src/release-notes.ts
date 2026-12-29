@@ -13,11 +13,11 @@ const DETAILS_TAG = /<(\/?)details\b[^>]*>/gi;
 const SUMMARY_AT_START = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
 const WHATS_NEW_TITLE = /what['\u2019]?s\s+new/i;
 const HEADING = /^(#{1,6})[ \t]+\S/;
-const HEADING_LINE = /^(#{1,6})[ \t]+(.*)$/;
+const HEADING_LINE = /^(#{1,6})[ \t]+(.*)/;
 const WHATS_NEW_HEADING_TITLE = /^what['\u2019]?s\s+new$/i;
 const TECHNICAL_HEADING_TITLE =
   /^(?:downloads|installation|what['\u2019]?s\s+changed)$/i;
-const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)/;
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 type Fence = { char: string; length: number } | null;
@@ -25,14 +25,17 @@ type Range = readonly [number, number];
 type Heading = { level: number; start: number; end: number };
 
 const advanceFence = (line: string, fence: Fence): Fence => {
-  if (fence) {
-    const close = CLOSE_FENCE.exec(line)?.[1];
-    return close && close[0] === fence.char && close.length >= fence.length
-      ? null
-      : fence;
+  if (!fence) {
+    const open = OPEN_FENCE.exec(line)?.[1];
+    return open ? { char: open[0], length: open.length } : null;
   }
-  const open = OPEN_FENCE.exec(line)?.[1];
-  return open ? { char: open[0], length: open.length } : null;
+  const close = CLOSE_FENCE.exec(line)?.[1];
+  if (!close) {
+    return fence;
+  }
+  return close.startsWith(fence.char) && close.length >= fence.length
+    ? null
+    : fence;
 };
 
 const fencedRanges = (source: string): Range[] => {
@@ -78,7 +81,7 @@ const findHeading = (
 
 const stripTags = (value: string): string =>
   value
-    .replace(/<[^>]*>/g, "")
+    .replace(/<[^<>]*>/g, "")
     .replace(/\s+/g, " ")
     .trim();
 
