@@ -167,17 +167,18 @@ it("brackets the real button commands and stores the measured hold in the timeli
     source.indexOf("/* ------------------------------- captions"),
   );
   assert.match(step, /dragTiming = step\.drag \? await runDrag\(step\.drag\)/);
-  assert.match(step, /\{ heldMs \}/);
+  assert.match(step, /heldMs: dragTiming\?\.heldMs/);
   assert.match(drag, /if \(index === 1\) travelAtWall = Date\.now\(\)/);
   assert.match(
     drag,
     /releasedAtWall = Date\.now\(\);\s*buttonDown = false;\s*run\("mouseup", "1"\)/,
   );
-  // The still point is computed by `stillAtMs`, called from the step, so the step
-  // must ask for it and the helper must keep the drag-aware sampling rule.
+  // The step hands its measured window to `recordStep`, which writes the caption
+  // segment and the still mark together. The still point stays drag-aware.
+  assert.match(step, /recordStep\(context, step, \{/);
   assert.match(
-    step,
-    /atMs: stillAtMs\(\{ step, dragTiming, startMs, endMs, context \}\)/,
+    source,
+    /const recordStep = \(context, step, \{[\s\S]*?atMs: stillAtMs\(\{ step, dragTiming, startMs, endMs, context \}\)/,
   );
   assert.match(
     source,

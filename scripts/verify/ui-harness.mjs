@@ -44,7 +44,7 @@ import {
   lockRootFor,
   createLogger,
   positional,
-  printDoctor,
+  runDoctor,
   probeTool,
   readOption,
   releaseArtifactDir,
@@ -269,9 +269,7 @@ const hasStoryboards = () =>
   existsSync(STORYBOARD_DIR) &&
   readdirSync(STORYBOARD_DIR).some((file) => file.endsWith(".json"));
 
-const doctor = () => {
-  if (printDoctor({ log, say, checks: doctorChecks() }) > 0) process.exit(2);
-};
+const doctor = () => runDoctor({ log, say, checks: doctorChecks() });
 
 /* ------------------------------- storyboards ------------------------------ */
 

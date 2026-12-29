@@ -48,7 +48,7 @@ import {
   positional,
   createLogger,
   dragSegments,
-  printDoctor,
+  runDoctor,
   releaseInjectedButton,
   probeTool,
   readOption,
@@ -749,9 +749,7 @@ const hasScenarios = () =>
   existsSync(SCENARIO_DIR) &&
   readdirSync(SCENARIO_DIR).some((file) => file.endsWith(".json"));
 
-const doctor = () => {
-  if (printDoctor({ log, say, checks: doctorChecks() }) > 0) process.exit(2);
-};
+const doctor = () => runDoctor({ log, say, checks: doctorChecks() });
 
 /* ------------------------------- scenarios ------------------------------ */
 
@@ -1494,33 +1492,38 @@ const stillAtMs = ({ step, dragTiming, startMs, endMs, context }) => {
   return startMs + (endMs - startMs) * sampleAt;
 };
 
+// A segment is what the caption track draws and a mark is what the screenshot is
+// filed under, so both are written together from the measured step window.
+const recordStep = (context, step, { startMs, endMs, heldMs, dragTiming }) => {
+  const held = heldMs === undefined ? {} : { heldMs };
+  context.segments.push({ caption: step.caption ?? "", startMs, endMs, ...held });
+  if (!step.label) return;
+  context.marks.push({
+    // The label names a file inside `screenshots/`; `..` in it would write
+    // outside the artefacts directory.
+    label: safeName(step.label, `shot-${context.marks.length + 1}`),
+    atMs: stillAtMs({ step, dragTiming, startMs, endMs, context }),
+  });
+};
+
 const runStep = async (context, step) => {
   const startMs = Date.now() - context.started;
   for (const message of step.send ?? []) send(context.pill, message);
   if (step.pointer) await runPointer(step.pointer);
   if (step.levelsMs) await sendLevels(context.pill, step.levelsMs);
   const dragTiming = step.drag ? await runDrag(step.drag) : undefined;
-  const heldMs = dragTiming?.heldMs;
   // A step that holds for nothing ends before the toolkit has drawn the state its
   // message asked for, and the next message can replace it unseen: the caption and
   // the still then show a phase this step never reached. One paint is the floor.
   const hold = holdFor(step);
   if (hold) await sleep(hold);
   const endMs = Date.now() - context.started;
-  context.segments.push({
-    caption: step.caption ?? "",
+  recordStep(context, step, {
     startMs,
     endMs,
-    ...(heldMs === undefined ? {} : { heldMs }),
+    heldMs: dragTiming?.heldMs,
+    dragTiming,
   });
-  if (step.label) {
-    context.marks.push({
-      // The label names a file inside `screenshots/`; `..` in it would write
-      // outside the artefacts directory.
-      label: safeName(step.label, `shot-${context.marks.length + 1}`),
-      atMs: stillAtMs({ step, dragTiming, startMs, endMs, context }),
-    });
-  }
   say(`${(endMs / 1000).toFixed(1)}s  ${step.caption ?? ""}`);
 };
 

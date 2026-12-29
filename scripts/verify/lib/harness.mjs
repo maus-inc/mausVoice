@@ -63,7 +63,7 @@ export const probeTool = (binary) =>
  * The checks are data, so each harness declares what it needs without also
  * carrying the formatting and the exit rule.
  */
-export const printDoctor = ({ log, say, checks }) => {
+const printDoctor = ({ log, say, checks }) => {
   say("doctor");
   for (const { name, ok, fix } of checks) {
     log(`  ${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `\n       fix: ${fix}`}`);
@@ -78,6 +78,15 @@ export const printDoctor = ({ log, say, checks }) => {
     `${failed.length} prerequisite(s) missing. A recording cannot run until they are fixed.`,
   );
   return failed.length;
+};
+
+/**
+ * Print the doctor table and end the process with status 2 when a prerequisite is
+ * missing. Both harnesses share this, so neither can exit with its own code and a
+ * caller can rely on one signal for "the capture cannot run yet".
+ */
+export const runDoctor = ({ log, say, checks }) => {
+  if (printDoctor({ log, say, checks }) > 0) process.exit(2);
 };
 
 /**
