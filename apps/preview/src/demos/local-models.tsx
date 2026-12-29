@@ -53,13 +53,9 @@ const entry = (
   return found;
 };
 
-const progress = (
-  percent: number,
-  bytes = 512_000_000,
-  total = 670_000_000,
-) => ({
+const progress = (percent: number, total: number) => ({
   percent,
-  downloadedBytes: bytes,
+  downloadedBytes: Math.round((percent / 100) * total),
   totalBytes: total,
 });
 
@@ -88,12 +84,12 @@ const PRESENTATIONS: Array<{
   {
     label: "downloading",
     entry: entry("parakeet-tdt-0.6b"),
-    presentation: { kind: "downloading", progress: progress(80) },
+    presentation: { kind: "downloading", progress: progress(80, 639_000_000) },
   },
   {
     label: "paused",
     entry: entry("small"),
-    presentation: { kind: "paused", progress: progress(42) },
+    presentation: { kind: "paused", progress: progress(42, 639_000_000) },
   },
   {
     label: "verifying",
