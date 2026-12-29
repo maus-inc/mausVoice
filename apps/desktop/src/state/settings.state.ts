@@ -45,6 +45,14 @@ export type LocalTranscriptionModelManagementState = {
   modelStatuses: LocalTranscriptionModelStatusMap;
   modelStatusesLoading: boolean;
   modelStatusesLoaded: boolean;
+  /**
+   * Why the last status read failed, or null.
+   *
+   * A failed read leaves every row without a state, so the catalogue needs this
+   * to explain the blank rows and offer a retry. Without it the panel sits on
+   * "Checking status..." forever and the only way out is closing the dialog.
+   */
+  modelStatusesError: string | null;
   modelDownloads: Partial<
     Record<LocalWhisperModel, LocalSidecarDownloadSnapshot>
   >;
@@ -205,6 +213,7 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
       modelStatuses: createEmptyLocalTranscriptionModelStatusMap(),
       modelStatusesLoading: false,
       modelStatusesLoaded: false,
+      modelStatusesError: null,
       modelDownloads: {},
       modelDeletes: {},
       modelSelectionValidations: {},

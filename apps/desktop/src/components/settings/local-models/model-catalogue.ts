@@ -6,7 +6,6 @@ import {
 import {
   LOCAL_MODEL_META,
   LOCAL_MODEL_SHORT_LABELS,
-  LOCAL_WHISPER_MODELS,
   type LocalModelFamily,
   type LocalModelRuntime,
   type LocalModelSize,
@@ -100,13 +99,30 @@ const toCatalogueEntry = (id: LocalWhisperModel): LocalModelCatalogueEntry => {
 };
 
 /**
- * The download catalogue, in the same family order the picker used: the
- * low-latency NVIDIA and sherpa models first, then the Whisper sizes from
- * smallest to largest. One order means the catalogue and the stored fallback
- * order cannot disagree.
+ * The order the catalogue lists models in: the Whisper sizes smallest to
+ * largest, then the NVIDIA families, then SenseVoice. Both design boards show
+ * this order.
+ *
+ * `LOCAL_WHISPER_MODELS` stays the stored fallback order the picker and
+ * `selectValidLocalTranscriptionFallbackModel` use, so display order and
+ * preference order are named separately rather than borrowing one another.
  */
+const CATALOGUE_ORDER: LocalWhisperModel[] = [
+  "tiny",
+  "base",
+  "small",
+  "medium",
+  "turbo",
+  "large",
+  "canary-1b",
+  "parakeet-ctc-0.6b",
+  "parakeet-tdt-0.6b",
+  "sense-voice",
+];
+
+/** The one catalogue every surface renders, in that display order. */
 export const LOCAL_MODEL_CATALOGUE: LocalModelCatalogueEntry[] =
-  LOCAL_WHISPER_MODELS.map(toCatalogueEntry);
+  CATALOGUE_ORDER.map(toCatalogueEntry);
 
 /** `77 MB`, `1.03 GB`. Units stay untranslated; only the number is localised. */
 export const formatModelSize = (

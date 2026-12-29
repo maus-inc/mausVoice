@@ -1,4 +1,4 @@
-import { Stack } from "@mui/material";
+import { Alert, Button, Stack } from "@mui/material";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
@@ -173,6 +173,27 @@ export type LocalModelManagerProps = {
 };
 
 /**
+ * Why the rows have no state, and the one control that retries the read.
+ *
+ * A failed status read is visible twice on purpose: the snackbar carries the
+ * backend message for a bug report, and this stays on screen so the blank rows
+ * are explained and recoverable without closing the dialog.
+ */
+const StatusUnavailableNotice = ({ onRetry }: { onRetry: () => void }) => (
+  <Alert
+    severity="error"
+    sx={{ boxShadow: "none", alignItems: "center" }}
+    action={
+      <Button color="inherit" size="small" onClick={onRetry}>
+        <FormattedMessage defaultMessage="Retry" />
+      </Button>
+    }
+  >
+    <FormattedMessage defaultMessage="Could not read the local models." />
+  </Alert>
+);
+
+/**
  * The one local model catalogue. Settings and onboarding both render it, so a
  * download started in one context reports the same state in the other.
  */
@@ -216,6 +237,13 @@ export const LocalModelManager = ({
     setSearch(value);
   }, []);
 
+  const handleRetryStatuses = useCallback(() => {
+    void refreshLocalTranscriptionModelStatuses();
+  }, []);
+
+  const statusesUnavailable =
+    Boolean(management.modelStatusesError) && !management.modelStatusesLoaded;
+
   const entries = useMemo(
     () => filterModelCatalogue(LOCAL_MODEL_CATALOGUE, search, intl),
     [search, intl],
@@ -238,6 +266,10 @@ export const LocalModelManager = ({
         matchCount={entries.length}
         totalCount={LOCAL_MODEL_CATALOGUE.length}
       />
+
+      {statusesUnavailable && (
+        <StatusUnavailableNotice onRetry={handleRetryStatuses} />
+      )}
 
       {entries.length === 0 ? (
         <EmptyState

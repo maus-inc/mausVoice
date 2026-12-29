@@ -334,6 +334,7 @@
   "could_not_open_the_paste_review_nothing_was_inserted_run_pas": "無法開啟 Paste 審閱，未插入任何內容。請重新執行 Paste 再試一次。",
   "could_not_open_the_review_window_your_transcript_was_saved_t": "無法開啟審閱視窗。你的轉錄文本已儲存到歷史記錄。",
   "could_not_reach_the_release_history": "無法存取版本記錄。",
+  "could_not_read_the_local_models": "無法讀取本機模型。",
   "could_not_remove_the_recordings_try_again": "無法移除錄音。請再試一次。",
   "could_not_resume_dictation": "無法繼續口述",
   "could_not_retry_the_voquill_import": "無法重試 Voquill 匯入。",

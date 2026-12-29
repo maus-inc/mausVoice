@@ -207,6 +207,7 @@ export const refreshLocalTranscriptionModelStatuses = async ({
       !applyModelStatusRefresh(refreshGeneration, (management) => {
         management.modelStatuses = statuses;
         management.modelStatusesLoaded = true;
+        management.modelStatusesError = null;
       })
     ) {
       return null;
@@ -217,6 +218,7 @@ export const refreshLocalTranscriptionModelStatuses = async ({
     const current = applyModelStatusRefresh(refreshGeneration, (management) => {
       management.modelStatuses = createEmptyLocalTranscriptionModelStatusMap();
       management.modelStatusesLoaded = false;
+      management.modelStatusesError = toErrorMessage(error);
     });
     if (current) {
       notifyModelStatusError(error, showErrors);

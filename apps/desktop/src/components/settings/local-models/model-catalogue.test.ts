@@ -50,12 +50,22 @@ const PUBLISHED_SIZES: Record<LocalWhisperModel, string> = {
 };
 
 describe("local model catalogue", () => {
-  it("offers all ten models once, in the stored fallback order", () => {
-    expect(LOCAL_MODEL_CATALOGUE.map((entry) => entry.id)).toEqual(
-      LOCAL_WHISPER_MODELS,
-    );
-    expect(new Set(LOCAL_MODEL_CATALOGUE.map((entry) => entry.id)).size).toBe(
-      10,
+  it("lists all ten models once, Whisper first as both design boards show", () => {
+    expect(LOCAL_MODEL_CATALOGUE.map((entry) => entry.id)).toEqual([
+      "tiny",
+      "base",
+      "small",
+      "medium",
+      "turbo",
+      "large",
+      "canary-1b",
+      "parakeet-ctc-0.6b",
+      "parakeet-tdt-0.6b",
+      "sense-voice",
+    ]);
+    // Display order is presentation, so it must still cover every stored model.
+    expect(new Set(LOCAL_MODEL_CATALOGUE.map((entry) => entry.id))).toEqual(
+      new Set(LOCAL_WHISPER_MODELS),
     );
   });
 
@@ -167,9 +177,9 @@ describe("filterModelCatalogue", () => {
     expect(ids("sherpa")).toEqual(["sense-voice"]);
     // "onnx" also matches sherpa-onnx, which is the truth about that runtime.
     expect(ids("onnx")).toEqual([
+      "canary-1b",
       "parakeet-ctc-0.6b",
       "parakeet-tdt-0.6b",
-      "canary-1b",
       "sense-voice",
     ]);
     expect(ids("onnx runtime")).toHaveLength(3);

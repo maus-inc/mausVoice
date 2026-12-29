@@ -96,12 +96,14 @@ const seed = ({
   downloads = {},
   devices = [{ id: "cpu", name: "CPU", mode: "cpu" }],
   statusesLoaded = true,
+  statusesError = null,
 }: {
   modelSize?: string;
   statuses?: Partial<Record<LocalWhisperModel, ReturnType<typeof status>>>;
   downloads?: Partial<Record<LocalWhisperModel, DownloadState>>;
   devices?: Array<{ id: string; name: string; mode: "cpu" | "gpu" }>;
   statusesLoaded?: boolean;
+  statusesError?: string | null;
 } = {}) => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
@@ -111,6 +113,7 @@ const seed = ({
     draft.settings.aiTranscription.availableDevices = devices as never;
     const management = draft.settings.aiTranscription.localModelManagement;
     management.modelStatusesLoaded = statusesLoaded;
+    management.modelStatusesError = statusesError;
     for (const [model, entry] of Object.entries(statuses)) {
       if (entry) {
         management.modelStatuses[model as LocalWhisperModel] = entry;
@@ -573,5 +576,32 @@ describe("LocalModelManager", () => {
       seed({ devices: [] });
     });
     expect(container.textContent).toContain("Device list unavailable");
+  });
+
+  it("explains blank rows when the status read fails and retries on demand", async () => {
+    act(() => root.unmount());
+    container.remove();
+    seed({ statusesLoaded: false, statusesError: "sidecar did not start" });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("Could not read the local models.");
+    expect(container.textContent).not.toContain("sidecar did not start");
+
+    mocks.refreshStatuses.mockClear();
+    const retry = buttonWithText(container, "Retry");
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry?.click();
+    });
+    expect(mocks.refreshStatuses).toHaveBeenCalled();
+  });
+
+  it("keeps the warning off the list once the read succeeds", () => {
+    act(() => {
+      seed({ statusesLoaded: true, statusesError: null });
+    });
+    expect(container.textContent).not.toContain(
+      "Could not read the local models.",
+    );
   });
 });
