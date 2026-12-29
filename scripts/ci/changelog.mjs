@@ -121,6 +121,9 @@ function assertUniqueVersions(entries) {
 const insideRanges = (ranges, index) =>
   ranges.some(([start, end]) => index >= start && index < end);
 
+const overlapsRanges = (ranges, start, end) =>
+  ranges.some(([from, to]) => start < to && from < end);
+
 const addContent = (entry, line) => {
   if (!entry) return;
   entry.fenced.add(entry.body.length);
@@ -150,7 +153,7 @@ const codeSpanRanges = (text, fences) =>
   [...text.matchAll(INLINE_CODE)]
     .filter((match) => !BLANK_LINE.test(match[0]))
     .map((match) => [match.index ?? 0, (match.index ?? 0) + match[0].length])
-    .filter(([start]) => !insideRanges(fences, start));
+    .filter(([start, end]) => !overlapsRanges(fences, start, end));
 
 const countLinesBefore = (text, index) =>
   text.slice(0, index).split("\n").length;

@@ -253,6 +253,27 @@ describe("fetchChangelog", () => {
     );
   });
 
+  it("does not let a backtick in a fence pair with one outside it", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- A note.",
+      "",
+      "```",
+      "`",
+      "```",
+      "</details> `x`",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- A note.\n\n```\n`\n```");
+  });
+
   it("does not treat a details-menu element as a details tag", async () => {
     const body = [
       "<details>",

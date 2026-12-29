@@ -201,6 +201,12 @@ describe("changelog parsing", () => {
     assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
   });
 
+  it("does not let a backtick in a fence pair with one outside it", () => {
+    const body = ["~~~", "`", "~~~", "</details> `x`"].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.throws(() => parseChangelog(markdown), /closes a <details> block/);
+  });
+
   it("does not let a code span cross a blank line", () => {
     const body = ["`start", "", "<details>", "end`"].join("\n");
     const markdown = entry("0.1.6", "2026-12-28", body);
