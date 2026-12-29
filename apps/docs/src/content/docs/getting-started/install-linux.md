@@ -36,6 +36,10 @@ sudo dnf install ./mausVoice-*.aarch64.rpm
 
 `dnf` resolves the declared dependencies and refuses a package built for another architecture. On openSUSE, use `sudo zypper install ./mausVoice-*.x86_64.rpm` on x86_64 and `./mausVoice-*.aarch64.rpm` on aarch64. If the desktop session is missing WebKitGTK 4.1, install the distribution package that provides it (`webkit2gtk4.1` on Fedora, `libwebkit2gtk-4_1-0` on openSUSE) before launching mausVoice.
 
+## Window frame
+
+The desktop environment draws the window frame on Linux, so the title bar, its buttons and the window menu follow the active GTK or Qt theme instead of the app's own chrome. Snapping, tiling and keyboard window shortcuts come from the window manager.
+
 ## AppImage
 
 ```bash
