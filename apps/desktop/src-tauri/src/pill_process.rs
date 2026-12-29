@@ -3739,3 +3739,108 @@ mod pill_startup_state_tests {
         reap(&process);
     }
 }
+
+#[cfg(test)]
+mod pill_lifecycle_tests {
+    // The acknowledgement design in `pill_position` is sound only because a
+    // pill process belongs to exactly one desktop process: its reports arrive
+    // on that child's stdout, and a child cannot answer after the desktop that
+    // owns the pipe has exited. Retirement in isolation does not prove that, so
+    // these tests drive the real launch abstraction with a real child and pin
+    // the coupling by behaviour: the child is a direct child of this process,
+    // both protocol channels are pipes this process holds, and closing the
+    // desktop's stdin ends the child. A future change that detaches the pill or
+    // adopts a child across processes fails here before a stale `ack` can
+    // retire a declaration the pill never applied.
+
+    #[cfg(unix)]
+    fn write_stand_in_pill(body: &str) -> std::path::PathBuf {
+        use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt;
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "mausvoice-pill-lifecycle-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        ));
+        let mut file = std::fs::File::create(&path).expect("create the pill stand-in script");
+        file.write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
+            .expect("write the pill stand-in script");
+        file.sync_all().expect("flush the pill stand-in script");
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_desktop_owns_both_pill_channels_and_closing_stdin_ends_the_child() {
+        use super::spawn_pill_child;
+        use std::io::{BufRead, BufReader, Write};
+
+        // `cat` echoes each line it reads and exits when its stdin reaches EOF,
+        // which is the same rule a pill follows on its line protocol.
+        let script = write_stand_in_pill("exec cat");
+        let (mut child, mut stdin, stdout) =
+            spawn_pill_child(&script, None).expect("spawn the stand-in pill");
+        let _ = std::fs::remove_file(&script);
+
+        // Both directions travel the pipes this process holds. A frame written
+        // on stdin is echoed on stdout, so neither channel is the terminal or
+        // an inherited descriptor.
+        stdin.write_all(b"{\"type\":\"ready\"}\n").unwrap();
+        stdin.flush().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "{\"type\":\"ready\"}\n");
+
+        // Closing the desktop's write end is what parent termination does to
+        // the pipe. A child whose only stdin was this pipe sees EOF and exits.
+        // A leaked duplicate handle or a detached process would keep it alive,
+        // and that is the state in which a stale acknowledgement could outlive
+        // the session that minted its ids.
+        drop(stdin);
+        let status = child.wait().expect("reap the stand-in pill");
+        assert!(status.success(), "the child must end on EOF, got {status}");
+        drop(reader);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_pill_is_a_direct_child_of_this_process_not_a_detached_one() {
+        use super::spawn_pill_child;
+
+        // A pill re-parented to init, or backgrounded inside a shell, could
+        // outlive the desktop that launched it and answer a later session's
+        // reports with a stale acknowledgement. The parent id is the
+        // falsifiable proof that the launched process is owned by this one.
+        let script = write_stand_in_pill("exec cat");
+        let (mut child, stdin, stdout) =
+            spawn_pill_child(&script, None).expect("spawn the stand-in pill");
+        let _ = std::fs::remove_file(&script);
+
+        let pid = child.id();
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .expect("read the child's process status");
+        // Field 4 is the parent pid. The comm field (2) may contain spaces and
+        // parentheses, so count the fields after the last ')'.
+        let after_comm = &stat[stat.rfind(')').expect("closed comm field") + 1..];
+        let ppid: u32 = after_comm
+            .split_whitespace()
+            .nth(1)
+            .expect("the parent pid field")
+            .parse()
+            .expect("a numeric parent pid");
+        assert_eq!(
+            ppid,
+            std::process::id(),
+            "the pill must be a direct child of the desktop that launched it"
+        );
+
+        drop(stdin);
+        drop(stdout);
+        let _ = child.wait();
+    }
+}

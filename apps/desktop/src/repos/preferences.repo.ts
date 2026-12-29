@@ -46,8 +46,6 @@ type LocalUserPreferences = {
   gpuEnumerationEnabled: boolean;
   agentMode: Nullable<string>;
   agentModeApiKeyId: Nullable<string>;
-  openclawGatewayUrl: Nullable<string>;
-  openclawToken: Nullable<string>;
   lastSeenFeature: Nullable<string>;
   languageSwitchEnabled: boolean;
   secondaryDictationLanguage: Nullable<string>;
@@ -205,7 +203,7 @@ const normalizePostProcessingMode = (
 
 const normalizeAgentMode = (mode: Nullable<string>): Nullable<AgentMode> => {
   if (!mode) return null;
-  if (mode === "api" || mode === "none" || mode === "openclaw") {
+  if (mode === "api" || mode === "none") {
     return mode;
   }
   return "none";
@@ -230,8 +228,6 @@ const fromLocalAiPreferences = (preferences: LocalUserPreferences) => ({
   gpuEnumerationEnabled: orFalse(preferences.gpuEnumerationEnabled),
   agentMode: normalizeAgentMode(preferences.agentMode),
   agentModeApiKeyId: preferences.agentModeApiKeyId,
-  openclawGatewayUrl: orNull(preferences.openclawGatewayUrl),
-  openclawToken: orNull(preferences.openclawToken),
 });
 
 /// Output preference fields both directions copy unchanged.
@@ -355,8 +351,6 @@ const toLocalAiPreferences = (preferences: UserPreferences) => ({
   gpuEnumerationEnabled: preferences.gpuEnumerationEnabled,
   agentMode: orNull(preferences.agentMode),
   agentModeApiKeyId: orNull(preferences.agentModeApiKeyId),
-  openclawGatewayUrl: orNull(preferences.openclawGatewayUrl),
-  openclawToken: orNull(preferences.openclawToken),
   lastSeenFeature: orNull(preferences.lastSeenFeature),
 });
 

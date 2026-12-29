@@ -1040,23 +1040,8 @@ async fn perform_restore(
         )?;
     }
 
-    remove_database_files(&db_path)?;
     let staged_db = payload.join(DATABASE_ENTRY);
-    tokio::fs::copy(&staged_db, &db_path)
-        .await
-        .map_err(|error| io_context("Could not install the restored database", error))?;
-    {
-        let installed = tokio::fs::OpenOptions::new()
-            .write(true)
-            .open(&db_path)
-            .await
-            .map_err(|error| io_context("Could not reopen the restored database", error))?;
-        installed
-            .sync_all()
-            .await
-            .map_err(|error| io_context("Could not flush the restored database", error))?;
-    }
-    super::sync_parent_dir(&db_path)?;
+    install_staged_database(&db_path, &staged_db).await?;
     let new_pool = crate::db::open::open_app_database_strict(&db_path)
         .await
         .map_err(|error| {
@@ -1179,19 +1164,88 @@ fn move_if_exists(source: &Path, destination: &Path, absent_marker: &Path) -> Ba
     }
 }
 
-fn remove_database_files(path: &Path) -> BackupResult<()> {
-    for suffix in ["", "-journal", "-wal", "-shm"] {
-        let mut os = path.as_os_str().to_os_string();
-        os.push(suffix);
-        let target = PathBuf::from(os);
-        match std::fs::remove_file(&target) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(io_context("Could not replace the current database", error));
-            }
-        }
+const DATABASE_SIDECAR_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
+
+fn remove_database_sidecar(path: &Path, suffix: &str) -> BackupResult<()> {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(suffix);
+    match std::fs::remove_file(PathBuf::from(os)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(io_context("Could not replace the current database", error)),
     }
+}
+
+fn remove_database_sidecars(path: &Path) -> BackupResult<()> {
+    for suffix in DATABASE_SIDECAR_SUFFIXES {
+        remove_database_sidecar(path, suffix)?;
+    }
+    Ok(())
+}
+
+fn remove_database_files(path: &Path) -> BackupResult<()> {
+    remove_database_sidecar(path, "")?;
+    remove_database_sidecars(path)
+}
+
+/// Replace the live database with the staged copy without ever leaving the live
+/// path absent.
+///
+/// Earlier revisions removed the live file and then copied the staged one into
+/// place, so a failure between the two left the profile with no database. The
+/// staged copy is now written to a temporary file beside the live database,
+/// flushed, reopened read-only to prove the bytes on disk are a healthy app
+/// database, and only then renamed over the live path. A same-directory rename
+/// is atomic, so a failure before it leaves the original file untouched and a
+/// failure at it leaves either the old file or the new one, never neither.
+///
+/// The old database's sidecars are removed before the rename. They are gone
+/// after a clean pool close, but a leftover WAL must never be replayed onto the
+/// restored file. The recovery snapshot and the prepared marker taken earlier
+/// still cover a crash between the sidecar removal and the rename.
+async fn install_staged_database(db_path: &Path, staged_db: &Path) -> BackupResult<()> {
+    let parent = db_path
+        .parent()
+        .ok_or_else(|| BackupError::Io("The database path has no parent folder.".to_string()))?;
+    let staged = parent.join(format!(".restore-install-{}.tmp", std::process::id()));
+    let outcome = stage_and_swap_database(db_path, staged_db, &staged).await;
+    let _ = std::fs::remove_file(&staged);
+    outcome
+}
+
+async fn stage_and_swap_database(
+    db_path: &Path,
+    staged_db: &Path,
+    staged: &Path,
+) -> BackupResult<()> {
+    tokio::fs::copy(staged_db, staged)
+        .await
+        .map_err(|error| io_context("Could not stage the restored database", error))?;
+    {
+        let file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(staged)
+            .await
+            .map_err(|error| io_context("Could not reopen the staged database", error))?;
+        file.sync_all()
+            .await
+            .map_err(|error| io_context("Could not flush the staged database", error))?;
+    }
+    let verification = crate::db::open::open_app_database_readonly_verified(staged)
+        .await
+        .map_err(|error| {
+            BackupError::Unsupported(format!(
+                "The staged database could not be verified before install: {}",
+                error.message()
+            ))
+        })?;
+    verification.close().await;
+
+    remove_database_sidecars(db_path)?;
+    tokio::fs::rename(staged, db_path)
+        .await
+        .map_err(|error| io_context("Could not install the restored database", error))?;
+    super::sync_parent_dir(db_path)?;
     Ok(())
 }
 
@@ -1713,13 +1767,50 @@ fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
 mod tests {
     use super::{
         copy_archive_with_limit, ensure_archive_matches_inspection,
-        ensure_archive_outside_replaced_folders, record_restore_rolled_back_at,
-        recover_prepared_restore, relink_recordings, rollback_dir, take_restore_rolled_back_at,
-        validate_archive_file, verify_recovery_snapshot,
+        ensure_archive_outside_replaced_folders, install_staged_database,
+        record_restore_rolled_back_at, recover_prepared_restore, relink_recordings, rollback_dir,
+        take_restore_rolled_back_at, validate_archive_file, verify_recovery_snapshot,
     };
     use crate::system::backup::{
         BackupError, BackupOperationState, IncludedCategories, MAX_ARCHIVE_BYTES,
     };
+
+    /// A staged database that fails validation must not replace the live file.
+    ///
+    /// The install used to delete the live database and then copy the staged
+    /// one over it, so an unreadable staged file left the profile with no
+    /// database at all. The atomic install keeps the original until the rename,
+    /// and the rename only runs after the staged bytes verify.
+    #[tokio::test]
+    async fn a_failed_staged_install_leaves_the_original_database_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("profile.sqlite");
+        let original = b"the original database bytes".as_slice();
+        std::fs::write(&db_path, original).unwrap();
+        let staged = dir.path().join("staged.sqlite");
+        std::fs::write(&staged, b"this is not a sqlite database").unwrap();
+
+        let result = install_staged_database(&db_path, &staged).await;
+        assert!(
+            result.is_err(),
+            "an invalid staged database must not install"
+        );
+
+        assert_eq!(
+            std::fs::read(&db_path).unwrap(),
+            original,
+            "the live database must survive a failed install unchanged"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".restore-install-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "the staged temp must be cleaned up, found {leftovers:?}"
+        );
+    }
 
     #[tokio::test]
     async fn the_archive_copy_stops_at_the_limit() {

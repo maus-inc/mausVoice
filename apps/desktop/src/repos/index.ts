@@ -357,10 +357,6 @@ export const getGenerateTextRepo = (): GenerateTextRepoOutput => {
 
 export const getAgentRepo = (): GenerateTextRepoOutput => {
   const prefs = getAgentModePrefs(getAppState());
-  if (prefs.mode === "openclaw") {
-    throw new Error("OpenClaw provides its own LLM processor");
-  }
-
   return getGenTextRepoInternal({ prefs });
 };
 

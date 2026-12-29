@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -577,6 +578,53 @@ fn kwriteconfig_cmd() -> &'static str {
     })
 }
 
+/// Write `contents` to `path` through a temporary file beside it, then a
+/// same-directory rename.
+///
+/// A crash or a short write leaves the previous file in place rather than a
+/// half-written config, and the rename is atomic, so a reader never observes a
+/// partial shortcut file. The old database sidecar pattern is the same idea.
+fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
+    })?;
+    let file_name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
+    })?;
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(file_name);
+    temp_name.push(format!(".tmp-{}", std::process::id()));
+    let temp = parent.join(temp_name);
+    let result = (|| {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Run a configuration tool and turn a non-zero exit into an error.
+///
+/// `Command::status()` returning `Ok` only means the tool ran. A tool that
+/// exits non-zero has not written its key, so treating that as success is how a
+/// shortcut silently fails to register while the UI reports it applied.
+fn run_command_status(program: &str, args: &[&str]) -> Result<(), String> {
+    let status = Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .map_err(|err| format!("Failed to run {program}: {err}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} exited with {status}"))
+    }
+}
+
 fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), String> {
     let apps_dir = data_home().join("applications");
     fs::create_dir_all(&apps_dir)
@@ -584,6 +632,8 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
 
     let kwriteconfig = kwriteconfig_cmd();
     let shortcuts_rc = config_home().join("kglobalshortcutsrc");
+
+    let mut desktop_files_changed = false;
 
     // Clean up legacy mausVoice desktop files and their [services] entries
     if let Ok(entries) = fs::read_dir(&apps_dir) {
@@ -593,7 +643,15 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
                     && (name.starts_with(KDE_DESKTOP_PREFIX)
                         || name.starts_with(LEGACY_VOQILL_HOTKEY_PREFIX))
                 {
-                    let _ = fs::remove_file(entry.path());
+                    match fs::remove_file(entry.path()) {
+                        Ok(()) => desktop_files_changed = true,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(format!(
+                                "Failed to remove a stale KDE desktop file: {error}"
+                            ))
+                        }
+                    }
                 }
             }
         }
@@ -653,30 +711,47 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
             script = script_path.display(),
             shortcut = kde_shortcut,
         );
-        fs::write(&desktop_path, &desktop_content)
-            .map_err(|err| format!("Failed to write KDE desktop file: {err}"))?;
+        if fs::read_to_string(&desktop_path).ok().as_deref() != Some(desktop_content.as_str()) {
+            write_atomically(&desktop_path, desktop_content.as_bytes())
+                .map_err(|err| format!("Failed to write KDE desktop file: {err}"))?;
+            desktop_files_changed = true;
+        }
 
-        // Register in [services] section of kglobalshortcutsrc
-        let _ = Command::new(kwriteconfig)
-            .args(["--file", "kglobalshortcutsrc"])
-            .arg("--group")
-            .arg("services")
-            .arg("--group")
-            .arg(&desktop_name)
-            .arg("--key")
-            .arg("_launch")
-            .arg(&kde_shortcut)
-            .status();
+        // Register in [services] section of kglobalshortcutsrc. A non-zero exit
+        // wrote nothing, so it fails the sync instead of being counted.
+        run_command_status(
+            kwriteconfig,
+            &[
+                "--file",
+                "kglobalshortcutsrc",
+                "--group",
+                "services",
+                "--group",
+                desktop_name.as_str(),
+                "--key",
+                "_launch",
+                kde_shortcut.as_str(),
+            ],
+        )
+        .map_err(|err| {
+            format!(
+                "Failed to register the KDE shortcut for '{}': {err}",
+                binding.action_name
+            )
+        })?;
 
         synced += 1;
     }
 
-    // Rebuild sycoca cache so KDE resolves the new .desktop files
-    if Command::new("kbuildsycoca6")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_err()
+    // Rebuild the sycoca cache only when the .desktop files actually changed.
+    // It indexes service directories, so a re-sync with identical bindings has
+    // nothing to rebuild and would otherwise stall the desktop for nothing.
+    if desktop_files_changed
+        && Command::new("kbuildsycoca6")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_err()
     {
         let _ = Command::new("kbuildsycoca5")
             .stdout(std::process::Stdio::null())
@@ -805,18 +880,22 @@ fn sync_cosmic_at(
     fs::create_dir_all(parent)
         .map_err(|err| format!("Failed to create cosmic shortcut dir: {err}"))?;
 
-    let preserved: Vec<String> = match fs::read_to_string(shortcut_file) {
-        Ok(content) => {
+    let existing = match fs::read_to_string(shortcut_file) {
+        Ok(content) => Some(content),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(format!("Failed to read cosmic shortcuts: {error}")),
+    };
+    let preserved: Vec<String> = existing
+        .as_deref()
+        .map(|content| {
             let trimmed = content.trim();
             let body = trimmed.trim_start_matches('{').trim_end_matches('}');
             split_cosmic_entries(body)
                 .into_iter()
-                .filter(|e| !e.contains(MAUSVOICE_COSMIC_MARKER))
+                .filter(|entry| !entry.contains(MAUSVOICE_COSMIC_MARKER))
                 .collect()
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(error) => return Err(format!("Failed to read cosmic shortcuts: {error}")),
-    };
+        })
+        .unwrap_or_default();
 
     let mut all_entries = preserved;
     let mut synced = 0;
@@ -855,8 +934,13 @@ fn sync_cosmic_at(
         format!("{{\n{body},\n}}\n")
     };
 
-    fs::write(shortcut_file, &content)
-        .map_err(|err| format!("Failed to write cosmic shortcuts: {err}"))?;
+    // A re-sync with unchanged bindings must not replace the file. cosmic-config
+    // watches it with inotify, so a needless write reloads the user's whole
+    // shortcut map for nothing.
+    if existing.as_deref() != Some(content.as_str()) {
+        write_atomically(shortcut_file, content.as_bytes())
+            .map_err(|err| format!("Failed to write cosmic shortcuts: {err}"))?;
+    }
 
     log::info!("Synced {synced} Cosmic compositor hotkeys");
     Ok(())
@@ -949,7 +1033,8 @@ mod classify_key_tests {
 
 #[cfg(test)]
 mod compositor_config_tests {
-    use super::sync_cosmic_at;
+    use super::{run_command_status, sync_cosmic_at, write_atomically};
+    use crate::domain::CompositorBinding;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -985,6 +1070,60 @@ mod compositor_config_tests {
             .join("com.system76.CosmicSettings.Shortcuts")
             .join("v1")
             .join("custom")
+    }
+
+    #[test]
+    fn atomic_write_replaces_contents_without_leaving_a_temp_file() {
+        let root = ScratchDir::new();
+        let target = root.path().join("config");
+        fs::write(&target, "old").unwrap();
+
+        write_atomically(&target, b"new").unwrap();
+
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        let leftovers: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "a temp file was left behind: {leftovers:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unchanged_resync_does_not_replace_the_cosmic_file() {
+        use std::os::unix::fs::MetadataExt;
+
+        let root = ScratchDir::new();
+        let file = shortcut_file(&root);
+        let bindings = vec![CompositorBinding {
+            action_name: "dictate".to_string(),
+            keys: vec!["Ctrl".to_string(), "Space".to_string()],
+        }];
+        let script = Path::new("/unused/trigger-hotkey.sh");
+
+        sync_cosmic_at(&file, script, &bindings).expect("first sync writes the file");
+        let before = fs::metadata(&file).unwrap().ino();
+
+        // An atomic rewrite renames a new file into place, which changes the
+        // inode. Skipping the write because the content is identical leaves it.
+        sync_cosmic_at(&file, script, &bindings).expect("a matching re-sync is a no-op");
+        let after = fs::metadata(&file).unwrap().ino();
+
+        assert_eq!(
+            before, after,
+            "a re-sync with identical bindings must not replace the file"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_configuration_command_with_a_nonzero_exit_is_an_error() {
+        assert!(run_command_status("/bin/true", &[]).is_ok());
+        assert!(run_command_status("/bin/false", &[]).is_err());
     }
 
     #[test]

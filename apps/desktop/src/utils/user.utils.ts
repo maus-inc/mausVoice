@@ -546,15 +546,7 @@ export const getGenerativePrefs = (state: AppState): GenerativePrefs => {
   });
 };
 
-export type OpenClawGenerativePrefs = {
-  mode: "openclaw";
-  gatewayUrl: string;
-  token: string;
-  warnings: string[];
-};
-
-export type AgentModePrefs =
-  ApiGenerativePrefs | NoneGenerativePrefs | OpenClawGenerativePrefs;
+export type AgentModePrefs = ApiGenerativePrefs | NoneGenerativePrefs;
 
 export const getAgentModePrefs = (state: AppState): AgentModePrefs => {
   const agentMode = state.settings.agentMode;
