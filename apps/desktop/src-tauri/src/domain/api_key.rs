@@ -519,6 +519,7 @@ mod tests {
         value["auth"]["TokenURL"] =
             json!("https://api.example.test/token?api_key=plaintext-secret");
         assert!(normalize_custom_streaming_config(Some(&value.to_string())).is_err());
+    }
 
     #[test]
     fn create_request_accepts_an_optional_transcription_model() {
