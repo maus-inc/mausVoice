@@ -370,8 +370,10 @@ fn explicit_secret_is_set(build_time: Option<&str>, runtime_env: Option<&str>) -
 // one, before the per-install secret file existed. The legacy derivation covers rows from
 // the version before the device id was part of the hash.
 fn decryption_candidates() -> DecryptionCandidates {
-    let explicit =
-        explicit_secret_is_set(build_time_secret(), std::env::var(SECRET_ENV).ok().as_deref());
+    let explicit = explicit_secret_is_set(
+        build_time_secret(),
+        std::env::var(SECRET_ENV).ok().as_deref(),
+    );
     decryption_secrets(runtime_secret(), explicit)
 }
 
