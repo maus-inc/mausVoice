@@ -1,6 +1,7 @@
 import { Box, Tab, Tabs } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { SyntheticEvent, useId } from "react";
+import { FOCUS_RING_WIDTH } from "../../styles/a11y";
 import { springSnappy } from "../../styles/motion";
 
 export type SegmentedControlOption<Value extends string> = {
@@ -24,6 +25,8 @@ export type SegmentedControlProps<Value extends string> = {
    */
   align?: SegmentedControlAlign;
 };
+
+const RING_LAYER = 2;
 
 const activeIndicatorSx = {
   position: "absolute",
@@ -62,13 +65,14 @@ const tabSx = {
     inset: 0,
     // Follows the tab's own radius, so the ring cannot drift from it.
     borderRadius: "inherit",
-    border: "2px solid",
+    border: `${FOCUS_RING_WIDTH}px solid`,
     // The chrome accent, the same tint `theme.ts` gives every other focus ring.
     // It reads the registered focus-ring variable rather than a literal, so the
     // ring fades with the palette instead of swapping in one frame.
     borderColor: "var(--app-focus-ring)",
     pointerEvents: "none",
-    zIndex: 2,
+    // Above the selected tab's indicator, which sits at the track's own layer.
+    zIndex: RING_LAYER,
   },
   "@media (hover: hover)": {
     "&:hover:not(.Mui-selected)": {
