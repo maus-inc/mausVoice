@@ -22,7 +22,6 @@ import { RootDialogs } from "../components/root/RootDialogs";
 import { ClearLocalDataDialog } from "../components/settings/ClearLocalDataDialog";
 import { ChangelogDialog } from "../components/root/ChangelogDialog";
 import { GpuMigrationDialog } from "../components/root/GpuMigrationDialog";
-import { PromptLeave } from "../components/common/PromptLeave";
 import { ToolPermissionPrompt } from "../components/common/ToolPermissionPrompt";
 import type { ToolPermission } from "@maus-inc/types";
 import { ElevationDeclinedDialog } from "../components/root/ElevationDeclinedDialog";
@@ -196,18 +195,6 @@ const PreviewToolbar = () => {
  * Root's window, microphone, sidecar, permission polling, and native startup
  * effects while retaining production dialogs, snackbar feedback, and pages.
  */
-const CapturePromptLeave = () => (
-  <>
-    <PromptLeave when />
-    <Link
-      to="/dashboard/transcriptions"
-      data-testid="capture-prompt-leave-link"
-    >
-      Leave
-    </Link>
-  </>
-);
-
 const CAPTURE_PERMISSION: ToolPermission = {
   id: "capture",
   toolId: "run_terminal",
@@ -254,7 +241,6 @@ export const PreviewRoot = () => {
         {captureDialog === "update" && <UpdateDialog />}
         {captureDialog === "changelog" && <CaptureChangelog />}
         {captureDialog === "gpu-migration" && <CaptureGpuMigration />}
-        {captureDialog === "prompt-leave" && <CapturePromptLeave />}
         {captureDialog === "tool-permission" && <CaptureToolPermission />}
         <Outlet />
         <PreviewToolbar />

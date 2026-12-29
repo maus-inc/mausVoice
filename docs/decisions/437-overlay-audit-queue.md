@@ -43,7 +43,6 @@ verification.
 | `apps/desktop/src/components/common/ContextMenuSurface.tsx` | ContextMenu |
 | `apps/desktop/src/components/common/MenuPopover.tsx` | Popover, MenuPopoverBuilder (shared fix supplies a generated trigger id and default menu `aria-labelledby` when callers omit an explicit label, preserves explicit labels, and labels nested submenus from their parent item; keyboard, focus, naming and handoff coverage in `MenuPopover.keyboard.test.tsx` / `MenuPopover.handoff.test.tsx`, plus native History Options validation in [437-native-webdriver-smoke.md](437-native-webdriver-smoke.md); individual consumer content and remaining open/close/edge states are not all audited) |
 | `apps/desktop/src/components/common/OverflowTypography.tsx` | Tooltip |
-| `apps/desktop/src/components/common/PromptLeave.tsx` | Dialog |
 | `apps/desktop/src/components/common/Section.tsx` | Tooltip |
 | `apps/desktop/src/components/common/StatusTooltip.tsx` | Tooltip, StatusTooltip |
 | `apps/desktop/src/components/common/ToolParamsTooltip.tsx` | Popover, ToolParamsTooltip |
@@ -107,6 +106,9 @@ verification.
 | `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | Tooltip, ContextMenu, MenuPopoverBuilder (partial History Options-menu evidence: [437-history-menu-compact-evidence.md](437-history-menu-compact-evidence.md); native WebKit smoke covers the trigger-labeled menu, initial action focus, End-to-Delete navigation, Escape dismissal and focus return in [437-native-webdriver-smoke.md](437-native-webdriver-smoke.md); row remains open) |
 | `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | Dialog (partial compact Import audio evidence: [437-import-audio-compact-evidence.md](437-import-audio-compact-evidence.md); row remains open) |
 | `apps/desktop/src/preview/PreviewRoot.tsx` | Tooltip, ContextMenu |
+
+`PromptLeave.tsx` left this queue at base `3efc5d6b`, which deleted it as a module no import reached, so it is no longer a candidate.
+
 
 ## Reconciliation between the two discovery snapshots
 

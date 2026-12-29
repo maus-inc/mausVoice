@@ -1,9 +1,9 @@
 # Runtime overlay instance audit (issue 437)
 
 This is the per-instance interaction audit the overlay queue lacked. The seven round
-tables below hold 86 rows and 85 unique instance ids, because `dictation-language` is
+tables below hold 85 rows and 84 unique instance ids, because `dictation-language` is
 driven in two rounds. Every row carries at least one dark frame and at least one light
-frame, the record holds 328 relative links to 327 files, and every one of those links
+frame, the record holds 326 relative links to 325 files, and every one of those links
 resolves in the tree. A status-only trigger that renders no overlay, `system-terms`, is
 recorded in the accessibility section rather than in a table. The composition of each
 round is in its section heading.
@@ -91,7 +91,7 @@ measurements and the exact gap are at the end.
 | 19 | `styles-add` | menu "Add Style" | Styles > Add Style | [dark before](../assets/437-runtime-audit/styles-add-dark-before.png) [dark after](../assets/437-runtime-audit/styles-add-dark-after.png) | [light before](../assets/437-runtime-audit/styles-add-light-before.png) [light after](../assets/437-runtime-audit/styles-add-light-after.png) | 6712px (0.86%) / 6564px (0.84%) |
 | 20 | `ai-provider` | dialog "AI post processing" | Settings > AI and models > Add API key | [dark before](../assets/437-runtime-audit/ai-provider-dark-before.png) [dark after](../assets/437-runtime-audit/ai-provider-dark-after.png) | [light before](../assets/437-runtime-audit/ai-provider-light-before.png) [light after](../assets/437-runtime-audit/ai-provider-light-after.png) | 40px (0.01%) / 1668px (0.21%) |
 
-Base correction, 2026-12-26. The merge of `0.1.6` at `50ffe2ea` brings
+Base correction, 2026-12-26. The merge of `0.1.6` at `50ffe2ea` brought
 `c6578ac7b desktop: remove dictionary row right-click delete menu` and
 `faa678f64 desktop: replace dictionary row trash icon with minus`. Row 17 is
 therefore a surface the base removed, and its frames stay as the base-versus-head
@@ -103,6 +103,12 @@ confirmation step, so row 22 keeps its recorded result. The managed badge keeps
 the `StatusTooltip` this branch gave it, because a disabled button cannot open
 its label for a keyboard user, so the base's icon and menu removal stand while
 the status stays readable.
+
+The later base tip, at `3efc5d6b`, deletes
+`apps/desktop/src/components/common/PromptLeave.tsx` as a module no import reaches,
+so the state-gated dialogs table drops its `prompt-leave` row and now holds 16 rows
+for sixteen surfaces. A dialog the merged app cannot render is not evidence of a
+surface, and the two frames went with the row.
 
 
 ## Core interaction results
@@ -162,10 +168,10 @@ base control.
 | 22 | `dictionary-delete` | status "" | Dictionary row > Delete | [dark before](../assets/437-runtime-audit/expanded/dictionary-delete-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/dictionary-delete-dark-after.webp) | [light after](../assets/437-runtime-audit/expanded/dictionary-delete-light-after.webp) | 0px (0.00%) / 96px (0.01%) | - | no overlay | No confirm dialog. The row deletes immediately. |
 | 23 | `chats-conversation` | menu "Context menu" | Chats > conversation row right-click | [dark before](../assets/437-runtime-audit/expanded/chats-conversation-dark-before.webp) [dark after](../assets/437-runtime-audit/expanded/chats-conversation-dark-after.webp) | [light before](../assets/437-runtime-audit/expanded/chats-conversation-light-before.webp) [light after](../assets/437-runtime-audit/expanded/chats-conversation-light-after.webp) | 7020px (0.90%) / 5330px (0.68%) | menu "Context menu"; menuitem "Delete conversation" | yes | Base menu had no accessible name; head names it Context menu. Focus returns to the conversation row. |
 
-## State-gated dialogs (17 surfaces)
+## State-gated dialogs (16 surfaces)
 
 A dialog whose trigger needs an update feed, a declined elevation prompt, a
-connected app or an unsaved form cannot be reached by clicking in the seeded
+connected app cannot be reached by clicking in the seeded
 preview. The preview accepts `previewDialog=<id>` and sets the state the dialog
 reads, or mounts the dialog with the fixture it expects. The head runs on 1420 and
 the same patch runs on the base worktree on 1421, at 1280 by 800 and device pixel
@@ -187,11 +193,10 @@ of pixels that differ by more than 12 of 255, dark then light.
 | 10 | `update` | "Update available" | Updater reports an available update | [dark](../assets/437-runtime-audit/dialogs/update-dark.webp) | [light](../assets/437-runtime-audit/dialogs/update-light.webp) | 62630px (1.53%) / 65406px (1.60%) | closes | The preview bridge reports version Unknown. |
 | 11 | `changelog` | "What's new" | Update dialog > What's new, or Settings > About | [dark](../assets/437-runtime-audit/dialogs/changelog-dark.webp) | [light](../assets/437-runtime-audit/dialogs/changelog-light.webp) | 338795px (8.27%) / 534321px (13.04%) | closes | Error state "Could not reach the release history." with Retry, Open releases page and Close. |
 | 12 | `gpu-migration` | "The GPU app is being deprecated" | Header GPU button on a GPU build | [dark](../assets/437-runtime-audit/dialogs/gpu-migration-dark.webp) | [light](../assets/437-runtime-audit/dialogs/gpu-migration-light.webp) | 52219px (1.27%) / 62147px (1.52%) | closes | Rendered from the preview mount; the real trigger is the Header button. |
-| 13 | `prompt-leave` | "Unsaved Changes" | Navigating away from an unsaved form | [dark](../assets/437-runtime-audit/dialogs/prompt-leave-dark.webp) | [light](../assets/437-runtime-audit/dialogs/prompt-leave-light.webp) | 85007px (2.08%) / 89245px (2.18%) | closes | Real `useBlocker`; the preview link to `/dashboard/transcriptions` is blocked. |
-| 14 | `import-audio` | "Import audio" | History > Import audio | [dark](../assets/437-runtime-audit/dialogs/import-audio-dark.webp) | [light](../assets/437-runtime-audit/dialogs/import-audio-light.webp) | 721px (0.02%) / 8685px (0.21%) | closes | Opened by the page button, not the capture mode. |
-| 15 | `restore-backup` | "Restore from a backup" | Settings > Privacy and data > Restore | [dark](../assets/437-runtime-audit/dialogs/restore-backup-dark.webp) | [light](../assets/437-runtime-audit/dialogs/restore-backup-light.webp) | 47405px (1.16%) / 57258px (1.40%) | closes | Settings flag; the real row opens the same dialog. |
-| 16 | `tone-create` | "Create style" | Styles > Add style | [dark](../assets/437-runtime-audit/dialogs/tone-create-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-create-light.webp) | 47378px (1.16%) / 57265px (1.40%) | closes | `toneEditor.mode` is create. |
-| 17 | `tool-permission` | "run_terminal" | A live chat tool request | [dark](../assets/437-runtime-audit/dialogs/tool-permission-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tool-permission-light.webp) | 341907px (8.35%) / 299844px (7.32%) | inline | An inline chat bubble, not a dialog. Deny, Allow and Always allow. |
+| 13 | `import-audio` | "Import audio" | History > Import audio | [dark](../assets/437-runtime-audit/dialogs/import-audio-dark.webp) | [light](../assets/437-runtime-audit/dialogs/import-audio-light.webp) | 721px (0.02%) / 8685px (0.21%) | closes | Opened by the page button, not the capture mode. |
+| 14 | `restore-backup` | "Restore from a backup" | Settings > Privacy and data > Restore | [dark](../assets/437-runtime-audit/dialogs/restore-backup-dark.webp) | [light](../assets/437-runtime-audit/dialogs/restore-backup-light.webp) | 47405px (1.16%) / 57258px (1.40%) | closes | Settings flag; the real row opens the same dialog. |
+| 15 | `tone-create` | "Create style" | Styles > Add style | [dark](../assets/437-runtime-audit/dialogs/tone-create-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tone-create-light.webp) | 47378px (1.16%) / 57265px (1.40%) | closes | `toneEditor.mode` is create. |
+| 16 | `tool-permission` | "run_terminal" | A live chat tool request | [dark](../assets/437-runtime-audit/dialogs/tool-permission-dark.webp) | [light](../assets/437-runtime-audit/dialogs/tool-permission-light.webp) | 341907px (8.35%) / 299844px (7.32%) | inline | An inline chat bubble, not a dialog. Deny, Allow and Always allow. |
 
 `AppKeybindingsDialog` is the same `Text insertion options` dialog as
 `dictation-insertion`; the App keybindings row is a second trigger, not a new
@@ -429,7 +434,7 @@ bound, not an inventory.
 
 ## Candidate reconciliation
 
-85 unique instances in 86 rows now have runtime evidence across the seven capture rounds, and every
+84 unique instances in 85 rows now have runtime evidence across the seven capture rounds, and every
 surface the scanner discovered resolves to one of them or to a file that renders no
 overlay of its own. The table below is the file-level reconciliation for all 85
 candidate files. Each row names the driven instance that renders the file's sites,
@@ -451,7 +456,6 @@ same holds for the popover, tooltip, section and hook wrappers, and for the
 | `components/common/ConfirmDialog.tsx` | `Dialog:319` | shared primitive | the shared confirmation behind `profile-discard`, `tone-delete-confirm`, `tone-discard-confirm`, `tone-create-discard`, `update-beta`, `sys-input-permissions`, `elevenlabs-keyterms-confirm`, `manual-style-delete` and `local-profile-delete` |
 | `components/common/MenuPopover.tsx` | `Popover:156`, `Popover:301`, `MenuPopover:451` | shared primitive | the popover behind `theme-menu`, `history-options`, `styles-more`, `dashboard-options`, `app-styling-default-menu` and `tone-management-menu` |
 | `components/common/OverflowTypography.tsx` | `Tooltip:79` | shared primitive | wrapper with no surface of its own; mounted by `ListTile` and `ChatMessageParts` |
-| `components/common/PromptLeave.tsx` | `Dialog:49` | shared primitive | the shared blocker prompt; the shipped instance is `prompt-leave` over a real `useBlocker` |
 | `components/common/Section.tsx` | `Tooltip:77` | shared primitive | collapsible section header with no surface of its own; mounted by `AIAgentModeDialog`, `CreateBackupDialog` and `MultiDeviceDialog` (`agent-mode`, `privacy-backup`, `privacy-multidevice`) |
 | `components/common/StatusTooltip.tsx` | `Tooltip:16` | shared primitive | wrapper with no surface of its own; mounted by `DictionaryRowActions`, `StylingDialog` and `ManualStylingRow` (`dictionary-context`, `styling-view-tone`, `manual-style-delete`) |
 | `components/common/ToolParamsTooltip.tsx` | `Popover:63` | shared primitive | the parameter popover inside the permission bubble; instance `tool-permission` |

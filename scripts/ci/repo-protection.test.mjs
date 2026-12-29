@@ -27,12 +27,30 @@ describe("repository protection rulesets", () => {
     assert.equal(review.parameters.require_code_owner_review, true);
     assert.equal(review.parameters.dismiss_stale_reviews_on_push, true);
     assert.equal(review.parameters.required_review_thread_resolution, true);
+    // These four carry the live ruleset's settings. A PUT replaces the whole
+    // ruleset, so omitting one of them here silently resets it in GitHub.
+    assert.equal(review.parameters.require_last_push_approval, true);
+    assert.equal(
+      review.parameters.require_extra_approval_for_unattributed_changes,
+      true,
+    );
+    assert.deepEqual(review.parameters.allowed_merge_methods, [
+      "merge",
+      "squash",
+      "rebase",
+    ]);
+    assert.deepEqual(review.parameters.dismissal_restriction, {
+      enabled: false,
+      allowed_actors: [],
+    });
+    assert.deepEqual(review.parameters.required_reviewers, []);
 
     const checks = ruleset.rules.find(
       (rule) => rule.type === "required_status_checks",
     );
     assert.ok(checks);
     assert.equal(checks.parameters.strict_required_status_checks_policy, true);
+    assert.equal(checks.parameters.do_not_enforce_on_create, false);
     assert.deepEqual(
       checks.parameters.required_status_checks.map((check) => check.context),
       [

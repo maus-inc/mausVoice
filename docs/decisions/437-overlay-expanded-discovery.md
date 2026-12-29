@@ -3,7 +3,7 @@
 This is a reproducible **candidate list**, not a completed inventory or interaction audit.
 Run `node apps/desktop/scripts/overlay-discovery.mjs` from the repository root after
 installing the workspace dependencies. The command emits JSON; this snapshot records
-175 syntactic candidates across 85 files among 774 non-test TypeScript source files in the refreshed local scan.
+174 syntactic candidates across 84 files among 766 non-test TypeScript source files in the refreshed local scan.
 
 The scan recognizes selected component-name suffixes, named import aliases, MUI
 namespace imports, React createElement calls and literal dialog roles. It deliberately
@@ -29,7 +29,6 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/common/ConfirmDialog.tsx` | `Dialog:319` (jsx) |
 | `apps/desktop/src/components/common/MenuPopover.tsx` | `Popover:156` (jsx), `Popover:301` (jsx), `MenuPopover:451` (jsx) |
 | `apps/desktop/src/components/common/OverflowTypography.tsx` | `Tooltip:79` (jsx) |
-| `apps/desktop/src/components/common/PromptLeave.tsx` | `Dialog:49` (jsx) |
 | `apps/desktop/src/components/common/Section.tsx` | `Tooltip:77` (jsx) |
 | `apps/desktop/src/components/common/StatusTooltip.tsx` | `Tooltip:16` (jsx) |
 | `apps/desktop/src/components/common/ToolParamsTooltip.tsx` | `Popover:63` (jsx) |
@@ -108,8 +107,8 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/transcriptions/TranscriptionDetailsDialog.tsx` | `Dialog:206` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | `Tooltip:706` (jsx), `HistoryActionTooltip:766` (jsx), `HistoryActionTooltip:815` (jsx), `MenuPopoverBuilder:849` (jsx), `HistoryActionTooltip:857` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | `Dialog:294` (jsx), `Select:351` (jsx), `Select:387` (jsx), `ImportAudioDialog:520` (jsx) |
-| `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:139` (jsx), `Tooltip:175` (jsx), `ChangelogDialog:231` (jsx), `GpuMigrationDialog:236` (jsx), `ClearLocalDataDialog:252` (jsx), `ElevationDeclinedDialog:253` (jsx), `UpdateDialog:254` (jsx) |
+| `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:138` (jsx), `Tooltip:174` (jsx), `ChangelogDialog:218` (jsx), `GpuMigrationDialog:223` (jsx), `ClearLocalDataDialog:239` (jsx), `ElevationDeclinedDialog:240` (jsx), `UpdateDialog:241` (jsx) |
 
 ## Snapshot scope and status
 
-This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `74a248e8` and adding the `viewport` token module: **175 syntactic candidates across 85 files** in **774 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
+This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `3efc5d6b` and adding the `viewport` token module: **174 syntactic candidates across 84 files** in **766 non-test TypeScript source files**. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
