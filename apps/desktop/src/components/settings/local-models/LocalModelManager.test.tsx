@@ -396,6 +396,24 @@ describe("LocalModelManager", () => {
     expect(mocks.download).toHaveBeenCalledWith("tiny");
   });
 
+  it("never nests the details toggle inside the row's select button", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        tiny: status("tiny", { downloaded: true, checked: false }),
+        base: status("base", { downloaded: true, checked: true, valid: true }),
+      },
+    });
+    ({ container, root } = await renderManager());
+
+    // Base is selectable, so its identity is a button; a failing row is not,
+    // so the two can never put a button inside a button.
+    expect(container.querySelector("button button")).toBeNull();
+    expect(buttonLabelled(container, "Use Whisper Base")).toBeDefined();
+  });
+
   it("does not offer a re-download when the runtime itself is missing", async () => {
     await act(async () => {
       root.unmount();

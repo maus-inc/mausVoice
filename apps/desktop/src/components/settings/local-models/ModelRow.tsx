@@ -740,6 +740,9 @@ export const ModelRow = ({
     intl,
   };
 
+  // A failing row is never selectable, so the toggle never nests inside the
+  // select button. The two are kept coupled here rather than relying on the
+  // presentation union to stay that way.
   const failure = failureMessage(presentation);
   const status = statusText(presentation, active);
   const transferBytes = formatTransferBytes(progress, intl);
@@ -795,7 +798,7 @@ export const ModelRow = ({
             note={fitNote(fit)}
             fitLevel={fit?.level}
             trailing={
-              failure ? (
+              failure && !selectable ? (
                 <ModelFailureToggle
                   open={failureOpen}
                   onToggle={() => setFailureOpen((value) => !value)}
