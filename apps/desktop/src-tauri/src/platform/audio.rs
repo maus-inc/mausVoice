@@ -1580,6 +1580,12 @@ mod cpal_impl {
         /// Bumped each time this manager builds a sink, so a wake seed or stop
         /// boundary can be tied to the stream that produced it.
         sink_generation: std::cell::Cell<u64>,
+        /// Bumped each time resume recovery proves the microphone works again.
+        ///
+        /// The voice activation worker reports the microphone unavailable when a
+        /// quiet stream stops delivering, and it has no way to tell that verdict
+        /// from a real device loss. This counter is the evidence that voids it.
+        resume_recoveries: AtomicU64,
     }
 
     struct ActiveRecording {
@@ -1816,6 +1822,37 @@ mod cpal_impl {
     /// called back. Nothing proves the microphone works except a block arriving.
     const WARM_READY_GRACE: Duration = Duration::from_millis(250);
 
+    /// Why a held stream is being reopened.
+    ///
+    /// The two callers differ in more than the device they may open, and
+    /// carrying that as one boolean is what let a device change inherit the
+    /// resume proof and drop a slow-starting replacement.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ReopenReason {
+        /// The machine resumed and the held stream cannot serve a press.
+        ResumeRecovery,
+        /// The device set changed under the held stream.
+        DeviceChange,
+    }
+
+    impl ReopenReason {
+        /// Resume recovery keeps the user on the microphone they chose. A device
+        /// change does not: the device they chose is the one that just went away,
+        /// and the ranked list is how capture continues on the hardware that is
+        /// left.
+        fn strict_device(self) -> bool {
+            matches!(self, Self::ResumeRecovery)
+        }
+
+        /// Only a resume has to prove the replacement delivers. A device that
+        /// takes longer than the ready grace to start is still the best device
+        /// available after a change, and closing it would leave no hold at all; a
+        /// resume that cannot produce a block has not recovered the microphone.
+        fn requires_delivery(self) -> bool {
+            matches!(self, Self::ResumeRecovery)
+        }
+    }
+
     impl WarmStream {
         fn matches_preference(&self, preferred: Option<&str>) -> bool {
             preferred.is_none_or(|wanted| {
@@ -1950,6 +1987,7 @@ mod cpal_impl {
                 audio_tap: Arc::new(Mutex::new(None)),
                 wake_seed: Mutex::new(None),
                 sink_generation: std::cell::Cell::new(0),
+                resume_recoveries: AtomicU64::new(0),
             }
         }
 
@@ -2278,6 +2316,11 @@ mod cpal_impl {
                 }
             }
             crate::platform::CaptureHealth::Absent
+        }
+
+        /// How many resume recoveries have proven the microphone works again.
+        fn capture_recovery_generation(&self) -> u64 {
+            self.resume_recoveries.load(Ordering::SeqCst)
         }
 
         pub fn warm_is_usable(&self) -> bool {
@@ -3228,7 +3271,9 @@ mod cpal_impl {
                     log::info!(
                         "held device '{current}' is no longer the best ('{best}'); reopening"
                     );
-                    if let Err(err) = self.reopen_warm_after_retire(&sink, false) {
+                    if let Err(err) =
+                        self.reopen_warm_after_retire(&sink, ReopenReason::DeviceChange)
+                    {
                         log::warn!("could not reopen the warm stream after a device change: {err}");
                     }
                 }
@@ -3248,16 +3293,10 @@ mod cpal_impl {
         /// deadline has already passed is closed and left closed: the window the
         /// user asked for belonged to the stream that was retired, and reopening
         /// past it would light the microphone indicator for a hold that expired.
-        ///
-        /// `strict_device` decides what a replacement may open. Resume recovery
-        /// sets it, because moving the user to a microphone they did not choose
-        /// is not a recovery. A device change does not, because the device the
-        /// user chose is the one that just went away, and the ranked list is how
-        /// capture continues on the hardware that is left.
         fn reopen_warm_after_retire(
             &self,
             sink: &Arc<StreamSink>,
-            strict_device: bool,
+            reason: ReopenReason,
         ) -> Result<bool, String> {
             let preroll = Duration::from_micros(self.preroll_micros.load(Ordering::SeqCst));
             let deadline = self.current_linger_deadline();
@@ -3271,9 +3310,11 @@ mod cpal_impl {
                 self.rearm_blocked_release();
                 return Ok(false);
             }
-            if let Err(error) =
-                self.open_warm_with_policy(preroll, Some((generation, deadline)), strict_device)
-            {
+            if let Err(error) = self.open_warm_with_policy(
+                preroll,
+                Some((generation, deadline)),
+                reason.strict_device(),
+            ) {
                 self.rearm_blocked_release();
                 return Err(error.to_string());
             }
@@ -3281,7 +3322,9 @@ mod cpal_impl {
                 self.rearm_blocked_release();
                 return Ok(false);
             };
-            if Self::warm_delivers_within(&reopened, WARM_READY_GRACE) {
+            if !reason.requires_delivery()
+                || Self::warm_delivers_within(&reopened, WARM_READY_GRACE)
+            {
                 return Ok(true);
             }
             // A stream that opened but stays silent has not recovered the
@@ -3331,19 +3374,32 @@ mod cpal_impl {
                 Some(reason) => reason,
                 None => {
                     if Self::warm_delivers_within(&sink, CAPTURE_RESUME_PROOF) {
+                        self.resume_recoveries.fetch_add(1, Ordering::SeqCst);
                         return AudioRecovery::Healthy;
                     }
                     "no audio block arrived after resume"
                 }
             };
             log::warn!("held capture stream cannot serve a press after resume ({reason})");
-            match self.reopen_warm_after_retire(&sink, true) {
+            let recovery = match self.reopen_warm_after_retire(&sink, ReopenReason::ResumeRecovery)
+            {
                 Ok(true) => AudioRecovery::Reopened { reason },
                 Ok(false) => AudioRecovery::Released { reason },
                 Err(error) => AudioRecovery::Unavailable {
                     reason: format!("{reason}: {error}"),
                 },
+            };
+            // `Released` is not proof: the replacement was retired and the hold
+            // policy asked for no new stream, so nothing demonstrated a working
+            // microphone. `Reopened` passed the delivery proof, and `Healthy` was
+            // the held stream delivering.
+            if matches!(
+                &recovery,
+                AudioRecovery::Healthy | AudioRecovery::Reopened { .. }
+            ) {
+                self.resume_recoveries.fetch_add(1, Ordering::SeqCst);
             }
+            recovery
         }
 
         /// The sink of the stream currently held, if one is.
@@ -3382,6 +3438,11 @@ mod cpal_impl {
         /// device is alive arrives on the host's audio thread some tens of
         /// milliseconds from now. A paused or stopped sink delivers nothing by
         /// design, so it is not asked and counts as delivering.
+        ///
+        /// A sink that faulted while it was being polled does not count, because
+        /// `deliver` records the fault before it counts the samples it accepted:
+        /// a callback with a valid prefix and an invalid tail moves the counter
+        /// and kills the stream in the same breath.
         fn warm_delivers_within(sink: &Arc<StreamSink>, window: Duration) -> bool {
             if sink.paused.load(Ordering::Acquire) || sink.stopped.load(Ordering::Acquire) {
                 return true;
@@ -3390,7 +3451,7 @@ mod cpal_impl {
             let deadline = Instant::now() + window;
             loop {
                 if sink.delivered_samples.load(Ordering::Acquire) != before {
-                    return true;
+                    return sink.fault_token().is_none();
                 }
                 if Instant::now() >= deadline {
                     return false;
@@ -4599,13 +4660,24 @@ mod cpal_impl {
             // The voice worker asks this on its quiet path, so it must not wait
             // on a manager thread that may itself be wedged. A manager that
             // cannot answer in time is reported as unknown, which the worker
-            // treats as a stop.
+            // retries rather than reading as a stop.
             self.worker
                 .call_timeout(
                     LocalRecordingManager::current_capture_health,
                     CAPTURE_HEALTH_TIMEOUT,
                 )
                 .unwrap_or(crate::platform::CaptureHealth::Unknown)
+        }
+
+        fn capture_recovery_generation(&self) -> u64 {
+            // Zero on a timeout, so a busy worker reads as "no recovery yet"
+            // rather than inventing one.
+            self.worker
+                .call_timeout(
+                    LocalRecordingManager::capture_recovery_generation,
+                    CAPTURE_HEALTH_TIMEOUT,
+                )
+                .unwrap_or(0)
         }
 
         fn start(

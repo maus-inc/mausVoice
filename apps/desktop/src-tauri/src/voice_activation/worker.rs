@@ -36,6 +36,12 @@ const MAX_CONSECUTIVE_TRANSCRIPTION_FAILURES: u32 = 3;
 /// hear anything.
 const CAPTURE_QUIET_LIMIT: Duration = Duration::from_secs(5);
 
+/// Consecutive unanswered health queries before the microphone is reported as
+/// unavailable. The receive loop asks every 200 ms, so this is three seconds,
+/// which outlasts the resume proof that holds the capture worker and still
+/// catches a capture layer that stopped answering for good.
+const QUIET_UNANSWERED_LIMIT: usize = 15;
+
 /// Consecutive sidecar failures. The count is cleared only by a successful
 /// request, so a worker that reached the threshold recovers on the next good
 /// request instead of staying unavailable.
@@ -88,8 +94,28 @@ enum QuietCapture {
     /// would leave voice start unavailable until something else reopened the
     /// microphone.
     Stalled,
-    /// Quiet and the stream is gone, faulted, or could not be checked.
+    /// Quiet and the stream is gone or faulted.
     Stopped,
+    /// Quiet and the capture layer could not answer in time.
+    ///
+    /// A resume holds the capture worker while it proves the reopened stream
+    /// delivers, so a query that lands in that window times out. A timeout is not
+    /// evidence that the device is gone, so this is retried rather than reported.
+    Unanswered,
+}
+
+/// Whether a proven capture recovery re-arms a worker that reported the
+/// microphone unavailable.
+///
+/// Only a microphone failure is cleared. A sidecar failure has its own recovery
+/// path, and a take that is still recording must stay unavailable so
+/// reconciliation keeps re-emitting the halt.
+fn capture_recovery_rearms(
+    state: VaState,
+    reason: Option<UnavailableReason>,
+    recording: bool,
+) -> bool {
+    state == VaState::Unavailable && reason == Some(UnavailableReason::Microphone) && !recording
 }
 
 /// Whether a quiet stream is worth asking the capture layer about. Unavailable
@@ -103,9 +129,10 @@ fn classify_quiet(health: &crate::platform::CaptureHealth) -> QuietCapture {
     match health {
         crate::platform::CaptureHealth::Live => QuietCapture::Idle,
         crate::platform::CaptureHealth::Stalled => QuietCapture::Stalled,
-        crate::platform::CaptureHealth::Faulted(_)
-        | crate::platform::CaptureHealth::Absent
-        | crate::platform::CaptureHealth::Unknown => QuietCapture::Stopped,
+        crate::platform::CaptureHealth::Faulted(_) | crate::platform::CaptureHealth::Absent => {
+            QuietCapture::Stopped
+        }
+        crate::platform::CaptureHealth::Unknown => QuietCapture::Unanswered,
     }
 }
 
@@ -545,6 +572,10 @@ struct Worker {
     /// was still recording. Recovery waits for the release, because re-arming
     /// then would report the detector as armed with the microphone open.
     pending_recovery: bool,
+    /// The capture recovery count this worker has already acted on. Resume
+    /// recovery proves the microphone works again, which voids a microphone
+    /// failure the worker reported while the machine was suspended.
+    capture_recovery_seen: u64,
 }
 
 impl Worker {
@@ -850,6 +881,7 @@ impl Worker {
             self.reset_stream();
         }
         self.apply_pending_recovery();
+        self.apply_capture_recovery();
         if !self.machine.owns_take() {
             self.take_origin = None;
         }
@@ -890,6 +922,31 @@ impl Worker {
             VaState::WakeDetected | VaState::Starting => {}
             _ => self.pending_stop_after_wake = None,
         }
+    }
+
+    /// Clears a microphone failure once the capture layer has proven the device
+    /// works again.
+    ///
+    /// A microphone failure is otherwise permanent: the worker only re-arms
+    /// itself after a sidecar failure, and a quiet worker stops asking. Resume
+    /// recovery reopens or confirms the held stream and only counts when it
+    /// delivers, so its count is the evidence that the earlier verdict is void.
+    fn apply_capture_recovery(&mut self) {
+        let generation = self.recorder.capture_recovery_generation();
+        if generation == self.capture_recovery_seen {
+            return;
+        }
+        self.capture_recovery_seen = generation;
+        if !capture_recovery_rearms(
+            self.machine.state(),
+            self.machine.last_reason(),
+            self.recorder.is_recording(),
+        ) {
+            return;
+        }
+        log::info!("resume recovery proved the microphone works again; re-arming voice activation");
+        self.publish(VaEvent::Recover);
+        self.publish(VaEvent::Ready);
     }
 
     /// Recovers a failed worker once the recorder has released. The successful
@@ -978,12 +1035,14 @@ fn run(
         pending_stop_after_wake: None,
         take_origin: None,
         pending_recovery: false,
+        capture_recovery_seen: 0,
     };
     worker.publish(VaEvent::Enable);
     worker.publish(VaEvent::Ready);
 
     let mut last_block = Instant::now();
     let mut idle_reported = false;
+    let mut unanswered = 0usize;
     while !worker.stop.load(Ordering::SeqCst) {
         if worker.decline.swap(false, Ordering::SeqCst) {
             worker.decline_wake();
@@ -992,6 +1051,7 @@ fn run(
             Ok((samples, offset, rate, generation, recording)) => {
                 last_block = Instant::now();
                 idle_reported = false;
+                unanswered = 0;
                 worker.ingest(&samples, offset, rate, generation, recording)
             }
             Err(RecvTimeoutError::Timeout) => {
@@ -1001,6 +1061,7 @@ fn run(
                         // dead microphone. Stay armed so the next block is
                         // recognised, and say so once per quiet window.
                         QuietCapture::Idle => {
+                            unanswered = 0;
                             if !idle_reported {
                                 idle_reported = true;
                                 log::info!(
@@ -1022,6 +1083,20 @@ fn run(
                                 last_block.elapsed()
                             );
                             worker.publish(VaEvent::Failed(UnavailableReason::Microphone));
+                        }
+                        QuietCapture::Unanswered => {
+                            // One unanswered query is a busy capture worker, not a
+                            // dead device. Only a capture layer that stays
+                            // unresponsive past the resume proof window is a stop.
+                            unanswered += 1;
+                            if unanswered >= QUIET_UNANSWERED_LIMIT {
+                                unanswered = 0;
+                                log::warn!(
+                                    "voice activation received no audio for {:?} and the capture layer did not answer {QUIET_UNANSWERED_LIMIT} health queries, reporting the microphone as unavailable",
+                                    last_block.elapsed()
+                                );
+                                worker.publish(VaEvent::Failed(UnavailableReason::Microphone));
+                            }
                         }
                     }
                 }
@@ -1693,12 +1768,13 @@ fn publish<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::{
-        accepted_stop_boundary, block_belongs_to_voice_take, capture_is_excluded, classify_quiet,
-        guard_window_is_silent, map_device, phrase_span_seconds, plan_gap, process_segment,
-        prune_maps, quiet_candidate, reconcile_recording, should_recover, CaptureTimeline,
-        ChunkMap, Effect, FailureCounter, GapPlan, QuietCapture, Sensitivity, UnavailableReason,
-        VaEvent, VaState, VoiceActivationMachine, VoiceActivationSegment, WorkerHandle,
-        APPEND_BATCH_SAMPLES, MAX_SIDECAR_CHUNK_SAMPLES, TARGET_RATE,
+        accepted_stop_boundary, block_belongs_to_voice_take, capture_is_excluded,
+        capture_recovery_rearms, classify_quiet, guard_window_is_silent, map_device,
+        phrase_span_seconds, plan_gap, process_segment, prune_maps, quiet_candidate,
+        reconcile_recording, should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter,
+        GapPlan, QuietCapture, Sensitivity, UnavailableReason, VaEvent, VaState,
+        VoiceActivationMachine, VoiceActivationSegment, WorkerHandle, APPEND_BATCH_SAMPLES,
+        MAX_SIDECAR_CHUNK_SAMPLES, QUIET_UNANSWERED_LIMIT, TARGET_RATE,
     };
     use crate::voice_activation::client::VoiceActivationToken;
     use crate::voice_activation::ring::DetectionRing;
@@ -2107,8 +2183,7 @@ mod tests {
             classify_quiet(&crate::platform::CaptureHealth::Live),
             QuietCapture::Idle
         );
-        // A stream that faulted or went away is a stop, and so is one the
-        // capture layer cannot vouch for.
+        // A stream that faulted or went away is a stop.
         assert_eq!(
             classify_quiet(&crate::platform::CaptureHealth::Faulted(
                 "device invalidated".to_owned()
@@ -2119,9 +2194,11 @@ mod tests {
             classify_quiet(&crate::platform::CaptureHealth::Absent),
             QuietCapture::Stopped
         );
+        // A query that timed out is retried, because a resume holds the capture
+        // worker while it proves the reopened stream delivers.
         assert_eq!(
             classify_quiet(&crate::platform::CaptureHealth::Unknown),
-            QuietCapture::Stopped
+            QuietCapture::Unanswered
         );
         // An open stream that stopped delivering is not an idle one: the worker
         // reports the microphone as unavailable instead of staying armed on a
@@ -2160,6 +2237,41 @@ mod tests {
             VaState::Unavailable,
             Some(UnavailableReason::Worker)
         ));
+    }
+
+    #[test]
+    fn a_proven_capture_recovery_rearms_a_microphone_failure() {
+        // The resume proof only counts when the stream delivers, so it is
+        // evidence the earlier microphone verdict is void.
+        assert!(capture_recovery_rearms(
+            VaState::Unavailable,
+            Some(UnavailableReason::Microphone),
+            false
+        ));
+        // A take that is still recording keeps the worker unavailable, and a
+        // sidecar failure has its own recovery path.
+        assert!(!capture_recovery_rearms(
+            VaState::Unavailable,
+            Some(UnavailableReason::Microphone),
+            true
+        ));
+        assert!(!capture_recovery_rearms(
+            VaState::Unavailable,
+            Some(UnavailableReason::Worker),
+            false
+        ));
+        assert!(!capture_recovery_rearms(VaState::Armed, None, false));
+    }
+
+    #[test]
+    fn an_unanswered_health_query_is_retried_before_the_microphone_is_blamed() {
+        // One timed-out query is a busy capture worker: a resume holds it for up
+        // to 400 ms while it proves the reopened stream delivers.
+        assert_eq!(
+            classify_quiet(&crate::platform::CaptureHealth::Unknown),
+            QuietCapture::Unanswered
+        );
+        assert!(QUIET_UNANSWERED_LIMIT > 2);
     }
 
     #[test]

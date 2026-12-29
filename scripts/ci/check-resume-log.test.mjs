@@ -259,13 +259,116 @@ test("a degraded episode fails unless the scenario expects it", () => {
   assert.equal(strict.ok, false);
   assert.deepEqual(
     strict.problems.map((problem) => problem.rule),
-    ["degraded-episode"],
+    ["failed-step-without-degraded"],
   );
 
   assert.equal(
     checkResumeLog(parseResumeLog(text), { allowDegraded: true }).ok,
     true,
   );
+});
+
+test("a recovered summary that hides a failed step still fails", () => {
+  // The summary line is what the coordinator writes, so a `recovered` status
+  // with a failed step is an inconsistent record rather than a healthy resume.
+  const text = episode({ steps: "keyboard=ok, audio=failed, pill=skipped" });
+
+  const strict = checkResumeLog(parseResumeLog(text));
+  assert.equal(strict.ok, false);
+  assert.deepEqual(
+    strict.problems.map((problem) => problem.rule),
+    ["failed-step-without-degraded"],
+  );
+
+  assert.equal(
+    checkResumeLog(parseResumeLog(text), { allowDegraded: true }).ok,
+    true,
+  );
+});
+
+test("a degraded summary with no failed step is still rejected", () => {
+  const text = episode({ status: "degraded" });
+
+  assert.deepEqual(
+    checkResumeLog(parseResumeLog(text)).problems.map((p) => p.rule),
+    ["degraded-episode"],
+  );
+});
+
+test("more than two keyboard recoveries fail the episode", () => {
+  const attempts = [1, 2, 3].map((index) =>
+    line(
+      "lifecycle",
+      `lifecycle: keyboard recovered in ${600 + index}ms: restarted, health healthy_grab`,
+    ),
+  );
+  const text = [
+    line("lifecycle", "lifecycle: resume episode 1 starting (apm_resume)"),
+    attempts[0],
+    line("lifecycle", "lifecycle: unlock re-check: keyboard healthy"),
+    attempts[1],
+    line("lifecycle", "lifecycle: unlock re-check: keyboard healthy"),
+    attempts[2],
+    line("lifecycle", "lifecycle: audio skipped: no capture stream is held"),
+    line(
+      "lifecycle",
+      "lifecycle: resume episode 1 (apm_resume) recovered in 900ms: keyboard=ok, audio=skipped, pill=skipped",
+    ),
+  ].join("\n");
+
+  const result = checkResumeLog(parseResumeLog(text));
+  assert.equal(result.ok, false);
+  assert.deepEqual(
+    result.problems.map((problem) => problem.rule),
+    ["too-many-keyboard-recoveries"],
+  );
+});
+
+test("an unsupported option fails instead of being ignored", () => {
+  const dir = mkdtempSync(join(tmpdir(), "resume-options-"));
+  const logPath = join(dir, "log.txt");
+  writeFileSync(
+    logPath,
+    `${episode({ steps: "keyboard=ok, audio=skipped, pill=skipped" })}\n`,
+  );
+
+  const equals = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../verify/check-resume-log.mjs", import.meta.url)),
+      logPath,
+      "--expect-episodes=10",
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(equals.status, 2);
+  assert.match(equals.stderr, /--expect-episodes takes its value/);
+
+  const unknown = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../verify/check-resume-log.mjs", import.meta.url)),
+      logPath,
+      "--expect-episode",
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /is not an option this checker takes/);
+
+  const documented = execFileSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../verify/check-resume-log.mjs", import.meta.url)),
+      "--expect-episodes",
+      "1",
+      logPath,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.match(documented, /resume log ok/);
+
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("a second keyboard recovery needs the unlock re-check line", () => {
@@ -600,8 +703,8 @@ test("the disconnected-device scenario needs the missing-device reason", () => {
     });
     assert.deepEqual(
       strict.problems.map((problem) => problem.rule),
-      ["degraded-episode"],
-      "without allowDegraded the degraded episode is rejected",
+      ["failed-step-without-degraded"],
+      "without allowDegraded the failed audio step is rejected",
     );
   }
 });

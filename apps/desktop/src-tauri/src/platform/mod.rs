@@ -636,6 +636,16 @@ pub trait Recorder: Send + Sync {
     fn capture_health(&self) -> CaptureHealth {
         CaptureHealth::Unknown
     }
+    /// How many times resume recovery has proven the microphone works again.
+    ///
+    /// The voice worker reports the microphone unavailable when a quiet stream
+    /// stops delivering, and nothing in that verdict distinguishes a device that
+    /// went away from one the machine lost across a suspend. A resume that
+    /// reopens or confirms the held stream is the evidence that voids it, so the
+    /// worker re-arms on a change instead of waiting for the user.
+    fn capture_recovery_generation(&self) -> u64 {
+        0
+    }
     /// Drop a wake seed that will never be used.
     fn clear_wake_seed(&self) {}
 }

@@ -201,6 +201,15 @@ const statusProblems = (episode) =>
 
 const keyboardProblems = (episode) => {
   const attempts = stepIndexes(episode, "keyboard");
+  if (attempts.length > 2) {
+    return [
+      problem(
+        "too-many-keyboard-recoveries",
+        episode,
+        `recovered the keyboard ${attempts.length} times, and the coordinator re-checks the hook at most once per resume`,
+      ),
+    ];
+  }
   if (attempts.length < 2) return [];
   const between = appearsBetween(
     episode,
@@ -256,7 +265,20 @@ const audioProblems = (episode) => {
 };
 
 const degradedProblems = (episode, allowDegraded) => {
-  if (allowDegraded || episode.summary.status !== "degraded") return [];
+  if (allowDegraded) return [];
+  const failed = episode.summary.steps.filter((step) =>
+    step.endsWith("=failed"),
+  );
+  if (failed.length > 0) {
+    return failed.map((step) =>
+      problem(
+        "failed-step-without-degraded",
+        episode,
+        `reports "${step}", a failed final status; pass --allow-degraded only when the scenario expects it`,
+      ),
+    );
+  }
+  if (episode.summary.status !== "degraded") return [];
   return [
     problem(
       "degraded-episode",
@@ -440,6 +462,18 @@ const VALUE_FLAGS = new Set([
   "--expect-step",
 ]);
 
+const KNOWN_FLAGS = new Set([...VALUE_FLAGS, "--allow-degraded", "--json"]);
+
+const optionProblems = (args) => {
+  const unknown = args.find(
+    (arg) => arg.startsWith("--") && !KNOWN_FLAGS.has(arg),
+  );
+  if (!unknown) return undefined;
+  return unknown.includes("=")
+    ? `${unknown.split("=")[0]} takes its value as the next argument, not with "="`
+    : `"${unknown}" is not an option this checker takes`;
+};
+
 // The path is the first argument that is neither a flag nor a flag's value, so
 // `--scenario repeated-cycles log.txt` reads the log and not the scenario name.
 const pathOf = (args) => {
@@ -455,6 +489,8 @@ const pathOf = (args) => {
 };
 
 const parseArgs = (args) => {
+  const optionProblem = optionProblems(args);
+  if (optionProblem) return { error: optionProblem };
   const path = pathOf(args);
   const scenarioAt = args.indexOf("--scenario");
   const expectAt = args.indexOf("--expect-episodes");
