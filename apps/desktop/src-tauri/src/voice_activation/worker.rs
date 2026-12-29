@@ -40,6 +40,12 @@ const CAPTURE_QUIET_LIMIT: Duration = Duration::from_secs(5);
 /// unavailable. The receive loop asks every 200 ms, so this is three seconds,
 /// which outlasts the resume proof that holds the capture worker and still
 /// catches a capture layer that stopped answering for good.
+/// How often the quiet path asks for a block before it reads the health again.
+const QUIET_RECEIVE_TICK_MS: u64 = 200;
+
+/// How many unanswered health queries in a row blame the microphone. The
+/// budget is 3 s, which outlasts the 400 ms a resume holds the capture worker
+/// while it proves the reopened stream delivers.
 const QUIET_UNANSWERED_LIMIT: usize = 15;
 
 /// Consecutive sidecar failures. The count is cleared only by a successful
@@ -1051,7 +1057,7 @@ fn run(
         if worker.decline.swap(false, Ordering::SeqCst) {
             worker.decline_wake();
         }
-        let flush = match receiver.recv_timeout(Duration::from_millis(200)) {
+        let flush = match receiver.recv_timeout(Duration::from_millis(QUIET_RECEIVE_TICK_MS)) {
             Ok((samples, offset, rate, generation, recording)) => {
                 last_block = Instant::now();
                 idle_reported = false;
@@ -1778,7 +1784,7 @@ mod tests {
         reconcile_recording, should_recover, CaptureTimeline, ChunkMap, Effect, FailureCounter,
         GapPlan, QuietCapture, Sensitivity, UnavailableReason, VaEvent, VaState,
         VoiceActivationMachine, VoiceActivationSegment, WorkerHandle, APPEND_BATCH_SAMPLES,
-        MAX_SIDECAR_CHUNK_SAMPLES, QUIET_UNANSWERED_LIMIT, TARGET_RATE,
+        MAX_SIDECAR_CHUNK_SAMPLES, QUIET_RECEIVE_TICK_MS, QUIET_UNANSWERED_LIMIT, TARGET_RATE,
     };
     use crate::voice_activation::client::VoiceActivationToken;
     use crate::voice_activation::ring::DetectionRing;
@@ -2275,7 +2281,7 @@ mod tests {
             classify_quiet(&crate::platform::CaptureHealth::Unknown),
             QuietCapture::Unanswered
         );
-        assert!(QUIET_UNANSWERED_LIMIT > 2);
+        const { assert!(QUIET_UNANSWERED_LIMIT as u64 * QUIET_RECEIVE_TICK_MS > 800) };
     }
 
     #[test]
