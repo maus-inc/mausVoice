@@ -199,6 +199,20 @@ fn connection_generation() -> &'static AtomicU64 {
     GENERATION.get_or_init(|| AtomicU64::new(0))
 }
 
+/// Claims the id of the next child connection.
+///
+/// The id claimed is the id stored, so a grace timer armed for this connection
+/// still matches the counter. `fetch_add` on its own returns the value before
+/// the increment, which no timer armed for the connection can ever match, so
+/// the promotion to a proven hook would never happen.
+fn claim_connection_generation() -> u64 {
+    claim_generation(connection_generation())
+}
+
+fn claim_generation(counter: &AtomicU64) -> u64 {
+    counter.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 fn set_health(state: HealthState) {
     let changed = {
         let mut guard = lock(health_state());
@@ -775,7 +789,7 @@ fn run_listener_thread(
                 // Issue #12: Relaxed is sufficient — generation is a monotonic ID, not a
                 // synchronisation primitive. The grace timer reads it via SeqCst-compare only
                 // to ensure its view is fresh, which is the right place for ordering.
-                let generation = connection_generation().fetch_add(1, Ordering::Relaxed);
+                let generation = claim_connection_generation();
 
                 let outcome = pump_stream(stream, emitter.clone(), generation);
                 emitter.reset();
@@ -1394,12 +1408,13 @@ pub(crate) fn run_listen_loop(
 #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 mod tests {
     use super::{
-        connection_proved_alive, failure_capped, matches_any_combo, retry_backoff, should_promote,
-        update_grab_hotkey_state, ControlState, GrabDecision, GrabHotkeyState, HealthState,
-        KeyboardEventPayload, WireEventKind, WireMessage, BACKOFF_CEILING, FAILURE_CAP,
-        HEALTHY_GRAB_GRACE, SLOW_RETRY_INTERVAL,
+        claim_generation, connection_proved_alive, failure_capped, matches_any_combo,
+        retry_backoff, should_promote, update_grab_hotkey_state, ControlState, GrabDecision,
+        GrabHotkeyState, HealthState, KeyboardEventPayload, WireEventKind, WireMessage,
+        BACKOFF_CEILING, FAILURE_CAP, HEALTHY_GRAB_GRACE, SLOW_RETRY_INTERVAL,
     };
     use std::collections::HashSet;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     fn set(keys: &[&str]) -> HashSet<String> {
@@ -1592,6 +1607,24 @@ mod tests {
         assert!(connection_proved_alive(Some(over), true, Some(over)));
         // Fallback entered but EOF before fallback grace -> not alive.
         assert!(!connection_proved_alive(Some(over), true, Some(under)));
+    }
+
+    #[test]
+    fn a_connection_claims_the_generation_it_stores() {
+        let counter = AtomicU64::new(0);
+        let first = claim_generation(&counter);
+        assert_eq!(counter.load(Ordering::SeqCst), first);
+        let second = claim_generation(&counter);
+        assert_eq!(counter.load(Ordering::SeqCst), second);
+        assert_ne!(first, second);
+        // The timer armed for the latest connection promotes: the claimed id and
+        // the stored id are the same, which is what the previous `fetch_add` got
+        // wrong by claiming the id before the increment.
+        assert!(should_promote(
+            counter.load(Ordering::SeqCst) == second,
+            HealthState::Connected,
+            HealthState::Connected
+        ));
     }
 
     #[test]

@@ -17,7 +17,7 @@ If the binding works only with mausVoice focused, global capture is blocked or n
 
 The Windows low-level keyboard hook used for global capture is torn down when the workstation sleeps or the session is locked. mausVoice installs a hidden top-level tool window that subscribes to `WM_POWERBROADCAST` and `WM_WTSSESSION_CHANGE`, and a native recovery episode re-registers the hook and reopens the held microphone when the machine comes back.
 
-One wake can arrive as three notifications, an APM resume, the display returning to on, and a session unlock, and they are folded into a single recovery within three seconds. Recovery also checks before it acts: a capture stream that survived the suspend is left open rather than being rebuilt, the microphone the user chose is the one that gets reopened, and the pill process is replaced only when it exited during the sleep.
+One wake can arrive as three notifications, an APM resume, the display returning to on, and a session unlock, and they are folded into a single recovery within three seconds. Recovery also checks before it acts: a capture stream that survived the suspend is left open rather than being rebuilt, the microphone the user chose is the one that gets reopened, and the pill process is replaced only when it exited after reaching its ready state.
 
 mausVoice writes one line per recovery step and a summary line for the whole recovery. The summary names each subsystem and its outcome, for example:
 

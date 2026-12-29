@@ -6006,7 +6006,7 @@ mod cpal_impl {
         use crate::platform::audio_stage::{AudioStartupStage, AudioStartupTrace};
         use crate::voice_activation::boundary::KEEP_ALL;
         use std::collections::HashSet;
-        use std::sync::atomic::Ordering;
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
 
@@ -6313,34 +6313,55 @@ mod cpal_impl {
             assert!(dead.age_of_stream() >= WARM_READY_GRACE);
         }
 
+        /// Delivers `block` repeatedly until the returned flag is set.
+        ///
+        /// The helper snapshots the delivered count when it starts, so a block
+        /// that arrives after that snapshot is what it counts. A writer that
+        /// sleeps once before a single block leaves the order to chance under a
+        /// loaded runner; a repeated delivery guarantees one lands after the
+        /// snapshot without the test proving the order by sleeping.
+        fn deliver_repeatedly(
+            sink: &Arc<StreamSink>,
+            block: &'static [f32],
+        ) -> (Arc<AtomicBool>, std::thread::JoinHandle<()>) {
+            let sink = Arc::clone(sink);
+            let stop = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&stop);
+            let writer = std::thread::spawn(move || {
+                while !flag.load(Ordering::Acquire) {
+                    sink.deliver(block);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            (stop, writer)
+        }
+
         #[test]
         fn a_callback_that_faulted_does_not_prove_delivery() {
             let clean = StreamSink::new(SinkMode::Discard);
-            let writer = Arc::clone(&clean);
-            let caller = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(10));
-                writer.deliver(&[0.1]);
-            });
+            let (stop, writer) = deliver_repeatedly(&clean, &[0.1]);
             assert!(LocalRecordingManager::warm_delivers_within(
                 &clean,
                 Duration::from_millis(200)
             ));
-            caller.join().unwrap();
+            stop.store(true, Ordering::Release);
+            writer.join().unwrap();
 
             // A valid prefix with an invalid tail moves the counter and kills
             // the stream in the same callback, so the increment alone is not
-            // proof that the device delivers.
+            // proof that the device delivers. The fault is raised before the
+            // counter moves again, so the assertion does not depend on the order
+            // of the two writes inside one callback.
             let faulted = StreamSink::new(SinkMode::Discard);
-            let writer = Arc::clone(&faulted);
-            let caller = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(10));
-                writer.deliver(&[0.1, f32::NAN]);
-            });
+            faulted.deliver(&[0.1, f32::NAN]);
+            assert!(faulted.fault_token().is_some());
+            let (stop, writer) = deliver_repeatedly(&faulted, &[0.1]);
             assert!(!LocalRecordingManager::warm_delivers_within(
                 &faulted,
                 Duration::from_millis(200)
             ));
-            caller.join().unwrap();
+            stop.store(true, Ordering::Release);
+            writer.join().unwrap();
         }
 
         #[test]

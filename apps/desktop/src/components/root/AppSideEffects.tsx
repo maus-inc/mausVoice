@@ -15,7 +15,6 @@ import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
 import { handleClipboardFallbackToastAction } from "../../actions/clipboard-fallback.actions";
 import { openAssistantModeSettings } from "../../actions/assistant-mode.actions";
 import { createGlossaryTerms } from "../../actions/dictionary.actions";
-import { pushPillPlacementToNative } from "../../actions/windows-sync.actions";
 import {
   canRunPostElevationInit,
   runStartupElevationPreflight,
@@ -52,6 +51,7 @@ import { useIntervalAsync, useKeyDownHandler } from "../../hooks/helper.hooks";
 import { useHotkeyFire } from "../../hooks/hotkey.hooks";
 import { useStreamWithSideEffects } from "../../hooks/stream.hooks";
 import { useDesktopRecovery } from "../../hooks/desktop-recovery.hooks";
+import { usePillPlacementSync } from "../../hooks/pill-placement.hooks";
 import { useTauriListen } from "../../hooks/tauri.hooks";
 import { useToastAction } from "../../hooks/toast.hooks";
 import { detectLocale } from "../../i18n";
@@ -80,7 +80,7 @@ import {
   ensurePillGeometry,
   setPillGeometry,
 } from "../../utils/composer.utils";
-import { getIsDevMode, isWindows } from "../../utils/env.utils";
+import { getIsDevMode } from "../../utils/env.utils";
 import {
   ADD_TO_DICTIONARY_HOTKEY,
   getStyleSwitchActionNamesForKey,
@@ -209,9 +209,7 @@ export const AppSideEffects = () => {
   const interactionFeedbackVolume = useAppStore(
     (state) => getMyUser(state)?.interactionFeedbackVolume ?? 0.35,
   );
-  const pillPlacement = useAppStore(
-    (state) => getMyUserPreferences(state)?.pillPlacement ?? "bottom",
-  );
+
   const keyPermAuthorized = useAppStore((state) =>
     isPermissionAuthorized(getRec(state.permissions, "accessibility")?.state),
   );
@@ -311,20 +309,8 @@ export const AppSideEffects = () => {
     void syncInteractionFeedbackVolume(interactionFeedbackVolume);
   }, [isMainWindow, interactionFeedbackVolume]);
 
-  // The native Windows pill starts bottom-anchored in its static cell, so the
-  // persisted pillPlacement must be pushed on mount AND on change. Without
-  // the mount push a "top" user sees the pill fall back to bottom after every
-  // restart until they toggle the setting again. Windows-only: the macOS
-  // overlay ignores placement and the GTK pill protocol has no placement
-  // message. Main-window-only for the same process-global reason as above.
-  useEffect(() => {
-    if (!isMainWindow || !isWindows()) return;
-    pushPillPlacementToNative(pillPlacement).catch((error: unknown) => {
-      getLogger().warning(
-        `Failed to push pill placement to native pill: ${error}`,
-      );
-    });
-  }, [isMainWindow, pillPlacement]);
+  // Main-window-only for the same process-global reason as the chime gate above.
+  usePillPlacementSync(isMainWindow);
 
   // Windows "Always run as administrator" pre-flight. Must stay ahead of
   // auth / Mixpanel / dashboard init — the gate in elevation.actions owns

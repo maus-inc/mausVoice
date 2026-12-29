@@ -48,6 +48,12 @@ pub const COALESCE_WINDOW: Duration = Duration::from_secs(3);
 /// grab failure. Three seconds covers the grace window plus a cold child spawn.
 pub const KEYBOARD_HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How many times an episode re-asks the hook when a session unlock arrives
+/// during the episode. Each re-check costs up to `KEYBOARD_HEALTH_TIMEOUT`, so
+/// the bound keeps a machine that keeps locking from holding the episode open
+/// while still letting the last lock be followed by a check.
+const MAX_KEYBOARD_RECHECKS: usize = 2;
+
 /// What woke the machine, as far as the native watcher can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResumeSignal {
@@ -341,20 +347,35 @@ fn run_episode_draining<E: RecoveryEffects>(
     // at this instant is read by the drain that follows, so it was seen. A signal
     // that arrives later either gets read by that drain, and acted on, or carries
     // an arrival time at or after this instant and is admitted as its own episode.
-    let mut rechecked = false;
+    let mut rechecks = 0;
     let checked_at = loop {
         let read_at = Instant::now();
         let late = drain();
         let unlocked = late.contains(&ResumeSignal::SessionUnlock);
         signals.extend(late);
-        if unlocked && !rechecked {
+        if !unlocked {
+            break read_at;
+        }
+        if rechecks < MAX_KEYBOARD_RECHECKS {
             log::info!(
                 "lifecycle: a session unlock arrived after the keyboard step; asking the hook again"
             );
             steps[0] = time_step("keyboard", || effects.recover_keyboard());
-            rechecked = true;
+            rechecks += 1;
             continue;
         }
+        // The session keeps locking, so no check can be the last word on the
+        // hook: the check this step reports predates the lock that just landed.
+        // Reporting it as ok would be the same false proof the re-check exists
+        // to prevent, and the loop needs a bound so a machine that keeps locking
+        // cannot hold the episode open.
+        steps[0] = StepReport {
+            subsystem: "keyboard",
+            outcome: StepOutcome::Failed(
+                "the session kept locking, so the hook could not be proven".into(),
+            ),
+            duration: steps[0].duration,
+        };
         break read_at;
     };
     let signals = dedupe_signals(&signals);
@@ -576,6 +597,7 @@ mod tests {
     use super::{
         dedupe_signals, run_episode, run_episode_draining, Admission, EpisodeStatus,
         EpisodeTracker, RecoveryEffects, ResumeSignal, StepOutcome, COALESCE_WINDOW,
+        MAX_KEYBOARD_RECHECKS,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -832,13 +854,21 @@ mod tests {
         }
     }
 
+    /// A drain that hands back each queued batch once, in order.
+    fn drain_once(batches: &[Vec<ResumeSignal>]) -> impl Fn() -> Vec<ResumeSignal> + '_ {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        move || {
+            let index = next.fetch_add(1, Ordering::SeqCst);
+            batches.get(index).cloned().unwrap_or_default()
+        }
+    }
+
     #[test]
     fn an_unlock_that_arrived_after_the_keyboard_step_asks_the_hook_again() {
         let before = Instant::now();
         let effects = RecheckEffects::default();
-        let report = run_episode_draining(&effects, 9, &[ResumeSignal::ApmResume], &|| {
-            vec![ResumeSignal::SessionUnlock]
-        });
+        let drain = drain_once(&[vec![ResumeSignal::SessionUnlock]]);
+        let report = run_episode_draining(&effects, 9, &[ResumeSignal::ApmResume], &drain);
 
         assert_eq!(effects.keyboard_calls.load(Ordering::SeqCst), 2);
         assert!(
@@ -854,6 +884,47 @@ mod tests {
             report.checked_at >= before,
             "the report names the instant the queue was last read"
         );
+    }
+
+    #[test]
+    fn an_unlock_that_arrived_during_the_recheck_asks_the_hook_again() {
+        // The second unlock lands while the first re-check runs, so the proof
+        // that re-check produced predates it. Folding it into the report as
+        // `keyboard=ok` is the false proof the drain exists to prevent.
+        let effects = RecheckEffects::default();
+        let drain = drain_once(&[
+            vec![ResumeSignal::SessionUnlock],
+            vec![ResumeSignal::SessionUnlock],
+        ]);
+        let report = run_episode_draining(&effects, 11, &[ResumeSignal::ApmResume], &drain);
+
+        assert_eq!(effects.keyboard_calls.load(Ordering::SeqCst), 3);
+        assert!(matches!(report.steps[0].outcome, StepOutcome::Ok(_)));
+        assert_eq!(report.status(), EpisodeStatus::Recovered);
+        assert_eq!(
+            report.signals,
+            vec![ResumeSignal::ApmResume, ResumeSignal::SessionUnlock],
+        );
+    }
+
+    #[test]
+    fn a_session_that_keeps_locking_is_not_reported_as_a_working_hook() {
+        // The bound keeps a machine that keeps locking from holding the episode
+        // open, and the step must not report a proof that a later lock
+        // invalidated.
+        let effects = RecheckEffects::default();
+        let drain = || vec![ResumeSignal::SessionUnlock];
+        let report = run_episode_draining(&effects, 12, &[ResumeSignal::ApmResume], &drain);
+
+        assert_eq!(
+            effects.keyboard_calls.load(Ordering::SeqCst),
+            1 + MAX_KEYBOARD_RECHECKS
+        );
+        match &report.steps[0].outcome {
+            StepOutcome::Failed(detail) => assert!(detail.contains("kept locking")),
+            other => panic!("expected a failed keyboard step, got {other:?}"),
+        }
+        assert_eq!(report.status(), EpisodeStatus::Degraded);
     }
 
     #[test]

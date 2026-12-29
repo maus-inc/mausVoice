@@ -45,6 +45,10 @@ allowlist, the checked-in ruleset copy and the assertion that reads it.
 
 A branch rename is a change to every place that names the branch as an input, not
 only to the ruleset. Search the workflow directory and `scripts/ci/rulesets/` for
-the old name before declaring the rename done, and treat a fallback ref that
-returns 404 as a defect that fails a required check for every pull request based
-on the renamed branch.
+the old name before declaring the rename done.
+
+A pull request based on the renamed branch reads its own base, so it can pass while
+the fallback is still stale. A pull request whose base is not on the allowlist reads
+the fallback instead, and a stale fallback fails its required check with no change
+in that pull request to blame. Update the fallback in the same change that renames
+the branch, and treat a fallback ref that returns 404 as that defect.

@@ -187,9 +187,48 @@ only thing the agent can improve is what the human produces with it. Two additio
   rules the procedure already had, so the procedure and the tool cannot drift without a
   test noticing.
 
-`.coderabbit.yaml` restricted `auto_review.base_branches` to `^main$` and the arena
-consolidation branch, so CodeRabbit reported "reviews are disabled for this base branch"
-on every pull request stacked on `0.1.6`. That list is maintained per stacking base (the
-consolidation entry arrived the same way), and review coverage on stacked work depends on
-it, so `^0\.1\.6$` joins it.
+The CodeRabbit base-branch list this work also needed is a separate decision, recorded
+in `docs/decisions/coderabbit-reviews-every-stacking-base.md`.
 
+
+## Second review round (2026-12-26)
+
+A CodeRabbit review of the merged version found five defects that the first two passes
+missed. Four of them are the same class as the earlier ones: a proof that does not prove
+what its name claims.
+
+- A restarted listener could never prove itself. `run_listener_thread` armed the grace
+  timer with the value `fetch_add` returned, which is the generation before the
+  increment, so `should_promote` never matched and the health machine stayed `Connected`
+  instead of reaching `HealthyGrab`. `await_proven_health` therefore reported a working
+  hook as failed on every resume. `claim_generation` returns the id it stores, and
+  `a_connection_claims_the_generation_it_stores` pins the contract on a local counter so
+  the test does not race the process-wide one.
+- An unlock that arrived while the re-check ran was still folded into the report as
+  `keyboard=ok`. The drain re-asks the hook up to `MAX_KEYBOARD_RECHECKS` times, and when
+  a lock still lands after the last check the step reports `failed` with "the session kept
+  locking". The bound keeps a machine that keeps locking from holding the episode open,
+  and the failed step makes the episode `degraded` rather than `recovered`.
+- A recovery proof that arrived while a take was recording was consumed and dropped. The
+  worker is `Unavailable(Microphone)` during the take, `capture_recovery_rearms` refuses
+  to act then, and consuming the generation left the proof unreachable once the take
+  ended, so voice activation stayed unavailable for the rest of the launch.
+  `capture_recovery_waits` leaves the count pending in exactly that case and every other
+  state still consumes it as it happens, which is what stops an older proof from clearing
+  a failure recorded after it.
+- A replacement pill started on its default placement. The placement effect ran on mount
+  and on a placement change, and a replaced child is neither. `usePillPlacementSync` adds
+  `pillResyncRevision` to the effect, which the recovery listener bumps when it sees a
+  replaced process, and its test covers mount, change, replacement and both skips.
+- The audio test that proves a faulted callback is not delivery ordered its writer with a
+  ten millisecond sleep, which a loaded runner can invert. It now delivers repeatedly
+  until the helper has seen a block, and raises the fault before the counter moves, so the
+  assertion no longer depends on the order of two writes inside one callback.
+
+One suggestion was refused. The review asked the keyboard step to skip a listener that
+health still reports healthy and restart it only when the evidence says it is dead. The
+step restarts on purpose. A session lock can stop the hook delivering while the child
+lives and the health machine still reports `HealthyGrab`, so the health answer is not
+evidence that the hook works, and one restart per episode is the cost this design
+accepts to avoid trusting it. The churn the earlier version had was several restarts per
+wake, which the coordinator already reduced to one.

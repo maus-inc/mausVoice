@@ -120,6 +120,21 @@ fn capture_recovery_rearms(
     state == VaState::Unavailable && reason == Some(UnavailableReason::Microphone) && !recording
 }
 
+/// Whether a newly seen recovery generation has to stay pending instead of being
+/// consumed.
+///
+/// Only a take that is still recording delays it: the machine is already in the
+/// one state a proof can clear, and the proof has to re-arm activation once the
+/// take ends. Every other state consumes the count as it happens, so an older
+/// proof can never clear a failure recorded after it.
+fn capture_recovery_waits(
+    state: VaState,
+    reason: Option<UnavailableReason>,
+    recording: bool,
+) -> bool {
+    recording && capture_recovery_rearms(state, reason, false)
+}
+
 /// Whether a quiet stream is worth asking the capture layer about. Unavailable
 /// already reports the fault, and a disabled worker is not listening, so both
 /// are excluded.
@@ -942,12 +957,18 @@ impl Worker {
         if generation == self.capture_recovery_seen {
             return;
         }
+        let state = self.machine.state();
+        let reason = self.machine.last_reason();
+        let recording = self.recorder.is_recording();
+        if capture_recovery_waits(state, reason, recording) {
+            // Left pending on purpose. A take that is still recording keeps the
+            // worker unavailable for reconciliation, so consuming the proof here
+            // would drop the only evidence that clears the microphone failure
+            // and leave the worker unavailable for the rest of the launch.
+            return;
+        }
         self.capture_recovery_seen = generation;
-        if !capture_recovery_rearms(
-            self.machine.state(),
-            self.machine.last_reason(),
-            self.recorder.is_recording(),
-        ) {
+        if !capture_recovery_rearms(state, reason, recording) {
             return;
         }
         log::info!("resume recovery proved the microphone works again; re-arming voice activation");
@@ -2267,6 +2288,31 @@ mod tests {
             false
         ));
         assert!(!capture_recovery_rearms(VaState::Armed, None, false));
+    }
+
+    #[test]
+    fn a_recovery_that_arrives_during_a_take_waits_for_it_to_end() {
+        // A take still recording is the one case where the proof is kept
+        // pending: consuming it would leave the worker unavailable for the rest
+        // of the launch, because only a new recovery re-arms it.
+        assert!(capture_recovery_waits(
+            VaState::Unavailable,
+            Some(UnavailableReason::Microphone),
+            true
+        ));
+        // Everywhere else the count is consumed as it happens, so an older
+        // proof cannot clear a failure recorded after it.
+        assert!(!capture_recovery_waits(
+            VaState::Unavailable,
+            Some(UnavailableReason::Microphone),
+            false
+        ));
+        assert!(!capture_recovery_waits(
+            VaState::Unavailable,
+            Some(UnavailableReason::Worker),
+            true
+        ));
+        assert!(!capture_recovery_waits(VaState::Armed, None, true));
     }
 
     #[test]
