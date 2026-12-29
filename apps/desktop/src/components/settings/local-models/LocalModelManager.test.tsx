@@ -94,6 +94,7 @@ const seed = ({
   modelSize = "tiny",
   statuses = {},
   downloads = {},
+  progress = 0.5,
   devices = [{ id: "cpu", name: "CPU", mode: "cpu" }],
   statusesLoaded = true,
   statusesError = null,
@@ -101,6 +102,7 @@ const seed = ({
   modelSize?: string;
   statuses?: Partial<Record<LocalWhisperModel, ReturnType<typeof status>>>;
   downloads?: Partial<Record<LocalWhisperModel, DownloadState>>;
+  progress?: number | null;
   devices?: Array<{ id: string; name: string; mode: "cpu" | "gpu" }>;
   statusesLoaded?: boolean;
   statusesError?: string | null;
@@ -127,7 +129,7 @@ const seed = ({
           status: state,
           bytesDownloaded: 100,
           totalBytes: 200,
-          progress: 0.5,
+          progress,
           error: state === "failed" ? "network down" : null,
         } as never;
       }
@@ -355,6 +357,28 @@ describe("LocalModelManager", () => {
     );
     expect(progress?.getAttribute("aria-valuenow")).toBe("50");
     expect(progress?.getAttribute("aria-valuetext")).toBe("50%");
+  });
+
+  it("draws an empty ring and says Starting before a fraction arrives", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({ downloads: { tiny: "running" }, progress: null });
+    ({ container, root } = await renderManager());
+
+    const progress = container.querySelector(
+      '[aria-label="Download progress for Whisper Tiny"]',
+    );
+    expect(progress?.getAttribute("aria-valuenow")).toBeNull();
+    expect(progress?.getAttribute("aria-valuetext")).toBe("Starting download");
+    expect(progress?.textContent).toContain("Starting");
+    const arcs = Array.from(progress?.querySelectorAll("circle") ?? []).filter(
+      (circle) => circle.getAttribute("stroke-dasharray") !== null,
+    );
+    expect(arcs).toHaveLength(1);
+    expect(arcs[0].getAttribute("stroke-dasharray")?.startsWith("0 ")).toBe(
+      true,
+    );
   });
 
   it("resumes a paused transfer", async () => {
