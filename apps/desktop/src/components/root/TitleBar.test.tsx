@@ -1383,6 +1383,9 @@ it("measures its own container when the host has no native window", async () => 
   try {
     await renderBar();
     expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
+    // The gap is the measurement density moves, so it is what proves the
+    // container read the bar and went compact.
+    expect(logoWordmarkGap()).toBe(COMPACT_LOGO_WORDMARK_GAP);
   } finally {
     Element.prototype.getBoundingClientRect = original;
   }
@@ -1483,13 +1486,15 @@ it("re-evaluates density when the window is resized", async () => {
   }) as never);
   windowMocks.outerSize.mockResolvedValue({ width: 1280, height: 800 });
   await renderBar();
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
+  expect(logoWordmarkGap()).toBe(LOGO_WORDMARK_GAP);
 
   windowMocks.outerSize.mockResolvedValue({ width: 560, height: 500 });
   await act(async () => {
     fireResize?.();
   });
-  expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
+  // The cell keeps its size at both densities, so the gap is the assertion that
+  // can tell the two apart.
+  expect(logoWordmarkGap()).toBe(COMPACT_LOGO_WORDMARK_GAP);
 });
 
 it("keeps the newest density when resize ticks resolve out of order", async () => {
@@ -1567,6 +1572,7 @@ it("compares against logical pixels, so a scaled display still compacts", async 
   );
   expect(pxOf(requireByLabel("Close"), "width")).toBe(CAPTION_CELL_SIZE);
   expect(getComputedStyle(wordmark!).display).not.toBe("none");
+  expect(logoWordmarkGap()).toBe(COMPACT_LOGO_WORDMARK_GAP);
 });
 
 it("keeps the roomy bar when the window size is not known yet", async () => {
