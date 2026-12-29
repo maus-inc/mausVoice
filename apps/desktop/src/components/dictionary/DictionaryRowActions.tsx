@@ -1,12 +1,10 @@
-import { Globe, Trash2 } from "lucide-react";
-import { IconButton } from "@mui/material";
-import { useIntl } from "react-intl";
-import { StatusTooltip } from "../common/StatusTooltip";
+import { Globe, Minus } from "lucide-react";
+import { IconButton, Tooltip } from "@mui/material";
+import { FormattedMessage, useIntl } from "react-intl";
 
 /**
  * Global terms are organization-managed. The disabled badge is the only
- * control those rows get, which keeps the right-click menu in lockstep with
- * the inline surface.
+ * control those rows get.
  */
 export const DictionaryRowActions = ({
   isGlobal,
@@ -21,13 +19,18 @@ export const DictionaryRowActions = ({
 
   if (isGlobal) {
     return (
-      <StatusTooltip
-        label={intl.formatMessage({
-          defaultMessage: "This term is managed by your organization.",
-        })}
+      <Tooltip
+        disableInteractive
+        title={
+          <FormattedMessage defaultMessage="This term is managed by your organization." />
+        }
       >
-        <Globe size={16} strokeWidth={1.9} aria-hidden />
-      </StatusTooltip>
+        <span>
+          <IconButton size="small" disabled>
+            <Globe size={16} strokeWidth={1.9} />
+          </IconButton>
+        </span>
+      </Tooltip>
     );
   }
 
@@ -44,7 +47,7 @@ export const DictionaryRowActions = ({
       }}
       size="small"
     >
-      <Trash2 size={16} strokeWidth={1.9} />
+      <Minus size={16} strokeWidth={1.9} />
     </IconButton>
   );
 };

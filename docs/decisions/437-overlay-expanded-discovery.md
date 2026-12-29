@@ -40,7 +40,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/dashboard/PermissionsDialog.tsx` | `Dialog:322` (jsx) |
 | `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | `ConfirmDialog:495` (jsx), `Dialog:657` (jsx) |
 | `apps/desktop/src/components/dictionary/DictionaryPage.tsx` | `AddTermDialog:236` (jsx) |
-| `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | `StatusTooltip:24` (jsx) |
+| `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | `Tooltip:22` (jsx) |
 | `apps/desktop/src/components/home/ActivityHeatmap.tsx` | `Tooltip:656` (jsx), `HeatmapTooltip:735` (jsx) |
 | `apps/desktop/src/components/home/GettingStartedList.tsx` | `Tooltip:62` (jsx) |
 | `apps/desktop/src/components/home/HomeAnalyticsGrid.tsx` | `Tooltip:165` (jsx) |
@@ -62,7 +62,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/AIPostProcessingDialog.tsx` | `Dialog:134` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionConfiguration.tsx` | `Select:856` (jsx), `Select:906` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | `Dialog:27` (jsx) |
-| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1181` (jsx), `OpenRouterModelPicker:1213` (jsx), `OllamaModelPicker:1227` (jsx), `GenericModelPicker:1247` (jsx), `Autocomplete:1324` (jsx), `Tooltip:1407` (jsx), `Dialog:2340` (jsx) |
+| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1181` (jsx), `OpenRouterModelPicker:1213` (jsx), `OllamaModelPicker:1227` (jsx), `GenericModelPicker:1247` (jsx), `Autocomplete:1324` (jsx), `Tooltip:1407` (jsx), `Dialog:2346` (jsx) |
 | `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | `Dialog:121` (jsx), `Select:144` (jsx), `Select:208` (jsx), `Select:430` (jsx), `Select:473` (jsx) |
 | `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:72` (jsx) |
 | `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:46` (jsx) |

@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-import {
-  openContextMenu,
-  menuLabels,
-} from "../../../test/helpers/context-menu";
+import { menuLabels } from "../../../test/helpers/context-menu";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, StrictMode } from "react";
 import { act } from "react";
@@ -62,6 +59,7 @@ describe("DictionaryRow context menu", () => {
   beforeEach(() => {
     resetState();
     seedRow();
+    termMocks.deleteTerm.mockClear();
     container = document.createElement("div");
     document.body.appendChild(container);
   });
@@ -75,7 +73,7 @@ describe("DictionaryRow context menu", () => {
     resetState();
   });
 
-  const openMenu = async () => {
+  const renderRow = async (withProvider = false) => {
     const mounted = createRoot(container);
     root = mounted;
     await act(async () => {
@@ -83,47 +81,47 @@ describe("DictionaryRow context menu", () => {
         createElement(
           StrictMode,
           null,
-          createElement(DictionaryRow, { id: "term-1" }),
+          withProvider
+            ? createElement(
+                ContextMenuProvider,
+                null,
+                createElement(DictionaryRow, { id: "term-1" }),
+              )
+            : createElement(DictionaryRow, { id: "term-1" }),
         ),
       );
     });
-    return openContextMenu(container);
   };
 
-  it("opens a context menu with only Delete (inline editing has no modal edit entry point)", async () => {
-    const menu = await openMenu();
-    expect(menu).not.toBeNull();
-    expect(menu?.getAttribute("aria-label")).toBe("Context menu");
-    // Dictionary rows are inline-editable, so there is no separate "Edit"
-    // context-menu action; only the destructive Delete is surfaced.
-    expect(menuLabels(menu)).toEqual(["Delete"]);
-  });
+  it("shows no context menu on the row and does not delete the term", async () => {
+    await renderRow();
 
-  it("does not expose Delete for an organization-managed term", async () => {
-    produceAppState((draft) => {
-      draft.termById["term-1"].isGlobal = true;
+    const row = container.querySelector<HTMLElement>(
+      '[data-dictionary-row="term-1"]',
+    );
+    if (!row) throw new Error("DictionaryRow rendered no row element");
+    act(() => {
+      row.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 50,
+          clientY: 50,
+        }),
+      );
     });
 
-    const menu = await openMenu();
-    expect(menu).toBeNull();
+    // Rows have no right-click menu of their own: removal is only the
+    // inline minus button. The old row handler opened a Delete menu here.
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(termMocks.deleteTerm).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('[data-dictionary-row="term-1"]'),
+    ).not.toBeNull();
   });
 
   it("routes editable fields to the provider clipboard menu instead of Delete", async () => {
-    const mounted = createRoot(container);
-    root = mounted;
-    await act(async () => {
-      mounted.render(
-        createElement(
-          StrictMode,
-          null,
-          createElement(
-            ContextMenuProvider,
-            null,
-            createElement(DictionaryRow, { id: "term-1" }),
-          ),
-        ),
-      );
-    });
+    await renderRow(true);
 
     const input = container.querySelector<HTMLInputElement>("input");
     if (!input) throw new Error("DictionaryRow rendered no editable input");
@@ -138,31 +136,10 @@ describe("DictionaryRow context menu", () => {
       input.dispatchEvent(event);
     });
 
-    const clipboardMenu = document.querySelector<HTMLElement>('[role="menu"]');
-    expect(clipboardMenu?.getAttribute("aria-label")).toBe("Context menu");
-    const labels = menuLabels(clipboardMenu);
+    const labels = menuLabels(document.querySelector('[role="menu"]'));
     expect(event.defaultPrevented).toBe(true);
     expect(labels.some((label) => label.startsWith("Copy"))).toBe(true);
     expect(labels.some((label) => label.startsWith("Paste"))).toBe(true);
     expect(labels).not.toContain("Delete");
-  });
-
-  it("deletes the term when the Delete item is clicked", async () => {
-    const menu = await openMenu();
-    const deleteItem = Array.from(
-      menu?.querySelectorAll('[role="menuitem"]') ?? [],
-    ).find((el) => el.textContent === "Delete") as HTMLElement | undefined;
-    expect(deleteItem).toBeTruthy();
-
-    await act(async () => {
-      deleteItem?.click();
-    });
-
-    const repo = await import("../../repos");
-    expect(repo.getTermRepo().deleteTerm).toHaveBeenCalledWith(
-      "term-1",
-      expect.any(Object),
-    );
-    expect(document.querySelector('[role="menu"]')).toBeNull();
   });
 });

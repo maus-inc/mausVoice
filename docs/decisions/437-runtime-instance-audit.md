@@ -91,6 +91,17 @@ measurements and the exact gap are at the end.
 | 19 | `styles-add` | menu "Add Style" | Styles > Add Style | [dark before](../assets/437-runtime-audit/styles-add-dark-before.png) [dark after](../assets/437-runtime-audit/styles-add-dark-after.png) | [light before](../assets/437-runtime-audit/styles-add-light-before.png) [light after](../assets/437-runtime-audit/styles-add-light-after.png) | 6712px (0.86%) / 6564px (0.84%) |
 | 20 | `ai-provider` | dialog "AI post processing" | Settings > AI and models > Add API key | [dark before](../assets/437-runtime-audit/ai-provider-dark-before.png) [dark after](../assets/437-runtime-audit/ai-provider-dark-after.png) | [light before](../assets/437-runtime-audit/ai-provider-light-before.png) [light after](../assets/437-runtime-audit/ai-provider-light-after.png) | 40px (0.01%) / 1668px (0.21%) |
 
+Base correction, 2026-12-26. The merge of `0.1.6` at `50ffe2ea` brings
+`c6578ac7b desktop: remove dictionary row right-click delete menu` and
+`faa678f64 desktop: replace dictionary row trash icon with minus`. Row 17 is
+therefore a surface the base removed, and its frames stay as the base-versus-head
+comparison at the head they were taken rather than as a description of the merged
+tree. At that head the delete control is the Minus button in
+`apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` named
+`Delete dictionary item {term}`, and `handleDelete` still writes without a
+confirmation step, so row 22 keeps its recorded result.
+
+
 ## Core interaction results
 
 | # | Instance | Escape closes | Focus returns to | Surfaces left open | Notes |

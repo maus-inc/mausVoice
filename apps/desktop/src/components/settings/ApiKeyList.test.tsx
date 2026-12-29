@@ -1188,6 +1188,33 @@ describe("ApiKeyList", () => {
     expect(getComputedStyle(message).flexBasis).toBe("120px");
   });
 
+  it("keeps the hover surface inside the card's gutter on the actions side", async () => {
+    seedApiKeys([groqKey, openRouterKey]);
+    await renderList("post-processing", "key-groq");
+
+    // The hover highlight is the selection region's own box, so where that
+    // box ends is where the highlight ends. It outdents into the card's
+    // padding on the left, top and bottom so the name still starts on the
+    // card's content edge; on the right its neighbour is the actions column
+    // rather than card padding, so a negative margin there pushed the
+    // highlight across the row gap and left it sitting on the Test button.
+    // jsdom paints nothing, so the assertion is on the box the background
+    // fills rather than on the pixels.
+    // Theme spacing arrives as `calc(-1 * var(--app-spacing))`, so the edges
+    // are read for their sign rather than parsed as pixels.
+    const outdented = (value: string): boolean => {
+      const trimmed = value.trim();
+      return trimmed.startsWith("calc(-") || trimmed.startsWith("-");
+    };
+
+    const region = metaButton("Groq key");
+    const style = getComputedStyle(region);
+    expect(outdented(style.marginLeft)).toBe(true);
+    expect(outdented(style.marginTop)).toBe(true);
+    expect(outdented(style.marginBottom)).toBe(true);
+    expect(outdented(style.marginRight)).toBe(false);
+  });
+
   it("exposes selection state on the selection region via aria-pressed", async () => {
     seedApiKeys([groqKey, openRouterKey]);
     await renderList("post-processing", "key-groq");
