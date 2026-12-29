@@ -20,6 +20,13 @@ export const duration = {
 } as const;
 
 /**
+ * The pause the platform leaves before it shows a caption tooltip. Kept apart
+ * from `duration` because it gates a delayed reveal rather than an animation,
+ * so reduced motion does not shorten it.
+ */
+export const tooltipOpenDelayMs = 500;
+
+/**
  * Builds a CSS `transition` declaration from the shared duration and easing
  * tokens (`cssTransition("opacity")` -> `"opacity 150ms cubic-bezier(…)"`), so
  * product surfaces never hardcode `150ms` or `ease` inline. Defaults to the

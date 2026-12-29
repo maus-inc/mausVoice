@@ -202,47 +202,68 @@ export const accent = {
 } as const;
 
 /**
- * Resting glyph colour for the caption cluster.
+ * Glyph colour for the caption cluster, at rest and under the pointer.
  *
- * The glyph is dimmer at rest than body text, and the button it sits in is dimmer
- * too. Hover and press both bring the button back to full, so the cluster reads
- * as three peers at every step of the pointer's journey.
+ * Resting is dimmer than body text so the cluster does not compete with the
+ * window content, and the hover step to full carries the "this is the target
+ * under your pointer" signal. The unfocused window dims the whole cluster on
+ * the wrapper, so these two values stay free of any extra per-button opacity.
  */
 export const captionButtonGlyph = {
-  light: "rgba(0, 0, 0, 0.7)",
-  dark: "rgba(255, 255, 255, 0.8)",
+  light: "rgba(0, 0, 0, 0.72)",
+  dark: "rgba(255, 255, 255, 0.86)",
+} as const;
+
+export const captionButtonGlyphHover = {
+  light: "rgba(0, 0, 0, 0.92)",
+  dark: "#FFFFFF",
 } as const;
 
 /**
  * Caption-button hover fill, and the pressed fill behind it.
  *
- * Close is tinted exactly like minimize and maximize. That is deliberate and
- * not an oversight. In Windows and Linux a custom close button that paints
- * itself red advertises a destructive action, and this window intercepts
- * `CloseRequested` to hide to tray, so nothing is discarded. A neutral wash
- * keeps the cluster reading as three peers. `error.main` stays reserved for
- * actions that actually destroy data.
+ * Minimize and maximize share a neutral wash: they change window state that is
+ * one click away from being reversed. Close carries the red native Windows and
+ * Linux use, because that is the affordance a person already knows for the
+ * window's X, and matching the platform is more honest than inventing a
+ * neutral hover for a control the OS paints red.
+ *
+ * The red is a pointer affordance, not a warning. This window intercepts
+ * `CloseRequested` and hides to the tray, so nothing is discarded, and the
+ * glyph stays white on the fill so the control still reads as the X rather
+ * than as an alarm. `error.main` remains reserved for actions that destroy
+ * data.
  */
 export const captionButtonHover = {
-  light: "rgba(0, 0, 0, 0.05)",
+  light: "rgba(0, 0, 0, 0.06)",
   dark: "rgba(255, 255, 255, 0.1)",
 } as const;
 
 export const captionButtonActive = {
   light: "rgba(0, 0, 0, 0.12)",
-  dark: "rgba(255, 255, 255, 0.22)",
+  dark: "rgba(255, 255, 255, 0.16)",
 } as const;
 
 /**
- * Resting opacity of each caption button, cleared by hover and press.
+ * Close hover and press fills.
  *
- * Windows dims unfocused chrome rather than removing it, and a cluster that
- * vanished would take the only visible cue that the window has controls. This is
- * the per-button rest value and it is only half the story: the cluster's focus
- * dim is applied once on the wrapper, so the two multiply and a hovered button
- * on an unfocused window still renders dimmed.
+ * `#A20905` is measured from the approved Windows caption reference. Light mode
+ * uses the lighter native Windows red so the white glyph keeps its contrast
+ * against a bright bar. Press darkens rather than brightens, because a press
+ * should read as the same colour pushed down, not as a second state.
  */
-export const captionButtonRestOpacity = 0.8;
+export const captionCloseHover = {
+  light: "#C42B1C",
+  dark: "#A20905",
+} as const;
+
+export const captionCloseActive = {
+  light: "#B12704",
+  dark: "#8A0704",
+} as const;
+
+/** Glyph colour on top of `captionCloseHover`. */
+export const captionCloseGlyph = "#FFFFFF";
 
 /**
  * The window wash, shared by the title bar and the navigation rail.
