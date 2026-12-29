@@ -402,7 +402,11 @@ describe("LocalModelManager", () => {
     });
     seed({
       statuses: {
-        tiny: status("tiny", { downloaded: true, checked: false }),
+        tiny: status("tiny", {
+          downloaded: true,
+          checked: false,
+          valid: false,
+        }),
         base: status("base", { downloaded: true, checked: true, valid: true }),
       },
     });
