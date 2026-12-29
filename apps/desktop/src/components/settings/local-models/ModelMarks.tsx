@@ -1,4 +1,3 @@
-import { Box, type SxProps, type Theme } from "@mui/material";
 import type { SVGProps } from "react";
 import { PROVIDER_LOGOS } from "../../common/provider-logos/ProviderLogos";
 import type { LocalModelFamily } from "../../../utils/local-transcription.utils";
@@ -40,26 +39,21 @@ const FAMILY_MARK: Record<
   sensevoice: null,
 };
 
-const markSlotSx: SxProps<Theme> = {
-  width: 30,
-  height: 30,
-  flexShrink: 0,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  color: "text.primary",
-};
-
 /**
  * The identity slot at the head of a catalogue row. Decoration only: the model
  * name beside it is the accessible identifier, so a missing mark costs nothing
  * to a screen reader and the row does not depend on artwork to be understood.
  */
-export const ModelMark = ({ family }: { family: LocalModelFamily }) => {
+export const ModelMark = ({
+  family,
+  size,
+}: {
+  family: LocalModelFamily;
+  size: number;
+}) => {
   const Mark = FAMILY_MARK[family];
-  return (
-    <Box component="span" aria-hidden="true" sx={markSlotSx}>
-      {Mark ? <Mark width={28} height={28} /> : null}
-    </Box>
-  );
+  if (!Mark) {
+    return null;
+  }
+  return <Mark width={size} height={size} aria-hidden focusable="false" />;
 };

@@ -467,8 +467,12 @@ const applyTransferControl = async (
       });
       return;
     }
-    await sidecarManager.cancelModelDownload({ model, preferGpu });
+    // Ownership has to end before the request leaves: a progress or failure
+    // snapshot that lands while the cancel is in flight would otherwise still
+    // be applied, so a cancelled transfer could record a failure or revive its
+    // own progress bar.
     activeDownloadAttempts.delete(model);
+    await sidecarManager.cancelModelDownload({ model, preferGpu });
   } catch (error) {
     showErrorSnackbar(
       `Unable to ${control} download for '${model}': ${toErrorMessage(error)}`,

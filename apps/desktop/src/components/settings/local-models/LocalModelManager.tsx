@@ -1,5 +1,5 @@
 import { Alert, Button, Stack } from "@mui/material";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   cancelLocalTranscriptionModelDownload,
@@ -16,6 +16,7 @@ import { setPreferredTranscriptionDevice } from "../../../actions/user.actions";
 import {
   isLocalTranscriptionModelSelectable,
   type LocalTranscriptionModelManagementState,
+  type LocalTranscriptionModelStatusMap,
   type SettingsTranscriptionState,
 } from "../../../state/settings.state";
 import { useAppStore } from "../../../store";
@@ -27,7 +28,6 @@ import {
   getHardwareSummary,
   getModelFit,
   getRecommendedModel,
-  getUsableGpu,
 } from "../../../utils/model-recommendation.utils";
 import {
   normalizeLocalWhisperModel,
@@ -68,23 +68,32 @@ const resolveDeviceSelectValue = (
  * selectable by hand so it can be validated, but falling back to one would
  * validate it, reset the other candidate to unchecked, and let the next pass
  * pick that one again.
+ *
+ * The effect watches the two values that can change its mind rather than the
+ * whole transcription slice, so a device switch or a download tick does not
+ * start another scan, and the in-flight flag keeps a status read that arrives
+ * mid-scan from starting a second one on top of it.
  */
 const useValidModelFallback = (
-  transcription: SettingsTranscriptionState,
-  activeModel: LocalWhisperModel,
+  selectable: boolean,
   statusesLoaded: boolean,
+  statuses: LocalTranscriptionModelStatusMap,
 ): void => {
+  const scanInFlight = useRef(false);
+
   useEffect(() => {
-    if (!statusesLoaded) {
+    if (!statusesLoaded || selectable || scanInFlight.current) {
       return;
     }
-    if (isLocalTranscriptionModelSelectable(transcription, activeModel)) {
-      return;
-    }
-    selectValidLocalTranscriptionFallbackModel().catch((error) => {
-      console.error("Local transcription model fallback failed", error);
-    });
-  }, [transcription, statusesLoaded, activeModel]);
+    scanInFlight.current = true;
+    selectValidLocalTranscriptionFallbackModel()
+      .catch((error) => {
+        console.error("Local transcription model fallback failed", error);
+      })
+      .finally(() => {
+        scanInFlight.current = false;
+      });
+  }, [selectable, statusesLoaded, statuses]);
 };
 
 type ModelActions = {
@@ -125,8 +134,6 @@ const ModelCatalogueList = ({
   capabilities,
   recommendedModel,
   compact,
-  gpuAvailable,
-  gpuSelected,
   actions,
 }: {
   entries: LocalModelCatalogueEntry[];
@@ -135,11 +142,9 @@ const ModelCatalogueList = ({
   capabilities: SystemCapabilities | null;
   recommendedModel: LocalWhisperModel | null;
   compact: boolean;
-  gpuAvailable: boolean;
-  gpuSelected: boolean;
   actions: ModelActions;
 }) => (
-  <Stack spacing={1.25} sx={{ width: "100%", minWidth: 0 }}>
+  <Stack spacing="10px" sx={{ width: "100%", minWidth: 0 }}>
     {entries.map((entry) => {
       const active = entry.id === activeModel;
       return (
@@ -154,12 +159,9 @@ const ModelCatalogueList = ({
             statusesLoaded: management.modelStatusesLoaded,
             active,
           })}
-          active={active}
           fit={capabilities ? getModelFit(capabilities, entry.id) : null}
           recommended={entry.id === recommendedModel}
           compact={compact}
-          gpuAvailable={gpuAvailable}
-          gpuSelected={gpuSelected}
           {...actions}
         />
       );
@@ -225,10 +227,6 @@ export const LocalModelManager = ({
 
   const activeModel = normalizeLocalWhisperModel(transcription.modelSize);
   const deviceValue = resolveDeviceSelectValue(transcription);
-  const gpuAvailable = getUsableGpu(capabilities) != null;
-  const gpuSelected =
-    transcription.availableDevices.find((device) => device.id === deviceValue)
-      ?.mode === "gpu";
 
   useEffect(() => {
     void refreshLocalTranscriptionDevices();
@@ -239,9 +237,9 @@ export const LocalModelManager = ({
   }, [transcription.device, activeModel]);
 
   useValidModelFallback(
-    transcription,
-    activeModel,
+    isLocalTranscriptionModelSelectable(transcription, activeModel),
     management.modelStatusesLoaded,
+    management.modelStatuses,
   );
 
   const handleDeviceChange = useCallback((device: string) => {
@@ -304,8 +302,6 @@ export const LocalModelManager = ({
           capabilities={capabilities}
           recommendedModel={recommendedModel}
           compact={compact}
-          gpuAvailable={gpuAvailable}
-          gpuSelected={gpuSelected}
           actions={actions}
         />
       )}

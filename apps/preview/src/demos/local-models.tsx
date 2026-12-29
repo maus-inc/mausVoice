@@ -63,7 +63,6 @@ const PRESENTATIONS: Array<{
   label: string;
   entry: LocalModelCatalogueEntry;
   presentation: LocalModelPresentation;
-  active?: boolean;
   fit?: ModelFit | null;
   recommended?: boolean;
 }> = [
@@ -71,7 +70,6 @@ const PRESENTATIONS: Array<{
     label: "ready · selected",
     entry: entry("tiny"),
     presentation: { kind: "ready", active: true },
-    active: true,
     recommended: false,
   },
   {
@@ -120,12 +118,12 @@ const PRESENTATIONS: Array<{
     fit: { level: "discouraged", tierGap: -2 },
   },
   {
-    label: "not checked yet",
+    label: "not checked",
     entry: entry("sense-voice"),
     presentation: { kind: "unchecked" },
   },
   {
-    label: "checking status",
+    label: "checking",
     entry: entry("parakeet-ctc-0.6b"),
     presentation: { kind: "unknown" },
   },
@@ -143,12 +141,9 @@ const RowFixture = ({
   <ModelRow
     entry={item.entry}
     presentation={item.presentation}
-    active={item.active ?? false}
     fit={item.fit ?? null}
     recommended={item.recommended ?? false}
     compact={compact}
-    gpuAvailable
-    gpuSelected
     onSelect={noop}
     onDownload={noop}
     onPause={noop}
@@ -175,7 +170,7 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
         overflow: "hidden",
       })}
     >
-      <Stack spacing={2} sx={{ px: 3, pt: 3 }}>
+      <Stack spacing={2} sx={{ px: 5, pt: 5 }}>
         <ModelCatalogueHeader
           search={search}
           onSearchChange={setSearch}
@@ -188,7 +183,7 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
           matchCount={entries.length}
           totalCount={LOCAL_MODEL_CATALOGUE.length}
         />
-        <Stack spacing={1.25}>
+        <Stack spacing="6px">
           {entries.map((item) => (
             <RowFixture
               key={item.id}
@@ -200,7 +195,6 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
                   item.id === "tiny"
                     ? { kind: "ready", active: true }
                     : { kind: "not-installed" },
-                active: item.id === "tiny",
               }}
             />
           ))}

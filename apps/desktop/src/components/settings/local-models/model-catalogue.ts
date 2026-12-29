@@ -158,9 +158,12 @@ export const getModelAcceleration = (
 };
 
 /**
- * Matches the query against every fact a row shows. The fields are formatted
- * with the active locale, so a translated product name or language list is
- * searchable too, and nothing about model state is touched.
+ * Matches the query against every fact a row can state: the name and purpose it
+ * prints, the size it prints in the transfer column, and the runtime and
+ * language facts it no longer prints but still stands behind, so a search for
+ * `onnx` or `77` finds the models it names. The fields are formatted with the
+ * active locale, so a translated name or a localised size is searchable too,
+ * and nothing about model state is touched.
  */
 export const filterModelCatalogue = (
   entries: LocalModelCatalogueEntry[],
@@ -177,6 +180,7 @@ export const filterModelCatalogue = (
       entry.id,
       entry.familyLabel,
       entry.runtimeLabel,
+      formatModelSize(entry.size, intl),
       intl.formatMessage(entry.name),
       intl.formatMessage(entry.description),
       intl.formatMessage(entry.languages),

@@ -1,34 +1,41 @@
 import {
   Box,
-  Divider,
   FormControl,
   MenuItem,
   Select,
   Stack,
   Typography,
 } from "@mui/material";
-import { Cpu, MemoryStick, Monitor } from "lucide-react";
+import { Cpu, Gpu, MemoryStick } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { LocalSidecarDevice } from "../../../sidecars";
-import { settingGlyphProps } from "../setting-row-chassis";
 import type { HardwareSummary as HardwareValues } from "../../../utils/model-recommendation.utils";
+
+const FACT_GLYPH_SIZE = 15;
 
 const HardwareFact = ({
   icon,
+  struck = false,
   children,
 }: {
   icon: React.ReactNode;
+  struck?: boolean;
   children: React.ReactNode;
 }) => (
   <Stack
     direction="row"
-    spacing={0.5}
+    spacing="6px"
     sx={{ alignItems: "center", color: "text.secondary", minWidth: 0 }}
   >
     {icon}
     <Typography
       variant="caption"
-      sx={{ color: "inherit", whiteSpace: "nowrap" }}
+      sx={{
+        color: "inherit",
+        fontSize: 13,
+        whiteSpace: "nowrap",
+        textDecoration: struck ? "line-through" : undefined,
+      }}
     >
       {children}
     </Typography>
@@ -45,13 +52,20 @@ export type HardwareSummaryProps = {
   devicesLoading: boolean;
   device: string;
   onDeviceChange: (device: string) => void;
+  /** Rendered at the end of the facts line, where a row count or a link goes. */
+  trailing?: React.ReactNode;
 };
 
 /**
- * The detected machine, and the one control that overrides which device runs a
+ * The detected machine, and the control that overrides which device runs a
  * model. The values are the real ones `SystemCapabilities` returned; loading and
  * unavailable are separate states, and an answered machine with no compatible
- * adapter says so rather than leaving the slot empty.
+ * adapter says so in the same line, struck through so it reads as a capability
+ * this machine does not have rather than a value it does.
+ *
+ * The device picker appears only when there is a choice to make. One device is
+ * not a decision, and a select that cannot change anything is a control that
+ * reports a non-choice.
  */
 export const HardwareSummary = ({
   summary,
@@ -60,6 +74,7 @@ export const HardwareSummary = ({
   devicesLoading,
   device,
   onDeviceChange,
+  trailing,
 }: HardwareSummaryProps) => {
   const intl = useIntl();
 
@@ -71,31 +86,35 @@ export const HardwareSummary = ({
         useFlexGap
         sx={{
           alignItems: "center",
-          flexWrap: "wrap",
+          flexWrap: "nowrap",
+          overflow: "hidden",
           color: "text.secondary",
         }}
         aria-live="polite"
       >
         {loading && (
-          <Typography variant="caption" sx={{ color: "inherit" }}>
+          <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
             <FormattedMessage defaultMessage="Reading this device..." />
           </Typography>
         )}
         {!loading && !summary && (
-          <Typography variant="caption" sx={{ color: "inherit" }}>
+          <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
             <FormattedMessage defaultMessage="Device details unavailable" />
           </Typography>
         )}
         {summary && (
           <>
-            <Typography variant="caption" sx={{ color: "inherit" }}>
+            <Typography
+              variant="caption"
+              sx={{ color: "inherit", fontSize: 13, whiteSpace: "nowrap" }}
+            >
               <FormattedMessage defaultMessage="This device:" />
             </Typography>
             <HardwareFact
               icon={
                 <MemoryStick
-                  {...settingGlyphProps}
-                  size={14}
+                  size={FACT_GLYPH_SIZE}
+                  strokeWidth={1.9}
                   aria-hidden="true"
                 />
               }
@@ -108,7 +127,11 @@ export const HardwareSummary = ({
             {summary.cpuCores > 0 && (
               <HardwareFact
                 icon={
-                  <Cpu {...settingGlyphProps} size={14} aria-hidden="true" />
+                  <Cpu
+                    size={FACT_GLYPH_SIZE}
+                    strokeWidth={1.9}
+                    aria-hidden="true"
+                  />
                 }
               >
                 {intl.formatMessage(
@@ -121,8 +144,13 @@ export const HardwareSummary = ({
               </HardwareFact>
             )}
             <HardwareFact
+              struck={!summary.gpu}
               icon={
-                <Monitor {...settingGlyphProps} size={14} aria-hidden="true" />
+                <Gpu
+                  size={FACT_GLYPH_SIZE}
+                  strokeWidth={1.9}
+                  aria-hidden="true"
+                />
               }
             >
               {summary.gpu ? (
@@ -134,55 +162,61 @@ export const HardwareSummary = ({
           </>
         )}
 
-        {devices.length > 0 && (
-          <>
-            <Divider
-              orientation="vertical"
-              flexItem
-              sx={{ alignSelf: "center", height: 16 }}
-            />
-            <FormControl size="small" sx={{ minWidth: 0 }}>
-              <Select
-                value={device}
-                onChange={(event) => onDeviceChange(String(event.target.value))}
-                disabled={devicesLoading}
-                inputProps={{
-                  "aria-label": intl.formatMessage({
-                    defaultMessage: "Processing device",
-                  }),
-                }}
-                sx={{
-                  typography: "body2",
-                  bgcolor: "transparent",
-                  "& .MuiSelect-select": { py: 0.5, pl: 1 },
-                  "& .MuiOutlinedInput-notchedOutline": { borderRadius: 1 },
-                  "& .MuiSelect-icon": { right: 6 },
-                }}
-              >
-                {devices.map((item) => (
-                  <MenuItem key={item.id} value={item.id}>
-                    {`${item.name} (${deviceModeLabel(item)})`}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-          </>
+        {devices.length > 1 && (
+          <FormControl size="small" sx={{ minWidth: 0 }}>
+            <Select
+              value={device}
+              onChange={(event) => onDeviceChange(String(event.target.value))}
+              disabled={devicesLoading}
+              renderValue={(selected) => {
+                const chosen = devices.find((item) => item.id === selected);
+                return chosen ? deviceModeLabel(chosen) : "";
+              }}
+              inputProps={{
+                "aria-label": intl.formatMessage({
+                  defaultMessage: "Processing device",
+                }),
+              }}
+              sx={{
+                typography: "caption",
+                fontSize: 13,
+                bgcolor: "transparent",
+                height: 28,
+                "& .MuiSelect-select": { py: 0.25, pl: 1 },
+                "& .MuiOutlinedInput-notchedOutline": {
+                  borderRadius: 999,
+                  borderColor: "text.disabled",
+                },
+                "& .MuiSelect-icon": { right: 6 },
+              }}
+            >
+              {devices.map((item) => (
+                <MenuItem key={item.id} value={item.id}>
+                  {`${item.name} (${deviceModeLabel(item)})`}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
         )}
         {devicesLoading && devices.length === 0 && (
-          <Typography variant="caption" sx={{ color: "inherit" }}>
+          <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
             <FormattedMessage defaultMessage="Loading devices..." />
           </Typography>
         )}
         {!devicesLoading && devices.length === 0 && (
-          <Typography variant="caption" sx={{ color: "inherit" }}>
+          <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
             <FormattedMessage defaultMessage="Device list unavailable" />
           </Typography>
         )}
+        {trailing}
       </Stack>
 
       {summary?.gpu && (
         <Box>
-          <Typography variant="caption" sx={{ color: "text.secondary" }}>
+          <Typography
+            variant="caption"
+            sx={{ color: "text.secondary", fontSize: 13 }}
+          >
             <FormattedMessage defaultMessage="Whisper can use the GPU. Parakeet, Canary and SenseVoice run on the CPU." />
           </Typography>
         </Box>

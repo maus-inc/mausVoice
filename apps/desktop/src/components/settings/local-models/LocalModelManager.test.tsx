@@ -259,11 +259,16 @@ describe("LocalModelManager", () => {
     expect(container.textContent).toContain("Whisper Large v3");
   });
 
-  it("states what each model runs on and how the two ranks compare", async () => {
-    expect(container.textContent).toContain("ONNX Runtime");
-    expect(container.textContent).toContain("sherpa-onnx");
-    expect(container.textContent).toContain("whisper.cpp (GGML)");
-    expect(container.textContent).toContain("Multilingual");
+  it("finds models by the runtime they run on, and ranks the two columns", async () => {
+    const input = container.querySelector('input[type="search"]');
+    expect(input).not.toBeNull();
+
+    await typeInto(input as HTMLInputElement, "sherpa-onnx");
+    expect(container.textContent).toContain("1 of 10 models");
+    expect(container.textContent).toContain("SenseVoice");
+
+    await typeInto(input as HTMLInputElement, "onnx runtime");
+    expect(container.textContent).toContain("3 of 10 models");
 
     const speed = container.querySelector('[aria-label^="Speed:"]');
     const accuracy = container.querySelector('[aria-label^="Accuracy:"]');
@@ -324,7 +329,7 @@ describe("LocalModelManager", () => {
     });
     ({ container, root } = await renderManager());
 
-    expect(container.textContent).toContain("Not checked yet.");
+    expect(container.textContent).toContain("Not checked");
     expect(buttonLabelled(container, "Use Whisper Base")).toBeDefined();
     // An unchecked install can still be removed without validating it first.
     expect(buttonLabelled(container, "Delete Whisper Base")).toBeDefined();
@@ -337,17 +342,19 @@ describe("LocalModelManager", () => {
     seed({ downloads: { tiny: "running" } });
     ({ container, root } = await renderManager());
 
-    expect(container.textContent).toContain("Downloading...");
     expect(container.textContent).toContain("50%");
-    expect(container.textContent).toContain("100 B of 200 B");
-    expect(buttonWithText(container, "Pause")).toBeDefined();
-    expect(buttonWithText(container, "Cancel")).toBeDefined();
-    expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
     expect(
-      container.querySelector(
-        '[aria-label="Download progress for Whisper Tiny"]',
-      ),
-    ).not.toBeNull();
+      buttonLabelled(container, "Pause Whisper Tiny download"),
+    ).toBeDefined();
+    expect(
+      buttonLabelled(container, "Cancel Whisper Tiny download"),
+    ).toBeDefined();
+    expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
+    const progress = container.querySelector(
+      '[aria-label="Download progress for Whisper Tiny"]',
+    );
+    expect(progress?.getAttribute("aria-valuenow")).toBe("50");
+    expect(progress?.getAttribute("aria-valuetext")).toBe("50%");
   });
 
   it("resumes a paused transfer", async () => {
@@ -357,8 +364,11 @@ describe("LocalModelManager", () => {
     seed({ downloads: { tiny: "paused" } });
     ({ container, root } = await renderManager());
 
-    expect(container.textContent).toContain("Paused");
-    const resume = buttonWithText(container, "Resume");
+    const progress = container.querySelector(
+      '[aria-label="Download progress for Whisper Tiny"]',
+    );
+    expect(progress?.getAttribute("aria-valuenow")).toBe("50");
+    const resume = buttonLabelled(container, "Resume Whisper Tiny download");
     await act(async () => {
       resume?.click();
     });
@@ -438,9 +448,7 @@ describe("LocalModelManager", () => {
     });
     ({ container, root } = await renderManager());
 
-    expect(container.textContent).toContain(
-      "The local runtime could not load this model.",
-    );
+    expect(container.textContent).toContain("Runtime unavailable");
     expect(
       buttonLabelled(container, "Download NVIDIA Canary 1B"),
     ).toBeUndefined();
@@ -477,15 +485,30 @@ describe("LocalModelManager", () => {
     seed({ statusesLoaded: false });
     ({ container, root } = await renderManager());
 
-    expect(container.textContent).toContain("Checking status...");
+    expect(container.textContent).toContain("Checking");
     expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
     expect(buttonLabelled(container, "Use Whisper Tiny")).toBeUndefined();
   });
 
-  it("reports the real hardware and offers the available devices", () => {
+  it("reports the real hardware and hides a device picker with one device", () => {
     expect(container.textContent).toContain("8 GB RAM");
     expect(container.textContent).toContain("4 cores");
     expect(container.textContent).toContain("No compatible GPU");
+    // One device is not a choice, so the picker stays out of the line.
+    expect(
+      container.querySelector('[aria-label="Processing device"]'),
+    ).toBeNull();
+  });
+
+  it("offers the device picker once there is a second device", () => {
+    act(() => {
+      seed({
+        devices: [
+          { id: "cpu", name: "CPU", mode: "cpu" },
+          { id: "gpu:0", name: "NVIDIA GeForce RTX 4060", mode: "gpu" },
+        ],
+      });
+    });
     expect(
       container.querySelector('[aria-label="Processing device"]'),
     ).not.toBeNull();
@@ -520,8 +543,6 @@ describe("LocalModelManager", () => {
     expect(container.textContent).toContain(
       "Whisper can use the GPU. Parakeet, Canary and SenseVoice run on the CPU.",
     );
-    expect(container.textContent).toContain("CPU or GPU");
-    expect(container.textContent).toContain("CPU only");
   });
 
   it("keeps independent downloads apart", () => {
@@ -551,7 +572,7 @@ describe("LocalModelManager", () => {
     ).toBeDefined();
   });
 
-  it("keeps a GPU preference while showing CPU-only rows honestly", () => {
+  it("keeps a GPU preference while the machine facts stay honest", () => {
     act(() => {
       seed({
         statuses: {
@@ -567,7 +588,7 @@ describe("LocalModelManager", () => {
         ],
       });
     });
-    expect(container.textContent).toContain("CPU only");
+    expect(container.textContent).toContain("No compatible GPU");
     expect(container.textContent).not.toContain("Device list unavailable");
   });
 
