@@ -7,6 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePillPlacementSync } from "./pill-placement.hooks";
+import { createDefaultPreferences } from "../actions/user.actions";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { produceAppState, useAppStore } from "../store";
 
@@ -48,7 +49,7 @@ beforeEach(() => {
   useAppStore.setState(
     {
       ...INITIAL_APP_STATE,
-      userPrefs: { pillPlacement: "top" } as never,
+      userPrefs: { ...createDefaultPreferences(), pillPlacement: "top" },
     },
     true,
   );
@@ -72,7 +73,10 @@ describe("usePillPlacementSync", () => {
     mount();
     act(() => {
       produceAppState((draft) => {
-        draft.userPrefs = { ...draft.userPrefs, pillPlacement: "bottom" };
+        draft.userPrefs = {
+          ...createDefaultPreferences(),
+          pillPlacement: "bottom",
+        };
       });
     });
     expect(mocks.push).toHaveBeenLastCalledWith("bottom");
