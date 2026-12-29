@@ -33,6 +33,7 @@
     "react-dom": "^19.2.8",
     "react-intl": "^7.1.14",
     "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "react-router-dom": "6.30.4",
     "react-virtuoso": "^4.18.11"
   },

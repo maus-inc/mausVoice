@@ -254,9 +254,8 @@ export const setUserPreferences = (
 };
 
 /**
- * Providers with an implemented batch transcription route — i.e. parity with
- * the `getTranscribeAudioRepo()` switch branches in `repos/index.ts` (mirrored
- * here to avoid a circular import). This is NOT the same as the
+ * Providers with an implemented batch or live transcription route. This is
+ * NOT the same as the
  * `supportsTranscriptionModels` capability flags: Azure is always available
  * in the transcription UI (special-cased by region in `ApiKeyList`), so the
  * `AzureModelProviderRepo.supportsTranscriptionModels` flag is `false` while
@@ -278,6 +277,9 @@ export const TRANSCRIPTION_CAPABLE_PROVIDERS: Set<ApiKeyProvider> = new Set([
   "speaches",
   "xai",
   "openrouter",
+  "soniox",
+  "speechmatics",
+  "custom-websocket",
 ]);
 
 /**
@@ -354,12 +356,33 @@ const canDispatchApiTranscriptionKey = (
   provider: ApiKeyProvider,
 ): boolean => {
   const keylessTranscriptionProvider =
-    provider === "speaches" || provider === "openai-compatible";
+    provider === "speaches" ||
+    provider === "openai-compatible" ||
+    provider === "custom-websocket";
   return (
     isApiKeyUsable(selectedApiKey) &&
     Boolean(selectedApiKey.keyFull || keylessTranscriptionProvider)
   );
 };
+
+const buildApiTranscriptionPrefs = (
+  selectedApiKey: NonNullable<AppState["apiKeyById"][string]>,
+  provider: ApiKeyProvider,
+  apiKeyId: string,
+  warnings: string[],
+): TranscriptionPrefs => ({
+  mode: "api",
+  provider,
+  apiKeyId,
+  apiKeyValue: selectedApiKey.keyFull ?? "",
+  baseUrl: selectedApiKey.baseUrl ?? null,
+  azureRegion: selectedApiKey.azureRegion ?? null,
+  includeV1Path: selectedApiKey.includeV1Path ?? null,
+  transcriptionPath: selectedApiKey.transcriptionPath ?? null,
+  transcriptionModel: selectedApiKey.transcriptionModel ?? null,
+  customStreamingConfig: selectedApiKey.customStreamingConfig ?? null,
+  warnings,
+});
 
 const resolveApiTranscriptionPrefs = (
   state: AppState,
@@ -384,14 +407,12 @@ const resolveApiTranscriptionPrefs = (
   }
 
   if (canDispatchApiTranscriptionKey(selectedApiKey, provider)) {
-    return {
-      mode: "api",
+    return buildApiTranscriptionPrefs(
+      selectedApiKey,
       provider,
-      apiKeyId: config.selectedApiKeyId!,
-      apiKeyValue: selectedApiKey.keyFull ?? "",
-      transcriptionModel: selectedApiKey.transcriptionModel ?? null,
+      config.selectedApiKeyId!,
       warnings,
-    };
+    );
   }
 
   warnings.push("No API key configured for API transcription.");
