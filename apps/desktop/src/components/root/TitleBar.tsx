@@ -530,6 +530,17 @@ const CaptionCell = ({
   );
 };
 
+/**
+ * Only the overlay cell needs its own tooltip. It sits under a native child
+ * that takes the pointer the `title` attribute would need, so the label has to
+ * follow the overlay's hover event, and every other cell keeps the platform
+ * tooltip.
+ */
+const overlayTooltipOpen = (
+  nativeCells: boolean,
+  state: CaptionCellState,
+): boolean | undefined => (nativeCells ? state === "hover" : undefined);
+
 type CaptionClusterProps = {
   dark: boolean;
   focused: boolean;
@@ -823,9 +834,10 @@ export const TitleBar = () => {
             closeLabel={closeLabel}
             maximizeState={maximizeState}
             maximizeCellRef={maximizeCellRef}
-            maximizeTooltipOpen={
-              nativeCaptionCells ? maximizeState === "hover" : undefined
-            }
+            maximizeTooltipOpen={overlayTooltipOpen(
+              nativeCaptionCells,
+              maximizeState,
+            )}
             onMinimize={minimize}
             onToggleMax={toggleMax}
             onClose={close}
