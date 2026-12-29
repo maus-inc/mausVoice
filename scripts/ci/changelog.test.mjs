@@ -195,6 +195,12 @@ describe("changelog parsing", () => {
     assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
   });
 
+  it("ignores a details word without a closing bracket", () => {
+    const body = "Write a <details block carefully.";
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
   it("counts a close tag whose bracket sits on the next line", () => {
     const body = [
       "<details>",

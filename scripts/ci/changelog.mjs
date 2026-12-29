@@ -34,7 +34,8 @@ const ENTRY_HEADING =
   /^ {0,3}##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
 const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
 const HEADING_ONLY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const DETAILS_TAG = /<(\/?)details\b/gi;
+const DETAILS_TAG = /<(\/?)details\b[^>]*>/gi;
+const INCOMPLETE_TAG = /<(\/?)details\b[^>]*$/i;
 const INLINE_CODE = /(`+)[\s\S]*?\1/g;
 
 const stripInlineCode = (line) => line.replace(INLINE_CODE, "");
@@ -101,6 +102,7 @@ function startEntry(line, lineNumber) {
     body: [],
     line: lineNumber,
     detailsDepth: 0,
+    pendingTag: "",
     hasContent: false,
   };
 }
@@ -125,8 +127,8 @@ const addContent = (entry, line) => {
   if (line.trim()) entry.hasContent = true;
 };
 
-const applyDetailsTags = (entry, line, lineNumber) => {
-  for (const match of stripInlineCode(line).matchAll(DETAILS_TAG)) {
+const scanDetailsTags = (entry, text, lineNumber) => {
+  for (const match of text.matchAll(DETAILS_TAG)) {
     if (!match[1]) {
       entry.detailsDepth += 1;
       continue;
@@ -139,6 +141,15 @@ const applyDetailsTags = (entry, line, lineNumber) => {
     }
     entry.detailsDepth -= 1;
   }
+};
+
+// A tag whose bracket sits on a later line is complete there, so the fragment
+// waits for the line that finishes it. A fragment that never closes is prose.
+const applyDetailsTags = (entry, line, lineNumber) => {
+  const text = entry.pendingTag + stripInlineCode(line);
+  const tail = INCOMPLETE_TAG.exec(text);
+  entry.pendingTag = tail ? text.slice(tail.index) : "";
+  scanDetailsTags(entry, tail ? text.slice(0, tail.index) : text, lineNumber);
 };
 
 const addNoteLine = (entry, line, lineNumber) => {
