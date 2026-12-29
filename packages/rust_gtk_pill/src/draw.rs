@@ -356,12 +356,12 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     // width that grew with the contact made the ring read as a second border
     // appearing from nowhere, and the pill's own outline is 1px, so a 1.5px ring
     // at full contact was half again as heavy as the shape it sits inside.
-    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
+    let ring_alpha = transform.contact_ring_alpha();
     if ring_alpha > 0.0 {
         let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
         let ring_outline = inset_outline(&plan.outline, ring / 2.0 + 1.0);
         trace_contour(cr, &ring_outline);
-        cr.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
+        cr.set_source_rgba(1.0, 1.0, 1.0, ring_alpha);
         cr.set_line_width(ring);
         let _ = cr.stroke();
     }

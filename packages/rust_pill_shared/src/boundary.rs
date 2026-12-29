@@ -1833,38 +1833,16 @@ impl BoundaryRig {
         self.polled_at.set(f64::NEG_INFINITY);
     }
 
-    /// Whether a contact measured for a different place is still being drawn.
+    /// Whether the pill has moved far enough since the last window read that the
+    /// contact measured then no longer describes where it is.
     ///
     /// A renderer re-homes the pill itself -- a display change, a clamp after a drag,
     /// a monitor disappearing -- and the measurement then describes a window the pill
     /// has left. The query cannot notice, because it is plausibly fresh; only the
-    /// renderer knows the pill moved without asking. `origin` is wherever the renderer
-    /// considers the pill to be now.
+    /// renderer knows the pill moved without asking.
     ///
-    /// False until an origin has been recorded, so the first frame is never a move.
-    pub fn stale_for(&self, origin_x: f64, origin_y: f64) -> bool {
-        if !origin_x.is_finite() || !origin_y.is_finite() {
-            return false;
-        }
-        let (ox, oy) = self.origin.get();
-        if !ox.is_finite() || !oy.is_finite() {
-            return false;
-        }
-        // The origin is re-recorded on *every* frame, and a drag moves the pill
-        // every frame too -- so comparing against "where it was last frame" makes
-        // the two always differ and resets the contact on every frame of a drag.
-        // The origin that matters is the one the measurement belongs to, recorded
-        // when the window was last read, which is what makes this a re-home test
-        // rather than a movement test.
-        (origin_x - ox).abs().max((origin_y - oy).abs()) > REHOME_SLOP_PX
-    }
-
-    /// Whether the pill has moved far enough since the last window read that the
-    /// contact measured then no longer describes where it is.
-    ///
-    /// This is the question [`Self::stale_for`] is asked, and it has to be
-    /// measured against the poll, not against the previous frame: the previous
-    /// frame is one drag step ago, and every drag step is a move.
+    /// The comparison is against the poll, not against the previous frame: the
+    /// previous frame is one drag step ago, and every drag step is a move.
     pub fn stale_since_poll(&self) -> bool {
         let (ox, oy) = self.origin.get();
         let (mx, my) = self.measured_at.get();
@@ -2842,8 +2820,12 @@ impl PillTransform {
     /// A width that grew with the contact made the ring read as a second border
     /// appearing, and at 1.5px it was half again as heavy as the 1px outline it sits
     /// inside. Constant width, varying opacity reads as one surface tightening.
+    ///
+    /// The scale is applied here rather than at each paint site, so this is the
+    /// opacity the renderers draw and not a fraction they each have to remember to
+    /// multiply.
     pub fn contact_ring_alpha(&self) -> f64 {
-        self.contact.clamp(0.0, 1.0)
+        (CONTACT_RING_ALPHA * self.contact.clamp(0.0, 1.0)).min(1.0)
     }
 }
 
@@ -5412,34 +5394,13 @@ mod tests {
         assert_eq!(rest.border_lift(), 1.0);
     }
 
-    #[test]
-    fn a_re_home_forgets_the_window_but_jitter_does_not() {
-        let rig = BoundaryRig::default();
-        assert!(
-            !rig.stale_for(10.0, 10.0),
-            "the first frame is never a move"
-        );
-        rig.note_origin(1000.0, 500.0);
-        assert!(
-            !rig.stale_for(1005.0, 503.0),
-            "sub-pill jitter is not a re-home"
-        );
-        assert!(rig.stale_for(1400.0, 500.0));
-        assert!(rig.stale_for(1000.0, 900.0));
-        assert!(!rig.stale_for(f64::NAN, 0.0));
-        // An unknown origin can be recorded, and then nothing looks like a move.
-        rig.note_origin(f64::NAN, f64::NAN);
-        assert!(!rig.stale_for(5000.0, 5000.0));
-    }
-
     /// A pill can only be re-homed against the place its contact was measured.
     ///
-    /// `stale_for` answers a different question for a different caller -- "has the
-    /// pill moved since the measurement's origin was recorded" -- and a renderer that
-    /// asks it is asking whether to throw away a contact that belongs to somewhere
-    /// else. The origin is recorded every frame, so the record has to be *seeded* at
-    /// the poll; without that the very first frame after a measurement looks like a
-    /// move and the contact is discarded the moment it is taken.
+    /// The renderers ask whether to throw away a contact that belongs to somewhere
+    /// else. The origin is recorded every frame, so the measurement's record has to
+    /// be *seeded* at the poll; without that the very first frame after a
+    /// measurement looks like a move and the contact is discarded the moment it is
+    /// taken.
     ///
     /// The two failure directions matter equally: never stale means a re-homed pill
     /// keeps the old window's deformation for half a second, and always stale means
@@ -6160,6 +6121,9 @@ mod tests {
         };
         assert!((full.border_lift() - (1.0 + WINDOW_BORDER_LIFT)).abs() < 1e-12);
         assert!((full.contact_ring_px() - WINDOW_CONTACT_RING_PX).abs() < 1e-12);
+        // The alpha is the opacity the renderers paint, so a contact past full
+        // cannot brighten the ring past the constant the palette defines.
+        assert!((full.contact_ring_alpha() - CONTACT_RING_ALPHA).abs() < 1e-12);
         let negative = PillTransform {
             scale_x: 1.0,
             scale_y: 1.0,
@@ -6178,6 +6142,7 @@ mod tests {
         };
         assert_eq!(negative.border_lift(), 1.0);
         assert_eq!(negative.contact_ring_px(), 0.0);
+        assert_eq!(negative.contact_ring_alpha(), 0.0);
     }
 
     #[test]

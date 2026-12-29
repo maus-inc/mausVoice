@@ -265,11 +265,11 @@ fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     // The ring's stroke width is constant and its alpha carries the depth: a width
     // that grew with the contact read as a second border appearing, and 1.5px is
     // half again as heavy as the 1px outline it sits inside.
-    let ring_alpha = rust_pill_shared::boundary::CONTACT_RING_ALPHA * transform.contact;
+    let ring_alpha = transform.contact_ring_alpha();
     if ring_alpha > 0.0 {
         let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
         trace_contour(ctx, &plan.outline.inset(ring / 2.0 + 1.0));
-        ctx.set_source_rgba(1.0, 1.0, 1.0, ring_alpha.min(1.0));
+        ctx.set_source_rgba(1.0, 1.0, 1.0, ring_alpha);
         ctx.set_line_width(ring);
         ctx.stroke();
     }
