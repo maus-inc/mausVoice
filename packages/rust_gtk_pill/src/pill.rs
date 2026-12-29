@@ -1006,78 +1006,51 @@ fn arm_drag(state: &PillState) {
 /// only flashed the cancel ring. Movement is the other way into `arm_drag`,
 /// not a way out of it.
 fn arm_drag_if_moved(state: &Rc<PillState>, mx: f64, my: f64) {
-    // A click-only body press never arms a drag, but an observed excursion still
-    // disqualifies its release even if the pointer returns to the press point.
-    // The hold tick may already have stopped long-press tracking, so this must
-    // run while the body press is held, before the long-press gate below.
-    if state.pointer_down.get()
-        && state.press_began_on_body.get()
-        && state.press_arm.get() == rust_pill_shared::PressArm::ClickOnly
-        && rust_pill_shared::moved_past_drag_slop(
-            (
-                state.long_press_start_x.get(),
-                state.long_press_start_y.get(),
-            ),
-            (mx, my),
-        )
-    {
-        state.drag_cancelled.set(true);
-    }
-    if !state.long_press_active.get() {
-        return;
-    }
-    if !rust_pill_shared::moved_past_drag_slop(
+    use rust_pill_shared::HeldPressStep;
+
+    let moved = rust_pill_shared::moved_past_drag_slop(
         (
             state.long_press_start_x.get(),
             state.long_press_start_y.get(),
         ),
         (mx, my),
+    );
+    if rust_pill_shared::excursion_withdraws_click(
+        state.pointer_down.get(),
+        state.press_began_on_body.get(),
+        state.press_arm.get(),
+        moved,
     ) {
+        state.drag_cancelled.set(true);
+    }
+    // Jitter under the slop is not a gesture, so it neither arms nor refuses.
+    if !moved {
         return;
     }
-    // A press that was never offered a drag cannot acquire one by moving. The
-    // `drag_available` test below asks what the pill can do *now*, which is a different
-    // question: a press that opened on a recording or paused body is `ClickOnly`, and if
-    // the take ends under that press the phase is Idle again and the movement arm would
-    // take it. The click the user was making -- the one that stops or resumes the take --
-    // would be swallowed by a drag they never asked for. The tick's hold arm refuses
-    // this case; this arm has to ask the same question or the two disagree.
-    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
-        return;
+    match rust_pill_shared::held_press_step(
+        state.long_press_active.get(),
+        drag_available(state),
+        state.press_arm.get(),
+        state.long_press_elapsed.get(),
+        0.0,
+        moved,
+    ) {
+        HeldPressStep::Idle | HeldPressStep::Wait { .. } => {}
+        HeldPressStep::Arm => arm_drag(state),
+        HeldPressStep::Refuse { refuse_click } => cancel_held_press(state, refuse_click),
     }
-    if drag_available(state) {
-        arm_drag(state);
-        return;
-    }
-    // The press cannot become a drag right now: a transcript landed under it,
-    // or the pill is typing. Say so with the cancel ring rather than ignoring a
-    // hand that is already pushing the pill, and keep the release from reading
-    // as a click on the body.
-    cancel_held_press(state);
 }
 
 /// Refuse the held press: cancel ring, and a release that is not a click.
 ///
 /// Every path that decides a held press can no longer become a drag runs through
 /// here, so the ring and the release decision cannot be set by one and not the
-/// other. There were two such paths -- movement past the slop finding the pill
-/// undraggable, and the frame tick finding it became undraggable while the hand was
-/// still (`tick_long_press`). The second one dropping the hold silently was the bug:
-/// an unmoved release then passed `release_is_a_click` and clicked the body of a
-/// press the pill had just refused.
-///
-/// What is refused is a press that *was* offered a drag. A press that opens on a
-/// recording or paused body was never a candidate -- that click is how the take is
-/// stopped or resumed -- and refusing it cost the user the click whenever it lasted
-/// longer than a frame. Those presses are [`rust_pill_shared::PressArm::ClickOnly`],
-/// and the ring still shows so the hand is not left without feedback.
-fn cancel_held_press(state: &PillState) {
+/// other. `refuse_click` comes from [`rust_pill_shared::held_press_step`], which
+/// answers it from what the press was offered when it began.
+fn cancel_held_press(state: &PillState, refuse_click: bool) {
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
-    // Only a press that was offered a drag and lost it is a cancelled gesture. A
-    // click-only press (the one that stops a take) was never refused anything, so it
-    // must not flash the cancel ring either.
-    if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
+    if refuse_click {
         state.drag_cancelled.set(true);
         state.cancel_flash.set(CANCEL_FLASH_DURATION);
     }
@@ -3416,34 +3389,22 @@ fn tick_flash(state: &PillState, tooltip_revealed: bool, dt: f64) {
 }
 
 fn tick_long_press(state: &PillState, dt: f64) {
-    if !state.long_press_active.get() {
-        return;
-    }
+    use rust_pill_shared::HeldPressStep;
 
-    if !drag_available(state) {
-        // The same refusal the movement path makes, made on the frame the pill
-        // stopped being draggable -- a transcript took the surface, the pill began
-        // typing, the panel opened. Dropping the hold alone was a silent no: nothing
-        // set the cancel ring and nothing kept the release from reading as a click,
-        // so an unmoved release after this ran the body's click handler on a gesture
-        // the pill had just refused. `move_cancel_check` is where the rule lives, and
-        // this branch is the path that skipped it.
-        cancel_held_press(state);
-        return;
-    }
-
-    // A press that was never offered a drag cannot acquire one by waiting. The branch
-    // above refuses while the pill is *currently* undraggable, so a press that opened
-    // during a take and had the take end under it would fall through to here and arm
-    // once the hold elapsed, suppressing the click it was always going to be. The arm
-    // records what the press was offered, which is the question this asks.
-    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
-        return;
-    }
-    let elapsed = state.long_press_elapsed.get() + dt;
-    state.long_press_elapsed.set(elapsed);
-    if elapsed >= LONG_PRESS_DURATION {
-        arm_drag(state);
+    // GTK delivers movement through motion events, so the frame tick asks only
+    // about the hold.
+    match rust_pill_shared::held_press_step(
+        state.long_press_active.get(),
+        drag_available(state),
+        state.press_arm.get(),
+        state.long_press_elapsed.get(),
+        dt,
+        false,
+    ) {
+        HeldPressStep::Idle => {}
+        HeldPressStep::Wait { elapsed } => state.long_press_elapsed.set(elapsed),
+        HeldPressStep::Arm => arm_drag(state),
+        HeldPressStep::Refuse { refuse_click } => cancel_held_press(state, refuse_click),
     }
 }
 
@@ -7079,7 +7040,7 @@ mod gesture_tests {
         }
         assert!(state.long_press_active.get());
         assert!(!state.dragging.get());
-        assert!(state.long_press_elapsed.get() < LONG_PRESS_DURATION);
+        assert!(state.long_press_elapsed.get() < rust_pill_shared::LONG_PRESS_DURATION);
 
         // The frame that crosses the duration arms the drag and spends the
         // hold flags, exactly as a real long press does.

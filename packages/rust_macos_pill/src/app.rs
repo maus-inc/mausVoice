@@ -884,10 +884,12 @@ fn arm_drag_if_moved(state: &PillState, window: id, mouse: (f64, f64)) {
     );
     // A click-only body press cannot arm, but an observed out-and-back
     // excursion must still disqualify it even after the hold tick stopped.
-    if moved
-        && state.press_began_on_body.get()
-        && state.press_arm.get() == rust_pill_shared::PressArm::ClickOnly
-    {
+    if rust_pill_shared::excursion_withdraws_click(
+        state.pointer_down.get(),
+        state.press_began_on_body.get(),
+        state.press_arm.get(),
+        moved,
+    ) {
         state.drag_cancelled.set(true);
     }
     if !state.long_press_active.get()
@@ -2982,45 +2984,11 @@ fn drag_available(state: &PillState) -> bool {
 }
 
 fn tick_long_press(state: &PillState, window: id, dt: f64) {
+    use rust_pill_shared::HeldPressStep;
+
     if !state.long_press_active.get() {
         return;
     }
-
-    // Don't allow long-press while recording, loading, paused, or while anything
-    // owns the panel.
-    //
-    // `owns_panel()` rather than `assistant_active`, because a transcript review
-    // owns the panel without being an assistant session. A review can arrive
-    // between the press on the idle body and the pointer crossing the slop, and
-    // the old guard let the movement branch below arm a drag anyway -- moving the
-    // window out from under the buttons the user was about to answer with.
-    let phase = state.phase.get();
-    if phase != Phase::Idle || state.owns_panel() {
-        // The refusal has to reach the release as well as the hold. Dropping the hold
-        // alone leaves `drag_cancelled` clear, and that is the flag the release reads,
-        // so an unmoved press would click the body of a gesture the pill had just
-        // refused -- the case a review arriving under a still hand produces.
-        //
-        // Only for a press that was offered a drag, though. A press opening on a
-        // recording or paused body was never a candidate: that click is how the take is
-        // stopped or resumed, and refusing it cost the user the click whenever it
-        // outlasted a frame tick, while the same click between ticks still reached the
-        // desktop.
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
-            state.drag_cancelled.set(true);
-        }
-        return;
-    }
-
-    let elapsed = state.long_press_elapsed.get() + dt;
-    state.long_press_elapsed.set(elapsed);
-
-    // Two ways to arm, and movement is one of them. The hand that pushes the
-    // pill before the hold completes is asking to move it, so the press is a
-    // drag from the moment it crosses the slop -- waiting out the hold first
-    // meant a press-and-drag never dragged at all.
     let moved = unsafe {
         let mouse = mouse_location();
         rust_pill_shared::moved_past_drag_slop(
@@ -3031,18 +2999,24 @@ fn tick_long_press(state: &PillState, window: id, dt: f64) {
             (mouse.x, mouse.y),
         )
     };
-
-    // A press that was never offered a drag cannot acquire one by waiting. The guard
-    // above only refuses while the phase is *currently* blocking, so a press that opened
-    // during a take and had the take end under it would fall through to here, arm after
-    // the hold elapsed or the slop was crossed, and suppress the click the user made --
-    // the one gesture a body press is for when it began ClickOnly. The arm records what
-    // the press was offered, which is the question this asks.
-    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
-        return;
-    }
-    if moved || elapsed >= LONG_PRESS_DURATION {
-        arm_drag(state, window);
+    match rust_pill_shared::held_press_step(
+        true,
+        drag_available(state),
+        state.press_arm.get(),
+        state.long_press_elapsed.get(),
+        dt,
+        moved,
+    ) {
+        HeldPressStep::Idle => {}
+        HeldPressStep::Wait { elapsed } => state.long_press_elapsed.set(elapsed),
+        HeldPressStep::Arm => arm_drag(state, window),
+        HeldPressStep::Refuse { refuse_click } => {
+            state.long_press_active.set(false);
+            state.long_press_elapsed.set(0.0);
+            if refuse_click {
+                state.drag_cancelled.set(true);
+            }
+        }
     }
 }
 

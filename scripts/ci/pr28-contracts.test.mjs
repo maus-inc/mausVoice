@@ -2362,16 +2362,27 @@ payload_matches_pin
         /\barm_drag\(/,
         `${name}: the hold arms the drag without going through arm_drag`,
       );
-      // GTK has no movement term here on purpose: it arms from the pointer motion
-      // event instead, which is asserted with its handler below.
+      // Both arm routes live in one shared decision, so every platform reaches
+      // `arm_drag` through the same answer. A platform that computes its own
+      // `moved || elapsed` again is the drift this asserts against.
+      assert.match(
+        codeOf(name, "fn tick_long_press("),
+        /\bheld_press_step\(/,
+        `${name}: the hold tick answers its own arming question instead of the shared one`,
+      );
       if (name !== "gtkPill") {
         assert.match(
           codeOf(name, "fn tick_long_press("),
-          /if moved \|\| elapsed >= LONG_PRESS_DURATION \{ arm_drag\(/,
-          `${name}: movement past the slop no longer arms the drag (the hold alone does)`,
+          /HeldPressStep::Arm => arm_drag\(/,
+          `${name}: the shared arm decision no longer reaches arm_drag`,
         );
       }
     }
+    assert.match(
+      codeOf("sharedPill", "pub fn held_press_step("),
+      /if moved \|\| elapsed >= LONG_PRESS_DURATION/,
+      "the shared press step lost the movement arm",
+    );
   });
 
   it("starts the drag when the hand moves, not only when it waits", () => {
@@ -2469,9 +2480,8 @@ payload_matches_pin
     // Every route into the arm must ask what the press was *offered*, not merely what
     // the pill can do now. A press that opened on a recording body is ClickOnly; if the
     // take ends under it, `drag_available` is true again and the arm takes a press whose
-    // click stops or resumes the take. macOS asked this in its tick -- which gates both
-    // of its routes, movement and hold -- and GTK's motion route and Windows' tick did
-    // not, so a press that travelled during a take swallowed its own click.
+    // click stops or resumes the take. That question is asked once, in
+    // `held_press_step`, so each route delegates instead of re-deriving it.
     //
     // GTK needs it in the motion route as well as the tick: those are two functions, and
     // the tick's guard cannot see a press that armed from movement before it ran.
@@ -2482,17 +2492,14 @@ payload_matches_pin
     ]) {
       assert.match(
         codeOf(name, marker),
-        /may_still_arm_a_drag\(/,
-        `${name}: the movement arm can take a press that was never offered a drag`,
+        /\bheld_press_step\(/,
+        `${name}: the movement arm answers its own arming question instead of the shared one`,
       );
     }
-    // Windows gates movement and the hold in one `moved || elapsed` arm, so the guard
-    // has to sit in front of *that* expression. Anywhere else in the tick leaves the
-    // movement route armed.
     assert.match(
-      codeOf("windowsPill", "fn tick_long_press("),
-      /may_still_arm_a_drag\(state\.press_arm\.get\(\)\) \{ return; \} if moved \|\| elapsed >= LONG_PRESS_DURATION \{ arm_drag\(/,
-      "windowsPill: the slop arm can take a press that was never offered a drag",
+      codeOf("sharedPill", "pub fn held_press_step("),
+      /may_still_arm_a_drag\(/,
+      "the shared press step no longer asks what the press was offered",
     );
     // And the motion handler has to reach it. GTK arms from the pointer motion
     // event rather than the frame clock, so the movement route lives in another
@@ -2515,7 +2522,7 @@ payload_matches_pin
     assert.match(moved, /drag_available\(/);
     // Both refusal paths call one helper, so the ring and the release decision
     // cannot be set by one and not the other.
-    assert.match(moved, /cancel_held_press\(state\)/);
+    assert.match(moved, /cancel_held_press\(state, refuse_click\)/);
     const refusal = scope("gtkPill", "fn cancel_held_press(");
     assert.match(refusal, /cancel_flash\.set\(/);
     assert.match(refusal, /drag_cancelled\.set\(true\)/);
@@ -2525,7 +2532,7 @@ payload_matches_pin
     const tick = scope("gtkPill", "fn tick_long_press(");
     assert.match(
       tick,
-      /cancel_held_press\(state\)/,
+      /cancel_held_press\(state, refuse_click\)/,
       "the hold tick does not refuse a press it can no longer arm",
     );
     assert.doesNotMatch(
@@ -2694,7 +2701,7 @@ payload_matches_pin
     const tick = scope("windowsPill", "fn tick_long_press(");
     assert.match(
       tick,
-      /if !drag_available\(state\)/,
+      /drag_available\(state\)/,
       "the hold tick does not ask the shared question",
     );
     assert.doesNotMatch(
@@ -7075,10 +7082,17 @@ describe("native gesture adapter contracts", () => {
       "windowsPill: retain held movement before a fast release",
     );
     const windowsTick = codeOf("windowsPill", "fn tick_long_press(");
+    // An unreadable cursor is not a pointer at (0, 0). A press that can still drag
+    // defers the frame, and one that cannot is refused without a sample.
     assert.match(
       windowsTick,
-      /if GetCursorPos\(&mut cursor\)\.is_err\(\) \{ return; \}/,
+      /Err\(_\) if !draggable => false/,
       "windowsPill: a failed pointer query must not count as travel",
+    );
+    assert.match(
+      windowsTick,
+      /Err\(_\) => return/,
+      "windowsPill: a failed pointer query must not report travel",
     );
     const arm = rustBody("windowsPill", "unsafe fn arm_drag_if_moved(");
     assert.ok(arm.length > 0, "windowsPill: arm_drag_if_moved must exist");
@@ -7160,11 +7174,11 @@ describe("native gesture adapter contracts", () => {
     );
     assert.match(
       macArm,
-      /if moved && state\.press_began_on_body\.get\(\) && state\.press_arm\.get\(\) == rust_pill_shared::PressArm::ClickOnly \{ state\.drag_cancelled\.set\(true\); \}/,
+      /rust_pill_shared::excursion_withdraws_click\(/,
       "macPill: observed excursions must cancel click-only body presses",
     );
     assert.ok(
-      macArm.indexOf("PressArm::ClickOnly") <
+      macArm.indexOf("excursion_withdraws_click(") <
         macArm.indexOf("!state.long_press_active.get()"),
       "macPill: keep tracking click-only excursions after the hold tick stops",
     );

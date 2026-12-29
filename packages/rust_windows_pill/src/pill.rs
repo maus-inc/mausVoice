@@ -4163,75 +4163,54 @@ fn drag_available(state: &PillState) -> bool {
 }
 
 fn tick_long_press(state: &PillState, dt: f64) {
+    use rust_pill_shared::HeldPressStep;
+
     if !state.long_press_active.get() {
         return;
     }
-
-    if !drag_available(state) {
-        // The pill cannot be dragged now. Two very different presses reach this.
-        //
-        // A press that *was* offered a drag and has since lost the offer -- a review
-        // took the surface, the pill began typing -- is a gesture to refuse, and
-        // dropping the hold alone is silent: nothing keeps the release from reading as
-        // a click on a body the pill just declined to move. GTK says the same with its
-        // cancel ring; this platform has no ring, so the flag is the whole of it.
-        //
-        // A press that was *never* offered a drag is the ordinary click that stops a
-        // take or resumes a paused one. Refusing it here was a real regression: the
-        // take starts and the phase leaves `Idle`, so any press on the recording body
-        // that spans a frame tick was cancelled, while the same click between ticks
-        // still reached the desktop. The press is click-only either way, so there is
-        // no gesture to cancel -- nothing was refused, because nothing was offered.
-        state.long_press_active.set(false);
-        state.long_press_elapsed.set(0.0);
-        if rust_pill_shared::refuses_the_click(state.press_arm.get()) {
-            state.drag_cancelled.set(true);
-        }
-        return;
-    }
-
-    let elapsed = state.long_press_elapsed.get() + dt;
-    state.long_press_elapsed.set(elapsed);
-
-    let hwnd = HWND_CELL.with(Cell::get);
-    // Two ways to arm, and movement is one of them. The hand that pushes the
-    // pill before the hold completes is asking to move it, so the press is also
-    // a drag from the moment it crosses the slop: waiting out the hold first
-    // meant a press-and-drag never dragged at all, it only reset the hold.
-    let moved = unsafe {
+    let draggable = drag_available(state);
+    // No observation is not a pointer at (0, 0), so an unreadable cursor defers
+    // the frame rather than reporting travel.
+    let moved = match unsafe {
         let mut cursor = POINT::default();
-        if GetCursorPos(&mut cursor).is_err() {
-            // No observation is not a pointer at (0, 0). Defer arming until a
-            // later tick can measure it, including the hold-to-arm path.
-            return;
-        }
-        // Converted with the origin recorded at press time, not one read here. A
-        // window that moved under a still pointer would otherwise change only the
-        // right-hand side of this comparison and register as travel.
-        rust_pill_shared::moved_past_drag_slop(
-            (
-                state.long_press_start_x.get(),
-                state.long_press_start_y.get(),
-            ),
-            (
-                cursor.x as f64 - state.long_press_origin_x.get(),
-                cursor.y as f64 - state.long_press_origin_y.get(),
-            ),
-        )
+        GetCursorPos(&mut cursor).map(|()| {
+            // Measured from the origin recorded at press time, so a window that
+            // moved under a still pointer is not mistaken for travel.
+            rust_pill_shared::moved_past_drag_slop(
+                (
+                    state.long_press_start_x.get(),
+                    state.long_press_start_y.get(),
+                ),
+                (
+                    cursor.x as f64 - state.long_press_origin_x.get(),
+                    cursor.y as f64 - state.long_press_origin_y.get(),
+                ),
+            )
+        })
+    } {
+        Ok(moved) => moved,
+        // A press that can no longer drag is refused without a pointer sample.
+        Err(_) if !draggable => false,
+        Err(_) => return,
     };
-
-    // A press that was never offered a drag cannot acquire one by waiting or by
-    // moving. The `drag_available` guard above refuses while the phase is *currently*
-    // blocking, so a press that opened during a take and had the take end under it
-    // would fall through to here and arm -- swallowing the click the user was making,
-    // which for a body press during a take is the click that stops it. The arm records
-    // what the press was offered, which is the question this asks. macOS and GTK ask it
-    // in the same place; this crate was the one without it.
-    if !rust_pill_shared::may_still_arm_a_drag(state.press_arm.get()) {
-        return;
-    }
-    if moved || elapsed >= LONG_PRESS_DURATION {
-        arm_drag(hwnd, state);
+    match rust_pill_shared::held_press_step(
+        true,
+        draggable,
+        state.press_arm.get(),
+        state.long_press_elapsed.get(),
+        dt,
+        moved,
+    ) {
+        HeldPressStep::Idle => {}
+        HeldPressStep::Wait { elapsed } => state.long_press_elapsed.set(elapsed),
+        HeldPressStep::Arm => arm_drag(HWND_CELL.with(Cell::get), state),
+        HeldPressStep::Refuse { refuse_click } => {
+            state.long_press_active.set(false);
+            state.long_press_elapsed.set(0.0);
+            if refuse_click {
+                state.drag_cancelled.set(true);
+            }
+        }
     }
 }
 

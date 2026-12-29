@@ -2368,12 +2368,12 @@ pub enum PressArm {
 ///
 /// Answers the same way as [`refuses_the_click`] for every arm: only `Eligible` may
 /// still become a drag, and `NotOnBody` cannot, for the same reason it is never refused
-/// there. Spelled as its own predicate because the two call sites that matter -- GTK's `tick_long_press` and AppKit's
-/// equivalent -- were each asking "is a drag available *now*" instead, which is a
-/// different question. A press that opened during a take is `ClickOnly`, and if the take
-/// ends under the still hand the phase is Idle by the next tick, so "available now" says
-/// yes and the hold arms a drag over a press that was always going to be a click. The
-/// click is then suppressed and the pill moves instead.
+/// there. [`held_press_step`] is the one place that asks this question for a frame or a
+/// motion event, so the three platform ticks cannot answer it differently. Asking "is a
+/// drag available *now*" instead is a different question: a press that opened during a
+/// take is `ClickOnly`, and if the take ends under the still hand the phase is Idle by
+/// the next tick, so "available now" says yes and the hold arms a drag over a press that
+/// was always going to be a click.
 pub fn may_still_arm_a_drag(arm: PressArm) -> bool {
     arm == PressArm::Eligible
 }
@@ -2410,6 +2410,75 @@ impl PressArm {
             (true, true) => Self::Eligible,
             (true, false) => Self::ClickOnly,
         }
+    }
+}
+
+/// What one frame of a held press decided, before any platform touches its state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HeldPressStep {
+    /// No press is held, so the frame has nothing to do.
+    Idle,
+    /// The hold continues; `elapsed` replaces the platform's accumulated value.
+    Wait { elapsed: f64 },
+    /// The press becomes a drag. The caller arms its own drag.
+    Arm,
+    /// The press can no longer become a drag. The caller ends the hold, and
+    /// `refuse_click` says whether the release must also suppress the click.
+    Refuse { refuse_click: bool },
+}
+
+/// Whether a pointer excursion during a body press withdraws its click.
+///
+/// A press that was never offered a drag is a click, but a hand that travels
+/// while holding it is asking for something the pill cannot give. The click is
+/// withdrawn so the gesture does not fire on release, and it stays withdrawn if
+/// the pointer returns to where it started.
+pub fn excursion_withdraws_click(
+    pointer_down: bool,
+    began_on_body: bool,
+    arm: PressArm,
+    moved: bool,
+) -> bool {
+    pointer_down && began_on_body && arm == PressArm::ClickOnly && moved
+}
+
+/// One frame of the long-press-to-drag decision, shared by the three pills.
+///
+/// The inputs are what each platform can measure (whether the press is held,
+/// whether a drag is on offer right now, what the press was offered when it
+/// began, the accumulated hold and this frame's delta, and whether the pointer
+/// has crossed the drag slop). The output is the decision, so the platforms
+/// cannot answer the same gesture differently. Each caller still owns its own
+/// movement measurement and its own affordance for a refused press.
+///
+/// A press is armed by either route: crossing the slop, which is the everyday
+/// press-and-push, or completing the hold. A press that was never offered a
+/// drag (`ClickOnly`) never arms by either route, because that press is the
+/// click that stops or resumes a take.
+pub fn held_press_step(
+    active: bool,
+    draggable: bool,
+    arm: PressArm,
+    elapsed: f64,
+    dt: f64,
+    moved: bool,
+) -> HeldPressStep {
+    if !active {
+        return HeldPressStep::Idle;
+    }
+    if !draggable {
+        return HeldPressStep::Refuse {
+            refuse_click: refuses_the_click(arm),
+        };
+    }
+    if !may_still_arm_a_drag(arm) {
+        return HeldPressStep::Wait { elapsed };
+    }
+    let elapsed = elapsed + dt;
+    if moved || elapsed >= LONG_PRESS_DURATION {
+        HeldPressStep::Arm
+    } else {
+        HeldPressStep::Wait { elapsed }
     }
 }
 
@@ -3972,6 +4041,102 @@ mod tests {
         // A flick on a click-only press is still a flick.
         let gone = (100.0 + DRAG_SLOP * 4.0, 100.0);
         assert!(!release_is_a_click(false, false, true, start, gone));
+    }
+
+    /// The shared step answers every gesture the same way on every platform.
+    ///
+    /// This is the whole policy in one place, so each case here is a case the three
+    /// platform ticks used to answer separately.
+    #[test]
+    fn a_held_press_step_owns_the_arm_and_refusal_decision() {
+        use HeldPressStep::{Arm, Idle, Refuse, Wait};
+        let eligible = PressArm::Eligible;
+        let click_only = PressArm::ClickOnly;
+
+        // No press, nothing to decide.
+        assert_eq!(
+            held_press_step(false, true, eligible, 0.0, 0.1, false),
+            Idle
+        );
+
+        // A press that can still drag waits, and the clock advances.
+        assert_eq!(
+            held_press_step(true, true, eligible, 0.1, 0.1, false),
+            Wait { elapsed: 0.2 }
+        );
+
+        // The hold completing arms it.
+        assert_eq!(
+            held_press_step(true, true, eligible, LONG_PRESS_DURATION, 0.1, false),
+            Arm
+        );
+
+        // Crossing the slop arms it before the hold completes.
+        assert_eq!(held_press_step(true, true, eligible, 0.0, 0.1, true), Arm);
+
+        // A press that was never offered a drag never arms, by either route, and
+        // its clock freezes so the grab ring never promises a drag it cannot make.
+        assert_eq!(
+            held_press_step(true, true, click_only, 0.4, 0.1, false),
+            Wait { elapsed: 0.4 }
+        );
+        assert_eq!(
+            held_press_step(true, true, click_only, 0.4, 0.1, true),
+            Wait { elapsed: 0.4 }
+        );
+
+        // A press that lost its offer is refused, and the release follows what the
+        // press was offered rather than what the pill can do now.
+        assert_eq!(
+            held_press_step(true, false, eligible, 0.1, 0.1, false),
+            Refuse { refuse_click: true }
+        );
+        assert_eq!(
+            held_press_step(true, false, click_only, 0.1, 0.1, false),
+            Refuse {
+                refuse_click: false
+            }
+        );
+    }
+
+    /// Only a travelling press that was never offered a drag withdraws its click.
+    #[test]
+    fn an_excursion_withdraws_a_click_only_press() {
+        // The stop click, held still: it reaches the desktop.
+        assert!(!excursion_withdraws_click(
+            true,
+            true,
+            PressArm::ClickOnly,
+            false
+        ));
+        // The same press that travels is withdrawn, even though it cannot drag.
+        assert!(excursion_withdraws_click(
+            true,
+            true,
+            PressArm::ClickOnly,
+            true
+        ));
+        // An eligible press is not governed by this rule, and neither is a press
+        // that began on a control.
+        assert!(!excursion_withdraws_click(
+            true,
+            true,
+            PressArm::Eligible,
+            true
+        ));
+        assert!(!excursion_withdraws_click(
+            true,
+            false,
+            PressArm::ClickOnly,
+            true
+        ));
+        // A released pointer is no longer a press.
+        assert!(!excursion_withdraws_click(
+            false,
+            true,
+            PressArm::ClickOnly,
+            true
+        ));
     }
 
     /// A press that began on a control, not on the body, is never withheld by the

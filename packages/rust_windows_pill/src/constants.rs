@@ -157,6 +157,5 @@ pub(crate) const TRANSCRIPT_MAX_WIDTH: f64 = 440.0;
 /// recorded. Short, because the frame loop is the retry and the drop is reported
 /// exactly once.
 pub(crate) const DROP_RETRY_SECONDS: f64 = 0.25;
-pub(crate) use rust_pill_shared::LONG_PRESS_DURATION;
 
 // Particle physics constants
