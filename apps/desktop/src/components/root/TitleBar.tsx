@@ -432,6 +432,7 @@ const captionCellSx = (
   state: CaptionCellState,
 ) => {
   const fill = kind === "close" ? closeCaptionFill : neutralCaptionFill;
+  const pressed = state === "pressed";
   const restColour = captionButtonGlyph[dark ? "dark" : "light"];
   const hoverColour =
     kind === "close"
@@ -450,8 +451,7 @@ const captionCellSx = (
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor:
-      state === "rest" ? "transparent" : fill(dark, state === "pressed"),
+    backgroundColor: state === "rest" ? "transparent" : fill(dark, pressed),
     color: state === "rest" ? restColour : hoverColour,
     // The transition reads the shared duration token rather than a literal
     // because the token collapses to 1ms under prefers-reduced-motion. No
