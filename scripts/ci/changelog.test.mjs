@@ -213,6 +213,18 @@ describe("changelog parsing", () => {
     assert.equal(parseChangelog(markdown).length, 1);
   });
 
+  it("keeps the notes when a stray backtick precedes a backticked close tag", () => {
+    const body = [
+      "- Fixed a stray ` in the parser.",
+      "",
+      "- Added `</details>` support.",
+      "",
+      "- Another change.",
+    ].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
   it("keeps a later code span after a stray backtick", () => {
     const body = [
       "- Fixed a stray ` in the parser.",

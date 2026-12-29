@@ -290,6 +290,29 @@ describe("fetchChangelog", () => {
     expect(entry?.body).toBe("- A note.");
   });
 
+  it("keeps the notes when a stray backtick precedes a backticked close tag", async () => {
+    const notes = [
+      "- Fixed a stray ` in the parser.",
+      "",
+      "- Added `</details>` support.",
+      "",
+      "- Another change.",
+    ].join("\n");
+    const body = [
+      "<details>",
+      "<summary><b>What's new</b></summary>",
+      "",
+      notes,
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(notes);
+  });
+
   it("keeps a later code span after a stray backtick", async () => {
     const body = [
       "<details>",
