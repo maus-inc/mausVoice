@@ -16,3 +16,21 @@ The earlier `.codeant/configuration.json` used a root-level `config.exclude_file
 ## Consequence
 
 A real secret added to a locale catalog would not fail the CodeAnt secrets gate. That path holds translated UI strings only and is generated, so a secret there is a generator or translation defect, not a credential location. The repository secret scan and Gitleaks still cover the tree.
+
+## Correction, 2026-12-28
+
+The review exclusion is withdrawn and the secrets exclusion stays.
+
+Only `en.json` is generated, by `pnpm --filter desktop i18n` from `defaultMessage`
+values. The other nine catalogs carry authored translations. Of 1759 German
+entries, 1696 differ from the English source, and the sync script preserves an
+existing translation unless its English source changed. Translation quality is
+therefore not something a generator proves, and the CodeAnt review filter was
+hiding that content from review.
+
+The secrets exclusion keeps a real reason. The generic-password and
+secret-keyword rules matched ordinary translations and produced 43 false
+positives on PR 473, and Gitleaks still scans the whole tree.
+
+`.codeant/configuration.json` is deleted, so CodeAnt reviews the catalogs again.
+`.codeant/quality_gates_conditions.json` is unchanged.

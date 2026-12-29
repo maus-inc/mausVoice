@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -2548,29 +2549,114 @@ describe("release workflow shell contracts", () => {
 
 describe("trusted policy ref", () => {
   const scan = read(".github/workflows/secret-scan.yml");
-
-  it("resolves a protected policy ref for stacked pull requests", () => {
-    const step =
-      /- name: Resolve the trusted policy ref[\s\S]*?- name: Checkout trusted scanner policy/.exec(
-        scan,
-      )?.[0];
-    assert.ok(
-      step,
-      "secret-scan.yml needs a Resolve the trusted policy ref step before the trusted checkout",
+  const step = () =>
+    extractSteps(scan).find(
+      (candidate) => candidate.name === "Resolve the trusted policy ref",
     );
-    assert.match(step, /main\|0\.1\.6/);
-    assert.match(
-      step,
-      /ref=0\.1\.6/,
-      "a stacked PR base is a feature branch; its policy must come from the protected integration branch",
+
+  // Runs the workflow's own shell, so the assertion covers the selection
+  // semantics rather than the presence of a string. A rename that keeps the
+  // text but changes an arm fails here.
+  const bashAvailable = spawnSync("bash", ["-c", "exit 0"]).status === 0;
+  const resolveRef = (env) => {
+    const resolved = step();
+    assert.ok(
+      resolved,
+      "secret-scan.yml needs a Resolve the trusted policy ref step",
+    );
+    const dir = mkdtempSync(join(tmpdir(), "policy-ref-"));
+    const output = join(dir, "output");
+    writeFileSync(output, "");
+    const result = spawnSync("bash", ["-c", resolved.run.join("\n")], {
+      env: { ...process.env, ...env, GITHUB_OUTPUT: output },
+      encoding: "utf8",
+    });
+    const written = readFileSync(output, "utf8").trim();
+    rmSync(dir, { recursive: true, force: true });
+    assert.equal(result.status, 0, result.stderr);
+    return written;
+  };
+
+  it("keeps the retired consolidation branch out of the policy", () => {
+    assert.doesNotMatch(
+      scan,
+      /arena\/0\.1\.6-consolidation/,
+      "the consolidation branch is retired; a future branch rename must not restore it as the trusted fallback",
     );
     assert.doesNotMatch(
-      step,
+      step().run.join("\n"),
       /arena\/0\.1\.6-consolidation/,
       "the fallback must not name the retired consolidation branch: a deleted ref " +
         "fails the policy checkout, and every later step then dies on a missing " +
         "working directory instead of reporting a scan result",
     );
+  });
+
+  it(
+    "reads the base commit for a protected base",
+    {
+      skip: bashAvailable
+        ? false
+        : "bash is unavailable on this host; the ubuntu CI job runs this test",
+    },
+    () => {
+      for (const base of ["main", "0.1.6"]) {
+        assert.equal(
+          resolveRef({
+            EVENT_NAME: "pull_request",
+            BASE_REF: base,
+            BASE_SHA: "a".repeat(40),
+            PUSH_BEFORE: "b".repeat(40),
+          }),
+          `ref=${"a".repeat(40)}`,
+          `${base} is protected, so its own commit supplies the policy`,
+        );
+      }
+    },
+  );
+
+  it(
+    "reads 0.1.6 for a stacked feature base",
+    {
+      skip: bashAvailable
+        ? false
+        : "bash is unavailable on this host; the ubuntu CI job runs this test",
+    },
+    () => {
+      assert.equal(
+        resolveRef({
+          EVENT_NAME: "pull_request",
+          BASE_REF: "feature/stacked",
+          BASE_SHA: "a".repeat(40),
+          PUSH_BEFORE: "b".repeat(40),
+        }),
+        "ref=0.1.6",
+        "a stacked PR base is a feature branch; its policy must come from 0.1.6",
+      );
+    },
+  );
+
+  it(
+    "reads the previous commit on a push",
+    {
+      skip: bashAvailable
+        ? false
+        : "bash is unavailable on this host; the ubuntu CI job runs this test",
+    },
+    () => {
+      assert.equal(
+        resolveRef({
+          EVENT_NAME: "push",
+          BASE_REF: "",
+          BASE_SHA: "",
+          PUSH_BEFORE: "c".repeat(40),
+        }),
+        `ref=${"c".repeat(40)}`,
+      );
+    },
+  );
+
+  it("shares one resolved ref with the checkout and every policy reader", () => {
     assert.match(scan, /ref: \$\{\{ steps\.policy\.outputs\.ref \}\}/);
     assert.equal(
       (

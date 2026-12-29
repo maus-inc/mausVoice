@@ -177,9 +177,9 @@ for.
   tool in the same job as the key. A compromised CLI package could read the key;
   the pin limits the exposure to that one dependency.
 - **Stacked PRs read a protected policy, not their base.** A PR whose base is
-  not `main` or the consolidation branch now reads `gitleaks.toml` from the
-  consolidation branch. The scan range still comes from the PR, so stacked PRs
-  keep coverage without trusting a feature branch's policy.
+  not `main` or `0.1.6` now reads `gitleaks.toml` from `0.1.6`. The scan range
+  still comes from the PR, so stacked PRs keep coverage without trusting a
+  feature branch's policy.
 - **`main` still carries the legacy updater key and release dispatch.** The
   consolidation branch does not. Fixing `main` needs a separate security PR and
   a key rotation; it cannot be done from a branch based on consolidation.
@@ -190,3 +190,23 @@ for.
 - **Self-hosted or larger runners are not configured.** The workflows assume
   GitHub-hosted runners. A compromised runner is outside what a workflow file
   can defend against.
+
+## Correction, 2026-12-28
+
+`arena/0.1.6-consolidation` was retired as the integration branch and `0.1.6`
+took its place. Two things moved with it.
+
+- The `Protect integration branches` ruleset (`29369366`) now targets
+  `refs/heads/main` and `refs/heads/0.1.6`. Every rule and parameter it carried
+  is unchanged, and `scripts/ci/rulesets/branch-protection.json` now mirrors the
+  live parameter set so applying it replaces nothing with a default.
+- The secret scan reads its trusted policy from `0.1.6` when a pull request
+  base is not protected. `scripts/ci/release-shell-contracts.test.mjs` runs the
+  workflow's own resolution shell against each base, so a future branch rename
+  fails the suite instead of silently restoring the retired fallback.
+
+Consequence: PR #576 targeted `arena/0.1.6-consolidation` when the ruleset
+moved, so it sat outside protection for part of the day. The human retargeted it
+to `0.1.6` at 2026-12-28T16:09:50Z and it is covered again. The retired branch no
+longer exists on the remote, and the repository API returns 404 for it on
+2026-12-28. No open pull request targets it.
