@@ -1300,7 +1300,8 @@ mod kde_sync_tests {
         let (_, second) = write_kde_desktop_file(root.path(), script, &binding, "Ctrl+A").unwrap();
         assert!(!second, "identical content must not rewrite the file");
 
-        let removed = remove_stale_kde_desktop_files(root.path(), &[name.clone()]).unwrap();
+        let removed =
+            remove_stale_kde_desktop_files(root.path(), std::slice::from_ref(&name)).unwrap();
         assert!(!removed, "a desired file is not stale");
         assert!(root.path().join(&name).exists());
     }
@@ -1316,7 +1317,8 @@ mod kde_sync_tests {
         fs::write(root.path().join(&legacy), "legacy").unwrap();
         fs::write(root.path().join("user-app.desktop"), "user").unwrap();
 
-        let changed = remove_stale_kde_desktop_files(root.path(), &[kept.clone()]).unwrap();
+        let changed =
+            remove_stale_kde_desktop_files(root.path(), std::slice::from_ref(&kept)).unwrap();
 
         assert!(changed);
         assert!(root.path().join(&kept).exists());
