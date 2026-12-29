@@ -61,7 +61,7 @@ const MODEL_LOOKUP: Record<LocalWhisperModel, ModelMeta> = {
       defaultMessage: "NVIDIA Parakeet CTC 0.6B (613 MB)",
     }),
     helper: defineMessage({
-      defaultMessage: "Ultra-fast English dictation, zero hallucination loops",
+      defaultMessage: "Ultra-fast English dictation",
     }),
     category: "fast",
   },
@@ -70,7 +70,7 @@ const MODEL_LOOKUP: Record<LocalWhisperModel, ModelMeta> = {
       defaultMessage: "NVIDIA Parakeet TDT 0.6B (670 MB)",
     }),
     helper: defineMessage({
-      defaultMessage: "State-of-the-art English dictation speed & accuracy",
+      defaultMessage: "Best English dictation accuracy",
     }),
     category: "fast",
   },
@@ -84,8 +84,7 @@ const MODEL_LOOKUP: Record<LocalWhisperModel, ModelMeta> = {
   "sense-voice": {
     label: defineMessage({ defaultMessage: "SenseVoice (226 MB)" }),
     helper: defineMessage({
-      defaultMessage:
-        "Multilingual local ASR with strong silence handling (no punctuation)",
+      defaultMessage: "Multilingual ASR, no punctuation",
     }),
     category: "sherpa",
   },

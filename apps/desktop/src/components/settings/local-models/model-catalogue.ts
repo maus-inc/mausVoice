@@ -64,7 +64,7 @@ const MODEL_SCALE: Record<
   "parakeet-tdt-0.6b": { speed: 6, accuracy: 5 },
   // "Multilingual STT + automatic punctuation & casing"
   "canary-1b": { speed: 4, accuracy: 4 },
-  // "Multilingual local ASR with strong silence handling (no punctuation)"
+  // "Multilingual ASR, no punctuation"
   "sense-voice": { speed: 5, accuracy: 3 },
   // "Fastest, lowest accuracy"
   tiny: { speed: 6, accuracy: 2 },

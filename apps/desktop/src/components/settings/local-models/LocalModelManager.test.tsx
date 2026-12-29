@@ -331,7 +331,7 @@ describe("LocalModelManager", () => {
     });
     ({ container, root } = await renderManager());
 
-    expect(container.textContent).toContain("Not checked");
+    expect(container.textContent).toContain("Unchecked");
     expect(buttonLabelled(container, "Use Whisper Base")).toBeDefined();
     // An unchecked install can still be removed without validating it first.
     expect(buttonLabelled(container, "Delete Whisper Base")).toBeDefined();
@@ -406,7 +406,7 @@ describe("LocalModelManager", () => {
     seed({ downloads: { tiny: "failed" } });
     ({ container, root } = await renderManager());
 
-    expect(container.textContent).toContain("Download failed");
+    expect(container.textContent).toContain("Failed");
     const retry = buttonWithText(container, "Retry");
     expect(retry).toBeDefined();
     // The raw backend text stays behind the disclosure, not in the row.
@@ -472,7 +472,7 @@ describe("LocalModelManager", () => {
     });
     ({ container, root } = await renderManager());
 
-    expect(container.textContent).toContain("Runtime unavailable");
+    expect(container.textContent).toContain("Won't run");
     expect(
       buttonLabelled(container, "Download NVIDIA Canary 1B"),
     ).toBeUndefined();

@@ -43,21 +43,26 @@ import { ModelScale } from "./ModelScale";
  * 12.5px purpose, an 18px action pill, and a fixed comparison column so the two
  * scales and the action button sit at one x down the whole catalogue.
  */
-const ROW_MARK_SIZE = 30;
-const ROW_HEIGHT = 58;
+const ROW_MARK_SIZE = 26;
+const ROW_HEIGHT = 60;
 const ACTION_HEIGHT = 28;
-/** The state or size column, wide enough for "Runtime unavailable". */
-const SIZE_SLOT_WIDTH = 104;
-const COMPARISON_COLUMN_WIDTH = 196;
+/**
+ * The state or size column, at the width the boards give it. Every word the
+ * column prints is one short label, which is what keeps the size text and the
+ * action button on the board's x instead of a slot sized for the longest
+ * sentence the backend could produce.
+ */
+const SIZE_SLOT_WIDTH = 66;
+const COMPARISON_COLUMN_WIDTH = 204;
 /** Fixed so the size and the action button land at one x on every row. */
-const CONTROLS_COLUMN_WIDTH = 200;
-const ROW_COLUMN_GAP = "10px";
+const CONTROLS_COLUMN_WIDTH = 156;
+const ROW_COLUMN_GAP = "5px";
 const ICON_BUTTON_SIZE = 26;
 
 /** The pill every row action uses, so the four states cannot drift apart. */
 const actionPillSx = {
   borderRadius: 999,
-  minWidth: 80,
+  minWidth: 81,
   px: "8px",
   height: ACTION_HEIGHT,
   fontSize: 13,
@@ -161,12 +166,12 @@ const rowStateText = (
     case "deleting":
       return <FormattedMessage defaultMessage="Deleting..." />;
     case "download-failed":
-      return <FormattedMessage defaultMessage="Download failed" />;
+      return <FormattedMessage defaultMessage="Failed" />;
     case "unchecked":
-      return <FormattedMessage defaultMessage="Not checked" />;
+      return <FormattedMessage defaultMessage="Unchecked" />;
     case "validation-failed":
       return presentation.runtimeUnavailable ? (
-        <FormattedMessage defaultMessage="Runtime unavailable" />
+        <FormattedMessage defaultMessage="Won't run" />
       ) : (
         <FormattedMessage defaultMessage="Check failed" />
       );
@@ -597,10 +602,12 @@ const ModelIdentity = ({
         component="p"
         sx={{
           m: 0,
-          fontSize: 12.5,
+          fontSize: 12,
           lineHeight: "16px",
           color: "text.secondary",
-          overflowWrap: "anywhere",
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
         }}
       >
         {description}
@@ -643,7 +650,7 @@ const rowFrameSx = (emphasised: boolean, compact: boolean) => (t: Theme) => ({
   borderRadius: 999,
   minHeight: compact ? 0 : ROW_HEIGHT,
   containerType: "inline-size" as const,
-  px: "14px",
+  px: "9px",
   py: "8px",
   transition: cssTransition("border-color"),
   "&:hover": { borderColor: "text.disabled" },
@@ -668,7 +675,7 @@ const ModelRowScales = ({ entry }: { entry: LocalModelCatalogueEntry }) => {
         alignItems: "center",
         flexShrink: 0,
         display: "none",
-        "@container (min-width: 700px)": { display: "flex" },
+        "@container (min-width: 660px)": { display: "flex" },
       }}
     >
       <ModelScale
@@ -728,11 +735,16 @@ const ModelRowControls = ({
           overflow: "hidden",
         }}
       >
-        {state}
+        <Typography
+          component="span"
+          sx={{ fontSize: 11.5, lineHeight: 1, color: "inherit" }}
+        >
+          {state}
+        </Typography>
         {showSize && (
           <>
             <Download size={16} strokeWidth={1.9} aria-hidden="true" />
-            <Typography component="span" sx={{ fontSize: 12.5, lineHeight: 1 }}>
+            <Typography component="span" sx={{ fontSize: 12, lineHeight: 1 }}>
               {formatModelSize(entry.size, intl)}
             </Typography>
           </>
@@ -792,7 +804,7 @@ const ModelRowContent = ({
         ...(compact
           ? null
           : {
-              "@container (min-width: 700px)": {
+              "@container (min-width: 660px)": {
                 gridTemplateColumns: `${ROW_MARK_SIZE}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH}px ${CONTROLS_COLUMN_WIDTH}px`,
               },
             }),

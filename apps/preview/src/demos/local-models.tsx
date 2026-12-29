@@ -43,6 +43,21 @@ const DEVICES: LocalSidecarDevice[] = [
   { id: "gpu:0", name: "NVIDIA GeForce RTX 4060", mode: "gpu" },
 ];
 
+/**
+ * The machine the design boards were drawn on: 8 GB, four cores, no GPU. It is
+ * also the common case, and it is the only scenario in which the header has no
+ * device picker and no CPU note, so the surface here matches the boards.
+ */
+const CPU_ONLY_SUMMARY: HardwareSummary = {
+  ramGb: 8,
+  cpuCores: 4,
+  gpu: null,
+};
+
+const CPU_ONLY_DEVICES: LocalSidecarDevice[] = [
+  { id: "cpu", name: "CPU", mode: "cpu" },
+];
+
 const entry = (
   id: LocalModelCatalogueEntry["id"],
 ): LocalModelCatalogueEntry => {
@@ -58,6 +73,20 @@ const progress = (percent: number, total: number) => ({
   downloadedBytes: Math.round((percent / 100) * total),
   totalBytes: total,
 });
+
+/**
+ * The board's own row mix, so the anatomy can be compared row for row: two
+ * installed sizes, a transfer in flight, the selected model, and one more size.
+ */
+const BOARD_ROW_PRESENTATIONS: Partial<
+  Record<LocalModelCatalogueEntry["id"], LocalModelPresentation>
+> = {
+  turbo: { kind: "ready", active: false },
+  large: { kind: "ready", active: false },
+  "canary-1b": { kind: "downloading", progress: progress(80, 1_030_000_000) },
+  "parakeet-tdt-0.6b": { kind: "ready", active: true },
+  "sense-voice": { kind: "ready", active: false },
+};
 
 const PRESENTATIONS: Array<{
   label: string;
@@ -174,16 +203,16 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
         <ModelCatalogueHeader
           search={search}
           onSearchChange={setSearch}
-          summary={SUMMARY}
+          summary={CPU_ONLY_SUMMARY}
           summaryLoading={false}
-          devices={DEVICES}
+          devices={CPU_ONLY_DEVICES}
           devicesLoading={false}
-          device="gpu:0"
+          device="cpu"
           onDeviceChange={noop}
           matchCount={entries.length}
           totalCount={LOCAL_MODEL_CATALOGUE.length}
         />
-        <Stack spacing="10px">
+        <Stack spacing="8px" sx={{ px: "38px" }}>
           {entries.map((item) => (
             <RowFixture
               key={item.id}
@@ -191,10 +220,15 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
               item={{
                 label: item.id,
                 entry: item,
-                presentation:
-                  item.id === "tiny"
-                    ? { kind: "ready", active: true }
-                    : { kind: "not-installed" },
+                presentation: BOARD_ROW_PRESENTATIONS[item.id] ?? {
+                  kind: "not-installed",
+                },
+                // 8 GB and no GPU, so the heaviest Whisper model is the one
+                // the fit rules warn about on the board's own machine.
+                fit:
+                  item.id === "large"
+                    ? { level: "caution", tierGap: -1 }
+                    : null,
               }}
             />
           ))}
@@ -218,6 +252,36 @@ export const LocalModelCatalogueDemo = () => (
       hint="Header, ten rows and the fixed footer at the shipped 860 px dialog width."
     >
       <CatalogueSurface />
+    </DemoSection>
+
+    <DemoSection
+      title="On a GPU machine"
+      hint="The same header with an adapter present. The device picker appears only when there is a choice, and the CPU note explains which runtimes can use the GPU."
+    >
+      <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 860 }}>
+        <Box
+          sx={(theme: Theme) => ({
+            ...dialogPaperSx(theme),
+            width: "100%",
+            maxWidth: 860,
+            px: 5,
+            py: 3,
+          })}
+        >
+          <ModelCatalogueHeader
+            search=""
+            onSearchChange={noop}
+            summary={SUMMARY}
+            summaryLoading={false}
+            devices={DEVICES}
+            devicesLoading={false}
+            device="gpu:0"
+            onDeviceChange={noop}
+            matchCount={LOCAL_MODEL_CATALOGUE.length}
+            totalCount={LOCAL_MODEL_CATALOGUE.length}
+          />
+        </Box>
+      </Stack>
     </DemoSection>
 
     <DemoSection

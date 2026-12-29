@@ -144,7 +144,10 @@ const ModelCatalogueList = ({
   compact: boolean;
   actions: ModelActions;
 }) => (
-  <Stack spacing="10px" sx={{ width: "100%", minWidth: 0 }}>
+  <Stack
+    spacing="8px"
+    sx={{ width: "100%", minWidth: 0, px: compact ? 0 : "38px" }}
+  >
     {entries.map((entry) => {
       const active = entry.id === activeModel;
       return (
