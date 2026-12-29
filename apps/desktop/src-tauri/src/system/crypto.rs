@@ -204,10 +204,8 @@ pub fn runtime_secret() -> Result<&'static [u8], CryptoError> {
 /// value would differ from the one a later run reads and every row written meanwhile would
 /// be undecryptable.
 fn derive_runtime_secret() -> Result<Vec<u8>, CryptoError> {
-    if let Some(value) = option_env!("MAUSVOICE_API_KEY_SECRET") {
-        if !value.is_empty() {
-            return Ok(value.as_bytes().to_vec());
-        }
+    if let Some(value) = build_time_secret() {
+        return Ok(value.as_bytes().to_vec());
     }
     match std::env::var(SECRET_ENV) {
         Ok(value) if !value.is_empty() => Ok(value.into_bytes()),
@@ -348,6 +346,21 @@ fn decrypt_with_candidates(
     ))
 }
 
+// The build-time value counts only when it is non-empty. A build that sets
+// MAUSVOICE_API_KEY_SECRET="" has no secret, and the derivation already falls through to
+// the device fallback in that case. Reading the presence alone made decryption treat the
+// empty value as explicit while encryption did not, so rows written before the per-install
+// file existed were never offered their own derivation.
+fn build_time_secret() -> Option<&'static str> {
+    option_env!("MAUSVOICE_API_KEY_SECRET").filter(|value| !value.is_empty())
+}
+
+// Whether a configured secret exists, by the same rule for encryption and decryption.
+fn explicit_secret_is_set(build_time: Option<&str>, runtime_env: Option<&str>) -> bool {
+    build_time.is_some_and(|value| !value.is_empty())
+        || runtime_env.is_some_and(|value| !value.is_empty())
+}
+
 // The secrets a stored row may have been written under, strongest first.
 //
 // The built-in fallback is offered alone when an explicit secret is configured: every row
@@ -357,10 +370,8 @@ fn decrypt_with_candidates(
 // one, before the per-install secret file existed. The legacy derivation covers rows from
 // the version before the device id was part of the hash.
 fn decryption_candidates() -> DecryptionCandidates {
-    let explicit = option_env!("MAUSVOICE_API_KEY_SECRET").is_some()
-        || std::env::var(SECRET_ENV)
-            .map(|value| !value.is_empty())
-            .unwrap_or(false);
+    let explicit =
+        explicit_secret_is_set(build_time_secret(), std::env::var(SECRET_ENV).ok().as_deref());
     decryption_secrets(runtime_secret(), explicit)
 }
 
@@ -800,6 +811,15 @@ mod tests {
             .expect_err("nothing can read the row");
 
         assert!(matches!(error, CryptoError::SecretUnavailable(_)));
+    }
+
+    #[test]
+    fn treats_an_empty_build_time_secret_as_absent() {
+        assert!(!explicit_secret_is_set(Some(""), None));
+        assert!(!explicit_secret_is_set(None, Some("")));
+        assert!(!explicit_secret_is_set(None, None));
+        assert!(explicit_secret_is_set(Some("build-time"), None));
+        assert!(explicit_secret_is_set(None, Some("runtime")));
     }
 
     #[test]
