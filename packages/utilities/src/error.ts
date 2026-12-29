@@ -707,35 +707,31 @@ const parameterEnd = (text: string, index: number): number => {
   return tokenEnd(text, cursor);
 };
 
+// A credential whose first token is a quoted run is that whole run. Past the
+// first token the text is a parameter list, and a quote there belongs to a
+// parameter value: read as a credential of its own it ran
+// `Digest nonce="x", "model": "llama-3"` on to swallow the `"model"` field, so
+// the redaction ate the document's own JSON syntax.
+const openingValueEnd = (text: string, cursor: number): number | null => {
+  const quoted = quotedValueEnd(text, cursor);
+  if (quoted !== cursor) return quoted;
+  // The rest of the line is the only reading that cannot leak an escaped
+  // delimiter's value. See `opensOnEscapedQuote`.
+  if (opensOnEscapedQuote(text, cursor)) return text.length;
+  return null;
+};
+
 export const schemeValueEnd = (text: string): number => {
   let end = 0;
-  // Whether any non-whitespace token has been read yet. A quote opens the
-  // credential only before the first one; after it, a quote is a parameter's.
   let readAnyToken = false;
   while (end < text.length) {
     if (SCHEME_WHITESPACE.test(text[end])) {
       end += 1;
       continue;
     }
-    // A quoted run where the credential itself starts is the credential whole.
-    // Without this the value ended at the opening quote, the scan resumed
-    // inside the string, and `authorization: Basic "abc def"` redacted only
-    // `Basic` -- leaving `def` in the clear, because the tail of a quoted
-    // secret has no `=` for the parameter reader below to recognise.
-    //
-    // Only the FIRST token is read this way. Past it the text is a parameter
-    // list, and a quote there belongs to a parameter value: read as a
-    // credential of its own it ran `Digest nonce="x", "model": "llama-3"` on to
-    // swallow the `"model"` field as well, so the redaction ate the document's
-    // own JSON syntax.
     if (!readAnyToken) {
-      const quoted = quotedValueEnd(text, end);
-      if (quoted !== end) {
-        return quoted;
-      }
-      // The rest of the line is the only reading that cannot leak an escaped
-      // delimiter's value. See `opensOnEscapedQuote`.
-      if (opensOnEscapedQuote(text, end)) return text.length;
+      const opening = openingValueEnd(text, end);
+      if (opening !== null) return opening;
     }
     const parameter = parameterEnd(text, end);
     if (parameter !== end) {

@@ -207,6 +207,15 @@ const startStep = (head) => ({
   workingDirectory: null,
 });
 
+// The block form of a step key, `run: |` or `with:`, as the field it fills.
+const blockField = (line) => {
+  const run = line.match(/^(\s*)run:\s*\|/);
+  if (run) return { field: "run", indent: run[1].length };
+  const inputs = line.match(/^(\s*)with:\s*$/);
+  if (inputs) return { field: "inputs", indent: inputs[1].length };
+  return null;
+};
+
 const extractSteps = (workflowText) => {
   const lines = workflowText.split("\n");
   /** @type {{ name: string, uses: string | null, shell: string | null, shells: string[], run: string[],
@@ -231,11 +240,11 @@ const extractSteps = (workflowText) => {
     }
     if (!current) continue;
 
-    const runBlock = line.match(/^(\s*)run:\s*\|/);
-    if (runBlock) {
-      const block = collectIndentedBlock(lines, index + 1, runBlock[1].length);
-      current.run.push(...block.body);
-      index = block.next - 1;
+    const block = blockField(line);
+    if (block) {
+      const collected = collectIndentedBlock(lines, index + 1, block.indent);
+      current[block.field].push(...collected.body);
+      index = collected.next - 1;
       continue;
     }
 
@@ -256,13 +265,6 @@ const extractSteps = (workflowText) => {
     // was to match the whole file -- which any step carrying the same string satisfies.
     // Collected as raw lines, not parsed into a map: nothing needs the keys separately,
     // and a parsed map would commit this parser to a YAML reader it does not have.
-    const withBlock = line.match(/^(\s*)with:\s*$/);
-    if (withBlock) {
-      const block = collectIndentedBlock(lines, index + 1, withBlock[1].length);
-      current.inputs.push(...block.body);
-      index = block.next - 1;
-      continue;
-    }
 
     // Step-level keys are read only here, after both block forms had their say, so a
     // line inside a `run: |` or `with:` body cannot be taken for a key. `shell:` used
