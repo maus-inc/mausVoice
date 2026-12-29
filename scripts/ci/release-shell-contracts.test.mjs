@@ -2309,14 +2309,11 @@ describe("trusted policy ref", () => {
       step,
       "secret-scan.yml needs a Resolve the trusted policy ref step before the trusted checkout",
     );
-    assert.match(step, /main\|0\.1\.6\)/);
-    const fallback = /is not a protected branch[\s\S]*?echo "ref=([^"]+)"/.exec(
+    assert.match(step, /main\|0\.1\.6/);
+    assert.match(
       step,
-    )?.[1];
-    assert.ok(
-      ["main", "0.1.6"].includes(fallback),
-      `a stacked PR base is a feature branch, so its policy must come from a ` +
-        `protected branch, and the fallback reads "${fallback}"`,
+      /ref=0\.1\.6/,
+      "a stacked PR base is a feature branch; its policy must come from the protected integration branch",
     );
     assert.match(scan, /ref: \$\{\{ steps\.policy\.outputs\.ref \}\}/);
     assert.equal(
