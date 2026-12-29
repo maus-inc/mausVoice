@@ -612,7 +612,13 @@ const PREVIEW_OLLAMA_MODELS = [
 
 const PREVIEW_AZURE_DEPLOYMENTS = ["gpt-4o-mini", "gpt-4.1-mini", "o4-mini"];
 
-const LOOPBACK_HOSTNAMES = ["127.0.0.1", "localhost", "[::1]"];
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+const stripTrailingSlashes = (path: string): string => {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end -= 1;
+  return path.slice(0, end);
+};
 
 // Each catalog path answers with the shape its own provider returns, so the
 // Ollama and OpenAI Compatible pickers never look like the same source.
@@ -1090,9 +1096,9 @@ class PreviewRuntime {
       throw new PreviewOperationError("Invalid provider URL");
     }
     const loopback =
-      url.protocol === "http:" && LOOPBACK_HOSTNAMES.includes(url.hostname);
+      url.protocol === "http:" && LOOPBACK_HOSTNAMES.has(url.hostname);
     if (!loopback) throw new PreviewOperationError("network provider request");
-    return url.pathname.replace(/\/+$/, "");
+    return stripTrailingSlashes(url.pathname);
   }
 
   private dispatchApiKey(command: string, args: WireRecord): unknown {
