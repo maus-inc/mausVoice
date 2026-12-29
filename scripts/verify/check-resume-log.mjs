@@ -188,8 +188,10 @@ const problem = (rule, episode, message) => ({
   message: `episode ${episode.number} ${message}`,
 });
 
-const statusProblems = (episode) =>
-  episode.summary.steps
+const SUBSYSTEMS = ["keyboard", "audio", "pill"];
+
+const statusProblems = (episode) => {
+  const problems = episode.summary.steps
     .filter((step) => !STEP_STATUSES.has(step))
     .map((step) =>
       problem(
@@ -198,6 +200,22 @@ const statusProblems = (episode) =>
         `reports "${step}", which is not a step status the coordinator writes`,
       ),
     );
+  for (const subsystem of SUBSYSTEMS) {
+    const reported = episode.summary.steps.filter((step) =>
+      step.startsWith(`${subsystem}=`),
+    ).length;
+    if (reported !== 1) {
+      problems.push(
+        problem(
+          "summary-status-count",
+          episode,
+          `reports ${reported} ${subsystem} statuses, and the coordinator writes exactly one`,
+        ),
+      );
+    }
+  }
+  return problems;
+};
 
 const keyboardProblems = (episode) => {
   const attempts = stepIndexes(episode, "keyboard");

@@ -1,8 +1,9 @@
 # Secret scan reads its policy from the live protected branch
 
 Date: 2026-12-28
+Status: accepted
 
-## What broke
+## Context
 
 `Gitleaks updater-key scan` failed on every pull request based on `0.1.6` with
 `The process '/usr/bin/git' failed with exit code 1` in `Checkout trusted scanner
@@ -24,7 +25,7 @@ workflow in. The rename from `arena/0.1.6-consolidation` to `0.1.6` reached the
 live ruleset and the workflow's documentation, and missed the workflow's
 allowlist, the checked-in ruleset copy and the assertion that reads it.
 
-## What changed
+## Decision
 
 - The base added `0.1.6` to the resolver's allowlist in `47b9c2fc`, which is
   what makes a pull request based on `0.1.6` read its own base commit.
@@ -40,7 +41,7 @@ allowlist, the checked-in ruleset copy and the assertion that reads it.
   the workflow and asserts it is one of the protected branches, instead of
   matching the old branch name.
 
-## What future work should reuse
+## Consequences
 
 A branch rename is a change to every place that names the branch as an input, not
 only to the ruleset. Search the workflow directory and `scripts/ci/rulesets/` for

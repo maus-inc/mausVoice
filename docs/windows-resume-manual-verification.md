@@ -252,7 +252,8 @@ scenario.
    `no capture stream is held` when none was. Either way the dictation you start after
    the resume logs `started on device '<name>'`, as `started on device '<name>' on the
    held stream` when the keep-ready hold served it, and that name has to match the
-   microphone the log named before the sleep. The checker fails the scenario with
+   microphone you noted in setup step 3, which is also the name a dictation before the
+   sleep logs when a stream was held. The checker fails the scenario with
    `device-not-named-after-episode` when no dictation follows the last episode, because
    a line from before the sleep, or from between two episodes, would not show that the
    microphone survived the last resume.
@@ -344,9 +345,11 @@ the resume.
 ## Recording the result
 
 Copy this table into the issue and fill one row per scenario per configuration. A row is
-`pass` only when both of its columns pass, because the checker reads logged step outcomes
-and cannot see a silent feedback tone, a tray menu that did nothing, or a pill that redrew
-in the wrong place.
+`pass` only when every part of that scenario passed: the checker column, the post-resume
+column, and each scenario-specific check its step names, such as the device name in
+scenario 9 and the absent-device warning in scenario 10. The checker reads logged step
+outcomes and cannot see a silent feedback tone, a tray menu that did nothing, or a pill
+that redrew in the wrong place, which is why the other two carry the row.
 
 | Scenario | x64 checker | x64 post-resume | ARM64 checker | ARM64 post-resume |
 | --- | --- | --- | --- | --- |

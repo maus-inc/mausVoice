@@ -1585,7 +1585,11 @@ mod cpal_impl {
         /// The voice activation worker reports the microphone unavailable when a
         /// quiet stream stops delivering, and it has no way to tell that verdict
         /// from a real device loss. This counter is the evidence that voids it.
-        resume_recoveries: AtomicU64,
+        ///
+        /// Shared with the caller because the read must not wait on this thread:
+        /// a query that times out would answer zero, and zero after a proven
+        /// recovery reads as a new recovery and re-arms a real failure.
+        resume_recoveries: Arc<AtomicU64>,
     }
 
     struct ActiveRecording {
@@ -1956,14 +1960,21 @@ mod cpal_impl {
         /// A recording manager with no active recording, preferred input, or
         /// cached device.
         pub fn new() -> Self {
-            Self::new_with_policy_generation(Arc::new(AtomicU64::new(0)))
+            Self::new_with_shared_generations(
+                Arc::new(AtomicU64::new(0)),
+                Arc::new(AtomicU64::new(0)),
+            )
         }
 
-        /// A recording manager that shares its policy-generation atomic with
-        /// the caller. The caller keeps a reference so the stop path can read
-        /// the current generation without dispatching through the worker,
-        /// which would block on a stalled thread.
-        pub fn new_with_policy_generation(linger_policy_generation: Arc<AtomicU64>) -> Self {
+        /// A recording manager that shares its policy-generation and
+        /// resume-recovery atomics with the caller. The caller keeps a
+        /// reference to each so the stop path and the voice worker can read
+        /// them without dispatching through the worker, which would block on a
+        /// stalled thread.
+        pub fn new_with_shared_generations(
+            linger_policy_generation: Arc<AtomicU64>,
+            resume_recoveries: Arc<AtomicU64>,
+        ) -> Self {
             Self {
                 inner: Mutex::new(None),
                 preferred_input_name: Arc::new(Mutex::new(None)),
@@ -1987,7 +1998,7 @@ mod cpal_impl {
                 audio_tap: Arc::new(Mutex::new(None)),
                 wake_seed: Mutex::new(None),
                 sink_generation: std::cell::Cell::new(0),
-                resume_recoveries: AtomicU64::new(0),
+                resume_recoveries,
             }
         }
 
@@ -2316,11 +2327,6 @@ mod cpal_impl {
                 }
             }
             crate::platform::CaptureHealth::Absent
-        }
-
-        /// How many resume recoveries have proven the microphone works again.
-        fn capture_recovery_generation(&self) -> u64 {
-            self.resume_recoveries.load(Ordering::SeqCst)
         }
 
         pub fn warm_is_usable(&self) -> bool {
@@ -4568,19 +4574,31 @@ mod cpal_impl {
         /// can read the current generation without dispatching through the
         /// worker, which would block on a stalled thread.
         linger_policy_generation: Arc<AtomicU64>,
+        /// A direct reference to the resume-recovery atomic for the same
+        /// reason: a timed-out query would report zero, which the voice worker
+        /// reads as a fresh recovery.
+        resume_recoveries: Arc<AtomicU64>,
     }
 
     impl RecordingManager {
         pub fn new() -> Self {
             let linger_policy_generation = Arc::new(AtomicU64::new(0));
+            let resume_recoveries = Arc::new(AtomicU64::new(0));
             let worker_generation = Arc::clone(&linger_policy_generation);
+            let worker_recoveries = Arc::clone(&resume_recoveries);
             Self {
                 worker: ThreadBoundWorker::new(
-                    move || LocalRecordingManager::new_with_policy_generation(worker_generation),
+                    move || {
+                        LocalRecordingManager::new_with_shared_generations(
+                            worker_generation,
+                            worker_recoveries,
+                        )
+                    },
                     LocalRecordingManager::expire_linger,
                 ),
                 activity: Arc::new(RecorderActivity::default()),
                 linger_policy_generation,
+                resume_recoveries,
             }
         }
     }
@@ -4667,14 +4685,10 @@ mod cpal_impl {
         }
 
         fn capture_recovery_generation(&self) -> u64 {
-            // Zero on a timeout, so a busy worker reads as "no recovery yet"
-            // rather than inventing one.
-            self.worker
-                .call_timeout(
-                    LocalRecordingManager::capture_recovery_generation,
-                    CAPTURE_HEALTH_TIMEOUT,
-                )
-                .unwrap_or(0)
+            // Read from the shared atomic rather than asking the worker. A
+            // timed-out query would answer zero, and zero after a proven
+            // recovery is a change the voice worker would act on.
+            self.resume_recoveries.load(Ordering::SeqCst)
         }
 
         fn start(
@@ -5985,8 +5999,8 @@ mod cpal_impl {
             is_preferred_input_device_name, order_hosts, preroll_capacity, reported_capture_fault,
             run_ordered, seal_capture_audio, seed_label_for_generation, seed_only_capture,
             take_intent, try_hosts, warm_ring, ActiveRecording, CachedDeviceInfo, ChunkEmitter,
-            LocalRecordingManager, PolicyKind, PolicySlots, Preroll, RecorderActivity,
-            RecordingError, SinkMode, StreamSink, ThreadBoundWorker, WorkerTask,
+            LocalRecordingManager, PolicyKind, PolicySlots, Preroll, Recorder, RecorderActivity,
+            RecordingError, RecordingManager, SinkMode, StreamSink, ThreadBoundWorker, WorkerTask,
             NEVER_DELIVERED_GRACE, STALE_WARM_SILENCE, WARM_FOREVER_MS, WARM_READY_GRACE,
         };
         use crate::platform::audio_stage::{AudioStartupStage, AudioStartupTrace};
@@ -6911,6 +6925,46 @@ mod cpal_impl {
                 );
                 std::thread::sleep(Duration::from_millis(10));
             }
+        }
+
+        #[test]
+        fn a_wedged_worker_cannot_fabricate_a_resume_recovery() {
+            // The count answers from the shared atomic, not the worker. A
+            // timed-out query used to answer zero, and zero after a proven
+            // recovery is a change the voice worker acts on: it would re-arm
+            // after a real microphone failure with no proof at all.
+            let manager = RecordingManager::new();
+            manager
+                .worker
+                .send(|recorder| {
+                    recorder
+                        .resume_recoveries
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                })
+                .expect("record a proven recovery on the worker");
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while manager.capture_recovery_generation() != 1 {
+                assert!(
+                    Instant::now() < deadline,
+                    "the worker never recorded the recovery"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            manager
+                .worker
+                .send(move |_| {
+                    let _ = blocked.recv();
+                })
+                .expect("occupy the worker");
+
+            assert_eq!(
+                manager.capture_recovery_generation(),
+                1,
+                "a worker that cannot answer must report the proven count, not zero"
+            );
+            drop(release);
         }
 
         #[test]

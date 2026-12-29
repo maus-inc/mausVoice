@@ -271,7 +271,10 @@ test("a degraded episode fails unless the scenario expects it", () => {
 test("a recovered summary that hides a failed step still fails", () => {
   // The summary line is what the coordinator writes, so a `recovered` status
   // with a failed step is an inconsistent record rather than a healthy resume.
-  const text = episode({ steps: "keyboard=ok, audio=failed, pill=skipped" });
+  const text = episode({
+    status: "recovered",
+    steps: "keyboard=ok, audio=failed, pill=skipped",
+  });
 
   const strict = checkResumeLog(parseResumeLog(text));
   assert.equal(strict.ok, false);
@@ -293,6 +296,37 @@ test("a degraded summary with no failed step is still rejected", () => {
     checkResumeLog(parseResumeLog(text)).problems.map((p) => p.rule),
     ["degraded-episode"],
   );
+});
+
+test("a summary with one status repeated is rejected", () => {
+  // The coordinator writes exactly one status per subsystem, so a duplicated
+  // status is a fabricated or corrupted summary, and the checker is the
+  // verdict on the hardware run.
+  const text = episode({
+    steps: "keyboard=ok, keyboard=ok, audio=skipped, pill=skipped",
+  });
+
+  assert.deepEqual(
+    checkResumeLog(parseResumeLog(text)).problems.map((p) => p.rule),
+    ["summary-status-count"],
+  );
+});
+
+test("a summary that omits a subsystem is rejected", () => {
+  const text = episode({ steps: "keyboard=ok, audio=skipped" });
+
+  assert.deepEqual(
+    checkResumeLog(parseResumeLog(text)).problems.map((p) => p.rule),
+    ["summary-status-count"],
+  );
+});
+
+test("a clean summary reports exactly one status per subsystem", () => {
+  const text = episode({
+    steps: "keyboard=ok, audio=ok, pill=skipped",
+  });
+
+  assert.equal(checkResumeLog(parseResumeLog(text)).ok, true);
 });
 
 test("more than two keyboard recoveries fail the episode", () => {
