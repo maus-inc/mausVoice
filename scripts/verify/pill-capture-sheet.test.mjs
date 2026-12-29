@@ -12,6 +12,8 @@ import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { readRegularFile } from "./lib/harness.mjs";
+
 import {
   CAPTURE_HEIGHT,
   CAPTURE_WIDTH,
@@ -271,6 +273,20 @@ describe("sheet input boundaries", () => {
     assert.deepEqual(long.rows.slice(8, 15), shortened.rows.slice(8, 15));
     const noDetail = sheet([{ rows, caption: "A".repeat(200) }]);
     assert.notDeepEqual(long.rows.slice(8, 15), noDetail.rows.slice(8, 15));
+  });
+
+  it("refuses a read with no bound instead of allocating on NaN", () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "pill-sheet-unbounded-"));
+    try {
+      const file = resolve(dir, "000.bgra");
+      writeFileSync(file, capsule());
+      assert.throws(
+        () => readRegularFile({ path: file, what: "frame" }),
+        /frame reads need an exact size or a limit/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses traversal, absolute names and symlinks before reading frames", () => {

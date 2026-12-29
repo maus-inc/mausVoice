@@ -435,6 +435,8 @@ export const listBundled = ({ dir, noun, say, log, fail }) => {
  * names the expected size.
  */
 export const readRegularFile = ({ path, exact, limit, what = "file" }) => {
+  if (exact === undefined && limit === undefined)
+    throw new Error(`${what} reads need an exact size or a limit`);
   if (constants.O_NOFOLLOW === undefined)
     throw new Error(`${what} reads require O_NOFOLLOW`);
   const fd = openSync(
