@@ -159,7 +159,7 @@ mod tests {
     #[tokio::test]
     async fn insert_persists_the_transcription_model() {
         let pool = in_memory_pool().await;
-        sqlx::query("CREATE TABLE api_keys (id TEXT PRIMARY KEY, name TEXT, provider TEXT, created_at INTEGER, salt TEXT, key_hash TEXT, key_ciphertext TEXT, key_suffix TEXT, transcription_model TEXT, post_processing_model TEXT, openrouter_config TEXT, base_url TEXT, azure_region TEXT, include_v1_path BOOLEAN, transcription_path TEXT)")
+        sqlx::query("CREATE TABLE api_keys (id TEXT PRIMARY KEY, name TEXT, provider TEXT, created_at INTEGER, salt TEXT, key_hash TEXT, key_ciphertext TEXT, key_suffix TEXT, transcription_model TEXT, post_processing_model TEXT, openrouter_config TEXT, base_url TEXT, azure_region TEXT, include_v1_path BOOLEAN, transcription_path TEXT, custom_streaming_config TEXT)")
             .execute(&pool).await.unwrap();
         let key = ApiKey {
             id: "model-key".into(),
@@ -177,6 +177,7 @@ mod tests {
             azure_region: None,
             include_v1_path: None,
             transcription_path: None,
+            custom_streaming_config: None,
         };
         insert_api_key(pool.clone(), &key).await.unwrap();
         let keys = fetch_api_keys(pool).await.unwrap();
