@@ -253,6 +253,54 @@ describe("fetchChangelog", () => {
     );
   });
 
+  it("does not treat a details-menu element as a details tag", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- Added a <details-menu> component.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- Added a <details-menu> component.");
+  });
+
+  it("round-trips the notes the release generator wraps", async () => {
+    const notes = [
+      "- Fixed a stray ` in the parser.",
+      "",
+      "- Added `#123` support.",
+    ].join("\n");
+    const body = [
+      "<details>",
+      "<summary><b>What's new</b></summary>",
+      "",
+      notes,
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary><b>What's changed</b></summary>",
+      "",
+      "* `#456` broke the updater.",
+      "",
+      "</details>",
+      "",
+      "## Downloads",
+      "",
+      "| Asset | `mausVoice_0.1.6_amd64.deb` |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(notes);
+  });
+
   it("ignores a details tag inside a code span that wraps a line", async () => {
     const body = [
       "<details>",

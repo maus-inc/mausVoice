@@ -8,8 +8,8 @@
  * technical history or the downloads table that sit beside them.
  */
 
-const DETAILS_OPEN = /<details\b[^>]*>/gi;
-const DETAILS_TAG = /<(\/?)details\b[^>]*>/gi;
+const DETAILS_OPEN = /<details(?=[\s>])[^>\n]*>/gi;
+const DETAILS_TAG = /<(\/?)details(?=[\s>])[^>\n]*>/gi;
 const SUMMARY_AT_START = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
 const WHATS_NEW_TITLE = /what['\u2019]?s\s+new/i;
 const HEADING = /^(#{1,6})[ \t]+\S/;
@@ -67,6 +67,7 @@ const fencedRanges = (source: string): Range[] => {
 };
 
 const INLINE_CODE = /(`+)[\s\S]*?\1/g;
+const BLANK_LINE = /\n[ \t]*\n/;
 
 const insideRanges = (ranges: Range[], index: number): boolean =>
   ranges.some(([start, end]) => index >= start && index < end);
@@ -75,6 +76,7 @@ const codeSpanRanges = (source: string, fences: Range[]): Range[] => {
   const ranges: Range[] = [];
   for (const match of source.matchAll(INLINE_CODE)) {
     const start = match.index ?? 0;
+    if (BLANK_LINE.test(match[0])) continue;
     if (!insideRanges(fences, start)) {
       ranges.push([start, start + match[0].length]);
     }

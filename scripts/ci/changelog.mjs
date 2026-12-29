@@ -34,8 +34,9 @@ const ENTRY_HEADING =
   /^ {0,3}##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
 const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
 const HEADING_ONLY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const DETAILS_TAG = /<(\/?)details\b[^>]*>/gi;
+const DETAILS_TAG = /<(\/?)details(?=[\s>])[^>]*>/gi;
 const INLINE_CODE = /(`+)[\s\S]*?\1/g;
+const BLANK_LINE = /\n[ \t]*\n/;
 
 export function normalizeVersionToken(token) {
   return String(token ?? "")
@@ -143,8 +144,11 @@ const fencedRanges = ({ body, fenced }) => {
   return ranges;
 };
 
+// A code span cannot cross a blank line, so a stray backtick never turns
+// later prose into code.
 const codeSpanRanges = (text, fences) =>
   [...text.matchAll(INLINE_CODE)]
+    .filter((match) => !BLANK_LINE.test(match[0]))
     .map((match) => [match.index ?? 0, (match.index ?? 0) + match[0].length])
     .filter(([start]) => !insideRanges(fences, start));
 

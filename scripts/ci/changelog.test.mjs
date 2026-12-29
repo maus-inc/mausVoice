@@ -195,6 +195,24 @@ describe("changelog parsing", () => {
     assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
   });
 
+  it("does not treat a details-menu element as a details tag", () => {
+    const body = "- Added a <details-menu> component.";
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
+  it("does not let a code span cross a blank line", () => {
+    const body = ["`start", "", "<details>", "end`"].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.throws(() => parseChangelog(markdown), /unbalanced <details> tags/);
+  });
+
+  it("keeps a balanced block readable when a stray backtick is nearby", () => {
+    const body = ["`start", "", "<details>", "</details>", "end`"].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(parseChangelog(markdown).length, 1);
+  });
+
   it("ignores a details word without a closing bracket", () => {
     const body = "Write a <details block carefully.";
     const markdown = entry("0.1.6", "2026-12-28", body);
