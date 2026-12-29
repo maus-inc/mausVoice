@@ -18,6 +18,10 @@ Releases need macOS 13.4 or newer. The bundled ONNX Runtime is built against tha
 
 A warning by itself does not establish whether a file is safe. Verify that the download came from the `maus-inc/mausVoice` release page and inspect the release notes and checksums when supplied.
 
+## Window frame
+
+macOS draws the traffic lights in the top-left corner of the app header, so close, minimize and zoom behave the way they do in other macOS windows. The app paints the rest of the header itself.
+
 ## Homebrew cask
 
 The release workflow updates a Homebrew cask only after a stable release. It validates the cask with Homebrew on macOS and verifies the published DMG checksum before it pushes to `maus-inc/homebrew-mausvoice`. Prereleases never reach the tap.
