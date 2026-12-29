@@ -122,16 +122,18 @@ jobs:
           set -euo pipefail
           exec > >(tee /tmp/jwm-build.log) 2>&1
           trap 'echo "::error::Pinned JWM build failed (exit $?) at: $BASH_COMMAND. Output tail: $(tail -c 1200 /tmp/jwm-build.log | tr "\n" " ")"' ERR
-          for tool in aclocal autopoint autoconf autoheader make pkg-config curl; do
+          for tool in aclocal autopoint autoconf autoheader make pkg-config git; do
             echo "tool $tool: $(command -v "$tool" || echo MISSING)"
           done
+          # The commit id is the whole pin. Git hashes what it fetches, so the
+          # tree is authenticated against that id and a hand-maintained tarball
+          # digest added nothing while reading as a credential to scanners.
           JWM_COMMIT=ba12b4ffc2ff28808b1c7402dedd45b12687e21c
-          JWM_SHA256=9672ca1e94d38d7cade46d263d4b9e4cfb43fecb8f686104cd545c9b8bf31a1e
           work="$RUNNER_TEMP/jwm"
           mkdir -p "$work/src"
-          curl -fsSL -o "$work/jwm.tar.gz" "https://codeload.github.com/joewing/jwm/tar.gz/$JWM_COMMIT"
-          echo "$JWM_SHA256  $work/jwm.tar.gz" | sha256sum -c -
-          tar -xzf "$work/jwm.tar.gz" -C "$work/src" --strip-components=1
+          git init -q "$work/repo"
+          git -C "$work/repo" fetch -q --depth 1 https://github.com/joewing/jwm "$JWM_COMMIT"
+          git -C "$work/repo" archive FETCH_HEAD | tar -x -C "$work/src"
           cd "$work/src"
           aclocal
           autopoint --force
