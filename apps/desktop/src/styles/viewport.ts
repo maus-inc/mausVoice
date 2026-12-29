@@ -23,7 +23,7 @@ export const compactDialogQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}
 export const compactDialogTightQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}px) and (max-height: ${COMPACT_DIALOG_TIGHT_HEIGHT_PX}px)`;
 
 /** Paper narrower than this, measured on the dialog itself rather than the window. */
-export const compactDialogContainerQuery = `@container (max-width: ${COMPACT_DIALOG_CONTAINER_PX}px)`;
+const compactDialogContainerQuery = `@container (max-width: ${COMPACT_DIALOG_CONTAINER_PX}px)`;
 
 /** Narrow window, or a short one, which both crowd the dialog header. */
 export const compactDialogOrShortQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}px), (max-height: ${COMPACT_DIALOG_SHORT_HEIGHT_PX}px)`;
