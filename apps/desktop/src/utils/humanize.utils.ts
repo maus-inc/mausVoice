@@ -262,6 +262,21 @@ const withoutBlockMarkers = (line: string): string => {
   return current;
 };
 
+// GFM recognises a table only when the header and delimiter hold the same number
+// of cells. Preserving a mismatched pair would shield prose from scrubbing for
+// something no renderer draws as a table.
+const pairsAsTable = (header: string, delimiter: string): boolean =>
+  isMarkdownTableRow(header) &&
+  isMarkdownTableDelimiter(delimiter) &&
+  tableCells(header).length === tableCells(delimiter).length;
+
+// A row that opens a list is a block of its own. GFM ends the table there,
+// because a cell cannot hold a block-level structure.
+const continuesTable = (line: string, containerDepth: number): boolean =>
+  quoteDepth(line) === containerDepth &&
+  !carriesListMarker(line) &&
+  isMarkdownTableRow(line);
+
 const readTableBlock = (
   lines: string[],
   startIndex: number,
@@ -275,28 +290,13 @@ const readTableBlock = (
   if (quoteDepth(delimiter) !== quoteDepth(line)) return null;
   const header = withoutBlockMarkers(line);
   const delimiterCells = withoutBlockMarkers(delimiter);
-  if (
-    !isMarkdownTableRow(header) ||
-    !isMarkdownTableDelimiter(delimiterCells)
-  ) {
-    return null;
-  }
-  // GFM recognises a table only when the header and delimiter hold the same
-  // number of cells. Preserving a mismatched pair would shield prose from
-  // scrubbing for something no renderer draws as a table.
-  if (tableCells(header).length !== tableCells(delimiterCells).length) {
-    return null;
-  }
+  if (!pairsAsTable(header, delimiterCells)) return null;
   const tableLines = [line, delimiter];
   const containerDepth = quoteDepth(line);
   let nextIndex = startIndex + 2;
   while (
     nextIndex < lines.length &&
-    quoteDepth(lines[nextIndex]) === containerDepth &&
-    // A row that opens a list is a block of its own. GFM ends the table there,
-    // because a cell cannot hold a block-level structure.
-    !carriesListMarker(lines[nextIndex]) &&
-    isMarkdownTableRow(lines[nextIndex])
+    continuesTable(lines[nextIndex], containerDepth)
   ) {
     tableLines.push(lines[nextIndex]);
     nextIndex++;
@@ -354,20 +354,18 @@ const trimMarkdownSpacing = (line: string): string => {
   return line.slice(start, end);
 };
 
-const tableCells = (line: string): string[] => {
+const stripOuterPipes = (
+  line: string,
+): { body: string; opened: boolean; closed: boolean } => {
   let body = trimMarkdownSpacing(line);
-  const opensWithPipe = body.startsWith("|");
-  if (opensWithPipe) body = body.slice(1);
-  let closesWithPipe = false;
+  const opened = body.startsWith("|");
+  if (opened) body = body.slice(1);
   const last = body.length - 1;
-  if (last >= 0 && body[last] === "|" && !isEscapedAt(body, last)) {
-    body = body.slice(0, last);
-    closesWithPipe = true;
-  }
-  // A lone pipe is not a cell: GFM needs a separator with content either side of
-  // it, so `|` alone carries nothing and must not count as a one-cell header that
-  // shields the block below it. `||` is one explicitly empty cell and stays valid.
-  if (opensWithPipe && !closesWithPipe && body === "") return [];
+  const closed = last >= 0 && body[last] === "|" && !isEscapedAt(body, last);
+  return { body: closed ? body.slice(0, last) : body, opened, closed };
+};
+
+const splitOnPipes = (body: string): string[] => {
   const cells: string[] = [];
   let start = 0;
   for (let index = 0; index < body.length; index += 1) {
@@ -377,6 +375,15 @@ const tableCells = (line: string): string[] => {
   }
   cells.push(body.slice(start));
   return cells;
+};
+
+const tableCells = (line: string): string[] => {
+  const { body, opened, closed } = stripOuterPipes(line);
+  // A lone pipe is not a cell: GFM needs a separator with content either side of
+  // it, so `|` alone carries nothing and must not count as a one-cell header that
+  // shields the block below it. `||` is one explicitly empty cell and stays valid.
+  if (opened && !closed && body === "") return [];
+  return splitOnPipes(body);
 };
 
 const isMarkdownTableDelimiter = (line: string): boolean => {

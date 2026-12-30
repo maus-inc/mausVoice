@@ -737,27 +737,36 @@ const opensOnEscapedQuote = (text: string, index: number): boolean => {
   return cursor > index && (text[cursor] === '"' || text[cursor] === "'");
 };
 
-const parameterEnd = (text: string, index: number): number => {
-  let cursor = spaceEnd(text, index);
-  if (text[cursor] === ",") cursor = spaceEnd(text, cursor + 1);
-  const nameStart = cursor;
+const parameterNameEnd = (text: string, index: number): number => {
+  let cursor = index;
   while (
     cursor < text.length &&
     SCHEME_VALUE_NAME_CHARACTERS.test(text[cursor])
   ) {
     cursor += 1;
   }
-  if (cursor === nameStart || text[cursor] !== "=") return index;
-  cursor += 1;
-  const quote = text[cursor];
+  return cursor;
+};
+
+/** End of the value after a parameter's `=`, or the line end when it cannot close. */
+const parameterValueEnd = (text: string, index: number): number => {
+  const quote = text[index];
   if (quote === '"' || quote === "'") {
-    const quoted = quotedValueEnd(text, cursor);
-    return quoted === cursor ? text.length : quoted;
+    const quoted = quotedValueEnd(text, index);
+    return quoted === index ? text.length : quoted;
   }
   // `tokenEnd` reads a lone backslash as nothing, so the entry would end at the
   // `=` and the value's tail would read as prose. See `opensOnEscapedQuote`.
-  if (opensOnEscapedQuote(text, cursor)) return text.length;
-  return tokenEnd(text, cursor);
+  if (opensOnEscapedQuote(text, index)) return text.length;
+  return tokenEnd(text, index);
+};
+
+const parameterEnd = (text: string, index: number): number => {
+  let cursor = spaceEnd(text, index);
+  if (text[cursor] === ",") cursor = spaceEnd(text, cursor + 1);
+  const nameEnd = parameterNameEnd(text, cursor);
+  if (nameEnd === cursor || text[nameEnd] !== "=") return index;
+  return parameterValueEnd(text, nameEnd + 1);
 };
 
 // A credential whose first token is a quoted run is that whole run. Past the
@@ -977,39 +986,58 @@ const splitTrailingClosers = (value: string): [string, string] => {
  * there to `runEnd`. Only a quote that actually closes extends the run, so prose
  * after an unterminated quote stays readable.
  */
+const countsAsQuote = (
+  run: string,
+  index: number,
+  open: string | null,
+): boolean => {
+  const char = run[index];
+  if (char !== '"' && char !== "'") return false;
+  if (char !== "'" || open === "'") return true;
+  // An apostrophe in prose is not a quote. A single-quoted value opens only
+  // straight after a separator, which is the shape `private_key='...'` has, so
+  // the apostrophe in `don't retry` neither opens nor closes one.
+  const previous = index === 0 ? "" : run[index - 1];
+  return previous === "=" || previous === ":";
+};
+
+/** The quote still open at the end of `run`, or null when every quote closes. */
+const openQuoteAtEnd = (run: string, open: string | null): string | null => {
+  let current = open;
+  for (let index = 0; index < run.length; index += 1) {
+    if (run[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (!countsAsQuote(run, index, current)) continue;
+    current =
+      current === null ? run[index] : current === run[index] ? null : current;
+  }
+  return current;
+};
+
+/** Index just past the next unescaped `quote` at or after `from`, or -1. */
+const nextQuoteEnd = (message: string, from: number, quote: string): number => {
+  for (let index = from; index < message.length; index += 1) {
+    if (message[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (message[index] === quote) return index + 1;
+  }
+  return -1;
+};
+
 const extendAcrossOpenQuote = (
   message: string,
   run: string,
   runEnd: number,
   open: string | null,
 ): number => {
-  for (let index = 0; index < run.length; index += 1) {
-    const char = run[index];
-    if (char === "\\") {
-      index += 1;
-      continue;
-    }
-    if (char !== '"' && char !== "'") continue;
-    // An apostrophe in prose is not a quote. A single-quoted value opens only
-    // straight after a separator, which is the shape `private_key='...'` has, so
-    // the apostrophe in `don't retry` neither opens nor closes one.
-    if (char === "'" && open !== "'") {
-      const previous = index === 0 ? "" : run[index - 1];
-      if (previous !== "=" && previous !== ":") continue;
-    }
-    if (open === null) open = char;
-    else if (open === char) open = null;
-  }
-  if (open === null) return runEnd;
-  for (let index = runEnd; index < message.length; index += 1) {
-    const char = message[index];
-    if (char === "\\") {
-      index += 1;
-      continue;
-    }
-    if (char === open) return index + 1;
-  }
-  return runEnd;
+  const stillOpen = openQuoteAtEnd(run, open);
+  if (stillOpen === null) return runEnd;
+  const closing = nextQuoteEnd(message, runEnd, stillOpen);
+  return closing === -1 ? runEnd : closing;
 };
 
 /**

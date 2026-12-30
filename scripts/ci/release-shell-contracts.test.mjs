@@ -131,6 +131,16 @@ const jobEnvForStep = (workflowText, stepName) => {
 // Strip a trailing shell comment without touching a `#` inside quotes: a probe
 // that passes `--config 'scan#target'` keeps its argument, and only a `#` at the
 // start of a token begins a comment.
+// A `#` at the start of a token begins a comment, and one inside a word does not.
+const startsComment = (line, index) =>
+  line[index] === "#" && (index === 0 || /\s/.test(line[index - 1]));
+
+// The quote a scan is inside after reading `char`, or `quote` when it does not change.
+const nextQuoteState = (quote, char) => {
+  if (quote) return char === quote ? null : quote;
+  return char === '"' || char === "'" ? char : null;
+};
+
 const stripShellComment = (line) => {
   let quote = null;
   for (let index = 0; index < line.length; index += 1) {
@@ -143,17 +153,8 @@ const stripShellComment = (line) => {
       index += 1;
       continue;
     }
-    if (quote) {
-      if (char === quote) quote = null;
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-    if (char === "#" && (index === 0 || /\s/.test(line[index - 1]))) {
-      return line.slice(0, index);
-    }
+    if (!quote && startsComment(line, index)) return line.slice(0, index);
+    quote = nextQuoteState(quote, char);
   }
   return line;
 };
@@ -162,6 +163,25 @@ const stripShellComment = (line) => {
 // `--config 'policy|1.toml'` is one argument, and reading its `|` as a pipeline ended
 // the scan before the `--help` that makes the step a probe. Quoted spans and escaped
 // characters are blanked, so the separators and flags left over are the real ones.
+/** Index just past the quoted span that opens at `index`. */
+const quotedSpanEnd = (line, index) => {
+  const quote = line[index];
+  let end = index + 1;
+  while (end < line.length && line[end] !== quote) {
+    end += line[end] === "\\" ? 2 : 1;
+  }
+  return end;
+};
+
+// An argument that is exactly `--help` still asks for help, so
+// `gitleaks detect "--help"` is a probe. Every other quoted span stays argument
+// text, which keeps `--msg "say --help"` from reading as one.
+const maskedQuotedSpan = (line, index, end) => {
+  const body = line.slice(index + 1, end);
+  const flag = end < line.length && body === "--help" ? body : "";
+  return ` ${flag}${" ".repeat(body.length - flag.length + 1)}`;
+};
+
 const maskShellSyntax = (line) => {
   let masked = "";
   for (let index = 0; index < line.length; index += 1) {
@@ -175,16 +195,8 @@ const maskShellSyntax = (line) => {
       masked += char;
       continue;
     }
-    let end = index + 1;
-    while (end < line.length && line[end] !== char) {
-      end += line[end] === "\\" ? 2 : 1;
-    }
-    // An argument that is exactly `--help` still asks for help, so
-    // `gitleaks detect "--help"` is a probe. Every other quoted span stays
-    // argument text, which keeps `--msg "say --help"` from reading as one.
-    const body = line.slice(index + 1, end);
-    const flag = end < line.length && body === "--help" ? body : "";
-    masked += ` ${flag}${" ".repeat(body.length - flag.length + 1)}`;
+    const end = quotedSpanEnd(line, index);
+    masked += maskedQuotedSpan(line, index, end);
     index = end;
   }
   return masked;
@@ -320,101 +332,95 @@ const blockField = (line) => {
   return null;
 };
 
+// The `steps:` key in scope, updated by one line: the indent of the key, and the
+// indent of the `- ` items under it. Both reset when a line dedents to the job's
+// own level, so a later job's matrix items are never read as steps.
+const stepsScope = (scope, line, indent) => {
+  if (/^\s*steps:\s*$/.test(line))
+    return { keyIndent: indent, itemIndent: null };
+  if (scope.keyIndent === null) return scope;
+  if (leavesStepsKey(line, indent, scope.keyIndent)) {
+    return { keyIndent: null, itemIndent: null };
+  }
+  if (scope.itemIndent !== null) return scope;
+  const item = /^(\s*)-\s+\S/.exec(line);
+  return item
+    ? { keyIndent: scope.keyIndent, itemIndent: item[1].length }
+    : scope;
+};
+
+// YAML allows a sequence at its key's own column, so `steps:` followed by
+// `- id: a` at the same indent is still that key's list. A sibling key at the
+// same indent is not, and ends the block.
+const leavesStepsKey = (line, indent, keyIndent) =>
+  line.trim() !== "" &&
+  (indent < keyIndent || (indent === keyIndent && !/^\s*-\s/.test(line)));
+
+// Reads the line a step starts on. `applyUnnamedStep` also consumes the lines an
+// unnamed step owns, so it returns the index of the last one.
+const startStepAt = (lines, index, step, head) => {
+  if (head.unnamed) return applyUnnamedStep(lines, index, step, head.unnamed);
+  // The rest of the dash line is an ordinary step key, so it is read as one rather
+  // than dropped.
+  if (head.dashKey) readStepKey(step, head.dashKey);
+  return index;
+};
+
+// Reads one body line of `step`, returning the index of the last line it consumed.
+// Both block forms are read before any step key, so a line inside a `run: |` or
+// `with:` body cannot be taken for a key.
+const readStepBody = (lines, index, step) => {
+  const line = lines[index];
+  const block = blockField(line);
+  if (block) {
+    const collected = collectIndentedBlock(lines, index + 1, block.indent);
+    step[block.field].push(...collected.body);
+    return collected.next - 1;
+  }
+  // A single-line `run:`. This parser used to capture only the `run: |` block form,
+  // so every `step.run` assertion in this file was silently blind to any step
+  // written inline -- and the three steps this branch's ordering turns on are
+  // exactly that.
+  const inlineRun = line.match(/^\s*run:\s*(\S.*?)\s*$/);
+  if (inlineRun) {
+    step.run.push(inlineRun[1]);
+    return index;
+  }
+  // `shell:`, `uses:` and `with:` lines are recorded here. A step's `uses:` matters
+  // as much as its run body: a local action executes code from the scanned checkout
+  // and has no `run:` for an assertion to read.
+  readStepKey(step, line);
+  return index;
+};
+
 const extractSteps = (workflowText) => {
   const lines = workflowText.split("\n");
   /** @type {{ name: string, uses: string | null, shell: string | null, shells: string[], run: string[],
    *          inputs: string[], if: string | null, workingDirectory: string | null }[]} */
   const steps = [];
   let current = null;
-  // The indent of the `- ` items under the `steps:` key currently in scope, and the indent
-  // of that key. Both reset when a line dedents to the job's own level, so a later job's
-  // matrix items are never read as steps.
-  let stepsKeyIndent = null;
-  let stepsItemIndent = null;
+  let scope = { keyIndent: null, itemIndent: null };
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     const indent = line.match(/^(\s*)/)[1].length;
-    if (/^\s*steps:\s*$/.test(line)) {
-      stepsKeyIndent = indent;
-      stepsItemIndent = null;
-      continue;
-    }
-    if (
-      stepsKeyIndent !== null &&
-      line.trim() !== "" &&
-      // YAML allows a sequence at its key's own column, so `steps:` followed by
-      // `- id: a` at the same indent is still that key's list. A sibling key at the
-      // same indent is not, and ends the block.
-      (indent < stepsKeyIndent ||
-        (indent === stepsKeyIndent && !/^\s*-\s/.test(line)))
-    ) {
-      stepsKeyIndent = null;
-      stepsItemIndent = null;
-    } else if (stepsKeyIndent !== null && stepsItemIndent === null) {
-      const item = /^(\s*)-\s+\S/.exec(line);
-      if (item) stepsItemIndent = item[1].length;
-    }
+    scope = stepsScope(scope, line, indent);
+    if (/^\s*steps:\s*$/.test(line)) continue;
+
     // A step is a list item, not necessarily a named one. `- uses:` and `- run:`
     // start a step too, and requiring `- name:` once made an unnamed step ahead of
     // the verdict invisible to every ordering assertion here. `readStepHead`
     // synthesises a name for those, so a failure message points at something a
     // reader can find.
-    const head = readStepHead(line, stepsItemIndent);
+    const head = readStepHead(line, scope.itemIndent);
     if (head) {
       if (current) steps.push(current);
       current = startStep(head);
-      if (head.unnamed) {
-        index = applyUnnamedStep(lines, index, current, head.unnamed);
-      } else if (head.dashKey) {
-        // The rest of the dash line is an ordinary step key, so it is read as one rather
-        // than dropped.
-        readStepKey(current, head.dashKey);
-      }
+      index = startStepAt(lines, index, current, head);
       continue;
     }
     if (!current) continue;
-
-    const block = blockField(line);
-    if (block) {
-      const collected = collectIndentedBlock(lines, index + 1, block.indent);
-      current[block.field].push(...collected.body);
-      index = collected.next - 1;
-      continue;
-    }
-
-    // A single-line `run:`. This parser used to capture only the `run: |` block form, so
-    // every `step.run` assertion in this file was silently blind to any step written
-    // inline -- and the three steps this branch's ordering turns on are exactly that.
-    // A check that cannot see half the steps is worse than none, because it reports a
-    // coverage it does not have.
-    const inlineRun = line.match(/^\s*run:\s*(\S.*?)\s*$/);
-    if (inlineRun) {
-      current.run.push(inlineRun[1]);
-      continue;
-    }
-
-    // The `with:` block, recorded because a step's INPUTS are as much a part of what it
-    // does as its run body, and one assertion could not be written without them: the
-    // trusted checkout's `ref:` lives there, and until now the only way to assert on it
-    // was to match the whole file -- which any step carrying the same string satisfies.
-    // Collected as raw lines, not parsed into a map: nothing needs the keys separately,
-    // and a parsed map would commit this parser to a YAML reader it does not have.
-
-    // Step-level keys are read only here, after both block forms had their say, so a
-    // line inside a `run: |` or `with:` body cannot be taken for a key. `shell:` used
-    // to be read up beside `run:`, before the block was consumed. That was a real bug
-    // and not a theoretical one: a `shell:` line inside a run body was taken for the
-    // step's shell, and every line after it in that body was read as a step key too.
-    // No workflow here has such a line -- measured, 0 across `.github/workflows/*.yml`
-    // -- so it never fired; `does not read a step key out of a run: | body` now covers it.
-    //
-    // A step's `uses:` is recorded for the same reason `with:` is: a step that calls a
-    // local action executes code from the scanned checkout and has NO `run:` body for an
-    // assertion to read. Without this, `uses: ./.github/actions/...` before the secret-scan
-    // verdict was invisible to every check here -- measured, inserting one left the suite
-    // at 30/30.
-    readStepKey(current, line);
+    index = readStepBody(lines, index, current);
   }
   if (current) steps.push(current);
   return steps;
