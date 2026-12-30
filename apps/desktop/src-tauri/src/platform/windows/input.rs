@@ -157,14 +157,16 @@ pub(crate) fn type_text_into_focused_field(
     release_modifier_keys();
     thread::sleep(Duration::from_millis(50));
 
-    for c in target.chars() {
+    let total = target.chars().count();
+    for (index, c) in target.chars().enumerate() {
         if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
             log::info!("Typing cancelled by user");
             return Err("Typing cancelled".into());
         }
 
-        if !type_char_as_physical_key(c) {
-            send_unicode_char(c);
+        let physical = type_char_as_physical_key(c);
+        if !inject_with_unicode_fallback(physical, || send_unicode_char(c)) {
+            return Err(format!("could not inject character {} of {}", index + 1, total));
         }
 
         if delay_ms > 0 {
@@ -173,6 +175,13 @@ pub(crate) fn type_text_into_focused_field(
     }
 
     Ok(())
+}
+
+/// Falls back to a Unicode event when the physical key was not injected.
+/// Returns whether either path delivered the character, so a blocked
+/// `SendInput` cannot be reported as a successful insertion.
+fn inject_with_unicode_fallback(physical: bool, unicode: impl FnOnce() -> bool) -> bool {
+    physical || unicode()
 }
 
 pub(crate) fn type_text_via_keystrokes(text: &str) -> Result<(), String> {
@@ -389,20 +398,15 @@ fn send_scancode_key(vk: VIRTUAL_KEY, extra_flags: KEYBD_EVENT_FLAGS) -> bool {
             },
         },
     };
-    unsafe {
-        SendInput(&[input], mem::size_of::<INPUT>() as i32);
-    }
-    true
+    unsafe { SendInput(&[input], mem::size_of::<INPUT>() as i32) == 1 }
 }
 
-fn send_unicode_char(c: char) {
+fn send_unicode_char(c: char) -> bool {
     let mut utf16 = [0u16; 2];
-    for unit in c.encode_utf16(&mut utf16) {
-        send_unicode_unit(*unit);
-    }
+    c.encode_utf16(&mut utf16).iter().all(|unit| send_unicode_unit(*unit))
 }
 
-fn send_unicode_unit(unit: u16) {
+fn send_unicode_unit(unit: u16) -> bool {
     let down = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -427,9 +431,7 @@ fn send_unicode_unit(unit: u16) {
             },
         },
     };
-    unsafe {
-        SendInput(&[down, up], mem::size_of::<INPUT>() as i32);
-    }
+    unsafe { SendInput(&[down, up], mem::size_of::<INPUT>() as i32) == 2 }
 }
 
 fn send_right_click() -> bool {
@@ -546,8 +548,11 @@ fn paste_via_clipboard(
     release_modifier_keys();
     thread::sleep(Duration::from_millis(30));
 
-    send_paste_keys(keybind)?;
+    let paste_result = send_paste_keys(keybind);
 
+    // Restore even when the keystroke was blocked: otherwise a failed paste
+    // leaves the transcript on the clipboard and the user's previous clipboard
+    // is lost.
     if !skip_clipboard_restore {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(800));
@@ -555,5 +560,28 @@ fn paste_via_clipboard(
         });
     }
 
+    paste_result?;
     Ok(())
+}
+
+#[cfg(test)]
+mod injection_tests {
+    use super::inject_with_unicode_fallback;
+
+    #[test]
+    fn a_failed_physical_key_falls_back_to_unicode() {
+        assert!(inject_with_unicode_fallback(false, || true));
+    }
+
+    #[test]
+    fn a_failed_physical_key_and_unicode_report_failure() {
+        assert!(!inject_with_unicode_fallback(false, || false));
+    }
+
+    #[test]
+    fn a_delivered_physical_key_does_not_also_type_unicode() {
+        assert!(inject_with_unicode_fallback(true, || {
+            panic!("unicode must not run when the physical key was delivered")
+        }));
+    }
 }
