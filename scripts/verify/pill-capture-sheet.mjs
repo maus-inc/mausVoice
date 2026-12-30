@@ -260,14 +260,18 @@ function clipLabel(text, budget) {
     : text.join("");
 }
 
-function labelFor(caption, detail, availableWidth) {
-  if (
-    (caption != null &&
-      (typeof caption !== "string" || caption.length > 1024)) ||
-    (detail != null && (typeof detail !== "string" || detail.length > 1024))
-  ) {
-    throw new Error("sheet labels must be strings of at most 1024 characters");
+function assertLabelPart(value, name) {
+  if (value == null) return;
+  if (typeof value !== "string" || value.length > 1024) {
+    throw new Error(
+      `sheet ${name} must be a string of at most 1024 characters`,
+    );
   }
+}
+
+function labelFor(caption, detail, availableWidth) {
+  assertLabelPart(caption, "caption");
+  assertLabelPart(detail, "detail");
   const maxChars = Math.floor((availableWidth + 1) / 6);
   const text = Array.from(String(caption ?? "").toUpperCase());
   const suffix = detail ? `  ${String(detail).toUpperCase()}` : "";

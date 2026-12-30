@@ -36,15 +36,28 @@ import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
 import { useSettingsAvailability } from "../settings-availability";
 import { settingGlyphProps } from "../setting-row-chassis";
 
+const PILL_PREFERENCE_DEFAULTS = {
+  pillResetMonitorStrategy: "current",
+  pillLocateGestureModifier: "none",
+  menuBarIconHidden: false,
+  pillBoundaryDeformation: true,
+} as const;
+
 const selectPillPreferences = (state: AppState) => {
   const preferences = getMyUserPreferences(state);
+  const {
+    pillResetMonitorStrategy,
+    pillLocateGestureModifier,
+    menuBarIconHidden,
+    pillBoundaryDeformation,
+  } = preferences ?? PILL_PREFERENCE_DEFAULTS;
   return [
     getEffectivePillVisibility(preferences?.dictationPillVisibility),
-    preferences?.pillResetMonitorStrategy ?? "current",
-    preferences?.pillLocateGestureModifier ?? "none",
-    preferences?.menuBarIconHidden ?? false,
+    pillResetMonitorStrategy,
+    pillLocateGestureModifier,
+    menuBarIconHidden,
     state.local.disablePillRewards,
-    preferences?.pillBoundaryDeformation ?? true,
+    pillBoundaryDeformation,
   ] as const;
 };
 

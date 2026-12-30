@@ -350,6 +350,29 @@ const requireBoardShape = (board, label) => {
   if (invalid >= 0) fail(`${label} step ${invalid + 1} is not an object`);
 };
 
+// Labels come from the storyboard, so a relabelled step would otherwise leave the
+// previous run's still behind under a name nothing produces any more.
+// `gif-frames/` and `timeline.json` belong to a pill recording: left in place they
+// describe the pill clip's timeline, and validate's caption read-back would index
+// this clip with the other one's frames.
+// The encoder scales to this width for both the GIF and the MP4, and `yuv420p`
+// needs an even width: an odd `--width` fails the encode after the capture has
+// already run. Checked before the capture too, because a `--width` that is not a
+// finite number would otherwise reach encode.mjs as "NaN" after the browser ran.
+const evenWidth = (value) => {
+  const requested = Number(value);
+  if (!Number.isFinite(requested) || requested < 2) {
+    fail("--width must be a number of at least 2");
+  }
+  return String(Math.round(requested / 2) * 2);
+};
+
+const clearStaleArtifacts = (outDir) => {
+  rmSync(join(outDir, "screenshots"), { recursive: true, force: true });
+  rmSync(join(outDir, "gif-frames"), { recursive: true, force: true });
+  rmSync(join(outDir, "timeline.json"), { force: true });
+};
+
 const record = () => {
   const storyboard = requireRecordInputs();
 
@@ -363,16 +386,7 @@ const record = () => {
     allowedRoots: [join(ROOT, ".qa-artifacts"), "/tmp"],
     fail,
   });
-  // The encoder scales to this width for both the GIF and the MP4, and
-  // `yuv420p` needs an even width: an odd `--width` fails the encode after the
-  // capture has already run.
-  // Checked here, before the capture: a `--width` that is not a finite number
-  // would otherwise reach encode.mjs as "NaN" after the browser has already run.
-  const requestedWidth = Number(opt("--width", "1100"));
-  if (!Number.isFinite(requestedWidth) || requestedWidth < 2) {
-    fail("--width must be a number of at least 2");
-  }
-  const width = String(Math.round(requestedWidth / 2) * 2);
+  const width = evenWidth(opt("--width", "1100"));
   // Two recordings of one flow would clear each other's frames, and capture.mjs
   // would then encode a mix of both.
   const lock = claimArtifactDir({
@@ -382,14 +396,7 @@ const record = () => {
   });
   process.on("exit", () => releaseArtifactDir(lock, { log }));
   mkdirSync(outDir, { recursive: true });
-  // Labels come from the storyboard, so a relabelled step would otherwise leave
-  // the previous run's still behind under a name nothing produces any more.
-  rmSync(join(outDir, "screenshots"), { recursive: true, force: true });
-  // `gif-frames/` and `timeline.json` belong to a pill recording. Left in place
-  // they describe the pill clip's timeline, and validate's caption read-back would
-  // index this clip with the other one's frames.
-  rmSync(join(outDir, "gif-frames"), { recursive: true, force: true });
-  rmSync(join(outDir, "timeline.json"), { force: true });
+  clearStaleArtifacts(outDir);
   // Everything the run produces is removed first, so a failed capture or encode
   // cannot leave the previous run's clip and reports looking like this one's.
   for (const stale of [
