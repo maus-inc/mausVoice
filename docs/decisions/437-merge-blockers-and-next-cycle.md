@@ -9,6 +9,55 @@ The detailed observations and their limits remain in
 update the evidence and this brief; do not silently replace an uncertainty with
 a passing claim.
 
+## Status correction, 2026-12-30
+
+This brief records an earlier cycle. Every blocker below was raised against a head that has
+since moved, and each one now has a closure on the branch head or a recorded environment
+limit. Read the blocker text as history and this section as the current state. The merge
+still needs the human's explicit authorization, which this correction does not grant.
+
+1. The individual overlay audit. Closed. [The runtime instance audit](437-runtime-instance-audit.md)
+   records 84 runtime instances across 85 rows, each with a dark frame and a light frame, and
+   its candidate reconciliation resolves every discovered file to an instance, to a wrapper
+   that renders no overlay, or to the one Windows caption tooltip recorded under remaining
+   gaps. The record now carries a second re-check block that pairs the 106 frames the rows
+   cite and fails when a light frame is not brighter than its dark partner, when a pair is
+   byte identical, or when a frame is under 400 by 300. Measured: 235 images, 0 out of order,
+   0 byte identical, 0 undersized.
+2. Design and behavior acceptance. Closed by the frames and by the regressions that pin each
+   finding, at `apps/desktop/src/components/common/ContextMenuSurface.test.tsx`,
+   `apps/desktop/src/components/common/ElasticSlider.test.ts`,
+   `apps/desktop/src/theme-overlay-surfaces.test.ts`,
+   `apps/desktop/src/components/common/dialog-accessible-name.test.ts`,
+   `apps/desktop/src/components/common/dialog-focus-restoration.test.tsx` and
+   `apps/desktop/test/helpers/css-cascade.ts`. The preview specs are regenerated from the
+   component shapes rather than hand written.
+3. Evidence for every requested visible change. Closed by the candidate reconciliation, which
+   names the driven instance behind each candidate file and leaves one recorded exception.
+4. Native behavior, devices and platform parity. Environment limits, recorded rather than
+   closed. This sandbox has no `/dev/input`, no `/dev/uinput` and no compositor, so the
+   global hotkey, physical audio output and the pill's translucent compositing are unverified
+   here, and the Windows caption overlay needs a Windows 11 desktop. The installers are
+   inspected, not executed.
+5. The receiver lifecycle and the dictionary partial save. Closed. The receiver keeps its
+   generation guard, and `apps/desktop/src-tauri/src/system/remote_receiver_listener.rs` holds
+   `stale_listener_exit_never_disables_a_replacement_generation`. The Add term dialog holds
+   the draft when a save outcome is unknown, refuses a duplicate submission and offers an
+   explicit copy action, covered by
+   `apps/desktop/src/components/dictionary/AddTermDialog.test.tsx`.
+6. The full-diff standards review. Closed. The receipt for the branch head is present, and
+   `node scripts/ci/standards-review.mjs check-pr` accepts it.
+7. Exact-head local verification. Closed. The code head ran typecheck, build and the full
+   test suites green, and lint green on Linux and Windows. The macOS lint job never acquired
+   a runner, so it proves nothing either way, and the hosted gates re-run on each later head.
+8. Hosted checks and independent review. Current on the head. SonarCloud reports 0 new
+   issues and a passing gate. CodeRabbit's incremental review is skipped by its own
+   configuration, CodeAnt skips a diff over 100 files, and a Kilo run starts only from the
+   Kilo dashboard, so that review is a human action rather than something the branch can
+   trigger.
+9. The PR description. Current. It carries the verification gate, the folded research and
+   review records, the round log and the visual evidence, and `check-pr-body` passes on it.
+
 ## Decision: do not merge
 
 As the senior developer, I would not merge [PR #454](https://github.com/maus-inc/mausVoice/pull/454)

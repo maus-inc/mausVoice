@@ -3,15 +3,14 @@
 This is a **queue**, not a completed interaction audit. Its initial textual-candidate
 table was captured at local head `91b71bd`; it may include imports, type mentions
 and shared implementations rather than separate runtime surfaces. It omits
-other extensions and conditional routes hidden behind abstractions. The separate
-[expanded TypeScript candidate snapshot](437-overlay-expanded-discovery.md) was
-regenerated from the current working tree including the resolved merge of base
-`6f49a2c2d3b7d86cc46c60aa971308b32b9452ec`
-and reports 169 syntactic candidates in 84 files across 754 non-test TS/TSX
-files. The snapshot table was regenerated again on 2026-12-26 to match the
-current source line numbers after later source edits; the candidate count did
-not change. Reconcile both sources with the issue,
-shared selects, custom overlays and actual routes before claiming completeness.
+other extensions and conditional routes hidden behind abstractions. The candidate
+counts and line numbers live in the
+[expanded TypeScript candidate snapshot](437-overlay-expanded-discovery.md) and nowhere
+else, because a copy of them here goes stale the first time a source file moves.
+The snapshot is regenerated with `node apps/desktop/scripts/overlay-discovery.mjs`, and
+`apps/desktop/scripts/overlay-discovery.test.mjs` fails when its counts or line numbers
+drift from the tree. The reconciled result, one row per runtime instance with its dark and
+light frames, is [the runtime instance audit](437-runtime-instance-audit.md).
 A row can contain several instances; create per-instance evidence before closing it.
 
 Discovery expressions: MUI opening tags `Dialog`, `Popover`, `Popper`, `Menu`,
