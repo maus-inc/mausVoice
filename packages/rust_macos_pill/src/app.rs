@@ -1348,7 +1348,7 @@ fn apply_message(ctx: &AppContext, msg: InMessage, dt: f64, now: f64) {
             ctx.state.visibility.set(visibility);
         }
         InMessage::WindowSize { ref size } => {
-            let mode = WindowMode::from_str(size);
+            let mode = WindowMode::from_size(size);
             ctx.state.window_mode.set(mode);
         }
         InMessage::AssistantState { .. } => on_assistant_state(ctx, msg),

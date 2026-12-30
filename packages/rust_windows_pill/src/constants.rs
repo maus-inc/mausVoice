@@ -1,10 +1,11 @@
+pub(crate) use rust_pill_shared::window::{
+    DICTATION_WINDOW_HEIGHT, DICTATION_WINDOW_WIDTH, WINDOW_H_TYPING, WINDOW_W_TYPING,
+};
 use std::f64::consts::PI;
 
 pub(crate) const TAU: f64 = PI * 2.0;
 
 // ── Dictation pill layout ──────────────────────────────────────────
-pub(crate) const DICTATION_WINDOW_WIDTH: i32 = 200;
-pub(crate) const DICTATION_WINDOW_HEIGHT: i32 = 86;
 pub(crate) const MARGIN_BOTTOM: i32 = 8;
 
 pub(crate) const PILL_AREA_HEIGHT: f64 = 48.0;
@@ -112,14 +113,6 @@ pub(crate) const REVIEW_LINE_HEIGHT: f64 = 20.0;
 /// Height of the row of review buttons that sits above the input bar. The row
 /// is fixed there rather than in the scrolling text, so it is always reachable.
 pub(crate) const REVIEW_ACTIONS_HEIGHT: f64 = 44.0;
-
-// ── Window sizes for each mode ────────────────────────────────────
-pub(crate) const WINDOW_W_COMPACT: i32 = 452;
-pub(crate) const WINDOW_H_COMPACT: i32 = 144;
-pub(crate) const WINDOW_W_EXPANDED: i32 = 600;
-pub(crate) const WINDOW_H_EXPANDED: i32 = 282;
-pub(crate) const WINDOW_W_TYPING: i32 = 600;
-pub(crate) const WINDOW_H_TYPING: i32 = 362;
 
 // ── Flash message / toast ────────────────────────────────────────
 pub(crate) const FLASH_RADIUS: f64 = 12.0;

@@ -32,6 +32,7 @@ pub mod spring;
 pub mod stage_label;
 pub mod surface;
 pub mod text_fit;
+pub mod window;
 
 pub use redraw::{frame_needs_paint, needs_redraw, RedrawLatch, RedrawSignals};
 

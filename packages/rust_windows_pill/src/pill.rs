@@ -1516,7 +1516,7 @@ fn process_message(msg: InMessage, state: &PillState, _hwnd: HWND) {
             state.visibility.set(visibility);
         }
         InMessage::WindowSize { ref size } => {
-            state.window_mode.set(WindowMode::from_str(size));
+            state.window_mode.set(WindowMode::from_size(size));
         }
         InMessage::Locate => {
             rust_pill_shared::RingHost::begin_locate(state);

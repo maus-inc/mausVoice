@@ -233,7 +233,7 @@ fn on_visibility(visibility: Visibility, state_tick: &Rc<PillState>) {
 
 /// Applies `InMessage::WindowSize`.
 fn on_window_size(size: &str, state_tick: &Rc<PillState>) {
-    let mode = WindowMode::from_str(size);
+    let mode = WindowMode::from_size(size);
     state_tick.window_mode.set(mode);
 }
 

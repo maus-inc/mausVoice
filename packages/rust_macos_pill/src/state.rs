@@ -3,6 +3,7 @@ use std::cell::{Cell, RefCell};
 
 pub(crate) use rust_pill_shared::fireworks::{Rocket, RocketPhase};
 pub(crate) use rust_pill_shared::flame::FlameTongue;
+pub(crate) use rust_pill_shared::window::WindowMode;
 
 use crate::ipc::{Phase, PillMessage, PillPermission, PillReview, PillStreaming, Rect, Visibility};
 
@@ -56,35 +57,7 @@ impl ClickRegion {
 
     /// The pre-existing rectangular interaction footprint.
     pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
-        px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WindowMode {
-    Dictation,
-    AssistantCompact,
-    AssistantExpanded,
-    AssistantTyping,
-}
-
-impl WindowMode {
-    pub(crate) fn from_str(s: &str) -> Self {
-        match s {
-            "assistant_compact" => Self::AssistantCompact,
-            "assistant_expanded" => Self::AssistantExpanded,
-            "assistant_typing" => Self::AssistantTyping,
-            _ => Self::Dictation,
-        }
-    }
-
-    pub(crate) fn dimensions(&self) -> (i32, i32) {
-        match self {
-            Self::Dictation => (DICTATION_WINDOW_WIDTH, DICTATION_WINDOW_HEIGHT),
-            Self::AssistantCompact => (WINDOW_W_COMPACT, WINDOW_H_COMPACT),
-            Self::AssistantExpanded => (WINDOW_W_EXPANDED, WINDOW_H_EXPANDED),
-            Self::AssistantTyping => (WINDOW_W_TYPING, WINDOW_H_TYPING),
-        }
+        rust_pill_shared::window::rect_contains(px, py, self.x, self.y, self.w, self.h)
     }
 }
 

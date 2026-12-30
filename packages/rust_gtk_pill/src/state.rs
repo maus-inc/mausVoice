@@ -3,6 +3,7 @@ use std::cell::{Cell, RefCell};
 
 pub(crate) use rust_pill_shared::fireworks::{Rocket, RocketPhase};
 pub(crate) use rust_pill_shared::flame::FlameTongue;
+pub(crate) use rust_pill_shared::window::{rect_contains, rect_contains_padded, WindowMode};
 
 use crate::ipc::{Phase, PillMessage, PillPermission, PillReview, PillStreaming, Visibility};
 
@@ -59,28 +60,6 @@ pub(crate) struct ClickRegion {
     pub(crate) action: ClickAction,
 }
 
-/// Axis-aligned rect containment. Hover pads the pill rect before testing it
-/// and click dispatch tests the unpadded rect, so both live here and share one
-/// edge rule instead of repeating the comparison inline.
-pub(crate) fn rect_contains(px: f64, py: f64, rx: f64, ry: f64, rw: f64, rh: f64) -> bool {
-    px >= rx && px <= rx + rw && py >= ry && py <= ry + rh
-}
-
-/// [`rect_contains`] widened by `pad` on every edge. Only the anticipatory
-/// hover zone may use this: a click that lands in the pad belongs to whatever
-/// window is behind the pill, so click dispatch stays on the unpadded rect.
-pub(crate) fn rect_contains_padded(
-    px: f64,
-    py: f64,
-    rx: f64,
-    ry: f64,
-    rw: f64,
-    rh: f64,
-    pad: f64,
-) -> bool {
-    rect_contains(px, py, rx - pad, ry - pad, rw + 2.0 * pad, rh + 2.0 * pad)
-}
-
 impl ClickRegion {
     /// A rectangular region: every control the pill draws.
     pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64, action: ClickAction) -> Self {
@@ -90,34 +69,6 @@ impl ClickRegion {
     /// The pre-existing rectangular interaction footprint.
     pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
         rect_contains(px, py, self.x, self.y, self.w, self.h)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WindowMode {
-    Dictation,
-    AssistantCompact,
-    AssistantExpanded,
-    AssistantTyping,
-}
-
-impl WindowMode {
-    pub(crate) fn from_str(s: &str) -> Self {
-        match s {
-            "assistant_compact" => Self::AssistantCompact,
-            "assistant_expanded" => Self::AssistantExpanded,
-            "assistant_typing" => Self::AssistantTyping,
-            _ => Self::Dictation,
-        }
-    }
-
-    pub(crate) fn dimensions(&self) -> (i32, i32) {
-        match self {
-            Self::Dictation => (DICTATION_WINDOW_WIDTH, DICTATION_WINDOW_HEIGHT),
-            Self::AssistantCompact => (WINDOW_W_COMPACT, WINDOW_H_COMPACT),
-            Self::AssistantExpanded => (WINDOW_W_EXPANDED, WINDOW_H_EXPANDED),
-            Self::AssistantTyping => (WINDOW_W_TYPING, WINDOW_H_TYPING),
-        }
     }
 }
 
