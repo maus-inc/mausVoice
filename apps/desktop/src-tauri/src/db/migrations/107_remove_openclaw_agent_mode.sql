@@ -1,23 +1,14 @@
--- 107: remove the unfinished OpenClaw agent mode and its stored credentials.
+-- 107: move a stored OpenClaw agent selection to the supported Off state.
 --
 -- OpenClaw had no runtime path. getAgentModePrefs resolved "openclaw" to
--- "none", so every `mode === "openclaw"` branch was unreachable while the
--- gateway URL and token were still persisted and never read. The mode is gone
--- from the AgentMode contract, so a stored selection becomes the supported Off
--- state and the now-unused credential columns are dropped.
+-- "none", so every `mode === "openclaw"` branch was unreachable. The mode is
+-- gone from the AgentMode contract, so a stored selection becomes Off here.
+-- The now-unused credential columns are dropped by 108, which keeps the value
+-- move and the schema change in separate migrations.
 --
 -- A forward-only step rather than an edit of 069: a 0.1.6 build that already
--- ran 069 has the columns and must be migrated, and editing an applied
+-- ran 069 has the column and must be migrated, and editing an applied
 -- migration would not touch those databases.
 UPDATE user_preferences
 SET agent_mode = 'none'
 WHERE agent_mode = 'openclaw';
-
-UPDATE user_preferences
-SET openclaw_gateway_url = NULL,
-    openclaw_token = NULL
-WHERE openclaw_gateway_url IS NOT NULL
-   OR openclaw_token IS NOT NULL;
-
-ALTER TABLE user_preferences DROP COLUMN openclaw_gateway_url;
-ALTER TABLE user_preferences DROP COLUMN openclaw_token;

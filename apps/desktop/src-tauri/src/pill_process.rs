@@ -3773,17 +3773,44 @@ mod pill_lifecycle_tests {
         path
     }
 
+    /// A concurrent test can hold a writable handle on a script through a
+    /// forked child for a few microseconds, and the kernel rejects `execve`
+    /// with `ETXTBSY` until that handle closes. Retry the spawn, which is what
+    /// the Linux execve man page recommends for that errno.
+    #[cfg(unix)]
+    fn spawn_stand_in_pill(
+        script: &std::path::Path,
+    ) -> Result<
+        (
+            std::process::Child,
+            std::process::ChildStdin,
+            std::process::ChildStdout,
+        ),
+        super::PillFailure,
+    > {
+        for _ in 0..50 {
+            match super::spawn_pill_child(script, None) {
+                Err(super::PillFailure::SpawnFailed(message))
+                    if message.ends_with("(os error 26)") =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                result => return result,
+            }
+        }
+        super::spawn_pill_child(script, None)
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_desktop_owns_both_pill_channels_and_closing_stdin_ends_the_child() {
-        use super::spawn_pill_child;
         use std::io::{BufRead, BufReader, Write};
 
         // `cat` echoes each line it reads and exits when its stdin reaches EOF,
         // which is the same rule a pill follows on its line protocol.
         let script = write_stand_in_pill("exec cat");
         let (mut child, mut stdin, stdout) =
-            spawn_pill_child(&script, None).expect("spawn the stand-in pill");
+            spawn_stand_in_pill(&script).expect("spawn the stand-in pill");
 
         // Both directions travel the pipes this process holds. A frame written
         // on stdin is echoed on stdout, so neither channel is the terminal or
@@ -3810,15 +3837,13 @@ mod pill_lifecycle_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_pill_is_a_direct_child_of_this_process_not_a_detached_one() {
-        use super::spawn_pill_child;
-
         // A pill re-parented to init, or backgrounded inside a shell, could
         // outlive the desktop that launched it and answer a later session's
         // reports with a stale acknowledgement. The parent id is the
         // falsifiable proof that the launched process is owned by this one.
         let script = write_stand_in_pill("exec cat");
         let (mut child, stdin, stdout) =
-            spawn_pill_child(&script, None).expect("spawn the stand-in pill");
+            spawn_stand_in_pill(&script).expect("spawn the stand-in pill");
 
         let pid = child.id();
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))

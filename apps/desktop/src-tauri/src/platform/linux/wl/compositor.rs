@@ -654,7 +654,7 @@ fn remove_stale_kde_desktop_files(apps_dir: &Path, keep: &[String]) -> Result<bo
     Ok(changed)
 }
 
-fn remove_legacy_kde_service_groups(kwriteconfig: &str, shortcuts_rc: &Path) {
+fn remove_stale_kde_shortcut_groups(kwriteconfig: &str, shortcuts_rc: &Path, keep: &[String]) {
     let Ok(content) = fs::read_to_string(shortcuts_rc) else {
         return;
     };
@@ -665,6 +665,9 @@ fn remove_legacy_kde_service_groups(kwriteconfig: &str, shortcuts_rc: &Path) {
         {
             // Extract the nested group name: [services][name.desktop] -> name.desktop
             let inner = &line["[services][".len()..line.len() - 1];
+            if keep.iter().any(|kept| kept == inner) {
+                continue;
+            }
             let _ = Command::new(kwriteconfig)
                 .args(["--file", "kglobalshortcutsrc"])
                 .arg("--group")
@@ -773,7 +776,6 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
     let shortcuts_rc = config_home().join("kglobalshortcutsrc");
 
     let mut desktop_files_changed = false;
-    remove_legacy_kde_service_groups(kwriteconfig, &shortcuts_rc);
 
     let mut desired_names = Vec::new();
     let mut synced = 0;
@@ -797,6 +799,7 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
         desired_names.push(desktop_name);
         synced += 1;
     }
+    remove_stale_kde_shortcut_groups(kwriteconfig, &shortcuts_rc, &desired_names);
     desktop_files_changed |= remove_stale_kde_desktop_files(&apps_dir, &desired_names)?;
 
     rebuild_kde_sycoca(desktop_files_changed);
