@@ -17,16 +17,15 @@ import { TranscriptionRowSkeleton } from "./TranscriptionRowSkeleton";
  * nothing to say: a live region only announces content that changes after it
  * exists in the DOM. The text is identical for every entry, so a second
  * concurrent save does not repeat the announcement.
+ *
+ * No `aria-busy` here. A busy live region defers its announcement until the
+ * flag clears, and this one clears in the same commit that empties the text, so
+ * the message would never be spoken.
  */
 export const PendingHistoryAnnouncer = ({ active }: { active: boolean }) => {
   const intl = useIntl();
   return (
-    <Box
-      role="status"
-      aria-busy={active}
-      data-testid="pending-history-status"
-      sx={visuallyHidden}
-    >
+    <Box role="status" data-testid="pending-history-status" sx={visuallyHidden}>
       {active
         ? intl.formatMessage({
             defaultMessage: "Saving transcription to History",

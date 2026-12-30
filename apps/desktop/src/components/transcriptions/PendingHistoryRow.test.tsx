@@ -28,7 +28,7 @@ describe("PendingHistoryAnnouncer", () => {
     );
 
     expect(status(container)).not.toBeNull();
-    expect(status(container)?.getAttribute("aria-busy")).toBe("false");
+    expect(status(container)?.getAttribute("aria-busy")).toBeNull();
     expect(status(container)?.textContent).toBe("");
 
     unmount();
@@ -42,7 +42,7 @@ describe("PendingHistoryAnnouncer", () => {
     expect(status(container)?.textContent).toBe(
       "Saving transcription to History",
     );
-    expect(status(container)?.getAttribute("aria-busy")).toBe("true");
+    expect(status(container)?.getAttribute("aria-busy")).toBeNull();
 
     unmount();
   });
