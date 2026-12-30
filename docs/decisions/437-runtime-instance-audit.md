@@ -899,13 +899,11 @@ The frames and the tree record these results:
 
 ## Re-check the record
 
-The counts above are mechanical. The block below prints them and fails when a round row
+The counts above are mechanical. The first block prints them and fails when a round row
 misses a theme or links a file that is not in the tree. It reads the record and the
-images beside it and captures nothing. The light-frame brightness check was run with
-Pillow over the same rows on 2026-12-26: every row's light frames measured brighter than
-its dark frames, and the three dimmest light frames, `light-power-mode.webp`,
-`light-add-device-invalid.webp` and `light-import-invite.webp`, are light dialogs under a
-dimmed backdrop rather than mislabelled dark frames.
+images beside it and captures nothing. The second block checks the pixels those links
+point at, so a row that cites two frames of the same theme, or a frame too small to show
+a surface, fails instead of passing on the presence of a link.
 
 ```bash
 python3 - <<'PY'
@@ -951,6 +949,70 @@ for name, row, line in rows:
 relative = links(text)
 print(f"relative links {len(relative)} files {len({path(l) for l in relative})}")
 print("every round row carries both themes, every link resolves")
+PY
+```
+
+It pairs each row's dark and light frames, measures mean luminance with Pillow, and fails
+when a light frame is not brighter than its dark counterpart, when the pair is byte
+identical, or when an evidence image is smaller than 400 by 300. Measured on 2026-12-30:
+235 images over 106 pairs, 0 pairs out of order, 0 byte-identical pairs, and no image
+below 400 by 300. The ordering is measured per row against the partner that row links, so
+a frame reused across rows is judged in the context it is cited from.
+
+```bash
+python3 - <<'PY'
+import hashlib, os, re
+from PIL import Image, ImageStat
+doc = "docs/decisions/437-runtime-instance-audit.md"
+root = os.path.dirname(doc)
+text = open(doc).read()
+tables, current, start = [], [], 0
+for number, line in enumerate(text.split("\n"), 1):
+    if line.strip().startswith("|"):
+        start = start or number
+        current.append(line)
+    elif current:
+        tables.append((start, current))
+        current = []
+if current:
+    tables.append((start, current))
+rows = []
+for start, table in tables:
+    head = table[0].lower()
+    if "dark" not in head or "light" not in head:
+        continue
+    if "instance" not in head and "| id |" not in head:
+        continue
+    columns = [cell.strip().lower() for cell in table[0].strip().strip("|").split("|")]
+    name = columns.index("instance") if "instance" in columns else columns.index("id")
+    for row in table[2:]:
+        cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+        match = re.fullmatch(r"`([^`]+)`", cells[name]) if len(cells) > name else None
+        if match:
+            rows.append((match.group(1), row, start))
+links = lambda text: [l for l in re.findall(r"\]\(([^)]+)\)", text) if not l.startswith("http")]
+path = lambda link: os.path.normpath(os.path.join(root, link.split("#")[0]))
+digest = lambda f: hashlib.sha256(open(f, "rb").read()).hexdigest()
+luminance = lambda f: ImageStat.Stat(Image.open(f).convert("L")).mean[0]
+images, pairs, inverted, identical, tiny = set(), 0, [], [], []
+for name, row, line in rows:
+    dark = [path(l) for l in links(row) if "dark" in l]
+    light = [path(l) for l in links(row) if "light" in l]
+    for d, l in zip(dark, light):
+        pairs += 1
+        if luminance(d) >= luminance(l):
+            inverted.append((name, line))
+        if digest(d) == digest(l):
+            identical.append((name, line))
+    for image in dark + light:
+        images.add(image)
+        with Image.open(image) as im:
+            if im.size[0] < 400 or im.size[1] < 300:
+                tiny.append((name, line, im.size))
+print(f"images {len(images)} pairs {pairs} inverted {len(inverted)} "
+      f"identical {len(identical)} tiny {len(tiny)}")
+assert pairs and not (inverted or identical or tiny), (inverted, identical, tiny)
+print("every light frame is brighter than its dark partner, no pair repeats a file")
 PY
 ```
 
