@@ -976,15 +976,8 @@ const splitTrailingClosers = (value: string): [string, string] => {
 };
 
 /**
- * End of the quoted value left open at the end of a redaction run, or `runEnd`
- * when the run closes everything it opens.
- *
- * A run that consumes a credential label consumes the only thing that named the
- * lines after it, so a value that closes on a later line survived the label's
- * removal and printed its key material. `open` is the quote the run starts
- * inside, or null when it starts outside every quote; `run` is the text from
- * there to `runEnd`. Only a quote that actually closes extends the run, so prose
- * after an unterminated quote stays readable.
+ * Whether the character at `index` of `run` opens or closes a quoted value.
+ * `open` is the quote the run starts inside, or null when it starts outside one.
  */
 const countsAsQuote = (
   run: string,
@@ -995,10 +988,18 @@ const countsAsQuote = (
   if (char !== '"' && char !== "'") return false;
   if (char !== "'" || open === "'") return true;
   // An apostrophe in prose is not a quote. A single-quoted value opens only
-  // straight after a separator, which is the shape `private_key='...'` has, so
-  // the apostrophe in `don't retry` neither opens nor closes one.
-  const previous = index === 0 ? "" : run[index - 1];
-  return previous === "=" || previous === ":";
+  // after an assignment, which is the shape `private_key= '...'` has, so the
+  // apostrophe in `don't retry` neither opens nor closes one. The assignment
+  // patterns allow whitespace after the separator, so the check skips it too.
+  return endsWithAssignment(run, index);
+};
+
+/** Whether the text before `index` is an assignment separator, whitespace aside. */
+const endsWithAssignment = (run: string, index: number): boolean => {
+  let cursor = index - 1;
+  while (cursor >= 0 && (run[cursor] === " " || run[cursor] === "\t"))
+    cursor -= 1;
+  return cursor >= 0 && (run[cursor] === "=" || run[cursor] === ":");
 };
 
 /** The quote still open at the end of `run`, or null when every quote closes. */
@@ -1028,6 +1029,16 @@ const nextQuoteEnd = (message: string, from: number, quote: string): number => {
   return -1;
 };
 
+/**
+ * End of the quoted value left open at the end of a redaction run, or `runEnd`
+ * when the run closes everything it opens.
+ *
+ * A run that consumes a credential label consumes the only thing that named the
+ * lines after it, so a value that closes on a later line survived the label's
+ * removal and printed its key material. A quote that never closes takes the rest
+ * of the message, which is the rule an unterminated value already follows: the
+ * lines after the label cannot be shown to be prose.
+ */
 const extendAcrossOpenQuote = (
   message: string,
   run: string,
@@ -1037,7 +1048,7 @@ const extendAcrossOpenQuote = (
   const stillOpen = openQuoteAtEnd(run, open);
   if (stillOpen === null) return runEnd;
   const closing = nextQuoteEnd(message, runEnd, stillOpen);
-  return closing === -1 ? runEnd : closing;
+  return closing === -1 ? message.length : closing;
 };
 
 /**

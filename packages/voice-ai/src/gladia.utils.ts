@@ -233,19 +233,18 @@ export const gladiaTestIntegration = async ({
   apiKey: string;
   customFetch?: typeof globalThis.fetch;
 }): Promise<boolean> => {
-  try {
-    const normalizedApiKey = requireGladiaApiKey(apiKey);
-    return await probeCredentialStatus({
-      customFetch,
-      url: `${GLADIA_API_ORIGIN}/v2/pre-recorded?limit=1`,
-      init: {
-        headers: { "x-gladia-key": normalizedApiKey },
-        redirect: "error",
-      },
-    });
-  } catch {
-    return false;
-  }
+  if (!apiKey.trim()) return false;
+  // Only a rejected credential answers false here. A provider failure has to
+  // reach the settings page as itself, or an outage reads as a bad key.
+  return await probeCredentialStatus({
+    customFetch,
+    label: "Gladia",
+    url: `${GLADIA_API_ORIGIN}/v2/pre-recorded?limit=1`,
+    init: {
+      headers: { "x-gladia-key": apiKey.trim() },
+      redirect: "error",
+    },
+  });
 };
 
 const buildCustomVocabulary = (customizations?: GladiaCustomizations) => {

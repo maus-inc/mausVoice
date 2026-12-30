@@ -10,6 +10,7 @@ describe("probeCredentialStatus", () => {
 
     await expect(
       probeCredentialStatus({
+        label: "Example",
         url: "https://example.test/key",
         init: {},
         customFetch: customFetch as CustomFetch,
@@ -30,12 +31,46 @@ describe("probeCredentialStatus", () => {
 
     await expect(
       probeCredentialStatus({
+        label: "Example",
         url: "https://example.test/key",
         init: {},
         customFetch: customFetch as CustomFetch,
         timeoutMs: 20,
       }),
     ).resolves.toBe(true);
+  });
+
+  it("answers false only when the provider rejected the credential", async () => {
+    for (const status of [401, 403]) {
+      const customFetch = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status }));
+      await expect(
+        probeCredentialStatus({
+          label: "Example",
+          url: "https://example.test/key",
+          init: {},
+          customFetch: customFetch as CustomFetch,
+        }),
+      ).resolves.toBe(false);
+    }
+  });
+
+  it("throws a provider failure instead of answering false", async () => {
+    // The settings page turns false into "provide a valid API key", so an outage
+    // reported as false sent users to replace a working credential.
+    const customFetch = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 500 }));
+
+    await expect(
+      probeCredentialStatus({
+        label: "OpenRouter",
+        url: "https://example.test/key",
+        init: {},
+        customFetch: customFetch as CustomFetch,
+      }),
+    ).rejects.toThrow("OpenRouter responded with status 500");
   });
 
   it("aborts a request the endpoint never answers", async () => {
@@ -50,6 +85,7 @@ describe("probeCredentialStatus", () => {
 
     await expect(
       probeCredentialStatus({
+        label: "Example",
         url: "https://example.test/key",
         init: {},
         customFetch: customFetch as CustomFetch,

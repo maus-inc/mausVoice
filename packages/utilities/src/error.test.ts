@@ -1763,6 +1763,25 @@ describe("a credential label a redaction run consumes", () => {
     expect(text).not.toContain("last-line");
   });
 
+  it("reads a single-quoted value that follows the separator's whitespace", () => {
+    // The assignment patterns allow `private_key= 'x'`, so a quote that opens a
+    // value has to be read with that whitespace in front of it. Without it the run
+    // ended at the first line and the value printed under a removed label.
+    const spaced = `api_key="see password="x" private_key= 'first\nkey-material\nlast'`;
+    expect(unknownToMessage(new Error(spaced))).toBe("api_key=[redacted]");
+    const tight = `api_key="see password="x" private_key='first\nkey-material\nlast'`;
+    expect(unknownToMessage(new Error(tight))).toBe("api_key=[redacted]");
+  });
+
+  it("redacts the rest of the message when the value never closes", () => {
+    // An unterminated value already redacts to the end of the message, and a label
+    // removed by a run leaves nothing to name the lines after it.
+    const message = `api_key="see password="first-line\nkey-material\nlast-line`;
+    const shown = unknownToMessage(new Error(message));
+    expect(shown).not.toContain("key-material");
+    expect(shown).not.toContain("last-line");
+  });
+
   it("does not read an apostrophe in prose as an opening quote", () => {
     // The scan counts a quote the replacement removes as an opener. An apostrophe
     // is not a quote, so `don't` must not reopen the value and eat the next line.

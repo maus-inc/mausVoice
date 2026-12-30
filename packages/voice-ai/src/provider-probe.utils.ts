@@ -37,24 +37,35 @@ export const probeProviderEndpoint = async ({
 const PROVIDER_PROBE_TIMEOUT_MS = 10_000;
 
 export type CredentialProbeArgs = {
+  /** Provider name as the user sees it, used in the failure message. */
+  label: string;
   url: string;
   init: RequestInit;
   customFetch?: CustomFetch;
   timeoutMs?: number;
 };
 
+/** Statuses that mean the provider rejected the credential rather than failing. */
+const REJECTED_CREDENTIAL_STATUSES = new Set([401, 403]);
+
 /**
  * Answer whether a credential probe succeeded, bounded in time and with the
  * unused body released.
+ *
+ * A rejected credential answers `false`, because the settings page turns that
+ * into "provide a valid API key". Every other failure throws, because a provider
+ * that answered 500 is not evidence about the key: reporting it as a bad key sent
+ * users to replace a working credential during an outage.
  *
  * Nothing reads the body, and a webview that leaves it open keeps the connection
  * alive until its own timeout, so it is cancelled best-effort. A cancel that
  * fails does not change the answer, and neither does one that never settles: a
  * stream cancel may wait on asynchronous cleanup, and the answer is already known
- * from `response.ok`, so the cancel is started and not awaited. The abort above
+ * from the status, so the cancel is started and not awaited. The abort above
  * bounds the request, not that promise.
  */
 export const probeCredentialStatus = async ({
+  label,
   url,
   init,
   customFetch = fetch,
@@ -67,9 +78,10 @@ export const probeCredentialStatus = async ({
       ...init,
       signal: controller.signal,
     });
-    const ok = response.ok;
+    const { ok, status } = response;
     void response.body?.cancel().catch(() => undefined);
-    return ok;
+    if (ok || REJECTED_CREDENTIAL_STATUSES.has(status)) return ok;
+    throw new Error(`${label} responded with status ${status}`);
   } finally {
     clearTimeout(timer);
   }

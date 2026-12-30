@@ -72,6 +72,16 @@ describe("Gladia configuration", () => {
     expect(globalFetch).not.toHaveBeenCalled();
   });
 
+  it("reports a provider failure instead of a rejected credential", async () => {
+    const customFetch = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 503 }));
+
+    await expect(
+      gladiaTestIntegration({ apiKey: "key", customFetch }),
+    ).rejects.toThrow("Gladia responded with status 503");
+  });
+
   it("validates credentials with a non-billable authenticated list request", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")

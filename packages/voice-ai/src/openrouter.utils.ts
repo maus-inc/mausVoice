@@ -303,6 +303,7 @@ export const openrouterTestIntegration = async ({
 }: OpenRouterTestIntegrationArgs): Promise<boolean> =>
   probeCredentialStatus({
     customFetch,
+    label: "OpenRouter",
     url: `${OPENROUTER_BASE_URL}/key`,
     init: {
       headers: { Authorization: `Bearer ${apiKey.trim()}` },
