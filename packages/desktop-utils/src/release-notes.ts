@@ -8,8 +8,12 @@
  * technical history or the downloads table that sit beside them.
  */
 
-const DETAILS_OPEN = /<details(?=[\s>])(?:[^>\n]|\n(?!\s*\n))*>/gi;
-const DETAILS_TAG = /<(\/?)details(?=[\s>])(?:[^>\n]|\n(?!\s*\n))*>/gi;
+const DETAILS_OPEN = /<details(?=[\s>])(?:[^<>\n]|\n(?!\s*\n))*>/gi;
+// A close tag carries no attributes, so only whitespace may sit between the
+// name and the bracket. Prose such as "when </details is missing its final
+// bracket" would otherwise pair with a later `>` and read as a close.
+const DETAILS_TAG =
+  /<(?<close>\/)details[ \t]*\n?[ \t]*>|<details(?=[\s>])(?:[^<>\n]|\n(?!\s*\n))*>/gi;
 const SUMMARY_AT_START = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
 const WHATS_NEW_TITLE = /what['\u2019]?s\s+new/i;
 const HEADING = /^(#{1,6})[ \t]+\S/;
@@ -133,7 +137,7 @@ const bodyUntilOuterDetailsCloses = (
     match = DETAILS_TAG.exec(source)
   ) {
     if (insideRanges(skips, match.index)) continue;
-    depth += match[1] ? -1 : 1;
+    depth += match.groups?.close ? -1 : 1;
     if (depth === 0) return source.slice(start, match.index);
   }
   return null;

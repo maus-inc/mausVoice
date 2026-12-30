@@ -273,6 +273,26 @@ describe("fetchChangelog", () => {
     expect(entry?.body).toBe("~~~\n`\n~~~\n\nA `<details>` note.");
   });
 
+  it("does not read a bare close-tag word in prose as a tag", async () => {
+    const notes = [
+      "- Fixed parsing when </details is missing its final bracket.",
+      "- Accept values > 0.",
+    ].join("\n");
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      notes,
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(notes);
+  });
+
   it("counts a details tag whose bracket sits on the next line", async () => {
     const body = [
       "<details>",

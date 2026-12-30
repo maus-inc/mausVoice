@@ -34,7 +34,11 @@ const ENTRY_HEADING =
   /^ {0,3}##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
 const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
 const HEADING_ONLY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
-const DETAILS_TAG = /<(\/?)details(?=[\s>])(?:[^>\n]|\n(?!\s*\n))*>/gi;
+// A close tag carries no attributes, so only whitespace may sit between the
+// name and the bracket. Prose such as "when </details is missing its final
+// bracket" would otherwise pair with a later `>` and read as a close.
+const DETAILS_TAG =
+  /<(?<close>\/)details[ \t]*\n?[ \t]*>|<details(?=[\s>])(?:[^<>\n]|\n(?!\s*\n))*>/gi;
 const INLINE_CODE = /(`+)(?:[^\n]|\n(?!\s*\n))*?\1/g;
 
 export function normalizeVersionToken(token) {
@@ -181,7 +185,7 @@ const detailsDepth = (entry) => {
   for (const match of text.matchAll(DETAILS_TAG)) {
     const start = match.index ?? 0;
     if (insideRanges(skips, start)) continue;
-    if (!match[1]) {
+    if (!match.groups?.close) {
       depth += 1;
       continue;
     }

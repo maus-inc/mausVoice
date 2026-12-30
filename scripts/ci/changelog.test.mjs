@@ -207,6 +207,16 @@ describe("changelog parsing", () => {
     assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
   });
 
+  it("does not read a bare close-tag word in prose as a tag", () => {
+    const body = [
+      "- Fixed parsing when </details is missing its final bracket.",
+      "- Accept values > 0.",
+    ].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(parseChangelog(markdown).length, 1);
+    assert.equal(extractReleaseNotes(markdown, "0.1.6"), body);
+  });
+
   it("counts a details tag whose bracket sits on the next line", () => {
     const body = ["<details>", "- A note.", "</details", ">"].join("\n");
     const markdown = entry("0.1.6", "2026-12-28", body);
