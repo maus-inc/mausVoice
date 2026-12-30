@@ -14,6 +14,7 @@ import { applyTranscriptionRetention } from "../utils/transcription-retention";
 import {
   beginPendingHistoryEntry,
   finishPendingHistoryEntry,
+  insertTranscriptionIdByCreatedAt,
 } from "../state/transcriptions.state";
 import { PreviewOperationError } from "./PreviewOperationError";
 import { emit } from "./tauri/event";
@@ -602,8 +603,13 @@ class PreviewRuntime {
   );
   private scenario: PreviewScenarioId = "populated";
   private backupCancelled = false;
+  private inFlightSaveTimers = new Set<ReturnType<typeof setTimeout>>();
 
   reset(scenario: PreviewScenarioId): void {
+    for (const timer of this.inFlightSaveTimers) {
+      globalThis.clearTimeout(timer);
+    }
+    this.inFlightSaveTimers.clear();
     const snapshot = createPreviewScenario(scenario);
     this.scenario = scenario;
     this.database = toDatabase(snapshot.data);
@@ -1307,12 +1313,12 @@ class PreviewRuntime {
     );
     produceAppState((draft) => {
       draft.transcriptionById[row.id] = row.storeTranscription;
-      draft.transcriptions.transcriptionIds = [
+      insertTranscriptionIdByCreatedAt(
+        draft.transcriptions,
         row.id,
-        ...draft.transcriptions.transcriptionIds.filter(
-          (each) => each !== row.id,
-        ),
-      ];
+        row.storeTranscription.createdAt,
+        (id) => draft.transcriptionById[id]?.createdAt ?? "",
+      );
       if (finishPending) {
         finishPendingHistoryEntry(draft.transcriptions, row.id);
       }
@@ -1364,9 +1370,11 @@ class PreviewRuntime {
         createdAt: row.storeTranscription.createdAt,
       });
     });
-    globalThis.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
+      this.inFlightSaveTimers.delete(timer);
       this.landDictation(row, true);
     }, PREVIEW_IN_FLIGHT_SAVE_MS);
+    this.inFlightSaveTimers.add(timer);
   }
 
   private recordUsageWords(args: WireRecord): WireRecord {

@@ -34,26 +34,31 @@ export const buildHistoryItems = (
     createdAt: transcriptionById[id]?.createdAt ?? "",
     pending: false,
   }));
-  if (pendingEntries.length === 0) {
+  // A row that already has its record owns the slot, so a placeholder left
+  // over from an earlier read can never render beside the saved card.
+  const outstanding = pendingEntries.filter(
+    (entry) => !transcriptionIds.includes(entry.id),
+  );
+  if (outstanding.length === 0) {
     return persisted;
   }
   const items: HistoryListItem[] = [];
   let pendingIndex = 0;
   const pushPending = () => {
-    const entry = pendingEntries[pendingIndex];
+    const entry = outstanding[pendingIndex];
     items.push({ id: entry.id, createdAt: entry.createdAt, pending: true });
     pendingIndex += 1;
   };
   for (const item of persisted) {
     while (
-      pendingIndex < pendingEntries.length &&
-      pendingEntries[pendingIndex].createdAt >= item.createdAt
+      pendingIndex < outstanding.length &&
+      outstanding[pendingIndex].createdAt >= item.createdAt
     ) {
       pushPending();
     }
     items.push(item);
   }
-  while (pendingIndex < pendingEntries.length) {
+  while (pendingIndex < outstanding.length) {
     pushPending();
   }
   return items;

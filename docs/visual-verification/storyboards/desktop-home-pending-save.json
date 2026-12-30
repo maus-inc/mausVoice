@@ -23,7 +23,7 @@
     {
       "action": "move",
       "selector": "main",
-      "ms": 300
+      "ms": 400
     },
     {
       "action": "scroll",
@@ -62,7 +62,7 @@
     {
       "action": "move",
       "selector": "#home-recent-transcriptions-heading",
-      "ms": 250
+      "ms": 400
     },
     {
       "action": "wait",

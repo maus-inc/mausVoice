@@ -48,6 +48,14 @@ import TranscriptionsPage from "./TranscriptionsPage";
 const hoursAgo = (hours: number): string =>
   new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
 
+/** Noon on a day offset from today in the runner's own zone. */
+const localNoon = (dayOffset: number): string => {
+  const date = new Date();
+  date.setDate(date.getDate() + dayOffset);
+  date.setHours(12, 0, 0, 0);
+  return date.toISOString();
+};
+
 const row = (id: string, createdAt: string): Transcription =>
   ({ id, createdAt, transcript: id }) as Transcription;
 
@@ -144,29 +152,35 @@ describe("TranscriptionsPage incoming saves", () => {
   });
 
   it("groups the incoming row under the day the person spoke", async () => {
-    mocks.list.mockResolvedValueOnce([
-      row("yesterday", hoursAgo(20)),
-      row("older", hoursAgo(72)),
-    ]);
-    await mountPage();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-30T12:00:00.000Z"));
+    try {
+      mocks.list.mockResolvedValueOnce([
+        row("yesterday", localNoon(-1)),
+        row("older", localNoon(-3)),
+      ]);
+      await mountPage();
 
-    act(() => {
-      produceAppState((draft) => {
-        draft.transcriptions.pendingHistoryEntries = [
-          pending("saving", hoursAgo(0)),
-        ];
+      act(() => {
+        produceAppState((draft) => {
+          draft.transcriptions.pendingHistoryEntries = [
+            pending("saving", localNoon(0)),
+          ];
+        });
       });
-    });
 
-    expect(container.textContent).toContain("Today");
-    expect(container.textContent).toContain("Yesterday");
-    const [incoming] = pendingRows(container);
-    expect(incoming).toBeDefined();
-    expect(
-      incoming.compareDocumentPosition(
-        container.querySelector('[data-testid="row-yesterday"]') as Node,
-      ) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      expect(container.textContent).toContain("Today");
+      expect(container.textContent).toContain("Yesterday");
+      const [incoming] = pendingRows(container);
+      expect(incoming).toBeDefined();
+      expect(
+        incoming.compareDocumentPosition(
+          container.querySelector('[data-testid="row-yesterday"]') as Node,
+        ) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps a slow older save below a row that already landed", async () => {

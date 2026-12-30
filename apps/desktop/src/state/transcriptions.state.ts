@@ -79,6 +79,28 @@ export const beginPendingHistoryEntry = (
   );
 };
 
+/**
+ * Register a saved row's id by when the person spoke, newest first.
+ *
+ * The incoming placeholder sits at its capture time, so the saved row has to
+ * land in the same slot. Prepending instead would move the row to the top of
+ * the list whenever an older write finishes after a newer one, which is the
+ * swap the placeholder was there to keep still.
+ */
+export const insertTranscriptionIdByCreatedAt = (
+  state: TranscriptionsState,
+  id: string,
+  createdAt: string,
+  createdAtOf: (id: string) => string,
+): void => {
+  const withoutId = state.transcriptionIds.filter((each) => each !== id);
+  const insertAt = withoutId.findIndex(
+    (each) => createdAtOf(each) <= createdAt,
+  );
+  withoutId.splice(insertAt === -1 ? withoutId.length : insertAt, 0, id);
+  state.transcriptionIds = withoutId;
+};
+
 /** Drop one entry by the id its persisted row carries. */
 export const finishPendingHistoryEntry = (
   state: TranscriptionsState,

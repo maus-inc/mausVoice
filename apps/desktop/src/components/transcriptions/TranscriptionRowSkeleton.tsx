@@ -1,6 +1,11 @@
 import { Box, Divider, Stack } from "@mui/material";
+import { RADIUS_PILL } from "../../styles/radii";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import {
+  TRANSCRIPT_FOOTER_HEIGHT,
+  TRANSCRIPT_RESERVED_HEIGHT,
+  TRANSCRIPT_SKELETON_BAR_GAP,
+  TRANSCRIPT_SKELETON_BAR_HEIGHT,
   transcriptionCardSx,
   transcriptionDividerSx,
 } from "./transcription-card.styles";
@@ -49,7 +54,7 @@ export const TranscriptionRowSkeleton = ({
               maxWidth: 236,
               minWidth: 0,
               height: 26,
-              borderRadius: 999,
+              borderRadius: RADIUS_PILL,
             }}
           />
           <Box
@@ -66,16 +71,37 @@ export const TranscriptionRowSkeleton = ({
                 ...barSx,
                 width: 82,
                 height: 26,
-                borderRadius: 999,
+                borderRadius: RADIUS_PILL,
                 flexShrink: 0,
               }}
             />
           </Box>
         </Box>
-        <Stack spacing={0.75} sx={{ mt: 0.75 }}>
-          <Box sx={{ ...barSx, width: firstLineWidth, height: 15 }} />
-          <Box sx={{ ...barSx, width: secondLineWidth, height: 15 }} />
-          <Box sx={{ ...barSx, width: thirdLineWidth, height: 15 }} />
+        <Stack
+          spacing={`${TRANSCRIPT_SKELETON_BAR_GAP}px`}
+          sx={{ mt: 0.75, minHeight: TRANSCRIPT_RESERVED_HEIGHT }}
+        >
+          <Box
+            sx={{
+              ...barSx,
+              width: firstLineWidth,
+              height: TRANSCRIPT_SKELETON_BAR_HEIGHT,
+            }}
+          />
+          <Box
+            sx={{
+              ...barSx,
+              width: secondLineWidth,
+              height: TRANSCRIPT_SKELETON_BAR_HEIGHT,
+            }}
+          />
+          <Box
+            sx={{
+              ...barSx,
+              width: thirdLineWidth,
+              height: TRANSCRIPT_SKELETON_BAR_HEIGHT,
+            }}
+          />
         </Stack>
         <Box
           sx={{
@@ -83,10 +109,13 @@ export const TranscriptionRowSkeleton = ({
             alignItems: "center",
             mt: 0.75,
             justifyContent: "space-between",
+            minHeight: TRANSCRIPT_FOOTER_HEIGHT,
           }}
         >
           <Box sx={{ ...barSx, width: 96, height: 12 }} />
-          <Box sx={{ ...barSx, width: 72, height: 22, borderRadius: 999 }} />
+          <Box
+            sx={{ ...barSx, width: 72, height: 22, borderRadius: RADIUS_PILL }}
+          />
         </Box>
       </Box>
       <Divider sx={transcriptionDividerSx} />

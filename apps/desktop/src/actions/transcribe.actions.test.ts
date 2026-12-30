@@ -1413,12 +1413,17 @@ describe("storeTranscription pending History entries", () => {
     expect(getAppState().transcriptionById[id]).toBeDefined();
     // The placeholder and the real row never coexist, and there is no snapshot
     // between them with neither: one render replaces the other.
-    expect(
-      snapshots.some(
+    const firstAppearance = snapshots.findIndex(
+      (snapshot) => snapshot.pending.includes(id) || snapshot.rows.includes(id),
+    );
+    expect(firstAppearance).toBeGreaterThanOrEqual(0);
+    const heldInExactlyOne = snapshots
+      .slice(firstAppearance)
+      .filter(
         (snapshot) =>
-          snapshot.pending.includes(id) && snapshot.rows.includes(id),
-      ),
-    ).toBe(false);
+          snapshot.pending.includes(id) === snapshot.rows.includes(id),
+      );
+    expect(heldInExactlyOne).toEqual([]);
     expect(
       snapshots.some(
         (snapshot) =>
@@ -1431,6 +1436,31 @@ describe("storeTranscription pending History entries", () => {
           !snapshot.pending.includes(id) && snapshot.rows.includes(id),
       ),
     ).toBe(true);
+  });
+
+  it("lands an older save in its capture-time slot", async () => {
+    const newer: Transcription = {
+      id: "newer-row",
+      createdAt: "2026-12-30T10:00:00.000Z",
+      createdByUserId: "me",
+      transcript: "newer",
+      isDeleted: false,
+    };
+    produceAppState((draft) => {
+      draft.transcriptionById[newer.id] = newer;
+      draft.transcriptions.transcriptionIds = [newer.id];
+    });
+    createTranscriptionMock.mockImplementationOnce(
+      async (row: Transcription) => ({ transcription: row, evictedIds: [] }),
+    );
+
+    await storeTranscription(
+      buildInput({ createdAt: "2026-12-30T09:00:00.000Z" }),
+    );
+
+    const ids = getAppState().transcriptions.transcriptionIds;
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBe(newer.id);
   });
 
   it("drops the placeholder when the row write fails", async () => {

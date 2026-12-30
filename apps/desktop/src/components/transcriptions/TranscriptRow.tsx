@@ -21,6 +21,10 @@ import {
   useTranscriptionMenuItems,
 } from "./TranscriptionOptionsMenu";
 import {
+  TRANSCRIPT_CLAMP_LINES,
+  TRANSCRIPT_FOOTER_HEIGHT,
+  TRANSCRIPT_LINE_HEIGHT,
+  transcriptReserveSx,
   transcriptionCardSx,
   transcriptionDetailsTriggerSx,
   transcriptionDividerSx,
@@ -156,6 +160,7 @@ const TranscriptFooter = ({
       flexWrap: "wrap",
       rowGap: 0.5,
       columnGap: 1.5,
+      minHeight: TRANSCRIPT_FOOTER_HEIGHT,
     }}
   >
     {dateLabel ? (
@@ -381,16 +386,19 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           quickActions={quickActions}
           onOpenChange={setMenuOpen}
         />
-        <Box sx={transcriptClickLayerSx} onClick={handleTranscriptClick}>
+        <Box
+          sx={[transcriptClickLayerSx, transcriptReserveSx, { mt: 0.75 }]}
+          onClick={handleTranscriptClick}
+        >
           <TypographyWithMore
             variant="body2"
             color="text.primary"
-            maxLines={3}
+            maxLines={TRANSCRIPT_CLAMP_LINES}
             expanded={transcriptExpanded}
             onExpandedChange={setTranscriptExpanded}
             onOverflowChange={setTranscriptOverflowing}
             hideToggle
-            sx={{ mt: 0.75, lineHeight: 1.36 }}
+            sx={{ lineHeight: TRANSCRIPT_LINE_HEIGHT }}
           >
             {transcription?.transcript}
           </TypographyWithMore>

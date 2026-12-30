@@ -18,6 +18,7 @@ import type { AppState } from "../state/app.state";
 import {
   beginPendingHistoryEntry,
   finishPendingHistoryEntry,
+  insertTranscriptionIdByCreatedAt,
 } from "../state/transcriptions.state";
 import type { ApiTranscriptionPrefs } from "../types/transcription-prefs.types";
 import { getAppState, produceAppState } from "../store";
@@ -1760,13 +1761,12 @@ const persistTranscription = async (
     recordDictationLifecycle(lifecycle, "history-row-created");
     produceAppState((draft) => {
       draft.transcriptionById[stored.transcription.id] = stored.transcription;
-      const existingIds = draft.transcriptions.transcriptionIds.filter(
-        (identifier) => identifier !== stored.transcription.id,
-      );
-      draft.transcriptions.transcriptionIds = [
+      insertTranscriptionIdByCreatedAt(
+        draft.transcriptions,
         stored.transcription.id,
-        ...existingIds,
-      ];
+        stored.transcription.createdAt,
+        (id) => draft.transcriptionById[id]?.createdAt ?? "",
+      );
       // Same write as the row registration: one render swaps the placeholder
       // for the real card, so the list never shows both or neither.
       finishPendingHistoryEntry(draft.transcriptions, stored.transcription.id);

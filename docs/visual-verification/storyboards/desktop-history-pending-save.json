@@ -53,7 +53,7 @@
     {
       "action": "move",
       "selector": "h1",
-      "ms": 250
+      "ms": 400
     },
     {
       "action": "wait",

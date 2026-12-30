@@ -29,6 +29,7 @@ import {
   beginRetranscribe,
   clearRetranscribeSuccess,
   finishRetranscribe,
+  insertTranscriptionIdByCreatedAt,
   isRetranscribingId,
   RETRANSCRIPTION_SUCCESS_VISIBLE_MS,
 } from "../state/transcriptions.state";
@@ -1731,10 +1732,12 @@ const recordSessionRowForImport = (
       // The History page and the recent list render from transcriptionIds,
       // so a record written only by id is invisible and the session-
       // availability wording would point at a row the user cannot find.
-      draft.transcriptions.transcriptionIds = [
+      insertTranscriptionIdByCreatedAt(
+        draft.transcriptions,
         memoryRecord.id,
-        ...draft.transcriptions.transcriptionIds,
-      ];
+        memoryRecord.createdAt,
+        (id) => draft.transcriptionById[id]?.createdAt ?? "",
+      );
     }, lease);
     memoryRowRecorded = true;
   });

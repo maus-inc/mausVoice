@@ -8,12 +8,59 @@ import {
   finishPendingHistoryEntry,
   finishRetranscribe,
   INITIAL_TRANSCRIPTIONS_STATE,
+  insertTranscriptionIdByCreatedAt,
   isRetranscribingId,
   type TranscriptionsState,
 } from "./transcriptions.state";
 
 const fresh = (): TranscriptionsState =>
   structuredClone(INITIAL_TRANSCRIPTIONS_STATE);
+
+describe("insertTranscriptionIdByCreatedAt", () => {
+  const createdAtOf =
+    (rows: Record<string, string>) =>
+    (id: string): string =>
+      rows[id] ?? "";
+
+  it("keeps a newer save at the front and drops the duplicate", () => {
+    const state = fresh();
+    state.transcriptionIds = ["older"];
+    const rows = {
+      older: "2026-12-30T09:00:00.000Z",
+      newer: "2026-12-30T10:00:00.000Z",
+    };
+    insertTranscriptionIdByCreatedAt(
+      state,
+      "newer",
+      "2026-12-30T10:00:00.000Z",
+      createdAtOf(rows),
+    );
+    insertTranscriptionIdByCreatedAt(
+      state,
+      "older",
+      "2026-12-30T09:00:00.000Z",
+      createdAtOf(rows),
+    );
+    expect(state.transcriptionIds).toEqual(["newer", "older"]);
+  });
+
+  it("places an older save below a row that already landed", () => {
+    const state = fresh();
+    state.transcriptionIds = ["newer", "oldest"];
+    const rows = {
+      newer: "2026-12-30T10:00:00.000Z",
+      older: "2026-12-30T09:00:00.000Z",
+      oldest: "2026-12-29T09:00:00.000Z",
+    };
+    insertTranscriptionIdByCreatedAt(
+      state,
+      "older",
+      "2026-12-30T09:00:00.000Z",
+      createdAtOf(rows),
+    );
+    expect(state.transcriptionIds).toEqual(["newer", "older", "oldest"]);
+  });
+});
 
 describe("retranscribe state helpers", () => {
   it("moves a row in-flight -> success -> cleared", () => {

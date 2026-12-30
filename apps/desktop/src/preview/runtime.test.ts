@@ -123,6 +123,25 @@ describe("browser preview transport", () => {
     }
   });
 
+  it("drops an in-flight save when the scenario resets", () => {
+    vi.useFakeTimers();
+    try {
+      simulateInFlightSave();
+      const [pending] = getAppState().transcriptions.pendingHistoryEntries;
+      expect(pending).toBeDefined();
+
+      applyPreviewScenario("empty");
+      vi.advanceTimersByTime(PREVIEW_IN_FLIGHT_SAVE_MS * 2);
+
+      const after = getAppState().transcriptions;
+      expect(after.pendingHistoryEntries).toHaveLength(0);
+      expect(after.transcriptionIds).not.toContain(pending.id);
+      expect(getAppState().transcriptionById[pending.id]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("preserves usage totals when a stale preview profile is saved", async () => {
     const today = new Date();
     const todayKey = toLocalDateKey(today);

@@ -64,6 +64,18 @@ describe("buildHistoryItems", () => {
     expect(items.map((item) => item.id)).toEqual(["second", "first"]);
   });
 
+  it("drops a pending entry whose id already has its saved row", () => {
+    const items = buildHistoryItems(
+      [pending("saving", "2026-12-30T10:00:00.000Z")],
+      ["saving"],
+      { saving: at("2026-12-30T10:00:00.000Z") },
+    );
+
+    expect(items).toEqual([
+      { id: "saving", createdAt: "2026-12-30T10:00:00.000Z", pending: false },
+    ]);
+  });
+
   it("renders a saved row whose record is missing yet", () => {
     const items = buildHistoryItems([], ["unknown"], {});
 
