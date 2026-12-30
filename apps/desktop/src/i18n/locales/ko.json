@@ -1577,6 +1577,7 @@
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "가장 자주 쓰는 단축키와 지금 작업을 처리하는 모델입니다.",
   "the_speech_model_could_not_be_downloaded": "음성 모델을 다운로드할 수 없습니다.",
   "the_speech_model_could_not_be_downloaded_error": "음성 모델을 다운로드할 수 없습니다. {error}",
+  "the_speech_model_download_could_not_be_cancelled": "음성 모델 다운로드를 취소할 수 없습니다.",
   "the_speech_model_download_is_paused": "음성 모델 다운로드가 일시 중지되었습니다.",
   "the_speech_model_download_was_cancelled": "음성 모델 다운로드가 취소되었습니다.",
   "the_speech_model_used_for_voice_activation_about_226_mb_is_n": "음성 활성화에 사용되는 음성 모델(약 226MB)이 다운로드되지 않았습니다. 다운로드한 후 듣기를 시작하세요.",

@@ -1577,6 +1577,7 @@
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "Les raccourcis que vous utilisez le plus, et les modèles qui font le travail en ce moment.",
   "the_speech_model_could_not_be_downloaded": "Le modèle vocal n'a pas pu être téléchargé.",
   "the_speech_model_could_not_be_downloaded_error": "Le modèle vocal n'a pas pu être téléchargé. {error}",
+  "the_speech_model_download_could_not_be_cancelled": "Le téléchargement du modèle vocal n'a pas pu être annulé.",
   "the_speech_model_download_is_paused": "Le téléchargement du modèle vocal est en pause.",
   "the_speech_model_download_was_cancelled": "Le téléchargement du modèle vocal a été annulé.",
   "the_speech_model_used_for_voice_activation_about_226_mb_is_n": "Le modèle vocal utilisé pour l'activation vocale (environ 226 Mo) n'est pas téléchargé. Téléchargez-le pour commencer à écouter.",

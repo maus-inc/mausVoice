@@ -1577,6 +1577,7 @@
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "你最常用的快速鍵，以及此刻正在處理工作的模型。",
   "the_speech_model_could_not_be_downloaded": "無法下載語音模型。",
   "the_speech_model_could_not_be_downloaded_error": "無法下載語音模型。{error}",
+  "the_speech_model_download_could_not_be_cancelled": "無法取消語音模型下載。",
   "the_speech_model_download_is_paused": "語音模型下載已暫停。",
   "the_speech_model_download_was_cancelled": "語音模型下載已取消。",
   "the_speech_model_used_for_voice_activation_about_226_mb_is_n": "用於語音啟用的語音模型（約 226 MB）尚未下載。請下載後開始聆聽。",

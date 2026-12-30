@@ -1577,6 +1577,7 @@
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "你最常用的快捷键，以及此刻正在处理工作的模型。",
   "the_speech_model_could_not_be_downloaded": "无法下载语音模型。",
   "the_speech_model_could_not_be_downloaded_error": "无法下载语音模型。{error}",
+  "the_speech_model_download_could_not_be_cancelled": "无法取消语音模型下载。",
   "the_speech_model_download_is_paused": "语音模型下载已暂停。",
   "the_speech_model_download_was_cancelled": "语音模型下载已取消。",
   "the_speech_model_used_for_voice_activation_about_226_mb_is_n": "用于语音激活的语音模型（约 226 MB）尚未下载。请下载后开始聆听。",

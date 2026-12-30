@@ -1577,6 +1577,7 @@
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "Die Tastenkürzel, die du am häufigsten nutzt, und die Modelle, die gerade die Arbeit machen.",
   "the_speech_model_could_not_be_downloaded": "Das Sprachmodell konnte nicht heruntergeladen werden.",
   "the_speech_model_could_not_be_downloaded_error": "Das Sprachmodell konnte nicht heruntergeladen werden. {error}",
+  "the_speech_model_download_could_not_be_cancelled": "Der Download des Sprachmodells konnte nicht abgebrochen werden.",
   "the_speech_model_download_is_paused": "Der Download des Sprachmodells ist pausiert.",
   "the_speech_model_download_was_cancelled": "Der Download des Sprachmodells wurde abgebrochen.",
   "the_speech_model_used_for_voice_activation_about_226_mb_is_n": "Das Sprachmodell für die Sprachaktivierung (etwa 226 MB) ist nicht heruntergeladen. Laden Sie es herunter, um mit dem Zuhören zu beginnen.",

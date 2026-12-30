@@ -1577,6 +1577,7 @@
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "Los atajos que más usas y los modelos que están haciendo el trabajo ahora mismo.",
   "the_speech_model_could_not_be_downloaded": "No se pudo descargar el modelo de voz.",
   "the_speech_model_could_not_be_downloaded_error": "No se pudo descargar el modelo de voz. {error}",
+  "the_speech_model_download_could_not_be_cancelled": "No se pudo cancelar la descarga del modelo de voz.",
   "the_speech_model_download_is_paused": "La descarga del modelo de voz está en pausa.",
   "the_speech_model_download_was_cancelled": "La descarga del modelo de voz se canceló.",
   "the_speech_model_used_for_voice_activation_about_226_mb_is_n": "El modelo de voz para la activación por voz (unos 226 MB) no está descargado. Descárgalo para empezar a escuchar.",
