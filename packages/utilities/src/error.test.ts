@@ -1714,6 +1714,28 @@ describe("a credential that runs past its first token", () => {
     );
   });
 
+  it("stays linear on a long quoted value with no nested label", () => {
+    // The marker used to be searched from every position of the quoted body,
+    // which cost about the square of its length: measured here, 161 ms at
+    // 8 KiB, 639 ms at 16 KiB and 2517 ms at 32 KiB. The bound is far above the
+    // linear pass and far below the quadratic one.
+    const value = "a".repeat(32 * 1024);
+    const started = performance.now();
+    expect(redactSensitiveTokens(`api_key="${value}"`)).toBe(
+      "api_key=[redacted]",
+    );
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it("still reads a nested marker behind a long qualified label", () => {
+    // A qualifier run makes one long label, so the tail window has to cover
+    // more than a single word.
+    const label = `${"provider_".repeat(8)}api_key`;
+    expect(redactSensitiveTokens(`api_key="${label}="alpha beta""`)).toBe(
+      "api_key=[redacted]",
+    );
+  });
+
   it("keeps the prose after a closed quoted value", () => {
     expect(redactSensitiveTokens('api_key="abc" failed')).toBe(
       "api_key=[redacted] failed",

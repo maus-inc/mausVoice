@@ -39,7 +39,7 @@ const POSIX_ONLY = [/\bif\s*\[/, /^\s*elif\b/m, /^\s*fi\b/m, /^\s*then\b/m];
 // paths, so they are not branch code. A single regex, read by both the assertion that
 // guards the real workflow and the tests that exercise it, which is why it lives here.
 const BRANCH_SCRIPT =
-  /(?:^|[\s;&|('"=])(?![-$\/~])(?:\.\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*\.(?:sh|bash|zsh|mjs|cjs|js|ts|py|ps1)(?=$|[\s;&|)'",])/;
+  /(?:^|[\s;&|('"=])(?![-$\/~])(?:\.\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*\.(?:sh|bash|zsh|mjs|cjs|js|ts|py|ps1)(?=$|[\s;&|)'",<>])/;
 
 // A script with no extension is branch code too, and the repository's convention puts those
 // under a `scripts/` directory (`scripts/ci/run`). Kept as a second branch of the predicate
@@ -48,7 +48,7 @@ const BRANCH_SCRIPT =
 // The residual limit is a root-level extensionless executable run as `./evil`, which nothing
 // here sees; stated so the gap is on the record instead of assumed closed.
 const SCRIPTS_DIR =
-  /(?:^|[\s;&|('"])(?:\.\/)?[A-Za-z0-9_.@-]*\/?scripts\/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*(?=$|[\s;&|)'",])/;
+  /(?:^|[\s;&|('"])(?:\.\/)?[A-Za-z0-9_.@-]*\/?scripts\/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*(?=$|[\s;&|)'",<>])/;
 
 const resolvesBranchScript = (code) =>
   BRANCH_SCRIPT.test(code) || SCRIPTS_DIR.test(code);
@@ -770,6 +770,7 @@ describe("release workflow shell contracts", () => {
       // The subject is no longer the `scripts/ci/` directory. A branch that adds a script
       // anywhere else in the checkout runs bytes it controls just the same, and these
       // three used to be reported as safe.
+      ["./scripts/ci/evil.sh>/dev/null", "redirection with no space before it"],
       ["./evil.sh", "repo root, no scripts/ directory"],
       ["tools/evil.mjs", "another directory, interpreter-free"],
       ["node harness/probe.py", "another directory, interpreter-prefixed"],

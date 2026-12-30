@@ -40,8 +40,11 @@ These requirements do not change between heads, which is why they belong here.
 10. No force push, no commit on the base, and the base merges into the branch rather than
     the reverse.
 11. Every fix carries a test that fails without it, measured by mutation rather than
-    asserted. Adding `--all-targets` to the desktop clippy line in `lint-desktop.yml`
-    makes the guard fail with its own message.
+    asserted. Changing `-D warnings` to `-W warnings` on the `Lint Rust` clippy line in
+    `lint-desktop.yml` fails `scripts/ci/windows-tauri-imports.test.mjs` with "the step
+    must deny warnings", and the line was restored afterwards. `--all-targets` is not a
+    mutation for that guard: its assertions require `--locked` and `-D warnings` and
+    accept the extra flag, so adding it passes.
 12. A durable record exists. This file holds the decisions, and the pull request holds
     the per-head status.
 13. The report names the tool output or API response behind every claim.

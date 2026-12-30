@@ -46,12 +46,21 @@ This record extends that decision to the label vocabulary itself.
 ## Consequence
 
 A real credential committed to one of those five files would not fail the CodeAnt
-secrets gate. The repository secret scan still covers them. `pnpm run test:secret-scan`
-runs Gitleaks with the built-in detectors enabled over the tree and over the commit
-range, and it reports no finding on this head. A credential in the redaction module or
-its fixtures would have to survive that scan as well.
+secrets gate. Gitleaks still covers four of them: `gitleaks.toml` allowlists
+`packages/utilities/src/error.test.ts` by path, because that file builds credential-shaped
+fixtures on purpose, and it names none of the other four. The scan is the `Gitleaks
+updater-key scan` job in `.github/workflows/secret-scan.yml`. It runs `gitleaks detect`
+over the pull request range `base.sha..head.sha`, and a `--no-git --source .` pass over the
+working tree. A credential in the redaction module, in either voice-ai test, or in the
+contract guard would have to survive that job as well.
+
+`pnpm run test:secret-scan` is not that job. It runs
+`scripts/ci/test-secret-history-scan.mjs`, which checks the rule regexes against fixture
+strings in a throwaway repository, so a passing run says the configuration works and
+nothing about this checkout.
 
 ## Verification
 
-`pnpm run test:secret-scan` passes on this head, and the CodeAnt quality gate comment
-for the pushed head reports no secrets finding.
+The `Gitleaks updater-key scan` job for a head is the evidence for that head. This record
+does not carry a result, because a run belongs to a commit and this file outlives it. The
+pull request body cites the job's run for the head it ships.

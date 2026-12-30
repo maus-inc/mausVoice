@@ -540,9 +540,27 @@ const AUTHORIZATION_SCHEME = new RegExp(
 // in the clear, so this pass runs first and takes the run to the end of the
 // line. The marker is a label and its separator sitting just before a closing
 // quote, which no ordinary value ends with.
+//
+// The quoted span is matched on its own and the marker is judged in the
+// callback. Repeating the label core inside the quoted body made the engine
+// retry it at every position of a long value, which cost roughly the square of
+// its length: a 32 KiB value took seconds. The marker has to sit immediately
+// before the closing quote, so only the body's tail can decide the answer and
+// the cost stays linear.
 const NESTED_LABEL_QUOTED_SECRET = new RegExp(
-  String.raw`${SECRET_LABEL}\s*([:=])\s*(?:"(?:\\.|[^"\\])*${CREDENTIAL_LABEL_CORE}\s*[:=]"|'(?:\\.|[^'\\])*${CREDENTIAL_LABEL_CORE}\s*[:=]')[^\r\n]*`,
+  String.raw`${SECRET_LABEL}\s*([:=])\s*(${QUOTED_SECRET_VALUE})[^\r\n]*`,
   "gi",
+);
+// The marker has to sit immediately before the closing quote, so only the body's tail
+// can decide it. The window is a constant because the label language is not bounded on
+// the left: a qualifier run makes `provider_sub_account_api_key` one label, and searching
+// the whole body instead measured 65 s on a 256 KiB value. No label this repository
+// recognises comes near 256 characters, and a value longer than that still loses only
+// the text after the inner marker, which the ordinary quoted pass keeps redacting.
+const NESTED_LABEL_TAIL_LENGTH = 256;
+const NESTED_LABEL_TAIL = new RegExp(
+  String.raw`(?:${CREDENTIAL_LABEL_CORE})\s*[:=]\s*$`,
+  "i",
 );
 // A quoted value that never closes. The quoted pass needs both quotes, and the
 // bare passes refuse a value that opens with one, so without this the fallback
@@ -978,7 +996,14 @@ export const redactSensitiveTokens = (message: string): string =>
     // A closed quoted value is consumed before the unterminated rule sees the
     // text: otherwise that rule can match from a label to a quote much later on
     // the line and leave the words between them readable.
-    .replace(NESTED_LABEL_QUOTED_SECRET, "$1$2[redacted]")
+    .replace(
+      NESTED_LABEL_QUOTED_SECRET,
+      (match, label: string, separator: string, quoted: string) => {
+        const tail = quoted.slice(0, -1).slice(-NESTED_LABEL_TAIL_LENGTH);
+        if (!NESTED_LABEL_TAIL.test(tail)) return match;
+        return `${label}${separator}${REDACTED}`;
+      },
+    )
     .replace(LABELED_SECRET_QUOTED, "$1$2[redacted]")
     .replace(UNTERMINATED_QUOTED_SECRET, "$1$2[redacted]")
     .replace(

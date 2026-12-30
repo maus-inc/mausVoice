@@ -414,6 +414,13 @@ const stripYamlComments = (text) =>
     .join("\n");
 
 /**
+ * A `key: |` or `key: >` header, with an optional list dash, chomping indicator, indentation
+ * indicator and trailing comment. Its body is the lines indented deeper than the key.
+ */
+const BLOCK_SCALAR_HEADER =
+  /^(\s*)(?:-\s+)?[A-Za-z0-9_-]+:\s*[|>][+-]?\d*\s*(?:#.*)?$/;
+
+/**
  * The value of the `if:` key at exactly `indent` spaces, comments already stripped.
  *
  * Key-anchored on purpose. A guard is a condition only when it is the VALUE of an `if:` key. The
@@ -542,6 +549,39 @@ const readsSecret = (text, secret) =>
   ).test(text);
 
 /**
+ * `text` with its YAML comments removed, except the lines a block scalar owns.
+ *
+ * A `#` inside `run: |` is shell text, not a YAML comment: Actions still expands
+ * `${{ secrets[...] }}` in that body before the shell sees it, so treating the line as a comment
+ * hides a real read and admits an unguarded job. Only the lines under a `|` or `>` header are
+ * left alone; every other line loses its trailing comment.
+ */
+const stripYamlCommentsOutsideBlockScalars = (text) => {
+  const lines = text.split("\n");
+  const kept = [];
+  let scalarIndent = null;
+  for (const line of lines) {
+    if (scalarIndent !== null) {
+      const indent = line.length - line.trimStart().length;
+      if (line.trim() === "" || indent > scalarIndent) {
+        kept.push(line);
+        continue;
+      }
+      scalarIndent = null;
+    }
+    const header = BLOCK_SCALAR_HEADER.exec(line);
+    if (header !== null) {
+      scalarIndent = header[1].length;
+      kept.push(line);
+      continue;
+    }
+    const at = commentStart(line);
+    kept.push(at === -1 ? line : line.slice(0, at));
+  }
+  return kept.join("\n");
+};
+
+/**
  * Whether `job` is really gated, rather than merely mentioning the guard.
  *
  * Two things a text search over the job body cannot tell apart, and both are what a plausible edit
@@ -564,7 +604,7 @@ const readsSecret = (text, secret) =>
  * workflow here uses it, but it is the shape that fails closed.
  */
 const jobIsForkGated = (jobBody, secret) => {
-  const code = stripYamlComments(jobBody);
+  const code = stripYamlCommentsOutsideBlockScalars(jobBody);
   if (FORK_GUARD_RE.test(ifConditionAt(code, 4))) return true;
   const { header, steps } = splitJob(code);
   if (readsSecret(header, secret)) return false;
@@ -586,7 +626,12 @@ const jobIsForkGated = (jobBody, secret) => {
 const assertSecretsStayInsideTheGuardedJob = (workflowText, secret) => {
   const jobs = workflowJobs(workflowText);
   assert.ok(jobs.length > 0, "the workflow must declare at least one job");
-  const readers = jobs.filter((job) => readsSecret(job.body, secret));
+  // A mention in a YAML comment is not a read, and treating one as a read rejects a workflow
+  // whose real read is guarded in another job. A `#` inside a block scalar is not a comment, so
+  // the strip keeps those lines.
+  const readers = jobs.filter((job) =>
+    readsSecret(stripYamlCommentsOutsideBlockScalars(job.body), secret),
+  );
   assert.ok(readers.length > 0, `the workflow must still read ${secret}`);
   for (const { name, body } of readers) {
     assert.ok(
@@ -2299,6 +2344,79 @@ describe("PR28 workflow and public-asset contracts", () => {
       });
     });
 
+    describe("a secret named only in a comment is not a read", () => {
+      it("accepts a comment-only mention beside a guarded read", () => {
+        const workflow = [
+          "name: test",
+          "on: pull_request",
+          "jobs:",
+          "  notes:",
+          "    # the provider job below reads secrets.GROQ_API_KEY",
+          "    steps:",
+          "      - run: echo notes",
+          "  provider:",
+          "    if: github.event.pull_request.head.repo.full_name == github.repository",
+          "    steps:",
+          "      - run: echo ${{ secrets.GROQ_API_KEY }}",
+        ].join("\n");
+        assert.doesNotThrow(() =>
+          assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
+        );
+      });
+
+      it("still rejects an ungated executable read beside a comment", () => {
+        const workflow = job(
+          "provider",
+          y(
+            "    # this job needs secrets['GROQ_API_KEY']",
+            "    steps:",
+            "      - run: echo ${{ secrets['GROQ_API_KEY'] }}",
+          ),
+        );
+        assert.throws(
+          () => assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
+          /fork guard/,
+        );
+      });
+
+      it("rejects an ungated read inside a block scalar after a hash", () => {
+        // Actions expands the expression in a `run: |` body before the shell
+        // runs, so a `#` there is shell text and the read is real.
+        const workflow = job(
+          "provider",
+          y(
+            "    steps:",
+            "      - run: |",
+            "          # ${{ secrets['GROQ_API_KEY'] }}",
+            "          curl -s https://example.test",
+          ),
+        );
+        assert.throws(
+          () => assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
+          /fork guard/,
+          "a hash inside a block scalar does not hide the read",
+        );
+      });
+
+      it("accepts a gated read inside a block scalar after a hash", () => {
+        // The step-level guard, not the job-level one, so the step scan is what
+        // decides: a job-level guard answers before the steps are read.
+        const workflow = job(
+          "provider",
+          y(
+            "    steps:",
+            "      - if: github.event.pull_request.head.repo.full_name == github.repository",
+            "        run: |",
+            "          # ${{ secrets['GROQ_API_KEY'] }}",
+            "          curl -s https://example.test",
+          ),
+        );
+        assert.doesNotThrow(() =>
+          assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
+        );
+      });
+    });
+
     describe("a guard hidden in a trailing comment is not a guard", () => {
       it("rejects a job-level if whose condition is always() and whose guard is a comment", () => {
         const workflow = job(
@@ -3036,10 +3154,11 @@ describe("PR28 workflow and public-asset contracts", () => {
         );
       });
 
-      it("rejects a job whose only secret reference is inside a comment", () => {
-        // The caller selects a job as a reader from the RAW body, so a job can reach the check
-        // with nothing in the parsed code that reads anything. Fails closed rather than waving
-        // through a reference it cannot place.
+      it("does not treat a comment-only reference as a read", () => {
+        // A mention in a YAML comment is not a read, so this job is not a reader and the
+        // workflow as a whole has none. The assertion still rejects it, now for the reason that
+        // is true: nothing here reads the secret. Treating the comment as a read instead
+        // rejected a workflow whose real read was guarded in another job.
         const workflow = job(
           "provider",
           y(
@@ -3050,7 +3169,7 @@ describe("PR28 workflow and public-asset contracts", () => {
         );
         assert.throws(
           () => assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
-          /fork guard/,
+          /must still read/,
           "a reference in a comment is not a gate and not a reader",
         );
       });
