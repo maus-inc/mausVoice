@@ -329,28 +329,46 @@ test("a clean summary reports exactly one status per subsystem", () => {
   assert.equal(checkResumeLog(parseResumeLog(text)).ok, true);
 });
 
-test("more than two keyboard recoveries fail the episode", () => {
-  const attempts = [1, 2, 3].map((index) =>
+const keyboardEpisode = (count) => {
+  const attempts = Array.from({ length: count }, (_, index) =>
     line(
       "lifecycle",
       `lifecycle: keyboard recovered in ${600 + index}ms: restarted, health healthy_grab`,
     ),
   );
-  const text = [
+  const lines = [
     line("lifecycle", "lifecycle: resume episode 1 starting (apm_resume)"),
-    attempts[0],
-    line("lifecycle", "lifecycle: unlock re-check: keyboard healthy"),
-    attempts[1],
-    line("lifecycle", "lifecycle: unlock re-check: keyboard healthy"),
-    attempts[2],
+  ];
+  attempts.forEach((attempt, index) => {
+    if (index > 0) {
+      lines.push(
+        line(
+          "lifecycle",
+          "lifecycle: a session unlock arrived after the keyboard step; asking the hook again",
+        ),
+      );
+    }
+    lines.push(attempt);
+  });
+  lines.push(
     line("lifecycle", "lifecycle: audio skipped: no capture stream is held"),
     line(
       "lifecycle",
       "lifecycle: resume episode 1 (apm_resume) recovered in 900ms: keyboard=ok, audio=skipped, pill=skipped",
     ),
-  ].join("\n");
+  );
+  return lines.join("\n");
+};
 
-  const result = checkResumeLog(parseResumeLog(text));
+test("three keyboard recoveries pass, because the coordinator re-checks twice", () => {
+  // One attempt plus two re-checks is what a session that locks twice inside one
+  // episode produces, and the coordinator allows exactly that.
+  const result = checkResumeLog(parseResumeLog(keyboardEpisode(3)));
+  assert.equal(result.ok, true);
+});
+
+test("more than three keyboard recoveries fail the episode", () => {
+  const result = checkResumeLog(parseResumeLog(keyboardEpisode(4)));
   assert.equal(result.ok, false);
   assert.deepEqual(
     result.problems.map((problem) => problem.rule),

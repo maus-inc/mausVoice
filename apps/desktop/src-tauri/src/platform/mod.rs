@@ -339,9 +339,14 @@ pub enum AudioRecovery {
     /// A stream was held, its device had been invalidated, and it was rebuilt on
     /// the same preferred device.
     Reopened { reason: &'static str },
-    /// A stream was held and had to be retired, but the current hold policy does
-    /// not ask for a replacement. The next press opens a device.
+    /// A stream was held and had to be retired, and no replacement is held now.
+    /// Either the current hold policy does not ask for one, or another owner
+    /// retired it first. The next press opens a device.
     Released { reason: &'static str },
+    /// A replacement stream was opened and then stayed silent, so it was closed
+    /// again. Nothing is held and the microphone never proved itself, which is a
+    /// failure rather than a release.
+    Silent { reason: &'static str },
     /// No stream is held, so there is nothing to recover.
     Idle,
     /// A recording owns the device. Its own finalization decides what happens

@@ -219,12 +219,14 @@ const statusProblems = (episode) => {
 
 const keyboardProblems = (episode) => {
   const attempts = stepIndexes(episode, "keyboard");
-  if (attempts.length > 2) {
+  // Mirrors MAX_KEYBOARD_RECHECKS in platform/resume.rs: one attempt plus at
+  // most two re-checks, so three attempts is a healthy episode and four is not.
+  if (attempts.length > 3) {
     return [
       problem(
         "too-many-keyboard-recoveries",
         episode,
-        `recovered the keyboard ${attempts.length} times, and the coordinator re-checks the hook at most once per resume`,
+        `recovered the keyboard ${attempts.length} times, and the coordinator re-checks the hook at most twice per resume`,
       ),
     ];
   }

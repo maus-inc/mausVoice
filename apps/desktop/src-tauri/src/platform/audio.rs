@@ -1857,6 +1857,20 @@ mod cpal_impl {
         }
     }
 
+    /// What a reopen left the manager holding.
+    ///
+    /// A boolean could not say which of these happened, so "a stream opened and
+    /// then stayed silent" read as "the hold policy asked for no replacement",
+    /// and the resume reported the dead microphone as recovered.
+    enum WarmReopen {
+        /// A replacement is held and, when the caller required it, delivered.
+        Reopened,
+        /// A replacement opened and stayed silent, so it was closed again.
+        Silent,
+        /// Nothing is held, and not because a replacement failed.
+        Released,
+    }
+
     impl WarmStream {
         fn matches_preference(&self, preferred: Option<&str>) -> bool {
             preferred.is_none_or(|wanted| {
@@ -3295,26 +3309,26 @@ mod cpal_impl {
         /// Retires the held stream and opens a replacement under the current
         /// hold policy, on the user's preferred device.
         ///
-        /// Returns whether a stream is held afterwards. A finite hold whose
-        /// deadline has already passed is closed and left closed: the window the
-        /// user asked for belonged to the stream that was retired, and reopening
-        /// past it would light the microphone indicator for a hold that expired.
+        /// Returns what is held afterwards. A finite hold whose deadline has
+        /// already passed is closed and left closed: the window the user asked for
+        /// belonged to the stream that was retired, and reopening past it would
+        /// light the microphone indicator for a hold that expired.
         fn reopen_warm_after_retire(
             &self,
             sink: &Arc<StreamSink>,
             reason: ReopenReason,
-        ) -> Result<bool, String> {
+        ) -> Result<WarmReopen, String> {
             let preroll = Duration::from_micros(self.preroll_micros.load(Ordering::SeqCst));
             let deadline = self.current_linger_deadline();
             let Some(generation) = self.close_matching_warm(Some(sink)) else {
                 // Another caller retired it first, so there is nothing of ours to
                 // reopen and it owns whatever happens next.
-                return Ok(false);
+                return Ok(WarmReopen::Released);
             };
             self.clear_device_cache();
             if self.linger_millis() != WARM_FOREVER_MS && deadline.is_none() {
                 self.rearm_blocked_release();
-                return Ok(false);
+                return Ok(WarmReopen::Released);
             }
             if let Err(error) = self.open_warm_with_policy(
                 preroll,
@@ -3326,19 +3340,19 @@ mod cpal_impl {
             }
             let Some(reopened) = self.held_warm_sink() else {
                 self.rearm_blocked_release();
-                return Ok(false);
+                return Ok(WarmReopen::Released);
             };
             if !reason.requires_delivery()
                 || Self::warm_delivers_within(&reopened, WARM_READY_GRACE)
             {
-                return Ok(true);
+                return Ok(WarmReopen::Reopened);
             }
             // A stream that opened but stays silent has not recovered the
             // microphone, and holding it would report a device as ready while a
             // press on it records nothing. The next press opens its own.
             self.close_matching_warm(Some(&reopened));
             self.rearm_blocked_release();
-            Ok(false)
+            Ok(WarmReopen::Silent)
         }
 
         /// Re-arms the idle retry for a release this path failed to complete.
@@ -3389,8 +3403,9 @@ mod cpal_impl {
             log::warn!("held capture stream cannot serve a press after resume ({reason})");
             let recovery = match self.reopen_warm_after_retire(&sink, ReopenReason::ResumeRecovery)
             {
-                Ok(true) => AudioRecovery::Reopened { reason },
-                Ok(false) => AudioRecovery::Released { reason },
+                Ok(WarmReopen::Reopened) => AudioRecovery::Reopened { reason },
+                Ok(WarmReopen::Silent) => AudioRecovery::Silent { reason },
+                Ok(WarmReopen::Released) => AudioRecovery::Released { reason },
                 Err(error) => AudioRecovery::Unavailable {
                     reason: format!("{reason}: {error}"),
                 },

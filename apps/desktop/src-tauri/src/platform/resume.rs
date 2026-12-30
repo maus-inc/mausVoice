@@ -93,10 +93,10 @@ pub struct EpisodeTracker {
     next_episode: u64,
     started_at: Option<Instant>,
     finished_at: Option<Instant>,
-    /// When the running or finished episode last proved the hook and read the
-    /// signal queue. An unlock that arrives after this instant was never seen by
-    /// that episode.
-    keyboard_proven_at: Option<Instant>,
+    /// When the running or finished episode last checked the hook and read the
+    /// signal queue. An unlock that arrives at or after this instant was never
+    /// checked against, whether or not that check passed.
+    keyboard_checked_at: Option<Instant>,
 }
 
 impl EpisodeTracker {
@@ -107,9 +107,10 @@ impl EpisodeTracker {
     /// window.
     ///
     /// A session unlock is the exception. It is the one signal that can invalidate
-    /// a hook the episode has already proven, so an unlock that arrives after that
-    /// proof starts its own episode. Folding it in would report `keyboard=ok` for a
-    /// hook the lock killed, and the hook would stay broken until the next wake.
+    /// a hook the episode has already checked, so an unlock that arrives after that
+    /// check starts its own episode. Folding it in would report the check the lock
+    /// invalidated, and a hook that failed the check would stay broken until the
+    /// next wake.
     pub fn admit(&mut self, signal: ResumeSignal, arrived_at: Instant) -> Admission {
         let covered = self.started_at.is_some_and(|started| {
             let during_episode = arrived_at >= started
@@ -118,17 +119,19 @@ impl EpisodeTracker {
                     .is_none_or(|finished| arrived_at < finished);
             during_episode || arrived_at.saturating_duration_since(started) < COALESCE_WINDOW
         });
-        let after_the_hook_was_proven = signal == ResumeSignal::SessionUnlock
+        // No recorded check means the episode never got that far, a panic for
+        // example, so the unlock is the one chance to ask the hook again.
+        let after_the_hook_was_checked = signal == ResumeSignal::SessionUnlock
             && self
-                .keyboard_proven_at
-                .is_some_and(|proven| arrived_at >= proven);
-        if covered && !after_the_hook_was_proven {
+                .keyboard_checked_at
+                .is_none_or(|checked| arrived_at >= checked);
+        if covered && !after_the_hook_was_checked {
             return Admission::Coalesce;
         }
         self.next_episode += 1;
         self.started_at = Some(arrived_at);
         self.finished_at = None;
-        self.keyboard_proven_at = None;
+        self.keyboard_checked_at = None;
         Admission::Start(self.next_episode)
     }
 
@@ -137,10 +140,10 @@ impl EpisodeTracker {
         self.finished_at = Some(finished_at);
     }
 
-    /// Records that the hook was proven and that every signal up to `proven_at`
-    /// was seen. A later unlock is admitted as its own episode.
-    pub fn note_keyboard_proven(&mut self, proven_at: Instant) {
-        self.keyboard_proven_at = Some(proven_at);
+    /// Records that the hook was checked and that every signal up to
+    /// `checked_at` was seen. A later unlock is admitted as its own episode.
+    pub fn note_keyboard_checked(&mut self, checked_at: Instant) {
+        self.keyboard_checked_at = Some(checked_at);
     }
 }
 
@@ -453,8 +456,11 @@ impl RecoveryEffects for AppEffects {
             crate::platform::AudioRecovery::Reopened { reason } => {
                 StepOutcome::Ok(format!("reopened the held stream after {reason}"))
             }
-            crate::platform::AudioRecovery::Released { reason } => StepOutcome::Ok(format!(
+            crate::platform::AudioRecovery::Released { reason } => StepOutcome::Skipped(format!(
                 "released the held stream after {reason}; the next press opens a device"
+            )),
+            crate::platform::AudioRecovery::Silent { reason } => StepOutcome::Failed(format!(
+                "the replacement stream stayed silent after {reason}"
             )),
             crate::platform::AudioRecovery::Idle => {
                 StepOutcome::Skipped("no capture stream is held".into())
@@ -575,12 +581,10 @@ fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
 
         match ran {
             Ok(report) => {
-                let proved = report.steps.iter().any(|step| {
-                    step.subsystem == "keyboard" && matches!(step.outcome, StepOutcome::Ok(_))
-                });
-                if proved {
-                    tracker.note_keyboard_proven(report.checked_at);
-                }
+                // Recorded whether or not the step passed. A failed check still
+                // means every earlier unlock was seen, and a later unlock is the
+                // one event that can have fixed the hook.
+                tracker.note_keyboard_checked(report.checked_at);
                 if let Err(error) = effects.app.emit(EVT_DESKTOP_RECOVERY, report.payload()) {
                     log::error!("lifecycle: failed to emit desktop_recovery: {error}");
                 }
@@ -709,15 +713,15 @@ mod tests {
     }
 
     /// A lock is the one signal that can invalidate a hook the episode already
-    /// proved, so it gets its own episode instead of folding into the window.
+    /// checked, so it gets its own episode instead of folding into the window.
     #[test]
-    fn an_unlock_after_the_hook_was_proven_starts_its_own_episode() {
+    fn an_unlock_after_the_hook_was_checked_starts_its_own_episode() {
         let (mut tracker, now) = tracker_and_clock();
         assert_eq!(
             tracker.admit(ResumeSignal::ApmResume, now),
             Admission::Start(1),
         );
-        tracker.note_keyboard_proven(now + Duration::from_millis(400));
+        tracker.note_keyboard_checked(now + Duration::from_millis(400));
         tracker.finish(now + Duration::from_millis(450));
         assert_eq!(
             tracker.admit(
@@ -728,8 +732,28 @@ mod tests {
         );
     }
 
+    /// An episode that never recorded a check, a panic for example, leaves the
+    /// hook unchecked. The unlock is then the only chance to ask it again, so it
+    /// starts its own episode instead of folding into the window.
     #[test]
-    fn an_unlock_that_arrives_before_the_hook_is_proven_joins_the_episode() {
+    fn an_unlock_after_an_episode_that_recorded_no_check_starts_its_own_episode() {
+        let (mut tracker, now) = tracker_and_clock();
+        assert_eq!(
+            tracker.admit(ResumeSignal::ApmResume, now),
+            Admission::Start(1),
+        );
+        tracker.finish(now + Duration::from_millis(200));
+        assert_eq!(
+            tracker.admit(
+                ResumeSignal::SessionUnlock,
+                now + Duration::from_millis(300)
+            ),
+            Admission::Start(2),
+        );
+    }
+
+    #[test]
+    fn an_unlock_that_arrives_before_the_hook_is_checked_joins_the_episode() {
         let (mut tracker, now) = tracker_and_clock();
         assert_eq!(
             tracker.admit(ResumeSignal::ApmResume, now),
@@ -742,9 +766,9 @@ mod tests {
             ),
             Admission::Coalesce,
         );
-        tracker.note_keyboard_proven(now + Duration::from_millis(400));
+        tracker.note_keyboard_checked(now + Duration::from_millis(400));
         tracker.finish(now + Duration::from_millis(450));
-        // The rest of the burst still folds in after the proof.
+        // The rest of the burst still folds in after the check.
         assert_eq!(
             tracker.admit(ResumeSignal::DisplayOn, now + Duration::from_millis(460)),
             Admission::Coalesce,

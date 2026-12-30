@@ -98,12 +98,17 @@ respawn for a launch whose pill never became ready, because that is the retry
   `a_resume_against_a_live_pill_leaves_it_running` drives `pill_state_after_resume`
   against managed state. Flipping the predicate back fails it and the arm test with
   `left: Stopped, right: Running`.
-- Not verified here. The Windows-only message classification has never run, because this
-  work was done on Linux. `rust-windows-gated` compiles them and
-  `docs/windows-resume-manual-verification.md` is the procedure a person with the
-  hardware runs before the issue is closed. The pill replacement is tested on Linux with
-  real child processes for the handle swap, and its decision table runs everywhere; no
-  test here spawns a real pill binary.
+- Windows coverage, and what it cannot reach. The Windows-only message classification
+  now runs on `windows-2022` in the `rust-windows-gated` job, which executes the
+  `platform::windows::` tests on the target OS. `a_wake_from_the_pump_becomes_one_episode`
+  sends the resume, display and unlock messages one wake produces through the real window
+  handler and feeds what it reported to the real tracker and episode runner, so the seam
+  between the pump and the coordinator is proven on Windows rather than only compiled.
+  A hosted runner cannot suspend, hibernate or lock itself, so a real sleep, hibernate and
+  lock still need `docs/windows-resume-manual-verification.md` on hardware before the
+  issue is closed. The pill replacement is tested on Linux with real child processes for
+  the handle swap, and its decision table runs everywhere; no test here spawns a real pill
+  binary.
 
 ## Refinements after review (2026-12-27)
 
@@ -232,3 +237,31 @@ lives and the health machine still reports `HealthyGrab`, so the health answer i
 evidence that the hook works, and one restart per episode is the cost this design
 accepts to avoid trusting it. The churn the earlier version had was several restarts per
 wake, which the coordinator already reduced to one.
+
+## Refinements after review (2026-12-30)
+
+A full review of the merged head found five ways the recovery could still report the
+wrong thing. Each one changed the code.
+
+- A check is not a proof. The tracker recorded only a successful hook check, so an
+  episode whose keyboard step failed left no instant to compare against, and an unlock
+  that arrived after it folded into the window and never asked the hook again. The
+  tracker now records the instant of the check whether or not it passed
+  (`note_keyboard_checked`), and no recorded check at all, a panic for example, admits
+  the next unlock as its own episode.
+- A silent replacement is a failure, not a release. `reopen_warm_after_retire` returned a
+  boolean, so "a stream opened and then stayed silent" and "the hold policy asked for no
+  replacement" were both `false`. It now returns `WarmReopen::Reopened`, `Silent` or
+  `Released`, `AudioRecovery::Silent` maps to a failed audio step, and `Released` maps to
+  skipped rather than ok.
+- An early disconnect cannot publish `healthy_grab`. The grace timer promoted from
+  `Connected` 750 ms after the control message, so a connection that died first left the
+  timer armed for a listener that was gone. The loop now retires the generation of a
+  connection that did not prove itself, and leaves a proven connection's id alone.
+- A replaced pill cannot deliver events. The stdout reader dispatched every parsed line,
+  and only the end-of-stream path compared generations. Admission now happens under the
+  child lock that `install_child` takes before it advances the generation, so a stale
+  reader's click is dropped instead of reaching the main window.
+- The resume-log checker rejected a valid episode. It allowed two keyboard attempts where
+  the coordinator allows one attempt plus `MAX_KEYBOARD_RECHECKS` re-checks, which is
+  three. The guard now allows three, and its message names the real limit.

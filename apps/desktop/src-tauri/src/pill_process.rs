@@ -194,6 +194,21 @@ impl PillProcess {
         generation
     }
 
+    /// Whether an event parsed by the reader for `generation` may still be
+    /// dispatched.
+    ///
+    /// Taken under the child lock that [`Self::install_child`] holds while it
+    /// advances the generation, so an event cannot pass the check just before a
+    /// replacement installs. A retired reader's events are dropped: a click from
+    /// the child that was replaced is not a click on the pill on screen.
+    pub(crate) fn admits_event(&self, generation: u64) -> bool {
+        let _guard = self
+            ._child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.generation.load(Ordering::Acquire) == generation
+    }
+
     /// Records that the reader for `generation` reached EOF, if that is still the
     /// installed child.
     ///
@@ -1590,8 +1605,23 @@ fn start_stdout_reader(
             match rust_pill_shared::ipc::read_complete_line(&mut reader, &mut line) {
                 Ok(false) | Err(_) => break,
                 Ok(true) => {
-                    if let Some(event) = parse_pill_event(&line) {
+                    let Some(event) = parse_pill_event(&line) else {
+                        continue;
+                    };
+                    // A reader from a replaced generation can still hold lines the
+                    // old child wrote before it was killed, and dispatching them
+                    // would act on a pill that is no longer on screen. With no
+                    // handle installed there is nothing that could have replaced
+                    // it, so the event stands.
+                    let admitted = app
+                        .try_state::<std::sync::Arc<PillProcess>>()
+                        .is_none_or(|pill| pill.admits_event(generation));
+                    if admitted {
                         dispatch_pill_event(&app, event);
+                    } else {
+                        log::debug!(
+                            "Pill overlay dropped an event from the replaced generation {generation}"
+                        );
                     }
                 }
             }
@@ -3061,13 +3091,46 @@ mod pill_publish_tests {
             "the replacement generation has its own reader and reads as live"
         );
 
+        let erase = crate::pill_position::declare_erase_for_test();
+
         // The previous reader finishing now records the generation it belonged
-        // to, which is below the current one, so the live child stays live.
-        process.0.stopped_generation.store(
-            super::FIRST_GENERATION,
-            std::sync::atomic::Ordering::Release,
+        // to through the same call the reader makes, and that call has to answer
+        // no: the live child keeps its liveness and the erase it declared.
+        assert!(
+            !process.0.record_reader_stop(super::FIRST_GENERATION),
+            "a retired reader must not be told it stopped the live child"
         );
-        assert!(!process.0.reader_stopped());
+        assert!(
+            !process.0.reader_stopped(),
+            "the live child keeps its own reader's liveness"
+        );
+        assert_eq!(
+            crate::pill_position::outstanding_erases(),
+            vec![erase],
+            "a retired reader must not withdraw an erase the live child declared"
+        );
+    }
+
+    #[test]
+    fn a_replaced_generation_does_not_admit_events() {
+        let _turn = crate::pill_position::take_latch();
+        let process = pill_process();
+        let current = process
+            .0
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        assert!(
+            process.0.admits_event(current),
+            "the installed child's own reader dispatches its events"
+        );
+
+        let (child, stdin) = idle_child();
+        let replacement = process.0.install_child(child, stdin);
+        assert!(
+            !process.0.admits_event(current),
+            "the replaced child's reader must not deliver a click the user did not make on it"
+        );
+        assert!(process.0.admits_event(replacement));
     }
 
     #[cfg(target_os = "linux")]

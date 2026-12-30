@@ -213,6 +213,17 @@ fn claim_generation(counter: &AtomicU64) -> u64 {
     counter.fetch_add(1, Ordering::Relaxed) + 1
 }
 
+/// Retires the generation of a connection that ended before it could prove a
+/// path, so the grace timer armed for it cannot publish a health it never
+/// earned. A connection that did prove its path keeps its id, because that timer
+/// already promoted it.
+fn retire_unproven_generation(counter: &AtomicU64, proved_alive: bool) {
+    if proved_alive {
+        return;
+    }
+    claim_generation(counter);
+}
+
 fn set_health(state: HealthState) {
     let changed = {
         let mut guard = lock(health_state());
@@ -795,9 +806,10 @@ fn run_listener_thread(
                 emitter.reset();
 
                 // Reap the now-disconnected child so the next iteration always respawns fresh.
-                // Don't increment generation here — the grace timer needs to be able to fire
-                // successfully if no new connection has started yet. The next connection's
-                // fetch_add will invalidate any pending timers.
+                // A connection that survived its grace window keeps its id, because that timer
+                // is what promoted it. One that ended early retires its id, so its pending
+                // timer cannot publish `healthy_grab` for a listener that is already gone.
+                retire_unproven_generation(connection_generation(), outcome.proved_alive());
                 stop_listener_child();
 
                 if !running.load(Ordering::SeqCst) {
@@ -1607,6 +1619,32 @@ mod tests {
         assert!(connection_proved_alive(Some(over), true, Some(over)));
         // Fallback entered but EOF before fallback grace -> not alive.
         assert!(!connection_proved_alive(Some(over), true, Some(under)));
+    }
+
+    #[test]
+    fn a_connection_that_ends_before_the_grace_window_retires_its_timer() {
+        let counter = AtomicU64::new(0);
+        let proven = claim_generation(&counter);
+        retire_unproven_generation(&counter, true);
+        assert!(
+            should_promote(
+                counter.load(Ordering::SeqCst) == proven,
+                HealthState::Connected,
+                HealthState::Connected
+            ),
+            "a connection that survived the grace window keeps the promotion it earned"
+        );
+
+        let unproven = claim_generation(&counter);
+        retire_unproven_generation(&counter, false);
+        assert!(
+            !should_promote(
+                counter.load(Ordering::SeqCst) == unproven,
+                HealthState::Connected,
+                HealthState::Connected
+            ),
+            "a connection that ended early must not publish healthy_grab from its own timer"
+        );
     }
 
     #[test]
