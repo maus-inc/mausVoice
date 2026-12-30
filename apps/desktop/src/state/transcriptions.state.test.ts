@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  beginPendingHistoryEntry,
   beginRetranscribe,
+  clearPendingHistoryEntries,
   clearRetranscribeSuccess,
   didRetranscribeSucceed,
+  finishPendingHistoryEntry,
   finishRetranscribe,
   INITIAL_TRANSCRIPTIONS_STATE,
   isRetranscribingId,
@@ -72,5 +75,83 @@ describe("retranscribe state helpers", () => {
     finishRetranscribe(state, "a", true);
     expect(state.retranscriptionSuccessIds).toEqual(["a"]);
     expect(state.retranscribingIds).toEqual([]);
+  });
+});
+
+describe("pending History entries", () => {
+  it("keeps entries newest first no matter which write registers first", () => {
+    const state = fresh();
+
+    beginPendingHistoryEntry(state, {
+      id: "older",
+      createdAt: "2026-12-30T09:00:00.000Z",
+    });
+    beginPendingHistoryEntry(state, {
+      id: "newest",
+      createdAt: "2026-12-30T09:00:02.000Z",
+    });
+    beginPendingHistoryEntry(state, {
+      id: "middle",
+      createdAt: "2026-12-30T09:00:01.000Z",
+    });
+
+    expect(state.pendingHistoryEntries.map((entry) => entry.id)).toEqual([
+      "newest",
+      "middle",
+      "older",
+    ]);
+  });
+
+  it("ignores a repeated id so one write cannot show two placeholders", () => {
+    const state = fresh();
+    const entry = { id: "same", createdAt: "2026-12-30T09:00:00.000Z" };
+
+    beginPendingHistoryEntry(state, entry);
+    beginPendingHistoryEntry(state, entry);
+
+    expect(state.pendingHistoryEntries).toEqual([entry]);
+  });
+
+  it("drops only the entry the settled write owns", () => {
+    const state = fresh();
+    beginPendingHistoryEntry(state, {
+      id: "first",
+      createdAt: "2026-12-30T09:00:00.000Z",
+    });
+    beginPendingHistoryEntry(state, {
+      id: "second",
+      createdAt: "2026-12-30T09:00:01.000Z",
+    });
+
+    finishPendingHistoryEntry(state, "first");
+
+    expect(state.pendingHistoryEntries.map((entry) => entry.id)).toEqual([
+      "second",
+    ]);
+  });
+
+  it("leaves the array untouched when the entry already settled", () => {
+    const state = fresh();
+    beginPendingHistoryEntry(state, {
+      id: "kept",
+      createdAt: "2026-12-30T09:00:00.000Z",
+    });
+    const entries = state.pendingHistoryEntries;
+
+    finishPendingHistoryEntry(state, "unknown");
+
+    expect(state.pendingHistoryEntries).toBe(entries);
+  });
+
+  it("clears every entry on a local-data clear", () => {
+    const state = fresh();
+    beginPendingHistoryEntry(state, {
+      id: "one",
+      createdAt: "2026-12-30T09:00:00.000Z",
+    });
+
+    clearPendingHistoryEntries(state);
+
+    expect(state.pendingHistoryEntries).toEqual([]);
   });
 });

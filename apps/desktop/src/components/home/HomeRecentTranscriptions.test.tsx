@@ -150,4 +150,68 @@ describe("HomeRecentTranscriptions loading, empty, and error states", () => {
     expect(container.querySelector('[data-testid="row-t2"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="row-t3"]')).toBeNull();
   });
+
+  it("shows the incoming save above saved rows and keeps the two-slot limit", async () => {
+    produceAppState((draft) => {
+      draft.transcriptions.transcriptionIds = ["t1", "t2"];
+      draft.transcriptions.status = "success";
+      draft.transcriptions.pendingHistoryEntries = [
+        { id: "saving", createdAt: "2026-12-30T09:00:00.000Z" },
+      ];
+    });
+
+    await mountComponent();
+
+    const pending = container.querySelector(
+      '[data-testid="pending-history-row"]',
+    );
+    const firstSaved = container.querySelector('[data-testid="row-t1"]');
+    expect(pending).not.toBeNull();
+    expect(firstSaved).not.toBeNull();
+    // Newest first: the row on its way in takes the top slot, and only the
+    // remaining slot goes to a saved row.
+    expect(
+      (pending as Node).compareDocumentPosition(firstSaved as Node) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(container.querySelector('[data-testid="row-t2"]')).toBeNull();
+    expect(container.textContent).not.toContain("No transcriptions yet.");
+  });
+
+  it("keeps the empty state away while only a save is in flight", async () => {
+    produceAppState((draft) => {
+      draft.transcriptions.status = "success";
+      draft.transcriptions.pendingHistoryEntries = [
+        { id: "saving", createdAt: "2026-12-30T09:00:00.000Z" },
+      ];
+    });
+
+    await mountComponent();
+
+    expect(
+      container.querySelector('[data-testid="pending-history-row"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="history-list-skeleton"]'),
+    ).toBeNull();
+    expect(container.textContent).not.toContain("No transcriptions yet.");
+  });
+
+  it("announces the save without adding a second live region per entry", async () => {
+    produceAppState((draft) => {
+      draft.transcriptions.pendingHistoryEntries = [
+        { id: "one", createdAt: "2026-12-30T09:00:00.000Z" },
+        { id: "two", createdAt: "2026-12-30T09:00:01.000Z" },
+      ];
+    });
+
+    await mountComponent();
+
+    const regions = container.querySelectorAll('[role="status"]');
+    expect(regions).toHaveLength(1);
+    expect(regions[0].textContent).toBe("Saving transcription to History");
+    expect(
+      container.querySelectorAll('[data-testid="pending-history-row"]'),
+    ).toHaveLength(2);
+  });
 });

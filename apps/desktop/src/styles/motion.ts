@@ -27,6 +27,14 @@ export const duration = {
 export const tooltipOpenDelayMs = 500;
 
 /**
+ * How long a History save may run before its placeholder is painted. A write
+ * that settles inside this window never flashes a skeleton, and the real row
+ * takes the slot directly. It gates a reveal rather than an animation, so it
+ * stays outside `duration` the way `tooltipOpenDelayMs` does.
+ */
+export const pendingHistoryRevealDelayMs = 100;
+
+/**
  * Builds a CSS `transition` declaration from the shared duration and easing
  * tokens (`cssTransition("opacity")` -> `"opacity 150ms cubic-bezier(…)"`), so
  * product surfaces never hardcode `150ms` or `ease` inline. Defaults to the

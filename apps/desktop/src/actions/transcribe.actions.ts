@@ -15,6 +15,10 @@ import {
 import type { GenerateTextOutput } from "../repos/generate-text.repo";
 import { TranscribeAudioOutput } from "../repos/transcribe-audio.repo";
 import type { AppState } from "../state/app.state";
+import {
+  beginPendingHistoryEntry,
+  finishPendingHistoryEntry,
+} from "../state/transcriptions.state";
 import type { ApiTranscriptionPrefs } from "../types/transcription-prefs.types";
 import { getAppState, produceAppState } from "../store";
 import { classifyPostProcessErrorCategory } from "./post-process-error-category";
@@ -1763,6 +1767,9 @@ const persistTranscription = async (
         stored.transcription.id,
         ...existingIds,
       ];
+      // Same write as the row registration: one render swaps the placeholder
+      // for the real card, so the list never shows both or neither.
+      finishPendingHistoryEntry(draft.transcriptions, stored.transcription.id);
     }, lease);
     // After the new row is registered, so an eviction can never take it back
     // out: the row this call saved is the newest, and it was protected natively.
@@ -2135,28 +2142,47 @@ const persistStoredRow = async (
   plan: StorePlan,
 ): Promise<StoreTranscriptionOutput> => {
   const { input, lease, rate, sampleCount, transcriptionFailed } = plan;
-  const { audioSnapshot, warnings } = await prepareStoreAudio(plan);
-  const transcription = buildTranscriptionRecord({
-    input,
-    transcriptionId: plan.transcriptionId,
-    audioSnapshot,
-    warnings,
-    recordingDurationMs: getRecordingDurationMs(sampleCount, rate),
-    transcriptionFailed,
-    createdAt: input.createdAt ?? dayjs().toISOString(),
-    createdByUserId: getMyEffectiveUserId(plan.state),
-  });
-  const storedTranscription = await persistTranscription(
-    transcription,
-    lease,
-    input.lifecycle,
-  );
-  if (!storedTranscription) {
-    return abandonStoredRow(plan, audioSnapshot);
+  const createdAt = input.createdAt ?? dayjs().toISOString();
+  // Persistence has started: the audio snapshot and the row write below are the
+  // wait the History placeholder covers. Everything that decides against a row
+  // (privacy, an empty capture, a bad rate) has already returned, so this entry
+  // always names a row that is really on its way.
+  produceAppState((draft) => {
+    beginPendingHistoryEntry(draft.transcriptions, {
+      id: plan.transcriptionId,
+      createdAt,
+    });
+  }, lease);
+  try {
+    const { audioSnapshot, warnings } = await prepareStoreAudio(plan);
+    const transcription = buildTranscriptionRecord({
+      input,
+      transcriptionId: plan.transcriptionId,
+      audioSnapshot,
+      warnings,
+      recordingDurationMs: getRecordingDurationMs(sampleCount, rate),
+      transcriptionFailed,
+      createdAt,
+      createdByUserId: getMyEffectiveUserId(plan.state),
+    });
+    const storedTranscription = await persistTranscription(
+      transcription,
+      lease,
+      input.lifecycle,
+    );
+    if (!storedTranscription) {
+      return abandonStoredRow(plan, audioSnapshot);
+    }
+    schedulePostSaveWork(plan, storedTranscription);
+    recordProviderTiming(input, lease);
+    return { transcription: storedTranscription, wordCount: plan.wordsAdded };
+  } finally {
+    // The success path removed the entry with the row registration; this covers a
+    // failed or abandoned write, and a refused lease during a local-data clear.
+    produceAppState((draft) => {
+      finishPendingHistoryEntry(draft.transcriptions, plan.transcriptionId);
+    });
   }
-  schedulePostSaveWork(plan, storedTranscription);
-  recordProviderTiming(input, lease);
-  return { transcription: storedTranscription, wordCount: plan.wordsAdded };
 };
 
 const recordProviderTiming = (

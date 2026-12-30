@@ -9,8 +9,24 @@ export type RetranscribeDialogSelection = {
   selectedLanguage: DictationLanguageCode;
 };
 
+/**
+ * A transcription that has been delivered and whose History row is being
+ * written, before the database has acknowledged it.
+ *
+ * `id` is the id the persisted row will carry, so the placeholder and the real
+ * row share one identity: reconciliation replaces the entry in the same store
+ * write that registers the row, and React reuses the list slot. Pending entries
+ * never enter `transcriptionById` or `transcriptionIds`, so they cannot count
+ * toward the retention window or survive as a row that was never saved.
+ */
+export type PendingHistoryEntry = {
+  id: string;
+  createdAt: string;
+};
+
 export type TranscriptionsState = {
   transcriptionIds: string[];
+  pendingHistoryEntries: PendingHistoryEntry[];
   status: ActionStatus;
   detailsDialogOpen: boolean;
   detailsDialogTranscriptionId: Nullable<string>;
@@ -23,6 +39,7 @@ export type TranscriptionsState = {
 
 export const INITIAL_TRANSCRIPTIONS_STATE: TranscriptionsState = {
   transcriptionIds: [],
+  pendingHistoryEntries: [],
   status: "idle",
   detailsDialogOpen: false,
   detailsDialogTranscriptionId: null,
@@ -35,6 +52,54 @@ export const INITIAL_TRANSCRIPTIONS_STATE: TranscriptionsState = {
 
 /** How long a row keeps the completed check after a successful retranscribe. */
 export const RETRANSCRIPTION_SUCCESS_VISIBLE_MS = 900;
+
+/**
+ * Register a pending History entry, newest first like `transcriptionIds`.
+ *
+ * Writes are normally serialized, so this inserts at the front. Two writes can
+ * still overlap on a path that does not use the History queue, and then a slow
+ * take can reach its write after a newer one; inserting by `createdAt` keeps
+ * the list ordered by when the person spoke rather than by when the write
+ * happened to start.
+ */
+export const beginPendingHistoryEntry = (
+  state: TranscriptionsState,
+  entry: PendingHistoryEntry,
+): void => {
+  if (state.pendingHistoryEntries.some((each) => each.id === entry.id)) {
+    return;
+  }
+  const insertAt = state.pendingHistoryEntries.findIndex(
+    (each) => each.createdAt <= entry.createdAt,
+  );
+  state.pendingHistoryEntries.splice(
+    insertAt === -1 ? state.pendingHistoryEntries.length : insertAt,
+    0,
+    entry,
+  );
+};
+
+/** Drop one entry by the id its persisted row carries. */
+export const finishPendingHistoryEntry = (
+  state: TranscriptionsState,
+  id: string,
+): void => {
+  if (!state.pendingHistoryEntries.some((entry) => entry.id === id)) {
+    return;
+  }
+  state.pendingHistoryEntries = state.pendingHistoryEntries.filter(
+    (entry) => entry.id !== id,
+  );
+};
+
+/** A clear wipes the rows these entries were waiting to become. */
+export const clearPendingHistoryEntries = (
+  state: TranscriptionsState,
+): void => {
+  if (state.pendingHistoryEntries.length > 0) {
+    state.pendingHistoryEntries = [];
+  }
+};
 
 export const isRetranscribingId = (
   state: TranscriptionsState,
