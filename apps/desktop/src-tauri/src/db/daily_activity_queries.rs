@@ -549,18 +549,16 @@ pub async fn ledger_word_floor(
     pool: &SqlitePool,
     current_month: &str,
 ) -> Result<(i64, i64), sqlx::Error> {
-    let total: i64 =
-        sqlx::query_scalar("SELECT COALESCE(SUM(word_count), 0) FROM daily_word_activity")
-            .fetch_one(pool)
-            .await?;
-    let month: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(word_count), 0) FROM daily_word_activity
-         WHERE substr(local_date, 1, 7) = ?1",
+    // One statement so both sums share one snapshot; two statements can straddle
+    // a concurrent usage commit and report a month above the lifetime total.
+    sqlx::query_as::<_, (i64, i64)>(
+        "SELECT COALESCE(SUM(word_count), 0),
+                COALESCE(SUM(CASE WHEN substr(local_date, 1, 7) = ?1 THEN word_count ELSE 0 END), 0)
+         FROM daily_word_activity",
     )
     .bind(current_month)
     .fetch_one(pool)
-    .await?;
-    Ok((total, month))
+    .await
 }
 
 /// Apply the ledger floor to a profile's displayed totals in place.

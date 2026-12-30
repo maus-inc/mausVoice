@@ -3329,8 +3329,12 @@ export const DictationSideEffects = () => {
       });
       trackAppUsed(appTarget?.name ?? "Unknown");
 
-      // Awaited so an out-of-order finalize cannot overwrite a newer selection.
-      await saveTakeStyleForApp(take, appTarget);
+      // Persistence runs behind delivery: the transcript insertion and the gate
+      // release must finish before this write, so a slow app-target write cannot
+      // hold the pill or block the next recording. The write is ordered by
+      // choiceVersion and never rejects, so a newer selection is not overwritten
+      // and a failure is logged inside saveManualStyleForApp.
+      void saveTakeStyleForApp(take, appTarget);
 
       // Manual mode: ONE style applies to the whole utterance and the LATEST
       // selection while recording wins. The stop snapshot (captured before the

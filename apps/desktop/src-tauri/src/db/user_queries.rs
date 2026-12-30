@@ -48,28 +48,13 @@ fn user_profile_conflict_assignments() -> String {
         .iter()
         .filter(|column| **column != CONFLICT_KEY)
         .map(|column| match *column {
-            // Usage is incremented in its own transaction. A profile edit may
-            // carry an older in-memory snapshot, so never let it erase counts
-            // that committed while that edit was in flight.
-            "words_total" => {
-                "words_total = MAX(user_profiles.words_total, excluded.words_total)".to_string()
+            // Usage is written by record_usage_words, and the display totals are
+            // floored from the ledger at read time. A profile save must not write
+            // a display-only value back, or a later backfill is added twice and
+            // the stored total can no longer be lowered by the floor.
+            "words_total" | "words_this_month" | "words_this_month_month" => {
+                format!("{column} = user_profiles.{column}")
             }
-            "words_this_month" => "words_this_month = CASE
-                WHEN user_profiles.words_this_month_month IS NULL
-                     OR excluded.words_this_month_month > user_profiles.words_this_month_month
-                    THEN excluded.words_this_month
-                WHEN excluded.words_this_month_month = user_profiles.words_this_month_month
-                    THEN MAX(user_profiles.words_this_month, excluded.words_this_month)
-                ELSE user_profiles.words_this_month
-            END"
-            .to_string(),
-            "words_this_month_month" => "words_this_month_month = CASE
-                WHEN user_profiles.words_this_month_month IS NULL
-                     OR excluded.words_this_month_month > user_profiles.words_this_month_month
-                    THEN excluded.words_this_month_month
-                ELSE user_profiles.words_this_month_month
-            END"
-            .to_string(),
             _ => format!("{column} = excluded.{column}"),
         })
         .collect::<Vec<_>>()

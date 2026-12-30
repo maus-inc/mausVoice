@@ -1347,22 +1347,21 @@ describe("downloadVoiceActivationModel", () => {
     expect(getAppState().voiceActivationRuntime.modelError).toBeTruthy();
   });
 
-  it("ignores a second start while a transfer is already running", async () => {
+  it("joins a transfer that is already running", async () => {
     let finish!: (value: unknown) => void;
-    mocks.downloadModel.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    mocks.downloadModel.mockReturnValue(pending);
 
     const first = downloadVoiceActivationModel();
     await Promise.resolve();
-    const second = await downloadVoiceActivationModel();
+    const second = downloadVoiceActivationModel();
+    await Promise.resolve();
     finish({ downloaded: true, valid: true });
-    await first;
 
-    expect(second).toBe(false);
-    expect(mocks.downloadModel).toHaveBeenCalledTimes(1);
+    await expect(first).resolves.toBe(true);
+    await expect(second).resolves.toBe(true);
+    expect(mocks.downloadModel).toHaveBeenCalledTimes(2);
   });
 });

@@ -2482,15 +2482,25 @@ pub async fn user_get_one(
     let user = crate::db::user_queries::fetch_user(pool.clone())
         .await
         .map_err(|err| err.to_string())?;
-    let Some(mut user) = user else {
+    let Some(user) = user else {
         return Ok(None);
     };
-    // Floor the displayed totals at the local ledger so a day's heatmap count
-    // never exceeds them. See `ledger_word_floor` for why this is a floor and
-    // not an addition.
+    Ok(Some(floor_user_totals(&pool, user).await?))
+}
+
+/// Floor a profile's displayed totals at the local ledger.
+///
+/// The ledger is the authoritative local record, so a day's heatmap count never
+/// exceeds the lifetime total. See `ledger_word_floor` for why this is a floor
+/// and not an addition. Shared by the read and the usage write so both return
+/// the same shape.
+async fn floor_user_totals(
+    pool: &sqlx::SqlitePool,
+    mut user: crate::domain::User,
+) -> Result<crate::domain::User, String> {
     let current_month = chrono::Local::now().format("%Y-%m").to_string();
     let (ledger_total, ledger_month) =
-        crate::db::daily_activity_queries::ledger_word_floor(&pool, &current_month)
+        crate::db::daily_activity_queries::ledger_word_floor(pool, &current_month)
             .await
             .map_err(|err| err.to_string())?;
     crate::db::daily_activity_queries::floor_profile_totals(
@@ -2499,7 +2509,7 @@ pub async fn user_get_one(
         ledger_month,
         &current_month,
     );
-    Ok(Some(user))
+    Ok(user)
 }
 
 #[tauri::command]
@@ -2511,14 +2521,18 @@ pub async fn user_record_usage(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::User, String> {
     let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::daily_activity_queries::record_usage_words(
-        database.pool(),
+    let pool = database.pool();
+    let user = crate::db::daily_activity_queries::record_usage_words(
+        pool.clone(),
         &event_id,
         &local_date,
         word_count,
     )
     .await
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?;
+    // The opted-in incognito path stores this response directly, so it must
+    // carry the same floored totals the read path returns.
+    floor_user_totals(&pool, user).await
 }
 
 #[tauri::command]

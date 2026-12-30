@@ -373,7 +373,12 @@ fn send_scancode_tap(vk: VIRTUAL_KEY) -> bool {
         return false;
     }
     thread::sleep(Duration::from_millis(2));
-    send_scancode_key_up(vk)
+    if !send_scancode_key_up(vk) {
+        // The press already produced the character; replaying it through the
+        // Unicode route would type it twice. Report the press as delivered.
+        log::warn!("scancode release failed after a successful press");
+    }
+    true
 }
 
 fn send_scancode_key_down(vk: VIRTUAL_KEY) -> bool {

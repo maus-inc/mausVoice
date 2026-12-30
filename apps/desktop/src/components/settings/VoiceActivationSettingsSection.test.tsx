@@ -24,6 +24,7 @@ const storeBridge = vi.hoisted(() => ({
 }));
 
 vi.mock("../../actions/voice-activation.actions", () => ({
+  clearVoiceActivationModelOutcome: vi.fn(),
   clearVoiceActivationSamples: vi.fn(async () => {}),
   deleteVoiceActivationSample: vi.fn(async () => {}),
   getVoiceActivationModelStatus: vi.fn(async () => ({

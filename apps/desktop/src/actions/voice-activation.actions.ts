@@ -77,6 +77,21 @@ const updateRuntimeState = (
 };
 
 /**
+ * Clears a terminal phase left by an earlier attempt, so the next attempt's
+ * failure is reported instead of being hidden behind the old message.
+ */
+export const clearVoiceActivationModelOutcome = (): void => {
+  const phase = runtimeState().modelPhase;
+  if (phase === "cancelled" || phase === "paused" || phase === "failed") {
+    updateRuntimeState({
+      modelPhase: "idle",
+      modelDownload: null,
+      modelError: null,
+    });
+  }
+};
+
+/**
  * Pins the sidecar for as long as the worker runs, so a long silence cannot let
  * the idle dispose kill the process the worker posts segments to. A lease
  * already held is reused, and only the coalesced start calls this, so the check
@@ -431,7 +446,9 @@ export const setVoiceActivationAudibleFeedback = async (
  * feature's entry point into it, not a second download manager.
  */
 export const downloadVoiceActivationModel = async (): Promise<boolean> => {
-  if (runtimeState().modelPhase === "downloading") return false;
+  // A second caller joins the sidecar's active job instead of being refused, so
+  // enabling voice activation while a recorder-started transfer is running waits
+  // for that transfer rather than rolling back.
   const sidecar = getLocalTranscriptionSidecarManager();
   updateRuntimeState({
     modelPhase: "downloading",
