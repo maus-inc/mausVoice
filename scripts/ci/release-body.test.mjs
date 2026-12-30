@@ -10,6 +10,15 @@ const scripts = dirname(fileURLToPath(import.meta.url));
 const script = join(scripts, "generate-release-body.mjs");
 const tempDirs = [];
 
+const makeTempFile = (name, contents) => {
+  const root = mkdtempSync(join(tmpdir(), "mausvoice-release-body-"));
+  tempDirs.push(root);
+  const full = join(root, name);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, contents);
+  return full;
+};
+
 const makeArtifacts = (files) => {
   const root = mkdtempSync(join(tmpdir(), "mausvoice-release-body-"));
   tempDirs.push(root);
@@ -21,19 +30,36 @@ const makeArtifacts = (files) => {
   return root;
 };
 
-const render = (files) =>
+const changelogWith = (notes) =>
+  `# Changelog\n\n## [0.1.6] - 2026-12-28\n\n${notes}\n`;
+
+const releaseEnv = (env) => ({
+  ...process.env,
+  GITHUB_REPOSITORY: "maus-inc/mausVoice",
+  RELEASE_NAME: "mausVoice v0.1.6",
+  RELEASE_PRERELEASE: "false",
+  RELEASE_TAG: "mausVoice-v0.1.6",
+  RELEASE_VERSION: "0.1.6",
+  RELEASE_NOTES_FILE: "",
+  WHATS_CHANGED_FILE: "",
+  ...env,
+});
+
+const render = (
+  files,
+  { notes = "- Canonical **notes**.", whatsChanged } = {},
+) =>
   execFileSync(process.execPath, [script], {
     encoding: "utf8",
-    env: {
-      ...process.env,
+    env: releaseEnv({
       ARTIFACTS_DIR: makeArtifacts(files),
-      GITHUB_REPOSITORY: "maus-inc/mausVoice",
-      RELEASE_NAME: "mausVoice v0.1.6",
-      RELEASE_NOTES: "Release notes",
-      RELEASE_PRERELEASE: "false",
-      RELEASE_TAG: "mausVoice-v0.1.6",
-      RELEASE_VERSION: "0.1.6",
-    },
+      CHANGELOG_FILE: makeTempFile("CHANGELOG.md", changelogWith(notes)),
+      ...(whatsChanged == null
+        ? {}
+        : {
+            WHATS_CHANGED_FILE: makeTempFile("whats-changed.md", whatsChanged),
+          }),
+    }),
   });
 
 after(() => {
@@ -127,5 +153,85 @@ describe("release body architecture coverage", () => {
     const body = render(fullMatrix);
     assert.match(body, /sudo dnf install/);
     assert.match(body, /uname -m/);
+  });
+});
+
+describe("release body notes", () => {
+  it("renders the canonical CHANGELOG entry inside What's new", () => {
+    const body = render(fullMatrix, {
+      notes:
+        "### Added\n\n- A **canonical** change.\n\n| A | B |\n| - | - |\n| 1 | 2 |",
+    });
+    const whatsNewAt = body.indexOf("<summary><b>What's new</b></summary>");
+    assert.ok(whatsNewAt >= 0, "expected a What's new section");
+    const after = body.slice(whatsNewAt);
+    assert.match(after, /### Added/);
+    assert.match(after, /A \*\*canonical\*\* change\./);
+    assert.match(after, /\| A \| B \|/);
+  });
+
+  it("keeps GitHub's technical history in a separate What's changed section", () => {
+    const body = render(fullMatrix, {
+      whatsChanged: [
+        "## What's Changed",
+        "* Fix the thing by @someone in https://github.com/maus-inc/mausVoice/pull/1",
+        "",
+        "**Full Changelog**: https://github.com/maus-inc/mausVoice/compare/a...b",
+      ].join("\n"),
+    });
+    const whatsNewAt = body.indexOf("<summary><b>What's new</b></summary>");
+    const whatsChangedAt = body.indexOf(
+      "<summary><b>What's changed</b></summary>",
+    );
+    assert.ok(whatsNewAt >= 0 && whatsChangedAt > whatsNewAt);
+    assert.match(
+      body.slice(whatsNewAt, whatsChangedAt),
+      /Canonical \*\*notes\*\*\./,
+    );
+    const technical = body.slice(whatsChangedAt);
+    assert.match(technical, /## What's Changed/);
+    assert.match(technical, /pull\/1/);
+    assert.match(technical, /Full Changelog/);
+    // The technical section must not leak above the fold.
+    assert.doesNotMatch(body.slice(0, whatsChangedAt), /## What's Changed/);
+  });
+
+  it("omits What's changed when no technical notes were generated", () => {
+    const body = render(fullMatrix);
+    assert.doesNotMatch(body, /What's changed/);
+  });
+
+  it("treats CHANGELOG.md as the only note source", () => {
+    const body = execFileSync(process.execPath, [script], {
+      encoding: "utf8",
+      env: releaseEnv({
+        ARTIFACTS_DIR: makeArtifacts(["mac/mausVoice_0.1.6_universal.dmg"]),
+        CHANGELOG_FILE: makeTempFile(
+          "CHANGELOG.md",
+          changelogWith("- From the changelog."),
+        ),
+        RELEASE_NOTES: "- A second source.",
+      }),
+    });
+    assert.match(body, /From the changelog\./);
+    assert.doesNotMatch(body, /A second source\./);
+  });
+
+  it("fails instead of falling back when the changelog entry is missing", () => {
+    assert.throws(
+      () =>
+        execFileSync(process.execPath, [script], {
+          encoding: "utf8",
+          env: releaseEnv({
+            ARTIFACTS_DIR: makeArtifacts(["mac/mausVoice_0.1.6_universal.dmg"]),
+            CHANGELOG_FILE: makeTempFile(
+              "CHANGELOG.md",
+              "# Changelog\n\n## [0.1.5] - 2026-11-01\n\nOld.\n",
+            ),
+          }),
+          stdio: "pipe",
+        }),
+      /no entry for 0\.1\.6/,
+    );
   });
 });
