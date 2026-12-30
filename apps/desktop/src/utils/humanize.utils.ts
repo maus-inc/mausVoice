@@ -217,12 +217,25 @@ const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 const stripOneBlockMarker = (line: string): string =>
   line.replace(QUOTE_MARKER, "").replace(LIST_MARKER, "");
 
-const stripQuoteMarkers = (line: string): string => {
+// A table's container is the quote prefix its rows share. A row that drops the
+// `>` has left the blockquote, and GFM ends the table there, so reading that row
+// as table text shielded prose from scrubbing.
+const quoteDepth = (line: string): number => {
+  let depth = 0;
   let current = line;
   let next = current.replace(QUOTE_MARKER, "");
   while (next !== current) {
+    depth += 1;
     current = next;
     next = current.replace(QUOTE_MARKER, "");
+  }
+  return depth;
+};
+
+const stripQuoteMarkers = (line: string): string => {
+  let current = line;
+  for (let depth = quoteDepth(line); depth > 0; depth -= 1) {
+    current = current.replace(QUOTE_MARKER, "");
   }
   return current;
 };
@@ -268,8 +281,13 @@ const readTableBlock = (
     return null;
   }
   const tableLines = [line, delimiter];
+  const containerDepth = quoteDepth(line);
   let nextIndex = startIndex + 2;
-  while (nextIndex < lines.length && isMarkdownTableRow(lines[nextIndex])) {
+  while (
+    nextIndex < lines.length &&
+    quoteDepth(lines[nextIndex]) === containerDepth &&
+    isMarkdownTableRow(lines[nextIndex])
+  ) {
     tableLines.push(lines[nextIndex]);
     nextIndex++;
   }

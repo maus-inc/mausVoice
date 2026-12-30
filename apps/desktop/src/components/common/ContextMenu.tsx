@@ -73,9 +73,16 @@ const hasSelectionApi = (
  * Whether a text field holds text whose selection the browser owns because the
  * DOM does not expose it (`email`, `number`). Clipboard commands still apply,
  * they just run through the browser rather than reading `selectionStart`.
+ *
+ * A number field can show text it refuses to report: typing `1e` leaves
+ * `value === ""` while the field still displays the characters and
+ * `validity.badInput` is true. Judging that field by `value` alone disabled Cut
+ * and Copy on a visible selection, so the flag counts as text too.
  */
 const browserSelectionHasText = (el: HTMLElement): boolean =>
-  isTextField(el) && el.selectionStart === null && el.value.length > 0;
+  isTextField(el) &&
+  el.selectionStart === null &&
+  (el.value.length > 0 || el.validity.badInput);
 
 /** Snapshot the current selection for a contenteditable element. */
 const contentEditableSelection = (): { text: string; range: Range | null } => {

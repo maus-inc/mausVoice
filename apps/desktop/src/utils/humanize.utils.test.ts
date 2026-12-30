@@ -318,6 +318,16 @@ describe("a table inside another block", () => {
     expect(result).toContain(table);
   });
 
+  it("is not protected past the end of the blockquote", () => {
+    // GFM ends a quoted table at the first line that drops the marker, so an unquoted
+    // line is prose even when it holds a pipe.
+    const result = humanizeScrub(
+      "> | Word | Detail |\n> | --- | --- |\nutilize | this",
+    );
+    expect(result).toContain("> | Word | Detail |");
+    expect(result).toContain("use | this");
+  });
+
   it("is not protected when the delimiter opens the next list item", () => {
     // Two list items are not a table. The delimiter row carries its own marker, so it
     // cannot continue the header's item, and the prose in both rows is scrubbed.

@@ -143,11 +143,41 @@ const stripShellComment = (line) => {
   return line;
 };
 
+// A separator or flag inside a quoted argument is argument text, not shell syntax:
+// `--config 'policy|1.toml'` is one argument, and reading its `|` as a pipeline ended
+// the scan before the `--help` that makes the step a probe. Quoted spans and escaped
+// characters are blanked, so the separators and flags left over are the real ones.
+const maskShellSyntax = (line) => {
+  let quote = null;
+  let masked = "";
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === "\\") {
+      masked += "  ";
+      index += 1;
+      continue;
+    }
+    if (quote) {
+      masked += " ";
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      masked += " ";
+      continue;
+    }
+    masked += char;
+  }
+  return masked;
+};
+
 const gitleaksHelpProbe = (code) =>
   code
     .replace(/\\\r?\n/g, " ")
     .split("\n")
     .map(stripShellComment)
+    .map(maskShellSyntax)
     // `--help` counts only before the first command separator: a scan that falls back to
     // `|| echo "see gitleaks --help"` mentions the flag without being a probe, and reading
     // it anywhere later on the line dropped that real scan out of the ordering checks.
@@ -2895,6 +2925,26 @@ describe("the workflow parser sees what the guards depend on", () => {
       stripShellComment("gitleaks detect --config x\\#y --help"),
       "gitleaks detect --config x\\#y --help",
       "an escaped # is part of the argument, not the start of a comment",
+    );
+  });
+
+  it("reads a quoted separator as argument text, not a pipeline", () => {
+    assert.equal(
+      gitleaksHelpProbe("gitleaks detect --config 'policy|1.toml' --help"),
+      true,
+      "the quoted | belongs to the argument, so the --help is still the command",
+    );
+    assert.equal(
+      gitleaksHelpProbe('gitleaks detect --config "policy;1.toml" --help'),
+      true,
+      "a quoted ; is argument text as well",
+    );
+    assert.equal(
+      gitleaksHelpProbe(
+        'gitleaks detect --source . --log "a&&b" && echo "--help"',
+      ),
+      false,
+      "a real && outside the quotes still ends the command",
     );
   });
 

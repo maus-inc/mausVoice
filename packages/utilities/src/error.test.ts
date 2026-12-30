@@ -584,6 +584,25 @@ describe("authorization scheme credentials", () => {
     expect(out).not.toContain("response-value");
   });
 
+  it("keeps a quoted parameter value whole when it holds a semicolon", () => {
+    // A `;` inside quotes is part of the credential, not a header separator. Ending
+    // the value there redacted only the fragment in front of it.
+    const out = redactSensitiveTokens(
+      'authorization: Digest nonce="first;second", response="response-value"',
+    );
+    expect(out).not.toContain("second");
+    expect(out).not.toContain("response-value");
+    expect(out).toContain("[redacted]");
+  });
+
+  it("takes the rest of the line when a quoted parameter never closes", () => {
+    const out = redactSensitiveTokens(
+      'authorization: Digest nonce="first;second, response=response-value',
+    );
+    expect(out).not.toContain("second");
+    expect(out).not.toContain("response-value");
+  });
+
   it("redacts a Digest parameter list whole, not just its first token", () => {
     const out = redactSensitiveTokens(
       'authorization: Digest username="u", realm="r", nonce="n", response="s"',

@@ -80,6 +80,35 @@ describe("ContextMenuProvider", () => {
     expect(copyItem()?.getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("keeps Copy enabled for a number field holding text it will not report", () => {
+    act(() => {
+      fixture.root.render(
+        createElement(
+          ContextMenuProvider,
+          null,
+          createElement("input", { type: "number" }),
+        ),
+      );
+    });
+
+    const input = queryRequired<HTMLInputElement>(fixture.container, "input");
+    // A number field can display `1e` while `value` reads "" and the browser reports
+    // the text as unparsable. jsdom cannot produce that state, so it is declared.
+    Object.defineProperty(input, "value", {
+      configurable: true,
+      get: () => "",
+    });
+    Object.defineProperty(input, "validity", {
+      configurable: true,
+      get: () => ({ badInput: true }),
+    });
+    expect(input.selectionStart).toBeNull();
+
+    nativeContextMenu(input);
+
+    expect(copyItem()?.getAttribute("aria-disabled")).toBeNull();
+  });
+
   it("leaves non-input surfaces to the default webview menu", () => {
     act(() => {
       fixture.root.render(

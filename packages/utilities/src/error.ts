@@ -534,10 +534,16 @@ const FREE_FORM_SECRET_BARE = new RegExp(
 // whole matched span, so a run that crossed a header separator swallowed the header
 // behind it: `authorization=missing; proxy-authorization: Digest nonce="n",
 // response="r"` deferred on the first header, which needed no replacement, and the
-// Digest parameters were never redacted. A credential has no `;` in it, and the
-// Digest parameter list this pass reads whole is comma separated.
+// Digest parameters were never redacted.
+//
+// A `;` inside a quoted parameter value is part of the credential, not a separator:
+// `Digest nonce="first;second", response="r"` is one value, and stopping at the inner
+// `;` redacted the fragment in front of it and left `second` and `response-value` in
+// the clear. A quote that never closes takes the rest of the line, because that is the
+// only reading that cannot leave the tail of the value readable.
+const SCHEME_VALUE_RUN = String.raw`(?:[^;"'\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*(?:"[^"\r\n]*|'[^'\r\n]*)?`;
 const AUTHORIZATION_SCHEME = new RegExp(
-  String.raw`\b(authorization|proxy-authorization)\s*([:=])\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?([^;\r\n]*)`,
+  String.raw`\b(authorization|proxy-authorization)\s*([:=])\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?(${SCHEME_VALUE_RUN})`,
   "gi",
 );
 // A quoted value whose closing quote is really the opening quote of a label

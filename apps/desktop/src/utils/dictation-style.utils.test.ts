@@ -477,6 +477,20 @@ describe("resolveManualStyleAtStart", () => {
     ).toEqual({ kind: "restore", toneId: "email" });
   });
 
+  it("drops a choice whose style was deactivated instead of restoring it", () => {
+    // The style is no longer active, so the choice cannot be recorded and the marker
+    // protects nothing. Restoring it would write an inactive style id.
+    expect(
+      decide({
+        appToneId: "polished",
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: "polished",
+        activeToneIds: ["polished", "formal"],
+      }),
+    ).toEqual({ kind: "keep", satisfied: false, stale: true });
+  });
+
   it("treats a selection with no adoption behind it as a newer pick", () => {
     expect(
       decide({

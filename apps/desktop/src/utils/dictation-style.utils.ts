@@ -196,8 +196,13 @@ export const resolveManualStyleAtStart = (args: {
   // The live selection names the choice, or it names a tone an app adopted over
   // it, which does not supersede it. Any other value is a newer pick made
   // elsewhere, and that does.
+  // A choice naming a style the person deactivated can never be recorded: the
+  // recording uses the live selection, which no longer names it, so restoring it
+  // would write an inactive style and leave the app on whatever falls back.
+  const explicitChoiceIsActive =
+    explicitToneId !== null && activeToneIds.includes(explicitToneId);
   const explicitChoiceIsLive =
-    explicitToneId !== null &&
+    explicitChoiceIsActive &&
     (explicitToneId === liveToneId || liveToneId === adoptedToneId);
   if (explicitChoiceIsLive) {
     if (explicitToneId === liveToneId) {
