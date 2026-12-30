@@ -81,8 +81,20 @@ const ROW_COLUMN_GAP = "9px";
 const ROW_PADDING_LEFT = "14px";
 const ROW_PADDING_RIGHT = "17px";
 
+/**
+ * A keyboard ring for the controls in this row. The row sits inside a button,
+ * and a nested control inherits no visible focus of its own without this.
+ */
+const rowFocusRingSx = {
+  "&.Mui-focusVisible": {
+    outline: "2px solid currentColor",
+    outlineOffset: 2,
+  },
+} as const;
+
 /** The pill every row action uses, so the four states cannot drift apart. */
 const actionPillSx = {
+  ...rowFocusRingSx,
   borderRadius: 999,
   minWidth: ACTION_PILL_WIDTH,
   px: "6px",
@@ -351,6 +363,7 @@ const TransferControl = ({
             borderColor: paused ? "divider" : "text.primary",
             color: paused ? "text.secondary" : "text.primary",
             flexShrink: 0,
+            ...rowFocusRingSx,
           }}
         >
           <ModelProgressRing percent={percent} />

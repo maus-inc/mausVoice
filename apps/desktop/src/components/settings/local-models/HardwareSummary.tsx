@@ -215,7 +215,7 @@ export const HardwareSummary = ({
                     "& .MuiSelect-select": {
                       py: 0,
                       pl: 0,
-                      pr: "16px !important",
+                      pr: `${theme.spacing(2)} !important`,
                     },
                     "& .MuiOutlinedInput-notchedOutline": { border: 0 },
                     "& .MuiSelect-icon": { right: 0, color: "text.secondary" },
