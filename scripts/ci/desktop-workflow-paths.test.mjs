@@ -41,33 +41,44 @@ const PATHS_HEADER = /^(\s+)paths:\s*$/;
 const PATH_ITEM = /^(\s+)- "([^"]*)"\s*$/;
 const SIBLING_KEY = /^(\s+)[a-z_]+:/;
 
+// What one line of the `on:` block means to the reader below.
+const onLine = (line) => {
+  const header = EVENT_HEADER.exec(line);
+  if (header) return { kind: "event", event: header[1] };
+  const paths = PATHS_HEADER.exec(line);
+  if (paths) return { kind: "paths", indent: paths[1].length };
+  const item = PATH_ITEM.exec(line);
+  if (item) return { kind: "item", indent: item[1].length, value: item[2] };
+  const sibling = SIBLING_KEY.exec(line);
+  if (sibling) return { kind: "sibling", indent: sibling[1].length };
+  return { kind: "other" };
+};
+
 const pathsByEvent = (workflow) => {
   const events = {};
   let event = null;
   // Indent of the `paths:` key being read, or -1 when no list is open.
   let pathsIndent = -1;
   for (const line of onBlockOf(workflow).split("\n")) {
-    const header = EVENT_HEADER.exec(line);
-    if (header) {
-      event = header[1];
+    const parsed = onLine(line);
+    if (parsed.kind === "event") {
+      event = parsed.event;
       pathsIndent = -1;
       continue;
     }
-    const paths = PATHS_HEADER.exec(line);
-    if (paths) {
-      pathsIndent = paths[1].length;
+    if (parsed.kind === "paths") {
+      pathsIndent = parsed.indent;
       continue;
     }
     if (pathsIndent < 0) continue;
-    const item = PATH_ITEM.exec(line);
-    if (item && item[1].length > pathsIndent) {
-      if (event) (events[event] ??= []).push(item[2]);
+    if (parsed.kind === "item" && parsed.indent > pathsIndent) {
+      if (event) (events[event] ??= []).push(parsed.value);
       continue;
     }
     // A sibling key at the list's own indent ends the list, so a later
     // `branches:` entry is not read as a path.
-    const sibling = SIBLING_KEY.exec(line);
-    if (sibling && sibling[1].length <= pathsIndent) pathsIndent = -1;
+    if (parsed.kind === "sibling" && parsed.indent <= pathsIndent)
+      pathsIndent = -1;
   }
   return events;
 };

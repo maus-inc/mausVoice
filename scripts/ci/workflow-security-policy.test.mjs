@@ -356,15 +356,20 @@ describe("pull-request workflows", () => {
 const opensComment = (line, i) =>
   line[i] === "#" && (i === 0 || /\s/.test(line[i - 1]));
 
+// Nothing inside a single-quoted run is an escape or a comment.
+const endOfSingleQuote = (line, start) => {
+  const close = line.indexOf("'", start + 1);
+  return close < 0 ? line.length : close + 1;
+};
+
 const stripShellComment = (line) => {
   let quote = null;
   let i = 0;
   while (i < line.length) {
     const c = line[i];
-    // Single quotes are literal: nothing inside them is an escape or a comment.
     if (quote === "'") {
-      if (c === "'") quote = null;
-      i += 1;
+      i = endOfSingleQuote(line, i);
+      quote = null;
       continue;
     }
     // Outside single quotes a backslash escapes the next character, so an escaped quote
