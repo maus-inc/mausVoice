@@ -535,11 +535,59 @@ pub async fn fetch_daily_activity(
         .collect()
 }
 
+/// The ledger sums a displayed profile total must not fall below.
+///
+/// The daily ledger is the authoritative local record: every metered live event
+/// and every backfilled row lands in it exactly once. A profile counter can lag
+/// the ledger when history reached the database without a live usage event, such
+/// as an import or a transcript filled in after an empty insert. A day's heatmap
+/// count then exceeds the lifetime total and the two read as contradictory.
+/// Flooring the displayed totals at the ledger removes that contradiction. It
+/// takes the larger value, it never adds, so pre-ledger history already counted
+/// in the profile counter is not counted twice.
+pub async fn ledger_word_floor(
+    pool: &SqlitePool,
+    current_month: &str,
+) -> Result<(i64, i64), sqlx::Error> {
+    let total: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM(word_count), 0) FROM daily_word_activity")
+            .fetch_one(pool)
+            .await?;
+    let month: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(word_count), 0) FROM daily_word_activity
+         WHERE substr(local_date, 1, 7) = ?1",
+    )
+    .bind(current_month)
+    .fetch_one(pool)
+    .await?;
+    Ok((total, month))
+}
+
+/// Apply the ledger floor to a profile's displayed totals in place.
+///
+/// Split out from the command so the max-and-month rule is testable without a
+/// Tauri state. A stale stored month is replaced with the ledger's current-month
+/// sum, because the stored figure describes a month that has ended.
+pub fn floor_profile_totals(
+    user: &mut crate::domain::User,
+    ledger_total: i64,
+    ledger_month: i64,
+    current_month: &str,
+) {
+    user.words_total = user.words_total.max(ledger_total);
+    if user.words_this_month_month.as_deref() == Some(current_month) {
+        user.words_this_month = user.words_this_month.max(ledger_month);
+    } else {
+        user.words_this_month = ledger_month;
+        user.words_this_month_month = Some(current_month.to_string());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        count_words, fetch_daily_activity, local_date_from_timestamp, parse_local_date,
-        record_usage_words, MAX_SAFE_JS_INTEGER,
+        count_words, fetch_daily_activity, floor_profile_totals, ledger_word_floor,
+        local_date_from_timestamp, parse_local_date, record_usage_words, MAX_SAFE_JS_INTEGER,
     };
     use crate::db::user_queries::{fetch_user, upsert_user};
     use crate::domain::User;
@@ -749,6 +797,53 @@ mod tests {
         .await
         .expect("count backfill events");
         assert_eq!(event_count, 1);
+    }
+
+    #[tokio::test]
+    async fn ledger_word_floor_reports_the_daily_sums_it_will_floor_with() {
+        let pool = migrated_pool().await;
+        seed_user(&pool, Some("2026-01"), 114, 114).await;
+        let timestamp = january_local_noon(2);
+        // History that reached the database without a live usage event, the shape
+        // the report describes: the day's heatmap count outruns the metered total.
+        let transcript = vec!["word"; 128].join(" ");
+        insert_transcription(&pool, "unmetered", &transcript, timestamp, None).await;
+
+        let activity = fetch_daily_activity(pool.clone(), "2026-01-02", "2026-01-02")
+            .await
+            .expect("backfill and read");
+        assert_eq!(activity[0].word_count, 128);
+
+        let (total, month) = ledger_word_floor(&pool, "2026-01")
+            .await
+            .expect("read the ledger floor");
+        assert_eq!((total, month), (128, 128));
+    }
+
+    #[test]
+    fn floor_profile_totals_lifts_a_lagging_total_to_the_ledger() {
+        let mut profile = user(Some("2026-01"), 114, 114);
+        floor_profile_totals(&mut profile, 128, 128, "2026-01");
+        assert_eq!(profile.words_total, 128);
+        assert_eq!(profile.words_this_month, 128);
+        assert_eq!(profile.words_this_month_month.as_deref(), Some("2026-01"));
+    }
+
+    #[test]
+    fn floor_profile_totals_keeps_a_larger_legacy_total() {
+        let mut profile = user(Some("2026-01"), 500, 500);
+        floor_profile_totals(&mut profile, 10, 10, "2026-01");
+        assert_eq!(profile.words_total, 500);
+        assert_eq!(profile.words_this_month, 500);
+    }
+
+    #[test]
+    fn floor_profile_totals_replaces_a_stale_month_with_the_ledger() {
+        let mut profile = user(Some("2025-12"), 5, 5);
+        floor_profile_totals(&mut profile, 5, 3, "2026-01");
+        assert_eq!(profile.words_total, 5);
+        assert_eq!(profile.words_this_month, 3);
+        assert_eq!(profile.words_this_month_month.as_deref(), Some("2026-01"));
     }
 
     #[tokio::test]

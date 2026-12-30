@@ -2478,9 +2478,28 @@ pub async fn user_set_one(
 pub async fn user_get_one(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<Option<crate::domain::User>, String> {
-    crate::db::user_queries::fetch_user(database.pool())
+    let pool = database.pool();
+    let user = crate::db::user_queries::fetch_user(pool.clone())
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    let Some(mut user) = user else {
+        return Ok(None);
+    };
+    // Floor the displayed totals at the local ledger so a day's heatmap count
+    // never exceeds them. See `ledger_word_floor` for why this is a floor and
+    // not an addition.
+    let current_month = chrono::Local::now().format("%Y-%m").to_string();
+    let (ledger_total, ledger_month) =
+        crate::db::daily_activity_queries::ledger_word_floor(&pool, &current_month)
+            .await
+            .map_err(|err| err.to_string())?;
+    crate::db::daily_activity_queries::floor_profile_totals(
+        &mut user,
+        ledger_total,
+        ledger_month,
+        &current_month,
+    );
+    Ok(Some(user))
 }
 
 #[tauri::command]
