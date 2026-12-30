@@ -8,7 +8,6 @@
 //   RELEASE_VERSION    - e.g. 0.1.3
 //   RELEASE_TAG        - e.g. mausVoice-v0.1.3
 //   RELEASE_NOTES_FILE - normalized notes shared with body/changelog
-//   RELEASE_NOTES      - inline fallback for standalone invocations
 //   RELEASE_PRERELEASE - "true" | "false"
 //   OUTPUT_PATH        - where to write latest.json
 //
@@ -242,48 +241,62 @@ export function buildPlatforms(files, { repository, tag }) {
   return platforms;
 }
 
-async function main() {
-  const artifactsRoot = path.resolve(process.env.ARTIFACTS_DIR ?? "dist");
-  const version = process.env.RELEASE_VERSION ?? "";
-  const tag = process.env.RELEASE_TAG ?? "";
-  const notes = await readReleaseNotes();
+const env = (name, fallback = "") => process.env[name] ?? fallback;
+
+function assertStableOutput(outputPath) {
+  if (!isPrerelease(env("RELEASE_PRERELEASE"))) return;
+  // A prerelease must never reach stable-channel clients. The explicit
+  // beta-channel output (latest-beta.json) is the one intentional
+  // prerelease artifact and is allowed through.
+  if (outputPath.endsWith("latest-beta.json")) return;
+  throw new Error("Refusing to build an updater manifest for a prerelease");
+}
+
+function assertReleaseInputs({ version, tag, outputPath }) {
+  if (!version || !tag) {
+    throw new Error("RELEASE_VERSION and RELEASE_TAG are required");
+  }
+  assertStableOutput(outputPath);
+}
+
+function readInputs() {
+  const artifactsRoot = path.resolve(env("ARTIFACTS_DIR", "dist"));
+  const version = env("RELEASE_VERSION");
+  const tag = env("RELEASE_TAG");
   // GitHub Actions always sets GITHUB_REPOSITORY, so the fallback only applies
   // to local runs and fixture tests. It is intentionally the upstream repo
   // because shipped clients resolve latest.json from maus-inc/mausVoice — but
   // note the limitation: a fork running this script outside Actions would emit
   // download URLs pointing at upstream releases, not its own. Set
   // GITHUB_REPOSITORY explicitly when building a fork's manifest by hand.
-  const repository = process.env.GITHUB_REPOSITORY ?? "maus-inc/mausVoice";
-  const outputPath = path.resolve(process.env.OUTPUT_PATH ?? "latest.json");
+  const repository = env("GITHUB_REPOSITORY", "maus-inc/mausVoice");
+  const outputPath = path.resolve(env("OUTPUT_PATH", "latest.json"));
+  assertReleaseInputs({ version, tag, outputPath });
+  return { artifactsRoot, version, tag, repository, outputPath };
+}
 
-  if (!version || !tag) {
-    throw new Error("RELEASE_VERSION and RELEASE_TAG are required");
-  }
+function assertPlatforms(platforms, artifactsRoot) {
+  if (Object.keys(platforms).length > 0) return;
+  throw new Error(
+    `No signed updater bundles found under ${artifactsRoot}. ` +
+      "Expected at least one supported signed bundle (.app.tar.gz, .msi, .msi.zip, .exe, .nsis.zip, .AppImage, .AppImage.tar.gz, or .dmg) with a matching .sig; DEB/RPM are not part of the updater payload.",
+  );
+}
 
-  if (
-    isPrerelease(process.env.RELEASE_PRERELEASE) &&
-    !outputPath.endsWith("latest-beta.json")
-  ) {
-    // A prerelease must never reach stable-channel clients. The explicit
-    // beta-channel output (latest-beta.json) is the one intentional
-    // prerelease artifact and is allowed through.
-    throw new Error("Refusing to build an updater manifest for a prerelease");
-  }
-
-  const files = await walkDirectory(artifactsRoot);
-  const platforms = buildPlatforms(files, { repository, tag });
-
-  if (Object.keys(platforms).length === 0) {
-    throw new Error(
-      `No signed updater bundles found under ${artifactsRoot}. ` +
-        "Expected at least one supported signed bundle (.app.tar.gz, .msi, .msi.zip, .exe, .nsis.zip, .AppImage, .AppImage.tar.gz, or .dmg) with a matching .sig; DEB/RPM are not part of the updater payload.",
-    );
-  }
-
+async function attachSignatures(platforms) {
   // The signature field carries the file's contents, not its path.
   for (const target of Object.values(platforms)) {
     target.signature = (await fs.readFile(target.signature, "utf8")).trim();
   }
+}
+
+async function main() {
+  const { artifactsRoot, version, tag, repository, outputPath } = readInputs();
+  const notes = await readReleaseNotes();
+  const files = await walkDirectory(artifactsRoot);
+  const platforms = buildPlatforms(files, { repository, tag });
+  assertPlatforms(platforms, artifactsRoot);
+  await attachSignatures(platforms);
 
   const manifest = {
     version,

@@ -8,9 +8,10 @@
 //   RELEASE_TAG     - e.g. mausVoice-v0.1.3
 //   RELEASE_NAME    - e.g. mausVoice v0.1.3
 //   RELEASE_PRERELEASE - "true" | "false"
-//   RELEASE_NOTES   - optional markdown for "What's new" ("" = auto from commits)
+//   CHANGELOG_FILE  - optional path to CHANGELOG.md (defaults to repo root)
+//   WHATS_CHANGED_FILE - optional GitHub-generated technical release notes
 // Writes the final markdown to stdout. RELEASE_NOTES_FILE optionally receives
-// the normalized notes alone for the changelog and updater consumers.
+// the normalized canonical notes for the changelog and updater consumers.
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
@@ -20,6 +21,7 @@ import {
   collectDownloads,
   groupDownloads,
 } from "./release-artifacts.mjs";
+import { readCanonicalReleaseNotes } from "./changelog.mjs";
 import { normalizeReleaseNotes } from "./release-notes.mjs";
 
 const artifactsRoot = path.resolve(process.env.ARTIFACTS_DIR ?? "dist");
@@ -27,7 +29,6 @@ const version = process.env.RELEASE_VERSION ?? "";
 const tag = process.env.RELEASE_TAG ?? "";
 const releaseName = process.env.RELEASE_NAME ?? "";
 const prerelease = process.env.RELEASE_PRERELEASE === "true";
-const customNotes = process.env.RELEASE_NOTES ?? "";
 
 const repository = process.env.GITHUB_REPOSITORY ?? "";
 const [owner, repo] = repository.split("/");
@@ -74,45 +75,6 @@ function badgeImage(src, alt, url, height = 40) {
 
 function houseBadge(name, alt, url) {
   return badgeImage(`${BADGE_BASE}/${name}.svg`, alt, url);
-}
-
-async function autoNotes() {
-  // Best effort: commits since the previous mausVoice-v* tag (or everything if none).
-  // spawnSync with an args array avoids shell interpretation entirely — the
-  // %(refname:short) format is otherwise parsed as a shell syntax error by /bin/sh.
-  const { spawnSync } = await import("node:child_process");
-  try {
-    const tagsResult = spawnSync(
-      "git",
-      [
-        "for-each-ref",
-        "refs/tags/mausVoice-v*",
-        "--sort=-version:refname",
-        "--format=%(refname:short)",
-      ],
-      { encoding: "utf8" },
-    );
-    const prev = (tagsResult.stdout ?? "")
-      .trim()
-      .split("\n")
-      .map((s) => s.trim())
-      .find((candidate) => candidate && candidate !== tag);
-    const range = prev ? `${prev}..HEAD` : "HEAD";
-    const logResult = spawnSync(
-      "git",
-      ["log", range, "--no-merges", "--format=%s"],
-      { encoding: "utf8" },
-    );
-    const log = (logResult.stdout ?? "").trim();
-    if (!log) return null;
-    return log
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => `- ${line.replace(/^[a-z]+(\([^)]*\))?:\s*/i, "")}`)
-      .join("\n");
-  } catch {
-    return null;
-  }
 }
 
 const downloads = await collectDownloads(artifactsRoot);
@@ -172,11 +134,12 @@ function platformChip(platform, badge) {
   );
 }
 
-let notes = normalizeReleaseNotes(customNotes);
-if (!notes) notes = normalizeReleaseNotes(await autoNotes());
-if (!notes)
-  notes =
-    "This release continues the mausVoice desktop line with the changes on this branch.";
+const notes = await readCanonicalReleaseNotes(version);
+const whatsChanged = process.env.WHATS_CHANGED_FILE
+  ? normalizeReleaseNotes(
+      await fs.readFile(path.resolve(process.env.WHATS_CHANGED_FILE), "utf8"),
+    )
+  : "";
 if (process.env.RELEASE_NOTES_FILE) {
   const notesPath = path.resolve(process.env.RELEASE_NOTES_FILE);
   await fs.mkdir(path.dirname(notesPath), { recursive: true });
@@ -221,6 +184,17 @@ const body = [
   "",
   "</details>",
   "",
+  ...(whatsChanged
+    ? [
+        "<details>",
+        "<summary><b>What's changed</b></summary>",
+        "",
+        whatsChanged,
+        "",
+        "</details>",
+        "",
+      ]
+    : []),
   "## Downloads",
   "",
   ...(downloadChips.length
