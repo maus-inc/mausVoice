@@ -92,3 +92,26 @@ is pure CSS, so a rule that reused the prop's colour painted a near-black cross
 on the red fill in the light theme. jsdom never applies a pseudo-class, so only
 the rendered surface showed it, and `TitleBar.test.tsx` now asserts the close
 cell's hover glyph is white.
+
+## Close glyph optical review under #590
+
+Date: 2026-12-30
+
+Issue #590 reports the Close cross as too small and heavy, and the red as not
+native enough. The geometry was already fixed against the #451 reference, so
+the review re-measured the packaged render instead of adjusting it.
+
+A headless Chromium render of the shipped markup (16px box, 2px stroke, path
+`M4 4L12 12M12 4L4 12`, 40px cell, `#C42B1C` light and `#A20905` dark hover
+fill) was captured at 1x, 1.5x and 2x. The cross paints 9.4px, which is 0.235
+of the 40px cell and inside the approved 0.21 to 0.38 band recorded above. The
+2px stroke paints 0.05 of the bar height, also inside the approved band, and
+stays sharp at 2x because every edge is a whole CSS pixel. The white glyph on
+the red hover fill reads as the X, not as an alarm.
+
+The render matches the approved reference, so no glyph or palette change was
+made. The remaining difference is a preference: a smaller-looking cross follows
+from the 40px bar being taller than the native 32px caption, which the approved
+reference accepts. Comparing against a live Windows 11 caption needs a Windows
+desktop; the rendered capture and the geometry tests are the evidence available
+in this sandbox.
