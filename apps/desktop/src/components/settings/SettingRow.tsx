@@ -217,12 +217,16 @@ const ActionPill = ({ action }: { action: SettingRowAction }) => {
 /**
  * How wide the column may be.
  *
- * A row that holds a control gives it the width it needs; a row that reports a
- * value keeps the fixed column, so values still line up down a page; a row that
- * only points somewhere keeps nothing but its glyph. The three cases are one
- * decision, so it is made here rather than by each row.
+ * A row that holds a control gives it the width it needs. A row that ends in a
+ * named action (a short verb pill, with or without a short value beside it)
+ * also sizes to its content: reserving the fixed value column for it left a
+ * large blank gap between the label and a two-word pill, which is what made the
+ * Name and danger-zone rows read as misaligned. A row that only reports a value
+ * keeps the fixed column, so values still line up down a page. A row that only
+ * points somewhere keeps nothing but its glyph. The cases are one decision, so
+ * it is made here rather than by each row.
  */
-const columnFor = ({
+export const columnFor = ({
   control,
   value,
   action,
@@ -232,7 +236,8 @@ const columnFor = ({
   action?: SettingRowAction;
 }): SystemStyleObject<Theme> => {
   if (control) return contentControlColumnSx;
-  if (value || action) return controlColumnSx;
+  if (action) return contentControlColumnSx;
+  if (value) return controlColumnSx;
   return trailingGlyphColumnSx;
 };
 

@@ -153,18 +153,13 @@ export type DetachedFinalizeDecision = {
 /**
  * Whether a finished take may finalize without the pill still waiting on it.
  *
- * Two cases deliberately stay serial:
- *
- * - Agent mode answers on the pill and keeps its conversation open across
- *   turns (`shouldContinue: true`), so its stop still owns the surface until the
- *   message is sent.
- * - Review-before-insert shows a card the user has to answer, and that card
- *   already blocks a new take. Detaching would release a pill whose only
- *   possible click is refused, which is the defect this whole area exists to
- *   prevent.
+ * Never. The pill is held from the end of capture until the transcript has been
+ * inserted, so a second recording cannot overlap the previous take's
+ * transcription. The gate opens and the idle publishes only after delivery
+ * succeeds; persistence and History continue independently behind it. The
+ * delivery queue still orders insertions, but it never opens the gate before
+ * delivery completes.
  */
-export const shouldDetachFinalize = ({
-  mode,
-  reviewBeforeInsert,
-}: DetachedFinalizeDecision): boolean =>
-  mode === "dictate" && !reviewBeforeInsert;
+export const shouldDetachFinalize = (
+  _decision: DetachedFinalizeDecision,
+): boolean => false;

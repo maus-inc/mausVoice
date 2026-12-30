@@ -241,10 +241,13 @@ describe("shouldPublishTakeIdle", () => {
 });
 
 describe("shouldDetachFinalize", () => {
-  it("detaches a dictation stop that does not wait for a review", () => {
+  it("keeps a plain dictation stop serial until the transcript is inserted", () => {
+    // The pill is held from capture through transcription, polishing and
+    // insertion; only a completed delivery releases it. Detaching here would
+    // let a second recording overlap the first take's transcription.
     expect(
       shouldDetachFinalize({ mode: "dictate", reviewBeforeInsert: false }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("keeps review-before-insert on the pill", () => {
