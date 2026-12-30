@@ -103,6 +103,23 @@ disabled, and loading where relevant.
   `top` and `left`; an unpinned box keeps its static position and the last
   pixel of it opens a window scrollbar.
 
+## Window layering
+
+- **The title bar is chrome, not page content.** It sits at
+  `LAYERS.titleBar` (1310) in `src/styles/layers.ts`, above every dialog and
+  below every transient surface, so a dialog is modal to the content under the
+  bar and never to the window.
+- **A dialog backdrop starts under the bar.** The bar publishes its height as
+  `--maus-title-bar-inset` while it is mounted, and `MuiDialog` reads it through
+  `titleBarInsetCss` for the backdrop's `top`, the fullScreen container's
+  padding, and the paper's `max-height`. Never dim or blur the chrome.
+- **Anything that opens from the bar paints over it.** Menus, selects,
+  autocompletes and context menus take `LAYERS.popover`. A surface that must
+  never be clipped by the bar picks a rung above `titleBar`.
+- **Never write a raw layer.** `ui-lint` fails any `zIndex` at or above `1000`
+  that is not a rung, because a literal is how a surface lands on the wrong side
+  of the chrome.
+
 ## Native pill parity
 
 The pill is drawn three times (Direct2D, Core Graphics, Cairo). Keep the three

@@ -16,6 +16,7 @@ import {
 } from "../../styles/palette";
 import { tooltipOpenDelayMs } from "../../styles/motion";
 import { hairline, titleBarShadow } from "../../styles/shadows";
+import { LAYERS } from "../../styles/layers";
 import { hasNativeWindow, isTauriRuntime } from "../../utils/env.utils";
 import { getPlatform, type Platform } from "../../utils/platform.utils";
 import { LogoWithText } from "../common/LogoWithText";
@@ -28,6 +29,7 @@ import {
   MAC_TRAFFIC_LIGHT_INSET,
   MIN_DRAG_REGION_WIDTH,
   TITLE_BAR_HEIGHT,
+  TITLE_BAR_INSET_VAR,
   titleBarChrome,
   type TitleBarChrome,
 } from "./titleBarGeometry";
@@ -689,7 +691,9 @@ const titleBarSx = (
     pl,
     pr,
     position: "relative",
-    zIndex: 20,
+    // Window chrome, so it paints above the dialog layer and below every
+    // transient surface (menus, toasts, tooltips). See `styles/layers.ts`.
+    zIndex: LAYERS.titleBar,
     // Same wash as the navigation rail, so the bar and the rail read as one
     // material. They share that paint but are not contiguous: the page header
     // sits between them, and the content area carries none of it.
@@ -735,9 +739,28 @@ const leftClusterSx = (
     pointerEvents: "none",
   }) as const;
 
+/**
+ * Publishes the bar's height to overlays that live in a portal under
+ * `document.body`, where the React tree cannot reach them.
+ *
+ * The dialog backdrop reads the property through `titleBarInsetCss`, so it
+ * starts under the bar instead of dimming it. Cleanup runs on unmount so a
+ * route without a bar leaves the overlay covering the whole window.
+ */
+const usePublishTitleBarInset = () => {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(TITLE_BAR_INSET_VAR, `${TITLE_BAR_HEIGHT}px`);
+    return () => {
+      root.style.removeProperty(TITLE_BAR_INSET_VAR);
+    };
+  }, []);
+};
+
 export const TitleBar = () => {
   const dark = useIsDarkMode();
   const intl = useIntl();
+  usePublishTitleBarInset();
   const platform = resolveTitleBarPlatform();
   // One answer for every piece of window chrome, so the bar, the resize grips
   // and the density thresholds can never disagree about who owns the frame.

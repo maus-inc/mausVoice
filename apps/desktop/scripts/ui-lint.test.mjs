@@ -3,12 +3,15 @@ import {
   findProhibitedProductionDash,
   scanLocaleCatalog,
   scanSourceDashes,
+  scanSourceText,
 } from "./ui-lint.mjs";
 
 describe("ui-lint production dash guardrails", () => {
   it("flags em dashes, horizontal bars, HTML dash entities, and non-range en dashes", () => {
     expect(
-      findProhibitedProductionDash("Imported from Voquill \u2014 action needed"),
+      findProhibitedProductionDash(
+        "Imported from Voquill \u2014 action needed",
+      ),
     ).toBe("\u2014");
     expect(findProhibitedProductionDash("Status \u2015 failed")).toBe("\u2015");
     expect(findProhibitedProductionDash("Copy &mdash; now")).toBe("&mdash;");
@@ -85,5 +88,37 @@ describe("ui-lint production dash guardrails", () => {
     expect(issues).toHaveLength(2);
     expect(issues[0]).toContain("bad_em");
     expect(issues[1]).toContain("bad_en");
+  });
+});
+
+describe("ui-lint overlay layer guardrails", () => {
+  it("flags a raw layer that can land on the wrong side of the title bar", () => {
+    expect(
+      scanSourceText("components/demo.tsx", "sx={{ zIndex: 9999 }}"),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 9999, name a rung in styles/layers.ts",
+    ]);
+    expect(scanSourceText("styles/demo.css", "z-index: 1400;")).toEqual([
+      "styles/demo.css: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+  });
+
+  it("leaves in-page stacking and named rungs alone", () => {
+    expect(scanSourceText("components/demo.tsx", "sx={{ zIndex: 3 }}")).toEqual(
+      [],
+    );
+    expect(
+      scanSourceText("components/demo.tsx", "zIndex: LAYERS.popover"),
+    ).toEqual([]);
+    expect(scanSourceText("styles/layers.ts", "titleBar: 1310,")).toEqual([]);
+  });
+
+  it("exempts the overlay that has to outlive a broken stylesheet", () => {
+    expect(
+      scanSourceText(
+        "utils/global-error-overlay.utils.ts",
+        "zIndex: 2147483647",
+      ),
+    ).toEqual([]);
   });
 });

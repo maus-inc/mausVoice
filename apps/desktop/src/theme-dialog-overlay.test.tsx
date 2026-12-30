@@ -1,0 +1,75 @@
+// @vitest-environment jsdom
+import { Dialog, DialogContent, ThemeProvider } from "@mui/material";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it } from "vitest";
+import { ensureUiHarness } from "../test/helpers/jsdom-ui-harness";
+import {
+  TITLE_BAR_INSET_VAR,
+  titleBarInsetCss,
+} from "./components/root/titleBarGeometry";
+import { theme } from "./theme";
+
+ensureUiHarness();
+
+let container: HTMLDivElement | null = null;
+let root: ReturnType<typeof createRoot> | null = null;
+
+const renderDialog = (fullScreen = false) => {
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  act(() =>
+    root?.render(
+      <ThemeProvider theme={theme}>
+        <Dialog open fullScreen={fullScreen} onClose={() => {}}>
+          <DialogContent>Body</DialogContent>
+        </Dialog>
+      </ThemeProvider>,
+    ),
+  );
+  return {
+    backdrop: document.querySelector(".MuiDialog-root .MuiBackdrop-root"),
+    dialogContainer: document.querySelector(".MuiDialog-container"),
+  };
+};
+
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  document.body.innerHTML = "";
+  document.documentElement.style.removeProperty(TITLE_BAR_INSET_VAR);
+  container = null;
+  root = null;
+});
+
+describe("dialog overlay and the title bar", () => {
+  it("reads the inset expression, with a zero fallback for a window without a bar", () => {
+    const { backdrop } = renderDialog();
+    expect(backdrop).not.toBeNull();
+    // jsdom does not resolve `var()`, so this pins the expression the backdrop
+    // reads. `TitleBar.test.tsx` proves the bar publishes the property, and the
+    // resolved geometry is measured in the browser probe on the pull request.
+    expect(getComputedStyle(backdrop as Element).top).toBe(titleBarInsetCss);
+    expect(titleBarInsetCss).toBe(`var(${TITLE_BAR_INSET_VAR}, 0px)`);
+  });
+
+  it("keeps a fullScreen dialog out of the chrome band", () => {
+    document.documentElement.style.setProperty(TITLE_BAR_INSET_VAR, "40px");
+    const { dialogContainer } = renderDialog(true);
+    expect(dialogContainer).not.toBeNull();
+    expect(getComputedStyle(dialogContainer as Element).paddingTop).toBe(
+      titleBarInsetCss,
+    );
+  });
+
+  it("leaves a centred dialog's container alone", () => {
+    const { dialogContainer } = renderDialog();
+    expect(dialogContainer).not.toBeNull();
+    expect(
+      Number.parseFloat(
+        getComputedStyle(dialogContainer as Element).paddingTop,
+      ),
+    ).toBe(0);
+  });
+});

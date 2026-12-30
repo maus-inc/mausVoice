@@ -126,6 +126,7 @@ vi.mock("./WindowResizeHandles", () => ({
 }));
 
 import { TitleBar } from "./TitleBar";
+import { LAYERS } from "../../styles/layers";
 import {
   CAPTION_CELL_SIZE,
   compactChromeThreshold,
@@ -136,6 +137,7 @@ import {
   isWordmarkHidden,
   MAC_TRAFFIC_LIGHT_INSET,
   TITLE_BAR_HEIGHT,
+  TITLE_BAR_INSET_VAR,
   wordmarkHideThreshold,
 } from "./titleBarGeometry";
 
@@ -1667,3 +1669,23 @@ it.each([
     expect(showError).toHaveBeenCalledWith(error);
   },
 );
+
+it("publishes its height for portalled overlays and takes it back on unmount", async () => {
+  const docStyle = document.documentElement.style;
+  expect(docStyle.getPropertyValue(TITLE_BAR_INSET_VAR)).toBe("");
+  await renderBar();
+  expect(docStyle.getPropertyValue(TITLE_BAR_INSET_VAR)).toBe(
+    `${TITLE_BAR_HEIGHT}px`,
+  );
+  // A bar that unmounts leaves no stale inset behind, so a window that draws
+  // no chrome gets a dialog backdrop that covers the whole window again.
+  act(() => root.render(null));
+  expect(docStyle.getPropertyValue(TITLE_BAR_INSET_VAR)).toBe("");
+});
+
+it("paints above the dialog layer so its controls stay reachable", async () => {
+  await renderBar();
+  const bar = document.querySelector("[data-focused]");
+  expect(bar).not.toBeNull();
+  expect(getComputedStyle(bar as Element).zIndex).toBe(String(LAYERS.titleBar));
+});

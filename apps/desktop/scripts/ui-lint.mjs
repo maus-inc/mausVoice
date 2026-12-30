@@ -20,6 +20,13 @@ const allowHex = new Set([
 ]);
 
 /**
+ * Files that must paint above every layer the ladder can ever hold, so they
+ * cannot name a rung. The global error overlay renders before React and has to
+ * survive a broken stylesheet, so it takes the largest z-index there is.
+ */
+const allowRawOverlayLayer = new Set(["utils/global-error-overlay.utils.ts"]);
+
+/**
  * Non-UI files that legitimately mention em dashes in dash-scrubbing logic,
  * LLM anti-em-dash prompt instructions, or dev-only preview fixtures.
  * No UI component or locale catalog may be added here.
@@ -78,7 +85,11 @@ function enclosingJsxAttribute(node) {
 
 function isFormattedMessageDescription(node) {
   const attr = enclosingJsxAttribute(node);
-  if (!attr || !ts.isIdentifier(attr.name) || attr.name.text !== "description") {
+  if (
+    !attr ||
+    !ts.isIdentifier(attr.name) ||
+    attr.name.text !== "description"
+  ) {
     return false;
   }
   return isFormattedMessageTag(attr.parent?.parent);
@@ -162,6 +173,18 @@ export function scanSourceText(rel, text) {
   const issues = [];
   if (/transition:\s*["']?all["']?/.test(text)) {
     issues.push(`${rel}: transition: all`);
+  }
+  // 1000 is the floor of the floating-surface band, and every layer there
+  // decides whether a surface lands above or below the title bar. Name a rung
+  // in `styles/layers.ts` instead of carrying a literal that can drift.
+  if (rel !== "styles/layers.ts" && !allowRawOverlayLayer.has(rel)) {
+    for (const [, value] of text.matchAll(/z-?index\s*:\s*(\d{3,})/gi)) {
+      if (Number(value) >= 1000) {
+        issues.push(
+          `${rel}: raw overlay layer ${value}, name a rung in styles/layers.ts`,
+        );
+      }
+    }
   }
   if (!allowHex.has(rel)) {
     const hex = text.match(/#[0-9a-fA-F]{3,8}\b/g);

@@ -17,6 +17,11 @@ import {
   surfaces,
 } from "./styles/palette";
 import { schemePaintVariables } from "./styles/scheme-paint";
+import { LAYERS } from "./styles/layers";
+import {
+  TITLE_BAR_INSET_VAR,
+  titleBarInsetCss,
+} from "./components/root/titleBarGeometry";
 import { premiumSurface } from "./styles/shadows";
 import {
   THEME_ANIMATE_ATTRIBUTE,
@@ -544,5 +549,68 @@ describe("palette variable consumers", () => {
     )) {
       expect(styles, variable).toContain(`"${variable}":`);
     }
+  });
+});
+
+describe("overlay layering", () => {
+  const ladder = [
+    LAYERS.tipToaster,
+    LAYERS.modal,
+    LAYERS.dialogRaised,
+    LAYERS.titleBar,
+    LAYERS.popover,
+    LAYERS.windowChrome,
+  ];
+
+  it("orders the ladder so the bar sits above dialogs and below menus", () => {
+    expect(ladder).toEqual([...ladder].sort((a, b) => a - b));
+    expect(new Set(ladder).size).toBe(ladder.length);
+    // A toast and a caption-cell tooltip have to read over the bar, so MUI's
+    // own defaults for both must stay above it.
+    expect(theme.zIndex.snackbar).toBeGreaterThan(LAYERS.titleBar);
+    expect(theme.zIndex.tooltip).toBeGreaterThan(LAYERS.titleBar);
+    // Dialogs are modal to the page, so they stay on MUI's own rung.
+    expect(theme.zIndex.modal).toBe(LAYERS.modal);
+  });
+
+  it("carries every rung into the theme", () => {
+    for (const [name, value] of Object.entries(LAYERS)) {
+      expect(theme.zIndex[name as keyof typeof LAYERS], name).toBe(value);
+    }
+  });
+
+  it("starts the dialog backdrop under the title bar", () => {
+    expect(titleBarInsetCss).toBe(`var(${TITLE_BAR_INSET_VAR}, 0px)`);
+    expect(theme.components?.MuiDialog?.styleOverrides?.backdrop).toEqual({
+      top: titleBarInsetCss,
+    });
+  });
+
+  it("keeps a fullScreen dialog out of the chrome band", () => {
+    const container = theme.components?.MuiDialog?.styleOverrides
+      ?.container as {
+      variants?: {
+        props?: { fullScreen?: boolean };
+        style?: Record<string, unknown>;
+      }[];
+    };
+    expect(container.variants).toEqual([
+      { props: { fullScreen: true }, style: { paddingTop: titleBarInsetCss } },
+    ]);
+  });
+
+  it("caps a centred paper under the bar and lets a fullScreen one fill the container", () => {
+    const paper = theme.components?.MuiDialog?.styleOverrides?.paper as (args: {
+      theme: typeof theme;
+    }) => Record<string, unknown>;
+    const style = paper({ theme });
+    expect(style.maxHeight).toBe(`calc(100% - 64px - ${titleBarInsetCss})`);
+    expect(style["&.MuiDialog-paperFullScreen"]).toEqual({ maxHeight: "none" });
+  });
+
+  it("lifts popovers above the bar so a menu opened from it is never clipped", () => {
+    expect(theme.components?.MuiPopover?.styleOverrides?.root).toEqual({
+      zIndex: LAYERS.popover,
+    });
   });
 });

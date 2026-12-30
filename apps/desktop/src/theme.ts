@@ -3,6 +3,11 @@ import { createTheme, type Shadows, type Theme } from "@mui/material/styles";
 declare module "@mui/material/styles" {
   interface ZIndex {
     tipToaster: number;
+    dialogRaised: number;
+    titleBar: number;
+    popover: number;
+    windowChrome: number;
+    celebration: number;
   }
 }
 
@@ -35,6 +40,8 @@ import {
 } from "./styles/shadows";
 import { schemePaintVariables } from "./styles/scheme-paint";
 import { dialogPaperSx } from "./styles/dialog-paper";
+import { LAYERS } from "./styles/layers";
+import { titleBarInsetCss } from "./components/root/titleBarGeometry";
 import {
   cssEase,
   easeInOutCubic,
@@ -198,7 +205,7 @@ export const theme = createTheme({
   },
 
   zIndex: {
-    tipToaster: 1100,
+    ...LAYERS,
   },
 
   colorSchemes: {
@@ -503,7 +510,35 @@ export const theme = createTheme({
 
     MuiDialog: {
       styleOverrides: {
-        paper: ({ theme }) => dialogPaperSx(theme),
+        // The dialog is modal to the content below the title bar, not to the
+        // window. The backdrop starts under the bar so the chrome is never
+        // dimmed or blurred, and the bar carries a higher layer so its window
+        // controls stay reachable while the dialog is open. The custom
+        // property is unset on a window without a bar, which keeps the welcome
+        // and composer overlays covering the whole window.
+        backdrop: { top: titleBarInsetCss },
+        // A fullScreen dialog fills the content area rather than the window,
+        // so its title row never disappears behind the bar.
+        container: {
+          variants: [
+            {
+              props: { fullScreen: true },
+              style: { paddingTop: titleBarInsetCss },
+            },
+          ],
+        },
+        paper: ({ theme }) => ({
+          ...dialogPaperSx(theme),
+          // A centred paper is capped at `100% - 64px`, which leaves its top
+          // edge 8px above a 40px bar. Shrinking the cap by the inset keeps
+          // the tallest dialogs inside the content area without moving the
+          // short ones, which stay centred in the window as they were.
+          maxHeight: `calc(100% - 64px - ${titleBarInsetCss})`,
+          // A fullScreen paper fills the container instead, and MUI cancels
+          // the cap for it. Restore that cancellation, because a style
+          // override is emitted after the variant that sets it.
+          "&.MuiDialog-paperFullScreen": { maxHeight: "none" },
+        }),
       },
     },
 
@@ -684,6 +719,11 @@ export const theme = createTheme({
 
     MuiPopover: {
       styleOverrides: {
+        // Menus, selects and autocompletes open from the title bar's own
+        // controls, so they paint over it even though dialogs paint under it.
+        // MUI defaults every popover to `zIndex.modal`; this lifts them one
+        // rung so the bar's layer can never clip an open menu.
+        root: { zIndex: LAYERS.popover },
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level1,
           backgroundImage: "none",
