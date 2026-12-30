@@ -208,12 +208,26 @@ const readIndentedCodeBlock = (
 
 // A block marker in front of a row is not a cell. GFM allows a table inside a
 // list item or a blockquote, and the marker would otherwise count as a cell on
-// every row it prefixes. The group repeats, so nested markers come off in one pass.
-const BLOCK_MARKER_PREFIX =
-  /^(?:(?:[ \t]*>[ \t]?[ \t]*)|(?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+))+/;
+// every row it prefixes. Two simple patterns rather than one alternation that
+// repeats: a group of quantifiers inside a repeated group is the shape static
+// analysis reports as super-linear.
+const QUOTE_MARKER = /^[ \t]*>[ \t]*/;
+const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 
-const withoutBlockMarkers = (line: string): string =>
-  line.replace(BLOCK_MARKER_PREFIX, "");
+const stripOneBlockMarker = (line: string): string =>
+  line.replace(QUOTE_MARKER, "").replace(LIST_MARKER, "");
+
+const withoutBlockMarkers = (line: string): string => {
+  let current = line;
+  let next = stripOneBlockMarker(current);
+  // Nesting is bounded by the document rather than by a fixed depth, so repeat
+  // until a pass removes nothing. Each pass shortens the line, so it terminates.
+  while (next !== current) {
+    current = next;
+    next = stripOneBlockMarker(current);
+  }
+  return current;
+};
 
 const readTableBlock = (
   lines: string[],
