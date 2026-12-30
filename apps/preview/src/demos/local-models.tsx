@@ -93,8 +93,11 @@ const BOARD_ROW_PRESENTATIONS: Partial<
 > = {
   turbo: { kind: "ready", active: false },
   large: { kind: "ready", active: false },
-  "canary-1b": { kind: "downloading", progress: progress(80, 1_030_000_000) },
-  "parakeet-tdt-0.6b": { kind: "ready", active: true },
+  "parakeet-tdt-0.6b": {
+    kind: "downloading",
+    progress: progress(80, 1_030_000_000),
+  },
+  "canary-1b": { kind: "ready", active: true },
   "sense-voice": { kind: "ready", active: false },
 };
 

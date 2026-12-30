@@ -37,19 +37,22 @@ import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
  * scales and the action button sit at one x down the whole catalogue.
  */
 const ROW_MARK_SIZE = 26;
-const ROW_HEIGHT = 58;
-const ACTION_HEIGHT = 28;
+const ROW_HEIGHT = 66;
+const ACTION_HEIGHT = 31;
 /**
  * The state or size column, at the width the boards give it. Every word the
  * column prints is one short label, which is what keeps the size text and the
  * action button on the board's x instead of a slot sized for the longest
  * sentence the backend could produce.
  */
-const SIZE_SLOT_WIDTH = 58;
-/** The space between the size and the action button inside the control column. */
-const CONTROLS_GAP = 8;
+const SIZE_SLOT_WIDTH = 66;
+/**
+ * Two px, because the size text carries about 2 px of bearing after its last
+ * glyph and the board's own ink sits 4 px from the pill.
+ */
+const CONTROLS_GAP = 2;
 /** The board's pill width, and the width a row reserves while it has no action. */
-const ACTION_PILL_WIDTH = 74;
+const ACTION_PILL_WIDTH = 75;
 /** 58 size slot + 8 gap + 74 pill, the board's control column. */
 const CONTROLS_COLUMN_WIDTH =
   SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_PILL_WIDTH;
@@ -71,16 +74,17 @@ const COMPARISON_COLUMN_WIDTH =
   SCALE_LABEL_GAP +
   SCALE_BAR_WIDTH;
 /**
- * The board puts the accuracy bar's last lit pixel 179 px from the row edge and
- * the size slot's text 100 px. One border, 17 px of padding, the 74 px pill,
- * the 8 px controls gap, the 58 px slot and the 9 px grid gap add to 167, so
- * the comparison cell carries the remaining 12 px.
+ * Every anchor below is a distance from the pill's right edge, read off the
+ * board's own pixels: pill 75 wide, a 4 px gap to the size slot, the 58 px
+ * slot, the 9 px grid gap, then this 6 px of trailing gap puts the accuracy
+ * bar 157 px out, its label 201, the speed bar 278 and its label 322. The four
+ * numbers in `ModelScale` add the rest.
  */
-const COMPARISON_TRAILING_GAP = 12;
+const COMPARISON_TRAILING_GAP = 6;
 const ROW_COLUMN_GAP = "9px";
-/** The board insets the mark 15 px and the pill 18 px from the row edge. */
+/** The board insets the mark 15 px and the pill 15 px from the row edge. */
 const ROW_PADDING_LEFT = "14px";
-const ROW_PADDING_RIGHT = "17px";
+const ROW_PADDING_RIGHT = "14px";
 
 /**
  * A keyboard ring for the controls in this row. The row sits inside a button,

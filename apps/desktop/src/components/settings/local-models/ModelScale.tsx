@@ -6,8 +6,8 @@ import type { ModelScaleStep } from "./model-catalogue";
 const SCALE_STEPS = 6;
 
 /** One step, and the gap between steps, exactly as the board draws them. */
-const STEP_WIDTH = 4;
-const STEP_GAP = 2;
+const STEP_WIDTH = 4.5;
+const STEP_GAP = 1.8;
 export const SCALE_BAR_WIDTH =
   SCALE_STEPS * STEP_WIDTH + (SCALE_STEPS - 1) * STEP_GAP;
 
