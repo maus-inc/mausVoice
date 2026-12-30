@@ -3,6 +3,7 @@ use crate::gfx::Gfx;
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 use crate::state::{ClickAction, ClickRegion, PillState, PresentedEditLayout, RocketPhase};
 use rust_pill_shared::flash_banner::{flash_row_widths, BannerButton, FlashActionGlyph};
+use rust_pill_shared::interaction::permission_button;
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -1934,23 +1935,17 @@ fn draw_permission_card(
             [1.0, 1.0, 1.0, text_a * alpha],
         );
 
-        let action = match 2 - i {
-            0 => ClickAction::PermissionDeny(perm.id.clone()),
-            1 => ClickAction::PermissionAllow(perm.id.clone()),
-            _ => ClickAction::PermissionAlwaysAllow(perm.id.clone()),
-        };
-        state
-            .click_regions_staging
-            .borrow_mut()
-            .push(ClickRegion::rect(
-                btn_x,
-                btn_y,
-                btn_w,
-                PERM_BUTTON_HEIGHT,
-                action,
-            ));
-
-        btn_x -= PERM_BUTTON_GAP;
+        let (region, next_x) = permission_button(
+            &perm.id,
+            2 - i,
+            btn_x,
+            btn_y,
+            btn_w,
+            PERM_BUTTON_HEIGHT,
+            PERM_BUTTON_GAP,
+        );
+        state.click_regions_staging.borrow_mut().push(region);
+        btn_x = next_x;
     }
 
     y + card_h

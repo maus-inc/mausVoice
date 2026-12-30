@@ -78,6 +78,26 @@ impl ClickRegion {
     }
 }
 
+/// The permission card button at `index` counted from the right, and the x the
+/// button before it starts at. The three backends drew the same three buttons in
+/// the same order, so the mapping lives here once.
+pub fn permission_button(
+    perm_id: &str,
+    index: usize,
+    x: f64,
+    y: f64,
+    w: f64,
+    height: f64,
+    gap: f64,
+) -> (ClickRegion, f64) {
+    let action = match index {
+        0 => ClickAction::PermissionDeny(perm_id.to_owned()),
+        1 => ClickAction::PermissionAllow(perm_id.to_owned()),
+        _ => ClickAction::PermissionAlwaysAllow(perm_id.to_owned()),
+    };
+    (ClickRegion::rect(x, y, w, height, action), x - gap)
+}
+
 /// Whether a control drawn for `drawn_for` still answers the pending review.
 ///
 /// A review can be replaced between the paint that registered the region and
@@ -401,5 +421,18 @@ mod tests {
                 review: Some("r1".into())
             }
         );
+    }
+    #[test]
+    fn permission_buttons_count_from_the_right_and_carry_the_permission_id() {
+        let (deny, next_x) = permission_button("p1", 0, 100.0, 20.0, 80.0, 26.0, 6.0);
+        assert_eq!((deny.x, deny.y, deny.w, deny.h), (100.0, 20.0, 80.0, 26.0));
+        assert_eq!(next_x, 94.0);
+        assert!(matches!(deny.action, ClickAction::PermissionDeny(ref id) if id == "p1"));
+
+        let (allow, _) = permission_button("p1", 1, 100.0, 20.0, 80.0, 26.0, 6.0);
+        assert!(matches!(allow.action, ClickAction::PermissionAllow(ref id) if id == "p1"));
+
+        let (always, _) = permission_button("p1", 2, 100.0, 20.0, 80.0, 26.0, 6.0);
+        assert!(matches!(always.action, ClickAction::PermissionAlwaysAllow(ref id) if id == "p1"));
     }
 }

@@ -1,7 +1,7 @@
 /**
  * Assistant panel — geometry recreation from the native pill process.
  *
- * Exact constants (packages/rust_macos_pill/src/constants.rs + draw.rs):
+ * Exact constants (packages/rust_pill_shared/src/panel.rs + rust_macos_pill draw.rs):
  *  compact panel 424 wide (window 452×144) · expanded 572 (window 600×282) ·
  *  typing 600×362 · radius 24 · bg black 0.96 · border white 0.12 ·
  *  top margin 14, bottom margin 10 · header offsets 10/10, right 24 ·

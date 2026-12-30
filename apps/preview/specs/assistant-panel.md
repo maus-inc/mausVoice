@@ -1,7 +1,7 @@
 # Assistant panel — compact · expanded · typing (`assistant-panel`)
 
 - Status: **recreated** — same native process as the pill; DOM recreation from exact PANEL_* constants.
-- Source of truth: `packages/rust_macos_pill/src/constants.rs` (PANEL_*), `draw.rs` panel section.
+- Source of truth: `packages/rust_pill_shared/src/panel.rs` (PANEL_*), `packages/rust_macos_pill/src/draw.rs` panel section.
 - Used in: native overlay window (assistant_compact/expanded/typing).
 
 ## Purpose

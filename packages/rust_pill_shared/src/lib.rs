@@ -24,6 +24,8 @@ pub mod layout;
 pub mod level;
 pub mod loading_arc;
 pub mod messages;
+pub mod metrics;
+pub mod panel;
 pub mod placement;
 pub mod redraw;
 pub mod restore;

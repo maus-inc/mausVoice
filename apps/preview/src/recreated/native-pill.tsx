@@ -4,7 +4,7 @@
  * The real pill is painted by a separate native process
  * (packages/rust_macos_pill, Cairo canvas) outside the webview, so direct
  * reuse is impossible. Every number below is copied from
- * packages/rust_macos_pill/src/constants.rs + draw.rs + rust_pill_shared:
+ * packages/rust_pill_shared/src/{panel,metrics}.rs + rust_macos_pill draw.rs:
  *
  *  window 200×86 · pill area 48 · min 48×6 → expanded 120×32 ·
  *  radius = min(w,h)/2 capped at EXPANDED_RADIUS 16 ·
