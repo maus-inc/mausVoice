@@ -58,6 +58,17 @@ describe("extractAutoLearnTerms", () => {
     expect(learn("name is Sonia", "name is Soniya", ["Soniya"])).toEqual([]);
   });
 
+  it("treats a decomposed spelling as the term the dictionary holds", () => {
+    // `Jose` plus a combining acute is the same word as the precomposed `José`,
+    // so learning it would store a second entry for one name.
+    expect(learn("name is Sonia", "name is Jose\u0301", ["Jos\u00e9"])).toEqual(
+      [],
+    );
+    expect(learn("name is Sonia", "name is Jose\u0301")).toEqual([
+      "Jose\u0301",
+    ]);
+  });
+
   it("deduplicates repeated new tokens", () => {
     expect(learn("Sonia and Sonia", "Soniya and Soniya")).toEqual(["Soniya"]);
   });

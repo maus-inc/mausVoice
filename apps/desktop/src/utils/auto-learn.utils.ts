@@ -563,6 +563,9 @@ const isLearnableProperNoun = (token: string): boolean => {
   return UPPERCASE_LETTER_PATTERN.test(token);
 };
 
+const glossaryKey = (term: string): string =>
+  term.normalize("NFC").toLowerCase();
+
 /**
  * Filters candidate tokens down to the learnable proper nouns, skipping
  * existing dictionary terms and duplicates, capped at MAX_LEARNED_TERMS.
@@ -571,8 +574,11 @@ export const collectLearnableTerms = (
   candidates: string[],
   existingTerms: string[],
 ): string[] => {
+  // Compared in NFC, because a decomposed spelling of a term the glossary
+  // already holds (`Jose` plus a combining accent) is the same word and must
+  // not be learned a second time.
   const existing = new Set(
-    existingTerms.map((term) => term.trim().toLowerCase()).filter(Boolean),
+    existingTerms.map((term) => glossaryKey(term.trim())).filter(Boolean),
   );
 
   const learnedTerms: string[] = [];
@@ -587,7 +593,7 @@ export const collectLearnableTerms = (
       continue;
     }
 
-    const lower = token.toLowerCase();
+    const lower = glossaryKey(token);
     if (existing.has(lower) || seen.has(lower)) {
       continue;
     }

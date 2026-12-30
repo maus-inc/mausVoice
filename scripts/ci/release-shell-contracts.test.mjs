@@ -163,7 +163,6 @@ const stripShellComment = (line) => {
 // the scan before the `--help` that makes the step a probe. Quoted spans and escaped
 // characters are blanked, so the separators and flags left over are the real ones.
 const maskShellSyntax = (line) => {
-  let quote = null;
   let masked = "";
   for (let index = 0; index < line.length; index += 1) {
     const char = line[index];
@@ -172,17 +171,21 @@ const maskShellSyntax = (line) => {
       index += 1;
       continue;
     }
-    if (quote) {
-      masked += " ";
-      if (char === quote) quote = null;
+    if (char !== '"' && char !== "'") {
+      masked += char;
       continue;
     }
-    if (char === '"' || char === "'") {
-      quote = char;
-      masked += " ";
-      continue;
+    let end = index + 1;
+    while (end < line.length && line[end] !== char) {
+      end += line[end] === "\\" ? 2 : 1;
     }
-    masked += char;
+    // An argument that is exactly `--help` still asks for help, so
+    // `gitleaks detect "--help"` is a probe. Every other quoted span stays
+    // argument text, which keeps `--msg "say --help"` from reading as one.
+    const body = line.slice(index + 1, end);
+    const flag = end < line.length && body === "--help" ? body : "";
+    masked += ` ${flag}${" ".repeat(body.length - flag.length + 1)}`;
+    index = end;
   }
   return masked;
 };
@@ -481,6 +484,10 @@ const permissionScopeLines = (jobBody) => {
   if (start === -1) return [];
   const scopes = [];
   for (const line of lines.slice(start + 1)) {
+    // A comment is not a mapping entry, so it neither ends the block nor names a
+    // scope. Ending on one rejected a block whose comment sits between the key
+    // and its first scope.
+    if (/^\s*#/.test(line)) continue;
     if (line.trim() !== "" && !/^\s{5,}/.test(line)) break;
     scopes.push(line);
   }
@@ -532,7 +539,7 @@ function assertEveryJobDeclaresPermissions(workflowText, label) {
       (job) =>
         /^ {4}permissions:\s*(?:#.*)?$/m.test(job.body) &&
         !permissionScopeLines(job.body).some((line) =>
-          /^\s{6}\S+: \S+/.test(line),
+          /^\s{5,}\S+: \S+/.test(line),
         ),
     )
     .map((job) => job.name);
@@ -2627,6 +2634,48 @@ describe("release workflow shell contracts", () => {
     );
   });
 
+  it("accepts a comment line between the key and its scopes", () => {
+    const workflow = [
+      "name: synthetic",
+      "on: [push]",
+      "jobs:",
+      "  commented:",
+      "    runs-on: ubuntu-latest",
+      "    permissions:",
+      "    # Allow the checkout.",
+      "      contents: read",
+      "    steps:",
+      "      - run: echo hi",
+      "",
+    ].join("\n");
+    // A comment does not end a YAML mapping, so the scope below it still belongs
+    // to the block. Ending collection on the comment reported a real grant as a
+    // job that grants nothing.
+    assert.doesNotThrow(() =>
+      assertEveryJobDeclaresPermissions(workflow, "commented.yml"),
+    );
+  });
+
+  it("accepts scopes indented deeper than six spaces", () => {
+    const workflow = [
+      "name: synthetic",
+      "on: [push]",
+      "jobs:",
+      "  deep:",
+      "    runs-on: ubuntu-latest",
+      "    permissions:",
+      "        contents: read",
+      "    steps:",
+      "      - run: echo hi",
+      "",
+    ].join("\n");
+    // The scope only has to be deeper than the key. Requiring exactly six spaces
+    // reported an eight-space block as granting nothing.
+    assert.doesNotThrow(() =>
+      assertEveryJobDeclaresPermissions(workflow, "deep-scope.yml"),
+    );
+  });
+
   it("builds both channels through one manifest step", () => {
     const builders = extractSteps(release).filter((step) =>
       step.run
@@ -3058,6 +3107,23 @@ describe("the workflow parser sees what the guards depend on", () => {
       gitleaksHelpProbe("gitleaks detect --source . && echo done --help"),
       false,
       "the same on the far side of &&",
+    );
+  });
+
+  it("reads a quoted --help as the flag", () => {
+    // Blanking every quoted span hid the flag, so a help-only command read as a
+    // scan and the ordering checks demanded a scan target it never had.
+    assert.equal(gitleaksHelpProbe('gitleaks detect "--help"'), true);
+    assert.equal(gitleaksHelpProbe("gitleaks detect '--help' --no-git"), true);
+    // A flag that is part of a longer message argument is still argument text.
+    assert.equal(
+      gitleaksHelpProbe('gitleaks detect --msg "say --help"'),
+      false,
+    );
+    // A quoted span still hides the separator that follows it.
+    assert.equal(
+      gitleaksHelpProbe("gitleaks detect --source 'a|b' && echo done"),
+      false,
     );
   });
 

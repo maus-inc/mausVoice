@@ -337,6 +337,33 @@ describe("a header whose first cell starts with a non-breaking space", () => {
   });
 });
 
+describe("a delimiter cell that starts with a non-breaking space", () => {
+  it("is scrubbed, because GFM does not accept the character as spacing", () => {
+    const notATable = ["| utilize |", "| \u00a0--- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).not.toContain(notATable);
+    expect(result).toContain("use");
+  });
+
+  it("still accepts the same delimiter surrounded by ASCII spaces", () => {
+    const table = ["| utilize |", "|  ---  |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+});
+
+describe("a table row with a long internal run of spaces", () => {
+  it("parses in linear time rather than backtracking on every offset", () => {
+    const row = `|${" ".repeat(40000)}| utilize |`;
+    const table = [row, "| --- | --- |", "| value | x |"].join("\n");
+    const started = Date.now();
+    expect(humanizeScrub(table)).toContain(table);
+    // The anchored end trim this replaces took about 310 ms per call at 16,000
+    // spaces and quadrupled with each doubling, so the old code needs seconds
+    // here while the index walk needs under a millisecond.
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe("a header and delimiter with different cell counts", () => {
   it("is scrubbed as prose, because GFM does not draw it as a table", () => {
     const notATable = ["Use | utilize", "| --- |"].join("\n");

@@ -6,9 +6,11 @@
  * repeats the same rejection, so the shared `retry` helper treats these as
  * terminal by default.
  *
- * The set is exactly the set the provider utils already filtered themselves
- * (`isCerebrasTerminalStatus`), so moving the default into the helper cannot
- * change a call site that already rejected these statuses.
+ * The set is the set the provider utils already filtered themselves
+ * (`isCerebrasTerminalStatus`) plus 405, which Cerebras does not list. A call
+ * site that rejected the original six statuses behaves the same, and a call
+ * site on the shared default now stops on the first 405 instead of retrying a
+ * method the endpoint does not accept.
  */
 export const TERMINAL_CLIENT_STATUSES: ReadonlySet<number> = new Set([
   400, 401, 402, 403, 404, 405, 422,

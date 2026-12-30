@@ -967,6 +967,76 @@ const splitTrailingClosers = (value: string): [string, string] => {
 };
 
 /**
+ * End of the quoted value left open at the end of a redaction run, or `runEnd`
+ * when the run closes everything it opens.
+ *
+ * A run that consumes a credential label consumes the only thing that named the
+ * lines after it, so a value that closes on a later line survived the label's
+ * removal and printed its key material. `open` is the quote the run starts
+ * inside, or null when it starts outside every quote; `run` is the text from
+ * there to `runEnd`. Only a quote that actually closes extends the run, so prose
+ * after an unterminated quote stays readable.
+ */
+const extendAcrossOpenQuote = (
+  message: string,
+  run: string,
+  runEnd: number,
+  open: string | null,
+): number => {
+  for (let index = 0; index < run.length; index += 1) {
+    const char = run[index];
+    if (char === "\\") {
+      index += 1;
+      continue;
+    }
+    if (char !== '"' && char !== "'") continue;
+    if (open === null) open = char;
+    else if (open === char) open = null;
+  }
+  if (open === null) return runEnd;
+  for (let index = runEnd; index < message.length; index += 1) {
+    const char = message[index];
+    if (char === "\\") {
+      index += 1;
+      continue;
+    }
+    if (char === open) return index + 1;
+  }
+  return runEnd;
+};
+
+/**
+ * Replace each match of `rule`, letting the builder choose the end of the text it
+ * consumes as well as the replacement. `String.replace` cannot: a run that has to
+ * swallow the lines a removed label introduced reaches past the match, and the
+ * callback cannot remove text the match did not cover.
+ */
+const replaceRuns = (
+  message: string,
+  rule: RegExp,
+  build: (match: RegExpExecArray) => { text: string; end: number } | null,
+): string => {
+  const scan = new RegExp(rule.source, "gi");
+  let result = "";
+  let cursor = 0;
+  let match = scan.exec(message);
+  while (match !== null) {
+    const spanEnd = match.index + match[0].length;
+    const run = build(match);
+    if (run === null) {
+      scan.lastIndex = spanEnd;
+      match = scan.exec(message);
+      continue;
+    }
+    result += message.slice(cursor, match.index) + run.text;
+    cursor = run.end;
+    scan.lastIndex = run.end;
+    match = scan.exec(message);
+  }
+  return result + message.slice(cursor);
+};
+
+/**
  * Redact the nested quoted values, and leave the rest of the line readable.
  *
  * A nested match takes the run to the end of the line, because everything after the
@@ -975,94 +1045,98 @@ const splitTrailingClosers = (value: string): [string, string] => {
  * the same line is still read. Consuming the line for both cases is what let
  * `api_key="ordinary" api_key="password="alpha beta""` leave `alpha beta` in the clear.
  */
-const redactNestedQuotedValues = (message: string): string => {
-  const rule = new RegExp(NESTED_LABEL_QUOTED_SECRET.source, "gi");
-  let result = "";
-  let cursor = 0;
-  let match = rule.exec(message);
-  while (match !== null) {
+const redactNestedQuotedValues = (message: string): string =>
+  replaceRuns(message, NESTED_LABEL_QUOTED_SECRET, (match) => {
     const [full, label, separator, quoted] = match as unknown as [
       string,
       string,
       string,
       string,
     ];
-    if (!endsWithNestedLabel(quoted)) {
-      rule.lastIndex = match.index + full.length;
-      match = rule.exec(message);
-      continue;
-    }
+    if (!endsWithNestedLabel(quoted)) return null;
     const newline = message.indexOf("\n", match.index + full.length);
     const lineEnd = newline === -1 ? message.length : newline;
-    result += message.slice(cursor, match.index);
-    result += `${label}${separator}${REDACTED}`;
-    cursor = lineEnd;
-    rule.lastIndex = lineEnd;
-    match = rule.exec(message);
-  }
-  return result + message.slice(cursor);
-};
+    // The body's closing quote opens the nested value, and the replacement
+    // removes it, so the run starts inside that value.
+    const open = full[full.length - 1];
+    return {
+      text: `${label}${separator}${REDACTED}`,
+      end: extendAcrossOpenQuote(
+        message,
+        message.slice(match.index + full.length, lineEnd),
+        lineEnd,
+        open,
+      ),
+    };
+  });
+
+/**
+ * Redact an authorization header's scheme credential.
+ *
+ * The label here is the header, so the credential run takes any nested label with
+ * it. When that run leaves a quote open, the value it introduced closes on a later
+ * line and the run has to reach that quote, or the value prints under a header
+ * that reads as redacted.
+ */
+const redactAuthorizationSchemes = (message: string): string =>
+  replaceRuns(message, AUTHORIZATION_SCHEME, (match) => {
+    const [full, header, separator, scheme, value] = match as unknown as [
+      string,
+      string,
+      string,
+      string | undefined,
+      string | undefined,
+    ];
+    if (scheme === undefined || value === undefined) return null;
+    const spanEnd = match.index + full.length;
+    const valueStart = spanEnd - value.length;
+    const credentialEnd = valueStart + schemeValueEnd(value);
+    if (describesField(message.slice(valueStart, credentialEnd))) return null;
+    const end = extendAcrossOpenQuote(
+      message,
+      message.slice(match.index, spanEnd),
+      spanEnd,
+      null,
+    );
+    // Past the closing quote there is no surrounding text left to keep: the run
+    // swallowed it along with the value.
+    const tail = end === spanEnd ? message.slice(credentialEnd, spanEnd) : "";
+    return { text: `${header}${separator} ${scheme} ${REDACTED}${tail}`, end };
+  });
 
 export const redactSensitiveTokens = (message: string): string => {
-  const labelled = message
-    // First, and only for the labels whose value is free-form. `LABELED_SECRET_BARE`
-    // captures one token, which is the whole of a token-shaped credential but
-    // only the first word of a passphrase or a key blob; this pass re-reads the
-    // run from where that token ended and takes it to the separator.
-    //
-    // It runs before every pass that writes the marker, and that ordering is the
-    // point rather than an accident. A pass that ran after them would have to
-    // recognise the marker to tell an already-redacted value from a credential
-    // that begins with the marker's own characters, and any such test has a
-    // hole: `password: [redacted] hunter2` is either a finished redaction or a
-    // passphrase starting with a bracket. Reading the value first means the
-    // marker is never there to be confused, so both cases redact.
-    .replace(
-      FREE_FORM_SECRET_BARE,
-      (match, label: string, sep: string, rawValue: string) => {
-        // Every other label, including both authorization headers, is left
-        // entirely to the passes below, which is the whole of how this pattern
-        // differs from `LABELED_SECRET_BARE`: same label, same scheme-word
-        // step-over, same guards -- a run for the value instead of one token.
-        if (!isFreeFormSecretLabel(label)) return match;
-        const [value, tail] = splitTrailingClosers(rawValue);
-        if (describesField(value)) return match;
-        return `${label}${sep}${REDACTED}${tail}`;
-      },
-    )
+  const labelled = redactAuthorizationSchemes(
+    message
+      // First, and only for the labels whose value is free-form. `LABELED_SECRET_BARE`
+      // captures one token, which is the whole of a token-shaped credential but
+      // only the first word of a passphrase or a key blob; this pass re-reads the
+      // run from where that token ended and takes it to the separator.
+      //
+      // It runs before every pass that writes the marker, and that ordering is the
+      // point rather than an accident. A pass that ran after them would have to
+      // recognise the marker to tell an already-redacted value from a credential
+      // that begins with the marker's own characters, and any such test has a
+      // hole: `password: [redacted] hunter2` is either a finished redaction or a
+      // passphrase starting with a bracket. Reading the value first means the
+      // marker is never there to be confused, so both cases redact.
+      .replace(
+        FREE_FORM_SECRET_BARE,
+        (match, label: string, sep: string, rawValue: string) => {
+          // Every other label, including both authorization headers, is left
+          // entirely to the passes below, which is the whole of how this pattern
+          // differs from `LABELED_SECRET_BARE`: same label, same scheme-word
+          // step-over, same guards -- a run for the value instead of one token.
+          if (!isFreeFormSecretLabel(label)) return match;
+          const [value, tail] = splitTrailingClosers(rawValue);
+          if (describesField(value)) return match;
+          return `${label}${sep}${REDACTED}${tail}`;
+        },
+      ),
+  )
     // Before the labelled passes: those match the `authorization` label and
     // would otherwise consume only the scheme word, leaving the credential
     // beside it. A bare value with no scheme is left to the placeholder
     // handling below, so `authorization: missing` still reads as prose.
-    .replace(
-      AUTHORIZATION_SCHEME,
-      (
-        match,
-        header: string,
-        separator: string,
-        scheme: string | undefined,
-        value?: string,
-      ) => {
-        if (scheme === undefined) {
-          // No scheme token, so this is a plain labelled value such as
-          // `authorization: missing`; defer to the passes that understand
-          // placeholder values.
-          return match;
-        }
-        if (value === undefined) return match;
-        const end = schemeValueEnd(value);
-        const credential = value.slice(0, end);
-        const tail = value.slice(end);
-        if (describesField(credential)) {
-          // `authorization: token missing` describes the field in front of the
-          // scheme, so defer rather than redact a value the caller needs to
-          // read. LABELED_SECRET_BARE steps over the scheme word to judge the
-          // word behind it, so this text survives both passes.
-          return match;
-        }
-        return `${header}${separator} ${scheme} ${REDACTED}${tail}`;
-      },
-    )
     .replace(BEARER_TOKEN, "Bearer [redacted]")
     .replace(PROVIDER_KEY_PREFIX, REDACTED);
 

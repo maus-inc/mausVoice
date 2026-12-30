@@ -1729,6 +1729,50 @@ describe("a value that renders itself through toJSON", () => {
   });
 });
 
+describe("a credential label a redaction run consumes", () => {
+  // A run that removes a label also removes the only thing that named the lines
+  // after it, so a value closing on a later line used to print its key material
+  // under a marker that read as redacted.
+  const cases: [string, string][] = [
+    ['api_key="see password="\nkey-material\nlast"', "api_key=[redacted]"],
+    ['api_key="x password="first\nkey-material\nlast"', "api_key=[redacted]"],
+    [
+      'Authorization: Bearer abc private_key="first\nkey-material\nlast"',
+      "Authorization: Bearer [redacted]",
+    ],
+    [
+      "proxy-authorization: Basic dXNlcg== private_key='first\nkey-material\nlast'",
+      "proxy-authorization: Basic [redacted]",
+    ],
+  ];
+
+  for (const [input, expected] of cases) {
+    it(`redacts the whole value in ${JSON.stringify(input)}`, () => {
+      expect(redactSensitiveTokens(input)).toBe(expected);
+    });
+  }
+
+  it("exposes none of it through unknownToMessage", () => {
+    const message = [
+      'api_key="x" private_key="first-line',
+      "key-material",
+      'last-line"',
+    ].join("\n");
+    const text = unknownToMessage(new Error(message));
+    expect(text).not.toContain("key-material");
+    expect(text).not.toContain("last-line");
+  });
+
+  it("keeps prose once the value closes on its own line", () => {
+    expect(redactSensitiveTokens('api_key="x password="a"\nplain prose')).toBe(
+      "api_key=[redacted]\nplain prose",
+    );
+    expect(
+      redactSensitiveTokens("Authorization: Bearer it's fine, retry"),
+    ).toBe("Authorization: Bearer [redacted] fine, retry");
+  });
+});
+
 describe("a credential that runs past its first token", () => {
   it("redacts every Digest parameter when the header uses an equals sign", () => {
     expect(

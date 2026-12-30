@@ -339,8 +339,20 @@ const isEscapedAt = (text: string, index: number): boolean => {
 // leaves behind. `String.trim` also strips a non-breaking space, which is cell
 // content: a header opening on one then loses a cell and no longer matches its
 // delimiter.
-const trimMarkdownSpacing = (line: string): string =>
-  line.replace(/^[ \t]+/, "").replace(/[ \t\r]+$/, "");
+const isMarkdownSpacing = (char: string): boolean =>
+  char === " " || char === "\t" || char === "\r";
+
+// Both ends are walked by index rather than matched with an anchored run. A
+// trailing `[ \t\r]+$` backtracks from every offset in a long internal run of
+// spaces, so a single wide table row cost the renderer milliseconds.
+const trimMarkdownSpacing = (line: string): string => {
+  let end = line.length;
+  while (end > 0 && isMarkdownSpacing(line[end - 1])) end -= 1;
+  let start = 0;
+  while (start < end && (line[start] === " " || line[start] === "\t"))
+    start += 1;
+  return line.slice(start, end);
+};
 
 const tableCells = (line: string): string[] => {
   let body = trimMarkdownSpacing(line);
@@ -375,7 +387,7 @@ const isMarkdownTableDelimiter = (line: string): boolean => {
   return (
     line.includes("|") &&
     cells.length > 0 &&
-    cells.every((cell) => /^:?-+:?$/.test(cell.trim()))
+    cells.every((cell) => /^:?-+:?$/.test(trimMarkdownSpacing(cell)))
   );
 };
 

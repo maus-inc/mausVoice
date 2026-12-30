@@ -2038,7 +2038,7 @@ export const REGISTRY: RegistryEntry[] = [
         type: "text",
         default: "2–3px bars · gap 2",
         target: { kind: "source", file: `${D}utils/audio-playback.utils.ts` },
-        mapsTo: `${D}utils/audio-playback.utils.ts → MIN 2 / MAX 3 wide, GAP 2, count 24–120 (default 58), height 35+value*55%, progress veil 140ms linear — patch-only`,
+        mapsTo: `${D}utils/audio-playback.utils.ts → MIN 2 / MAX 3 wide, GAP 2, count 24–120 (default 58), height 35+value*55%, progress veil 150ms linear — patch-only`,
         patch: `WAVEFORM_BAR_MIN_WIDTH = 2; WAVEFORM_BAR_MAX_WIDTH = 3; WAVEFORM_BAR_GAP = 2;`,
       },
     ],

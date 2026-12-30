@@ -1442,6 +1442,23 @@ mod tests {
 
         let candidates = decryption_candidates();
 
+        // An explicit secret is the only candidate by design, so the install-only
+        // derivation is not offered and the assertion below would fail on a host
+        // that sets one. This test runs in both configurations.
+        let explicit = explicit_secret_is_set(
+            build_time_secret(),
+            std::env::var(SECRET_ENV).ok().as_deref(),
+        );
+        if explicit {
+            let runtime = runtime_secret().expect("the explicit secret is readable");
+            assert_eq!(
+                candidates.secrets,
+                vec![runtime],
+                "an explicit secret is the only candidate the decrypt path offers"
+            );
+            return;
+        }
+
         assert!(
             candidates.secrets.contains(&expected.as_slice()),
             "the decrypt path must offer the install-only derivation"
