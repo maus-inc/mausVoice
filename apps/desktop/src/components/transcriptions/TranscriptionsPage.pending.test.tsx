@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { IntlProvider } from "react-intl";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Transcription } from "@maus-inc/types";
@@ -33,9 +34,9 @@ vi.mock("./TranscriptRow", () => ({
 }));
 
 vi.mock("react-intl", async (importOriginal) => {
-  const { reactIntlMockModule } =
+  const { reactIntlWithIdsModule } =
     await import("../../../test/helpers/react-intl-mock");
-  return reactIntlMockModule(importOriginal);
+  return reactIntlWithIdsModule(importOriginal);
 });
 
 import TranscriptionsPage from "./TranscriptionsPage";
@@ -84,9 +85,13 @@ describe("TranscriptionsPage incoming saves", () => {
     await act(async () => {
       root?.render(
         createElement(
-          MemoryRouter,
-          { initialEntries: ["/dashboard/transcriptions"] },
-          createElement(TranscriptionsPage),
+          IntlProvider,
+          { locale: "en", messages: {} },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ["/dashboard/transcriptions"] },
+            createElement(TranscriptionsPage),
+          ),
         ),
       );
     });
@@ -183,6 +188,24 @@ describe("TranscriptionsPage incoming saves", () => {
       (newer as Node).compareDocumentPosition(incoming) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("counts the incoming save in the header so the list and the header agree", async () => {
+    mocks.list.mockResolvedValueOnce([]);
+    await mountPage();
+    expect(container.textContent).toContain("0 transcriptions");
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.transcriptions.pendingHistoryEntries = [
+          pending("saving", hoursAgo(0)),
+        ];
+      });
+    });
+
+    expect(pendingRows(container)).toHaveLength(1);
+    expect(container.textContent).toContain("1 transcription");
+    expect(container.textContent).not.toContain("0 transcriptions");
   });
 
   it("keeps the incoming row when the person leaves History mid-save", async () => {

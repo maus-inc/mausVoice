@@ -454,7 +454,7 @@ export default function TranscriptionsPage() {
           subtitle={
             <FormattedMessage
               defaultMessage="{count} {count, plural, one {transcription} other {transcriptions}}"
-              values={{ count: transcriptionIds.length }}
+              values={{ count: historyItems.length }}
             />
           }
           action={
