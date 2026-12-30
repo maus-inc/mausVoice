@@ -209,4 +209,11 @@ describe("a decomposed accent", () => {
       corrected,
     ]);
   });
+
+  it("matches an accented stop-list entry", () => {
+    // The stop list holds "señor" precomposed while the lookup key is stripped
+    // of marks, so the entry only matches when both sides are stripped.
+    expect(learn("I met someone", "I met Señor")).toEqual([]);
+    expect(learn("I met someone", "I met Você")).toEqual([]);
+  });
 });

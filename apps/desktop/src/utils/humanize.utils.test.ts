@@ -283,3 +283,25 @@ describe("a table whose cell holds an escaped pipe", () => {
     expect(result).toContain(table);
   });
 });
+
+describe("a table inside another block", () => {
+  it("is preserved in a list item, where the marker is not a cell", () => {
+    const table = [
+      "- | utilize | Detail |",
+      "  | --- | --- |",
+      "  | value | x |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+
+  it("is preserved in a blockquote", () => {
+    const table = [
+      "> | utilize | Detail |",
+      "> | --- | --- |",
+      "> | value | x |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+});

@@ -527,8 +527,15 @@ const COMBINING_MARK_PATTERN = /\p{M}+/gu;
 const baseForm = (word: string): string =>
   word.normalize("NFD").replace(COMBINING_MARK_PATTERN, "");
 
+// The stop list carries precomposed entries such as "señor", and the lookup
+// key has its marks stripped, so the entries need the same treatment or the
+// accented ones never match a typed "Señor".
+const COMMON_WORD_BASES = new Set(
+  Array.from(COMMON_WORDS, (word) => baseForm(word).toLowerCase()),
+);
+
 const isCommonWord = (word: string): boolean =>
-  COMMON_WORDS.has(baseForm(word).toLowerCase());
+  COMMON_WORD_BASES.has(baseForm(word).toLowerCase());
 
 const baseLetterCount = (token: string): number =>
   Array.from(baseForm(token)).filter((character) =>

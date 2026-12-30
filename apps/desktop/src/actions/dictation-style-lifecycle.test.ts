@@ -62,7 +62,11 @@ import {
   applyInDictationStyleSwitch,
   applyWritingStyleSelection,
 } from "./tone.actions";
-import { selectManualStyleNow, setSelectedToneId } from "./user-style.actions";
+import {
+  markExplicitManualStyleSatisfiedForApp,
+  selectManualStyleNow,
+  setSelectedToneId,
+} from "./user-style.actions";
 
 const SLACK = "slack";
 const GMAIL = "gmail";
@@ -270,6 +274,31 @@ describe("a style save that fails", () => {
     expect(displayedToneId()).toBe("chat");
     expect(getAppState().local.explicitManualStyleToneId).toBe("email");
 
+    const store = await startTake();
+    expect(store.read().start.id).toBe("email");
+  });
+
+  it("replaces the provenance of an adoption that could not be saved", async () => {
+    await applyWritingStyleSelection("email");
+    // An app's own style took the live selection while the choice stands.
+    selectManualStyleNow("chat", "adopted");
+    // App News already answers the choice, so its start adopts its own style
+    // over the live selection.
+    setAppTone("news", "default");
+    markExplicitManualStyleSatisfiedForApp("news");
+    focusApp("News");
+    const stored = structuredClone(getAppState().userById[LOCAL_USER_ID]!);
+    userRepo.setMyUser.mockRejectedValueOnce(new Error("database is locked"));
+    userRepo.getMyUser.mockResolvedValueOnce(stored);
+
+    // The adoption fails and "chat" comes back, so the provenance has to name
+    // "chat" rather than the "default" that was never stored. Left naming
+    // "default", the next start would read the marker as stale and clear it.
+    await loadManualStyleForCurrentApp();
+    expect(displayedToneId()).toBe("chat");
+    expect(getAppState().local.adoptedManualStyleToneId).toBe("chat");
+
+    focusApp("Slack");
     const store = await startTake();
     expect(store.read().start.id).toBe("email");
   });

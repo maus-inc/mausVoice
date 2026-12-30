@@ -219,14 +219,15 @@ export const setSelectedToneId = async (
  *
  * Only a marker that survived the transition but no longer names the live
  * selection needs this. A marker the transition dropped said the choice was
- * superseded, and a selection that still names it needs no explanation.
+ * superseded, and a selection that still names it needs no explanation. The
+ * provenance must describe the restored selection, never the value that failed
+ * to save, or the next start reads the marker as stale and clears it.
  */
 const restoreAdoptedProvenanceAfterFailedWrite = (): void => {
   produceAppState((draft) => {
     const marker = draft.local.explicitManualStyleToneId;
     const live = getManuallySelectedToneId(draft);
     if (marker === null || marker === live) return;
-    if (draft.local.adoptedManualStyleToneId !== null) return;
     draft.local.adoptedManualStyleToneId = live;
   });
 };

@@ -206,19 +206,38 @@ const readIndentedCodeBlock = (
   return { text: codeLines.join("\n"), nextIndex };
 };
 
+// A block marker in front of a row is not a cell. GFM allows a table inside a
+// list item or a blockquote, and the marker would otherwise count as a cell on
+// every row it prefixes.
+const BLOCK_MARKER_PREFIX =
+  /^(?:[ \t]*>[ \t]?[ \t]*|[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)/;
+
+const withoutBlockMarkers = (line: string): string => {
+  let body = line;
+  while (BLOCK_MARKER_PREFIX.test(body)) {
+    body = body.replace(BLOCK_MARKER_PREFIX, "");
+  }
+  return body;
+};
+
 const readTableBlock = (
   lines: string[],
   startIndex: number,
 ): { text: string; nextIndex: number } | null => {
   const line = lines[startIndex];
   const delimiter = lines[startIndex + 1] ?? "";
-  if (!isMarkdownTableRow(line) || !isMarkdownTableDelimiter(delimiter)) {
+  const header = withoutBlockMarkers(line);
+  const delimiterCells = withoutBlockMarkers(delimiter);
+  if (
+    !isMarkdownTableRow(header) ||
+    !isMarkdownTableDelimiter(delimiterCells)
+  ) {
     return null;
   }
   // GFM recognises a table only when the header and delimiter hold the same
   // number of cells. Preserving a mismatched pair would shield prose from
   // scrubbing for something no renderer draws as a table.
-  if (tableCells(line).length !== tableCells(delimiter).length) {
+  if (tableCells(header).length !== tableCells(delimiterCells).length) {
     return null;
   }
   const tableLines = [line, delimiter];
