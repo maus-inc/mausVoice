@@ -207,9 +207,11 @@ export function scanSourceText(rel, text) {
   if (/\.format\(\s*["']MMM /.test(text)) {
     issues.push(`${rel}: dayjs display format string`);
   }
-  issues.push(...scanOverlayLayers(rel, text));
-  issues.push(...scanLegacyBlues(rel, text));
-  issues.push(...scanSourceDashes(rel, text));
+  issues.push(
+    ...scanOverlayLayers(rel, text),
+    ...scanLegacyBlues(rel, text),
+    ...scanSourceDashes(rel, text),
+  );
   return issues;
 }
 
