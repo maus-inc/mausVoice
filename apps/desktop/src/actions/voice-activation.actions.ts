@@ -479,9 +479,13 @@ export const downloadVoiceActivationModel = async (): Promise<boolean> => {
     updateRuntimeState({
       modelPhase: "failed",
       modelDownload: null,
-      modelError: getIntl().formatMessage({
-        defaultMessage: "The downloaded speech model failed validation.",
-      }),
+      modelError: status.downloaded
+        ? getIntl().formatMessage({
+            defaultMessage: "The downloaded speech model failed validation.",
+          })
+        : getIntl().formatMessage({
+            defaultMessage: "The speech model could not be downloaded.",
+          }),
     });
     return false;
   } catch (error) {

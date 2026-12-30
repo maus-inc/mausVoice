@@ -63,7 +63,10 @@ vi.mock("../utils/log.utils", () => ({
   }),
 }));
 vi.mock("../i18n", () => ({
-  getIntl: () => ({ formatMessage: () => "message" }),
+  getIntl: () => ({
+    formatMessage: (descriptor: { defaultMessage?: string }) =>
+      descriptor.defaultMessage ?? "message",
+  }),
 }));
 vi.mock("./user-actions-core", () => ({ updateUserPreferences: vi.fn() }));
 vi.mock("./toast.actions", () => ({
@@ -1280,6 +1283,22 @@ describe("downloadVoiceActivationModel", () => {
     const runtime = getAppState().voiceActivationRuntime;
     expect(runtime.modelPhase).toBe("failed");
     expect(runtime.modelError).toContain("disk full");
+  });
+
+  it("names an incomplete download instead of a validation failure", async () => {
+    mocks.downloadModel.mockImplementationOnce(
+      async (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
+        args.onProgress?.(snapshot());
+        return { downloaded: false, valid: false };
+      },
+    );
+
+    const ok = await downloadVoiceActivationModel();
+
+    expect(ok).toBe(false);
+    const runtime = getAppState().voiceActivationRuntime;
+    expect(runtime.modelPhase).toBe("failed");
+    expect(runtime.modelError).toContain("could not be downloaded");
   });
 
   it("reports cancelled when the transfer returns null", async () => {
