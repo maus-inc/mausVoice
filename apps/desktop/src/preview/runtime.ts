@@ -324,6 +324,39 @@ const getActivityCorrection = (
   return { oldDate: existing.localDate, oldTotal, newDateTotal };
 };
 
+type UsageTotals = {
+  wordsTotal: number;
+  wordsThisMonth: number;
+  wordsThisMonthMonth?: string | null;
+};
+
+/**
+ * An event dated in an older month must not roll the profile back. A delayed
+ * save can complete after the next month's first dictation, so the profile
+ * keeps its current month and monthly count and only the running total grows.
+ */
+const addWordsToUsageTotals = (
+  totals: UsageTotals,
+  month: string,
+  wordCount: number,
+): Required<UsageTotals> => {
+  const profileMonth = totals.wordsThisMonthMonth ?? "";
+  const wordsTotal = totals.wordsTotal + wordCount;
+  if (profileMonth > month) {
+    return {
+      wordsTotal,
+      wordsThisMonth: totals.wordsThisMonth,
+      wordsThisMonthMonth: profileMonth,
+    };
+  }
+  return {
+    wordsTotal,
+    wordsThisMonth:
+      profileMonth === month ? totals.wordsThisMonth + wordCount : wordCount,
+    wordsThisMonthMonth: month,
+  };
+};
+
 const getUpdatedUsageTotals = (
   user: WireRecord,
   event: UsageEventInput,
@@ -331,7 +364,6 @@ const getUpdatedUsageTotals = (
   WireRecord,
   "wordsTotal" | "wordsThisMonth" | "wordsThisMonthMonth"
 > => {
-  const month = event.localDate.slice(0, 7);
   const monthValue = user.wordsThisMonthMonth;
   if (
     monthValue !== null &&
@@ -340,28 +372,22 @@ const getUpdatedUsageTotals = (
   ) {
     throw new TypeError("Expected a string profile month");
   }
-  const profileMonth = typeof monthValue === "string" ? monthValue : "";
-  const olderMonthEvent = profileMonth > month;
-  const wordsTotal = Number(user.wordsTotal ?? 0) + event.wordCount;
-  let wordsThisMonth = Number(user.wordsThisMonth ?? 0);
-  if (!olderMonthEvent) {
-    wordsThisMonth =
-      profileMonth === month
-        ? wordsThisMonth + event.wordCount
-        : event.wordCount;
-  }
+  const totals = addWordsToUsageTotals(
+    {
+      wordsTotal: Number(user.wordsTotal ?? 0),
+      wordsThisMonth: Number(user.wordsThisMonth ?? 0),
+      wordsThisMonthMonth: monthValue,
+    },
+    event.localDate.slice(0, 7),
+    event.wordCount,
+  );
   if (
-    !Number.isSafeInteger(wordsTotal) ||
-    !Number.isSafeInteger(wordsThisMonth)
+    !Number.isSafeInteger(totals.wordsTotal) ||
+    !Number.isSafeInteger(totals.wordsThisMonth)
   ) {
     throw new RangeError("Usage totals exceed the safe-integer range");
   }
-
-  return {
-    wordsTotal,
-    wordsThisMonth,
-    wordsThisMonthMonth: olderMonthEvent ? profileMonth : month,
-  };
+  return totals;
 };
 
 const toLocalTerm = (term: PreviewData["terms"][number]): WireRecord => ({
@@ -1324,12 +1350,14 @@ class PreviewRuntime {
       }
       const user = draft.userById[LOCAL_USER_ID];
       if (user) {
-        const month = row.localDate.slice(0, 7);
-        const sameMonth = user.wordsThisMonthMonth === month;
-        user.wordsTotal = (user.wordsTotal ?? 0) + row.addedWords;
-        user.wordsThisMonth =
-          (sameMonth ? (user.wordsThisMonth ?? 0) : 0) + row.addedWords;
-        user.wordsThisMonthMonth = month;
+        const totals = addWordsToUsageTotals(
+          user,
+          row.localDate.slice(0, 7),
+          row.addedWords,
+        );
+        user.wordsTotal = totals.wordsTotal;
+        user.wordsThisMonth = totals.wordsThisMonth;
+        user.wordsThisMonthMonth = totals.wordsThisMonthMonth;
       }
       const existing = draft.home.dailyActivity.find(
         (entry) => entry.localDate === row.localDate,

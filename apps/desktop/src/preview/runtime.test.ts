@@ -123,6 +123,30 @@ describe("browser preview transport", () => {
     }
   });
 
+  it("keeps the newer month when an older month's save completes late", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 58));
+      simulateInFlightSave();
+
+      vi.setSystemTime(new Date(2027, 0, 1, 0, 0, 1));
+      simulateDictation();
+      const january = getMyUser(getAppState());
+      expect(january?.wordsThisMonthMonth).toBe("2027-01");
+      const januaryWords = january?.wordsThisMonth ?? 0;
+      const januaryTotal = january?.wordsTotal ?? 0;
+
+      vi.advanceTimersByTime(PREVIEW_IN_FLIGHT_SAVE_MS);
+
+      const after = getMyUser(getAppState());
+      expect(after?.wordsThisMonthMonth).toBe("2027-01");
+      expect(after?.wordsThisMonth).toBe(januaryWords);
+      expect(after?.wordsTotal).toBeGreaterThan(januaryTotal);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("drops an in-flight save when the scenario resets", () => {
     vi.useFakeTimers();
     try {
