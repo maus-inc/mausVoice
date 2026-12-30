@@ -169,33 +169,37 @@ export function scanLocaleCatalog(localeLabel, messages) {
   return issues;
 }
 
+const RAW_OVERLAY_LAYER = /z-?index\s*:\s*(\d{3,})/gi;
+const LEGACY_BLUE = /#1b8af8|#3198ff|#1a7cd4|#2787e6/i;
+
+// 1000 is the floor of the floating-surface band, and every layer there decides
+// whether a surface lands above or below the title bar. Name a rung in
+// `styles/layers.ts` instead of carrying a literal that can drift.
+function scanOverlayLayers(rel, text) {
+  if (rel === "styles/layers.ts" || allowRawOverlayLayer.has(rel)) return [];
+  const issues = [];
+  for (const [, value] of text.matchAll(RAW_OVERLAY_LAYER)) {
+    if (Number(value) >= 1000) {
+      issues.push(
+        `${rel}: raw overlay layer ${value}, name a rung in styles/layers.ts`,
+      );
+    }
+  }
+  return issues;
+}
+
+function scanLegacyBlues(rel, text) {
+  if (allowHex.has(rel)) return [];
+  const blues = (text.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).filter((h) =>
+    LEGACY_BLUE.test(h),
+  );
+  return blues.length ? [`${rel}: leftover hue-blue ${blues.join(",")}`] : [];
+}
+
 export function scanSourceText(rel, text) {
   const issues = [];
   if (/transition:\s*["']?all["']?/.test(text)) {
     issues.push(`${rel}: transition: all`);
-  }
-  // 1000 is the floor of the floating-surface band, and every layer there
-  // decides whether a surface lands above or below the title bar. Name a rung
-  // in `styles/layers.ts` instead of carrying a literal that can drift.
-  if (rel !== "styles/layers.ts" && !allowRawOverlayLayer.has(rel)) {
-    for (const [, value] of text.matchAll(/z-?index\s*:\s*(\d{3,})/gi)) {
-      if (Number(value) >= 1000) {
-        issues.push(
-          `${rel}: raw overlay layer ${value}, name a rung in styles/layers.ts`,
-        );
-      }
-    }
-  }
-  if (!allowHex.has(rel)) {
-    const hex = text.match(/#[0-9a-fA-F]{3,8}\b/g);
-    if (hex) {
-      const blues = hex.filter((h) =>
-        /#1b8af8|#3198ff|#1a7cd4|#2787e6/i.test(h),
-      );
-      if (blues.length) {
-        issues.push(`${rel}: leftover hue-blue ${blues.join(",")}`);
-      }
-    }
   }
   if (/borderRadius:\s*["']\d+px["']/.test(text)) {
     issues.push(`${rel}: pixel borderRadius literal`);
@@ -203,6 +207,8 @@ export function scanSourceText(rel, text) {
   if (/\.format\(\s*["']MMM /.test(text)) {
     issues.push(`${rel}: dayjs display format string`);
   }
+  issues.push(...scanOverlayLayers(rel, text));
+  issues.push(...scanLegacyBlues(rel, text));
   issues.push(...scanSourceDashes(rel, text));
   return issues;
 }
