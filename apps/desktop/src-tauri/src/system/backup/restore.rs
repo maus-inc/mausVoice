@@ -1790,10 +1790,14 @@ mod tests {
         let staged = dir.path().join("staged.sqlite");
         std::fs::write(&staged, b"this is not a sqlite database").unwrap();
 
-        let result = install_staged_database(&db_path, &staged).await;
+        let error = install_staged_database(&db_path, &staged)
+            .await
+            .expect_err("an invalid staged database must not install");
+        // The invalid bytes are caught by the read-only verification, so the
+        // error names that step rather than the rename.
         assert!(
-            result.is_err(),
-            "an invalid staged database must not install"
+            matches!(&error, BackupError::Unsupported(message) if message.starts_with("The staged database could not be verified")),
+            "the verification must reject the staged bytes, got {error:?}"
         );
 
         assert_eq!(
@@ -1827,10 +1831,15 @@ mod tests {
         let db_path = dir.path().join("profile.sqlite");
         std::fs::create_dir(&db_path).unwrap();
 
-        let result = install_staged_database(&db_path, &staged).await;
+        let error = install_staged_database(&db_path, &staged)
+            .await
+            .expect_err("a replacement that cannot run must not report success");
+        // The staging and verification steps also fail closed and clean up, so
+        // the error has to name the rename. Without this, a regression that
+        // rejects a valid staged database would pass the assertions below.
         assert!(
-            result.is_err(),
-            "a replacement that cannot run must not report success"
+            matches!(&error, BackupError::Io(message) if message.starts_with("Could not install the restored database")),
+            "the replacement itself must fail, got {error:?}"
         );
         assert!(
             db_path.is_dir(),
