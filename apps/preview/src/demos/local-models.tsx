@@ -20,9 +20,12 @@ import {
 import { ModelCatalogueHeader } from "@desktop/components/settings/local-models/ModelCatalogueHeader";
 import { ModelRow } from "@desktop/components/settings/local-models/ModelRow";
 import type { LocalModelPresentation } from "@desktop/utils/local-model-presentation";
-import type {
-  HardwareSummary,
-  ModelFit,
+import type { SystemCapabilities } from "@desktop/types/system-capabilities.types";
+import {
+  getModelFit,
+  getRecommendedModel,
+  type HardwareSummary,
+  type ModelFit,
 } from "@desktop/utils/model-recommendation.utils";
 import { DemoSection, State } from "../components/demo-ui";
 
@@ -57,6 +60,13 @@ const CPU_ONLY_SUMMARY: HardwareSummary = {
 const CPU_ONLY_DEVICES: LocalSidecarDevice[] = [
   { id: "cpu", name: "CPU", mode: "cpu" },
 ];
+
+/** The same machine as capabilities, so the board's badges come from the rules. */
+const CPU_ONLY_CAPABILITIES: SystemCapabilities = {
+  ramGb: 8,
+  cpuCores: 4,
+  gpus: [],
+};
 
 const entry = (
   id: LocalModelCatalogueEntry["id"],
@@ -212,7 +222,7 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
           matchCount={entries.length}
           totalCount={LOCAL_MODEL_CATALOGUE.length}
         />
-        <Stack spacing="8px" sx={{ px: "38px" }}>
+        <Stack spacing="7px" sx={{ px: "38px" }}>
           {entries.map((item) => (
             <RowFixture
               key={item.id}
@@ -223,12 +233,9 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
                 presentation: BOARD_ROW_PRESENTATIONS[item.id] ?? {
                   kind: "not-installed",
                 },
-                // 8 GB and no GPU, so the heaviest Whisper model is the one
-                // the fit rules warn about on the board's own machine.
-                fit:
-                  item.id === "large"
-                    ? { level: "caution", tierGap: -1 }
-                    : null,
+                fit: getModelFit(CPU_ONLY_CAPABILITIES, item.id),
+                recommended:
+                  getRecommendedModel(CPU_ONLY_CAPABILITIES) === item.id,
               }}
             />
           ))}
@@ -251,12 +258,16 @@ export const LocalModelCatalogueDemo = () => (
       title="Catalogue surface"
       hint="Header, ten rows and the fixed footer at the shipped 860 px dialog width."
     >
-      <CatalogueSurface />
+      <Box sx={{ width: "100%", overflowX: "auto" }}>
+        <Box sx={{ minWidth: 860 }}>
+          <CatalogueSurface />
+        </Box>
+      </Box>
     </DemoSection>
 
     <DemoSection
       title="On a GPU machine"
-      hint="The same header with an adapter present. The device picker appears only when there is a choice, and the CPU note explains which runtimes can use the GPU."
+      hint="The same header with an adapter present. The device picker appears only when there is a choice, and the GPU fact carries the note about which runtimes can use it."
     >
       <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 860 }}>
         <Box

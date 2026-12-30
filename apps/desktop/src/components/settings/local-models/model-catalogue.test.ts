@@ -16,7 +16,6 @@ import {
 import {
   filterModelCatalogue,
   formatModelSize,
-  getModelAcceleration,
   LOCAL_MODEL_CATALOGUE,
   type LocalModelCatalogueEntry,
 } from "./model-catalogue";
@@ -110,49 +109,6 @@ describe("local model catalogue", () => {
     );
     expect(byId("sense-voice").familyLabel).toBe("SenseVoice");
     expect(byId("canary-1b").familyLabel).toBe("NVIDIA Canary");
-  });
-});
-
-describe("getModelAcceleration", () => {
-  it("says a CPU-only family is CPU only even with a GPU selected", () => {
-    for (const gpuSelected of [false, true]) {
-      expect(
-        intl.formatMessage(
-          getModelAcceleration(byId("canary-1b"), {
-            gpuAvailable: true,
-            gpuSelected,
-          }),
-        ),
-      ).toBe("CPU only");
-    }
-  });
-
-  it("describes the Whisper device honestly", () => {
-    const whisper = byId("base");
-    expect(
-      intl.formatMessage(
-        getModelAcceleration(whisper, {
-          gpuAvailable: true,
-          gpuSelected: true,
-        }),
-      ),
-    ).toBe("GPU");
-    expect(
-      intl.formatMessage(
-        getModelAcceleration(whisper, {
-          gpuAvailable: true,
-          gpuSelected: false,
-        }),
-      ),
-    ).toBe("CPU or GPU");
-    expect(
-      intl.formatMessage(
-        getModelAcceleration(whisper, {
-          gpuAvailable: false,
-          gpuSelected: false,
-        }),
-      ),
-    ).toBe("CPU");
   });
 });
 

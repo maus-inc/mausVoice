@@ -4,12 +4,14 @@ import {
   MenuItem,
   Select,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { Cpu, Gpu, MemoryStick } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { LocalSidecarDevice } from "../../../sidecars";
 import type { HardwareSummary as HardwareValues } from "../../../utils/model-recommendation.utils";
+import { visuallyHidden } from "../../../styles/a11y";
 
 const FACT_GLYPH_SIZE = 15;
 
@@ -44,6 +46,15 @@ const HardwareFact = ({
 
 const deviceModeLabel = (device: LocalSidecarDevice): string =>
   device.mode === "gpu" ? "GPU" : "CPU";
+
+/**
+ * The one sentence that explains which families the adapter accelerates. It
+ * lives on the GPU fact rather than on a line of its own, so the header stays
+ * the board's single row of facts.
+ */
+const GpuScopeNote = () => (
+  <FormattedMessage defaultMessage="Whisper can use the GPU. Parakeet, Canary and SenseVoice run on the CPU." />
+);
 
 export type HardwareSummaryProps = {
   summary: HardwareValues | null;
@@ -143,61 +154,95 @@ export const HardwareSummary = ({
                 )}
               </HardwareFact>
             )}
-            <HardwareFact
-              struck={!summary.gpu}
-              icon={
-                <Gpu
-                  size={FACT_GLYPH_SIZE}
-                  strokeWidth={1.9}
-                  aria-hidden="true"
-                />
-              }
+            <Tooltip
+              title={summary.gpu ? <GpuScopeNote /> : ""}
+              placement="top"
             >
-              {summary.gpu ? (
-                summary.gpu.name
-              ) : (
-                <FormattedMessage defaultMessage="No compatible GPU" />
-              )}
-            </HardwareFact>
+              <Stack
+                component="span"
+                sx={{
+                  display: "inline-flex",
+                  minWidth: 0,
+                  maxWidth: 260,
+                  overflow: "hidden",
+                  "& .MuiTypography-root": {
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  },
+                }}
+              >
+                <HardwareFact
+                  struck={!summary.gpu}
+                  icon={
+                    <Gpu
+                      size={FACT_GLYPH_SIZE}
+                      strokeWidth={1.9}
+                      aria-hidden="true"
+                    />
+                  }
+                >
+                  {summary.gpu ? (
+                    summary.gpu.name
+                  ) : (
+                    <FormattedMessage defaultMessage="No compatible GPU" />
+                  )}
+                </HardwareFact>
+              </Stack>
+            </Tooltip>
+            {devices.length > 1 ? (
+              <FormControl size="small" sx={{ flexShrink: 0 }}>
+                <Select
+                  value={device}
+                  onChange={(event) =>
+                    onDeviceChange(String(event.target.value))
+                  }
+                  disabled={devicesLoading}
+                  renderValue={(selected) => {
+                    const chosen = devices.find((item) => item.id === selected);
+                    return chosen ? deviceModeLabel(chosen) : "";
+                  }}
+                  inputProps={{
+                    "aria-label": intl.formatMessage({
+                      defaultMessage: "Processing device",
+                    }),
+                  }}
+                  sx={(theme) => ({
+                    typography: "caption",
+                    fontSize: 13,
+                    color: "text.secondary",
+                    bgcolor: "transparent",
+                    "& .MuiSelect-select": {
+                      py: 0,
+                      pl: 0,
+                      pr: "16px !important",
+                    },
+                    "& .MuiOutlinedInput-notchedOutline": { border: 0 },
+                    "& .MuiSelect-icon": { right: 0, color: "text.secondary" },
+                    // The chip has no border of its own, so focus draws one.
+                    "&.Mui-focused .MuiSelect-select": {
+                      outline: `2px solid ${theme.vars.palette.primary.main}`,
+                      outlineOffset: 2,
+                      borderRadius: 4,
+                    },
+                  })}
+                >
+                  {devices.map((item) => (
+                    <MenuItem key={item.id} value={item.id}>
+                      {`${item.name} (${deviceModeLabel(item)})`}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            ) : null}
+            {summary.gpu ? (
+              <Box component="span" sx={visuallyHidden}>
+                <GpuScopeNote />
+              </Box>
+            ) : null}
           </>
         )}
 
-        {devices.length > 1 && (
-          <FormControl size="small" sx={{ minWidth: 74, flexShrink: 0 }}>
-            <Select
-              value={device}
-              onChange={(event) => onDeviceChange(String(event.target.value))}
-              disabled={devicesLoading}
-              renderValue={(selected) => {
-                const chosen = devices.find((item) => item.id === selected);
-                return chosen ? deviceModeLabel(chosen) : "";
-              }}
-              inputProps={{
-                "aria-label": intl.formatMessage({
-                  defaultMessage: "Processing device",
-                }),
-              }}
-              sx={{
-                typography: "caption",
-                fontSize: 13,
-                bgcolor: "transparent",
-                height: 28,
-                "& .MuiSelect-select": { py: 0.25, pl: 1 },
-                "& .MuiOutlinedInput-notchedOutline": {
-                  borderRadius: 999,
-                  borderColor: "text.disabled",
-                },
-                "& .MuiSelect-icon": { right: 6 },
-              }}
-            >
-              {devices.map((item) => (
-                <MenuItem key={item.id} value={item.id}>
-                  {`${item.name} (${deviceModeLabel(item)})`}
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        )}
         {devicesLoading && devices.length === 0 && (
           <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
             <FormattedMessage defaultMessage="Loading devices..." />
@@ -210,17 +255,6 @@ export const HardwareSummary = ({
         )}
         {trailing}
       </Stack>
-
-      {summary?.gpu && (
-        <Box>
-          <Typography
-            variant="caption"
-            sx={{ color: "text.secondary", fontSize: 13 }}
-          >
-            <FormattedMessage defaultMessage="Whisper can use the GPU. Parakeet, Canary and SenseVoice run on the CPU." />
-          </Typography>
-        </Box>
-      )}
     </Stack>
   );
 };

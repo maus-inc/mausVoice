@@ -1,8 +1,4 @@
-import {
-  defineMessage,
-  type IntlShape,
-  type MessageDescriptor,
-} from "react-intl";
+import { type IntlShape, type MessageDescriptor } from "react-intl";
 import {
   LOCAL_MODEL_META,
   LOCAL_MODEL_SHORT_LABELS,
@@ -129,33 +125,6 @@ export const formatModelSize = (
   size: LocalModelSize,
   intl: IntlShape,
 ): string => `${intl.formatNumber(size.value)} ${size.unit}`;
-
-const ACCELERATION_CPU = defineMessage({ defaultMessage: "CPU" });
-const ACCELERATION_GPU = defineMessage({ defaultMessage: "GPU" });
-const ACCELERATION_CPU_OR_GPU = defineMessage({ defaultMessage: "CPU or GPU" });
-const ACCELERATION_CPU_ONLY = defineMessage({ defaultMessage: "CPU only" });
-
-export type ModelAccelerationContext = {
-  gpuAvailable: boolean;
-  gpuSelected: boolean;
-};
-
-/**
- * How this model executes right now. A family the GPU cannot accelerate says so
- * even when a GPU device is selected, which is the honesty the row exists for.
- */
-export const getModelAcceleration = (
-  entry: LocalModelCatalogueEntry,
-  { gpuAvailable, gpuSelected }: ModelAccelerationContext,
-): MessageDescriptor => {
-  if (!entry.supportsGpu) {
-    return ACCELERATION_CPU_ONLY;
-  }
-  if (gpuSelected) {
-    return ACCELERATION_GPU;
-  }
-  return gpuAvailable ? ACCELERATION_CPU_OR_GPU : ACCELERATION_CPU;
-};
 
 /**
  * Matches the query against every fact a row can state: the name and purpose it

@@ -29,6 +29,7 @@ describe("getDeviceModelTier", () => {
   it("lowers the tier for small-RAM machines and raises it with a GPU", () => {
     expect(getDeviceModelTier(caps(3))).toBe(0);
     expect(getDeviceModelTier(caps(6))).toBe(1);
+    expect(getDeviceModelTier(caps(8))).toBe(1);
     expect(getDeviceModelTier(caps(12))).toBe(2);
     expect(getDeviceModelTier(caps(32))).toBe(3);
     expect(getDeviceModelTier(caps(3, true))).toBe(1);
@@ -52,6 +53,20 @@ describe("getModelFit", () => {
   it("allows large with a GPU on an 8GB machine (one-tier relax)", () => {
     const fit = getModelFit(caps(8, true), "large");
     expect(fit.level === "acceptable" || fit.level === "caution").toBe(true);
+  });
+
+  it("warns about turbo and refuses large on the 8 GB board machine", () => {
+    // The design board draws this machine: 8 GB, four cores, no GPU. Turbo
+    // carries the amber warning and large the red one.
+    const board = caps(8);
+    expect(getModelFit(board, "turbo")).toEqual({
+      level: "caution",
+      tierGap: -1,
+    });
+    expect(getModelFit(board, "large").level).toBe("discouraged");
+    expect(getModelFit(board, "medium").level).toBe("caution");
+    expect(getModelFit(board, "base").level).toBe("recommended");
+    expect(getModelFit(board, "small").level).toBe("acceptable");
   });
 
   it("does not relax an ONNX model's fit on a GPU machine", () => {
@@ -85,7 +100,8 @@ describe("getModelFit", () => {
 describe("getRecommendedModel", () => {
   it("picks base on constrained machines and turbo/large on strong ones", () => {
     expect(getRecommendedModel(caps(3))).toBe("base");
-    expect(getRecommendedModel(caps(6))).toBe("small");
+    expect(getRecommendedModel(caps(6))).toBe("base");
+    expect(getRecommendedModel(caps(8))).toBe("base");
     expect(getRecommendedModel(caps(12))).toBe("medium");
     expect(getRecommendedModel(caps(32))).toBe("turbo");
     expect(getRecommendedModel(caps(32, true))).toBe("large");
@@ -95,6 +111,7 @@ describe("getRecommendedModel", () => {
     for (const machine of [
       caps(3),
       caps(6),
+      caps(8),
       caps(12),
       caps(32),
       caps(32, true),

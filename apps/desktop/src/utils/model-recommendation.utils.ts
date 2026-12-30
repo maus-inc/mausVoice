@@ -28,7 +28,9 @@ const MODEL_TIER: Record<LocalWhisperModel, number> = {
   small: 1,
   medium: 2,
   turbo: 2,
-  "canary-1b": 2,
+  // 1.03 GB sits between small (0.49 GB) and medium (1.53 GB), and the board
+  // draws it beside the Whisper sizes it costs the same as, not beside turbo.
+  "canary-1b": 1,
   "sense-voice": 1,
   large: 3,
 };
@@ -48,13 +50,18 @@ const hasUsableGpu = (capabilities: SystemCapabilities | null): boolean =>
  * Highest model tier the device can run from RAM alone: 0 =
  * tiny/base/parakeet-ctc, 1 = small/parakeet-tdt, 2 = medium/turbo/canary, 3 =
  * large.
+ *
+ * A tier needs roughly twice its model size free once the OS, the app and the
+ * transcription buffers are resident. Medium, turbo and Canary load 1.0 to
+ * 1.7 GB, which is why they ask for 12 GB rather than 8: an 8 GB machine can
+ * start one, but not reliably under load. Large loads 3.1 GB and asks for 16.
  */
 const getRamModelTier = (capabilities: SystemCapabilities | null): number => {
   const ramGb = capabilities?.ramGb ?? 0;
   if (ramGb < 4) {
     return 0;
   }
-  if (ramGb < 8) {
+  if (ramGb < 12) {
     return 1;
   }
   if (ramGb < 16) {
@@ -119,8 +126,10 @@ export const getRecommendedModel = (
   switch (deviceTier) {
     case 0:
       return "base";
+    // Base rather than small: at 8 GB the catalogue warns about every model
+    // from medium up, and base is the largest one that fits with headroom.
     case 1:
-      return "small";
+      return "base";
     case 2:
       return "medium";
     default:

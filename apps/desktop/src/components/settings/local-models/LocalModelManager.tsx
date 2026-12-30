@@ -145,7 +145,7 @@ const ModelCatalogueList = ({
   actions: ModelActions;
 }) => (
   <Stack
-    spacing="8px"
+    spacing="7px"
     sx={{ width: "100%", minWidth: 0, px: compact ? 0 : "38px" }}
   >
     {entries.map((entry) => {

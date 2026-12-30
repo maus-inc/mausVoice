@@ -10,21 +10,23 @@ One searchable list of every local transcription model. Each row states what the
 
 ## Visual tokens
 
-| Element             | Value                                                                                     |
-| ------------------- | ----------------------------------------------------------------------------------------- |
-| Dialog width        | 860 px paper, 24 px content padding                                                       |
-| Heading             | `h5` "Models", 600 weight, search field 280 px to its right                               |
-| Device row          | `caption` facts (RAM, cores, GPU) plus the device select and the "Available models" count |
-| Row radius          | theme shape 14 (`borderRadius: 1`)                                                        |
-| Row gap             | 10 px (`Stack spacing 1.25`)                                                              |
-| Row padding         | 16 px horizontal, 10 to 14 px vertical                                                    |
-| Identity mark       | 28 px family mark (NVIDIA eye, OpenAI swirl)                                              |
-| Identity            | name 15 px 600, description `caption`, state line `caption` with tabular numerals         |
-| Comparative columns | Speed and Accuracy, 56 px each, label over a six-segment bar of 5x10 px steps             |
-| Control column      | 216 px fixed, 76 px size slot, 32 px pill actions                                         |
-| Pill actions        | `borderRadius: 999`, 13 px 600 label, contained for the primary action                    |
+Measured from the design board at 712 px row width. The shipped row is 714 px at the 860 px dialog, so every column below lands within 2 px of the board.
 
-The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row. The comparative columns are hidden by a container query below 700 px, which is what keeps a narrow onboarding card readable.
+| Element             | Value                                                                                                                              |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Dialog width        | 860 px paper, 40 px content padding, 38 px list inset                                                                              |
+| Heading             | `h5` "Models", 600 weight, search field 300 px to its right                                                                        |
+| Device row          | `caption` facts (RAM, cores, GPU) plus the device chip and the "Available models" count                                            |
+| Row radius          | `borderRadius: 999`, 58 px tall, 1 px border                                                                                       |
+| Row gap             | 7 px                                                                                                                               |
+| Row padding         | 15 px horizontal, 8 px vertical                                                                                                    |
+| Identity mark       | 26 px family mark, 9 px before the name (Whisper swirl, NVIDIA eye, Qwen mark)                                                     |
+| Identity            | name 19 px 600, description `caption`                                                                                              |
+| Comparative columns | 197 px: "Speed" label 34 px right-aligned, 9 px gap, 34 px six-step bar, 19 px, then a 58 px "Accuracy" label with its gap and bar |
+| Control column      | 140 px fixed: 58 px size slot, 8 px gap, 74 px action pill                                                                         |
+| Pill actions        | `borderRadius: 999`, 12.5 px 600 label, 28 px tall, contained for the primary action                                               |
+
+The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 74 px so the columns do not shift while the sidecar reports. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 660 px, which is what keeps a narrow onboarding card readable.
 
 ## Motion
 
@@ -34,10 +36,10 @@ Rows crossfade their border on selection through `cssTransition`. The progress r
 
 | State            | Identity                                                     | Control                                                     |
 | ---------------- | ------------------------------------------------------------ | ----------------------------------------------------------- |
-| not installed    | name, description, acceleration · runtime · languages        | size, Download                                              |
-| downloading      | status "Downloading...", bytes in place of the facts         | ring with percent, Pause, Cancel                            |
-| paused           | status "Paused" in warning ink, bytes                        | ring in warning ink, Resume, Cancel                         |
-| verifying        | status "Checking the download...", facts                     | indeterminate ring                                          |
+| not installed    | name, description                                            | size, Download                                              |
+| downloading      | name, description                                            | ring with percent, Pause, Cancel                            |
+| paused           | name, description                                            | ring in warning ink, Resume, Cancel                         |
+| verifying        | name, description                                            | indeterminate ring                                          |
 | ready, selected  | check after the name, outline on the row                     | size, Delete                                                |
 | ready, installed | status "Downloaded"                                          | size, Delete                                                |
 | unchecked        | status "Not checked yet."                                    | size, Delete                                                |
@@ -53,4 +55,4 @@ The select control is a native `button` labelled "Use {model}". Icon-only marks 
 
 ## Live-spec mapping
 
-Row radius and row gap are patch-only, because both come from the shared theme and the manager's stack. The six scale steps are patch-only by design: the ranking comes from each model's documented strengths, so the scale is documentation rather than a measurement.
+The row gap is patch-only because it comes from the manager's stack. The six scale steps are patch-only by design: the ranking comes from each model's documented strengths, so the scale is documentation rather than a measurement. Row radius follows the theme shape through `borderRadius: 1`.

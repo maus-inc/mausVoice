@@ -22,6 +22,27 @@ const NvidiaMark = (props: SVGProps<SVGSVGElement>) => (
   </svg>
 );
 
+/**
+ * `qwen.svg`, the Qwen mark.
+ *
+ * SenseVoice is published by Alibaba's QwenAudio group, and the project has no
+ * logo of its own: its README carries architecture diagrams, not artwork. The
+ * Qwen mark is the family's published identity, the same way the NVIDIA eye
+ * stands for both Canary and Parakeet. Artwork: `qwen` from the `simple-icons`
+ * collection (CC0 1.0), vendored for the same reason as the NVIDIA glyph.
+ */
+const QwenMark = (props: SVGProps<SVGSVGElement>) => (
+  <svg
+    aria-hidden
+    focusable="false"
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    {...props}
+  >
+    <path d="M19.92 2.826h-5.906c0-.251-.065-.503-.195-.727l-.791-1.37A1.454 1.454 0 0 0 11.768 0h-1.58a1.454 1.454 0 0 0-1.26.727L6.506 4.92a1.454 1.454 0 0 0 0 1.455l.791 1.37a1.454 1.454 0 0 0 1.26.727h11.361a1.454 1.454 0 0 0 1.26-.727l.791-1.37a1.454 1.454 0 0 0 0-1.455l-.791-1.37a1.454 1.454 0 0 0-1.26-.727ZM.398 9.906l2.952 5.115a1.454 1.454 0 0 0-.533.533l-.791 1.37a1.454 1.454 0 0 0 0 1.455l.791 1.37a1.454 1.454 0 0 0 1.26.727h4.84a1.454 1.454 0 0 0 1.26-.727l.791-1.37a1.454 1.454 0 0 0 0-1.455L5.287 7.085a1.454 1.454 0 0 0-1.26-.727h-1.58a1.454 1.454 0 0 0-1.26.727l-.791 1.37a1.454 1.454 0 0 0 0 1.455Zm15.894 13.368 2.952-5.115c.218.126.467.195.727.195h1.58a1.454 1.454 0 0 0 1.26-.727l.791-1.37a1.454 1.454 0 0 0 0-1.455L21.18 10.61a1.454 1.454 0 0 0-1.26-.727h-1.58a1.454 1.454 0 0 0-1.26.727l-5.681 9.839a1.454 1.454 0 0 0 0 1.455l.791 1.37a1.454 1.454 0 0 0 1.26.726h1.58a1.454 1.454 0 0 0 1.26-.726Z" />
+  </svg>
+);
+
 /** The publisher mark for a family, or `null` where none is verifiable. */
 const FAMILY_MARK: Record<
   LocalModelFamily,
@@ -32,11 +53,7 @@ const FAMILY_MARK: Record<
   whisper: PROVIDER_LOGOS.openai,
   parakeet: NvidiaMark,
   canary: NvidiaMark,
-  // Alibaba's FunAudioLLM publishes no vector mark this project could verify
-  // for SenseVoice. The row keeps its name as the only identifier, the same
-  // rule the provider logos follow, and the slot stays reserved so the model
-  // names still share one left edge.
-  sensevoice: null,
+  sensevoice: QwenMark,
 };
 
 /**

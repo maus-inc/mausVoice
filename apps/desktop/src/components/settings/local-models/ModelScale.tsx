@@ -5,13 +5,24 @@ import type { ModelScaleStep } from "./model-catalogue";
 /** The number of steps a scale draws, and therefore its maximum value. */
 const SCALE_STEPS = 6;
 
-/** Fixed so the two columns line up down the whole catalogue. */
-const SCALE_WIDTH = 98;
+/** One step, and the gap between steps, exactly as the board draws them. */
+const STEP_WIDTH = 4;
+const STEP_GAP = 2;
+const BAR_WIDTH = SCALE_STEPS * STEP_WIDTH + (SCALE_STEPS - 1) * STEP_GAP;
+
+/** The label sits this far from its own bar, right-aligned against it. */
+const LABEL_GAP = 9;
 
 export type ModelScaleProps = {
   /** Already-translated label, for example "Speed". */
   label: string;
   value: ModelScaleStep;
+  /**
+   * Width of the label slot, measured from the board: 34 for "Speed", 58 for
+   * "Accuracy". Fixing it keeps the bars at one x down the whole catalogue
+   * even when a translation is longer than the English word.
+   */
+  labelWidth: number;
   /** Spoken explanation of the scale, shared by both columns of a row. */
   description: string;
 };
@@ -25,15 +36,24 @@ export type ModelScaleProps = {
  * description states, and the tooltip says so. Filled steps use the scheme's
  * ink and empty steps its hairline, so the reading never depends on hue.
  */
-export const ModelScale = ({ label, value, description }: ModelScaleProps) => {
+export const ModelScale = ({
+  label,
+  value,
+  labelWidth,
+  description,
+}: ModelScaleProps) => {
   const intl = useIntl();
 
   return (
     <Tooltip title={description} placement="top">
       <Stack
         direction="row"
-        spacing="8px"
-        sx={{ width: SCALE_WIDTH, flexShrink: 0, cursor: "help" }}
+        spacing={`${LABEL_GAP}px`}
+        sx={{
+          width: labelWidth + LABEL_GAP + BAR_WIDTH,
+          flexShrink: 0,
+          cursor: "help",
+        }}
         role="img"
         aria-label={intl.formatMessage(
           { defaultMessage: "{label}: {value} of {max}. {description}" },
@@ -43,16 +63,19 @@ export const ModelScale = ({ label, value, description }: ModelScaleProps) => {
         <Typography
           variant="caption"
           sx={{
+            width: labelWidth,
+            flexShrink: 0,
             color: "text.secondary",
             whiteSpace: "nowrap",
             lineHeight: "12px",
+            textAlign: "right",
           }}
         >
           {label}
         </Typography>
         <Stack
           direction="row"
-          spacing="2px"
+          spacing={`${STEP_GAP}px`}
           aria-hidden="true"
           sx={{ alignItems: "center", height: 12 }}
         >
@@ -60,7 +83,7 @@ export const ModelScale = ({ label, value, description }: ModelScaleProps) => {
             <Box
               key={index}
               sx={{
-                width: 4,
+                width: STEP_WIDTH,
                 height: 12,
                 borderRadius: 0.5,
                 bgcolor: index < value ? "text.primary" : "divider",

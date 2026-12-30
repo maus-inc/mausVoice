@@ -44,7 +44,7 @@ import { ModelScale } from "./ModelScale";
  * scales and the action button sit at one x down the whole catalogue.
  */
 const ROW_MARK_SIZE = 26;
-const ROW_HEIGHT = 60;
+const ROW_HEIGHT = 58;
 const ACTION_HEIGHT = 28;
 /**
  * The state or size column, at the width the boards give it. Every word the
@@ -52,20 +52,41 @@ const ACTION_HEIGHT = 28;
  * action button on the board's x instead of a slot sized for the longest
  * sentence the backend could produce.
  */
-const SIZE_SLOT_WIDTH = 66;
-const COMPARISON_COLUMN_WIDTH = 204;
-/** Fixed so the size and the action button land at one x on every row. */
-const CONTROLS_COLUMN_WIDTH = 156;
-const ROW_COLUMN_GAP = "5px";
+const SIZE_SLOT_WIDTH = 58;
+/** The space between the size and the action button inside the control column. */
+const CONTROLS_GAP = 8;
+/** The board's pill width, and the width a row reserves while it has no action. */
+const ACTION_PILL_WIDTH = 74;
+/** 58 size slot + 8 gap + 74 pill, the board's control column. */
+const CONTROLS_COLUMN_WIDTH =
+  SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_PILL_WIDTH;
+/**
+ * The two scales, measured from the board: a 34 px "Speed" label, a 9 px gap,
+ * a 34 px bar, 19 px between the columns, then a 58 px "Accuracy" label, its
+ * gap and its bar.
+ */
+const SPEED_LABEL_WIDTH = 34;
+const ACCURACY_LABEL_WIDTH = 58;
+const SCALES_GAP = 19;
+const COMPARISON_COLUMN_WIDTH =
+  SPEED_LABEL_WIDTH + 9 + 34 + SCALES_GAP + ACCURACY_LABEL_WIDTH + 9 + 34;
+/**
+ * The board leaves 23 px between the accuracy bar and the size column. The grid
+ * gap supplies 9 of it and the comparison cell carries the rest, so the two
+ * gaps can differ without a second grid.
+ */
+const COMPARISON_TRAILING_GAP = 14;
+const ROW_COLUMN_GAP = "9px";
+const ROW_PADDING_X = "15px";
 const ICON_BUTTON_SIZE = 26;
 
 /** The pill every row action uses, so the four states cannot drift apart. */
 const actionPillSx = {
   borderRadius: 999,
-  minWidth: 81,
-  px: "8px",
+  minWidth: ACTION_PILL_WIDTH,
+  px: "6px",
   height: ACTION_HEIGHT,
-  fontSize: 13,
+  fontSize: 12.5,
   fontWeight: 600,
   lineHeight: 1,
   textTransform: "none",
@@ -650,8 +671,8 @@ const rowFrameSx = (emphasised: boolean, compact: boolean) => (t: Theme) => ({
   borderRadius: 999,
   minHeight: compact ? 0 : ROW_HEIGHT,
   containerType: "inline-size" as const,
-  px: "9px",
-  py: "8px",
+  px: ROW_PADDING_X,
+  py: "7px",
   transition: cssTransition("border-color"),
   "&:hover": { borderColor: "text.disabled" },
   ...(emphasised ? selectedOutlineSx(t) : null),
@@ -670,10 +691,11 @@ const ModelRowScales = ({ entry }: { entry: LocalModelCatalogueEntry }) => {
   return (
     <Stack
       direction="row"
-      spacing={1}
+      spacing={`${SCALES_GAP}px`}
       sx={{
         alignItems: "center",
         flexShrink: 0,
+        pr: `${COMPARISON_TRAILING_GAP}px`,
         display: "none",
         "@container (min-width: 660px)": { display: "flex" },
       }}
@@ -681,11 +703,13 @@ const ModelRowScales = ({ entry }: { entry: LocalModelCatalogueEntry }) => {
       <ModelScale
         label={intl.formatMessage({ defaultMessage: "Speed" })}
         value={entry.speed}
+        labelWidth={SPEED_LABEL_WIDTH}
         description={description}
       />
       <ModelScale
         label={intl.formatMessage({ defaultMessage: "Accuracy" })}
         value={entry.accuracy}
+        labelWidth={ACCURACY_LABEL_WIDTH}
         description={description}
       />
     </Stack>
@@ -710,20 +734,23 @@ const ModelRowControls = ({
   // Only a model that is not on disk prints its size. Every other row prints a
   // state, and a transfer prints the percentage in its own pill.
   const showSize = state === null && presentation.kind === "not-installed";
+  // A row that has nothing to do yet still reserves the pill's width, so the
+  // size column and everything left of it keeps one x down the catalogue.
+  const hasActions = actions !== null && actions !== undefined;
 
   return (
     <Stack
       direction="row"
       sx={{
         alignItems: "center",
-        justifyContent: "space-between",
+        justifyContent: "flex-end",
         flexShrink: 0,
-        gap: "10px",
+        gap: `${CONTROLS_GAP}px`,
       }}
     >
       <Stack
         direction="row"
-        spacing="5px"
+        spacing="4px"
         sx={{
           alignItems: "center",
           justifyContent: "flex-end",
@@ -737,26 +764,34 @@ const ModelRowControls = ({
       >
         <Typography
           component="span"
-          sx={{ fontSize: 11.5, lineHeight: 1, color: "inherit" }}
+          sx={{ fontSize: 11, lineHeight: 1, color: "inherit" }}
         >
           {state}
         </Typography>
         {showSize && (
           <>
-            <Download size={16} strokeWidth={1.9} aria-hidden="true" />
-            <Typography component="span" sx={{ fontSize: 12, lineHeight: 1 }}>
+            <Download size={15} strokeWidth={1.9} aria-hidden="true" />
+            <Typography component="span" sx={{ fontSize: 11.5, lineHeight: 1 }}>
               {formatModelSize(entry.size, intl)}
             </Typography>
           </>
         )}
       </Stack>
-      <Stack
-        direction="row"
-        spacing="2px"
-        sx={{ alignItems: "center", justifyContent: "flex-end", minWidth: 0 }}
-      >
-        {actions}
-      </Stack>
+      {hasActions ? (
+        <Stack
+          direction="row"
+          spacing="2px"
+          sx={{
+            alignItems: "center",
+            justifyContent: "flex-end",
+            minWidth: 0,
+          }}
+        >
+          {actions}
+        </Stack>
+      ) : (
+        <Box sx={{ width: ACTION_PILL_WIDTH, flexShrink: 0 }} />
+      )}
     </Stack>
   );
 };
@@ -805,7 +840,7 @@ const ModelRowContent = ({
           ? null
           : {
               "@container (min-width: 660px)": {
-                gridTemplateColumns: `${ROW_MARK_SIZE}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH}px ${CONTROLS_COLUMN_WIDTH}px`,
+                gridTemplateColumns: `${ROW_MARK_SIZE}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH + COMPARISON_TRAILING_GAP}px ${CONTROLS_COLUMN_WIDTH}px`,
               },
             }),
       }}
