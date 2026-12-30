@@ -116,6 +116,22 @@ describe("ui-lint overlay layer guardrails", () => {
     }
   });
 
+  it("reads a layer at its value, not as a run of digits", () => {
+    expect(scanSourceText("components/demo.tsx", "zIndex: 1_400")).toEqual([
+      "components/demo.tsx: raw overlay layer 1_400, name a rung in styles/layers.ts",
+    ]);
+    expect(scanSourceText("components/demo.tsx", "zIndex: 1e3")).toEqual([
+      "components/demo.tsx: raw overlay layer 1e3, name a rung in styles/layers.ts",
+    ]);
+    expect(scanSourceText("components/demo.tsx", "zIndex: 999")).toEqual([]);
+    expect(scanSourceText("components/demo.tsx", "zIndex: 1000")).toEqual([
+      "components/demo.tsx: raw overlay layer 1000, name a rung in styles/layers.ts",
+    ]);
+    expect(
+      scanSourceText("components/demo.tsx", "zIndex: LAYERS.popover"),
+    ).toEqual([]);
+  });
+
   it("leaves in-page stacking and named rungs alone", () => {
     expect(scanSourceText("components/demo.tsx", "sx={{ zIndex: 3 }}")).toEqual(
       [],

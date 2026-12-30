@@ -171,7 +171,13 @@ export function scanLocaleCatalog(localeLabel, messages) {
 
 // The key and the value are each optionally quoted, because `zIndex: "1400"`,
 // `"zIndex": 1400` and `"z-index": "1400"` all reach the DOM as a raw layer.
-const RAW_OVERLAY_LAYER = /["']?z-?index["']?\s*:\s*["']?(\d{3,})/gi;
+// The value is a whole numeric literal, so `1_400` and `1e3` are read at their
+// value rather than skipped for not being a run of digits.
+const NUMERIC_LITERAL = String.raw`\d[\d_]*(?:\.\d[\d_]*)?(?:e[+-]?\d+)?`;
+const RAW_OVERLAY_LAYER = new RegExp(
+  String.raw`["']?z-?index["']?\s*:\s*["']?(${NUMERIC_LITERAL})`,
+  "gi",
+);
 const LEGACY_BLUE = /#1b8af8|#3198ff|#1a7cd4|#2787e6/i;
 
 // 1000 is the floor of the floating-surface band, and every layer there decides
@@ -181,7 +187,7 @@ function scanOverlayLayers(rel, text) {
   if (rel === "styles/layers.ts" || allowRawOverlayLayer.has(rel)) return [];
   const issues = [];
   for (const [, value] of text.matchAll(RAW_OVERLAY_LAYER)) {
-    if (Number(value) >= 1000) {
+    if (Number(value.replace(/_/g, "")) >= 1000) {
       issues.push(
         `${rel}: raw overlay layer ${value}, name a rung in styles/layers.ts`,
       );
