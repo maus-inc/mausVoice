@@ -131,19 +131,22 @@ const splitProtectedSegments = (
       continue;
     }
 
-    const table = readTableBlock(lines, lineIndex);
-    if (table) {
-      flushProse();
-      lineBlocks.push({ protected: true, text: table.text });
-      lineIndex = table.nextIndex;
-      continue;
-    }
-
+    // Indented code is read first because a four-space indent is code before it is
+    // anything else. A quoted table sitting inside a code block passed the table
+    // test on its own markers, split the block, and exposed the line below it.
     const indented = readIndentedCodeBlock(lines, lineIndex, proseLines);
     if (indented) {
       flushProse();
       lineBlocks.push({ protected: true, text: indented.text });
       lineIndex = indented.nextIndex;
+      continue;
+    }
+
+    const table = readTableBlock(lines, lineIndex);
+    if (table) {
+      flushProse();
+      lineBlocks.push({ protected: true, text: table.text });
+      lineIndex = table.nextIndex;
       continue;
     }
 
@@ -266,6 +269,10 @@ const readTableBlock = (
   const line = lines[startIndex];
   const delimiter = lines[startIndex + 1] ?? "";
   if (carriesListMarker(delimiter)) return null;
+  // GFM builds a table inside one container. A delimiter that opens a blockquote
+  // the header does not belong to starts a new block, and stripping its marker
+  // would pair two rows no renderer draws as a table.
+  if (quoteDepth(delimiter) !== quoteDepth(line)) return null;
   const header = withoutBlockMarkers(line);
   const delimiterCells = withoutBlockMarkers(delimiter);
   if (
@@ -286,6 +293,9 @@ const readTableBlock = (
   while (
     nextIndex < lines.length &&
     quoteDepth(lines[nextIndex]) === containerDepth &&
+    // A row that opens a list is a block of its own. GFM ends the table there,
+    // because a cell cannot hold a block-level structure.
+    !carriesListMarker(lines[nextIndex]) &&
     isMarkdownTableRow(lines[nextIndex])
   ) {
     tableLines.push(lines[nextIndex]);
@@ -325,8 +335,15 @@ const isEscapedAt = (text: string, index: number): boolean => {
 
 // A cell may hold an escaped pipe, so `| a \| b | c |` is a two-cell row. A
 // plain split counts three and then rejects a table GFM does render.
+// Markdown's own boundary spacing is a space, a tab, and the CR a CRLF split
+// leaves behind. `String.trim` also strips a non-breaking space, which is cell
+// content: a header opening on one then loses a cell and no longer matches its
+// delimiter.
+const trimMarkdownSpacing = (line: string): string =>
+  line.replace(/^[ \t]+/, "").replace(/[ \t\r]+$/, "");
+
 const tableCells = (line: string): string[] => {
-  let body = line.trim();
+  let body = trimMarkdownSpacing(line);
   const opensWithPipe = body.startsWith("|");
   if (opensWithPipe) body = body.slice(1);
   let closesWithPipe = false;

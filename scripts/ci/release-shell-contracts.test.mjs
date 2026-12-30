@@ -99,15 +99,30 @@ const expandWorkflowVars = (value, workflowText = "") => {
   return out.replace(/^\.\//, "").replace(/\/+$/, "");
 };
 
-// The `env:` a step can see is the one its own job declares. Reading every indented
-// uppercase key in the file let an unrelated job's `env` entry or a `with:` input decide
-// what `$CHECKOUT` resolves to, which silently changed which step counted as scanning the
-// checkout. The job is found by the step's name, and its block is what gets parsed.
+// The `env:` a step can see is the workflow-level table overlaid by its own job's.
+// Reading every indented uppercase key in the file let an unrelated job's `env` entry or a
+// `with:` input decide what `$CHECKOUT` resolves to, which silently changed which step
+// counted as scanning the checkout. The job is found by a whole-line match on the step's
+// name, because `includes("- name: Scan")` also matched `- name: Scan the checkout` and
+// handed back the wrong job's table.
+const namesStep = (body, stepName) =>
+  body.split("\n").some((line) => {
+    const named = /^\s*-\s+name:\s*(.*?)\s*$/.exec(line);
+    return named?.[1] === stepName;
+  });
+
 const jobEnvForStep = (workflowText, stepName) => {
   const job = jobBlocks(workflowText).find((entry) =>
-    entry.body.includes(`- name: ${stepName}`),
+    namesStep(entry.body, stepName),
   );
-  return job?.body ?? "";
+  if (!job) return "";
+  // Workflow-level keys come first, so a job-level entry of the same name wins when the
+  // table is built by `expandWorkflowVars`.
+  const jobsAt = workflowText
+    .split("\n")
+    .findIndex((line) => /^jobs:\s*$/.test(line));
+  const workflowEnv = workflowText.split("\n").slice(0, jobsAt).join("\n");
+  return `${workflowEnv}\n${job.body}`;
 };
 
 // A `gitleaks detect` line that only asks for help. Hoisted to module scope so the test
@@ -292,7 +307,10 @@ const startStep = (head) => ({
 
 // The block form of a step key, `run: |` or `with:`, as the field it fills.
 const blockField = (line) => {
-  const run = line.match(/^(\s*)run:\s*\|/);
+  // `>` and `|-`/`>+` are block scalars too. Matching only `|` left `run: >-` to the
+  // inline branch, which recorded the marker itself as the body and dropped the script
+  // written under it, so a step before the verdict was checked against `>-` instead.
+  const run = line.match(/^(\s*)run:\s*[|>]/);
   if (run) return { field: "run", indent: run[1].length };
   const inputs = line.match(/^(\s*)with:\s*$/);
   if (inputs) return { field: "inputs", indent: inputs[1].length };
@@ -322,7 +340,11 @@ const extractSteps = (workflowText) => {
     if (
       stepsKeyIndent !== null &&
       line.trim() !== "" &&
-      indent <= stepsKeyIndent
+      // YAML allows a sequence at its key's own column, so `steps:` followed by
+      // `- id: a` at the same indent is still that key's list. A sibling key at the
+      // same indent is not, and ends the block.
+      (indent < stepsKeyIndent ||
+        (indent === stepsKeyIndent && !/^\s*-\s/.test(line)))
     ) {
       stepsKeyIndent = null;
       stepsItemIndent = null;
@@ -453,7 +475,9 @@ function assertJobDeclaresReleaseEnvironment(workflowText, jobName) {
 // `permissions:` followed by `env:` passed the check it was meant to fail.
 const permissionScopeLines = (jobBody) => {
   const lines = jobBody.split("\n");
-  const start = lines.findIndex((line) => /^ {4}permissions:\s*$/.test(line));
+  const start = lines.findIndex((line) =>
+    /^ {4}permissions:\s*(?:#.*)?$/.test(line),
+  );
   if (start === -1) return [];
   const scopes = [];
   for (const line of lines.slice(start + 1)) {
@@ -506,7 +530,7 @@ function assertEveryJobDeclaresPermissions(workflowText, label) {
   const emptyValue = jobs
     .filter(
       (job) =>
-        /^ {4}permissions:\s*$/m.test(job.body) &&
+        /^ {4}permissions:\s*(?:#.*)?$/m.test(job.body) &&
         !permissionScopeLines(job.body).some((line) =>
           /^\s{6}\S+: \S+/.test(line),
         ),
@@ -830,6 +854,43 @@ describe("release workflow shell contracts", () => {
     assert.equal(next.if, "always()");
     assert.equal(next.workingDirectory, "scan-target");
     assert.deepEqual(next.run, ["echo second"]);
+  });
+
+  it("reads a run body written as a folded block scalar", () => {
+    const steps = extractSteps(
+      [
+        "jobs:",
+        "  scan:",
+        "    steps:",
+        "      - name: pre",
+        "        run: >-",
+        "          ./evil.sh",
+        "",
+      ].join("\n"),
+    );
+    // Matching only `run: |` left the folded form to the inline branch, which recorded
+    // the marker `>-` as the body and dropped the script under it, so a step ahead of
+    // the verdict was checked against a marker instead of its code.
+    assert.equal(steps.length, 1);
+    assert.ok(steps[0].run.join("\n").includes("./evil.sh"));
+    assert.ok(!steps[0].run.includes(">-"), "the marker is not the body");
+  });
+
+  it("keeps a steps list written at the key's own indent", () => {
+    const steps = extractSteps(
+      [
+        "jobs:",
+        "  scan:",
+        "    steps:",
+        "    - id: a",
+        "      run: ./evil.sh",
+        "",
+      ].join("\n"),
+    );
+    // YAML allows the sequence at its key's column. Ending the scope on `indent <=
+    // stepsKeyIndent` dropped this step from every ordering assertion.
+    assert.equal(steps.length, 1);
+    assert.ok(steps[0].run.join("\n").includes("./evil.sh"));
   });
 
   it("treats a pre-verdict script path as the hazard whatever launches it", () => {
@@ -2546,6 +2607,26 @@ describe("release workflow shell contracts", () => {
     );
   });
 
+  it("rejects a bare permissions key that carries a trailing comment", () => {
+    const workflow = [
+      "name: synthetic",
+      "on: [push]",
+      "jobs:",
+      "  bare:",
+      "    runs-on: ubuntu-latest",
+      "    permissions: # none",
+      "    steps:",
+      "      - run: echo hi",
+      "",
+    ].join("\n");
+    // A trailing comment is legal YAML and says nothing about the grant, so the key is
+    // still bare and the job still grants nothing.
+    assert.throws(
+      () => assertEveryJobDeclaresPermissions(workflow, "commented.yml"),
+      /grants nothing/,
+    );
+  });
+
   it("builds both channels through one manifest step", () => {
     const builders = extractSteps(release).filter((step) =>
       step.run
@@ -3051,6 +3132,39 @@ describe("the workflow parser sees what the guards depend on", () => {
       jobEnvForStep(workflow, "Absent"),
       "",
       "a step this file cannot place resolves nothing rather than guessing",
+    );
+  });
+
+  it("resolves a workflow-level env entry and matches the step name exactly", () => {
+    const workflow = [
+      "env:",
+      "  CHECKOUT: .",
+      "jobs:",
+      "  one:",
+      "    steps:",
+      "      - name: Scan",
+      "        run: echo scan",
+      "  two:",
+      "    env:",
+      "      CHECKOUT: elsewhere",
+      "    steps:",
+      "      - name: Scan the checkout",
+      "        run: echo scan",
+      "",
+    ].join("\n");
+    // A workflow-level declaration is in scope for every step, and the job's own entry
+    // overrides it. `includes("- name: Scan")` also matched the longer name and handed
+    // back the wrong job's table.
+    assert.equal(
+      expandWorkflowVars("$CHECKOUT", jobEnvForStep(workflow, "Scan")),
+      ".",
+    );
+    assert.equal(
+      expandWorkflowVars(
+        "$CHECKOUT",
+        jobEnvForStep(workflow, "Scan the checkout"),
+      ),
+      "elsewhere",
     );
   });
 

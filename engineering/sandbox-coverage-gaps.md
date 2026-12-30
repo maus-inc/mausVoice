@@ -490,11 +490,15 @@ from the upstream dist into `/tmp`, unpack the `vendor/sandbox-toolchain` branch
 dependencies at it.
 
 ```bash
-# toolchain
+# Toolchain. The download and the unpacked archive stay under /tmp, because `--prefix`
+# moves only the installation destination and a reader who starts at the repository root
+# would otherwise write both into the checkout.
+mkdir -p /tmp/rust-dist && cd /tmp/rust-dist
 curl -fsSLO https://static.rust-lang.org/dist/rust-1.97.0-x86_64-unknown-linux-gnu.tar.xz
 tar -xf rust-1.97.0-x86_64-unknown-linux-gnu.tar.xz
 ./rust-1.97.0-x86_64-unknown-linux-gnu/install.sh --prefix=/tmp/rust197 \
   --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu,rustfmt-preview,clippy-preview
+cd -
 
 # GTK, WebKit and PulseAudio headers and libraries. The payload is unpacked at /tmp/vend,
 # never inside the checkout, so every path below reads from there: V names the payload root

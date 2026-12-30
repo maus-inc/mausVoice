@@ -278,6 +278,65 @@ describe("a single-column table", () => {
   });
 });
 
+describe("indented code that looks like a quoted table", () => {
+  it("keeps the whole code block, including the line below the rows", () => {
+    // A four-space indent is code before it is a table, so the block stays whole and
+    // the line after the pipe rows is never scrubbed.
+    const code = [
+      "    > | A | B |",
+      "    > | --- | --- |",
+      "    unlock()",
+    ].join("\n");
+    const result = humanizeScrub(code);
+    expect(result).not.toContain("enable()");
+    expect(result).toContain("    > | --- | --- |\n    unlock()");
+  });
+});
+
+describe("a header and delimiter in different containers", () => {
+  it("is scrubbed, because the delimiter opens a blockquote of its own", () => {
+    const notATable = ["| utilize | Detail |", "> | --- | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("use");
+    expect(result).not.toContain("utilize");
+  });
+});
+
+describe("a table body row that opens a list", () => {
+  it("ends the table, because a cell cannot hold a list", () => {
+    const result = humanizeScrub(
+      ["> | Word | Detail |", "> | --- | --- |", "> - utilize | this"].join(
+        "\n",
+      ),
+    );
+    expect(result).toContain("> | Word | Detail |");
+    expect(result).toContain("> - use | this");
+  });
+});
+
+describe("a header whose first cell starts with a non-breaking space", () => {
+  it("keeps three cells, because the character is content and not indent", () => {
+    const table = [
+      "\u00a0| utilize | Detail |",
+      "| --- | --- | --- |",
+      "| value | x | y |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+
+  it("drops the table for an ASCII space, which is spacing and not a cell", () => {
+    const table = [
+      " | utilize | Detail |",
+      "| --- | --- | --- |",
+      "| value | x | y |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain("use");
+    expect(result).not.toContain("utilize");
+  });
+});
+
 describe("a header and delimiter with different cell counts", () => {
   it("is scrubbed as prose, because GFM does not draw it as a table", () => {
     const notATable = ["Use | utilize", "| --- |"].join("\n");
