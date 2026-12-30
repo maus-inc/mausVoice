@@ -1295,20 +1295,37 @@ const recordPressOnLock = (fail) => {
   }
 };
 
+/** One `[x, y]` drag endpoint, or a failure naming the field that is wrong. */
+const dragPoint = (value, label) => {
+  const isPoint =
+    Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
+  if (!isPoint) fail(`drag.${label} must be [x, y] in screen pixels`);
+  return value;
+};
+
+/**
+ * Replace this run's press record with its own PID, so the normal cleanup at the
+ * end of the recording removes the lock. Left as it is, the record would outlive
+ * the run that forgot the lock path and the next recording would refuse to start.
+ */
+const settlePressRecord = () => {
+  if (!displayLock || !displayQuarantinedHere) return;
+  try {
+    displayQuarantinedHere = clearDisplayPress({
+      lock: displayLock,
+    }).quarantinedHere;
+  } catch (error) {
+    say(
+      `could not clear the press record on display ${DISPLAY}: ${error.message}. The display stays locked until it is reset.`,
+    );
+  }
+};
+
 const runDrag = async (drag) => {
   const xdo = tool("xdotool");
   if (!xdo) fail("a drag step needs xdotool; run doctor");
-  const point = (value, label) => {
-    if (
-      !Array.isArray(value) ||
-      value.length !== 2 ||
-      !value.every(Number.isFinite)
-    )
-      fail(`drag.${label} must be [x, y] in screen pixels`);
-    return value;
-  };
-  const from = point(drag.from, "from");
-  const to = point(drag.to, "to");
+  const from = dragPoint(drag.from, "from");
+  const to = dragPoint(drag.to, "to");
   const pressHoldMs = dragDuration(drag, "pressHoldMs", 700, fail);
   const moveMs = dragDuration(drag, "moveMs", 300, fail);
   const dwellMs = dragDuration(drag, "dwellMs", 220, fail);
@@ -1386,22 +1403,7 @@ const runDrag = async (drag) => {
     // arriving mid-gesture can still release it.
     heldButton = null;
   }
-  // Reaching this line means the release was confirmed, because a failed release
-  // raises inside the `finally`. The press record is replaced by this run's PID, so
-  // the normal cleanup at the end of the recording removes the lock. Left as it is,
-  // the record would stay after the run forgot the lock path, and the next
-  // recording on this display would refuse to start.
-  if (displayLock && displayQuarantinedHere) {
-    try {
-      displayQuarantinedHere = clearDisplayPress({
-        lock: displayLock,
-      }).quarantinedHere;
-    } catch (error) {
-      say(
-        `could not clear the press record on display ${DISPLAY}: ${error.message}. The display stays locked until it is reset.`,
-      );
-    }
-  }
+  settlePressRecord();
   const heldMs = performance.now() - pressedAt;
   if (gestureError) fail(gestureError.message);
   try {
@@ -1496,7 +1498,12 @@ const stillAtMs = ({ step, dragTiming, startMs, endMs, context }) => {
 // filed under, so both are written together from the measured step window.
 const recordStep = (context, step, { startMs, endMs, heldMs, dragTiming }) => {
   const held = heldMs === undefined ? {} : { heldMs };
-  context.segments.push({ caption: step.caption ?? "", startMs, endMs, ...held });
+  context.segments.push({
+    caption: step.caption ?? "",
+    startMs,
+    endMs,
+    ...held,
+  });
   if (!step.label) return;
   context.marks.push({
     // The label names a file inside `screenshots/`; `..` in it would write

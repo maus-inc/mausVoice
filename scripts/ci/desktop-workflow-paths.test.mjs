@@ -54,6 +54,20 @@ const onLine = (line) => {
   return { kind: "other" };
 };
 
+/** Whether a parsed line is an item of the list opened at `pathsIndent`. */
+const isListItem = (parsed, pathsIndent) =>
+  parsed.kind === "item" && parsed.indent > pathsIndent;
+
+/** Whether a parsed line is a sibling key at the list's own indent, ending it. */
+const endsList = (parsed, pathsIndent) =>
+  parsed.kind === "sibling" && parsed.indent <= pathsIndent;
+
+/** Record one path under its event, ignoring a list that opens before any event. */
+const pushPath = (events, event, value) => {
+  if (!event) return;
+  (events[event] ??= []).push(value);
+};
+
 const pathsByEvent = (workflow) => {
   const events = {};
   let event = null;
@@ -71,14 +85,13 @@ const pathsByEvent = (workflow) => {
       continue;
     }
     if (pathsIndent < 0) continue;
-    if (parsed.kind === "item" && parsed.indent > pathsIndent) {
-      if (event) (events[event] ??= []).push(parsed.value);
+    if (isListItem(parsed, pathsIndent)) {
+      pushPath(events, event, parsed.value);
       continue;
     }
     // A sibling key at the list's own indent ends the list, so a later
     // `branches:` entry is not read as a path.
-    if (parsed.kind === "sibling" && parsed.indent <= pathsIndent)
-      pathsIndent = -1;
+    if (endsList(parsed, pathsIndent)) pathsIndent = -1;
   }
   return events;
 };

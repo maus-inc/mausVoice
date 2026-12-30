@@ -378,13 +378,17 @@ const stripShellComment = (line) => {
       i += 2;
       continue;
     }
-    if (c === quote) {
-      quote = null;
-    } else if (quote === null && (c === "'" || c === '"')) {
-      quote = c;
-    } else if (quote === null && opensComment(line, i)) {
-      return line.slice(0, i);
+    if (quote !== null) {
+      if (c === quote) quote = null;
+      i += 1;
+      continue;
     }
+    if (c === "'" || c === '"') {
+      quote = c;
+      i += 1;
+      continue;
+    }
+    if (opensComment(line, i)) return line.slice(0, i);
     i += 1;
   }
   return line;

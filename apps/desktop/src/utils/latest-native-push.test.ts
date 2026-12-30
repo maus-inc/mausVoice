@@ -1,6 +1,38 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLatestNativePush } from "./latest-native-push";
 
+type Settleable = { done: boolean };
+
+/** A seeded xorshift, so a failing scenario replays from its seed alone. */
+const makeRandom = (seed: number) => {
+  let state = seed;
+  return (limit: number) => {
+    state ^= state << 13;
+    state ^= state >>> 17;
+    state ^= state << 5;
+    state >>>= 0;
+    return state % limit;
+  };
+};
+
+/** Resolve every outstanding call, then any bounded retry it leaves behind. */
+const drainToQuiet = async <T extends Settleable>(
+  pending: T[],
+  settle: (item: T) => void,
+  attempts: number,
+) => {
+  for (let step = 0; step < attempts; step += 1) {
+    const live = pending.filter((item) => !item.done);
+    if (live.length > 0) {
+      settle(live[0]);
+      await vi.advanceTimersByTimeAsync(0);
+      continue;
+    }
+    if (vi.getTimerCount() === 0) return;
+    await vi.advanceTimersByTimeAsync(30000);
+  }
+};
+
 describe("createLatestNativePush", () => {
   afterEach(() => vi.useRealTimers());
 
@@ -613,14 +645,7 @@ describe("createLatestNativePush", () => {
 
   it("converges after adversarial delivery and rejection orders", async () => {
     vi.useFakeTimers();
-    let randomState = 0x6d617573;
-    const random = (limit: number) => {
-      randomState ^= randomState << 13;
-      randomState ^= randomState >>> 17;
-      randomState ^= randomState << 5;
-      randomState >>>= 0;
-      return randomState % limit;
-    };
+    const random = makeRandom(0x6d617573);
 
     for (let scenario = 0; scenario < 64; scenario += 1) {
       let desired = "";
@@ -658,9 +683,7 @@ describe("createLatestNativePush", () => {
         desired = ["a", "b", "c"][random(3)];
         push(desired);
       };
-      choose();
-      await vi.advanceTimersByTimeAsync(0);
-      for (let step = 0; step < 24; step += 1) {
+      const step = async () => {
         if (random(3) === 0) choose();
         await vi.advanceTimersByTimeAsync([0, 500, 5000, 8000][random(4)]);
         const outstanding = pending.filter((item) => !item.done);
@@ -668,20 +691,13 @@ describe("createLatestNativePush", () => {
           settle(outstanding[random(outstanding.length)], random(2) === 0);
           await vi.advanceTimersByTimeAsync(0);
         }
-      }
+      };
+      choose();
+      await vi.advanceTimersByTimeAsync(0);
+      for (let index = 0; index < 24; index += 1) await step();
       // Eventually the transport becomes available and every remaining call
       // succeeds. Drain real outstanding operations, then any bounded retries.
-      for (let step = 0; step < 40; step += 1) {
-        const outstanding = pending.filter((item) => !item.done);
-        if (outstanding.length > 0) {
-          settle(outstanding[random(outstanding.length)], false);
-          await vi.advanceTimersByTimeAsync(0);
-        } else if (vi.getTimerCount() > 0) {
-          await vi.advanceTimersByTimeAsync(30000);
-        } else {
-          break;
-        }
-      }
+      await drainToQuiet(pending, (item) => settle(item, false), 40);
       expect(
         pending.filter((item) => !item.done),
         `scenario ${scenario}`,
@@ -694,14 +710,7 @@ describe("createLatestNativePush", () => {
 
   it("converges when side effects and replies occur in different orders", async () => {
     vi.useFakeTimers();
-    let seed = 0x428429;
-    const random = (limit: number) => {
-      seed ^= seed << 13;
-      seed ^= seed >>> 17;
-      seed ^= seed << 5;
-      seed >>>= 0;
-      return seed % limit;
-    };
+    const random = makeRandom(0x428429);
     for (let scenario = 0; scenario < 128; scenario += 1) {
       let desired = "";
       let applied = "";
@@ -740,28 +749,20 @@ describe("createLatestNativePush", () => {
         desired = ["a", "b", "c"][random(3)];
         push(desired);
       };
-      choose();
-      await vi.advanceTimersByTimeAsync(0);
-      for (let step = 0; step < 32; step += 1) {
+      const step = async () => {
         if (random(4) === 0) choose();
         await vi.advanceTimersByTimeAsync([0, 500, 5000, 8000][random(4)]);
         const outstanding = calls.filter((call) => !call.done);
-        if (outstanding.length > 0) {
-          const call = outstanding[random(outstanding.length)];
-          if (!call.effect && random(2) === 0) effect(call);
-          if (random(3) !== 0) settle(call, random(2) === 0);
-          await vi.advanceTimersByTimeAsync(0);
-        }
-      }
-      for (let step = 0; step < 60; step += 1) {
-        const outstanding = calls.filter((call) => !call.done);
-        if (outstanding.length > 0) {
-          settle(outstanding[random(outstanding.length)], false);
-          await vi.advanceTimersByTimeAsync(0);
-        } else if (vi.getTimerCount() > 0) {
-          await vi.advanceTimersByTimeAsync(30000);
-        } else break;
-      }
+        if (outstanding.length === 0) return;
+        const call = outstanding[random(outstanding.length)];
+        if (!call.effect && random(2) === 0) effect(call);
+        if (random(3) !== 0) settle(call, random(2) === 0);
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      choose();
+      await vi.advanceTimersByTimeAsync(0);
+      for (let index = 0; index < 32; index += 1) await step();
+      await drainToQuiet(calls, (call) => settle(call, false), 60);
       expect(
         calls.filter((call) => !call.done),
         `scenario ${scenario}`,

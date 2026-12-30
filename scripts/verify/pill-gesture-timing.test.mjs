@@ -130,9 +130,15 @@ it("brackets the real button commands and stores the measured hold in the timeli
     /const recordPressOnLock = \(fail\) => \{[\s\S]*?recordDisplayPress\(\{/,
   );
   // A confirmed release hands the lock back to this run before the gesture is judged.
-  const clear = found(drag, "clearDisplayPress({");
+  // The clear lives in `settlePressRecord`, so the ordering that matters is its call
+  // site in the drag path, and the helper itself must still clear the record.
+  const clear = found(drag, "settlePressRecord()");
   const heldAt = found(drag, "const heldMs = performance.now() - pressedAt");
   assert.ok(up < clear && clear < heldAt);
+  assert.match(
+    source,
+    /const settlePressRecord = \(\) => \{[\s\S]*?clearDisplayPress\(\{/,
+  );
   const reap = source.slice(
     source.indexOf("const reap ="),
     source.indexOf("// The button this process pressed"),
