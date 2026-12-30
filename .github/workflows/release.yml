@@ -14,20 +14,21 @@ name: Release mausVoice
 # build job patches both only inside its own checkout.
 #
 # Typical flow:
-#   1. Enter the version (e.g. 0.1.3) and optional release notes
-#   2. Run this workflow
+#   1. Add the version's entry to CHANGELOG.md
+#   2. Enter the version (e.g. 0.1.3) and run this workflow
 #   3. verify-ts + verify-rust must pass before any platform build starts
 
 on:
   # checkov:skip=CKV_GHA_7:These inputs set release metadata, not build output
   #
   # CKV_GHA_7 requires that nothing but the build entry point and the top-level
-  # source location can influence what gets built. None of the four inputs below
-  # can: `version`, `prerelease`, `notes` and `tag` are consumed after the
-  # artifacts exist, to name the tag, set the release title, pick the prerelease
-  # flag and fill the "What's new" section. The compile inputs are the checked-out
-  # source at the ref the run was dispatched from, and `verify-ts` and
-  # `verify-rust` gate every platform build before it starts.
+  # source location can influence what gets built. None of the three inputs below
+  # can: `version`, `prerelease` and `tag` are consumed after the artifacts
+  # exist, to name the tag, set the release title and pick the prerelease flag.
+  # The "What's new" text comes from CHANGELOG.md at the checked-out commit, not
+  # from an input. The compile inputs are the checked-out source at the ref the
+  # run was dispatched from, and `verify-ts` and `verify-rust` gate every
+  # platform build before it starts.
   #
   # The rule cannot be satisfied by deletion rather than by this suppression: a
   # release workflow that cannot be told which version to release cannot release.
@@ -44,11 +45,6 @@ on:
         required: false
         default: false
         type: boolean
-      notes:
-        description: "Optional markdown for the 'What's new' section. Leave empty to auto-generate from commits."
-        required: false
-        default: ""
-        type: string
       tag:
         description: "Optional explicit tag (default: mausVoice-v{version})"
         required: false
@@ -109,6 +105,15 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
           node scripts/ci/validate-release-inputs.mjs --github-output
+      # Fail before any platform build starts when CHANGELOG.md has no usable
+      # entry for this version. The publish job extracts the same notes again
+      # for the artifacts, so this check is the early stop, not a second source.
+      - name: Verify the CHANGELOG entry
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.inputs.outputs.version }}
+        run: |
+          node scripts/ci/changelog.mjs --check "$RELEASE_VERSION"
 
   verify-ts:
     name: Verify (lint + TS unit tests)
@@ -719,7 +724,7 @@ jobs:
             echo "::error::Release workflow may only run on refs/heads/main (got $RELEASE_REF)" >&2
             exit 1
           fi
-      - name: Checkout source (for auto release notes)
+      - name: Checkout source (for CHANGELOG.md and release scripts)
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # Pin to the dispatch commit so the notes and scripts describe the
@@ -791,6 +796,23 @@ jobs:
           fi
           echo "sha256=$(shasum -a 256 "$dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
+      # GitHub's own generated notes are the technical history: merged pull
+      # requests, commit references and contributors. They live in their own
+      # collapsible section, separate from the user-facing CHANGELOG entry.
+      - name: Generate technical release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          COMMIT: ${{ github.sha }}
+          WHATS_CHANGED_FILE: ${{ runner.temp }}/whats-changed.md
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG" \
+            -f target_commitish="$COMMIT" \
+            --jq .body > "$WHATS_CHANGED_FILE"
+
       - name: Generate release body
         id: body
         env:
@@ -799,8 +821,8 @@ jobs:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
           RELEASE_NAME: ${{ needs.validate.outputs.release_name }}
           RELEASE_PRERELEASE: ${{ needs.validate.outputs.is_prerelease }}
-          RELEASE_NOTES: ${{ inputs.notes }}
           RELEASE_NOTES_FILE: ${{ runner.temp }}/release-notes.md
+          WHATS_CHANGED_FILE: ${{ runner.temp }}/whats-changed.md
         run: |
           node scripts/ci/generate-release-body.mjs > "$RUNNER_TEMP/release-body.md"
           echo "body_file=$RUNNER_TEMP/release-body.md" >> "$GITHUB_OUTPUT"
