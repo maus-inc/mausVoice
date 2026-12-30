@@ -1308,17 +1308,14 @@ mod tests {
         let install_only: &'static [u8] =
             Box::leak(derive_device_fallback_secret(None, Some(&install)).into_boxed_slice());
         let nonce = generate_nonce();
-        let ciphertext = cipher_for(&install_only, &nonce)
+        let ciphertext = cipher_for(install_only, &nonce)
             .encrypt(
                 XNonce::from_slice(&nonce),
                 b"gsk_install_only_row".as_slice(),
             )
             .expect("encrypt");
-        let candidates = decryption_secrets(
-            Ok(b"a different runtime secret"),
-            Some(&install_only),
-            false,
-        );
+        let candidates =
+            decryption_secrets(Ok(b"a different runtime secret"), Some(install_only), false);
 
         let revealed = decrypt_with_candidates(candidates, &nonce, ciphertext.as_slice())
             .expect("the install-only row opens");
@@ -1340,10 +1337,7 @@ mod tests {
         let candidates = decryption_candidates();
 
         assert!(
-            candidates
-                .secrets
-                .iter()
-                .any(|secret| *secret == expected.as_slice()),
+            candidates.secrets.contains(&expected.as_slice()),
             "the decrypt path must offer the install-only derivation"
         );
         let _ = std::fs::remove_dir_all(&dir);
