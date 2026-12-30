@@ -38,6 +38,8 @@ vi.mock("../../actions/voice-activation.actions", () => ({
   })),
   commitVoiceActivationSample: vi.fn(async () => true),
   discardVoiceActivationSample: vi.fn(async () => {}),
+  downloadVoiceActivationModel: vi.fn(async () => true),
+  cancelVoiceActivationModelDownload: vi.fn(async () => {}),
   replaceVoiceActivationSample: vi.fn(async () => {}),
   resetVoiceActivationPhrases: vi.fn(async () => {}),
   retagVoiceActivationSamples: vi.fn(async () => {}),
@@ -69,6 +71,7 @@ vi.mock("../../actions/voice-activation.actions", () => ({
 import { showSnackbar } from "../../actions/app.actions";
 import {
   VOICE_ACTIVATION_STOPPED_FLAG,
+  cancelVoiceActivationModelDownload,
   clearVoiceActivationSamples,
   commitVoiceActivationSample,
   deleteVoiceActivationSample,
@@ -127,6 +130,16 @@ describe("VoiceActivationSettingsSection", () => {
         ...basePrefs,
         ...overrides,
       } as unknown as typeof state.userPrefs,
+    }));
+  };
+
+  const setRuntime = (patch: Record<string, unknown>) => {
+    setAppState((state) => ({
+      ...state,
+      voiceActivationRuntime: {
+        ...state.voiceActivationRuntime,
+        ...patch,
+      },
     }));
   };
 
@@ -642,5 +655,120 @@ describe("VoiceActivationSettingsSection", () => {
       "clip-1",
       "clip-2",
     ]);
+  });
+
+  it("aligns card captions at the content edge with no empty icon lane", () => {
+    setPrefs({ voiceActivationEnabled: true });
+    openDialog();
+    const dialog = document.querySelector('[role="dialog"]');
+    const note = Array.from(dialog?.querySelectorAll("*") ?? []).find(
+      (element) =>
+        element.children.length === 0 &&
+        element.textContent?.includes(
+          "The microphone stays active while this is on",
+        ),
+    );
+    expect(note).toBeTruthy();
+    expect(note?.parentElement?.querySelector("[aria-hidden]")).toBeNull();
+  });
+
+  describe("model download lifecycle", () => {
+    const snapshot = (patch: Record<string, unknown> = {}) => ({
+      jobId: "job-1",
+      model: "sense-voice",
+      status: "running",
+      bytesDownloaded: 100,
+      totalBytes: 200,
+      progress: 0.42,
+      error: null,
+      ...patch,
+    });
+
+    it("shows determinate progress and cancels the transfer", async () => {
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
+      openDialog();
+      const block = document.querySelector(
+        '[data-voice-activation-model-phase="downloading"]',
+      );
+      expect(block).not.toBeNull();
+      expect(block?.textContent).toContain("42%");
+      const cancel = Array.from(block?.querySelectorAll("button") ?? []).find(
+        (button) => button.textContent === "Cancel",
+      );
+      expect(cancel).toBeTruthy();
+      await act(async () => {
+        cancel?.click();
+        await Promise.resolve();
+      });
+      expect(cancelVoiceActivationModelDownload).toHaveBeenCalled();
+    });
+
+    it("shows an indeterminate bar when no real progress is reported", () => {
+      setRuntime({
+        modelPhase: "downloading",
+        modelDownload: snapshot({ progress: null }),
+      });
+      openDialog();
+      const block = document.querySelector(
+        '[data-voice-activation-model-phase="downloading"]',
+      );
+      expect(block?.textContent).toContain("Downloading the speech model");
+      expect(block?.textContent).not.toContain("%");
+    });
+
+    it("reports verifying after the bytes arrive", () => {
+      setRuntime({
+        modelPhase: "verifying",
+        modelDownload: snapshot({ status: "completed", progress: 1 }),
+      });
+      openDialog();
+      const block = document.querySelector(
+        '[data-voice-activation-model-phase="verifying"]',
+      );
+      expect(block?.textContent).toContain("Verifying the speech model");
+    });
+
+    it("shows a retry with the reason after a failed download", () => {
+      setRuntime({ modelPhase: "failed", modelError: "network down" });
+      openDialog();
+      const block = document.querySelector(
+        '[data-voice-activation-model-phase="failed"]',
+      );
+      expect(block?.textContent).toContain("network down");
+      expect(block?.textContent).toContain("Retry");
+    });
+
+    it("shows a download action after a cancelled transfer", () => {
+      setRuntime({ modelPhase: "cancelled" });
+      openDialog();
+      const block = document.querySelector(
+        '[data-voice-activation-model-phase="cancelled"]',
+      );
+      expect(block?.textContent).toContain("cancelled");
+      expect(block?.textContent).toContain("Download");
+    });
+
+    it("keeps the transfer state when the dialog is reopened", () => {
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
+      openDialog();
+      expect(
+        document.querySelector(
+          '[data-voice-activation-model-phase="downloading"]',
+        ),
+      ).not.toBeNull();
+
+      act(() => root.unmount());
+      container.remove();
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      openDialog();
+
+      expect(
+        document.querySelector(
+          '[data-voice-activation-model-phase="downloading"]',
+        ),
+      ).not.toBeNull();
+    });
   });
 });

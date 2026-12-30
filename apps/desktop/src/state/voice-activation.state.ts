@@ -1,3 +1,5 @@
+import type { LocalSidecarDownloadSnapshot } from "../sidecars/local-transcription.sidecar";
+
 /**
  * Live handles for the voice activation worker.
  *
@@ -13,6 +15,23 @@
  */
 /** A disable that did not confirm what it promised the user. */
 export type DisableFailure = "stop-failed" | "save-failed";
+
+/**
+ * Where the activation model download is, as the card should report it.
+ *
+ * `verifying` is the window between the last byte arriving and the sidecar
+ * confirming the file is valid, which is distinct from `ready`. `ready` means
+ * downloaded and validated, not that the worker is listening: runtime
+ * readiness is the worker status, which the status chip reports separately.
+ */
+export type VoiceActivationModelPhase =
+  | "idle"
+  | "downloading"
+  | "paused"
+  | "verifying"
+  | "ready"
+  | "failed"
+  | "cancelled";
 
 export type VoiceActivationRuntimeState = {
   /** Releases the sidecar pin held while the worker runs. */
@@ -30,6 +49,16 @@ export type VoiceActivationRuntimeState = {
    * leaving and reopening Settings. Cleared when a stop confirms.
    */
   disableFailure: DisableFailure | null;
+  /**
+   * The activation model download state. Kept in the store, not the settings
+   * panel, so navigating away and back shows the same transfer instead of
+   * losing it. It is a plain snapshot, never a live handle, so it clones.
+   */
+  modelPhase: VoiceActivationModelPhase;
+  /** The live transfer snapshot while one is active, for real progress. */
+  modelDownload: LocalSidecarDownloadSnapshot | null;
+  /** Why the last download failed, shown with the retry. */
+  modelError: string | null;
 };
 
 export const INITIAL_VOICE_ACTIVATION_RUNTIME_STATE: VoiceActivationRuntimeState =
@@ -39,4 +68,7 @@ export const INITIAL_VOICE_ACTIVATION_RUNTIME_STATE: VoiceActivationRuntimeState
     restartChain: null,
     startInFlight: null,
     disableFailure: null,
+    modelPhase: "idle",
+    modelDownload: null,
+    modelError: null,
   };

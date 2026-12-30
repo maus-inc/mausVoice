@@ -22,6 +22,15 @@ pub struct WindowTargetInfo {
     pub hwnd: Option<isize>,
 }
 
+/// Why a clipboard paste did not complete. The two kinds take different
+/// recovery paths: a clipboard fault can fall back to simulated typing, while a
+/// blocked injection cannot, because typing uses the same `SendInput` path and
+/// would report a success that never typed.
+enum PasteFailure {
+    Clipboard(String),
+    Injection(String),
+}
+
 pub(crate) fn paste_text_into_focused_field(
     text: &str,
     keybind: Option<&str>,
@@ -38,15 +47,25 @@ pub(crate) fn paste_text_into_focused_field(
         target.chars().count()
     );
 
-    paste_via_clipboard(target, keybind, skip_clipboard_restore).or_else(|err| {
-        log::warn!("Clipboard paste failed ({err}), falling back to simulated typing");
-        use enigo::{Enigo, KeyboardControllable};
-        let mut enigo = Enigo::new();
-        release_modifier_keys();
-        thread::sleep(Duration::from_millis(50));
-        enigo.key_sequence(target);
-        Ok(())
-    })
+    match paste_via_clipboard(target, keybind, skip_clipboard_restore) {
+        Ok(()) => Ok(()),
+        Err(PasteFailure::Injection(message)) => {
+            // Simulated typing sends through the same `SendInput` path, so a
+            // blocked injection would be retried into the same block and then
+            // reported as success. Return the reason instead.
+            log::warn!("Paste keystroke was not delivered: {message}");
+            Err(message)
+        }
+        Err(PasteFailure::Clipboard(message)) => {
+            log::warn!("Clipboard paste failed ({message}), falling back to simulated typing");
+            use enigo::{Enigo, KeyboardControllable};
+            let mut enigo = Enigo::new();
+            release_modifier_keys();
+            thread::sleep(Duration::from_millis(50));
+            enigo.key_sequence(target);
+            Ok(())
+        }
+    }
 }
 
 fn is_console_window() -> bool {
@@ -248,7 +267,7 @@ fn is_key_pressed(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(vk.0 as i32) < 0 }
 }
 
-fn send_key_down(vk: VIRTUAL_KEY) {
+fn send_key_down(vk: VIRTUAL_KEY) -> bool {
     let input = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -261,12 +280,10 @@ fn send_key_down(vk: VIRTUAL_KEY) {
             },
         },
     };
-    unsafe {
-        SendInput(&[input], mem::size_of::<INPUT>() as i32);
-    }
+    unsafe { SendInput(&[input], mem::size_of::<INPUT>() as i32) == 1 }
 }
 
-fn send_key_up(vk: VIRTUAL_KEY) {
+fn send_key_up(vk: VIRTUAL_KEY) -> bool {
     let input = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -279,9 +296,7 @@ fn send_key_up(vk: VIRTUAL_KEY) {
             },
         },
     };
-    unsafe {
-        SendInput(&[input], mem::size_of::<INPUT>() as i32);
-    }
+    unsafe { SendInput(&[input], mem::size_of::<INPUT>() as i32) == 1 }
 }
 
 fn type_char_as_physical_key(c: char) -> bool {
@@ -417,7 +432,7 @@ fn send_unicode_unit(unit: u16) {
     }
 }
 
-fn send_right_click() {
+fn send_right_click() -> bool {
     let down = INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
@@ -445,44 +460,52 @@ fn send_right_click() {
         },
     };
     unsafe {
-        SendInput(&[down], mem::size_of::<INPUT>() as i32);
+        let down_sent = SendInput(&[down], mem::size_of::<INPUT>() as i32) == 1;
         thread::sleep(Duration::from_millis(10));
-        SendInput(&[up], mem::size_of::<INPUT>() as i32);
+        let up_sent = SendInput(&[up], mem::size_of::<INPUT>() as i32) == 1;
+        down_sent && up_sent
     }
 }
 
-fn send_paste_keys(keybind: Option<&str>) {
-    use crate::platform::paste_keybind::{parse_paste_keystroke, PasteKeystroke};
+/// Presses a modifier combo and releases it in reverse order. Returns whether
+/// every event was injected, because a blocked event (for example under UIPI)
+/// would otherwise read as a paste that happened.
+fn send_key_combo(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> bool {
+    let mut injected = true;
+    for modifier in modifiers {
+        injected &= send_key_down(*modifier);
+    }
+    injected &= send_key_down(key);
+    thread::sleep(Duration::from_millis(20));
+    injected &= send_key_up(key);
+    for modifier in modifiers.iter().rev() {
+        injected &= send_key_up(*modifier);
+    }
+    injected
+}
+
+fn send_paste_keys(keybind: Option<&str>) -> Result<(), PasteFailure> {
+    use crate::platform::paste_keybind::{
+        parse_paste_keystroke, paste_keystroke_label, PasteKeystroke,
+    };
 
     let is_console = is_console_window();
-    match parse_paste_keystroke(keybind) {
+    let injected = match parse_paste_keystroke(keybind) {
         PasteKeystroke::CtrlV if is_console => {
             log::info!("detected console window, using right-click to paste");
-            send_right_click();
+            send_right_click()
         }
-        PasteKeystroke::CtrlV => {
-            send_key_down(VK_CONTROL);
-            send_key_down(VK_V);
-            thread::sleep(Duration::from_millis(20));
-            send_key_up(VK_V);
-            send_key_up(VK_CONTROL);
-        }
-        PasteKeystroke::CtrlShiftV => {
-            send_key_down(VK_CONTROL);
-            send_key_down(VK_SHIFT);
-            send_key_down(VK_V);
-            thread::sleep(Duration::from_millis(20));
-            send_key_up(VK_V);
-            send_key_up(VK_SHIFT);
-            send_key_up(VK_CONTROL);
-        }
-        PasteKeystroke::ShiftInsert => {
-            send_key_down(VK_SHIFT);
-            send_key_down(VK_INSERT);
-            thread::sleep(Duration::from_millis(20));
-            send_key_up(VK_INSERT);
-            send_key_up(VK_SHIFT);
-        }
+        PasteKeystroke::CtrlV => send_key_combo(&[VK_CONTROL], VK_V),
+        PasteKeystroke::CtrlShiftV => send_key_combo(&[VK_CONTROL, VK_SHIFT], VK_V),
+        PasteKeystroke::ShiftInsert => send_key_combo(&[VK_SHIFT], VK_INSERT),
+    };
+    if injected {
+        Ok(())
+    } else {
+        Err(PasteFailure::Injection(format!(
+            "the {} paste keystroke was not delivered to the focused window",
+            paste_keystroke_label(keybind)
+        )))
     }
 }
 
@@ -490,13 +513,13 @@ fn paste_via_clipboard(
     text: &str,
     keybind: Option<&str>,
     skip_clipboard_restore: bool,
-) -> Result<(), String> {
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|err| format!("clipboard unavailable: {err}"))?;
+) -> Result<(), PasteFailure> {
+    let mut clipboard = arboard::Clipboard::new()
+        .map_err(|err| PasteFailure::Clipboard(format!("clipboard unavailable: {err}")))?;
     let previous = crate::platform::SavedClipboard::save(&mut clipboard);
     clipboard
         .set_text(text.to_string())
-        .map_err(|err| format!("failed to store clipboard text: {err}"))?;
+        .map_err(|err| PasteFailure::Clipboard(format!("failed to store clipboard text: {err}")))?;
 
     // Windows' clipboard-change broadcast reaches other processes via the
     // message pump, not synchronously. If we fire Ctrl+V before the target
@@ -510,7 +533,9 @@ fn paste_via_clipboard(
                 Ok(ref read) if read == text => break,
                 _ => {
                     if Instant::now() >= deadline {
-                        return Err("clipboard verification timed out".into());
+                        return Err(PasteFailure::Clipboard(
+                            "clipboard verification timed out".into(),
+                        ));
                     }
                     thread::sleep(Duration::from_millis(10));
                 }
@@ -521,7 +546,7 @@ fn paste_via_clipboard(
     release_modifier_keys();
     thread::sleep(Duration::from_millis(30));
 
-    send_paste_keys(keybind);
+    send_paste_keys(keybind)?;
 
     if !skip_clipboard_restore {
         thread::spawn(move || {

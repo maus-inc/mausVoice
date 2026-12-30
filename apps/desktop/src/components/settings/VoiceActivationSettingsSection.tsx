@@ -23,6 +23,7 @@ import {
   DialogContent,
   DialogTitle,
   IconButton,
+  LinearProgress,
   Stack,
   TextField,
   Typography,
@@ -37,6 +38,7 @@ import { VOICE_SAMPLE_UNDO_MS } from "../../utils/pending-voice-sample-delete";
 import {
   RESTART_FAILED_FLAG,
   VOICE_ACTIVATION_STOPPED_FLAG,
+  cancelVoiceActivationModelDownload,
   clearVoiceActivationSamples,
   commitVoiceActivationSample,
   deleteVoiceActivationSample,
@@ -88,8 +90,6 @@ import {
   SettingRowText,
   SettingRowValue,
   settingsCardSx,
-  settingsRowInnerGap,
-  settingsRowLeadingSlotFloor,
   settingGlyphProps,
 } from "./setting-row-chassis";
 import { ConfirmDialog } from "../common/ConfirmDialog";
@@ -193,6 +193,132 @@ const useVoiceActivationModelMissing = (
     };
   }, [enabled, enabling]);
   return missing;
+};
+
+/**
+ * The activation model transfer, driven by the store so it survives leaving
+ * Settings. Progress is determinate only when the sidecar reports a real
+ * fraction; a null progress is shown indeterminate rather than invented.
+ */
+const ModelDownloadStatus = ({ onDownload }: { onDownload: () => void }) => {
+  const intl = useIntl();
+  const phase = useAppStore((state) => state.voiceActivationRuntime.modelPhase);
+  const download = useAppStore(
+    (state) => state.voiceActivationRuntime.modelDownload,
+  );
+  const error = useAppStore((state) => state.voiceActivationRuntime.modelError);
+
+  if (phase === "idle" || phase === "ready") return null;
+
+  const progress =
+    typeof download?.progress === "number"
+      ? Math.round(download.progress * 100)
+      : null;
+
+  if (phase === "downloading" || phase === "verifying") {
+    const verifying = phase === "verifying";
+    return (
+      <Box
+        data-voice-activation-model-phase={phase}
+        sx={{ px: 2, pb: 1.5 }}
+        aria-live="polite"
+      >
+        <Stack
+          direction="row"
+          spacing={1}
+          sx={{ alignItems: "center", mb: 0.5 }}
+        >
+          <Typography variant="caption" color="text.secondary">
+            {verifying ? (
+              <FormattedMessage defaultMessage="Verifying the speech model..." />
+            ) : progress !== null ? (
+              <FormattedMessage
+                defaultMessage="Downloading the speech model, {progress}%"
+                values={{ progress }}
+              />
+            ) : (
+              <FormattedMessage defaultMessage="Downloading the speech model..." />
+            )}
+          </Typography>
+          <Box sx={{ flexGrow: 1 }} />
+          {verifying ? null : (
+            <Button
+              size="small"
+              color="inherit"
+              onClick={() => void cancelVoiceActivationModelDownload()}
+            >
+              <FormattedMessage defaultMessage="Cancel" />
+            </Button>
+          )}
+        </Stack>
+        <LinearProgress
+          variant={
+            progress !== null && !verifying ? "determinate" : "indeterminate"
+          }
+          value={progress ?? undefined}
+          aria-label={intl.formatMessage({
+            defaultMessage: "Speech model download progress",
+          })}
+        />
+      </Box>
+    );
+  }
+
+  if (phase === "paused") {
+    return (
+      <Alert
+        severity="info"
+        sx={{ mx: 2, mb: 1 }}
+        data-voice-activation-model-phase="paused"
+        action={
+          <Button color="inherit" size="small" onClick={onDownload}>
+            <FormattedMessage defaultMessage="Resume" />
+          </Button>
+        }
+      >
+        <FormattedMessage defaultMessage="The speech model download is paused." />
+      </Alert>
+    );
+  }
+
+  if (phase === "failed") {
+    return (
+      <Alert
+        severity="error"
+        sx={{ mx: 2, mb: 1 }}
+        data-voice-activation-model-phase="failed"
+        action={
+          <Button color="inherit" size="small" onClick={onDownload}>
+            <FormattedMessage defaultMessage="Retry" />
+          </Button>
+        }
+      >
+        {error ? (
+          <FormattedMessage
+            defaultMessage="The speech model could not be downloaded. {error}"
+            values={{ error }}
+          />
+        ) : (
+          <FormattedMessage defaultMessage="The speech model could not be downloaded." />
+        )}
+      </Alert>
+    );
+  }
+
+  return (
+    <Alert
+      severity="info"
+      sx={{ mx: 2, mb: 1 }}
+      data-voice-activation-model-phase="cancelled"
+      action={
+        <Button color="inherit" size="small" onClick={onDownload}>
+          <FormattedMessage defaultMessage="Download" />
+        </Button>
+      }
+    >
+      <FormattedMessage defaultMessage="The speech model download was cancelled." />
+    </Alert>
+  );
 };
 
 type StatusLabel = (intl: IntlShape) => string;
@@ -1512,7 +1638,7 @@ const EnableAlerts = ({
           </Button>
         }
       >
-        <FormattedMessage defaultMessage="The speech model is not downloaded. Download it to start listening." />
+        <FormattedMessage defaultMessage="The speech model used for voice activation (about 226 MB) is not downloaded. Download it to start listening." />
       </Alert>
     );
   }
@@ -1546,12 +1672,17 @@ const PhraseErrorCaption = ({
   );
 };
 
+/**
+ * A caption under a toggle row.
+ *
+ * It starts at the card's content edge rather than indenting past the row's
+ * icon lane. The empty lane was reserving 24px of nothing beside a paragraph,
+ * which read as unused space in the card and gave the caption a different left
+ * edge from the model status and alerts above it. One content edge for every
+ * secondary block keeps the card balanced under the row's description.
+ */
 const RowNote = ({ children }: { children: ReactNode }) => (
-  <Box sx={{ display: "flex", gap: settingsRowInnerGap, px: 2, py: 1.5 }}>
-    <Box
-      aria-hidden
-      sx={{ width: settingsRowLeadingSlotFloor, flexShrink: 0 }}
-    />
+  <Box sx={{ px: 2, py: 1.5 }}>
     <Typography variant="caption" color="text.secondary">
       {children}
     </Typography>
@@ -1755,7 +1886,13 @@ const applyEnableChange = (
   };
   return setVoiceActivationEnabled(next)
     .then((ok) => {
-      if (!ok) reportFailure();
+      if (ok) return;
+      // A cancelled or paused download already reports itself in the model
+      // status block, so do not stack a generic "could not be enabled" warning
+      // on top of the reason the user chose.
+      const phase = useAppStore.getState().voiceActivationRuntime.modelPhase;
+      if (next && (phase === "cancelled" || phase === "paused")) return;
+      reportFailure();
     })
     .catch((cause) => {
       // A thrown failure (a failed preference write, a rejected stop) never
@@ -1824,6 +1961,7 @@ const EnableCard = ({
         icon={<Mic {...settingGlyphProps} />}
         onChange={(event) => onEnableChange(event.target.checked)}
       />
+      <ModelDownloadStatus onDownload={() => onEnableChange(true)} />
       <EnableAlerts
         enableError={enableError}
         disableError={disableError}

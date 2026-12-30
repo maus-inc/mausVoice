@@ -11,7 +11,14 @@ const mocks = vi.hoisted(() => {
     getModelStatus: vi.fn(() =>
       Promise.resolve({ downloaded: true, valid: true }),
     ),
-    downloadModel: vi.fn(() => Promise.resolve()),
+    downloadModel: vi.fn(
+      (_args: {
+        model?: string;
+        preferGpu?: boolean;
+        onProgress?: (snapshot: Record<string, unknown>) => void;
+      }): Promise<unknown> => Promise.resolve(),
+    ),
+    cancelModelDownload: vi.fn(() => Promise.resolve({})),
     prepareVoiceActivation: vi.fn(() => Promise.resolve()),
     loadLanguage: vi.fn((): Promise<string> => Promise.resolve("en")),
     warning: vi.fn(),
@@ -44,6 +51,7 @@ vi.mock("../sidecars", () => ({
     getBaseUrl: mocks.getBaseUrl,
     getModelStatus: mocks.getModelStatus,
     downloadModel: mocks.downloadModel,
+    cancelModelDownload: mocks.cancelModelDownload,
     prepareVoiceActivation: mocks.prepareVoiceActivation,
   }),
 }));
@@ -77,8 +85,10 @@ import { runToast } from "./toast.actions";
 import { updateUserPreferences } from "./user-actions-core";
 import {
   VOICE_ACTIVATION_STOPPED_FLAG,
+  cancelVoiceActivationModelDownload,
   clearVoiceActivationSamples,
   deleteVoiceActivationSample,
+  downloadVoiceActivationModel,
   getVoiceActivationStatus,
   commitVoiceActivationSample,
   discardVoiceActivationSample,
@@ -131,6 +141,10 @@ beforeEach(() => {
   mocks.getModelStatus.mockImplementation(() =>
     Promise.resolve({ downloaded: true, valid: true }),
   );
+  mocks.downloadModel.mockReset();
+  mocks.downloadModel.mockImplementation(() => Promise.resolve());
+  mocks.cancelModelDownload.mockReset();
+  mocks.cancelModelDownload.mockImplementation(() => Promise.resolve({}));
   mocks.loadLanguage.mockReset();
   mocks.loadLanguage.mockImplementation(() => Promise.resolve("en"));
   mocks.warning.mockClear();
@@ -1219,5 +1233,102 @@ describe("worker handles in the store", () => {
     await Promise.all([first, second]);
 
     expect(mocks.acquireLease).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("downloadVoiceActivationModel", () => {
+  const snapshot = (patch: Record<string, unknown> = {}) => ({
+    jobId: "job-1",
+    model: "sense-voice",
+    status: "running",
+    bytesDownloaded: 100,
+    totalBytes: 200,
+    progress: 0.42,
+    error: null,
+    ...patch,
+  });
+
+  it("reports downloading, then verifying, then ready", async () => {
+    const phases: string[] = [];
+    mocks.downloadModel.mockImplementationOnce(
+      async (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
+        args.onProgress?.(snapshot());
+        phases.push(getAppState().voiceActivationRuntime.modelPhase);
+        args.onProgress?.(snapshot({ status: "completed", progress: 1 }));
+        phases.push(getAppState().voiceActivationRuntime.modelPhase);
+        return { downloaded: true, valid: true };
+      },
+    );
+
+    const ok = await downloadVoiceActivationModel();
+
+    expect(ok).toBe(true);
+    expect(phases).toEqual(["downloading", "verifying"]);
+    const runtime = getAppState().voiceActivationRuntime;
+    expect(runtime.modelPhase).toBe("ready");
+    expect(runtime.modelDownload).toBeNull();
+  });
+
+  it("records the failure reason when the transfer throws", async () => {
+    mocks.downloadModel.mockImplementationOnce(async () => {
+      throw new Error("disk full");
+    });
+
+    const ok = await downloadVoiceActivationModel();
+
+    expect(ok).toBe(false);
+    const runtime = getAppState().voiceActivationRuntime;
+    expect(runtime.modelPhase).toBe("failed");
+    expect(runtime.modelError).toContain("disk full");
+  });
+
+  it("reports cancelled when the transfer returns null", async () => {
+    mocks.downloadModel.mockImplementationOnce(
+      async (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
+        args.onProgress?.(snapshot());
+        return null;
+      },
+    );
+
+    const ok = await downloadVoiceActivationModel();
+
+    expect(ok).toBe(false);
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("cancelled");
+  });
+
+  it("cancels the sidecar transfer and records the phase", async () => {
+    setAppState({
+      voiceActivationRuntime: {
+        ...INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
+        modelPhase: "downloading",
+      },
+    });
+
+    await cancelVoiceActivationModelDownload();
+
+    expect(mocks.cancelModelDownload).toHaveBeenCalledWith({
+      model: "sense-voice",
+      preferGpu: false,
+    });
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("cancelled");
+  });
+
+  it("ignores a second start while a transfer is already running", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    const first = downloadVoiceActivationModel();
+    await Promise.resolve();
+    const second = await downloadVoiceActivationModel();
+    finish({ downloaded: true, valid: true });
+    await first;
+
+    expect(second).toBe(false);
+    expect(mocks.downloadModel).toHaveBeenCalledTimes(1);
   });
 });
