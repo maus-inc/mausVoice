@@ -2,6 +2,7 @@ import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import {
   BETA_CHANNEL_TAG,
   GITHUB_RELEASES_API_URL,
+  extractWhatsNew,
   githubReleasePageUrl,
 } from "@maus-inc/desktop-utils";
 
@@ -53,7 +54,7 @@ const toChangelogEntry = (
     version: displayVersion(tag, asString(row.name)),
     tag,
     date: asString(row.published_at),
-    body: asString(row.body) ?? "",
+    body: extractWhatsNew(asString(row.body) ?? ""),
     prerelease: row.prerelease === true,
     url: asString(row.html_url) ?? githubReleasePageUrl(tag),
   };

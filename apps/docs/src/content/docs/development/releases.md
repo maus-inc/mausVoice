@@ -5,7 +5,7 @@ sidebar:
   order: 12
 ---
 
-`.github/workflows/release.yml` runs only by manual dispatch. Inputs are version, prerelease status, optional release notes, and an optional tag; the default tag is `mausVoice-v{version}`. A `validate` job runs first and derives the canonical version, tag, release name, channel and DMG filename. It rejects a tag that does not equal `mausVoice-v<version>` and a prerelease checkbox that disagrees with the version. Every later job consumes those outputs. The build job synchronizes the version in desktop `package.json` and the base Tauri config inside its own checkout.
+`.github/workflows/release.yml` runs only by manual dispatch. Inputs are version, prerelease status, and an optional tag; the default tag is `mausVoice-v{version}`. A `validate` job runs first and derives the canonical version, tag, release name, channel and DMG filename. It rejects a tag that does not equal `mausVoice-v<version>` and a prerelease checkbox that disagrees with the version. Every later job consumes those outputs. The build job synchronizes the version in desktop `package.json` and the base Tauri config inside its own checkout.
 
 `verify-ts` (lint, typecheck, unit tests) and `verify-rust` (`cargo test --lib`) must both pass before any platform build starts. Both run with `contents: read`; write scope lives only on the publishing jobs.
 
@@ -16,6 +16,40 @@ The non-fail-fast matrix produces:
 - Debian and AppImage bundles on Ubuntu 22.04.
 
 Each job installs pnpm/Rust/Bun, prepares platform toolchains and sidecars, builds frontend dependencies, and runs Tauri packaging. macOS requires its GPU sidecar; Windows/Linux currently do not hard-require theirs. Uploaded matrix artifacts expire after seven days but are consumed immediately by the publish job.
+
+## Changelog
+
+`CHANGELOG.md` at the repository root is the only source of user-facing release
+notes. Add one entry for the version you are about to publish and leave older
+entries untouched:
+
+```markdown
+## [0.1.6] - 2026-12-28
+
+### Highlights
+
+- The one or two changes a user should notice first.
+
+### Added
+
+### Improved
+
+### Fixed
+
+### Breaking changes
+```
+
+The version must be strict SemVer, so stable releases (`0.1.6`) and every
+prerelease iteration (`0.1.6-beta.1`, `0.1.6-beta.2`, `0.2.0-rc.1`) get their own
+heading. Brackets around the version and a leading `v` are accepted. The date
+must be a real `YYYY-MM-DD` day. Omit empty sections. Markdown links, tables and
+other GitHub Flavored Markdown render as written.
+
+Only release entries may use a level-two heading. Any other `##` heading is a
+malformed entry, a duplicate version is ambiguous, and an empty or missing
+target entry stops the release. The `validate` job runs
+`node scripts/ci/changelog.mjs --check <version>` before any platform build
+starts, and the publish job extracts the same entry again for every artifact.
 
 ## Signing and the update manifest
 
@@ -34,7 +68,7 @@ None of these replaces the updater signature. A signature says who signed, the S
 
 ## Publication
 
-`scripts/ci/generate-release-body.mjs` discovers artifact basenames, creates download rows/chips, includes custom notes or commit subjects, warns when a platform is missing, and emits the required Groq/Deepgram key sentence. `softprops/action-gh-release` publishes a non-draft release with the requested prerelease flag.
+`scripts/ci/generate-release-body.mjs` reads the matching `CHANGELOG.md` entry, discovers artifact basenames, creates download rows/chips, warns when a platform is missing, and emits the required Groq/Deepgram key sentence. The release page carries two collapsible sections: **What's new** with the canonical entry, and **What's changed** with GitHub's generated technical history (merged pull requests, contributors and the compare link). The publish job asks `releases/generate-notes` for that history and passes it to the body builder. There is no commit-subject or generic-description fallback: a missing or invalid entry fails the run. `softprops/action-gh-release` publishes a non-draft release with the requested prerelease flag.
 
 After publication the cask pipeline runs in two stages. On macOS, `validate-cask` renders the cask and runs `ruby -c`, `brew audit --cask --online`, `brew style`, `brew fetch`, `hdiutil verify`, a real install and uninstall in a temporary app directory, and `brew livecheck`. On Linux, `publish-cask` re-reads the GitHub release, refuses a prerelease or an older stable release, downloads the exact universal DMG, and compares its SHA-256 with the artifact the publish job built. It then calls `scripts/ci/publish-cask.mjs`, which fetches the tap, refuses a downgrade or a different digest for the same version, writes the cask and tap README, commits, pushes with retry, and verifies the remote tip.
 
@@ -42,4 +76,4 @@ Both cask jobs are skipped for prereleases, and the publishing job checks the re
 
 ## Checklist
 
-Before dispatch, review all version-bearing files and generated text with fixture artifact names. Afterward, verify each asset installs, the tag/title match, missing-platform warnings are absent, `latest.json` lists every platform you built, `sbom.cdx.json` and `provenance.json` are attached, and Homebrew points to the same tag and checksum. Never test publication from an unreviewed fork or expose `RELEASE_TOKEN` or the updater key in logs.
+Before dispatch, add the version's entry to `CHANGELOG.md`, then review all version-bearing files and generated text with fixture artifact names. Afterward, verify each asset installs, the tag/title match, missing-platform warnings are absent, `latest.json` lists every platform you built, `sbom.cdx.json` and `provenance.json` are attached, and Homebrew points to the same tag and checksum. Never test publication from an unreviewed fork or expose `RELEASE_TOKEN` or the updater key in logs.
