@@ -190,10 +190,10 @@ describe("TranscriptionsPage incoming saves", () => {
     ).toBeTruthy();
   });
 
-  it("counts the incoming save in the header so the list and the header agree", async () => {
-    mocks.list.mockResolvedValueOnce([]);
+  it("keeps the header count at persisted records while a placeholder is in flight", async () => {
+    mocks.list.mockResolvedValueOnce([row("t1", hoursAgo(30))]);
     await mountPage();
-    expect(container.textContent).toContain("0 transcriptions");
+    expect(container.textContent).toContain("1 transcription");
 
     act(() => {
       produceAppState((draft) => {
@@ -205,7 +205,49 @@ describe("TranscriptionsPage incoming saves", () => {
 
     expect(pendingRows(container)).toHaveLength(1);
     expect(container.textContent).toContain("1 transcription");
-    expect(container.textContent).not.toContain("0 transcriptions");
+    expect(container.textContent).not.toContain("2 transcriptions");
+  });
+
+  it("counts zero persisted records while only a placeholder is visible", async () => {
+    mocks.list.mockResolvedValueOnce([]);
+    await mountPage();
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.transcriptions.pendingHistoryEntries = [
+          pending("saving", hoursAgo(0)),
+        ];
+      });
+    });
+
+    expect(pendingRows(container)).toHaveLength(1);
+    expect(container.textContent).toContain("0 transcriptions");
+    expect(container.textContent).not.toContain("1 transcription");
+  });
+
+  it("counts the row once it is persisted, not when the placeholder appeared", async () => {
+    mocks.list.mockResolvedValueOnce([]);
+    await mountPage();
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.transcriptions.pendingHistoryEntries = [
+          pending("saving", hoursAgo(0)),
+        ];
+      });
+    });
+    expect(container.textContent).toContain("0 transcriptions");
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.transcriptionById.saving = row("saving", hoursAgo(0));
+        draft.transcriptions.transcriptionIds = ["saving"];
+        draft.transcriptions.pendingHistoryEntries = [];
+      });
+    });
+
+    expect(pendingRows(container)).toHaveLength(0);
+    expect(container.textContent).toContain("1 transcription");
   });
 
   it("keeps the incoming row when the person leaves History mid-save", async () => {

@@ -452,9 +452,11 @@ export default function TranscriptionsPage() {
         <ScrollListPage
           title={<FormattedMessage defaultMessage="History" />}
           subtitle={
+            // Persisted records only. A placeholder is not a save yet, so
+            // counting it would say the row landed before it did.
             <FormattedMessage
               defaultMessage="{count} {count, plural, one {transcription} other {transcriptions}}"
-              values={{ count: historyItems.length }}
+              values={{ count: transcriptionIds.length }}
             />
           }
           action={
