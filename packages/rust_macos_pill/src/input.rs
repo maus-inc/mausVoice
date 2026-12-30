@@ -232,7 +232,16 @@ fn switch_style(direction: &str) {
     });
 }
 
-fn close_assistant(state: &PillState) {
+fn drawn_for_pending(state: &PillState, drawn_for: Option<&str>) -> bool {
+    rust_pill_shared::interaction::drawn_for_pending(pending_review_id(state).as_deref(), drawn_for)
+}
+
+fn close_assistant(state: &PillState, drawn_for: Option<&str>) {
+    // A Close drawn for an earlier review must not cancel the one that replaced
+    // it. The click is dropped and the next frame offers the current button.
+    if !drawn_for_pending(state, drawn_for) {
+        return;
+    }
     // Closing the panel while a transcript is under review is a cancel
     // decision, not a silent dismissal: the desktop needs an answer to release
     // the queued reviews.
@@ -342,7 +351,7 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         }
         ClickAction::StyleForward => switch_style("forward"),
         ClickAction::StyleBackward => switch_style("backward"),
-        ClickAction::AssistantClose => close_assistant(state),
+        ClickAction::AssistantClose { review } => close_assistant(state, review.as_deref()),
         ClickAction::ReviewInsert(id) => insert_review(state, id),
         ClickAction::ReviewCopy(id) => {
             send_review_decision(id, "copy", Some(entry_text(state)));
@@ -372,13 +381,19 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::PermissionAllow(id) => resolve_permission(id, "allowed", false),
         ClickAction::PermissionDeny(id) => resolve_permission(id, "denied", false),
         ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
-        ClickAction::SendButton => submit_send_button(state),
+        ClickAction::SendButton { review } => {
+            if drawn_for_pending(state, review.as_deref()) {
+                submit_send_button(state);
+            }
+        }
         ClickAction::FlashAction { token, generation } => {
             dismiss_flash(state, token, *generation, false)
         }
         ClickAction::FlashReject { token, generation } => {
             dismiss_flash(state, token, *generation, true)
         }
+        // Only the Windows backend draws a native entry control.
+        ClickAction::InputField => {}
     }
 }
 
@@ -599,7 +614,15 @@ mod presented_hit_tests {
     fn body_hit_follows_the_topmost_region_like_dispatch() {
         use super::{topmost_hit_is_body, ClickAction, ClickRegion};
         let body = || ClickRegion::rect(0.0, 0.0, 20.0, 20.0, ClickAction::Pill);
-        let control = || ClickRegion::rect(0.0, 0.0, 10.0, 10.0, ClickAction::SendButton);
+        let control = || {
+            ClickRegion::rect(
+                0.0,
+                0.0,
+                10.0,
+                10.0,
+                ClickAction::SendButton { review: None },
+            )
+        };
         // A control painted over the body takes the press, as it takes the click.
         assert!(!topmost_hit_is_body(&[body(), control()], 5.0, 5.0));
         // A control painted under the body does not obscure it.

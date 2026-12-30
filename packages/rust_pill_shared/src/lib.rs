@@ -18,6 +18,7 @@ pub mod flame;
 pub mod flash_banner;
 pub mod hover;
 pub mod indicator;
+pub mod interaction;
 pub mod ipc;
 pub mod layout;
 pub mod level;

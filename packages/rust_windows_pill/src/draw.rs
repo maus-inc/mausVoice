@@ -1523,7 +1523,9 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
                         send_y,
                         send_btn_size,
                         send_btn_size,
-                        ClickAction::SendButton,
+                        ClickAction::SendButton {
+                            review: state.pending_review_id(),
+                        },
                     ));
             }
         }
@@ -1556,7 +1558,9 @@ fn draw_assistant_panel(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
             close_y,
             HEADER_BUTTON_SIZE,
             HEADER_BUTTON_SIZE,
-            ClickAction::AssistantClose,
+            ClickAction::AssistantClose {
+                review: state.pending_review_id(),
+            },
         ));
 }
 

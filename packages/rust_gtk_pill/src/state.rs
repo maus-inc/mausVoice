@@ -3,74 +3,13 @@ use std::cell::{Cell, RefCell};
 
 pub(crate) use rust_pill_shared::fireworks::{Rocket, RocketPhase};
 pub(crate) use rust_pill_shared::flame::FlameTongue;
+pub(crate) use rust_pill_shared::interaction::{ClickAction, ClickRegion};
 pub(crate) use rust_pill_shared::window::{rect_contains, rect_contains_padded, WindowMode};
 
 use crate::ipc::{Phase, PillMessage, PillPermission, PillReview, PillStreaming, Visibility};
 
 use crate::constants::*;
 use crate::pill::Backend;
-
-#[derive(Debug, Clone)]
-pub(crate) enum ClickAction {
-    Pill,
-    StyleForward,
-    StyleBackward,
-    /// The review the button was drawn for (`None` when drawn without one). A
-    /// click applies only while that is still the pending review.
-    AssistantClose {
-        review: Option<String>,
-    },
-    OpenInNew,
-    KeyboardButton,
-    CancelDictation,
-    PauseDictation,
-    ResumeDictation,
-    PermissionAllow(String),
-    PermissionDeny(String),
-    PermissionAlwaysAllow(String),
-    /// Review-before-insert decisions. The id identifies the reviewed
-    /// transcript so a decision can never be applied to a newer one.
-    ReviewInsert(String),
-    ReviewCopy(String),
-    ReviewEdit(String),
-    ReviewCancel(String),
-    /// Owned like `AssistantClose`: a Send drawn for one review must not submit
-    /// the text of a review that replaced it.
-    SendButton {
-        review: Option<String>,
-    },
-    /// The token and generation name the toast the button was drawn for, so a
-    /// region left from a replaced toast cannot dismiss the one on screen.
-    FlashAction {
-        token: String,
-        generation: u64,
-    },
-    FlashReject {
-        token: String,
-        generation: u64,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ClickRegion {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) w: f64,
-    pub(crate) h: f64,
-    pub(crate) action: ClickAction,
-}
-
-impl ClickRegion {
-    /// A rectangular region: every control the pill draws.
-    pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64, action: ClickAction) -> Self {
-        Self { x, y, w, h, action }
-    }
-
-    /// The pre-existing rectangular interaction footprint.
-    pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
-        rect_contains(px, py, self.x, self.y, self.w, self.h)
-    }
-}
 
 /// A drop a refused save still owes, read at the instant of the release.
 ///

@@ -441,6 +441,8 @@ fn dispatch_click(state: &PillState, action: &ClickAction) {
         ClickAction::FlashReject { token, generation } => {
             dismiss_flash(state, token, *generation, true)
         }
+        // Only the Windows backend draws a native entry control.
+        ClickAction::InputField => {}
     }
 }
 
@@ -458,7 +460,7 @@ fn switch_style(direction: &str) {
 /// Whether a button drawn for `drawn_for` still belongs to what is on screen:
 /// the pending review it was drawn for, or no review at all for both.
 pub(crate) fn drawn_for_pending(state: &PillState, drawn_for: Option<&str>) -> bool {
-    drawn_for == pending_review_id(state).as_deref()
+    rust_pill_shared::interaction::drawn_for_pending(pending_review_id(state).as_deref(), drawn_for)
 }
 
 fn close_assistant(state: &PillState, drawn_for: Option<&str>) {

@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use crate::constants::*;
 pub(crate) use rust_pill_shared::fireworks::{Rocket, RocketPhase};
 pub(crate) use rust_pill_shared::flame::FlameTongue;
+pub(crate) use rust_pill_shared::interaction::{ClickAction, ClickRegion};
 pub(crate) use rust_pill_shared::window::WindowMode;
 
 use crate::ipc::{Phase, PillMessage, PillPermission, PillReview, PillStreaming, Visibility};
@@ -28,65 +29,6 @@ pub(crate) struct DropRecord {
     pub(crate) height: f64,
     pub(crate) work_area: Option<rust_pill_shared::edge::MonitorRect>,
     pub(crate) display_id: Option<u64>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum ClickAction {
-    Pill,
-    StyleForward,
-    StyleBackward,
-    AssistantClose,
-    OpenInNew,
-    KeyboardButton,
-    CancelDictation,
-    PauseDictation,
-    ResumeDictation,
-    PermissionAllow(String),
-    PermissionDeny(String),
-    PermissionAlwaysAllow(String),
-    /// Review-before-insert decisions. The id identifies the reviewed
-    /// transcript so a decision can never be applied to a newer one.
-    ReviewInsert(String),
-    ReviewCopy(String),
-    ReviewEdit(String),
-    ReviewCancel(String),
-    SendButton,
-    InputField,
-    /// A banner button, carrying the token of the banner that painted it. Same
-    /// reasoning as `ReviewInsert`: a click is resolved when it is dispatched, not
-    /// when the button was drawn, and a banner can be replaced between the two.
-    /// Without the token the handler reads whichever banner is current, so a click
-    /// on the button still visible from banner A dismisses banner B and sends B's
-    /// action -- or sends B's action for a banner B that was about to appear.
-    FlashAction {
-        token: String,
-        generation: u64,
-    },
-    FlashReject {
-        token: String,
-        generation: u64,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ClickRegion {
-    pub(crate) x: f64,
-    pub(crate) y: f64,
-    pub(crate) w: f64,
-    pub(crate) h: f64,
-    pub(crate) action: ClickAction,
-}
-
-impl ClickRegion {
-    /// A rectangular region: every control the pill draws.
-    pub(crate) fn rect(x: f64, y: f64, w: f64, h: f64, action: ClickAction) -> Self {
-        Self { x, y, w, h, action }
-    }
-
-    /// The pre-existing rectangular interaction footprint.
-    pub(crate) fn contains(&self, px: f64, py: f64) -> bool {
-        rust_pill_shared::window::rect_contains(px, py, self.x, self.y, self.w, self.h)
-    }
 }
 
 /// Native editor bounds, in the accepted bitmap's window-pixel coordinates.
