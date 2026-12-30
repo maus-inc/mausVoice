@@ -304,4 +304,14 @@ describe("a table inside another block", () => {
     const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
     expect(result).toContain(table);
   });
+
+  it("is preserved when a quote and a list item both prefix the rows", () => {
+    const table = [
+      "> - | utilize | Detail |",
+      ">   | --- | --- |",
+      ">   | value | x |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
 });
