@@ -79,6 +79,517 @@ describe("fetchChangelog", () => {
     ]);
   });
 
+  it("returns only the curated What's new section of a release body", async () => {
+    const body = [
+      "<details>",
+      "<summary><b>What's new</b></summary>",
+      "",
+      "### Added",
+      "",
+      "- Curated **notes**.",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary><b>What's changed</b></summary>",
+      "",
+      "## What's Changed",
+      "* Technical by @someone in https://github.com/maus-inc/mausVoice/pull/1",
+      "",
+      "</details>",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+      "| --- | --- |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("### Added\n\n- Curated **notes**.");
+    expect(entry?.body).not.toContain("What's Changed");
+    expect(entry?.body).not.toContain("Downloads");
+  });
+
+  it("keeps the whole What's new block when it holds a nested details block", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- First change.",
+      "",
+      "<details><summary>Migration notes</summary>",
+      "",
+      "Old settings move to the new file.",
+      "",
+      "</details>",
+      "",
+      "- Second change.",
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary>What's changed</summary>",
+      "",
+      "## What's Changed",
+      "* Technical by @someone in https://github.com/maus-inc/mausVoice/pull/1",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toContain("- First change.");
+    expect(entry?.body).toContain(
+      "<details><summary>Migration notes</summary>",
+    );
+    expect(entry?.body).toContain("- Second change.");
+    expect(entry?.body).not.toContain("Technical by @someone");
+  });
+
+  it("ignores a details tag shown inside a fenced example", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "Example markup:",
+      "",
+      "```html",
+      "</details>",
+      "```",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "Example markup:\n\n```html\n</details>\n```\n\n- Another change.",
+    );
+  });
+
+  it("keeps a fenced example that shows a nested fence", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "```markdown",
+      "```js",
+      "</details>",
+      "```",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "```markdown\n```js\n</details>\n```\n- Another change.",
+    );
+  });
+
+  it("closes a tilde fence only on a bare tilde line", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "~~~html",
+      "</details>",
+      "~~~",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("~~~html\n</details>\n~~~\n\n- Another change.");
+  });
+
+  it("keeps inline code that names a details tag", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "Use `<details>` sparingly.",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("Use `<details>` sparingly.\n\n- Another change.");
+  });
+
+  it("does not end the block at a details tag inside inline code", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "Avoid a stray `</details>` in notes.",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "Avoid a stray `</details>` in notes.\n\n- Another change.",
+    );
+  });
+
+  it("keeps a later code span after a backtick inside a fence", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "~~~",
+      "`",
+      "~~~",
+      "",
+      "A `<details>` note.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("~~~\n`\n~~~\n\nA `<details>` note.");
+  });
+
+  it("does not read a bare close-tag word in prose as a tag", async () => {
+    const notes = [
+      "- Fixed parsing when </details is missing its final bracket.",
+      "- Accept values > 0.",
+    ].join("\n");
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      notes,
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(notes);
+  });
+
+  it("counts a details tag whose bracket sits on the next line", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- A note.",
+      "",
+      "</details",
+      ">",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- A note.");
+  });
+
+  it("reads a tag written in upper case", async () => {
+    const body = [
+      "<DETAILS>",
+      "<SUMMARY>What's new</SUMMARY>",
+      "",
+      "- A note.",
+      "",
+      "</DETAILS>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- A note.");
+  });
+
+  it("scans a long unterminated tag without backtracking", async () => {
+    // A future rewrite that reintroduced backtracking would blow the budget
+    // here, because every start position would rescan the tail.
+    const body = `<details ${"a".repeat(200000)}\n\n- A note.`;
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const started = performance.now();
+    const [entry] = await fetchChangelog();
+    const elapsedMs = performance.now() - started;
+
+    expect(entry?.body).toBe(body);
+    expect(elapsedMs).toBeLessThan(1000);
+  });
+
+  it("keeps the notes when a stray backtick precedes a backticked close tag", async () => {
+    const notes = [
+      "- Fixed a stray ` in the parser.",
+      "",
+      "- Added `</details>` support.",
+      "",
+      "- Another change.",
+    ].join("\n");
+    const body = [
+      "<details>",
+      "<summary><b>What's new</b></summary>",
+      "",
+      notes,
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(notes);
+  });
+
+  it("keeps a later code span after a stray backtick", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "Fixed a stray ` in the parser.",
+      "",
+      "A `<details>` note.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "Fixed a stray ` in the parser.\n\nA `<details>` note.",
+    );
+  });
+
+  it("does not let a backtick in a fence pair with one outside it", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- A note.",
+      "",
+      "```",
+      "`",
+      "```",
+      "</details> `x`",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- A note.\n\n```\n`\n```");
+  });
+
+  it("does not treat a details-menu element as a details tag", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- Added a <details-menu> component.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- Added a <details-menu> component.");
+  });
+
+  it("round-trips the notes the release generator wraps", async () => {
+    const notes = [
+      "- Fixed a stray ` in the parser.",
+      "",
+      "- Added `#123` support.",
+    ].join("\n");
+    const body = [
+      "<details>",
+      "<summary><b>What's new</b></summary>",
+      "",
+      notes,
+      "",
+      "</details>",
+      "",
+      "<details>",
+      "<summary><b>What's changed</b></summary>",
+      "",
+      "* `#456` broke the updater.",
+      "",
+      "</details>",
+      "",
+      "## Downloads",
+      "",
+      "| Asset | `mausVoice_0.1.6_amd64.deb` |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(notes);
+  });
+
+  it("ignores a details tag inside a code span that wraps a line", async () => {
+    const body = [
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "A `helper <details>",
+      "closes` call.",
+      "",
+      "- Another change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "A `helper <details>\ncloses` call.\n\n- Another change.",
+    );
+  });
+
+  it("ignores a details block shown inside a fenced example", async () => {
+    const body = [
+      "```html",
+      "<details><summary>What's new</summary>",
+      "```",
+      "",
+      "<details>",
+      "<summary>What's new</summary>",
+      "",
+      "- Real change.",
+      "",
+      "</details>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- Real change.");
+  });
+
+  it("reads the older '## What's new' heading form up to the next section", async () => {
+    const body = [
+      "# mausVoice v0.1.3",
+      "",
+      "## What's new",
+      "",
+      "Older **notes**.",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("Older **notes**.");
+  });
+
+  it("does not stop the older heading form at a heading inside a fence", async () => {
+    const body = [
+      "## What's new",
+      "",
+      "Configuration example:",
+      "",
+      "```markdown",
+      "## Configuration",
+      "```",
+      "",
+      "- Another change.",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe(
+      "Configuration example:\n\n```markdown\n## Configuration\n```\n\n- Another change.",
+    );
+  });
+
+  it("does not read a What's new heading shown inside a fenced example", async () => {
+    const body = [
+      "Example:",
+      "",
+      "```markdown",
+      "## What's new",
+      "```",
+      "",
+      "## What's new",
+      "",
+      "- Real note.",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- Real note.");
+  });
+
+  it("returns plain notes that sit before a technical section", async () => {
+    const body = [
+      "- Plain note.",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- Plain note.");
+  });
+
+  it("does not turn a downloads-only body into user-facing notes", async () => {
+    const body = [
+      "# mausVoice v0.1.3",
+      "",
+      "## Downloads",
+      "",
+      "| Platform | Package |",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("");
+  });
+
   it("marks prereleases and falls back to the tag for links", async () => {
     fetchMock.mockResolvedValue(
       okResponse([row({ prerelease: true, html_url: null, name: null })]),

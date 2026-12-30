@@ -25,6 +25,10 @@ on:
       - "scripts/ci/updater-manifest.test.mjs"
       - "scripts/ci/build-changelog.mjs"
       - "scripts/ci/build-changelog.test.mjs"
+      - "scripts/ci/changelog.mjs"
+      - "scripts/ci/changelog.test.mjs"
+      - "scripts/ci/release-notes.mjs"
+      - "CHANGELOG.md"
       # `pr28-contracts` and `pr37-contracts` read the pill crates, the Tauri
       # platform adapters and desktop sources to prove native contracts. Without
       # these entries a refactor that moves the code they assert on changes no
@@ -61,6 +65,10 @@ on:
       - "scripts/ci/updater-manifest.test.mjs"
       - "scripts/ci/build-changelog.mjs"
       - "scripts/ci/build-changelog.test.mjs"
+      - "scripts/ci/changelog.mjs"
+      - "scripts/ci/changelog.test.mjs"
+      - "scripts/ci/release-notes.mjs"
+      - "CHANGELOG.md"
       - "packages/**"
       - "apps/desktop/**"
       - ".github/workflows/test-desktop-integration.yml"
@@ -111,6 +119,8 @@ jobs:
         run: node --test scripts/ci/updater-manifest.test.mjs
       - name: Run changelog artifact tests
         run: node --test scripts/ci/build-changelog.test.mjs
+      - name: Run canonical changelog tests
+        run: node --test scripts/ci/changelog.test.mjs
       - name: Run release shell contract tests
         run: node --test scripts/ci/release-shell-contracts.test.mjs
       - name: Check docs types

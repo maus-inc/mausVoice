@@ -37,6 +37,20 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 describe("update release-history entry point", () => {
+  it("renders the canonical notes delivered by the updater manifest", async () => {
+    const state = structuredClone(INITIAL_APP_STATE);
+    state.updater = {
+      ...state.updater,
+      dialogOpen: true,
+      status: "ready",
+      releaseNotes: "### Fixed\n\n- Canonical updater notes.",
+    };
+    setAppState(state, true);
+    await act(async () => root.render(createElement(UpdateDialog)));
+    expect(document.body.textContent).toContain("Canonical updater notes.");
+    expect(document.body.textContent).not.toContain("What's changed");
+  });
+
   it.each([null, "", "Release notes"])(
     "opens history when notes are %s",
     async (releaseNotes) => {
