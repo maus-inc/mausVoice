@@ -62,7 +62,7 @@ const CONTROLS_COLUMN_WIDTH =
  * its 8 px gap and its bar. The label hugs its own bar and the 19 px sits
  * between the columns, so one gap cannot serve both.
  */
-const SPEED_LABEL_WIDTH = 34;
+const SPEED_LABEL_WIDTH = 37;
 const ACCURACY_LABEL_WIDTH = 58;
 const SCALES_GAP = 19;
 const COMPARISON_COLUMN_WIDTH =
@@ -89,10 +89,12 @@ const ROW_PADDING_RIGHT = "14px";
 
 /**
  * A keyboard ring for the controls in this row. The row sits inside a button,
- * and a nested control inherits no visible focus of its own without this.
+ * and a nested control inherits no visible focus of its own without this. The
+ * ring keys on the native pseudo-class because MUI's focus-visible class is
+ * not applied to a control focused inside the row button.
  */
 const rowFocusRingSx = {
-  "&.Mui-focusVisible": {
+  "&:focus-visible": {
     outline: "2px solid currentColor",
     outlineOffset: 2,
   },
