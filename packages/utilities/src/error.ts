@@ -990,6 +990,13 @@ const extendAcrossOpenQuote = (
       continue;
     }
     if (char !== '"' && char !== "'") continue;
+    // An apostrophe in prose is not a quote. A single-quoted value opens only
+    // straight after a separator, which is the shape `private_key='...'` has, so
+    // the apostrophe in `don't retry` neither opens nor closes one.
+    if (char === "'" && open !== "'") {
+      const previous = index === 0 ? "" : run[index - 1];
+      if (previous !== "=" && previous !== ":") continue;
+    }
     if (open === null) open = char;
     else if (open === char) open = null;
   }

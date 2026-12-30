@@ -1763,6 +1763,21 @@ describe("a credential label a redaction run consumes", () => {
     expect(text).not.toContain("last-line");
   });
 
+  it("does not read an apostrophe in prose as an opening quote", () => {
+    // The scan counts a quote the replacement removes as an opener. An apostrophe
+    // is not a quote, so `don't` must not reopen the value and eat the next line.
+    expect(
+      redactSensitiveTokens(
+        `authorization: Bearer abc don't retry\ncan't connect`,
+      ),
+    ).toBe("authorization: Bearer [redacted] don't retry\ncan't connect");
+    expect(
+      redactSensitiveTokens(
+        `api_key="password="alpha beta" don't retry\ncan't connect`,
+      ),
+    ).toBe("api_key=[redacted]\ncan't connect");
+  });
+
   it("keeps prose once the value closes on its own line", () => {
     expect(redactSensitiveTokens('api_key="x password="a"\nplain prose')).toBe(
       "api_key=[redacted]\nplain prose",
