@@ -163,6 +163,91 @@ describe("native window chrome", () => {
     expect(bar.rightPadding).toBe(bar.leftPadding);
   });
 
+  /**
+   * The dialog contract from issue 594: a modal dims the page below the bar,
+   * the bar stays above the dimming and stays hit-testable, and a click on the
+   * bar is not a click on the backdrop, which would close the dialog.
+   *
+   * A fresh profile lands on onboarding, which has no bar and no profile
+   * dialog, so this skips there instead of reporting a pass it did not earn.
+   * Run it on a profile that has completed onboarding.
+   */
+  it("keeps the bar above an open dialog and takes its clicks", async function (this: Mocha.Context) {
+    const barPresent = await browser.execute(
+      () => document.querySelector("[data-focused]") !== null,
+    );
+    if (!barPresent) {
+      this.skip();
+    }
+
+    const trigger = await browser.$("button*=Edit profile");
+    if (!(await trigger.isExisting())) {
+      this.skip();
+    }
+    await trigger.click();
+    await browser.waitUntil(
+      async () =>
+        browser.execute(
+          () => document.querySelector('[role="dialog"]') !== null,
+        ),
+      { timeout: BAR_LOAD, timeoutMsg: "the profile dialog did not open" },
+    );
+
+    const geometry = await browser.execute(() => {
+      const bar = document.querySelector("[data-focused]");
+      const dialog = document.querySelector('[role="dialog"]');
+      const backdrop = document.querySelector(".MuiBackdrop-root");
+      if (!(bar instanceof HTMLElement)) return null;
+      const barRect = bar.getBoundingClientRect();
+      const probeY = Math.round(barRect.top + barRect.height / 2);
+      const probes = [0.1, 0.3, 0.5, 0.7, 0.9].map((fraction) => {
+        const hit = document.elementFromPoint(
+          Math.round(barRect.left + barRect.width * fraction),
+          probeY,
+        );
+        return hit !== null && bar.contains(hit);
+      });
+      const dialogLayer = (() => {
+        let node: Element | null = dialog;
+        while (node) {
+          const value = Number.parseInt(getComputedStyle(node).zIndex, 10);
+          if (Number.isFinite(value)) return value;
+          node = node.parentElement;
+        }
+        return Number.NaN;
+      })();
+      return {
+        barHeight: Math.round(barRect.height),
+        barLayer: Number.parseInt(getComputedStyle(bar).zIndex, 10),
+        dialogLayer,
+        backdropTop: backdrop
+          ? Math.round(backdrop.getBoundingClientRect().top)
+          : null,
+        probes,
+        viewport: window.innerHeight,
+      };
+    });
+    expect(geometry).not.toBeNull();
+    if (geometry === null) return;
+
+    // Every probe along the bar belongs to the bar, so the backdrop is not
+    // covering it and the bar is what a click at that height reaches.
+    expect(geometry.probes).toEqual([true, true, true, true, true]);
+    // The dimming starts where the bar ends, so the bar is never dimmed.
+    expect(geometry.backdropTop).toBe(geometry.barHeight);
+    // The bar sits above the dialog's layer, not merely above the backdrop.
+    expect(geometry.barLayer).toBeGreaterThan(geometry.dialogLayer);
+
+    const bar = await browser.$("[data-focused]");
+    await bar.click();
+    const dialogSurvived = await browser.execute(
+      () => document.querySelector('[role="dialog"]') !== null,
+    );
+    // A click on the bar that reaches the backdrop closes the dialog. This is
+    // the bug the issue reports, asserted against the native window.
+    expect(dialogSurvived).toBe(true);
+  });
+
   it("asks the Linux window manager for a frame instead of drawing one", async () => {
     if (process.platform !== "linux") {
       // Windows and macOS run the undecorated branch by config, which the
