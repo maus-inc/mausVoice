@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { Dialog, DialogContent, ThemeProvider } from "@mui/material";
+import {
+  Autocomplete,
+  Dialog,
+  DialogContent,
+  TextField,
+  ThemeProvider,
+} from "@mui/material";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +14,7 @@ import {
   TITLE_BAR_INSET_VAR,
   titleBarInsetCss,
 } from "./components/root/titleBarGeometry";
+import { LAYERS } from "./styles/layers";
 import { theme } from "./theme";
 
 ensureUiHarness();
@@ -60,6 +67,28 @@ describe("dialog overlay and the title bar", () => {
     expect(dialogContainer).not.toBeNull();
     expect(getComputedStyle(dialogContainer as Element).paddingTop).toBe(
       titleBarInsetCss,
+    );
+  });
+
+  it("gives an autocomplete popper the rung above the bar", () => {
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <ThemeProvider theme={theme}>
+          <Autocomplete
+            open
+            options={["alpha", "beta"]}
+            renderInput={(params) => <TextField {...params} />}
+          />
+        </ThemeProvider>,
+      ),
+    );
+    const popper = document.querySelector(".MuiAutocomplete-popper");
+    expect(popper).not.toBeNull();
+    expect(getComputedStyle(popper as Element).zIndex).toBe(
+      String(LAYERS.popover),
     );
   });
 

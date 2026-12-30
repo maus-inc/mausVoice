@@ -719,10 +719,9 @@ export const theme = createTheme({
 
     MuiPopover: {
       styleOverrides: {
-        // Menus, selects and autocompletes open from the title bar's own
-        // controls, so they paint over it even though dialogs paint under it.
-        // MUI defaults every popover to `zIndex.modal`; this lifts them one
-        // rung so the bar's layer can never clip an open menu.
+        // A Popover surface opened near the top of the content area has to
+        // paint over the bar rather than be clipped by it. MUI defaults them
+        // to `zIndex.modal`, which is the rung below the bar.
         root: { zIndex: LAYERS.popover },
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level1,
@@ -735,6 +734,16 @@ export const theme = createTheme({
             boxShadow: premiumSurface.dark.hover,
           }),
         }),
+      },
+    },
+
+    MuiAutocomplete: {
+      styleOverrides: {
+        // Autocomplete builds its own Popper rather than a Popover, and MUI
+        // pins that popper to `zIndex.modal`. It takes the same rung as every
+        // other transient surface, so a dropdown flipped upward in a short
+        // window clears the bar instead of sliding under it.
+        popper: { zIndex: LAYERS.popover },
       },
     },
 

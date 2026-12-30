@@ -613,4 +613,10 @@ describe("overlay layering", () => {
       zIndex: LAYERS.popover,
     });
   });
+
+  it("lifts an autocomplete popper above the bar, where MUI pins it to the modal rung", () => {
+    expect(theme.components?.MuiAutocomplete?.styleOverrides?.popper).toEqual({
+      zIndex: LAYERS.popover,
+    });
+  });
 });

@@ -52,6 +52,12 @@ The centred dialog container is left unpadded, so a normal dialog stays exactly
 where it was. Only the paper's `max-height` shrinks by the inset, which stops a
 maximum-height dialog from tucking its top edge under the bar.
 
+The popover rung is applied in two places because MUI builds the two surfaces
+differently. `MuiPopover.root` covers menus, selects and every other Popover
+surface. An autocomplete's dropdown is a Popper pinned to `zIndex.modal`
+instead, so `MuiAutocomplete.popper` takes the same rung. Without it a
+dropdown flipped upward in a short window would slide under the bar.
+
 `apps/desktop/scripts/ui-lint.mjs` fails any `zIndex` at or above `1000` that is
 not a ladder rung, so the next floating surface names a rung instead of
 inventing a literal. `utils/global-error-overlay.utils.ts` is the one exception:
