@@ -34,20 +34,20 @@ Rows crossfade their border on selection through `cssTransition`. The progress r
 
 ## States
 
-| State            | Identity                                                     | Control                                                     |
-| ---------------- | ------------------------------------------------------------ | ----------------------------------------------------------- |
-| not installed    | name, description                                            | size, Download                                              |
-| downloading      | name, description                                            | ring with percent, Pause, Cancel                            |
-| paused           | name, description                                            | ring in warning ink, Resume, Cancel                         |
-| verifying        | name, description                                            | indeterminate ring                                          |
-| ready, selected  | check after the name, outline on the row                     | size, Delete                                                |
-| ready, installed | status "Downloaded"                                          | size, Delete                                                |
-| unchecked        | status "Not checked yet."                                    | size, Delete                                                |
-| download failed  | status "Download failed" in error ink, inline Details        | size, Retry                                                 |
-| check failed     | fit warning after the name, failure sentence, inline Details | size, Delete, or Download again when the runtime is missing |
-| empty search     | "No models match" with a Clear search action                 | None                                                        |
+| State            | Identity                                                     | Control                                                                          |
+| ---------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| not installed    | name, description                                            | size, Download                                                                   |
+| downloading      | name, description                                            | `Downloading...` in the size slot, one progress pill that opens Pause and Cancel |
+| paused           | name, description                                            | `Paused` in the size slot, one dimmed progress pill that opens Resume and Cancel |
+| verifying        | name, description                                            | indeterminate ring                                                               |
+| ready, selected  | check after the name, outline on the row                     | size, Delete                                                                     |
+| ready, installed | status "Downloaded"                                          | size, Delete                                                                     |
+| unchecked        | status "Not checked yet."                                    | size, Delete                                                                     |
+| download failed  | status "Download failed" in error ink, inline Details        | size, Retry                                                                      |
+| check failed     | fit warning after the name, failure sentence, inline Details | size, Delete, or Download again when the runtime is missing                      |
+| empty search     | "No models match" with a Clear search action                 | None                                                                             |
 
-A row is a button only when the model can become active. Its download, pause, resume, cancel and delete actions are siblings of that button, so using them never selects the model.
+A row is a button only when the model can become active. Its download, delete and progress controls are siblings of that button, so using them never selects the model. A transfer carries one control, the progress pill, and the pill opens the menu that pauses, resumes or cancels, so the row never shows more than the boards draw.
 
 ## Accessibility
 

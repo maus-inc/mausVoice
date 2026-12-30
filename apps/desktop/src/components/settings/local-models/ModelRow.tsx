@@ -1,27 +1,20 @@
 import {
   Box,
   Button,
+  ButtonBase,
   Collapse,
-  IconButton,
+  Menu,
+  MenuItem,
   Stack,
+  Tooltip,
   Typography,
   type Theme,
 } from "@mui/material";
-import {
-  Check,
-  Crown,
-  Download,
-  Pause,
-  Play,
-  Trash2,
-  TriangleAlert,
-  X,
-} from "lucide-react";
+import { Check, Crown, Download, Trash2, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import {
   isLocalModelActionable,
-  type ModelDownloadProgress,
   type LocalModelPresentation,
 } from "../../../utils/local-model-presentation";
 import type { ModelFit } from "../../../utils/model-recommendation.utils";
@@ -75,10 +68,11 @@ const COMPARISON_COLUMN_WIDTH =
  * gap supplies 9 of it and the comparison cell carries the rest, so the two
  * gaps can differ without a second grid.
  */
-const COMPARISON_TRAILING_GAP = 14;
+const COMPARISON_TRAILING_GAP = 9;
 const ROW_COLUMN_GAP = "9px";
-const ROW_PADDING_X = "15px";
-const ICON_BUTTON_SIZE = 26;
+/** The board insets the mark 15 px and the pill 18 px from the row edge. */
+const ROW_PADDING_LEFT = "14px";
+const ROW_PADDING_RIGHT = "17px";
 
 /** The pill every row action uses, so the four states cannot drift apart. */
 const actionPillSx = {
@@ -92,13 +86,6 @@ const actionPillSx = {
   textTransform: "none",
   boxShadow: "none",
   "& .MuiButton-startIcon": { mr: 0.75, ml: 0 },
-} as const;
-
-const transferIconButtonSx = {
-  width: ICON_BUTTON_SIZE,
-  height: ICON_BUTTON_SIZE,
-  color: "text.secondary",
-  "&:hover": { color: "text.primary" },
 } as const;
 
 const ModelFailureToggle = ({
@@ -178,12 +165,13 @@ const rowStateText = (
       return <FormattedMessage defaultMessage="Checking" />;
     case "verifying":
       return <FormattedMessage defaultMessage="Verifying" />;
-    // A transfer states its own progress in the pill beside these words, so
-    // the line stays empty instead of writing the state twice.
+    // The pill already says "Starting" while no fraction has arrived.
     case "pending":
-    case "downloading":
-    case "paused":
       return null;
+    case "downloading":
+      return <FormattedMessage defaultMessage="Downloading..." />;
+    case "paused":
+      return <FormattedMessage defaultMessage="Paused" />;
     case "deleting":
       return <FormattedMessage defaultMessage="Deleting..." />;
     case "download-failed":
@@ -282,19 +270,6 @@ const downloadAction = ({
   </Button>
 );
 
-const cancelAction = ({ entry, onCancel, intl }: ActionContext) => (
-  <IconButton
-    sx={transferIconButtonSx}
-    onClick={() => onCancel(entry.id)}
-    aria-label={intl.formatMessage(
-      { defaultMessage: "Cancel {model} download" },
-      { model: intl.formatMessage(entry.name) },
-    )}
-  >
-    <X size={16} strokeWidth={1.9} aria-hidden="true" />
-  </IconButton>
-);
-
 const deleteAction = ({ entry, onDelete, intl }: ActionContext) => (
   <Button
     size="small"
@@ -312,134 +287,131 @@ const deleteAction = ({ entry, onDelete, intl }: ActionContext) => (
   </Button>
 );
 
-const pauseAction = ({ entry, onPause, intl }: ActionContext) => (
-  <IconButton
-    sx={transferIconButtonSx}
-    onClick={() => onPause(entry.id)}
-    aria-label={intl.formatMessage(
-      { defaultMessage: "Pause {model} download" },
-      { model: intl.formatMessage(entry.name) },
-    )}
-  >
-    <Pause size={16} strokeWidth={1.9} aria-hidden="true" />
-  </IconButton>
-);
-
-const resumeAction = ({ entry, onResume, intl }: ActionContext) => (
-  <IconButton
-    sx={transferIconButtonSx}
-    onClick={() => onResume(entry.id)}
-    aria-label={intl.formatMessage(
-      { defaultMessage: "Resume {model} download" },
-      { model: intl.formatMessage(entry.name) },
-    )}
-  >
-    <Play size={16} strokeWidth={1.9} aria-hidden="true" />
-  </IconButton>
-);
-
 /**
- * The transfer indicator, drawn as the boards draw it: an outlined pill holding
- * a ring and the percentage. It reports progress and is not a control, so the
- * pause, resume and cancel buttons beside it are the only things it sits near.
+ * A transfer's one control, drawn as the boards draw it: an outlined pill
+ * holding a ring and the percentage. The pill opens the transfer menu, so pause,
+ * resume and cancel sit behind it instead of crowding the row with glyphs the
+ * boards do not show.
  */
-const TransferIndicator = ({
-  progress,
-  label,
-  paused,
-}: {
-  progress: ModelDownloadProgress;
-  label: string;
-  paused: boolean;
-}) => {
+const TransferControl = ({
+  presentation,
+  entry,
+  onPause,
+  onResume,
+  onCancel,
+}: Pick<
+  ActionContext,
+  "presentation" | "entry" | "onPause" | "onResume" | "onCancel"
+>) => {
   const intl = useIntl();
-  const percent = progress.percent;
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const paused = presentation.kind === "paused";
+  const progress =
+    presentation.kind === "downloading" || paused
+      ? presentation.progress
+      : null;
+  const percent = progress?.percent ?? null;
+  const model = intl.formatMessage(entry.name);
+  const label =
+    percent == null
+      ? intl.formatMessage(
+          { defaultMessage: "Download options for {model}, starting" },
+          { model },
+        )
+      : intl.formatMessage(
+          { defaultMessage: "Download options for {model}, {percent}% done" },
+          { model, percent },
+        );
+  const close = () => setAnchor(null);
+
   return (
-    <Box
-      role="progressbar"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent ?? undefined}
-      aria-valuetext={
-        percent == null
-          ? intl.formatMessage({ defaultMessage: "Starting download" })
-          : intl.formatMessage({ defaultMessage: "{percent}%" }, { percent })
-      }
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: "6px",
-        height: ACTION_HEIGHT,
-        px: "10px",
-        borderRadius: 999,
-        border: 1,
-        borderColor: paused ? "divider" : "text.primary",
-        color: paused ? "text.secondary" : "text.primary",
-        flexShrink: 0,
-      }}
-    >
-      <ModelProgressRing percent={percent} />
-      <Typography
-        component="span"
-        sx={{
-          fontSize: 12.5,
-          fontWeight: 600,
-          lineHeight: 1,
-          fontVariantNumeric: "tabular-nums",
-        }}
+    <>
+      <Tooltip title={<FormattedMessage defaultMessage="Download options" />}>
+        <ButtonBase
+          onClick={(event) => setAnchor(event.currentTarget)}
+          aria-haspopup="menu"
+          aria-expanded={anchor ? true : undefined}
+          aria-label={label}
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "4px",
+            height: ACTION_HEIGHT,
+            minWidth: ACTION_PILL_WIDTH,
+            px: "8px",
+            borderRadius: 999,
+            border: 1,
+            borderColor: paused ? "divider" : "text.primary",
+            color: paused ? "text.secondary" : "text.primary",
+            flexShrink: 0,
+          }}
+        >
+          <ModelProgressRing percent={percent} />
+          <Typography
+            component="span"
+            sx={{
+              fontSize: 12.5,
+              fontWeight: 600,
+              lineHeight: 1,
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {percent == null ? (
+              <FormattedMessage defaultMessage="Starting" />
+            ) : (
+              `${percent}%`
+            )}
+          </Typography>
+        </ButtonBase>
+      </Tooltip>
+      <Box component="span" sx={visuallyHidden} aria-live="polite">
+        {percent == null ? null : `${Math.round(percent / 10) * 10}%`}
+      </Box>
+      <Menu
+        anchorEl={anchor}
+        open={Boolean(anchor)}
+        onClose={close}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        {percent == null ? (
-          <FormattedMessage defaultMessage="Starting" />
-        ) : (
-          `${percent}%`
-        )}
-      </Typography>
-    </Box>
+        <MenuItem
+          onClick={() => {
+            close();
+            if (paused) onResume(entry.id);
+            else onPause(entry.id);
+          }}
+        >
+          {paused ? (
+            <FormattedMessage defaultMessage="Resume download" />
+          ) : (
+            <FormattedMessage defaultMessage="Pause download" />
+          )}
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            close();
+            onCancel(entry.id);
+          }}
+        >
+          <FormattedMessage defaultMessage="Cancel download" />
+        </MenuItem>
+      </Menu>
+    </>
   );
 };
 
-const transferActions = (ctx: ActionContext): React.ReactNode => {
-  switch (ctx.presentation.kind) {
-    case "pending":
-    case "downloading":
-      return (
-        <>
-          <TransferIndicator
-            progress={
-              ctx.presentation.kind === "downloading"
-                ? ctx.presentation.progress
-                : { percent: null, downloadedBytes: 0, totalBytes: null }
-            }
-            label={ctx.intl.formatMessage(
-              { defaultMessage: "Download progress for {model}" },
-              { model: ctx.intl.formatMessage(ctx.entry.name) },
-            )}
-            paused={false}
-          />
-          {pauseAction(ctx)}
-          {cancelAction(ctx)}
-        </>
-      );
-    case "paused":
-      return (
-        <>
-          <TransferIndicator
-            progress={ctx.presentation.progress}
-            label={ctx.intl.formatMessage(
-              { defaultMessage: "Download progress for {model}" },
-              { model: ctx.intl.formatMessage(ctx.entry.name) },
-            )}
-            paused
-          />
-          {resumeAction(ctx)}
-          {cancelAction(ctx)}
-        </>
-      );
-    default:
-      return null;
-  }
-};
+const transferActions = (ctx: ActionContext): React.ReactNode =>
+  ctx.presentation.kind === "pending" ||
+  ctx.presentation.kind === "downloading" ||
+  ctx.presentation.kind === "paused" ? (
+    <TransferControl
+      presentation={ctx.presentation}
+      entry={ctx.entry}
+      onPause={ctx.onPause}
+      onResume={ctx.onResume}
+      onCancel={ctx.onCancel}
+    />
+  ) : null;
 
 const installedActions = (ctx: ActionContext): React.ReactNode => {
   switch (ctx.presentation.kind) {
@@ -671,7 +643,8 @@ const rowFrameSx = (emphasised: boolean, compact: boolean) => (t: Theme) => ({
   borderRadius: 999,
   minHeight: compact ? 0 : ROW_HEIGHT,
   containerType: "inline-size" as const,
-  px: ROW_PADDING_X,
+  pl: ROW_PADDING_LEFT,
+  pr: ROW_PADDING_RIGHT,
   py: "7px",
   transition: cssTransition("border-color"),
   "&:hover": { borderColor: "text.disabled" },
@@ -753,7 +726,7 @@ const ModelRowControls = ({
         spacing="4px"
         sx={{
           alignItems: "center",
-          justifyContent: "flex-end",
+          justifyContent: showSize ? "flex-end" : "flex-start",
           width: SIZE_SLOT_WIDTH,
           flexShrink: 0,
           color: "text.primary",
@@ -764,7 +737,14 @@ const ModelRowControls = ({
       >
         <Typography
           component="span"
-          sx={{ fontSize: 11, lineHeight: 1, color: "inherit" }}
+          sx={{
+            fontSize: 10,
+            lineHeight: 1,
+            color: "inherit",
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
         >
           {state}
         </Typography>

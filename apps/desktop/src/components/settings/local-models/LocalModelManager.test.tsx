@@ -176,6 +176,24 @@ const buttonLabelled = (
     (button) => button.getAttribute("aria-label") === label,
   );
 
+const transferPill = (
+  container: HTMLElement,
+  model: string,
+  state: string,
+): HTMLButtonElement | undefined =>
+  buttonLabelled(container, `Download options for ${model}, ${state}`);
+
+const openTransferMenu = async (
+  pill: HTMLButtonElement | undefined,
+): Promise<HTMLElement[]> => {
+  await act(async () => {
+    pill?.click();
+  });
+  return Array.from(
+    document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+  );
+};
+
 const typeInto = async (input: HTMLInputElement, value: string) => {
   const setter = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
@@ -337,26 +355,30 @@ describe("LocalModelManager", () => {
     expect(buttonLabelled(container, "Delete Whisper Base")).toBeDefined();
   });
 
-  it("reports a running transfer with pause and cancel, not download", async () => {
+  it("reports a running transfer through one menu pill, not a download button", async () => {
     await act(async () => {
       root.unmount();
     });
     seed({ downloads: { tiny: "running" } });
     ({ container, root } = await renderManager());
 
+    expect(container.textContent).toContain("Downloading...");
     expect(container.textContent).toContain("50%");
-    expect(
-      buttonLabelled(container, "Pause Whisper Tiny download"),
-    ).toBeDefined();
-    expect(
-      buttonLabelled(container, "Cancel Whisper Tiny download"),
-    ).toBeDefined();
     expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
-    const progress = container.querySelector(
-      '[aria-label="Download progress for Whisper Tiny"]',
-    );
-    expect(progress?.getAttribute("aria-valuenow")).toBe("50");
-    expect(progress?.getAttribute("aria-valuetext")).toBe("50%");
+    const pill = transferPill(container, "Whisper Tiny", "50% done");
+    expect(pill).toBeDefined();
+    expect(pill?.getAttribute("aria-haspopup")).toBe("menu");
+    expect(pill?.getAttribute("aria-expanded")).toBeNull();
+
+    const items = await openTransferMenu(pill);
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Pause download",
+      "Cancel download",
+    ]);
+    await act(async () => {
+      items[0]?.click();
+    });
+    expect(mocks.pause).toHaveBeenCalledWith("tiny");
   });
 
   it("draws an empty ring and says Starting before a fraction arrives", async () => {
@@ -366,13 +388,10 @@ describe("LocalModelManager", () => {
     seed({ downloads: { tiny: "running" }, progress: null });
     ({ container, root } = await renderManager());
 
-    const progress = container.querySelector(
-      '[aria-label="Download progress for Whisper Tiny"]',
-    );
-    expect(progress?.getAttribute("aria-valuenow")).toBeNull();
-    expect(progress?.getAttribute("aria-valuetext")).toBe("Starting download");
-    expect(progress?.textContent).toContain("Starting");
-    const arcs = Array.from(progress?.querySelectorAll("circle") ?? []).filter(
+    const pill = transferPill(container, "Whisper Tiny", "starting");
+    expect(pill).toBeDefined();
+    expect(pill?.textContent).toContain("Starting");
+    const arcs = Array.from(pill?.querySelectorAll("circle") ?? []).filter(
       (circle) => circle.getAttribute("stroke-dasharray") !== null,
     );
     expect(arcs).toHaveLength(1);
@@ -388,13 +407,16 @@ describe("LocalModelManager", () => {
     seed({ downloads: { tiny: "paused" } });
     ({ container, root } = await renderManager());
 
-    const progress = container.querySelector(
-      '[aria-label="Download progress for Whisper Tiny"]',
-    );
-    expect(progress?.getAttribute("aria-valuenow")).toBe("50");
-    const resume = buttonLabelled(container, "Resume Whisper Tiny download");
+    expect(container.textContent).toContain("Paused");
+    const pill = transferPill(container, "Whisper Tiny", "50% done");
+    expect(pill).toBeDefined();
+    const items = await openTransferMenu(pill);
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Resume download",
+      "Cancel download",
+    ]);
     await act(async () => {
-      resume?.click();
+      items[0]?.click();
     });
     expect(mocks.resume).toHaveBeenCalledWith("tiny");
   });
@@ -576,24 +598,25 @@ describe("LocalModelManager", () => {
         downloads: { tiny: "running", base: "paused" },
       });
     });
-    expect(
-      buttonLabelled(container, "Pause Whisper Tiny download"),
-    ).toBeDefined();
-    expect(
-      buttonLabelled(container, "Resume Whisper Base download"),
-    ).toBeDefined();
+    expect(transferPill(container, "Whisper Tiny", "50% done")).toBeDefined();
+    expect(transferPill(container, "Whisper Base", "50% done")).toBeDefined();
   });
 
   it("restores an in-flight download after the surface remounts", async () => {
     act(() => root.unmount());
     seed({ downloads: { tiny: "running" } });
     ({ container, root } = await renderManager());
-    expect(
-      buttonLabelled(container, "Pause Whisper Tiny download"),
-    ).toBeDefined();
-    expect(
-      buttonLabelled(container, "Cancel Whisper Tiny download"),
-    ).toBeDefined();
+    const pill = transferPill(container, "Whisper Tiny", "50% done");
+    expect(pill).toBeDefined();
+    const items = await openTransferMenu(pill);
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Pause download",
+      "Cancel download",
+    ]);
+    await act(async () => {
+      items[1]?.click();
+    });
+    expect(mocks.cancel).toHaveBeenCalledWith("tiny");
   });
 
   it("keeps a GPU preference while the machine facts stay honest", () => {
