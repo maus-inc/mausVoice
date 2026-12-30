@@ -258,16 +258,15 @@ const DownloadProgressStatus = ({
   );
 };
 
-const downloadPhaseAction = (phase: "paused" | "failed" | "cancelled") => {
+type DownloadPhase = "paused" | "failed" | "cancelled";
+
+const downloadPhaseAction = (phase: DownloadPhase) => {
   if (phase === "failed") return <FormattedMessage defaultMessage="Retry" />;
   if (phase === "paused") return <FormattedMessage defaultMessage="Resume" />;
   return <FormattedMessage defaultMessage="Download" />;
 };
 
-const downloadPhaseMessage = (
-  phase: "paused" | "failed" | "cancelled",
-  error: string | null,
-) => {
+const downloadPhaseMessage = (phase: DownloadPhase, error: string | null) => {
   if (phase === "failed") {
     return error ? (
       <FormattedMessage
@@ -292,7 +291,7 @@ const DownloadPhaseAlert = ({
   error,
   onDownload,
 }: {
-  phase: "paused" | "failed" | "cancelled";
+  phase: DownloadPhase;
   error: string | null;
   onDownload: () => void;
 }) => (
