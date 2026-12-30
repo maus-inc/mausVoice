@@ -72,10 +72,11 @@ const COMPARISON_COLUMN_WIDTH =
   SCALE_BAR_WIDTH;
 /**
  * The board puts the accuracy bar's last lit pixel 179 px from the row edge and
- * the size slot's text 100 px, so the comparison cell carries 13 px of trailing
- * gap on top of the grid gap.
+ * the size slot's text 100 px. One border, 17 px of padding, the 74 px pill,
+ * the 8 px controls gap, the 58 px slot and the 9 px grid gap add to 167, so
+ * the comparison cell carries the remaining 12 px.
  */
-const COMPARISON_TRAILING_GAP = 13;
+const COMPARISON_TRAILING_GAP = 12;
 const ROW_COLUMN_GAP = "9px";
 /** The board insets the mark 15 px and the pill 18 px from the row edge. */
 const ROW_PADDING_LEFT = "14px";
