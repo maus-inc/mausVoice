@@ -54,7 +54,7 @@ pub fn init_fallback_secret_dir(dir: PathBuf) {
 /// race re-reads the winner's file, and both processes then use those same bytes.
 fn persisted_fallback_secret(dir: &Path) -> std::io::Result<Vec<u8>> {
     let path = dir.join(FALLBACK_SECRET_FILE);
-    if let Some(secret) = read_fallback_secret(&path)? {
+    if let Some(secret) = reuse_published_fallback_secret(dir, &path)? {
         return Ok(secret);
     }
     std::fs::create_dir_all(dir)?;
@@ -67,6 +67,20 @@ fn persisted_fallback_secret(dir: &Path) -> std::io::Result<Vec<u8>> {
             format!("{FALLBACK_SECRET_FILE} is missing right after it was written"),
         )
     })
+}
+
+/// Take the secret a previous run already published, and flush its directory entry again.
+///
+/// The file can be here from a run whose link succeeded and whose directory flush failed,
+/// which is reported as an error and retried on the next start. Returning the bytes
+/// without the flush would accept a secret whose name is not durable, so a retry that
+/// finds the file makes the flush the first attempt could not.
+fn reuse_published_fallback_secret(dir: &Path, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let Some(secret) = read_fallback_secret(path)? else {
+        return Ok(None);
+    };
+    sync_fallback_secret_dir(dir)?;
+    Ok(Some(secret))
 }
 
 /// Read the secret file, accepting only the exact length.
@@ -282,7 +296,7 @@ fn derive_runtime_secret() -> Result<Vec<u8>, CryptoError> {
             let install = if machine.is_some() {
                 None
             } else {
-                install_secret_for_runtime()?
+                Some(install_secret_for_runtime()?)
             };
             Ok(derive_device_fallback_secret(machine, install.as_deref()))
         }
@@ -293,16 +307,27 @@ fn derive_runtime_secret() -> Result<Vec<u8>, CryptoError> {
 ///
 /// A read failure is an error, not a quieter derivation, so the next attempt retries
 /// instead of settling for the profile-only secret this build no longer writes.
-fn install_secret_for_runtime() -> Result<Option<Vec<u8>>, CryptoError> {
-    let Some(dir) = FALLBACK_SECRET_DIR.get() else {
-        // Setup has not pointed the fallback at a directory, so this host has no
-        // per-install secret and the profile-only derivation is the whole answer.
-        log::warn!("no directory for the per-install fallback secret; using the device profile");
-        return Ok(None);
-    };
-    persisted_fallback_secret(dir).map(Some).map_err(|error| {
+fn install_secret_for_runtime() -> Result<Vec<u8>, CryptoError> {
+    let dir = require_fallback_secret_dir(FALLBACK_SECRET_DIR.get().map(PathBuf::as_path))?;
+    persisted_fallback_secret(dir).map_err(|error| {
         log::warn!("could not read the per-install fallback secret: {error}");
         CryptoError::SecretUnavailable(error.to_string())
+    })
+}
+
+/// The directory the per-install secret lives in, or the reason there is none.
+///
+/// Setup points this at the app config directory. When that failed, the only derivation
+/// left is the user profile, which is the same value on every machine that shares a user
+/// name, so a copied database would open elsewhere. A write therefore fails here rather
+/// than settling for it. Reads are unaffected: `decryption_secrets` still offers the older
+/// derivations, so a row written under the profile-only secret is still readable.
+fn require_fallback_secret_dir(dir: Option<&Path>) -> Result<&Path, CryptoError> {
+    dir.ok_or_else(|| {
+        log::warn!("no directory for the per-install fallback secret; refusing to write");
+        CryptoError::SecretUnavailable(
+            "no directory for the per-install fallback secret".to_string(),
+        )
     })
 }
 
@@ -1285,6 +1310,41 @@ mod tests {
         let with = derive_device_fallback_secret(None, Some(&[7u8; FALLBACK_SECRET_LEN]));
         assert_ne!(without, with);
         assert_eq!(without, derive_device_fallback_secret(None, None), "stable");
+    }
+
+    #[test]
+    fn flushes_the_directory_entry_when_a_published_secret_is_reused() {
+        // The file is here from a run whose link worked and whose flush failed, which is
+        // an error and a retry on the next start. The retry must make the flush, so a
+        // directory that cannot be opened turns the reuse into an error rather than a
+        // secret accepted without the flush.
+        let dir = temp_dir("reuse");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join(FALLBACK_SECRET_FILE);
+        std::fs::write(&path, [3u8; FALLBACK_SECRET_LEN]).expect("write");
+        let reused = reuse_published_fallback_secret(&dir, &path).expect("reuse");
+        assert_eq!(reused, Some(vec![3u8; FALLBACK_SECRET_LEN]));
+        #[cfg(unix)]
+        assert!(
+            reuse_published_fallback_secret(&dir.join("absent"), &path).is_err(),
+            "a retry that cannot flush the directory reports the failure"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_to_derive_a_key_without_a_fallback_directory() {
+        // Setup could not name a directory. The profile-only derivation is the same value
+        // on every machine that shares a user name, so a write fails rather than settling
+        // for a key that a copied database carries with it.
+        assert!(require_fallback_secret_dir(None).is_err());
+        let dir = temp_dir("require");
+        std::fs::create_dir_all(&dir).expect("dir");
+        assert_eq!(
+            require_fallback_secret_dir(Some(&dir)).expect("dir"),
+            dir.as_path()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

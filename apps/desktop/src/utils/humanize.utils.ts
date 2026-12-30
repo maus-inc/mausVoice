@@ -217,6 +217,23 @@ const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 const stripOneBlockMarker = (line: string): string =>
   line.replace(QUOTE_MARKER, "").replace(LIST_MARKER, "");
 
+const stripQuoteMarkers = (line: string): string => {
+  let current = line;
+  let next = current.replace(QUOTE_MARKER, "");
+  while (next !== current) {
+    current = next;
+    next = current.replace(QUOTE_MARKER, "");
+  }
+  return current;
+};
+
+// A delimiter row that carries a list marker opens the next list item, so it cannot
+// continue the table above it: `- utilize | Detail` and `- --- | ---` are two items, and
+// reading them as a table left `utilize` unscrubbed. A real delimiter inside a list item
+// is an indented continuation line, which carries no marker of its own.
+const carriesListMarker = (line: string): boolean =>
+  LIST_MARKER.test(stripQuoteMarkers(line));
+
 const withoutBlockMarkers = (line: string): string => {
   let current = line;
   let next = stripOneBlockMarker(current);
@@ -235,6 +252,7 @@ const readTableBlock = (
 ): { text: string; nextIndex: number } | null => {
   const line = lines[startIndex];
   const delimiter = lines[startIndex + 1] ?? "";
+  if (carriesListMarker(delimiter)) return null;
   const header = withoutBlockMarkers(line);
   const delimiterCells = withoutBlockMarkers(delimiter);
   if (

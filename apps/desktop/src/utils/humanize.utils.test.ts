@@ -305,6 +305,14 @@ describe("a table inside another block", () => {
     expect(result).toContain(table);
   });
 
+  it("is not protected when the delimiter opens the next list item", () => {
+    // Two list items are not a table. The delimiter row carries its own marker, so it
+    // cannot continue the header's item, and the prose in both rows is scrubbed.
+    const result = humanizeScrub("- utilize | Detail\n- --- | ---");
+    expect(result).toContain("- use | Detail");
+    expect(result).toContain("- --- | ---");
+  });
+
   it("is preserved when a quote and a list item both prefix the rows", () => {
     const table = [
       "> - | utilize | Detail |",

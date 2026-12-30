@@ -551,13 +551,17 @@ const NESTED_LABEL_QUOTED_SECRET = new RegExp(
   String.raw`${SECRET_LABEL}\s*([:=])\s*(${QUOTED_SECRET_VALUE})`,
   "gi",
 );
-// The marker has to sit immediately before the closing quote, so only the body's tail
-// can decide it. The test is anchored at both ends and runs on the separator's prefix,
-// which is one slice per quoted value rather than a search from every position: a
-// qualifier run makes `provider_sub_account_api_key` one label, so a fixed window would
-// miss a long one, and an unanchored search measured 65 s on a 256 KiB value.
+// The marker is the label that ends the quoted body, and only the tail can decide that:
+// the test runs on the last 64 characters before the separator, one slice per quoted
+// value. Anchoring the whole body read a value that carries prose before its label
+// (`api_key="see password="alpha beta""`) as an ordinary quoted value and left the
+// passphrase readable, and searching the whole body from every position measured 65 s on
+// 256 KiB because the qualifier run is retried at each one. Sixty-four is enough because
+// the longest name is `ocp_apim_subscription_key` at 26 characters, and `token` and `key`
+// are alternatives of their own, so a tier-2 label is read however long its holder run is.
+const NESTED_LABEL_TAIL_LENGTH = 64;
 const NESTED_LABEL_END = new RegExp(
-  String.raw`^(?:${CREDENTIAL_LABEL_CORE})\s*$`,
+  String.raw`(?:${CREDENTIAL_LABEL_CORE}|token|key)(?:s|[_-]?\d+)?\s*$`,
   "i",
 );
 /**
@@ -567,7 +571,9 @@ const NESTED_LABEL_END = new RegExp(
 const endsWithNestedLabel = (quoted: string): boolean => {
   const body = quoted.slice(1, -1).trimEnd();
   if (!body.endsWith(":") && !body.endsWith("=")) return false;
-  return NESTED_LABEL_END.test(body.slice(0, -1));
+  return NESTED_LABEL_END.test(
+    body.slice(0, -1).slice(-NESTED_LABEL_TAIL_LENGTH),
+  );
 };
 // A quoted value that never closes. The quoted pass needs both quotes, and the
 // bare passes refuse a value that opens with one, so without this the fallback

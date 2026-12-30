@@ -1737,6 +1737,18 @@ describe("a credential that runs past its first token", () => {
     );
   });
 
+  it("redacts a nested value whose label follows prose", () => {
+    // The marker test used to require the whole body to be a label, so a value that
+    // carries words before its label read as an ordinary quoted value and the
+    // passphrase after the inner quote stayed readable.
+    expect(redactSensitiveTokens(`api_key="see password="alpha beta""`)).toBe(
+      "api_key=[redacted]",
+    );
+    expect(redactSensitiveTokens(`api_key='see api_key='alpha beta''`)).toBe(
+      "api_key=[redacted]",
+    );
+  });
+
   it("keeps reading the line after an ordinary quoted value", () => {
     // The nested pass used to take every match to the end of the line, so an
     // ordinary value earlier on the line hid the nested one behind it and left
