@@ -1749,6 +1749,19 @@ describe("a credential that runs past its first token", () => {
     );
   });
 
+  it("does not read a word that merely ends in key as a label", () => {
+    // The tail test carries `token` and `key` as alternatives of their own, so without a
+    // leading boundary the `key` inside `hotkey` or `sort_key` matched and the pass
+    // consumed the rest of the line as if a label had opened a value.
+    expect(redactSensitiveTokens(`api_key="hotkey=" value`)).toContain("value");
+    expect(redactSensitiveTokens(`api_key="sort_key=" value`)).toContain(
+      "value",
+    );
+    expect(redactSensitiveTokens(`api_key="max_tokens=" value`)).toContain(
+      "value",
+    );
+  });
+
   it("keeps reading the line after an ordinary quoted value", () => {
     // The nested pass used to take every match to the end of the line, so an
     // ordinary value earlier on the line hid the nested one behind it and left

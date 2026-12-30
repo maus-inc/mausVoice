@@ -559,9 +559,11 @@ const NESTED_LABEL_QUOTED_SECRET = new RegExp(
 // 256 KiB because the qualifier run is retried at each one. Sixty-four is enough because
 // the longest name is `ocp_apim_subscription_key` at 26 characters, and `token` and `key`
 // are alternatives of their own, so a tier-2 label is read however long its holder run is.
+// The leading boundary is what keeps `hotkey` and `sort_key` out: without it the bare
+// alternatives match the `key` inside an ordinary word and the pass consumes the line.
 const NESTED_LABEL_TAIL_LENGTH = 64;
 const NESTED_LABEL_END = new RegExp(
-  String.raw`(?:${CREDENTIAL_LABEL_CORE}|token|key)(?:s|[_-]?\d+)?\s*$`,
+  String.raw`\b(?:${CREDENTIAL_LABEL_CORE}|token|key)(?:s|[_-]?\d+)?\s*$`,
   "i",
 );
 /**
