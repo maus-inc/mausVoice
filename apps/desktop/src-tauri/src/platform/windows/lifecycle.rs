@@ -391,9 +391,12 @@ mod imp {
             console_display_state_guid_bytes, ConsoleDisplayPower, CONSOLE_DISPLAY_ON,
             MIN_DISPLAY_OFF,
         };
-        use crate::platform::resume::ResumeSignal;
+        use crate::platform::resume::test_support::all_ok;
+        use crate::platform::resume::{
+            run_episode, Admission, EpisodeStatus, EpisodeTracker, ResumeSignal,
+        };
         use std::cell::RefCell;
-        use std::time::Duration;
+        use std::time::{Duration, Instant};
         use windows::core::{GUID, PCWSTR};
         use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, WPARAM};
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -859,6 +862,97 @@ mod imp {
                 }
             }
             assert!(take_reported().is_empty(), "a blink produced a wake signal",);
+        }
+
+        /// The whole chain, not just its two ends: a wake arrives as the three
+        /// messages Windows sends, the real handler reports them, and the real
+        /// coordinator folds them into one episode whose steps run in the fixed
+        /// order. Only the three subsystems are fakes, because proving a hook, a
+        /// capture stream and a pill process needs the machine that suspended.
+        #[test]
+        fn a_wake_from_the_pump_becomes_one_episode() {
+            let window = TestWindow::create("MausVoiceLifecycleTestEpisode");
+            take_reported();
+            DISPLAY.with(|display| *display.borrow_mut() = DisplayPowerTracker::default());
+
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_POWERBROADCAST,
+                    Some(WPARAM(PBT_APMRESUMEAUTOMATIC)),
+                    None,
+                );
+            }
+
+            let off = payload(0, std::mem::size_of::<u32>() as u32);
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_POWERBROADCAST,
+                    Some(WPARAM(PBT_POWERSETTINGCHANGE)),
+                    Some(LPARAM(off.as_ptr() as isize)),
+                );
+            }
+            std::thread::sleep(MIN_DISPLAY_OFF + Duration::from_millis(50));
+            let on = payload(CONSOLE_DISPLAY_ON as u8, std::mem::size_of::<u32>() as u32);
+            unsafe {
+                SendMessageW(
+                    window.hwnd,
+                    WM_POWERBROADCAST,
+                    Some(WPARAM(PBT_POWERSETTINGCHANGE)),
+                    Some(LPARAM(on.as_ptr() as isize)),
+                );
+                SendMessageW(
+                    window.hwnd,
+                    WM_WTSSESSION_CHANGE,
+                    Some(WPARAM(WTS_SESSION_UNLOCK as usize)),
+                    None,
+                );
+            }
+
+            let signals = take_reported();
+            assert_eq!(
+                signals,
+                vec![
+                    ResumeSignal::ApmResume,
+                    ResumeSignal::DisplayOn,
+                    ResumeSignal::SessionUnlock
+                ],
+                "the wake did not reach the coordinator as the three signals it is",
+            );
+
+            // One instant, because the OS sends these within one wake and the
+            // worker dequeues them inside the coalescing window.
+            let arrived = Instant::now();
+            let mut tracker = EpisodeTracker::default();
+            let mut started: Vec<(u64, Vec<ResumeSignal>)> = Vec::new();
+            for signal in &signals {
+                match tracker.admit(*signal, arrived) {
+                    Admission::Start(episode) => started.push((episode, vec![*signal])),
+                    Admission::Coalesce => started
+                        .last_mut()
+                        .expect("a coalesced signal belongs to an episode")
+                        .1
+                        .push(*signal),
+                }
+            }
+            assert_eq!(
+                started.len(),
+                1,
+                "one wake started {} episodes",
+                started.len()
+            );
+
+            let (episode, admitted) = &started[0];
+            let effects = all_ok();
+            let report = run_episode(&effects, *episode, admitted);
+            assert_eq!(
+                effects.recorded(),
+                vec!["keyboard", "audio", "pill"],
+                "the episode did not run the subsystems in the fixed order",
+            );
+            assert_eq!(report.status(), EpisodeStatus::Recovered);
+            assert_eq!(report.signals, signals);
         }
     }
 }

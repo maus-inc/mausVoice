@@ -592,15 +592,73 @@ fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
     }
 }
 
+/// A recording [`RecoveryEffects`] shared by the coordinator tests and the
+/// Windows integration test, so both drive one fake rather than two copies that
+/// can drift.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{RecoveryEffects, StepOutcome};
+    use std::sync::Mutex;
+
+    pub(crate) struct RecordingEffects {
+        calls: Mutex<Vec<&'static str>>,
+        keyboard: StepOutcome,
+        audio: StepOutcome,
+        pill: StepOutcome,
+    }
+
+    impl RecordingEffects {
+        pub(crate) fn new(keyboard: StepOutcome, audio: StepOutcome, pill: StepOutcome) -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                keyboard,
+                audio,
+                pill,
+            }
+        }
+
+        pub(crate) fn recorded(&self) -> Vec<&'static str> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl RecoveryEffects for RecordingEffects {
+        fn recover_keyboard(&self) -> StepOutcome {
+            self.calls.lock().unwrap().push("keyboard");
+            self.keyboard.clone()
+        }
+
+        fn recover_audio(&self) -> StepOutcome {
+            self.calls.lock().unwrap().push("audio");
+            self.audio.clone()
+        }
+
+        fn recover_pill(&self) -> StepOutcome {
+            self.calls.lock().unwrap().push("pill");
+            self.pill.clone()
+        }
+    }
+
+    /// The three subsystems answering as they do on a healthy machine: the hook
+    /// comes back, and there is nothing held to rebuild or replace.
+    pub(crate) fn all_ok() -> RecordingEffects {
+        RecordingEffects::new(
+            StepOutcome::Ok("restarted, health healthy_grab".into()),
+            StepOutcome::Skipped("no capture stream is held".into()),
+            StepOutcome::Skipped("the pill process is still running".into()),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_support::{all_ok, RecordingEffects as FakeEffects};
     use super::{
         dedupe_signals, run_episode, run_episode_draining, Admission, EpisodeStatus,
         EpisodeTracker, RecoveryEffects, ResumeSignal, StepOutcome, COALESCE_WINDOW,
         MAX_KEYBOARD_RECHECKS,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
     fn tracker_and_clock() -> (EpisodeTracker, Instant) {
@@ -779,53 +837,6 @@ mod tests {
             ]),
             vec![ResumeSignal::ApmResume, ResumeSignal::DisplayOn],
         );
-    }
-
-    struct FakeEffects {
-        calls: Mutex<Vec<&'static str>>,
-        keyboard: StepOutcome,
-        audio: StepOutcome,
-        pill: StepOutcome,
-    }
-
-    impl FakeEffects {
-        fn new(keyboard: StepOutcome, audio: StepOutcome, pill: StepOutcome) -> Self {
-            Self {
-                calls: Mutex::new(Vec::new()),
-                keyboard,
-                audio,
-                pill,
-            }
-        }
-
-        fn recorded(&self) -> Vec<&'static str> {
-            self.calls.lock().unwrap().clone()
-        }
-    }
-
-    impl RecoveryEffects for FakeEffects {
-        fn recover_keyboard(&self) -> StepOutcome {
-            self.calls.lock().unwrap().push("keyboard");
-            self.keyboard.clone()
-        }
-
-        fn recover_audio(&self) -> StepOutcome {
-            self.calls.lock().unwrap().push("audio");
-            self.audio.clone()
-        }
-
-        fn recover_pill(&self) -> StepOutcome {
-            self.calls.lock().unwrap().push("pill");
-            self.pill.clone()
-        }
-    }
-
-    fn all_ok() -> FakeEffects {
-        FakeEffects::new(
-            StepOutcome::Ok("restarted, health healthy_grab".into()),
-            StepOutcome::Skipped("no capture stream is held".into()),
-            StepOutcome::Skipped("the pill process is still running".into()),
-        )
     }
 
     /// A hook that fails the first proof and passes the second, which is the
