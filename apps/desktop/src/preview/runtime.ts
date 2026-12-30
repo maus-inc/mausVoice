@@ -14,7 +14,7 @@ import { applyTranscriptionRetention } from "../utils/transcription-retention";
 import {
   beginPendingHistoryEntry,
   finishPendingHistoryEntry,
-  insertTranscriptionIdByCreatedAt,
+  registerStoredTranscription,
 } from "../state/transcriptions.state";
 import { PreviewOperationError } from "./PreviewOperationError";
 import { emit } from "./tauri/event";
@@ -1340,13 +1340,7 @@ class PreviewRuntime {
       getPendingTranscriptionDeleteIds(),
     );
     produceAppState((draft) => {
-      draft.transcriptionById[row.id] = row.storeTranscription;
-      insertTranscriptionIdByCreatedAt(
-        draft.transcriptions,
-        row.id,
-        row.storeTranscription.createdAt,
-        (id) => draft.transcriptionById[id]?.createdAt ?? "",
-      );
+      registerStoredTranscription(draft, row.storeTranscription);
       if (finishPending) {
         finishPendingHistoryEntry(draft.transcriptions, row.id);
       }

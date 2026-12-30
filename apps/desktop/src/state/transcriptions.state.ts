@@ -1,6 +1,7 @@
-import { Nullable } from "@maus-inc/types";
+import { Nullable, Transcription } from "@maus-inc/types";
 import type { DictationLanguageCode } from "../utils/language.utils";
 import { ActionStatus } from "../types/state.types";
+import type { AppState } from "./app.state";
 
 export type RetranscribeDialogSelection = {
   transcriptionId: string;
@@ -99,6 +100,24 @@ export const insertTranscriptionIdByCreatedAt = (
   );
   withoutId.splice(insertAt === -1 ? withoutId.length : insertAt, 0, id);
   state.transcriptionIds = withoutId;
+};
+
+/**
+ * Register a saved row in one store write: the record itself, and its id in
+ * created-at order. Every writer that has just persisted a row goes through
+ * here, so the map and the ordered id list can never disagree.
+ */
+export const registerStoredTranscription = (
+  draft: Pick<AppState, "transcriptionById" | "transcriptions">,
+  transcription: Transcription,
+): void => {
+  draft.transcriptionById[transcription.id] = transcription;
+  insertTranscriptionIdByCreatedAt(
+    draft.transcriptions,
+    transcription.id,
+    transcription.createdAt,
+    (id) => draft.transcriptionById[id]?.createdAt ?? "",
+  );
 };
 
 /** Drop one entry by the id its persisted row carries. */
