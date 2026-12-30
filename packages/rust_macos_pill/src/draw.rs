@@ -177,20 +177,19 @@ fn paint_pill_attached(ctx: &Ctx, state: &PillState, ww: f64, wh: f64, paint: im
         paint(ctx);
         return;
     };
-    let (sx, sy, centre_x, centre_y) =
-        rust_pill_shared::boundary::outline_follows_body((rx, ry, pill_w, pill_h), frame.body);
-    let moved = (centre_x - (rx + pill_w / 2.0)).abs() > f64::EPSILON
-        || (centre_y - (ry + pill_h / 2.0)).abs() > f64::EPSILON
-        || (sx - 1.0).abs() > f64::EPSILON
-        || (sy - 1.0).abs() > f64::EPSILON;
-    if !moved {
+    let Some(follow) =
+        rust_pill_shared::boundary::body_follow((rx, ry, pill_w, pill_h), frame.body)
+    else {
         paint(ctx);
         return;
-    }
+    };
     ctx.save();
-    ctx.translate(centre_x, centre_y);
-    ctx.scale(sx, sy);
-    ctx.translate(-(rx + pill_w / 2.0), -(ry + pill_h / 2.0));
+    ctx.translate(
+        follow.laid_centre.0 + follow.shift.0,
+        follow.laid_centre.1 + follow.shift.1,
+    );
+    ctx.scale(follow.scale.0, follow.scale.1);
+    ctx.translate(-follow.laid_centre.0, -follow.laid_centre.1);
     paint(ctx);
     ctx.restore();
 }

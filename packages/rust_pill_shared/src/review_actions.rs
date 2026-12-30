@@ -71,6 +71,20 @@ pub fn submit_entry_inner(
     }
 }
 
+/// Submit the entry on behalf of the control the user can see.
+///
+/// A rejected replacement frame leaves the previous button on screen, so the
+/// backend answers `owner_current` from the owner it presented, and the
+/// submission is dropped when that owner has since changed.
+pub fn submit_presented_entry(
+    entry_text: &RefCell<String>,
+    review_id: Option<&str>,
+    owner_current: bool,
+    send: impl FnOnce(&OutMessage) -> bool,
+) -> bool {
+    owner_current && submit_entry_inner(entry_text, review_id, send)
+}
+
 /// Close the panel, answering the pending review first.
 ///
 /// Closing while a transcript is under review is a cancel decision, not a

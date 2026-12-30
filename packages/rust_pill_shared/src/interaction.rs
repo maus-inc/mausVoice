@@ -108,6 +108,21 @@ pub fn drawn_for_pending(pending: Option<&str>, drawn_for: Option<&str>) -> bool
     pending == drawn_for
 }
 
+/// Dispatch the click that landed at `(x, y)` in the region space.
+///
+/// The backends differ only in how they reach the local point, so the walk from
+/// the topmost drawn region down to the first that contains it lives here. The
+/// regions are the ones the last painted frame published, newest last, which is
+/// why the walk runs in reverse.
+pub fn click_at<H: ClickHost + ?Sized>(host: &H, regions: &[ClickRegion], x: f64, y: f64) {
+    for region in regions.iter().rev() {
+        if region.contains(x, y) {
+            dispatch_click(host, &region.action);
+            return;
+        }
+    }
+}
+
 /// What a click needs from the state it acts on.
 ///
 /// The backends differ only in how they hold this state and how they reach the
@@ -126,6 +141,64 @@ pub trait ClickHost {
     /// Only the Windows backend draws a native entry control, so focusing one
     /// does nothing anywhere else.
     fn focus_entry(&self) {}
+}
+
+/// Emit a backend's `ClickHost` implementation from one definition.
+///
+/// All three impls were byte-identical apart from the phase path and Windows'
+/// extra `focus_entry`, and this is the trait that decides what a click does:
+/// the copy that drifts is the one that sends the wrong message or drops a
+/// review. A backend supplies its loading test and any method only it has.
+#[macro_export]
+macro_rules! impl_click_host {
+    ($ty:ty, $phase:ty) => {
+        $crate::impl_click_host!($ty, $phase, {});
+    };
+    ($ty:ty, $phase:ty, { $($extra:tt)* }) => {
+        impl $crate::interaction::ClickHost for $ty {
+            fn has_pending_review(&self) -> bool {
+                self.assistant_review.borrow().is_some()
+            }
+
+            fn is_loading(&self) -> bool {
+                self.phase.get() == <$phase>::Loading
+            }
+
+            fn assistant_active(&self) -> bool {
+                self.assistant_active.get()
+            }
+
+            fn entry_text(&self) -> ::std::string::String {
+                entry_text(self)
+            }
+
+            fn pending_review_id(&self) -> ::core::option::Option<::std::string::String> {
+                pending_review_id(self)
+            }
+
+            fn conversation_id(&self) -> ::core::option::Option<::std::string::String> {
+                self.assistant_conversation_id.borrow().clone()
+            }
+
+            fn send(&self, message: &$crate::messages::OutMessage) {
+                ipc::send(message);
+            }
+
+            fn switch_style(&self, direction: &str) {
+                switch_style(direction);
+            }
+
+            fn submit_send_button(&self) {
+                submit_send_button(self);
+            }
+
+            fn dismiss_flash(&self, token: &str, generation: u64, reject: bool) {
+                dismiss_flash(self, token, generation, reject);
+            }
+
+            $($extra)*
+        }
+    };
 }
 
 /// What a click means, in one place for all three backends.

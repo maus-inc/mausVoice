@@ -1,9 +1,7 @@
 use crate::ipc::{self, OutMessage};
 use crate::state::{ClickAction, ClickRegion, PillState};
 
-pub(crate) use rust_pill_shared::review_actions::{
-    send_haptic, send_review_decision, submit_entry_inner,
-};
+pub(crate) use rust_pill_shared::review_actions::{send_haptic, send_review_decision};
 
 /// Send whatever the entry holds.
 ///
@@ -17,19 +15,11 @@ pub(crate) use rust_pill_shared::review_actions::{
 /// in the entry: the pipe it would be re-sent on is the one that just failed,
 /// so the entry is the only remaining copy.
 pub(crate) fn submit_entry(state: &PillState) -> bool {
-    submit_presented_entry_with(state, ipc::send)
-}
-
-fn submit_presented_entry_with(state: &PillState, send: impl FnOnce(&OutMessage) -> bool) -> bool {
-    // A rejected replacement frame leaves the previous button on screen.
-    // Never submit the new owner's text from that old button or editor.
-    if !state.presented_entry_is_current() {
-        return false;
-    }
-    submit_entry_inner(
+    rust_pill_shared::review_actions::submit_presented_entry(
         &state.entry_text,
         state.pending_review_id().as_deref(),
-        send,
+        state.presented_entry_is_current(),
+        ipc::send,
     )
 }
 
@@ -45,16 +35,7 @@ pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
     // still left the user looking at the selector above it, and a click on the arrow they
     // could see missed because the regions had been replaced with the rejected layout.
     let (ox, oy) = state.hit_content_offset();
-    let x = x - ox;
-    let y = y - oy;
-
-    let regions = state.click_regions.borrow();
-    for region in regions.iter().rev() {
-        if region.contains(x, y) {
-            rust_pill_shared::interaction::dispatch_click(state, &region.action);
-            return;
-        }
-    }
+    rust_pill_shared::interaction::click_at(state, &state.click_regions.borrow(), x - ox, y - oy);
 }
 
 fn entry_text(state: &PillState) -> String {
@@ -110,51 +91,11 @@ fn dismiss_flash(state: &PillState, token: &str, generation: u64, reject: bool) 
     });
 }
 
-impl rust_pill_shared::interaction::ClickHost for PillState {
-    fn has_pending_review(&self) -> bool {
-        self.assistant_review.borrow().is_some()
-    }
-
-    fn is_loading(&self) -> bool {
-        self.phase.get() == crate::ipc::Phase::Loading
-    }
-
-    fn assistant_active(&self) -> bool {
-        self.assistant_active.get()
-    }
-
-    fn entry_text(&self) -> String {
-        entry_text(self)
-    }
-
-    fn pending_review_id(&self) -> Option<String> {
-        pending_review_id(self)
-    }
-
-    fn conversation_id(&self) -> Option<String> {
-        self.assistant_conversation_id.borrow().clone()
-    }
-
-    fn send(&self, message: &OutMessage) {
-        ipc::send(message);
-    }
-
-    fn switch_style(&self, direction: &str) {
-        switch_style(direction);
-    }
-
-    fn submit_send_button(&self) {
-        submit_send_button(self);
-    }
-
-    fn dismiss_flash(&self, token: &str, generation: u64, reject: bool) {
-        dismiss_flash(self, token, generation, reject);
-    }
-
+rust_pill_shared::impl_click_host!(PillState, crate::ipc::Phase, {
     fn focus_entry(&self) {
         crate::pill::focus_edit_control();
     }
-}
+});
 
 /// Returns true if the given point is on the pill body itself
 /// (not on a button or interactive element). Used for long-press detection.
@@ -223,7 +164,21 @@ mod tests {
     }
 
     use super::*;
+    use rust_pill_shared::review_actions::submit_entry_inner;
     use std::cell::RefCell;
+
+    /// The production call, so a test drives the same guard the click does.
+    fn submit_presented_entry_with(
+        state: &PillState,
+        send: impl FnOnce(&OutMessage) -> bool,
+    ) -> bool {
+        rust_pill_shared::review_actions::submit_presented_entry(
+            &state.entry_text,
+            state.pending_review_id().as_deref(),
+            state.presented_entry_is_current(),
+            send,
+        )
+    }
 
     #[test]
     fn submitted_text_must_belong_to_the_presented_entry() {

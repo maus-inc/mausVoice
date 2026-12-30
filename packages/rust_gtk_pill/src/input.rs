@@ -362,59 +362,10 @@ pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
         return;
     }
     let (ox, oy) = state.presented_content_offset.get();
-    let x = x - ox;
-    let y = y - oy;
-
-    let regions = state.click_regions.borrow();
-    for region in regions.iter().rev() {
-        if region.contains(x, y) {
-            rust_pill_shared::interaction::dispatch_click(state, &region.action);
-            return;
-        }
-    }
+    rust_pill_shared::interaction::click_at(state, &state.click_regions.borrow(), x - ox, y - oy);
 }
 
-impl rust_pill_shared::interaction::ClickHost for PillState {
-    fn has_pending_review(&self) -> bool {
-        self.assistant_review.borrow().is_some()
-    }
-
-    fn is_loading(&self) -> bool {
-        self.phase.get() == Phase::Loading
-    }
-
-    fn assistant_active(&self) -> bool {
-        self.assistant_active.get()
-    }
-
-    fn entry_text(&self) -> String {
-        entry_text(self)
-    }
-
-    fn pending_review_id(&self) -> Option<String> {
-        pending_review_id(self)
-    }
-
-    fn conversation_id(&self) -> Option<String> {
-        self.assistant_conversation_id.borrow().clone()
-    }
-
-    fn send(&self, message: &OutMessage) {
-        ipc::send(message);
-    }
-
-    fn switch_style(&self, direction: &str) {
-        switch_style(direction);
-    }
-
-    fn submit_send_button(&self) {
-        submit_send_button(self);
-    }
-
-    fn dismiss_flash(&self, token: &str, generation: u64, reject: bool) {
-        dismiss_flash(self, token, generation, reject);
-    }
-}
+rust_pill_shared::impl_click_host!(PillState, Phase);
 
 fn entry_text(state: &PillState) -> String {
     state.entry_text.borrow().clone()

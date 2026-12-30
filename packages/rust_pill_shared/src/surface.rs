@@ -284,6 +284,73 @@ impl SurfaceRecovery {
     }
 }
 
+/// Emit the review-ownership methods every backend's `PillState` answers.
+///
+/// The three states hold these five fields under the same names and types, and
+/// all three answered `pending_review_id`, `owns_panel`, `panel_identity` and
+/// `effective_window_mode` with byte-identical bodies. A review that owns the
+/// panel is the rule behind hit testing, hover and the clickable window region,
+/// so the copy that drifts is the one that lets a click land on a button the
+/// user cannot see.
+#[macro_export]
+macro_rules! impl_review_state {
+    ($ty:ty) => {
+        impl $ty {
+            /// The transcript waiting for a review decision, if there is one.
+            pub(crate) fn pending_review_id(
+                &self,
+            ) -> ::core::option::Option<::std::string::String> {
+                self.assistant_review
+                    .borrow()
+                    .as_ref()
+                    .map(|review| review.id.clone())
+            }
+
+            /// Whether the panel, rather than the bare pill, owns the window.
+            ///
+            /// The assistant owns it while it runs, and a transcript under review
+            /// owns it too: the review draws its buttons in the panel area, so hit
+            /// testing, hover and the clickable window region all have to cover the
+            /// panel even when no assistant session is open.
+            pub(crate) fn owns_panel(&self) -> bool {
+                self.assistant_active.get() || self.assistant_review.borrow().is_some()
+            }
+
+            /// Session and mode that own the panel's controls and editor.
+            pub(crate) fn panel_identity(
+                &self,
+            ) -> (
+                bool,
+                ::std::string::String,
+                ::core::option::Option<::std::string::String>,
+                ::core::option::Option<::std::string::String>,
+            ) {
+                (
+                    self.assistant_active.get(),
+                    self.assistant_input_mode.borrow().clone(),
+                    self.assistant_conversation_id.borrow().clone(),
+                    self.pending_review_id(),
+                )
+            }
+
+            /// The window mode to lay the content out in.
+            ///
+            /// A transcript under review needs the panel and its entry whatever
+            /// size the desktop last asked for. The review and the window size
+            /// arrive as two independent messages, so the pill decides its own
+            /// room rather than drawing a panel into a pill-sized box until the
+            /// other message lands.
+            pub(crate) fn effective_window_mode(&self) -> $crate::window::WindowMode {
+                if self.assistant_review.borrow().is_some() {
+                    $crate::window::WindowMode::AssistantTyping
+                } else {
+                    self.window_mode.get()
+                }
+            }
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -2256,6 +2256,44 @@ pub fn outline_follows_body(
     (sx, sy, body.0 + body.2 / 2.0, body.1 + body.3 / 2.0)
 }
 
+/// How a deformed body sits against the rectangle its content was laid out in.
+///
+/// Every backend paints the body under the same three numbers, and each of them
+/// used to derive them from [`outline_follows_body`] with the same four
+/// comparisons. The platform keeps only the affine calls.
+pub struct BodyFollow {
+    /// Centre of the laid-out rect, the fixed point of the scale.
+    pub laid_centre: (f64, f64),
+    /// Offset from the laid-out centre to the body's centre.
+    pub shift: (f64, f64),
+    /// Body size against the laid-out size, per axis.
+    pub scale: (f64, f64),
+}
+
+/// The transform a body needs when it no longer sits on its laid-out rect.
+///
+/// `None` means the two agree to within `f64::EPSILON` on all four numbers, so
+/// the caller paints without a transform. The tolerance is deliberate: a body
+/// that is a hair off its rect would otherwise push and pop a transform every
+/// frame for no visible difference.
+pub fn body_follow(
+    laid_out: (f64, f64, f64, f64),
+    body: (f64, f64, f64, f64),
+) -> Option<BodyFollow> {
+    let (sx, sy, centre_x, centre_y) = outline_follows_body(laid_out, body);
+    let laid_centre = (laid_out.0 + laid_out.2 / 2.0, laid_out.1 + laid_out.3 / 2.0);
+    let shift = (centre_x - laid_centre.0, centre_y - laid_centre.1);
+    let moved = shift.0.abs() > f64::EPSILON
+        || shift.1.abs() > f64::EPSILON
+        || (sx - 1.0).abs() > f64::EPSILON
+        || (sy - 1.0).abs() > f64::EPSILON;
+    moved.then_some(BodyFollow {
+        laid_centre,
+        shift,
+        scale: (sx, sy),
+    })
+}
+
 /// The prologue every backend's `draw_pill` opens with, in one call.
 ///
 /// Returns the transform to push around the body and the [`BodyPaint`] the draws take

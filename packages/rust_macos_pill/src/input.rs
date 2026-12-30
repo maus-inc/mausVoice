@@ -150,48 +150,12 @@ pub(crate) fn entry_should_be_cleared(state_text: &str, widget_text: &str) -> bo
 /// Returns true when something was sent, so the caller can clear the platform
 /// text control only then.
 pub(crate) fn submit_entry(state: &PillState) -> bool {
-    let owner = *state.presented_owner.borrow();
-    let review_id = state.pending_review_id();
-    submit_entry_with(
+    rust_pill_shared::review_actions::submit_presented_entry(
         &state.entry_text,
-        review_id.as_deref(),
-        owner,
-        state.is_typing(),
-        state.entry_generation.get(),
+        state.pending_review_id().as_deref(),
+        state.presented_entry_is_current(),
         ipc::send,
     )
-}
-
-fn submit_entry_with(
-    entry: &std::cell::RefCell<String>,
-    review_id: Option<&str>,
-    owner: rust_pill_shared::surface::PresentedOwner,
-    is_typing: bool,
-    entry_generation: Option<u64>,
-    send: impl FnOnce(&OutMessage) -> bool,
-) -> bool {
-    if !owner.owns_editor(is_typing, entry_generation) {
-        return false;
-    }
-    // Preserve surrounding whitespace; trim only to decide whether text exists.
-    let text = entry.borrow().clone();
-    if text.trim().is_empty() {
-        return false;
-    }
-    let message = match review_id {
-        Some(review_id) => OutMessage::ReviewDecision {
-            review_id: review_id.to_string(),
-            action: "insert".to_string(),
-            text: Some(text),
-        },
-        None => OutMessage::TypedMessage { text },
-    };
-    if send(&message) {
-        entry.borrow_mut().clear();
-        true
-    } else {
-        false
-    }
 }
 
 pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
@@ -203,14 +167,7 @@ pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
         return;
     };
     let (x, y) = geometry.local_point(x, y);
-
-    let regions = state.click_regions.borrow();
-    for region in regions.iter().rev() {
-        if region.contains(x, y) {
-            rust_pill_shared::interaction::dispatch_click(state, &region.action);
-            return;
-        }
-    }
+    rust_pill_shared::interaction::click_at(state, &state.click_regions.borrow(), x, y);
 }
 
 fn entry_text(state: &PillState) -> String {
@@ -266,47 +223,7 @@ fn dismiss_flash(state: &PillState, token: &str, generation: u64, reject: bool) 
     });
 }
 
-impl rust_pill_shared::interaction::ClickHost for PillState {
-    fn has_pending_review(&self) -> bool {
-        self.assistant_review.borrow().is_some()
-    }
-
-    fn is_loading(&self) -> bool {
-        self.phase.get() == Phase::Loading
-    }
-
-    fn assistant_active(&self) -> bool {
-        self.assistant_active.get()
-    }
-
-    fn entry_text(&self) -> String {
-        entry_text(self)
-    }
-
-    fn pending_review_id(&self) -> Option<String> {
-        pending_review_id(self)
-    }
-
-    fn conversation_id(&self) -> Option<String> {
-        self.assistant_conversation_id.borrow().clone()
-    }
-
-    fn send(&self, message: &OutMessage) {
-        ipc::send(message);
-    }
-
-    fn switch_style(&self, direction: &str) {
-        switch_style(direction);
-    }
-
-    fn submit_send_button(&self) {
-        submit_send_button(self);
-    }
-
-    fn dismiss_flash(&self, token: &str, generation: u64, reject: bool) {
-        dismiss_flash(self, token, generation, reject);
-    }
-}
+rust_pill_shared::impl_click_host!(PillState, Phase);
 
 pub(crate) fn handle_scroll(state: &PillState, delta_y: f64) {
     // A pending review makes the panel scrollable too. The card can sit below a
@@ -445,9 +362,26 @@ pub(crate) fn is_interactive_at(state: &PillState, x: f64, y: f64) -> bool {
 
 #[cfg(test)]
 mod presented_entry_tests {
-    use super::submit_entry_with;
+    use crate::ipc::OutMessage;
     use rust_pill_shared::surface::PresentedOwner;
     use std::cell::RefCell;
+
+    /// The production call, so a test drives the same owner guard the click does.
+    fn submit_entry_with(
+        entry: &RefCell<String>,
+        review_id: Option<&str>,
+        owner: PresentedOwner,
+        is_typing: bool,
+        entry_generation: Option<u64>,
+        send: impl FnOnce(&OutMessage) -> bool,
+    ) -> bool {
+        rust_pill_shared::review_actions::submit_presented_entry(
+            entry,
+            review_id,
+            owner.owns_editor(is_typing, entry_generation),
+            send,
+        )
+    }
 
     #[test]
     fn stale_editor_cannot_submit_or_overwrite_a_replacement_review() {
