@@ -7,6 +7,7 @@ import {
 } from "../../test/helpers/rust-source.utils";
 
 const SHARED_REVIEW_ACTIONS = "packages/rust_pill_shared/src/review_actions.rs";
+const SHARED_REVIEW_STATE = "packages/rust_pill_shared/src/surface.rs";
 
 /**
  * Contract: the review surface behaves the same on all three native pills.
@@ -34,15 +35,21 @@ describe("native pill review surface", () => {
   it.each(PILL_CRATES)(
     "gives the panel the window while a review is pending on $platform",
     ({ crate }) => {
+      // The four ownership answers moved into `impl_review_state!`, so the
+      // contract follows them to their one owner and checks that this crate
+      // still answers them from it.
       const state = readRepoSource(`${crate}/src/state.rs`);
+      expect(state).toContain("impl_review_state!(PillState)");
+
+      const shared = readRepoSource(SHARED_REVIEW_STATE);
       const ownsPanel = extractRustBlock(
-        state,
+        shared,
         "pub(crate) fn owns_panel(&self)",
       );
       expect(ownsPanel).toContain("assistant_review");
 
       const mode = extractRustBlock(
-        state,
+        shared,
         "pub(crate) fn effective_window_mode(&self)",
       );
       expect(mode).toContain("WindowMode::AssistantTyping");
@@ -85,29 +92,54 @@ describe("native pill review surface", () => {
     "sends the entry text as typed on $platform",
     ({ crate }) => {
       const input = readRepoSource(`${crate}/src/input.rs`);
-      // The GTK and Windows pills share one implementation so it can be tested
-      // against an injected `send`. The contract follows the logic to the shared
-      // module and checks that each crate still routes its entry through it.
-      const isMac = crate === "packages/rust_macos_pill";
-      const submit = isMac
-        ? extractRustBlock(input, "fn submit_entry_with(")
-        : extractRustBlock(
-            readRepoSource(SHARED_REVIEW_ACTIONS),
-            "fn submit_entry_inner(",
-          );
-      if (isMac) {
-        const caller = extractRustBlock(input, "pub(crate) fn submit_entry(");
-        expect(caller).toContain("submit_entry_with(");
-        expect(caller).toContain("&state.entry_text");
-      } else {
-        expect(input).toContain("submit_entry_inner");
-      }
-      expect(submit).toContain(
-        isMac ? "entry.borrow().clone()" : "entry_text.borrow().clone()",
+      // The decision lives in the shared module so it can be tested against an
+      // injected `send`. The contract follows it there and checks that each
+      // crate still routes its entry through it.
+      const caller = extractRustBlock(
+        input,
+        "pub(crate) fn submit_entry(state: &PillState)",
       );
+      expect(caller).toContain("&state.entry_text");
+      if (crate === "packages/rust_gtk_pill") {
+        // GTK's widget is driven from the mirror and reloaded when the review
+        // changes, so its entry cannot hold an older review's text and it has no
+        // editor generation to test.
+        expect(caller).toContain("submit_entry_inner(");
+      } else {
+        // A native editor keeps its own text across frames, so these two refuse
+        // a submission whose loaded text belongs to a frame the panel no longer
+        // shows.
+        expect(caller).toContain("submit_presented_entry(");
+        expect(caller).toContain("state.presented_entry_is_current()");
+      }
+
+      const submit = extractRustBlock(
+        readRepoSource(SHARED_REVIEW_ACTIONS),
+        "fn submit_entry_inner(",
+      );
+      expect(submit).toContain("entry_text.borrow().clone()");
       // Trimming is only allowed to answer "is there anything to send".
       expect(submit).not.toContain("borrow().trim().to_string()");
       expect(submit).toContain("text.trim().is_empty()");
+    },
+  );
+
+  it.each(PILL_CRATES)(
+    "refuses a click drawn for a panel owner that has since changed on $platform",
+    ({ crate }) => {
+      const input = readRepoSource(`${crate}/src/input.rs`);
+      const handler = extractRustBlock(
+        input,
+        "pub(crate) fn handle_click(state: &PillState, x: f64, y: f64)",
+      );
+      // The regions are the ones the last frame presented. A frame that failed
+      // after the panel owner changed leaves buttons on screen that were drawn
+      // for something else, and those must act on nothing.
+      expect(handler).toContain("presented_owner.borrow().is_current()");
+      expect(handler).toMatch(
+        /if !state\.presented_owner\.borrow\(\)\.is_current\(\) \{/,
+      );
+      expect(handler).toContain("click_at(");
     },
   );
 
