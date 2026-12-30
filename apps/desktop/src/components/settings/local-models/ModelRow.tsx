@@ -47,13 +47,14 @@ const ACTION_HEIGHT = 31;
  */
 const SIZE_SLOT_WIDTH = 72;
 /**
- * Two px, because the size text carries about 2 px of bearing after its last
- * glyph and the board's own ink sits 4 px from the pill.
+ * One px. The board's chain from the pill's right edge is 75 pill, 1 gap, 72
+ * size slot, 9 grid gap, which lands its accuracy bar at 157. A 2 px gap put
+ * every comparison anchor 1 px out.
  */
-const CONTROLS_GAP = 2;
+const CONTROLS_GAP = 1;
 /** The board's pill width, and the width a row reserves while it has no action. */
 const ACTION_PILL_WIDTH = 75;
-/** 58 size slot + 8 gap + 74 pill, the board's control column. */
+/** 72 size slot + 1 gap + 75 pill, the board's control column. */
 const CONTROLS_COLUMN_WIDTH =
   SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_PILL_WIDTH;
 /**

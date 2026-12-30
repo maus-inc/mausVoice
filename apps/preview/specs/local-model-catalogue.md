@@ -17,11 +17,11 @@ One searchable list of every local transcription model. Each row states what the
 | Device row          | `caption` facts (RAM, cores, GPU) plus the device chip and the "Available models" count                                                       |
 | Row radius          | `borderRadius: 999`, 66 px tall, 1 px border                                                                                                  |
 | Row gap             | 7 px                                                                                                                                          |
-| Row padding         | 15 px horizontal, 8 px vertical                                                                                                               |
+| Row padding         | 14 px horizontal plus the 1 px border, so the pill sits 15 px from the row edge; 8 px vertical                                                |
 | Identity mark       | 26 px family mark, 9 px before the name                                                                                                       |
 | Identity            | name 19 px 600, description `caption`                                                                                                         |
 | Comparative columns | 202 px: "Speed" label 37 px right-aligned, 8 px gap, 36 px six-step bar, 19 px, then a 58 px "Accuracy" label with its 8 px gap and 36 px bar |
-| Control column      | 149 px fixed: 72 px size slot, 2 px gap, 75 px action pill                                                                                    |
+| Control column      | 148 px fixed: 72 px size slot, 1 px gap, 75 px action pill                                                                                    |
 | Pill actions        | `borderRadius: 999`, 12.5 px 600 label, 31 px tall, contained for the primary action                                                          |
 
 The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 660 px, which is what keeps a narrow onboarding card readable.
