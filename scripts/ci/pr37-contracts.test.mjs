@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +65,11 @@ describe("PR37 generated release-body contracts", () => {
       const artifactsDir = mkdtempSync(
         resolve(tmpdir(), "mausvoice-release-body-"),
       );
+      const changelogFile = resolve(artifactsDir, "CHANGELOG.md");
+      writeFileSync(
+        changelogFile,
+        "# Changelog\n\n## [0.1.6] - 2026-12-28\n\nContract-test release notes\n",
+      );
 
       try {
         const body = execFileSync(
@@ -69,9 +80,9 @@ describe("PR37 generated release-body contracts", () => {
             env: {
               ...process.env,
               ARTIFACTS_DIR: artifactsDir,
+              CHANGELOG_FILE: changelogFile,
               GITHUB_REPOSITORY: "maus-inc/mausVoice",
               RELEASE_NAME: "mausVoice v0.1.6",
-              RELEASE_NOTES: "Contract-test release notes",
               RELEASE_PRERELEASE: String(prerelease),
               RELEASE_TAG: "mausVoice-v0.1.6",
               RELEASE_VERSION: "0.1.6",
