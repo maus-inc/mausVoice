@@ -200,8 +200,115 @@ const useVoiceActivationModelMissing = (
  * Settings. Progress is determinate only when the sidecar reports a real
  * fraction; a null progress is shown indeterminate rather than invented.
  */
-const ModelDownloadStatus = ({ onDownload }: { onDownload: () => void }) => {
+const downloadProgressLabel = (verifying: boolean, progress: number | null) => {
+  if (verifying) {
+    return <FormattedMessage defaultMessage="Verifying the speech model..." />;
+  }
+  if (progress !== null) {
+    return (
+      <FormattedMessage
+        defaultMessage="Downloading the speech model, {progress}%"
+        values={{ progress }}
+      />
+    );
+  }
+  return <FormattedMessage defaultMessage="Downloading the speech model..." />;
+};
+
+const DownloadProgressStatus = ({
+  phase,
+  progress,
+}: {
+  phase: "downloading" | "verifying";
+  progress: number | null;
+}) => {
   const intl = useIntl();
+  const verifying = phase === "verifying";
+  return (
+    <Box
+      data-voice-activation-model-phase={phase}
+      sx={{ px: 2, pb: 1.5 }}
+      aria-live="polite"
+    >
+      <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
+        <Typography variant="caption" color="text.secondary">
+          {downloadProgressLabel(verifying, progress)}
+        </Typography>
+        <Box sx={{ flexGrow: 1 }} />
+        {verifying ? null : (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => void cancelVoiceActivationModelDownload()}
+          >
+            <FormattedMessage defaultMessage="Cancel" />
+          </Button>
+        )}
+      </Stack>
+      <LinearProgress
+        variant={
+          progress !== null && !verifying ? "determinate" : "indeterminate"
+        }
+        value={progress ?? undefined}
+        aria-label={intl.formatMessage({
+          defaultMessage: "Speech model download progress",
+        })}
+      />
+    </Box>
+  );
+};
+
+const DownloadPhaseAlert = ({
+  phase,
+  error,
+  onDownload,
+}: {
+  phase: "paused" | "failed" | "cancelled";
+  error: string | null;
+  onDownload: () => void;
+}) => {
+  const failed = phase === "failed";
+  return (
+    <Alert
+      severity={failed ? "error" : "info"}
+      sx={{ mx: 2, mb: 1 }}
+      data-voice-activation-model-phase={phase}
+      action={
+        <Button color="inherit" size="small" onClick={onDownload}>
+          {failed ? (
+            <FormattedMessage defaultMessage="Retry" />
+          ) : phase === "paused" ? (
+            <FormattedMessage defaultMessage="Resume" />
+          ) : (
+            <FormattedMessage defaultMessage="Download" />
+          )}
+        </Button>
+      }
+    >
+      {failed ? (
+        error ? (
+          <FormattedMessage
+            defaultMessage="The speech model could not be downloaded. {error}"
+            values={{ error }}
+          />
+        ) : (
+          <FormattedMessage defaultMessage="The speech model could not be downloaded." />
+        )
+      ) : phase === "paused" ? (
+        <FormattedMessage defaultMessage="The speech model download is paused." />
+      ) : (
+        <FormattedMessage defaultMessage="The speech model download was cancelled." />
+      )}
+    </Alert>
+  );
+};
+
+/**
+ * The activation model transfer, driven by the store so it survives leaving
+ * Settings. Progress is determinate only when the sidecar reports a real
+ * fraction; a null progress is shown indeterminate rather than invented.
+ */
+const ModelDownloadStatus = ({ onDownload }: { onDownload: () => void }) => {
   const phase = useAppStore((state) => state.voiceActivationRuntime.modelPhase);
   const download = useAppStore(
     (state) => state.voiceActivationRuntime.modelDownload,
@@ -216,108 +323,10 @@ const ModelDownloadStatus = ({ onDownload }: { onDownload: () => void }) => {
       : null;
 
   if (phase === "downloading" || phase === "verifying") {
-    const verifying = phase === "verifying";
-    return (
-      <Box
-        data-voice-activation-model-phase={phase}
-        sx={{ px: 2, pb: 1.5 }}
-        aria-live="polite"
-      >
-        <Stack
-          direction="row"
-          spacing={1}
-          sx={{ alignItems: "center", mb: 0.5 }}
-        >
-          <Typography variant="caption" color="text.secondary">
-            {verifying ? (
-              <FormattedMessage defaultMessage="Verifying the speech model..." />
-            ) : progress !== null ? (
-              <FormattedMessage
-                defaultMessage="Downloading the speech model, {progress}%"
-                values={{ progress }}
-              />
-            ) : (
-              <FormattedMessage defaultMessage="Downloading the speech model..." />
-            )}
-          </Typography>
-          <Box sx={{ flexGrow: 1 }} />
-          {verifying ? null : (
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => void cancelVoiceActivationModelDownload()}
-            >
-              <FormattedMessage defaultMessage="Cancel" />
-            </Button>
-          )}
-        </Stack>
-        <LinearProgress
-          variant={
-            progress !== null && !verifying ? "determinate" : "indeterminate"
-          }
-          value={progress ?? undefined}
-          aria-label={intl.formatMessage({
-            defaultMessage: "Speech model download progress",
-          })}
-        />
-      </Box>
-    );
+    return <DownloadProgressStatus phase={phase} progress={progress} />;
   }
-
-  if (phase === "paused") {
-    return (
-      <Alert
-        severity="info"
-        sx={{ mx: 2, mb: 1 }}
-        data-voice-activation-model-phase="paused"
-        action={
-          <Button color="inherit" size="small" onClick={onDownload}>
-            <FormattedMessage defaultMessage="Resume" />
-          </Button>
-        }
-      >
-        <FormattedMessage defaultMessage="The speech model download is paused." />
-      </Alert>
-    );
-  }
-
-  if (phase === "failed") {
-    return (
-      <Alert
-        severity="error"
-        sx={{ mx: 2, mb: 1 }}
-        data-voice-activation-model-phase="failed"
-        action={
-          <Button color="inherit" size="small" onClick={onDownload}>
-            <FormattedMessage defaultMessage="Retry" />
-          </Button>
-        }
-      >
-        {error ? (
-          <FormattedMessage
-            defaultMessage="The speech model could not be downloaded. {error}"
-            values={{ error }}
-          />
-        ) : (
-          <FormattedMessage defaultMessage="The speech model could not be downloaded." />
-        )}
-      </Alert>
-    );
-  }
-
   return (
-    <Alert
-      severity="info"
-      sx={{ mx: 2, mb: 1 }}
-      data-voice-activation-model-phase="cancelled"
-      action={
-        <Button color="inherit" size="small" onClick={onDownload}>
-          <FormattedMessage defaultMessage="Download" />
-        </Button>
-      }
-    >
-      <FormattedMessage defaultMessage="The speech model download was cancelled." />
-    </Alert>
+    <DownloadPhaseAlert phase={phase} error={error} onDownload={onDownload} />
   );
 };
 
