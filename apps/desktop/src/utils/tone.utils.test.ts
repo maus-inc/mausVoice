@@ -74,25 +74,57 @@ describe("toneSnapshot", () => {
   });
 
   it("reports an id that names no style as missing", () => {
-    expect(stateWith({}, "gone")).toEqual({ id: "gone", kind: "missing" });
+    expect(stateWith({}, "gone")).toEqual({
+      id: "gone",
+      kind: "missing",
+      localProfileId: null,
+      cloudConfig: null,
+      name: null,
+    });
   });
 
-  it("reports a synthesized local profile as local", () => {
+  it("reports a synthesized local profile as local, with its profile", () => {
     expect(
       stateWith({ profile: tone({ localProfileId: "profile-1" }) }, "profile"),
-    ).toEqual({ id: "profile", kind: "local" });
+    ).toEqual({
+      id: "profile",
+      kind: "local",
+      localProfileId: "profile-1",
+      cloudConfig: null,
+      name: null,
+    });
   });
 
   it("reports a built-in local style as local", () => {
     expect(
       stateWith({ "local-clean": tone({ isLocalStyle: true }) }, "local-clean"),
-    ).toEqual({ id: "local-clean", kind: "local" });
+    ).toEqual({
+      id: "local-clean",
+      kind: "local",
+      localProfileId: null,
+      cloudConfig: null,
+      name: null,
+    });
   });
 
-  it("reports a prompt-backed style as cloud", () => {
+  it("captures a prompt-backed style's configuration and name", () => {
+    // The prompt and the name travel with the id, because another style can
+    // hold the id by the time the take is styled.
     expect(stateWith({ mine: tone({}) }, "mine")).toEqual({
       id: "mine",
       kind: "cloud",
+      localProfileId: null,
+      cloudConfig: { kind: "style", stylePrompt: "prompt" },
+      name: "Tone",
     });
+  });
+
+  it("captures a template style's prompt as a template", () => {
+    expect(
+      stateWith(
+        { mine: tone({ isTemplateTone: true, promptTemplate: "template" }) },
+        "mine",
+      ).cloudConfig,
+    ).toEqual({ kind: "template", promptTemplate: "template" });
   });
 });

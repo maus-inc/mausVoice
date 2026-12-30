@@ -690,6 +690,9 @@ export class DictationStrategy extends BaseStrategy {
       rawTranscript: sanitizedTranscript,
       toneId: effectiveToneId,
       toneIsLocal: args.toneIsLocal,
+      localProfileId: args.localProfileId,
+      cloudConfig: args.cloudConfig,
+      toneName: args.toneName,
       // The take's own language, not the preference as it stands now. A take
       // that finishes after the next recording changed the language would
       // otherwise be gated and styled as the language the user picked since.

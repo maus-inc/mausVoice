@@ -61,19 +61,56 @@ export const resolveInDictationArrowStyleSwitch = (args: {
   return args.newlyPressed === "LeftArrow" ? "backward" : "forward";
 };
 
+export type TemplateToneConfig = {
+  kind: "template";
+  promptTemplate: string;
+  systemPromptTemplate?: string;
+  category?: string;
+  outputLength?: string;
+  exampleInputOutput?: string;
+};
+
+export type StyleToneConfig = {
+  kind: "style";
+  stylePrompt: string;
+  category?: string;
+  outputLength?: string;
+  exampleInputOutput?: string;
+};
+
+export type ToneConfig = TemplateToneConfig | StyleToneConfig;
+
 /**
- * A style id paired with what it named at the instant it was captured. The
- * pairing is the record: a profile can be deleted while a take is in flight and
- * a cloud style can later hold the same id, so the id alone stops proving what
- * the person selected. "missing" is an id nothing answered for, which is not
- * the same as a cloud style.
+ * A style id paired with everything it named at the instant it was captured.
+ * The pairing is the record: a profile can be deleted while a take is in flight
+ * and a cloud style can later hold the same id, so the id alone stops proving
+ * what the person selected. "missing" is an id nothing answered for, which is
+ * not the same as a cloud style.
+ *
+ * The profile id and the cloud configuration travel with the kind because the
+ * id alone does not decide what runs. A cloud style can be rebound to another
+ * local profile, and another style can take the id with a different prompt, so
+ * a take that resolved either again at finalization would style the words with
+ * a choice the speaker never made.
  */
 export type ToneSnapshot = {
   id: string | null;
   kind: "local" | "cloud" | "missing";
+  /** The local profile the style runs on, as captured. */
+  localProfileId: string | null;
+  /** The cloud style's prompt configuration, as captured. */
+  cloudConfig: ToneConfig | null;
+  /** The cloud style's display name, captured for attribution. */
+  name: string | null;
 };
 
-const NO_TONE: ToneSnapshot = { id: null, kind: "missing" };
+const NO_TONE: ToneSnapshot = {
+  id: null,
+  kind: "missing",
+  localProfileId: null,
+  cloudConfig: null,
+  name: null,
+};
 
 /**
  * Tone that post-processing applies to the utterance being finalized.

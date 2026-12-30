@@ -7,6 +7,7 @@ import type {
 import type { TextFieldInfo } from "./accessibility.types";
 import type { ToastAction } from "./toast.types";
 import type { StopRecordingResponse } from "./transcription-session.types";
+import type { ToneConfig } from "../utils/dictation-style.utils";
 import type { PipelineTrace } from "../utils/pipeline-trace";
 
 export type StrategyValidationError = {
@@ -42,6 +43,16 @@ export type HandleTranscriptParams = {
    * and a cloud style can later hold the same id.
    */
   toneIsLocal?: boolean;
+  /**
+   * The local profile the captured style runs on, and the cloud configuration
+   * it promised, both read with `toneId`. A style rebound to another profile,
+   * or replaced by another style holding the same id, must not change what a
+   * take in flight runs, so finalization reads these instead of resolving the
+   * id again.
+   */
+  localProfileId?: string | null;
+  cloudConfig?: ToneConfig | null;
+  toneName?: string | null;
   a11yInfo: TextFieldInfo | null;
   currentApp: AppTarget | null;
   loadingToken: symbol | null;

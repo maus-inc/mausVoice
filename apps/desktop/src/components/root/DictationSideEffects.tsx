@@ -180,6 +180,7 @@ import {
   isActivationComboHeld,
   resolveInDictationArrowStyleSwitch,
   resolveNewlyPressedDictationArrow,
+  type ToneConfig,
   type ToneSnapshot,
 } from "../../utils/dictation-style.utils";
 import { getEffectiveStylingMode } from "../../utils/feature.utils";
@@ -1284,6 +1285,14 @@ export type PostTranscriptInput = {
    * Undefined when the id answered for nothing at capture.
    */
   toneIsLocal?: boolean;
+  /**
+   * The local profile the captured style runs on, and the cloud configuration
+   * it promised. Both were read at the same instant as `toneId`, so a style
+   * rebound or replaced while the take was in flight cannot change what runs.
+   */
+  localProfileId?: string | null;
+  cloudConfig?: ToneConfig | null;
+  toneName?: string | null;
   /** Language captured for this recording, so delayed recovery uses the same language. */
   languageCode?: string | null;
   rawTranscript: string;
@@ -1717,6 +1726,9 @@ const startTranscriptHandling = (
     serverPostProcessMetadata: input.transcribeResult.postProcessMetadata,
     toneId: input.toneId,
     toneIsLocal: input.toneIsLocal,
+    localProfileId: input.localProfileId,
+    cloudConfig: input.cloudConfig,
+    toneName: input.toneName,
     a11yInfo: input.a11yInfo,
     currentApp: input.appTarget,
     loadingToken: null,
@@ -2140,6 +2152,12 @@ type FinalizedRecording = DictationTake & {
   toneId: string | null;
   /** Whether the captured style ran on this machine, read with `toneId`. */
   toneIsLocal?: boolean;
+  /** The local profile the captured style runs on, read with `toneId`. */
+  localProfileId?: string | null;
+  /** The cloud configuration the captured style promised, read with `toneId`. */
+  cloudConfig?: ToneConfig | null;
+  /** The captured style's display name, read with `toneId`. */
+  toneName?: string | null;
   rawTranscript: string;
   transcribeResult: TranscriptionSessionResult;
   /**
@@ -3329,6 +3347,9 @@ export const DictationSideEffects = () => {
           appTargetTone: appTargetToneRef.value ?? {
             id: null,
             kind: "missing" as const,
+            localProfileId: null,
+            cloudConfig: null,
+            name: null,
           },
         };
       });
@@ -3361,6 +3382,7 @@ export const DictationSideEffects = () => {
         finalizeTone.kind === "missing"
           ? undefined
           : finalizeTone.kind === "local";
+      const { localProfileId, cloudConfig, name: toneName } = finalizeTone;
       const transcribeResult = await transcription;
       if (take.cancelled) {
         getLogger().info("dictation take cancelled before delivery");
@@ -3391,6 +3413,9 @@ export const DictationSideEffects = () => {
         appTarget,
         toneId,
         toneIsLocal,
+        localProfileId,
+        cloudConfig,
+        toneName,
         rawTranscript,
         transcribeResult: trimmedResult,
         isCancelled: () => take.cancelled,
