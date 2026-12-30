@@ -49,7 +49,10 @@ export type CredentialProbeArgs = {
  *
  * Nothing reads the body, and a webview that leaves it open keeps the connection
  * alive until its own timeout, so it is cancelled best-effort. A cancel that
- * fails does not change the answer.
+ * fails does not change the answer, and neither does one that never settles: a
+ * stream cancel may wait on asynchronous cleanup, and the answer is already known
+ * from `response.ok`, so the cancel is started and not awaited. The abort above
+ * bounds the request, not that promise.
  */
 export const probeCredentialStatus = async ({
   url,
@@ -65,7 +68,7 @@ export const probeCredentialStatus = async ({
       signal: controller.signal,
     });
     const ok = response.ok;
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
     return ok;
   } finally {
     clearTimeout(timer);

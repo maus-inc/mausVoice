@@ -563,6 +563,27 @@ describe("free-form secret values", () => {
 });
 
 describe("authorization scheme credentials", () => {
+  it("redacts a later header on the line after one that needs no replacement", () => {
+    // The scheme pass consumed to the end of the line, so a header it deferred on
+    // swallowed the header behind it: `authorization=missing` needed no
+    // replacement, and the Digest parameters after the `;` were never read.
+    const out = redactSensitiveTokens(
+      'authorization=missing; proxy-authorization: Digest nonce="nonce-value", response="response-value"',
+    );
+    expect(out).not.toContain("nonce-value");
+    expect(out).not.toContain("response-value");
+  });
+
+  it("redacts a later header after a deferred scheme placeholder", () => {
+    // The same consumption, reached through the other deferral: the scheme word is
+    // present but the value describes the field.
+    const out = redactSensitiveTokens(
+      'authorization=token missing; proxy-authorization: Digest nonce="nonce-value", response="response-value"',
+    );
+    expect(out).not.toContain("nonce-value");
+    expect(out).not.toContain("response-value");
+  });
+
   it("redacts a Digest parameter list whole, not just its first token", () => {
     const out = redactSensitiveTokens(
       'authorization: Digest username="u", realm="r", nonce="n", response="s"',

@@ -484,9 +484,10 @@ workspaces, and must report those gates as not run with this gap number.
 
 Measured on 2026-12-26 in an Arena agent sandbox that reaches `static.rust-lang.org` and
 `crates.io`: the gates do run there, without the payload's Rust. Install the pinned channel
-from the upstream dist into `/tmp`, extract the payload's
-`system/debian12-dev-sysroot.tar.xz.part-*` into `/tmp/sysroot`, and point the C dependencies
-at it.
+from the upstream dist into `/tmp`, unpack the `vendor/sandbox-toolchain` branch tarball into
+`/tmp/vend` as `engineering/sandbox-vendored-toolchain.md` describes, extract the payload's
+`/tmp/vend/system/debian12-dev-sysroot.tar.xz.part-*` into `/tmp/sysroot`, and point the C
+dependencies at it.
 
 ```bash
 # toolchain
@@ -495,8 +496,12 @@ tar -xf rust-1.97.0-x86_64-unknown-linux-gnu.tar.xz
 ./rust-1.97.0-x86_64-unknown-linux-gnu/install.sh --prefix=/tmp/rust197 \
   --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu,rustfmt-preview,clippy-preview
 
-# GTK, WebKit and PulseAudio headers and libraries
-cat system/debian12-dev-sysroot.tar.xz.part-* > /tmp/sysroot.tar.xz
+# GTK, WebKit and PulseAudio headers and libraries. The payload is unpacked at /tmp/vend,
+# never inside the checkout, so every path below reads from there: V names the payload root
+# and `system/` is relative to it. A recipe run from the repository root with a bare
+# `system/` path finds nothing and the extraction fails.
+V=/tmp/vend
+cat "$V"/system/debian12-dev-sysroot.tar.xz.part-* > /tmp/sysroot.tar.xz
 # The destination must exist before the extraction, or tar fails on a fresh sandbox.
 mkdir -p /tmp/sysroot
 tar -xf /tmp/sysroot.tar.xz -C /tmp/sysroot

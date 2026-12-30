@@ -699,12 +699,19 @@ export const saveManualStyleForApp = async (
   // write leaves the row on its old tone, and the choice keeps protecting this
   // app for the next recording. A choice made while this write was queued stays
   // protected everywhere too, even a repeat pick of the same style.
-  const stored =
-    getRec(getAppState().appTargetById, appTarget.id)?.toneId ?? null;
-  if (stored === atStop.toneId) {
-    markExplicitManualStyleSatisfiedForAppIfVersion(
-      atStop.choiceVersion,
-      appTarget.id,
-    );
-  }
+  const state = getAppState();
+  const stored = getRec(state.appTargetById, appTarget.id)?.toneId ?? null;
+  if (stored !== atStop.toneId) return;
+  // Holding this take's tone is not the same as holding the choice. A start whose
+  // restore could not be written leaves the app's own tone live, and this take
+  // saves that tone; the app's tone does not supersede the choice, which is why
+  // the start restores the choice over it. Marking the app satisfied here would
+  // drop the protection the failed restore still needs, and the next start would
+  // keep the fallback instead of trying the choice again.
+  const { explicitToneId } = readOwnedManualStyleChoice(state);
+  if (stored !== explicitToneId) return;
+  markExplicitManualStyleSatisfiedForAppIfVersion(
+    atStop.choiceVersion,
+    appTarget.id,
+  );
 };

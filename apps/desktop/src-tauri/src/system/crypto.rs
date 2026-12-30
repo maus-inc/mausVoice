@@ -6,8 +6,8 @@ use chacha20poly1305::{
 use rand::{rngs::OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(all(test, unix))]
+use std::sync::Mutex;
 use std::sync::OnceLock;
 use url::Url;
 
@@ -25,8 +25,6 @@ static RUNTIME_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
 static LEGACY_FALLBACK_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
 static PRE_INSTALL_FALLBACK_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
 static INSTALL_ONLY_FALLBACK_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
-#[cfg(unix)]
-static FALLBACK_SECRET_DIR_SYNCED: AtomicBool = AtomicBool::new(false);
 static LOGGED_FALLBACK: OnceLock<()> = OnceLock::new();
 static FALLBACK_SECRET_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -156,8 +154,25 @@ fn publish_fallback_secret(dir: &Path, path: &Path, secret: &[u8]) -> std::io::R
 #[cfg(unix)]
 fn sync_fallback_secret_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()?;
-    FALLBACK_SECRET_DIR_SYNCED.store(true, Ordering::Relaxed);
+    #[cfg(test)]
+    record_synced_dir(dir);
     Ok(())
+}
+
+/// Record each directory this process flushed, so a test can prove the flush came from
+/// its own call rather than from another test that ran first.
+#[cfg(all(test, unix))]
+fn record_synced_dir(dir: &Path) {
+    synced_dirs()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(dir.to_path_buf());
+}
+
+#[cfg(all(test, unix))]
+fn synced_dirs() -> &'static Mutex<Vec<PathBuf>> {
+    static DIRS: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+    DIRS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 #[cfg(not(unix))]
@@ -739,7 +754,7 @@ mod tests {
 
     #[test]
     fn round_trips_a_key() {
-        let protected = protect_api_key("gsk_super_secret_value").expect("protect");
+        let protected = protect_for_test("gsk_super_secret_value").expect("protect");
         let revealed =
             reveal_api_key(&protected.salt_b64, &protected.ciphertext_b64).expect("reveal");
         assert_eq!(revealed, "gsk_super_secret_value");
@@ -775,7 +790,7 @@ mod tests {
 
     #[test]
     fn ignores_base_url_for_providers_that_do_not_read_it() {
-        let key = protect_api_key("gsk_valid_key").expect("protect");
+        let key = protect_for_test("gsk_valid_key").expect("protect");
         let inspection = inspect_api_key_credential(
             "groq",
             &key.salt_b64,
@@ -790,7 +805,7 @@ mod tests {
 
     #[test]
     fn rejects_an_invalid_base_url_for_providers_that_read_it() {
-        let empty = protect_api_key("").expect("protect");
+        let empty = protect_for_test("").expect("protect");
         for provider in ["ollama", "speaches"] {
             let inspection = inspect_api_key_credential(
                 provider,
@@ -820,15 +835,15 @@ mod tests {
 
     #[test]
     fn uses_a_fresh_nonce_per_call() {
-        let a = protect_api_key("same-key").expect("protect");
-        let b = protect_api_key("same-key").expect("protect");
+        let a = protect_for_test("same-key").expect("protect");
+        let b = protect_for_test("same-key").expect("protect");
         assert_ne!(a.salt_b64, b.salt_b64);
         assert_ne!(a.ciphertext_b64, b.ciphertext_b64);
     }
 
     #[test]
     fn rejects_tampered_ciphertext() {
-        let protected = protect_api_key("gsk_tamper_target").expect("protect");
+        let protected = protect_for_test("gsk_tamper_target").expect("protect");
         let mut raw = general_purpose::STANDARD
             .decode(&protected.ciphertext_b64)
             .expect("decode");
@@ -839,7 +854,7 @@ mod tests {
 
     #[test]
     fn exposes_last_four_as_suffix() {
-        let protected = protect_api_key("abcdef1234").expect("protect");
+        let protected = protect_for_test("abcdef1234").expect("protect");
         assert_eq!(protected.key_suffix.as_deref(), Some("1234"));
     }
 
@@ -946,6 +961,7 @@ mod tests {
 
     #[test]
     fn still_encrypts_an_empty_key_for_a_provider_that_requires_one() {
+        ensure_fallback_secret_dir();
         let protected = protect_api_key_for_provider("openai", "").expect("protect");
 
         assert!(!protected.ciphertext_b64.is_empty());
@@ -994,7 +1010,7 @@ mod tests {
 
     #[test]
     fn classifies_empty_key_according_to_provider_requirements() {
-        let empty = protect_api_key("").expect("protect");
+        let empty = protect_for_test("").expect("protect");
 
         let groq =
             inspect_api_key_credential("groq", &empty.salt_b64, &empty.ciphertext_b64, None, None);
@@ -1077,7 +1093,7 @@ mod tests {
 
     #[test]
     fn rejects_control_characters_and_missing_azure_region() {
-        let bad_key = protect_api_key("gsk_line1\nline2").expect("protect");
+        let bad_key = protect_for_test("gsk_line1\nline2").expect("protect");
         let bad = inspect_api_key_credential(
             "groq",
             &bad_key.salt_b64,
@@ -1089,7 +1105,7 @@ mod tests {
         assert_eq!(bad.status, ApiKeyCredentialStatus::InvalidFormat);
         assert_eq!(bad.issue, Some(ApiKeyCredentialIssue::InvalidKeyFormat));
 
-        let good_azure = protect_api_key("azure_valid_key_1234").expect("protect");
+        let good_azure = protect_for_test("azure_valid_key_1234").expect("protect");
         let missing_region = inspect_api_key_credential(
             "azure",
             &good_azure.salt_b64,
@@ -1173,7 +1189,7 @@ mod tests {
 
     #[test]
     fn rejects_endpoint_urls_with_embedded_credentials() {
-        let empty = protect_api_key("").expect("protect");
+        let empty = protect_for_test("").expect("protect");
         for endpoint in [
             "http://user:pass@localhost:8000/v1",
             "http://user@localhost:8000/v1",
@@ -1194,7 +1210,7 @@ mod tests {
             );
         }
 
-        let good_azure = protect_api_key("azure_valid_key_1234").expect("protect");
+        let good_azure = protect_for_test("azure_valid_key_1234").expect("protect");
         let azure_with_userinfo = inspect_api_key_credential(
             "azure",
             &good_azure.salt_b64,
@@ -1223,6 +1239,30 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    // A host with no device id derives its fallback key from the per-install secret kept
+    // in this directory, so `protect_api_key` fails without one. One fixture per process,
+    // reused, because `init_fallback_secret_dir` keeps the first value installed and a
+    // test must not depend on another test having installed it first.
+    fn ensure_fallback_secret_dir() -> &'static Path {
+        static DIR: OnceLock<PathBuf> = OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir =
+                std::env::temp_dir().join(format!("maus-fallback-fixture-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            init_fallback_secret_dir(dir);
+            FALLBACK_SECRET_DIR
+                .get()
+                .cloned()
+                .expect("the fallback secret directory is installed")
+        })
+        .as_path()
+    }
+
+    fn protect_for_test(key: &str) -> ProtectedApiKey {
+        ensure_fallback_secret_dir();
+        protect_api_key(key).expect("protect")
     }
 
     #[test]
@@ -1353,8 +1393,11 @@ mod tests {
         persisted_fallback_secret(&dir).expect("create");
         #[cfg(unix)]
         assert!(
-            FALLBACK_SECRET_DIR_SYNCED.load(Ordering::Relaxed),
-            "a Unix host flushes the entry before the row can be written"
+            synced_dirs()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .contains(&dir),
+            "a Unix host flushes the entry of the directory it published into"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1388,9 +1431,12 @@ mod tests {
         // The unit test above proves the candidate opens a row. This one proves the
         // decrypt path is wired to it, which a missing argument in `decryption_candidates`
         // would break without any other test noticing.
-        let dir = temp_dir("wired");
-        std::fs::create_dir_all(&dir).expect("dir");
-        init_fallback_secret_dir(dir.clone());
+        // The installed directory, not one of this test's own: `init_fallback_secret_dir`
+        // keeps the first value installed for the whole process, so a test that names its
+        // own directory only reads it when nothing ran before it. Reading the secret from
+        // the directory `decryption_candidates` actually uses is what makes the assertion
+        // hold whatever order the tests run in.
+        let dir = ensure_fallback_secret_dir().to_path_buf();
         let install = persisted_fallback_secret(&dir).expect("create");
         let expected = derive_device_fallback_secret(None, Some(&install));
 
@@ -1400,7 +1446,6 @@ mod tests {
             candidates.secrets.contains(&expected.as_slice()),
             "the decrypt path must offer the install-only derivation"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

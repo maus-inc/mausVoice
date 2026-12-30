@@ -47,11 +47,23 @@ const BRANCH_SCRIPT =
 // workflow as often as it is an executable, so matching every path would fail the real file.
 // The residual limit is a root-level extensionless executable run as `./evil`, which nothing
 // here sees; stated so the gap is on the record instead of assumed closed.
+// Any number of segments may sit in front of `scripts/`, and a leading `/`, `~` or `$`
+// is rejected exactly as `BRANCH_SCRIPT` rejects it: `apps/desktop/scripts/run` is branch
+// code, `/scripts/tool` is a host path, and the two branches must not disagree about
+// which of those a token is.
 const SCRIPTS_DIR =
-  /(?:^|[\s;&|('"])(?:\.\/)?[A-Za-z0-9_.@-]*\/?scripts\/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*(?=$|[\s;&|)'",<>])/;
+  /(?:^|[\s;&|('"=])(?![-$\/~])(?:\.\/)?(?:[A-Za-z0-9_.@-]+\/)*scripts\/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*(?=$|[\s;&|)'",<>])/;
 
 const resolvesBranchScript = (code) =>
   BRANCH_SCRIPT.test(code) || SCRIPTS_DIR.test(code);
+
+// A YAML value carries no trailing comment, and the quoted form may hold a `#` of its
+// own, so the quote is read first and only an unquoted value loses its comment.
+const stripYamlValueComment = (value) => {
+  const quoted = /^(["'])(.*?)\1/.exec(value);
+  if (quoted) return quoted[2];
+  return value.replace(/\s+#.*$/, "");
+};
 
 // Resolve the spellings a workflow uses for "the workspace root" into `.`.
 //
@@ -67,7 +79,7 @@ const expandWorkflowVars = (value, workflowText = "") => {
   for (const match of workflowText.matchAll(
     /^\s+([A-Z][A-Z0-9_]*):\s*(\S.*?)\s*$/gm,
   )) {
-    env.set(match[1], match[2].replace(/^["']|["']$/g, ""));
+    env.set(match[1], stripYamlValueComment(match[2]));
   }
   env.set("GITHUB_WORKSPACE", ".");
   const workspaceExpr = /\$\{\{\s*github\.workspace\s*\}\}/g;
@@ -87,6 +99,17 @@ const expandWorkflowVars = (value, workflowText = "") => {
   return out.replace(/^\.\//, "").replace(/\/+$/, "");
 };
 
+// The `env:` a step can see is the one its own job declares. Reading every indented
+// uppercase key in the file let an unrelated job's `env` entry or a `with:` input decide
+// what `$CHECKOUT` resolves to, which silently changed which step counted as scanning the
+// checkout. The job is found by the step's name, and its block is what gets parsed.
+const jobEnvForStep = (workflowText, stepName) => {
+  const job = jobBlocks(workflowText).find((entry) =>
+    entry.body.includes(`- name: ${stepName}`),
+  );
+  return job?.body ?? "";
+};
+
 // A `gitleaks detect` line that only asks for help. Hoisted to module scope so the test
 // below can exercise it directly: a filter exercised only through the workflow it guards
 // cannot be shown to fail, which is how `--help` matched anywhere came to hide a real scan.
@@ -97,6 +120,14 @@ const stripShellComment = (line) => {
   let quote = null;
   for (let index = 0; index < line.length; index += 1) {
     const char = line[index];
+    // A backslash escapes the next character, so `\"` inside a double-quoted string
+    // does not close it and `\#` outside quotes does not start a comment. Reading the
+    // escaped character as syntax ended the string early and cut a real argument as a
+    // comment, which turned a help probe into a scan.
+    if (char === "\\") {
+      index += 1;
+      continue;
+    }
     if (quote) {
       if (char === quote) quote = null;
       continue;
@@ -117,7 +148,12 @@ const gitleaksHelpProbe = (code) =>
     .replace(/\\\r?\n/g, " ")
     .split("\n")
     .map(stripShellComment)
-    .some((line) => /^\s*gitleaks\s+detect\b[\s\S]*?--help\b/.test(line));
+    // `--help` counts only before the first command separator: a scan that falls back to
+    // `|| echo "see gitleaks --help"` mentions the flag without being a probe, and reading
+    // it anywhere later on the line dropped that real scan out of the ordering checks.
+    .some((line) =>
+      /^\s*gitleaks\s+detect\b(?:(?!&&|\|\||[;|])[\s\S])*?--help\b/.test(line),
+    );
 
 // Extract the steps of a workflow file as { name, shell, shells, run } records.
 // The release workflow pins structure by convention (steps are `- name:`
@@ -162,17 +198,33 @@ const readStepKey = (current, line) => {
 };
 
 // Extract the steps of a workflow file as { name, shell, shells, run } records.
-// The release workflow pins structure by convention (steps are `- name:`
-// entries with an optional `shell:` and a `run: |` block), so a line scanner
-// is enough and keeps this test dependency-free.
-const readStepHead = (line) => {
+// The release workflow pins structure by convention, so a line scanner is enough and keeps
+// this test dependency-free.
+//
+// A step is any `- key:` item at the indent of the `steps:` list, not only one whose
+// first key is `name`, `uses` or `run`. A step that opens with `- if:`, `- id:` or
+// `- env:` matched nothing here, so its `run:` line was pushed into the PREVIOUS step and a
+// step placed first in its job was dropped entirely -- which is a step ahead of the verdict
+// that no ordering check can see. `itemIndent` is null outside a `steps:` section, so a
+// matrix entry such as `- os: ubuntu-latest` is still not read as a step.
+const readStepHead = (line, itemIndent = null) => {
   const named = line.match(/^\s*-\s+name:\s*(.+?)\s*$/);
-  if (named) return { name: named[1], unnamed: null };
+  if (named) return { name: named[1], unnamed: null, dashKey: null };
   const unnamed = line.match(/^\s*-\s+(uses:\s*(\S+)|run:\s*(\S.*?))\s*$/);
-  if (!unnamed) return null;
+  if (unnamed) {
+    return {
+      name: `unnamed<${(unnamed[2] ?? unnamed[3]).slice(0, 40)}>`,
+      unnamed,
+      dashKey: null,
+    };
+  }
+  const keyed = /^(\s*)-\s+([A-Za-z0-9_-]+:\s*.*?)\s*$/.exec(line);
+  if (itemIndent === null || !keyed || keyed[1].length !== itemIndent)
+    return null;
   return {
-    name: `unnamed<${(unnamed[2] ?? unnamed[3]).slice(0, 40)}>`,
-    unnamed,
+    name: `unnamed<${keyed[2].slice(0, 40)}>`,
+    unnamed: null,
+    dashKey: keyed[2],
   };
 };
 
@@ -223,20 +275,47 @@ const extractSteps = (workflowText) => {
    *          inputs: string[], if: string | null, workingDirectory: string | null }[]} */
   const steps = [];
   let current = null;
+  // The indent of the `- ` items under the `steps:` key currently in scope, and the indent
+  // of that key. Both reset when a line dedents to the job's own level, so a later job's
+  // matrix items are never read as steps.
+  let stepsKeyIndent = null;
+  let stepsItemIndent = null;
 
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
+    const indent = line.match(/^(\s*)/)[1].length;
+    if (/^\s*steps:\s*$/.test(line)) {
+      stepsKeyIndent = indent;
+      stepsItemIndent = null;
+      continue;
+    }
+    if (
+      stepsKeyIndent !== null &&
+      line.trim() !== "" &&
+      indent <= stepsKeyIndent
+    ) {
+      stepsKeyIndent = null;
+      stepsItemIndent = null;
+    } else if (stepsKeyIndent !== null && stepsItemIndent === null) {
+      const item = /^(\s*)-\s+\S/.exec(line);
+      if (item) stepsItemIndent = item[1].length;
+    }
     // A step is a list item, not necessarily a named one. `- uses:` and `- run:`
     // start a step too, and requiring `- name:` once made an unnamed step ahead of
     // the verdict invisible to every ordering assertion here. `readStepHead`
     // synthesises a name for those, so a failure message points at something a
     // reader can find.
-    const head = readStepHead(line);
+    const head = readStepHead(line, stepsItemIndent);
     if (head) {
       if (current) steps.push(current);
       current = startStep(head);
-      if (head.unnamed)
+      if (head.unnamed) {
         index = applyUnnamedStep(lines, index, current, head.unnamed);
+      } else if (head.dashKey) {
+        // The rest of the dash line is an ordinary step key, so it is read as one rather
+        // than dropped.
+        readStepKey(current, head.dashKey);
+      }
       continue;
     }
     if (!current) continue;
@@ -338,6 +417,22 @@ function assertJobDeclaresReleaseEnvironment(workflowText, jobName) {
   );
 }
 
+// The lines a bare `permissions:` key owns: the ones indented deeper than the key, up to
+// the next key at the job's own level. Reading the whole job body instead let a job-level
+// `env:` or `strategy:` entry at the same depth count as a permission scope, so a bare
+// `permissions:` followed by `env:` passed the check it was meant to fail.
+const permissionScopeLines = (jobBody) => {
+  const lines = jobBody.split("\n");
+  const start = lines.findIndex((line) => /^ {4}permissions:\s*$/.test(line));
+  if (start === -1) return [];
+  const scopes = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() !== "" && !/^\s{5,}/.test(line)) break;
+    scopes.push(line);
+  }
+  return scopes;
+};
+
 // This is the guard: every job declares its own permissions, and a scan that
 // found no jobs at all is a failure rather than an empty result.
 //
@@ -365,8 +460,12 @@ function assertEveryJobDeclaresPermissions(workflowText, label) {
   // alias `permissions: read-all` are blanket grants that say nothing about
   // which scope a job needs, and `permissions: {}` is the only block that is
   // deliberately empty, so a block must either be `{}` or name its scopes.
+  // Optional spaces and a trailing comment are legal YAML and say nothing about the
+  // grant, so `permissions: write-all # needed for release` is the same blanket grant.
   const blanket = jobs
-    .filter((job) => /^ {4}permissions: (?:write|read)-all$/m.test(job.body))
+    .filter((job) =>
+      /^ {4}permissions:\s*(?:write|read)-all\s*(?:#.*)?$/m.test(job.body),
+    )
     .map((job) => job.name);
   assert.deepStrictEqual(
     blanket,
@@ -378,7 +477,9 @@ function assertEveryJobDeclaresPermissions(workflowText, label) {
     .filter(
       (job) =>
         /^ {4}permissions:\s*$/m.test(job.body) &&
-        !/^ {6}\S+: \S+/m.test(job.body),
+        !permissionScopeLines(job.body).some((line) =>
+          /^\s{6}\S+: \S+/.test(line),
+        ),
     )
     .map((job) => job.name);
   assert.deepStrictEqual(
@@ -742,11 +843,12 @@ describe("release workflow shell contracts", () => {
       );
       assert.ok(verdict >= 0, "the synthetic workflow needs its verdict step");
       const step = steps[verdict - 1];
-      // The same two things the real assertion does: comments off, then the path.
+      // The same three things the real assertion does: comments off, the workflow's own
+      // variables resolved, then the path.
       const code = step.run
         .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
         .join("\n");
-      return resolvesBranchScript(code);
+      return resolvesBranchScript(expandWorkflowVars(code, synthetic(body)));
     };
 
     // Every spelling of "runs a path out of the checkout" that this subject recognises.
@@ -774,6 +876,15 @@ describe("release workflow shell contracts", () => {
       ["./evil.sh", "repo root, no scripts/ directory"],
       ["tools/evil.mjs", "another directory, interpreter-free"],
       ["node harness/probe.py", "another directory, interpreter-prefixed"],
+      [
+        "apps/desktop/scripts/run",
+        "an extensionless script below another package",
+      ],
+      [
+        "$GITHUB_WORKSPACE/scan-target/evil.sh",
+        "the workspace root, named through the variable that spells it",
+      ],
+      ["${{ github.workspace }}/evil.sh", "the workspace expression itself"],
     ]) {
       assert.ok(
         isHazard(body),
@@ -794,6 +905,7 @@ describe("release workflow shell contracts", () => {
       "git diff --stat origin/main...HEAD",
       "/usr/local/bin/tool.sh --version",
       "bash $RUNNER_TEMP/scan.sh",
+      "/scripts/tool",
       "echo nothing to see",
     ]) {
       assert.ok(
@@ -899,9 +1011,11 @@ describe("release workflow shell contracts", () => {
         .join("\n");
       // The shared predicate, not the extension-only pattern: an extensionless
       // `scripts/ci/run` is branch code too, and testing the narrower regex here
-      // let it through while the tests below claimed it was covered.
+      // let it through while the tests below claimed it was covered. The workflow's own
+      // variables are resolved first, because `$GITHUB_WORKSPACE/scan-target/evil.sh`
+      // reaches the scanned checkout and a bare `$` used to excuse it as a host path.
       assert.ok(
-        !resolvesBranchScript(code),
+        !resolvesBranchScript(expandWorkflowVars(code, scan)),
         `${step.name} runs BEFORE the verdict and resolves a script out of the ` +
           "scanned checkout, so the branch under review can forge both inputs the " +
           "verdict compares (../trusted-scanner/.git and ../trusted-scanner/gitleaks.toml)",
@@ -1993,7 +2107,7 @@ describe("release workflow shell contracts", () => {
       if (!source) return true; // a range scan passes no --source at all
       const value = expandWorkflowVars(
         source[1].replace(/^["']|["']$/g, ""),
-        release,
+        jobEnvForStep(release, step.name),
       );
       if (value === "" || value === ".") return true;
       // With no working-directory the CWD is the workspace root, where the checkout is
@@ -2347,6 +2461,55 @@ describe("release workflow shell contracts", () => {
         workflow.replace(
           "permissions: write-all",
           "permissions:\n      contents: read",
+        ),
+        "named.yml",
+      ),
+    );
+    // A trailing comment and extra spaces are legal YAML and change nothing about the
+    // grant, so both spellings are the same blanket grant the check exists to catch.
+    for (const spelling of [
+      "permissions: write-all # needed for release",
+      "permissions:  write-all",
+      "permissions: read-all # read only",
+    ]) {
+      assert.throws(
+        () =>
+          assertEveryJobDeclaresPermissions(
+            workflow.replace("permissions: write-all", spelling),
+            "blanket.yml",
+          ),
+        /not grant -all: wide/,
+        `${JSON.stringify(spelling)} is a blanket grant`,
+      );
+    }
+  });
+
+  it("refuses a bare permissions key even with a job env block below it", () => {
+    const workflow = [
+      "permissions: {}",
+      "jobs:",
+      "  bare:",
+      "    runs-on: ubuntu-latest",
+      "    permissions:",
+      "    env:",
+      "      FOO: bar",
+      "    steps:",
+      "      - run: echo hi",
+      "",
+    ].join("\n");
+    // The scope search used to run over the whole job body, so `FOO: bar` at the same
+    // depth counted as the permission scope and a bare `permissions:` passed the check
+    // whose message says such a job grants nothing.
+    assert.throws(
+      () => assertEveryJobDeclaresPermissions(workflow, "bare.yml"),
+      /grants nothing/,
+      "a job-level env entry is not a permission scope",
+    );
+    assert.doesNotThrow(() =>
+      assertEveryJobDeclaresPermissions(
+        workflow.replace(
+          "    permissions:\n",
+          "    permissions:\n      contents: read\n",
         ),
         "named.yml",
       ),
@@ -2720,6 +2883,19 @@ describe("the workflow parser sees what the guards depend on", () => {
       "echo 'a # b'",
       "a # inside quotes is not a comment",
     );
+    // A backslash escapes the next character, so this `"` does not close the string and
+    // the `#` after it is still quoted text. Read as an unquoted `#`, it cut the argument
+    // and turned a real help probe into a scan.
+    assert.equal(
+      gitleaksHelpProbe('gitleaks detect --msg "say \\" # hi" --help'),
+      true,
+      "an escaped quote does not end the string, so the --help is still the command",
+    );
+    assert.equal(
+      stripShellComment("gitleaks detect --config x\\#y --help"),
+      "gitleaks detect --config x\\#y --help",
+      "an escaped # is part of the argument, not the start of a comment",
+    );
   });
 
   it("reads a --help probe from the command, not from any mention of the flag", () => {
@@ -2738,6 +2914,19 @@ describe("the workflow parser sees what the guards depend on", () => {
       gitleaksHelpProbe('echo "gitleaks detect --help"'),
       false,
       "a line that does not start with the binary is not the binary",
+    );
+    // The flag counts only before the first command separator. A scan whose fallback
+    // branch echoes the flag is still a scan, and reading the flag anywhere later on the
+    // line dropped that scan out of the ordering and baseline checks.
+    assert.equal(
+      gitleaksHelpProbe('gitleaks detect --source . || echo "see --help"'),
+      false,
+      "a --help on the far side of || belongs to another command",
+    );
+    assert.equal(
+      gitleaksHelpProbe("gitleaks detect --source . && echo done --help"),
+      false,
+      "the same on the far side of &&",
     );
   });
 
@@ -2759,6 +2948,111 @@ describe("the workflow parser sees what the guards depend on", () => {
       expandWorkflowVars("$UNKNOWN", envText),
       "$UNKNOWN",
       "a variable this file cannot resolve stays as written",
+    );
+    // A trailing comment is legal YAML and not part of the value. Kept, `$CHECKOUT`
+    // resolved to `. # workspace root`, which is neither `.` nor `scan-target`, so the
+    // step was classed as not scanning the checkout and silently dropped.
+    assert.equal(
+      expandWorkflowVars(
+        "$CHECKOUT",
+        "    env:\n      CHECKOUT: . # workspace root",
+      ),
+      ".",
+      "a trailing comment is not part of the value",
+    );
+    assert.equal(
+      expandWorkflowVars(
+        "$CHECKOUT",
+        '    env:\n      CHECKOUT: "a # b" # trailing',
+      ),
+      "a # b",
+      "a quoted value keeps its own # and still loses the comment after it",
+    );
+  });
+
+  it("reads the variables of the job that owns the step", () => {
+    const workflow = [
+      "jobs:",
+      "  one:",
+      "    env:",
+      "      CHECKOUT: .",
+      "    steps:",
+      "      - name: First",
+      "        run: echo first",
+      "  two:",
+      "    env:",
+      "      CHECKOUT: elsewhere",
+      "    steps:",
+      "      - name: Second",
+      "        run: echo second",
+      "",
+    ].join("\n");
+    // Every indented uppercase key in the file was read into one table, so the LAST match
+    // won and another job's `env` entry decided what `$CHECKOUT` meant for this step.
+    assert.equal(
+      expandWorkflowVars("$CHECKOUT", jobEnvForStep(workflow, "First")),
+      ".",
+    );
+    assert.equal(
+      expandWorkflowVars("$CHECKOUT", jobEnvForStep(workflow, "Second")),
+      "elsewhere",
+    );
+    assert.equal(
+      jobEnvForStep(workflow, "Absent"),
+      "",
+      "a step this file cannot place resolves nothing rather than guessing",
+    );
+  });
+
+  it("starts a step from any first key, not only name, uses or run", () => {
+    const steps = extractSteps(
+      [
+        "jobs:",
+        "  scan:",
+        "    steps:",
+        "      - if: github.event_name == 'push'",
+        "        run: ./evil.sh",
+        "      - id: second",
+        "        run: echo second",
+        "      - env:",
+        "          FOO: bar",
+        "        run: echo third",
+        "      - name: Fourth",
+        "        run: echo fourth",
+        "",
+      ].join("\n"),
+    );
+    // A step that opens with `- if:` matched nothing, so its `run:` was pushed into the
+    // step above it and a step placed first in its job disappeared from every ordering
+    // check. Four steps, each with its own body, is the property the guards need.
+    assert.equal(steps.length, 4);
+    assert.deepEqual(steps[0].run, ["./evil.sh"]);
+    assert.equal(steps[0].if, "github.event_name == 'push'");
+    assert.deepEqual(steps[1].run, ["echo second"]);
+    assert.deepEqual(steps[2].run, ["echo third"]);
+    assert.deepEqual(steps[3].run, ["echo fourth"]);
+  });
+
+  it("does not read a matrix entry as a step", () => {
+    const steps = extractSteps(
+      [
+        "jobs:",
+        "  build:",
+        "    strategy:",
+        "      matrix:",
+        "        os:",
+        "          - os: ubuntu-latest",
+        "          - os: windows-latest",
+        "    steps:",
+        "      - name: Only step",
+        "        run: echo hi",
+        "",
+      ].join("\n"),
+    );
+    assert.deepEqual(
+      steps.map((step) => step.name),
+      ["Only step"],
+      "a matrix item is not a step, because it is not under steps:",
     );
   });
 });

@@ -302,6 +302,33 @@ describe("a style save that fails", () => {
     const store = await startTake();
     expect(store.read().start.id).toBe("email");
   });
+
+  it("keeps the choice retriable after the take saves the failed restore's tone", async () => {
+    await applyWritingStyleSelection("email");
+    // The app's own style took the live selection while the choice stands.
+    selectManualStyleNow("chat", "adopted");
+    const stored = structuredClone(getAppState().userById[LOCAL_USER_ID]!);
+    // Every user write fails for the length of this take, so the start cannot
+    // restore the choice and the live selection stays on the app's tone.
+    userRepo.setMyUser.mockRejectedValue(new Error("database is locked"));
+    userRepo.getMyUser.mockResolvedValue(stored);
+
+    const store = await startTake();
+    expect(displayedToneId()).toBe("chat");
+    expect(store.read().start.id).toBe("chat");
+
+    // The take finishes and saves "chat" to the app. That save is not the choice
+    // reaching this app, so it must not release the choice.
+    expect(await stopTake(store)).toBe("chat");
+    expect(row(SLACK)?.toneId).toBe("chat");
+
+    // With the store writable again, the next start restores "email" instead of
+    // keeping the fallback the failed restore left behind.
+    userRepo.setMyUser.mockImplementation(async (user) => user);
+    userRepo.getMyUser.mockResolvedValue(null);
+    expect(await runTake()).toBe("email");
+    expect(displayedToneId()).toBe("email");
+  });
 });
 
 describe("an older selection save", () => {

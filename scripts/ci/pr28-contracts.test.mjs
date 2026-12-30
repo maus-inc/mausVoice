@@ -418,7 +418,7 @@ const stripYamlComments = (text) =>
  * indicator and trailing comment. Its body is the lines indented deeper than the key.
  */
 const BLOCK_SCALAR_HEADER =
-  /^(\s*)(?:-\s+)?[A-Za-z0-9_-]+:\s*[|>][+-]?\d*\s*(?:#.*)?$/;
+  /^(\s*)(-\s+)?[A-Za-z0-9_-]+:\s*[|>][+-]?\d*\s*(?:#.*)?$/;
 
 /**
  * The value of the `if:` key at exactly `indent` spaces, comments already stripped.
@@ -571,7 +571,11 @@ const stripYamlCommentsOutsideBlockScalars = (text) => {
     }
     const header = BLOCK_SCALAR_HEADER.exec(line);
     if (header !== null) {
-      scalarIndent = header[1].length;
+      // The body of `- run: |` is deeper than the KEY, not deeper than the dash. Measuring
+      // from the dash left the step's sibling keys (`env:`, `shell:`) at the same depth as
+      // the body threshold, so their comments were kept and a commented-out secret counted
+      // as a read of that job.
+      scalarIndent = header[1].length + (header[2]?.length ?? 0);
       kept.push(line);
       continue;
     }
@@ -3171,6 +3175,47 @@ describe("PR28 workflow and public-asset contracts", () => {
           () => assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
           /must still read/,
           "a reference in a comment is not a gate and not a reader",
+        );
+      });
+
+      it("does not treat a comment under a run: | step's sibling key as a read", () => {
+        // The block-scalar indent was measured from the dash, so a `- run: |` step's siblings
+        // (`env:`, `shell:`) sat at the same depth as the scalar body threshold and their
+        // comments survived the strip. A commented-out secret then counted as a read, and the
+        // job was rejected for lacking a fork guard it did not need.
+        const workflow = job(
+          "provider",
+          y(
+            "    steps:",
+            "      - run: |",
+            "          echo build",
+            "        env:",
+            "          # GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}",
+            "          BUILD: yes",
+          ),
+        );
+        assert.throws(
+          () => assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
+          /must still read/,
+          "a commented-out secret under a sibling key is not a read",
+        );
+      });
+
+      it("still reads a secret written in a run: | body under a dash", () => {
+        // The control for the fixture above: moving the threshold to the key column must not
+        // hide a real read inside the scalar body, which sits deeper than the key.
+        const workflow = job(
+          "provider",
+          y(
+            "    steps:",
+            "      - run: |",
+            "          echo ${{ secrets.GROQ_API_KEY }}",
+          ),
+        );
+        assert.throws(
+          () => assertSecretsStayInsideTheGuardedJob(workflow, "GROQ_API_KEY"),
+          /fork guard/,
+          "a read in the scalar body is a read",
         );
       });
 

@@ -530,8 +530,14 @@ const FREE_FORM_SECRET_BARE = new RegExp(
   String.raw`${SECRET_LABEL}\s*([:=])\s*(?:(?:${AUTHORIZATION_SCHEME_WORDS})\s+)?([^"';\s][^,;]*)`,
   "gi",
 );
+// The value stops at a `;` as well as at the line end. `String.replace` consumes the
+// whole matched span, so a run that crossed a header separator swallowed the header
+// behind it: `authorization=missing; proxy-authorization: Digest nonce="n",
+// response="r"` deferred on the first header, which needed no replacement, and the
+// Digest parameters were never redacted. A credential has no `;` in it, and the
+// Digest parameter list this pass reads whole is comma separated.
 const AUTHORIZATION_SCHEME = new RegExp(
-  String.raw`\b(authorization|proxy-authorization)\s*([:=])\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?([^\r\n]*)`,
+  String.raw`\b(authorization|proxy-authorization)\s*([:=])\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?([^;\r\n]*)`,
   "gi",
 );
 // A quoted value whose closing quote is really the opening quote of a label

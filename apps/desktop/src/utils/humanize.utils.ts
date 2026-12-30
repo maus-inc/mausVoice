@@ -309,11 +309,18 @@ const isEscapedAt = (text: string, index: number): boolean => {
 // plain split counts three and then rejects a table GFM does render.
 const tableCells = (line: string): string[] => {
   let body = line.trim();
-  if (body.startsWith("|")) body = body.slice(1);
+  const opensWithPipe = body.startsWith("|");
+  if (opensWithPipe) body = body.slice(1);
+  let closesWithPipe = false;
   const last = body.length - 1;
   if (last >= 0 && body[last] === "|" && !isEscapedAt(body, last)) {
     body = body.slice(0, last);
+    closesWithPipe = true;
   }
+  // A lone pipe is not a cell: GFM needs a separator with content either side of
+  // it, so `|` alone carries nothing and must not count as a one-cell header that
+  // shields the block below it. `||` is one explicitly empty cell and stays valid.
+  if (opensWithPipe && !closesWithPipe && body === "") return [];
   const cells: string[] = [];
   let start = 0;
   for (let index = 0; index < body.length; index += 1) {

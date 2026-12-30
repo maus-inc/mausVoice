@@ -263,6 +263,19 @@ describe("a single-column table", () => {
     const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
     expect(result).toContain(table);
   });
+
+  it("is not read from a lone pipe, which GFM rejects as a header", () => {
+    // `|` alone carries no cell, so the block is not a table and the prose below
+    // it is scrubbed like any other text.
+    const result = humanizeScrub(["|", "| --- |", "| utilize |"].join("\n"));
+    expect(result).toContain("use");
+    expect(result).not.toContain("utilize");
+  });
+
+  it("keeps `||` as one explicitly empty cell", () => {
+    const table = ["||", "| --- |", "| utilize |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
 });
 
 describe("a header and delimiter with different cell counts", () => {
