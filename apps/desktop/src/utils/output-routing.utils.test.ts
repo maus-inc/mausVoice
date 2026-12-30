@@ -5,6 +5,7 @@ import {
   drainDictationBacklog,
   resolveInsertionMethod,
   routeTranscriptOutput,
+  TypingDeliveryError,
 } from "./output-routing.utils";
 
 const {
@@ -614,6 +615,19 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
     expect(invokeMock).toHaveBeenCalledWith("cancel_typing");
     finishTyping();
     await typing;
+  });
+
+  it("wraps a failed simulate_type in a typed delivery error", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "simulate_type") {
+        return Promise.reject("could not type character at position 1");
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await expect(
+      insertLocalTranscriptOutputViaTyping("AB", 5),
+    ).rejects.toBeInstanceOf(TypingDeliveryError);
   });
 });
 

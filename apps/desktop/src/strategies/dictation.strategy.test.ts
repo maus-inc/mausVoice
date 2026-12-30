@@ -6,6 +6,7 @@ import { getAppState, produceAppState, setAppState } from "../store";
 import type { HandleTranscriptParams } from "../types/strategy.types";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import { DictationStrategy } from "./dictation.strategy";
+import { TypingDeliveryError } from "../utils/output-routing.utils";
 
 const {
   invokeMock,
@@ -56,16 +57,25 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
   return { ...actual, invoke: invokeMock };
 });
 
-vi.mock("../utils/output-routing.utils", () => ({
-  routeTranscriptOutput: routeTranscriptOutputMock,
-  resolveInsertionMethod: resolveInsertionMethodMock,
-  appendToDictationBacklog: appendToDictationBacklogMock,
-  claimDictationBacklog: claimDictationBacklogMock,
-  drainDictationBacklog: drainDictationBacklogMock,
-  hasDictationBacklog: hasDictationBacklogMock,
-  releaseDictationBacklog: releaseDictationBacklogMock,
-  ownsDictationBacklog: ownsDictationBacklogMock,
-}));
+vi.mock("../utils/output-routing.utils", () => {
+  class TypingDeliveryError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = "TypingDeliveryError";
+    }
+  }
+  return {
+    TypingDeliveryError,
+    routeTranscriptOutput: routeTranscriptOutputMock,
+    resolveInsertionMethod: resolveInsertionMethodMock,
+    appendToDictationBacklog: appendToDictationBacklogMock,
+    claimDictationBacklog: claimDictationBacklogMock,
+    drainDictationBacklog: drainDictationBacklogMock,
+    hasDictationBacklog: hasDictationBacklogMock,
+    releaseDictationBacklog: releaseDictationBacklogMock,
+    ownsDictationBacklog: ownsDictationBacklogMock,
+  };
+});
 
 vi.mock("../actions/app.actions", () => ({
   showSnackbar: vi.fn(),
@@ -356,6 +366,21 @@ describe("DictationStrategy backlog lifecycle", () => {
       null,
       expect.any(Object),
     );
+  });
+
+  it("does not queue an interim segment after a typing failure", async () => {
+    const strategy = new DictationStrategy();
+    const routed = deferred<void>();
+    routeTranscriptOutputMock.mockImplementationOnce(async () => {
+      routed.resolve();
+      throw new TypingDeliveryError("could not type character at position 1");
+    });
+
+    strategy.handleInterimSegment("partial");
+    await routed.promise;
+    await Promise.resolve();
+
+    expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
 
   it("serializes the finalize drain with a polled drain (no double delivery)", async () => {

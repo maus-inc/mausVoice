@@ -33,6 +33,7 @@ import {
   ownsDictationBacklog,
   releaseDictationBacklog,
   resolveInsertionMethod,
+  TypingDeliveryError,
   type RouteTranscriptOutputHooks,
 } from "../utils/output-routing.utils";
 import { createId } from "../utils/id.utils";
@@ -475,6 +476,11 @@ export class DictationStrategy extends BaseStrategy {
       }
     } catch (error) {
       getLogger().error(`Failed to paste interim segment: ${error}`);
+      if (error instanceof TypingDeliveryError) {
+        // The field may hold a partial segment. Queuing the full text would
+        // type the characters that already landed a second time.
+        return;
+      }
       this.appendToBacklog(text);
     }
   }

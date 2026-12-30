@@ -151,6 +151,18 @@ export const insertLocalTranscriptOutputViaPaste = async (
   });
 };
 
+/**
+ * A typing delivery that failed inside `simulate_type`. The field may hold a
+ * partial segment, so a caller must not queue the full text again: re-typing it
+ * would duplicate the characters that already landed.
+ */
+export class TypingDeliveryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TypingDeliveryError";
+  }
+}
+
 export const insertLocalTranscriptOutputViaTyping = async (
   text: string,
   delayMs: number,
@@ -177,10 +189,16 @@ export const insertLocalTranscriptOutputViaTyping = async (
   beginSimulatedTypingGuard();
 
   try {
-    return await invoke<SimulatedTypingOutcome>("simulate_type", {
-      text: sanitized,
-      delayMs,
-    });
+    try {
+      return await invoke<SimulatedTypingOutcome>("simulate_type", {
+        text: sanitized,
+        delayMs,
+      });
+    } catch (error) {
+      throw new TypingDeliveryError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   } finally {
     endSimulatedTypingGuard();
     window.removeEventListener("blur", handleCancel);
