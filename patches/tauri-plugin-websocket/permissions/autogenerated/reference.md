@@ -15,6 +15,7 @@ Allows connecting and sending data to a WebSocket server
 <th>Description</th>
 </tr>
 
+
 <tr>
 <td>
 

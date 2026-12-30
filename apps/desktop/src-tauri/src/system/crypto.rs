@@ -1260,9 +1260,9 @@ mod tests {
         .as_path()
     }
 
-    fn protect_for_test(key: &str) -> ProtectedApiKey {
+    fn protect_for_test(key: &str) -> Result<ProtectedApiKey, CryptoError> {
         ensure_fallback_secret_dir();
-        protect_api_key(key).expect("protect")
+        protect_api_key(key)
     }
 
     #[test]
