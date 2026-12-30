@@ -1421,9 +1421,10 @@ pub(crate) fn run_listen_loop(
 mod tests {
     use super::{
         claim_generation, connection_proved_alive, failure_capped, matches_any_combo,
-        retry_backoff, should_promote, update_grab_hotkey_state, ControlState, GrabDecision,
-        GrabHotkeyState, HealthState, KeyboardEventPayload, WireEventKind, WireMessage,
-        BACKOFF_CEILING, FAILURE_CAP, HEALTHY_GRAB_GRACE, SLOW_RETRY_INTERVAL,
+        retire_unproven_generation, retry_backoff, should_promote, update_grab_hotkey_state,
+        ControlState, GrabDecision, GrabHotkeyState, HealthState, KeyboardEventPayload,
+        WireEventKind, WireMessage, BACKOFF_CEILING, FAILURE_CAP, HEALTHY_GRAB_GRACE,
+        SLOW_RETRY_INTERVAL,
     };
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicU64, Ordering};
