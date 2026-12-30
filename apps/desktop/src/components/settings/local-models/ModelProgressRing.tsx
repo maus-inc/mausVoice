@@ -1,4 +1,4 @@
-import { Box } from "@mui/material";
+import { Box, useTheme } from "@mui/material";
 
 const RING_SIZE = 14;
 const RING_STROKE = 1.8;
@@ -25,6 +25,7 @@ export type ModelProgressRingProps = {
  * read as one.
  */
 export const ModelProgressRing = ({ percent }: ModelProgressRingProps) => {
+  const theme = useTheme();
   const filled =
     percent == null
       ? 0
@@ -48,9 +49,8 @@ export const ModelProgressRing = ({ percent }: ModelProgressRingProps) => {
         cy={RING_SIZE / 2}
         r={RADIUS}
         fill="none"
-        stroke="currentColor"
+        stroke={theme.palette.divider}
         strokeWidth={RING_STROKE}
-        opacity={0.2}
       />
       <circle
         cx={RING_SIZE / 2}
