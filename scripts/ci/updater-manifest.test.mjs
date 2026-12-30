@@ -84,6 +84,15 @@ const fullySignedArtifacts = () =>
     "mausvoice-linux/mausVoice_0.1.7_amd64.AppImage.sig": "linux-signature\n",
   });
 
+/** Writes a notes file, the only accepted note source, and returns its path. */
+const makeNotesFile = (contents) => {
+  const dir = mkdtempSync(join(tmpdir(), "mausvoice-notes-"));
+  tempDirs.push(dir);
+  const file = join(dir, "notes.md");
+  writeFileSync(file, contents);
+  return file;
+};
+
 // Runs the builder against `artifacts` with the standard v0.1.7 release env;
 // `env` overrides individual inputs (prerelease flag, notes, empty version).
 const runReleaseScript = (artifacts, env = {}, scriptPath = script) =>
@@ -92,6 +101,7 @@ const runReleaseScript = (artifacts, env = {}, scriptPath = script) =>
       RELEASE_VERSION: "0.1.7",
       RELEASE_TAG: "mausVoice-v0.1.7",
       RELEASE_PRERELEASE: "false",
+      RELEASE_NOTES_FILE: makeNotesFile("Release notes."),
       ARTIFACTS_DIR: artifacts,
       ...env,
     },
@@ -120,7 +130,7 @@ describe("updater manifest builder", () => {
   it("emits a Tauri v2 manifest covering every supported target", () => {
     const artifacts = fullySignedArtifacts();
     const manifest = buildManifest(artifacts, {
-      RELEASE_NOTES: "Fixes the updater.",
+      RELEASE_NOTES_FILE: makeNotesFile("Fixes the updater."),
     });
 
     assert.equal(manifest.version, "0.1.7");
