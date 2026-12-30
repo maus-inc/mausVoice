@@ -125,8 +125,11 @@ vi.mock("./WindowResizeHandles", () => ({
   WindowResizeHandles: () => null,
 }));
 
+import { Dialog } from "@mui/material";
+import { ThemeProvider } from "@mui/material/styles";
 import { TitleBar } from "./TitleBar";
 import { LAYERS } from "../../styles/layers";
+import { theme } from "../../theme";
 import {
   CAPTION_CELL_SIZE,
   compactChromeThreshold,
@@ -841,6 +844,54 @@ describe("TitleBar on Windows and Linux", () => {
 
     await act(() => {
       close!.click();
+    });
+    expect(windowMocks.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the window controls working while a dialog is open", async () => {
+    // A real modal marks the app root `aria-hidden` and paints a backdrop over
+    // it, which is the state issue 594 reports. The caption cells must still
+    // reach the native window from there.
+    await act(async () => {
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme },
+          createElement(TitleBar),
+          createElement(Dialog, { open: true, onClose: () => {} }, "Body"),
+        ),
+      );
+    });
+
+    expect(document.querySelector(".MuiBackdrop-root")).not.toBeNull();
+    expect(document.querySelector("[data-tauri-drag-region]")).not.toBeNull();
+
+    const bar = document.querySelector("[data-focused]");
+    if (!(bar instanceof HTMLElement)) throw new Error("No title bar rendered");
+    // The backdrop dims the page below the bar and sits under it, so the bar
+    // keeps taking its own clicks instead of handing them to the backdrop.
+    // The layer comparison against the dialog runs in the native window, in
+    // `webdriver/specs/window-chrome.spec.ts`, because a jsdom tree reports no
+    // computed layer for the portalled modal.
+    expect(getComputedStyle(bar).pointerEvents).not.toBe("none");
+
+    for (const label of ["Minimize", "Maximize", "Close"]) {
+      expect((requireByLabel(label) as HTMLButtonElement).disabled).toBe(false);
+    }
+
+    await act(() => {
+      requireByLabel("Minimize").click();
+    });
+    expect(windowMocks.minimize).toHaveBeenCalledTimes(1);
+
+    await act(() => {
+      requireByLabel("Maximize").click();
+    });
+    expect(windowMocks.maximize).toHaveBeenCalledTimes(1);
+    expect(buttonByLabel("Restore")).toBeTruthy();
+
+    await act(() => {
+      requireByLabel("Close").click();
     });
     expect(windowMocks.close).toHaveBeenCalledTimes(1);
   });
