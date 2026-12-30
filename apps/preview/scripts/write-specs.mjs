@@ -130,19 +130,19 @@ One searchable list of every local transcription model. Each row states what the
 ## Visual tokens
 | Element | Value |
 | --- | --- |
-| Dialog width | 860 px paper, 24 px content padding |
-| Heading | \`h5\` "Models", 600 weight, search field 280 px to its right |
-| Device row | \`caption\` facts (RAM, cores, GPU) plus the device select and the "Available models" count |
-| Row radius | theme shape 14 (\`borderRadius: 1\`) |
-| Row gap | 10 px (\`Stack spacing 1.25\`) |
-| Row padding | 16 px horizontal, 10 to 14 px vertical |
-| Identity mark | 28 px family mark (NVIDIA eye, OpenAI swirl) |
-| Identity | name 15 px 600, description \`caption\`, state line \`caption\` with tabular numerals |
-| Comparative columns | Speed and Accuracy, 56 px each, label over a six-segment bar of 5x10 px steps |
-| Control column | 216 px fixed, 76 px size slot, 32 px pill actions |
-| Pill actions | \`borderRadius: 999\`, 13 px 600 label, contained for the primary action |
+| Dialog width | 860 px paper, 40 px content padding, 38 px list inset |
+| Heading | \`h5\` "Models", 600 weight, search field 300 px to its right |
+| Device row | \`caption\` facts (RAM, cores, GPU) plus the device chip and the "Available models" count |
+| Row radius | \`borderRadius: 999\`, 66 px tall, 1 px border |
+| Row gap | 7 px |
+| Row padding | 15 px horizontal, 8 px vertical |
+| Identity mark | 26 px family mark, 9 px before the name |
+| Identity | name 19 px 600, description \`caption\` |
+| Comparative columns | 202 px: "Speed" label 37 px right-aligned, 8 px gap, 36 px six-step bar, 19 px, then a 58 px "Accuracy" label with its 8 px gap and 36 px bar |
+| Control column | 149 px fixed: 72 px size slot, 2 px gap, 75 px action pill |
+| Pill actions | \`borderRadius: 999\`, 12.5 px 600 label, 31 px tall, contained for the primary action |
 
-The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row. The comparative columns are hidden by a container query below 700 px, which is what keeps a narrow onboarding card readable.
+The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 660 px, which is what keeps a narrow onboarding card readable.
 
 ## Motion
 Rows crossfade their border on selection through \`cssTransition\`. The progress ring draws its arc from \`strokeDasharray\` and spins only while the backend has not reported a fraction; the global reduced-motion rule freezes that spin and the percentage text carries the reading.

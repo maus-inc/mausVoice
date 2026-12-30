@@ -57,8 +57,8 @@ const ACTION_PILL_WIDTH = 75;
 const CONTROLS_COLUMN_WIDTH =
   SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_PILL_WIDTH;
 /**
- * The two scales, measured from the board by pixel run: a 34 px "Speed" label,
- * an 8 px gap, a 34 px bar, 19 px to the next label, a 58 px "Accuracy" label,
+ * The two scales, measured from the board by pixel run: a 37 px "Speed" label,
+ * an 8 px gap, a 36 px bar, 19 px to the next label, a 58 px "Accuracy" label,
  * its 8 px gap and its bar. The label hugs its own bar and the 19 px sits
  * between the columns, so one gap cannot serve both.
  */
@@ -75,8 +75,8 @@ const COMPARISON_COLUMN_WIDTH =
   SCALE_BAR_WIDTH;
 /**
  * Every anchor below is a distance from the pill's right edge, read off the
- * board's own pixels: pill 75 wide, a 4 px gap to the size slot, the 58 px
- * slot, and the 9 px grid gap. That chain puts the accuracy bar 157 px out,
+ * board's own pixels: a 75 px pill, a 2 px gap to the 72 px size slot, and the
+ * 9 px grid gap. That chain puts the accuracy bar 157 px out,
  * its label 201, the speed bar 278 and its label 322, and the four numbers in
  * `ModelScale` add the rest. The size slot is 72 px because the board prints
  * "Downloading..." in full and truncating it would break the comparison.
