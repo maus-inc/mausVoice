@@ -248,7 +248,11 @@ wrong thing. Each one changed the code.
   that arrived after it folded into the window and never asked the hook again. The
   tracker now records the instant of the check whether or not it passed
   (`note_keyboard_checked`), and no recorded check at all, a panic for example, admits
-  the next unlock as its own episode.
+  the next unlock as its own episode. Only a finished episode can be invalidated: while
+  one runs the unlock folds in and the step's own re-check handles it, which is what
+  keeps one wake at one episode. The first version of this rule left that term out, and
+  `a_wake_from_the_pump_becomes_one_episode` on `windows-2022` reported two episodes for
+  one wake.
 - A silent replacement is a failure, not a release. `reopen_warm_after_retire` returned a
   boolean, so "a stream opened and then stayed silent" and "the hold policy asked for no
   replacement" were both `false`. It now returns `WarmReopen::Reopened`, `Silent` or

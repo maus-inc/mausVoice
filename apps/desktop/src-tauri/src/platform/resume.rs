@@ -119,9 +119,12 @@ impl EpisodeTracker {
                     .is_none_or(|finished| arrived_at < finished);
             during_episode || arrived_at.saturating_duration_since(started) < COALESCE_WINDOW
         });
-        // No recorded check means the episode never got that far, a panic for
+        // Only a finished episode can be invalidated. While one runs, the
+        // unlock folds in and the step's own re-check handles it. A finished
+        // episode with no recorded check never got that far, a panic for
         // example, so the unlock is the one chance to ask the hook again.
         let after_the_hook_was_checked = signal == ResumeSignal::SessionUnlock
+            && self.finished_at.is_some()
             && self
                 .keyboard_checked_at
                 .is_none_or(|checked| arrived_at >= checked);
