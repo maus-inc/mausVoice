@@ -21,6 +21,7 @@ import {
   OpenRouterModelCatalog,
   type OpenRouterModelListItem,
 } from "./OpenRouterModelCatalog";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 type OpenRouterModelPickerProps = {
   apiKeyId: string;
@@ -190,7 +191,7 @@ export const OpenRouterModelPicker = ({
             borderColor: disabled ? "divider" : "action.active",
           },
           "&:focus-visible": {
-            outline: "2px solid",
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
             outlineColor: "primary.main",
             outlineOffset: 2,
           },

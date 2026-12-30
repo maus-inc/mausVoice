@@ -25,7 +25,7 @@ import {
   type SettingHit,
   type SettingsPageId,
 } from "../../utils/settings-registry";
-import { visuallyHidden } from "../../styles/a11y";
+import { FOCUS_OUTLINE_WIDTH, visuallyHidden } from "../../styles/a11y";
 import { cssTransition } from "../../styles/motion";
 import { CollapsingHeaderPage } from "../common/CollapsingHeaderPage";
 import { useClearSearchFocus } from "../common/use-clear-search-focus";
@@ -112,7 +112,7 @@ const SettingsRailLink = ({
       transition: cssTransition("color"),
       "&:hover": { color: "text.primary" },
       "&:focus-visible": {
-        outline: "2px solid",
+        outline: `${FOCUS_OUTLINE_WIDTH} solid`,
         outlineColor: "primary.main",
         outlineOffset: -2,
       },

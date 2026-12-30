@@ -8,6 +8,7 @@ import {
 } from "../../utils/avatar.utils";
 import { cssTransition } from "../../styles/motion";
 import { UserAvatar } from "../common/UserAvatar";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 const AVATAR_PREVIEW_SIZE = 96;
 
@@ -166,7 +167,7 @@ export const ProfilePhotoWell = ({
               opacity: 1,
             },
             "&:focus-visible": {
-              outline: "2px solid",
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
               outlineColor: "primary.main",
               outlineOffset: 2,
             },

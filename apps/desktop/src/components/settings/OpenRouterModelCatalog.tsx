@@ -26,6 +26,7 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { activeRowSx } from "../../styles/selection";
 import { useNoHoverPointer } from "../../styles/motion";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 export type OpenRouterModelListItem =
   | { type: "header"; label: string; count: number }
@@ -113,7 +114,7 @@ const ModelSelectionButton = ({
       opacity: disabled ? 0.6 : 1,
       borderRadius: 0.5,
       "&:focus-visible": {
-        outline: "2px solid",
+        outline: `${FOCUS_OUTLINE_WIDTH} solid`,
         outlineColor: "primary.main",
         outlineOffset: 2,
       },

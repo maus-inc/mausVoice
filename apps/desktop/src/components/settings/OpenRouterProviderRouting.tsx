@@ -35,6 +35,7 @@ import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 import { useAppStore } from "../../store";
 import { cssTransition, duration } from "../../styles/motion";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 const useReducedCollapseTimeout = (): number | "auto" =>
   usePrefersReducedMotion() ? 0 : "auto";
@@ -340,7 +341,7 @@ export const OpenRouterProviderRouting = ({
           textAlign: "left",
           borderRadius: 1,
           "&:focus-visible": {
-            outline: "2px solid",
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
             outlineColor: "primary.main",
             outlineOffset: 2,
           },

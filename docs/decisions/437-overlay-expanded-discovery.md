@@ -73,10 +73,10 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/FreeSoloModelAutocomplete.tsx` | `Autocomplete:63` (jsx) |
 | `apps/desktop/src/components/settings/LocalStyleProfilesSettings.tsx` | `SettingSelect:453` (jsx), `SettingSelect:486` (jsx), `SettingSelect:665` (jsx), `SettingSelect:871` (jsx), `SettingSelect:900` (jsx), `SettingSelect:942` (jsx), `SettingSelect:977` (jsx), `SettingSelect:1011` (jsx), `SettingSelect:1043` (jsx), `ConfirmDialog:1954` (jsx) |
 | `apps/desktop/src/components/settings/MicrophoneDialog.tsx` | `Dialog:399` (jsx) |
-| `apps/desktop/src/components/settings/MultiDeviceDialog.tsx` | `Dialog:342` (jsx), `Select:372` (jsx), `Select:393` (jsx), `Dialog:491` (jsx), `Select:1392` (jsx), `Dialog:1535` (jsx), `PairDeviceDialog:1582` (jsx), `ImportInviteDialog:1596` (jsx) |
+| `apps/desktop/src/components/settings/MultiDeviceDialog.tsx` | `Dialog:343` (jsx), `Select:373` (jsx), `Select:394` (jsx), `Dialog:492` (jsx), `Select:1393` (jsx), `Dialog:1536` (jsx), `PairDeviceDialog:1583` (jsx), `ImportInviteDialog:1597` (jsx) |
 | `apps/desktop/src/components/settings/OllamaModelPicker.tsx` | `FreeSoloModelAutocomplete:157` (jsx) |
 | `apps/desktop/src/components/settings/OpenAICompatibleModelPicker.tsx` | `FreeSoloModelAutocomplete:249` (jsx) |
-| `apps/desktop/src/components/settings/OpenRouterProviderRouting.tsx` | `Select:152` (jsx) |
+| `apps/desktop/src/components/settings/OpenRouterProviderRouting.tsx` | `Select:153` (jsx) |
 | `apps/desktop/src/components/settings/PillLoadingIndicatorSetting.tsx` | `SettingSelect:137` (jsx) |
 | `apps/desktop/src/components/settings/PillLocateModifierSetting.tsx` | `SettingSelect:95` (jsx) |
 | `apps/desktop/src/components/settings/ProfileDialog.tsx` | `Dialog:307` (jsx), `ConfirmDialog:436` (jsx) |

@@ -60,6 +60,7 @@ import { getMyUserPreferences } from "../../utils/user.utils";
 import { SettingSection } from "../common/SettingSection";
 import { withSelectListboxLabel } from "../common/chromeMenu";
 import { revealFeedback } from "./reveal-feedback";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 const ReceiverStatusDetails = ({
   receiverStatus,
@@ -251,7 +252,7 @@ const RemoteTargetDetails = ({
 
 const pairFeedbackFocusSx = {
   "&:focus-visible": {
-    outline: "2px solid",
+    outline: `${FOCUS_OUTLINE_WIDTH} solid`,
     outlineColor: "text.primary",
     outlineOffset: "-2px",
   },

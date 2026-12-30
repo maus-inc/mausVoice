@@ -36,6 +36,7 @@ import {
   TrailingGlyph,
 } from "./setting-row-chassis";
 import { useSettingHighlight } from "./settings-highlight";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 /**
  * The leading slot every row opens with, icon or no icon.
@@ -77,7 +78,7 @@ const leadingSlotSxFor = (
   iconTone === "danger" ? [leadingSlotSx, dangerSlotSx] : [leadingSlotSx];
 
 const highlightSx: SxProps<Theme> = {
-  outline: "2px solid",
+  outline: `${FOCUS_OUTLINE_WIDTH} solid`,
   outlineColor: "primary.main",
   // Keep the temporary search marker inside the group's clipped corners.
   outlineOffset: -4,

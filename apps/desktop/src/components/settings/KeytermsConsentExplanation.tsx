@@ -1,5 +1,6 @@
 import { Box } from "@mui/material";
 import { FormattedMessage, useIntl } from "react-intl";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 /** A keyboard scroll target for the surcharge disclosure in short windows. */
 export const KeytermsConsentExplanation = () => {
@@ -16,7 +17,7 @@ export const KeytermsConsentExplanation = () => {
         display: "block",
         padding: 0.5,
         "&:focus-visible": {
-          outline: "2px solid",
+          outline: `${FOCUS_OUTLINE_WIDTH} solid`,
           outlineColor: "text.primary",
           outlineOffset: "-2px",
         },
