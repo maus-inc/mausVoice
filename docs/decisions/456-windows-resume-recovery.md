@@ -253,6 +253,13 @@ wrong thing. Each one changed the code.
   keeps one wake at one episode. The first version of this rule left that term out, and
   `a_wake_from_the_pump_becomes_one_episode` on `windows-2022` reported two episodes for
   one wake.
+- The arrival clock belongs to the reader. `note_signal` used to stamp the instant
+  before queueing, so a reporter preempted between the two handed over a stamp older
+  than a read that had already finished, and the episode coalesced an unlock it never
+  saw. The channel now carries the signal alone and the worker reads the clock when it
+  dequeues, which is the point where "the episode did not see it" and "it arrived after
+  the read" become the same fact. CodeRabbit and CodeAnt both raised this on
+  `d323e59c`, and it is the invariant `run_episode_draining` already states in prose.
 - A silent replacement is a failure, not a release. `reopen_warm_after_retire` returned a
   boolean, so "a stream opened and then stayed silent" and "the hold policy asked for no
   replacement" were both `false`. It now returns `WarmReopen::Reopened`, `Silent` or

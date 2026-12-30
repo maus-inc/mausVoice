@@ -488,8 +488,8 @@ impl RecoveryEffects for AppEffects {
     }
 }
 
-fn signal_sender() -> &'static OnceLock<Sender<(Instant, ResumeSignal)>> {
-    static SENDER: OnceLock<Sender<(Instant, ResumeSignal)>> = OnceLock::new();
+fn signal_sender() -> &'static OnceLock<Sender<ResumeSignal>> {
+    static SENDER: OnceLock<Sender<ResumeSignal>> = OnceLock::new();
     &SENDER
 }
 
@@ -538,14 +538,21 @@ pub fn note_signal(app: &AppHandle, signal: ResumeSignal) {
         return;
     };
     log::info!("lifecycle: {} reported", signal.as_str());
-    if let Err(error) = sender.send((Instant::now(), signal)) {
+    if let Err(error) = sender.send(signal) {
         log::error!("lifecycle: could not queue {}: {error}", signal.as_str());
     }
 }
 
-fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
+fn worker(effects: AppEffects, receiver: Receiver<ResumeSignal>) {
     let mut tracker = EpisodeTracker::default();
-    while let Ok((arrived_at, signal)) = receiver.recv() {
+    while let Ok(signal) = receiver.recv() {
+        // The instant is read here, not where the signal was reported. A
+        // reporter preempted between reading a clock and queueing its message
+        // would otherwise hand over a stamp older than a read that already
+        // finished, and the episode would coalesce an unlock it never saw. The
+        // episode relies on this: an arrival at or after its last read is its
+        // own episode.
+        let arrived_at = Instant::now();
         let admission = tracker.admit(signal, arrived_at);
         let Admission::Start(episode) = admission else {
             log::info!(
@@ -564,7 +571,7 @@ fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
         }
 
         let mut signals = vec![signal];
-        while let Ok((_, next)) = receiver.try_recv() {
+        while let Ok(next) = receiver.try_recv() {
             signals.push(next);
         }
 
@@ -572,7 +579,7 @@ fn worker(effects: AppEffects, receiver: Receiver<(Instant, ResumeSignal)>) {
         // resume would then have no coordinator at all.
         let drain = || {
             let mut late = Vec::new();
-            while let Ok((_, next)) = receiver.try_recv() {
+            while let Ok(next) = receiver.try_recv() {
                 late.push(next);
             }
             late
