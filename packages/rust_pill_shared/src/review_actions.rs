@@ -98,11 +98,7 @@ pub fn close_assistant_with(
 /// Insert the reviewed transcript exactly as the user left it.
 ///
 /// An empty entry has nothing to insert, so the card stays up.
-pub fn insert_review_with(
-    review_id: &str,
-    text: &str,
-    send: impl FnOnce(&OutMessage) -> bool,
-) {
+pub fn insert_review_with(review_id: &str, text: &str, send: impl FnOnce(&OutMessage) -> bool) {
     if !text.trim().is_empty() {
         send_review_decision_with(review_id, "insert", Some(text.to_string()), send);
     }
