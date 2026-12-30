@@ -225,11 +225,9 @@ const DownloadProgressStatus = ({
   const intl = useIntl();
   const verifying = phase === "verifying";
   return (
-    <Box
-      data-voice-activation-model-phase={phase}
-      sx={{ px: 2, pb: 1.5 }}
-      aria-live="polite"
-    >
+    // The determinate progressbar exposes aria-valuenow; a live region on the
+    // percentage would announce every step.
+    <Box data-voice-activation-model-phase={phase} sx={{ px: 2, pb: 1.5 }}>
       <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
         <Typography variant="caption" color="text.secondary">
           {downloadProgressLabel(verifying, progress)}

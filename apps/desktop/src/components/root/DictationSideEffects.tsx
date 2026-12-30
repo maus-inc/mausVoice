@@ -1821,19 +1821,14 @@ const startupCancelledTake = async (
 /**
  * How a take captured from this stop will finish.
  *
- * Agent mode answers on the pill and never retires the surface; review-before-
- * insert holds the pill by design, so it stays serial. Everything else may
- * detach, which is the only case where the stop hands off and the pill goes idle
- * before the transcript lands.
+ * No take detaches: the pill is held through transcription, polishing and
+ * insertion, so the surface retires only for a non-agent take and the pill goes
+ * idle only after delivery.
  */
 const readTakeShape = (
   isAgentMode: boolean,
-  reviewBeforeInsert: boolean,
 ): { detached: boolean; retiresSurface: boolean } => ({
-  detached: shouldDetachFinalize({
-    mode: isAgentMode ? "agent" : "dictate",
-    reviewBeforeInsert,
-  }),
+  detached: shouldDetachFinalize(),
   retiresSurface: !isAgentMode,
 });
 
@@ -3825,10 +3820,7 @@ export const DictationSideEffects = () => {
         isAgentMode,
         reviewBeforeInsert,
       } = readOpeningTakeState(getAppState(), recordingLanguageRef.current);
-      const { detached, retiresSurface } = readTakeShape(
-        isAgentMode,
-        reviewBeforeInsert,
-      );
+      const { detached, retiresSurface } = readTakeShape(isAgentMode);
       const pipelineTrace = pipelineTraceRef.current;
       const lifecycle = lifecycleLogRef.current.trace();
       const clearGeneration = getLocalDataClearGeneration();

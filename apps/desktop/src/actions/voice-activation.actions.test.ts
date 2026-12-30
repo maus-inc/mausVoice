@@ -1313,6 +1313,21 @@ describe("downloadVoiceActivationModel", () => {
     expect(getAppState().voiceActivationRuntime.modelPhase).toBe("cancelled");
   });
 
+  it("reports a failed cancel instead of claiming the transfer stopped", async () => {
+    setAppState({
+      voiceActivationRuntime: {
+        ...INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
+        modelPhase: "downloading",
+      },
+    });
+    mocks.cancelModelDownload.mockRejectedValueOnce(new Error("ipc down"));
+
+    await cancelVoiceActivationModelDownload();
+
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("failed");
+    expect(getAppState().voiceActivationRuntime.modelError).toBeTruthy();
+  });
+
   it("ignores a second start while a transfer is already running", async () => {
     let finish!: (value: unknown) => void;
     mocks.downloadModel.mockImplementationOnce(

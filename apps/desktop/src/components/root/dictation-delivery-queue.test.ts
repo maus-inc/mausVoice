@@ -241,30 +241,11 @@ describe("shouldPublishTakeIdle", () => {
 });
 
 describe("shouldDetachFinalize", () => {
-  it("keeps a plain dictation stop serial until the transcript is inserted", () => {
+  it("never detaches, so the pill is held until insertion succeeds", () => {
     // The pill is held from capture through transcription, polishing and
     // insertion; only a completed delivery releases it. Detaching here would
-    // let a second recording overlap the first take's transcription.
-    expect(
-      shouldDetachFinalize({ mode: "dictate", reviewBeforeInsert: false }),
-    ).toBe(false);
-  });
-
-  it("keeps review-before-insert on the pill", () => {
-    // The review card already refuses a new take, so releasing the pill there
-    // would invite a click that is refused.
-    expect(
-      shouldDetachFinalize({ mode: "dictate", reviewBeforeInsert: true }),
-    ).toBe(false);
-  });
-
-  it("keeps agent mode serial", () => {
-    // Agent stops answer on the pill and keep their conversation open.
-    expect(
-      shouldDetachFinalize({ mode: "agent", reviewBeforeInsert: false }),
-    ).toBe(false);
-    expect(
-      shouldDetachFinalize({ mode: "agent", reviewBeforeInsert: true }),
-    ).toBe(false);
+    // let a second recording overlap the first take's transcription, in agent
+    // mode or with review-before-insert.
+    expect(shouldDetachFinalize()).toBe(false);
   });
 });

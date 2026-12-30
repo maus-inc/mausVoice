@@ -143,13 +143,6 @@ export const shouldPublishTakeIdle = (
   );
 };
 
-/** What a stop hands to the queue once its recorder is free. */
-export type DetachedFinalizeDecision = {
-  mode: "dictate" | "agent";
-  /** Review-before-insert holds the pill open by design, so it stays serial. */
-  reviewBeforeInsert: boolean;
-};
-
 /**
  * Whether a finished take may finalize without the pill still waiting on it.
  *
@@ -160,6 +153,4 @@ export type DetachedFinalizeDecision = {
  * delivery queue still orders insertions, but it never opens the gate before
  * delivery completes.
  */
-export const shouldDetachFinalize = (
-  _decision: DetachedFinalizeDecision,
-): boolean => false;
+export const shouldDetachFinalize = (): boolean => false;

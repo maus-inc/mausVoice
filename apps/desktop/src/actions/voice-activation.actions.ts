@@ -500,6 +500,8 @@ export const downloadVoiceActivationModel = async (): Promise<boolean> => {
 /**
  * Cancels an active activation model download. The in-flight
  * `downloadVoiceActivationModel` resolves to null and records `cancelled`.
+ * A cancel the sidecar rejects records `failed` instead, because the transfer
+ * is still running.
  */
 export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
   const sidecar = getLocalTranscriptionSidecarManager();
@@ -508,12 +510,20 @@ export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
       model: VOICE_ACTIVATION_MODEL,
       preferGpu: false,
     });
+    updateRuntimeState({ modelPhase: "cancelled", modelDownload: null });
   } catch (error) {
     getLogger().warning(
       `Voice activation model download could not be cancelled: ${String(error)}`,
     );
-  } finally {
-    updateRuntimeState({ modelPhase: "cancelled", modelDownload: null });
+    // The transfer is still running. Report the failed cancel rather than the
+    // cancellation the user asked for, and let the next progress event restore
+    // the live phase.
+    updateRuntimeState({
+      modelPhase: "failed",
+      modelError: getIntl().formatMessage({
+        defaultMessage: "The speech model download could not be cancelled.",
+      }),
+    });
   }
 };
 
