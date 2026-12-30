@@ -91,11 +91,14 @@ const ROW_PADDING_RIGHT = "14px";
  * A keyboard ring for the controls in this row. The row sits inside a button,
  * and a nested control inherits no visible focus of its own without this. The
  * ring keys on the native pseudo-class because MUI's focus-visible class is
- * not applied to a control focused inside the row button.
+ * not applied to a control focused inside the row button, and it draws in
+ * `text.primary` because a contained pill's `currentColor` is the ink on its
+ * own fill, which is the row surface's colour once the ring sits outside it.
  */
 const rowFocusRingSx = {
   "&:focus-visible": {
-    outline: "2px solid currentColor",
+    outline: "2px solid",
+    outlineColor: "text.primary",
     outlineOffset: 2,
   },
 } as const;
