@@ -1816,6 +1816,55 @@ mod tests {
         );
     }
 
+    /// A staged copy that cannot be read must not reach the swap.
+    ///
+    /// The verification and rename failures are covered above. This covers the
+    /// first I/O step, the copy that stages the extracted database beside the
+    /// live file, and proves the live database is still openable and queryable
+    /// afterwards rather than only unchanged byte for byte.
+    #[tokio::test]
+    async fn a_failed_staged_copy_leaves_the_original_database_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("profile.sqlite");
+        let pool = crate::db::open::open_app_database_strict(&db_path)
+            .await
+            .expect("build a migrated live database");
+        pool.close().await;
+
+        // The extracted payload carries no database entry, so the copy cannot
+        // run. The parent folder is absent too, which keeps the failure at the
+        // source read on every platform.
+        let missing_staged = dir.path().join("extracted").join("app.sqlite");
+
+        let error = install_staged_database(&db_path, &missing_staged)
+            .await
+            .expect_err("a staged copy that cannot be read must not install");
+        assert!(
+            matches!(&error, BackupError::Io(message) if message.starts_with("Could not stage the restored database")),
+            "the copy must fail before the swap, got {error:?}"
+        );
+
+        let reopened = crate::db::open::open_app_database_readonly_verified(&db_path)
+            .await
+            .expect("the live database must stay readable after a failed copy");
+        let tables: i64 = sqlx::query_scalar("SELECT count(*) FROM sqlite_master")
+            .fetch_one(&reopened)
+            .await
+            .expect("the live database must answer a query");
+        assert!(tables > 0, "the live database must keep its schema");
+        reopened.close().await;
+
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".restore-install-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "the staged temp must be cleaned up, found {leftovers:?}"
+        );
+    }
+
     #[tokio::test]
     async fn a_failed_replacement_leaves_the_destination_and_cleans_the_temp() {
         let dir = tempfile::tempdir().unwrap();
