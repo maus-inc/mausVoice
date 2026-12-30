@@ -50,15 +50,23 @@ git push
 > Optional: if you only ever ship from a clean `main`, merge/push to main
 > before releasing so the release builds the latest commit.
 
-### 2. Run the workflow
+### 2. Add the changelog entry
+
+`CHANGELOG.md` at the repository root is the only source of user-facing release
+notes. Add `## [<version>] - <YYYY-MM-DD>` with the sections for this release,
+commit it to `main`, and leave older entries alone. The `validate` job fails
+before any build when the entry is missing, duplicated, malformed or empty.
+
+The release page shows this entry under **What's new**. GitHub's generated pull
+request and contributor history sits in a separate **What's changed** section.
+
+### 3. Run the workflow
 
 - Repo → **Actions** → **Release mausVoice** → **Run workflow**
 - Inputs:
   - **Version** (required): `0.1.3` or `0.2.0-rc.1`. Used for the tag
     (`mausVoice-v0.1.3`) and release title.
   - **Prerelease**: check for pre-releases/RCs. Leave off for a real release.
-  - **Notes**: optional markdown for the "What's new" section. Leave empty to
-    auto-generate from commits since the previous `mausVoice-v*` tag.
   - **Tag**: optional override. Defaults to `mausVoice-v{version}`.
 
 What happens: five builds run in parallel, one per platform and processor
@@ -67,7 +75,7 @@ ARM64 with deb, rpm and AppImage). Each leg verifies the packaged binaries
 carry the architecture it claims before it uploads. A publish job then
 assembles the release: versioned tag, generated body, all bundles attached.
 
-### 3. Watch it
+### 4. Watch it
 
 - The `Build` matrix typically takes 20-40 min (macOS universal is the slow
   one; Windows redirects its cargo target off the workspace path to avoid
@@ -78,7 +86,7 @@ assembles the release: versioned tag, generated body, all bundles attached.
 - A failed build job retries the whole `Release mausVoice` run. The system
   is concurrency-locked (`release-mausvoice` group), so it won't double-post.
 
-### 4. Verify
+### 5. Verify
 
 Open `https://github.com/maus-inc/mausVoice/releases` and check:
 
@@ -89,8 +97,9 @@ Open `https://github.com/maus-inc/mausVoice/releases` and check:
 - Linux: `.deb`, `.rpm` and `.AppImage` present for both x64 and ARM64
 - Every binary in the bundles reports the architecture its artifact name
   claims, and every macOS binary requires no newer system than 13.4
-- Release body has a **What's new** section, a **Downloads** table, and
-  install notes
+- Release body has a **What's new** section with the CHANGELOG entry, a
+  **What's changed** section with GitHub's generated history, a **Downloads**
+  table, and install notes
 - Prerelease checkbox matches what you set
 - One manifest is attached, named for the channel: `latest.json` for a
   stable release, `latest-beta.json` for a prerelease. Either way it lists
@@ -111,7 +120,7 @@ Open `https://github.com/maus-inc/mausVoice/releases` and check:
 | Release shows `github-actions[bot]`                 | `RELEASE_TOKEN` secret missing/wrong. Set it again: `gh secret set RELEASE_TOKEN --repo maus-inc/mausVoice --body "$(gh auth token)"` (or a fine-grained PAT with repo contents).     |
 | Tag already exists                                  | You're releasing a version that was already tagged. Pick a new version or delete the old tag (only if you're sure).                                                                   |
 | No Linux `.AppImage`                                | The matrix bundles `deb,rpm,appimage`; if AppImage packaging fails the whole Linux job fails. Check the log for linuxdeploy errors.                                                    |
-| Body looks wrong                                    | `scripts/ci/generate-release-body.mjs` builds the release description. You can run it locally with `ARTIFACTS_DIR=... RELEASE_TAG=...` etc. to preview.                               |
+| Body looks wrong                                    | `scripts/ci/generate-release-body.mjs` builds the release description from the matching `CHANGELOG.md` entry. You can run it locally with `ARTIFACTS_DIR=... RELEASE_VERSION=... RELEASE_TAG=... CHANGELOG_FILE=...` to preview. |
 | Publish fails: `UPDATER_*` "are not configured"     | Expected fail-closed gate, for either channel. The only way through is to set the `UPDATER_*` secrets and rerun -- releasing as a prerelease hits the same gate, because it runs before the channel is chosen. |
 
 ## How the pieces fit
@@ -119,7 +128,7 @@ Open `https://github.com/maus-inc/mausVoice/releases` and check:
 | Piece                                   | Role                                                                           |
 | --------------------------------------- | ------------------------------------------------------------------------------ |
 | `.github/workflows/release.yml`         | The whole pipeline: dispatch → five-way build → publish                       |
-| `scripts/ci/generate-release-body.mjs`  | Produces the release description (title, What's new, Downloads, install steps) |
+| `scripts/ci/generate-release-body.mjs`  | Produces the release description (title, canonical What's new, What's changed, Downloads, install steps) |
 | `scripts/ci/build-updater-manifest.mjs` | Builds the signed `latest.json` the app's updater reads                        |
 | `RELEASE_TOKEN` secret                  | Authorizes release creation as the maintainer                                  |
 | `UPDATER_*` secrets                     | Minisign keypair that signs updater bundles (the manifest references them)     |
