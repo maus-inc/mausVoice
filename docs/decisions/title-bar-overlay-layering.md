@@ -67,7 +67,14 @@ largest z-index there is.
 - Dialogs remain modal to the page, not to the window: MUI marks the app root
   `aria-hidden` while one is open, so the bar's controls leave the accessibility
   tree and the tab order for that time. That matches the modality the issue
-  asked for, and keyboard users reach the dialog instead of the chrome.
+  asked for, and keyboard users reach the dialog instead of the chrome. Window
+  management stays on the keyboard through the operating system's own
+  shortcuts, which the modal cannot take away, so the pointer-only chrome does
+  not remove a function from keyboard users. The one content control in the bar,
+  the theme menu, is unavailable to keyboard and assistive technology only while
+  a dialog is open, and returns when it closes. Closing that last gap means
+  either tracking modal state in the bar or rendering dialogs without a portal,
+  and both are separate decisions rather than part of this layering change.
 - The bar paints above every dialog. A dialog can no longer cover the window
   controls, and a maximum-height dialog is capped so it cannot hide behind the
   bar either.

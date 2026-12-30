@@ -103,6 +103,19 @@ describe("ui-lint overlay layer guardrails", () => {
     ]);
   });
 
+  it("flags a raw layer however its key and value are quoted", () => {
+    for (const source of [
+      'sx={{ zIndex: "1400" }}',
+      'sx={{ "zIndex": 1400 }}',
+      "sx={{ 'zIndex': '1400' }}",
+      'style={{ "z-index": "1400" }}',
+    ]) {
+      expect(scanSourceText("components/demo.tsx", source)).toEqual([
+        "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+      ]);
+    }
+  });
+
   it("leaves in-page stacking and named rungs alone", () => {
     expect(scanSourceText("components/demo.tsx", "sx={{ zIndex: 3 }}")).toEqual(
       [],

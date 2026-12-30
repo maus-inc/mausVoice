@@ -169,7 +169,9 @@ export function scanLocaleCatalog(localeLabel, messages) {
   return issues;
 }
 
-const RAW_OVERLAY_LAYER = /z-?index\s*:\s*(\d{3,})/gi;
+// The key and the value are each optionally quoted, because `zIndex: "1400"`,
+// `"zIndex": 1400` and `"z-index": "1400"` all reach the DOM as a raw layer.
+const RAW_OVERLAY_LAYER = /["']?z-?index["']?\s*:\s*["']?(\d{3,})/gi;
 const LEGACY_BLUE = /#1b8af8|#3198ff|#1a7cd4|#2787e6/i;
 
 // 1000 is the floor of the floating-surface band, and every layer there decides
