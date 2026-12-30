@@ -111,8 +111,19 @@ const shouldIgnoreMeasuredMaximized = (
 const toLogicalWidth = (physicalWidth: number, scale: number): number =>
   physicalWidth / (scale || 1);
 
-const resolveTitleBarPlatform = (): Platform =>
-  isTauriRuntime() ? getPlatform() : "unknown";
+/**
+ * The plugin reports the platform from a compile-time constant that a browser
+ * does not have, so the read is guarded rather than gated on the Tauri runtime
+ * probe. The preview substitutes the plugin, which lets it render any
+ * platform's chrome instead of falling back to the default one.
+ */
+const resolveTitleBarPlatform = (): Platform => {
+  try {
+    return getPlatform();
+  } catch {
+    return "unknown";
+  }
+};
 
 /**
  * Releases a Tauri event listener whether cleanup ran before or after the
