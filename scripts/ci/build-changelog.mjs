@@ -10,7 +10,6 @@
 //   RELEASE_NAME       - e.g. mausVoice v0.1.3
 //   RELEASE_PRERELEASE - "true" | "false"
 //   RELEASE_NOTES_FILE - normalized notes produced by generate-release-body.mjs
-//   RELEASE_NOTES      - inline fallback for standalone invocations
 //   CHANGELOG_OUT      - where to write changelog.json (default dist/changelog.json)
 //   SOURCE_DATE_EPOCH  - optional fixed timestamp (reproducible builds/tests)
 
