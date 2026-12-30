@@ -1406,6 +1406,7 @@
   "sign_up_with_email": "Inscreva‑se com e‑mail",
   "silence_hallucination_filter": "Filtro de alucinações em silêncio",
   "simulate_a_dictation": "Simular um ditado",
+  "simulate_a_save_in_flight": "Simulate a save in flight",
   "simulated_typing": "Digitação simulada",
   "simulated_typing_speed": "Velocidade de digitação simulada",
   "size_created_date_on_platform_with_mausvoice_version": "{size} · Criado em {date} em {platform}, com mausVoice {version}.",

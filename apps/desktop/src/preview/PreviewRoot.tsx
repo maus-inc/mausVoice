@@ -26,6 +26,7 @@ import {
   applyPreviewScenario,
   getActivePreviewScenario,
   simulateDictation,
+  simulateInFlightSave,
 } from "./runtime";
 import {
   PREVIEW_SCENARIO_DEFINITIONS,
@@ -149,6 +150,9 @@ const PreviewToolbar = () => {
             </Button>
             <Button size="small" onClick={simulateDictation}>
               <FormattedMessage defaultMessage="Simulate a dictation" />
+            </Button>
+            <Button size="small" onClick={simulateInFlightSave}>
+              <FormattedMessage defaultMessage="Simulate a save in flight" />
             </Button>
           </Stack>
           <Typography

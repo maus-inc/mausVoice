@@ -8,21 +8,24 @@ import {
 export type TranscriptionRowSkeletonProps = {
   firstLineWidth: string;
   secondLineWidth: string;
+  thirdLineWidth?: string;
 };
 
 /**
  * One card-shaped placeholder with `TranscriptionRow`'s footprint.
  *
- * The header time, the pill-sized player, the options pill, two transcript
+ * The header time, the pill-sized player, the options pill, three transcript
  * lines, the quiet footer and the thin divider sit in the same boxes the real
- * row paints, so a swap replaces bars with text without moving the list. The
- * initial-load skeleton and the incoming-save row share this markup; the second
- * one is the same shape the user is about to get, which is why it must not
- * drift into a separate design.
+ * row paints. Three lines is the card's clamp, so the placeholder reserves the
+ * tallest card and a swap replaces bars with text without moving the rows
+ * below it. The initial-load skeleton and the incoming-save row share this
+ * markup; the second one is the same shape the user is about to get, which is
+ * why it must not drift into a separate design.
  */
 export const TranscriptionRowSkeleton = ({
   firstLineWidth,
   secondLineWidth,
+  thirdLineWidth = secondLineWidth,
 }: TranscriptionRowSkeletonProps) => {
   const barSx = useSkeletonBarSx();
   return (
@@ -72,6 +75,7 @@ export const TranscriptionRowSkeleton = ({
         <Stack spacing={0.75} sx={{ mt: 0.75 }}>
           <Box sx={{ ...barSx, width: firstLineWidth, height: 15 }} />
           <Box sx={{ ...barSx, width: secondLineWidth, height: 15 }} />
+          <Box sx={{ ...barSx, width: thirdLineWidth, height: 15 }} />
         </Stack>
         <Box
           sx={{
@@ -82,7 +86,7 @@ export const TranscriptionRowSkeleton = ({
           }}
         >
           <Box sx={{ ...barSx, width: 96, height: 12 }} />
-          <Box sx={{ ...barSx, width: 72, height: 20, borderRadius: 999 }} />
+          <Box sx={{ ...barSx, width: 72, height: 22, borderRadius: 999 }} />
         </Box>
       </Box>
       <Divider sx={transcriptionDividerSx} />
