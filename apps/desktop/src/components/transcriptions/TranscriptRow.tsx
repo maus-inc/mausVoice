@@ -153,6 +153,7 @@ const TranscriptFooter = ({
   intl: ReturnType<typeof useIntl>;
 }) => (
   <Stack
+    data-testid="transcript-footer"
     direction="row"
     sx={{
       alignItems: "center",
@@ -387,6 +388,7 @@ export const TranscriptionRow = ({ id }: TranscriptionRowProps) => {
           onOpenChange={setMenuOpen}
         />
         <Box
+          data-testid="transcript-reserve"
           sx={[transcriptClickLayerSx, transcriptReserveSx, { mt: 0.75 }]}
           onClick={handleTranscriptClick}
         >

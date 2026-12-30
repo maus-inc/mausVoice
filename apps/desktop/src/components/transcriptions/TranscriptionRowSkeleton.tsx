@@ -78,6 +78,7 @@ export const TranscriptionRowSkeleton = ({
           </Box>
         </Box>
         <Stack
+          data-testid="transcript-reserve"
           spacing={`${TRANSCRIPT_SKELETON_BAR_GAP}px`}
           sx={{ mt: 0.75, minHeight: TRANSCRIPT_RESERVED_HEIGHT }}
         >
@@ -104,6 +105,7 @@ export const TranscriptionRowSkeleton = ({
           />
         </Stack>
         <Box
+          data-testid="transcript-footer"
           sx={{
             display: "flex",
             alignItems: "center",
