@@ -45,7 +45,7 @@ const ACTION_HEIGHT = 31;
  * action button on the board's x instead of a slot sized for the longest
  * sentence the backend could produce.
  */
-const SIZE_SLOT_WIDTH = 66;
+const SIZE_SLOT_WIDTH = 72;
 /**
  * Two px, because the size text carries about 2 px of bearing after its last
  * glyph and the board's own ink sits 4 px from the pill.
@@ -76,11 +76,12 @@ const COMPARISON_COLUMN_WIDTH =
 /**
  * Every anchor below is a distance from the pill's right edge, read off the
  * board's own pixels: pill 75 wide, a 4 px gap to the size slot, the 58 px
- * slot, the 9 px grid gap, then this 6 px of trailing gap puts the accuracy
- * bar 157 px out, its label 201, the speed bar 278 and its label 322. The four
- * numbers in `ModelScale` add the rest.
+ * slot, and the 9 px grid gap. That chain puts the accuracy bar 157 px out,
+ * its label 201, the speed bar 278 and its label 322, and the four numbers in
+ * `ModelScale` add the rest. The size slot is 72 px because the board prints
+ * "Downloading..." in full and truncating it would break the comparison.
  */
-const COMPARISON_TRAILING_GAP = 6;
+const COMPARISON_TRAILING_GAP = 0;
 const ROW_COLUMN_GAP = "9px";
 /** The board insets the mark 15 px and the pill 15 px from the row edge. */
 const ROW_PADDING_LEFT = "14px";
