@@ -166,7 +166,11 @@ pub(crate) fn type_text_into_focused_field(
 
         let physical = type_char_as_physical_key(c);
         if !inject_with_unicode_fallback(physical, || send_unicode_char(c)) {
-            return Err(format!("could not inject character {} of {}", index + 1, total));
+            return Err(format!(
+                "could not inject character {} of {}",
+                index + 1,
+                total
+            ));
         }
 
         if delay_ms > 0 {
@@ -403,7 +407,9 @@ fn send_scancode_key(vk: VIRTUAL_KEY, extra_flags: KEYBD_EVENT_FLAGS) -> bool {
 
 fn send_unicode_char(c: char) -> bool {
     let mut utf16 = [0u16; 2];
-    c.encode_utf16(&mut utf16).iter().all(|unit| send_unicode_unit(*unit))
+    c.encode_utf16(&mut utf16)
+        .iter()
+        .all(|unit| send_unicode_unit(*unit))
 }
 
 fn send_unicode_unit(unit: u16) -> bool {
