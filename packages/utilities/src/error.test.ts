@@ -1728,12 +1728,24 @@ describe("a credential that runs past its first token", () => {
   });
 
   it("still reads a nested marker behind a long qualified label", () => {
-    // A qualifier run makes one long label, so the tail window has to cover
-    // more than a single word.
-    const label = `${"provider_".repeat(8)}api_key`;
+    // A qualifier run makes one long label, so the marker test cannot be a
+    // window: this label is over 250 characters and an earlier fixed window
+    // stopped finding the marker inside it.
+    const label = `${"provider_sub_account_".repeat(20)}api_key`;
     expect(redactSensitiveTokens(`api_key="${label}="alpha beta""`)).toBe(
       "api_key=[redacted]",
     );
+  });
+
+  it("keeps reading the line after an ordinary quoted value", () => {
+    // The nested pass used to take every match to the end of the line, so an
+    // ordinary value earlier on the line hid the nested one behind it and left
+    // `alpha beta` readable.
+    expect(
+      redactSensitiveTokens(
+        `api_key="ordinary" api_key="password="alpha beta""`,
+      ),
+    ).toBe("api_key=[redacted] api_key=[redacted]");
   });
 
   it("keeps the prose after a closed quoted value", () => {

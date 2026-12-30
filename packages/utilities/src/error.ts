@@ -548,20 +548,27 @@ const AUTHORIZATION_SCHEME = new RegExp(
 // before the closing quote, so only the body's tail can decide the answer and
 // the cost stays linear.
 const NESTED_LABEL_QUOTED_SECRET = new RegExp(
-  String.raw`${SECRET_LABEL}\s*([:=])\s*(${QUOTED_SECRET_VALUE})[^\r\n]*`,
+  String.raw`${SECRET_LABEL}\s*([:=])\s*(${QUOTED_SECRET_VALUE})`,
   "gi",
 );
 // The marker has to sit immediately before the closing quote, so only the body's tail
-// can decide it. The window is a constant because the label language is not bounded on
-// the left: a qualifier run makes `provider_sub_account_api_key` one label, and searching
-// the whole body instead measured 65 s on a 256 KiB value. No label this repository
-// recognises comes near 256 characters, and a value longer than that still loses only
-// the text after the inner marker, which the ordinary quoted pass keeps redacting.
-const NESTED_LABEL_TAIL_LENGTH = 256;
-const NESTED_LABEL_TAIL = new RegExp(
-  String.raw`(?:${CREDENTIAL_LABEL_CORE})\s*[:=]\s*$`,
+// can decide it. The test is anchored at both ends and runs on the separator's prefix,
+// which is one slice per quoted value rather than a search from every position: a
+// qualifier run makes `provider_sub_account_api_key` one label, so a fixed window would
+// miss a long one, and an unanchored search measured 65 s on a 256 KiB value.
+const NESTED_LABEL_END = new RegExp(
+  String.raw`^(?:${CREDENTIAL_LABEL_CORE})\s*$`,
   "i",
 );
+/**
+ * True when the quoted body ends with a label and its separator, which makes the quote
+ * that closes it the opening quote of a label nested inside the value.
+ */
+const endsWithNestedLabel = (quoted: string): boolean => {
+  const body = quoted.slice(1, -1).trimEnd();
+  if (!body.endsWith(":") && !body.endsWith("=")) return false;
+  return NESTED_LABEL_END.test(body.slice(0, -1));
+};
 // A quoted value that never closes. The quoted pass needs both quotes, and the
 // bare passes refuse a value that opens with one, so without this the fallback
 // masks only the first word and prints the rest of the passphrase.
@@ -931,8 +938,45 @@ const splitTrailingClosers = (value: string): [string, string] => {
   return [value.slice(0, end), value.slice(end)];
 };
 
-export const redactSensitiveTokens = (message: string): string =>
-  message
+/**
+ * Redact the nested quoted values, and leave the rest of the line readable.
+ *
+ * A nested match takes the run to the end of the line, because everything after the
+ * inner quote belongs to the outer value. A match that is not nested puts its text back
+ * where it was and the scan resumes at the closing quote, so a second secret later on
+ * the same line is still read. Consuming the line for both cases is what let
+ * `api_key="ordinary" api_key="password="alpha beta""` leave `alpha beta` in the clear.
+ */
+const redactNestedQuotedValues = (message: string): string => {
+  const rule = new RegExp(NESTED_LABEL_QUOTED_SECRET.source, "gi");
+  let result = "";
+  let cursor = 0;
+  let match = rule.exec(message);
+  while (match !== null) {
+    const [full, label, separator, quoted] = match as unknown as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    if (!endsWithNestedLabel(quoted)) {
+      rule.lastIndex = match.index + full.length;
+      match = rule.exec(message);
+      continue;
+    }
+    const newline = message.indexOf("\n", match.index + full.length);
+    const lineEnd = newline === -1 ? message.length : newline;
+    result += message.slice(cursor, match.index);
+    result += `${label}${separator}${REDACTED}`;
+    cursor = lineEnd;
+    rule.lastIndex = lineEnd;
+    match = rule.exec(message);
+  }
+  return result + message.slice(cursor);
+};
+
+export const redactSensitiveTokens = (message: string): string => {
+  const labelled = message
     // First, and only for the labels whose value is free-form. `LABELED_SECRET_BARE`
     // captures one token, which is the whole of a token-shaped credential but
     // only the first word of a passphrase or a key blob; this pass re-reads the
@@ -992,36 +1036,36 @@ export const redactSensitiveTokens = (message: string): string =>
       },
     )
     .replace(BEARER_TOKEN, "Bearer [redacted]")
-    .replace(PROVIDER_KEY_PREFIX, REDACTED)
-    // A closed quoted value is consumed before the unterminated rule sees the
-    // text: otherwise that rule can match from a label to a quote much later on
-    // the line and leave the words between them readable.
-    .replace(
-      NESTED_LABEL_QUOTED_SECRET,
-      (match, label: string, separator: string, quoted: string) => {
-        const tail = quoted.slice(0, -1).slice(-NESTED_LABEL_TAIL_LENGTH);
-        if (!NESTED_LABEL_TAIL.test(tail)) return match;
-        return `${label}${separator}${REDACTED}`;
-      },
-    )
-    .replace(LABELED_SECRET_QUOTED, "$1$2[redacted]")
-    .replace(UNTERMINATED_QUOTED_SECRET, "$1$2[redacted]")
-    .replace(
-      LABELED_SECRET_BARE,
-      (match, label: string, sep: string, rawValue: string) => {
-        const [value, tail] = splitTrailingClosers(rawValue);
-        if (describesField(value)) return match;
-        // An earlier pass may have already replaced this value with the marker,
-        // as AUTHORIZATION_SCHEME does for a scheme credential. Matching the
-        // marker as though it were the value destroyed the scheme word and left
-        // the credential's tail sitting in the clear right beside it --
-        // `authorization: Bearer abc def` became
-        // `authorization:[redacted] def`, which reads as redacted and is not.
-        // The marker is not a value, so there is nothing here to redact.
-        if (value === REDACTED) return match;
-        return `${label}${sep}${REDACTED}${tail}`;
-      },
-    );
+    .replace(PROVIDER_KEY_PREFIX, REDACTED);
+
+  // The nested pass reads a quoted span that closes on an inner label, so it
+  // runs after the labelled passes and before the quoted ones: those would
+  // otherwise read the inner quote as the end of the value.
+  return (
+    redactNestedQuotedValues(labelled)
+      // A closed quoted value is consumed before the unterminated rule sees the
+      // text: otherwise that rule can match from a label to a quote much later on
+      // the line and leave the words between them readable.
+      .replace(LABELED_SECRET_QUOTED, "$1$2[redacted]")
+      .replace(UNTERMINATED_QUOTED_SECRET, "$1$2[redacted]")
+      .replace(
+        LABELED_SECRET_BARE,
+        (match, label: string, sep: string, rawValue: string) => {
+          const [value, tail] = splitTrailingClosers(rawValue);
+          if (describesField(value)) return match;
+          // An earlier pass may have already replaced this value with the marker,
+          // as AUTHORIZATION_SCHEME does for a scheme credential. Matching the
+          // marker as though it were the value destroyed the scheme word and left
+          // the credential's tail sitting in the clear right beside it --
+          // `authorization: Bearer abc def` became
+          // `authorization:[redacted] def`, which reads as redacted and is not.
+          // The marker is not a value, so there is nothing here to redact.
+          if (value === REDACTED) return match;
+          return `${label}${sep}${REDACTED}${tail}`;
+        },
+      )
+  );
+};
 
 /**
  * Cuts the message at a character boundary rather than at a code-unit offset.
