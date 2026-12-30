@@ -595,6 +595,16 @@ describe("authorization scheme credentials", () => {
     expect(out).toContain("[redacted]");
   });
 
+  it("keeps an escaped quote inside a quoted parameter value", () => {
+    // The escaped quote does not close the value, so the `;` behind it is still part of
+    // the credential and the parameters after it are redacted with it.
+    const out = redactSensitiveTokens(
+      'authorization: Digest nonce="a\\";second", response="response-value"',
+    );
+    expect(out).not.toContain("second");
+    expect(out).not.toContain("response-value");
+  });
+
   it("takes the rest of the line when a quoted parameter never closes", () => {
     const out = redactSensitiveTokens(
       'authorization: Digest nonce="first;second, response=response-value',

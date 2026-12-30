@@ -539,9 +539,17 @@ const FREE_FORM_SECRET_BARE = new RegExp(
 // A `;` inside a quoted parameter value is part of the credential, not a separator:
 // `Digest nonce="first;second", response="r"` is one value, and stopping at the inner
 // `;` redacted the fragment in front of it and left `second` and `response-value` in
-// the clear. A quote that never closes takes the rest of the line, because that is the
-// only reading that cannot leave the tail of the value readable.
-const SCHEME_VALUE_RUN = String.raw`(?:[^;"'\r\n]|"[^"\r\n]*"|'[^'\r\n]*')*(?:"[^"\r\n]*|'[^'\r\n]*)?`;
+// the clear.
+//
+// The quoted body is read with its escapes, because without them the `\"` in
+// `nonce="a\";second"` reads as the closing quote and the run stops at the `;` that
+// quote protects. A quote that never closes takes the rest of the line, because that is
+// the only reading that cannot leave the tail of the value readable.
+const quotedParameterBody = (quote: string): string =>
+  String.raw`${quote}(?:[^${quote}\\\r\n]|\\[^\r\n])*`;
+const SCHEME_VALUE_CLOSED_QUOTED = `(?:${quotedParameterBody('"')}"|${quotedParameterBody("'")}')`;
+const SCHEME_VALUE_UNCLOSED_QUOTED = `(?:${quotedParameterBody('"')}|${quotedParameterBody("'")})`;
+const SCHEME_VALUE_RUN = String.raw`(?:[^;"'\r\n]|${SCHEME_VALUE_CLOSED_QUOTED})*(?:${SCHEME_VALUE_UNCLOSED_QUOTED})?`;
 const AUTHORIZATION_SCHEME = new RegExp(
   String.raw`\b(authorization|proxy-authorization)\s*([:=])\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?(${SCHEME_VALUE_RUN})`,
   "gi",
