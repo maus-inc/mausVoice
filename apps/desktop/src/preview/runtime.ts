@@ -629,7 +629,9 @@ class PreviewRuntime {
   );
   private scenario: PreviewScenarioId = "populated";
   private backupCancelled = false;
-  private inFlightSaveTimers = new Set<ReturnType<typeof setTimeout>>();
+  private readonly inFlightSaveTimers = new Set<
+    ReturnType<typeof setTimeout>
+  >();
 
   reset(scenario: PreviewScenarioId): void {
     for (const timer of this.inFlightSaveTimers) {
