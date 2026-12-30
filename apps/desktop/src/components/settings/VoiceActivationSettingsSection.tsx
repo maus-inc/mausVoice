@@ -258,6 +258,35 @@ const DownloadProgressStatus = ({
   );
 };
 
+const downloadPhaseAction = (phase: "paused" | "failed" | "cancelled") => {
+  if (phase === "failed") return <FormattedMessage defaultMessage="Retry" />;
+  if (phase === "paused") return <FormattedMessage defaultMessage="Resume" />;
+  return <FormattedMessage defaultMessage="Download" />;
+};
+
+const downloadPhaseMessage = (
+  phase: "paused" | "failed" | "cancelled",
+  error: string | null,
+) => {
+  if (phase === "failed") {
+    return error ? (
+      <FormattedMessage
+        defaultMessage="The speech model could not be downloaded. {error}"
+        values={{ error }}
+      />
+    ) : (
+      <FormattedMessage defaultMessage="The speech model could not be downloaded." />
+    );
+  }
+  if (phase === "paused")
+    return (
+      <FormattedMessage defaultMessage="The speech model download is paused." />
+    );
+  return (
+    <FormattedMessage defaultMessage="The speech model download was cancelled." />
+  );
+};
+
 const DownloadPhaseAlert = ({
   phase,
   error,
@@ -266,42 +295,20 @@ const DownloadPhaseAlert = ({
   phase: "paused" | "failed" | "cancelled";
   error: string | null;
   onDownload: () => void;
-}) => {
-  const failed = phase === "failed";
-  return (
-    <Alert
-      severity={failed ? "error" : "info"}
-      sx={{ mx: 2, mb: 1 }}
-      data-voice-activation-model-phase={phase}
-      action={
-        <Button color="inherit" size="small" onClick={onDownload}>
-          {failed ? (
-            <FormattedMessage defaultMessage="Retry" />
-          ) : phase === "paused" ? (
-            <FormattedMessage defaultMessage="Resume" />
-          ) : (
-            <FormattedMessage defaultMessage="Download" />
-          )}
-        </Button>
-      }
-    >
-      {failed ? (
-        error ? (
-          <FormattedMessage
-            defaultMessage="The speech model could not be downloaded. {error}"
-            values={{ error }}
-          />
-        ) : (
-          <FormattedMessage defaultMessage="The speech model could not be downloaded." />
-        )
-      ) : phase === "paused" ? (
-        <FormattedMessage defaultMessage="The speech model download is paused." />
-      ) : (
-        <FormattedMessage defaultMessage="The speech model download was cancelled." />
-      )}
-    </Alert>
-  );
-};
+}) => (
+  <Alert
+    severity={phase === "failed" ? "error" : "info"}
+    sx={{ mx: 2, mb: 1 }}
+    data-voice-activation-model-phase={phase}
+    action={
+      <Button color="inherit" size="small" onClick={onDownload}>
+        {downloadPhaseAction(phase)}
+      </Button>
+    }
+  >
+    {downloadPhaseMessage(phase, error)}
+  </Alert>
+);
 
 /**
  * The activation model transfer, driven by the store so it survives leaving
