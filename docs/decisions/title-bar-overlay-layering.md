@@ -79,15 +79,20 @@ largest z-index there is.
   not remove a function from keyboard users. The one content control in the bar,
   the theme menu, is unavailable to keyboard and assistive technology only while
   a dialog is open, and returns when it closes. Measured in the preview with the
-  profile dialog open: `#root` carries `aria-hidden="true"`, the dialog carries
+  profile dialog open, `#root` carries `aria-hidden="true"`, the dialog carries
   `aria-modal="true"`, and the bar's `Theme settings` button is reachable by
   pointer only. Closing that last gap means either tracking modal state in the
   bar or rendering dialogs without a portal, and both are separate decisions
   rather than part of this layering change. A stylesheet keyed on the
-  `aria-hidden` attribute cannot close it: MUI marks the root the same way for a
-  menu, so disabling the bar's controls whenever the attribute is set would also
-  disable them while the bar's own theme menu is open, which is worse than the
-  gap it fixes.
+  `aria-hidden` attribute cannot close it, because MUI marks the root the same
+  way for a menu, so disabling the bar's controls whenever the attribute is set
+  would also disable them while the bar's own theme menu is open, which is worse
+  than the gap it fixes. MUI offers no exclusion either. `ariaHiddenSiblings` in
+  `@mui/material/Modal/ModalManager.js` walks the container's children and sets
+  `aria-hidden` on every one except the modal mount, so a bar that is a sibling
+  of the dialog cannot stay exposed while the dialog is modal. A real fix needs
+  a dialog primitive that marks only the content region inert, and that changes
+  every dialog in the app.
 - The bar paints above every dialog. A dialog can no longer cover the window
   controls, and a maximum-height dialog is capped so it cannot hide behind the
   bar either.
