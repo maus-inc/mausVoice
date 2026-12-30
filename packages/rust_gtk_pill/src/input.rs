@@ -368,81 +368,51 @@ pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
     let regions = state.click_regions.borrow();
     for region in regions.iter().rev() {
         if region.contains(x, y) {
-            dispatch_click(state, &region.action);
+            rust_pill_shared::interaction::dispatch_click(state, &region.action);
             return;
         }
     }
 }
 
-fn dispatch_click(state: &PillState, action: &ClickAction) {
-    match action {
-        ClickAction::Pill => {
-            // A pending review owns the pill surface: the transcript must be
-            // answered (or cancelled) before a body click can start dictation
-            // or an assistant turn again.
-            if state.assistant_review.borrow().is_some() {
-                return;
-            }
-            // Loading owns the current operation; another body click must not
-            // emit feedback or start a second action.
-            if !rust_pill_shared::can_emit_interaction_feedback(
-                true,
-                state.phase.get() == Phase::Loading,
-            ) {
-                return;
-            }
-            // The recording chime owns the pill-body click. The desktop side
-            // plays start/stop clips for the same event, so emitting a thock
-            // here doubled the sound.
-            if state.assistant_active.get() {
-                ipc::send(&OutMessage::AgentTalk);
-            } else {
-                ipc::send(&OutMessage::Click);
-            }
-        }
-        ClickAction::StyleForward => switch_style("forward"),
-        ClickAction::StyleBackward => switch_style("backward"),
-        ClickAction::AssistantClose { review } => close_assistant(state, review.as_deref()),
-        ClickAction::ReviewInsert(id) => insert_review(state, id),
-        ClickAction::ReviewCopy(id) => {
-            send_review_decision(id, "copy", Some(entry_text(state)));
-        }
-        ClickAction::ReviewEdit(id) => {
-            send_review_decision(id, "edit", Some(entry_text(state)));
-        }
-        ClickAction::ReviewCancel(id) => {
-            send_review_decision(id, "cancel", None);
-        }
-        ClickAction::OpenInNew => open_in_new(state),
-        ClickAction::KeyboardButton => {
-            ipc::send(&OutMessage::EnableTypeMode);
-        }
-        ClickAction::CancelDictation => {
-            send_haptic("deep");
-            ipc::send(&OutMessage::CancelDictation);
-        }
-        ClickAction::PauseDictation => {
-            ipc::send(&OutMessage::PauseDictation);
-        }
-        ClickAction::ResumeDictation => {
-            ipc::send(&OutMessage::ResumeDictation);
-        }
-        ClickAction::PermissionAllow(id) => resolve_permission(id, "allowed", false),
-        ClickAction::PermissionDeny(id) => resolve_permission(id, "denied", false),
-        ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
-        ClickAction::SendButton { review } => {
-            if drawn_for_pending(state, review.as_deref()) {
-                submit_send_button(state);
-            }
-        }
-        ClickAction::FlashAction { token, generation } => {
-            dismiss_flash(state, token, *generation, false)
-        }
-        ClickAction::FlashReject { token, generation } => {
-            dismiss_flash(state, token, *generation, true)
-        }
-        // Only the Windows backend draws a native entry control.
-        ClickAction::InputField => {}
+impl rust_pill_shared::interaction::ClickHost for PillState {
+    fn has_pending_review(&self) -> bool {
+        self.assistant_review.borrow().is_some()
+    }
+
+    fn is_loading(&self) -> bool {
+        self.phase.get() == Phase::Loading
+    }
+
+    fn assistant_active(&self) -> bool {
+        self.assistant_active.get()
+    }
+
+    fn entry_text(&self) -> String {
+        entry_text(self)
+    }
+
+    fn pending_review_id(&self) -> Option<String> {
+        pending_review_id(self)
+    }
+
+    fn conversation_id(&self) -> Option<String> {
+        self.assistant_conversation_id.borrow().clone()
+    }
+
+    fn send(&self, message: &OutMessage) {
+        ipc::send(message);
+    }
+
+    fn switch_style(&self, direction: &str) {
+        switch_style(direction);
+    }
+
+    fn submit_send_button(&self) {
+        submit_send_button(self);
+    }
+
+    fn dismiss_flash(&self, token: &str, generation: u64, reject: bool) {
+        dismiss_flash(self, token, generation, reject);
     }
 }
 
@@ -457,51 +427,12 @@ fn switch_style(direction: &str) {
     });
 }
 
-/// Whether a button drawn for `drawn_for` still belongs to what is on screen:
-/// the pending review it was drawn for, or no review at all for both.
-pub(crate) fn drawn_for_pending(state: &PillState, drawn_for: Option<&str>) -> bool {
-    rust_pill_shared::interaction::drawn_for_pending(pending_review_id(state).as_deref(), drawn_for)
-}
-
-fn close_assistant(state: &PillState, drawn_for: Option<&str>) {
-    let pending = pending_review_id(state);
-    rust_pill_shared::review_actions::close_assistant_with(
-        pending.as_deref(),
-        drawn_for,
-        ipc::send,
-    );
-}
-
-fn pending_review_id(state: &PillState) -> Option<String> {
+pub(crate) fn pending_review_id(state: &PillState) -> Option<String> {
     state
         .assistant_review
         .borrow()
         .as_ref()
         .map(|review| review.id.clone())
-}
-
-fn insert_review(state: &PillState, review_id: &str) {
-    rust_pill_shared::review_actions::insert_review_with(review_id, &entry_text(state), ipc::send);
-}
-
-fn open_in_new(state: &PillState) {
-    let pending = pending_review_id(state);
-    let conversation = state.assistant_conversation_id.borrow().clone();
-    rust_pill_shared::review_actions::open_in_new_with(
-        pending.as_deref(),
-        conversation.as_deref(),
-        &entry_text(state),
-        ipc::send,
-    );
-}
-
-fn resolve_permission(permission_id: &str, status: &str, always_allow: bool) {
-    rust_pill_shared::review_actions::resolve_permission_with(
-        permission_id,
-        status,
-        always_allow,
-        ipc::send,
-    );
 }
 
 fn submit_send_button(state: &PillState) {

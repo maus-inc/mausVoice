@@ -5,6 +5,11 @@
 //! do with an action; this module only names it, records the identity it was
 //! drawn for and answers whether a point is inside a region.
 
+use crate::messages::OutMessage;
+use crate::review_actions::{
+    close_assistant_with, insert_review_with, open_in_new_with, resolve_permission_with,
+    send_haptic, send_review_decision_with,
+};
 use crate::window::rect_contains;
 
 /// A control a region carries.
@@ -83,9 +88,283 @@ pub fn drawn_for_pending(pending: Option<&str>, drawn_for: Option<&str>) -> bool
     pending == drawn_for
 }
 
+/// What a click needs from the state it acts on.
+///
+/// The backends differ only in how they hold this state and how they reach the
+/// desktop, so a backend answers these and the decision below stays here.
+pub trait ClickHost {
+    fn has_pending_review(&self) -> bool;
+    fn is_loading(&self) -> bool;
+    fn assistant_active(&self) -> bool;
+    fn entry_text(&self) -> String;
+    fn pending_review_id(&self) -> Option<String>;
+    fn conversation_id(&self) -> Option<String>;
+    fn send(&self, message: &OutMessage);
+    fn switch_style(&self, direction: &str);
+    fn submit_send_button(&self);
+    fn dismiss_flash(&self, token: &str, generation: u64, reject: bool);
+    /// Only the Windows backend draws a native entry control, so focusing one
+    /// does nothing anywhere else.
+    fn focus_entry(&self) {}
+}
+
+/// What a click means, in one place for all three backends.
+pub fn dispatch_click<H: ClickHost + ?Sized>(host: &H, action: &ClickAction) {
+    let forward = |message: &OutMessage| {
+        host.send(message);
+        true
+    };
+    match action {
+        ClickAction::Pill => {
+            // A pending review owns the pill surface: the transcript must be
+            // answered (or cancelled) before a body click can start dictation
+            // or an assistant turn again.
+            if host.has_pending_review() {
+                return;
+            }
+            // Loading owns the current operation; another body click must not
+            // emit feedback or start a second action.
+            if !crate::can_emit_interaction_feedback(true, host.is_loading()) {
+                return;
+            }
+            // The recording chime owns the pill-body click. The desktop plays
+            // start and stop clips for the same event, so a thock here doubled
+            // the sound.
+            if host.assistant_active() {
+                host.send(&OutMessage::AgentTalk);
+            } else {
+                host.send(&OutMessage::Click);
+            }
+        }
+        ClickAction::StyleForward => host.switch_style("forward"),
+        ClickAction::StyleBackward => host.switch_style("backward"),
+        ClickAction::AssistantClose { review } => {
+            let pending = host.pending_review_id();
+            close_assistant_with(pending.as_deref(), review.as_deref(), forward);
+        }
+        ClickAction::ReviewInsert(id) => {
+            let text = host.entry_text();
+            insert_review_with(id, &text, forward);
+        }
+        ClickAction::ReviewCopy(id) => {
+            let text = host.entry_text();
+            send_review_decision_with(id, "copy", Some(text), forward);
+        }
+        ClickAction::ReviewEdit(id) => {
+            let text = host.entry_text();
+            send_review_decision_with(id, "edit", Some(text), forward);
+        }
+        ClickAction::ReviewCancel(id) => {
+            send_review_decision_with(id, "cancel", None, forward);
+        }
+        ClickAction::OpenInNew => {
+            let pending = host.pending_review_id();
+            let conversation = host.conversation_id();
+            let text = host.entry_text();
+            open_in_new_with(pending.as_deref(), conversation.as_deref(), &text, forward);
+        }
+        ClickAction::KeyboardButton => host.send(&OutMessage::EnableTypeMode),
+        ClickAction::CancelDictation => {
+            send_haptic("deep");
+            host.send(&OutMessage::CancelDictation);
+        }
+        // Pause and resume are presses on the pill like any other, and the
+        // settings copy promises the click on a press. Only macOS sent it.
+        ClickAction::PauseDictation => {
+            send_haptic("press");
+            host.send(&OutMessage::PauseDictation);
+        }
+        ClickAction::ResumeDictation => {
+            send_haptic("press");
+            host.send(&OutMessage::ResumeDictation);
+        }
+        ClickAction::PermissionAllow(id) => {
+            resolve_permission_with(id, "allowed", false, forward);
+        }
+        ClickAction::PermissionDeny(id) => {
+            resolve_permission_with(id, "denied", false, forward);
+        }
+        ClickAction::PermissionAlwaysAllow(id) => {
+            resolve_permission_with(id, "allowed", true, forward);
+        }
+        ClickAction::SendButton { review } => {
+            let pending = host.pending_review_id();
+            if drawn_for_pending(pending.as_deref(), review.as_deref()) {
+                host.submit_send_button();
+            }
+        }
+        ClickAction::FlashAction { token, generation } => {
+            host.dismiss_flash(token, *generation, false);
+        }
+        ClickAction::FlashReject { token, generation } => {
+            host.dismiss_flash(token, *generation, true);
+        }
+        ClickAction::InputField => host.focus_entry(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Default)]
+    struct FakeHost {
+        pending: Option<String>,
+        loading: bool,
+        assistant: bool,
+        text: String,
+        conversation: Option<String>,
+        sent: RefCell<Vec<OutMessage>>,
+        styles: RefCell<Vec<String>>,
+        submitted: Cell<bool>,
+        focused: Cell<bool>,
+        flashes: RefCell<Vec<(String, u64, bool)>>,
+    }
+
+    impl FakeHost {
+        fn with_pending(review: &str) -> Self {
+            Self {
+                pending: Some(review.to_string()),
+                ..Self::default()
+            }
+        }
+
+        fn labels(&self) -> Vec<String> {
+            self.sent
+                .borrow()
+                .iter()
+                .map(|message| match message {
+                    OutMessage::Click => "click",
+                    OutMessage::AgentTalk => "talk",
+                    OutMessage::PauseDictation => "pause",
+                    OutMessage::ResumeDictation => "resume",
+                    OutMessage::CancelDictation => "cancel",
+                    OutMessage::ReviewDecision { action, .. } => action,
+                    _ => "other",
+                })
+                .map(str::to_string)
+                .collect()
+        }
+    }
+
+    impl ClickHost for FakeHost {
+        fn has_pending_review(&self) -> bool {
+            self.pending.is_some()
+        }
+        fn is_loading(&self) -> bool {
+            self.loading
+        }
+        fn assistant_active(&self) -> bool {
+            self.assistant
+        }
+        fn entry_text(&self) -> String {
+            self.text.clone()
+        }
+        fn pending_review_id(&self) -> Option<String> {
+            self.pending.clone()
+        }
+        fn conversation_id(&self) -> Option<String> {
+            self.conversation.clone()
+        }
+        fn send(&self, message: &OutMessage) {
+            self.sent.borrow_mut().push(message.clone());
+        }
+        fn switch_style(&self, direction: &str) {
+            self.styles.borrow_mut().push(direction.to_string());
+        }
+        fn submit_send_button(&self) {
+            self.submitted.set(true);
+        }
+        fn dismiss_flash(&self, token: &str, generation: u64, reject: bool) {
+            self.flashes
+                .borrow_mut()
+                .push((token.to_string(), generation, reject));
+        }
+        fn focus_entry(&self) {
+            self.focused.set(true);
+        }
+    }
+
+    #[test]
+    fn a_body_click_is_held_by_a_pending_review() {
+        let host = FakeHost::with_pending("r1");
+        dispatch_click(&host, &ClickAction::Pill);
+        assert!(host.sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_body_click_is_held_while_loading() {
+        let host = FakeHost {
+            loading: true,
+            ..FakeHost::default()
+        };
+        dispatch_click(&host, &ClickAction::Pill);
+        assert!(host.sent.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_body_click_starts_or_hands_off() {
+        let host = FakeHost::default();
+        dispatch_click(&host, &ClickAction::Pill);
+        assert_eq!(host.labels(), vec!["click"]);
+
+        let host = FakeHost {
+            assistant: true,
+            ..FakeHost::default()
+        };
+        dispatch_click(&host, &ClickAction::Pill);
+        assert_eq!(host.labels(), vec!["talk"]);
+    }
+
+    #[test]
+    fn a_review_button_answers_the_review_it_was_drawn_for() {
+        let mut host = FakeHost::with_pending("r2");
+        host.text = "edited".to_string();
+        dispatch_click(&host, &ClickAction::ReviewInsert("r1".to_string()));
+        assert_eq!(host.labels(), vec!["insert"]);
+
+        let host = FakeHost::with_pending("r2");
+        dispatch_click(
+            &host,
+            &ClickAction::SendButton {
+                review: Some("r1".to_string()),
+            },
+        );
+        assert!(!host.submitted.get());
+    }
+
+    #[test]
+    fn pause_and_resume_are_presses() {
+        let host = FakeHost::default();
+        dispatch_click(&host, &ClickAction::PauseDictation);
+        dispatch_click(&host, &ClickAction::ResumeDictation);
+        assert_eq!(host.labels(), vec!["pause", "resume"]);
+    }
+
+    #[test]
+    fn an_entry_click_focuses_the_native_control() {
+        let host = FakeHost::default();
+        dispatch_click(&host, &ClickAction::InputField);
+        assert!(host.focused.get());
+    }
+
+    #[test]
+    fn a_flash_click_carries_its_token() {
+        let host = FakeHost::default();
+        dispatch_click(
+            &host,
+            &ClickAction::FlashReject {
+                token: "t1".to_string(),
+                generation: 7,
+            },
+        );
+        assert_eq!(
+            host.flashes.borrow().as_slice(),
+            &[("t1".to_string(), 7, true)]
+        );
+    }
 
     #[test]
     fn a_region_answers_only_points_inside_it() {

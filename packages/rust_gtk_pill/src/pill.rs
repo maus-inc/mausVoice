@@ -6784,14 +6784,19 @@ mod painted_deformation_tests {
                 vec![Some("A".to_string())],
                 "Close must carry review A"
             );
-            assert!(crate::input::drawn_for_pending(&state, Some("A")));
+            assert!(drawn_for_pending(&state, Some("A")));
             // B replaces A and its frame fails: A's Close remains presented, but it is
             // no longer the pending review and must be refused.
             *state.assistant_review.borrow_mut() = Some(review("B"));
-            assert!(!crate::input::drawn_for_pending(&state, Some("A")));
-            assert!(crate::input::drawn_for_pending(&state, Some("B")));
-            assert!(!crate::input::drawn_for_pending(&state, None));
+            assert!(!drawn_for_pending(&state, Some("A")));
+            assert!(drawn_for_pending(&state, Some("B")));
+            assert!(!drawn_for_pending(&state, None));
         });
+    }
+
+    fn drawn_for_pending(state: &crate::state::PillState, drawn_for: Option<&str>) -> bool {
+        let pending = crate::input::pending_review_id(state);
+        rust_pill_shared::interaction::drawn_for_pending(pending.as_deref(), drawn_for)
     }
 
     /// A review that replaces A must make A's presented buttons stale at once, and a
