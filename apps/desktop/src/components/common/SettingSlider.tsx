@@ -20,8 +20,6 @@ export type SettingSliderProps = {
   /** Formats the readout and the thumb's value bubble from the raw value. */
   formatValue?: (value: number) => string;
   disabled?: boolean;
-  /** An extra line under the track, for a consequence worth stating. */
-  caption?: ReactNode;
   /** Keep the heading and control together in short, narrow dialogs. */
   compactControlFirst?: boolean;
 };
@@ -136,7 +134,6 @@ export const SettingSlider = ({
   step = 0.05,
   formatValue,
   disabled = false,
-  caption,
   compactControlFirst = false,
 }: SettingSliderProps) => {
   const localePercent = usePercentFormatter();
@@ -232,11 +229,6 @@ export const SettingSlider = ({
           ariaDescribedBy={descriptionId}
         />
       </Box>
-      {caption && (
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          {caption}
-        </Typography>
-      )}
     </Stack>
   );
 };
