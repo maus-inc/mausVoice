@@ -28,7 +28,7 @@ import {
 } from "./model-catalogue";
 import { ModelMark } from "./ModelMarks";
 import { ModelProgressRing } from "./ModelProgressRing";
-import { ModelScale } from "./ModelScale";
+import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
 
 /**
  * The row draws two facts around the name and one control column, so the
@@ -54,21 +54,28 @@ const ACTION_PILL_WIDTH = 74;
 const CONTROLS_COLUMN_WIDTH =
   SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_PILL_WIDTH;
 /**
- * The two scales, measured from the board: a 34 px "Speed" label, a 9 px gap,
- * a 34 px bar, 19 px between the columns, then a 58 px "Accuracy" label, its
- * gap and its bar.
+ * The two scales, measured from the board by pixel run: a 34 px "Speed" label,
+ * an 8 px gap, a 34 px bar, 19 px to the next label, a 58 px "Accuracy" label,
+ * its 8 px gap and its bar. The label hugs its own bar and the 19 px sits
+ * between the columns, so one gap cannot serve both.
  */
 const SPEED_LABEL_WIDTH = 34;
 const ACCURACY_LABEL_WIDTH = 58;
 const SCALES_GAP = 19;
 const COMPARISON_COLUMN_WIDTH =
-  SPEED_LABEL_WIDTH + 9 + 34 + SCALES_GAP + ACCURACY_LABEL_WIDTH + 9 + 34;
+  SPEED_LABEL_WIDTH +
+  SCALE_LABEL_GAP +
+  SCALE_BAR_WIDTH +
+  SCALES_GAP +
+  ACCURACY_LABEL_WIDTH +
+  SCALE_LABEL_GAP +
+  SCALE_BAR_WIDTH;
 /**
- * The board leaves 23 px between the accuracy bar and the size column. The grid
- * gap supplies 9 of it and the comparison cell carries the rest, so the two
- * gaps can differ without a second grid.
+ * The board puts the accuracy bar's last lit pixel 179 px from the row edge and
+ * the size slot's text 100 px, so the comparison cell carries 13 px of trailing
+ * gap on top of the grid gap.
  */
-const COMPARISON_TRAILING_GAP = 9;
+const COMPARISON_TRAILING_GAP = 13;
 const ROW_COLUMN_GAP = "9px";
 /** The board insets the mark 15 px and the pill 18 px from the row edge. */
 const ROW_PADDING_LEFT = "14px";

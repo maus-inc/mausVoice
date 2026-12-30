@@ -8,10 +8,11 @@ const SCALE_STEPS = 6;
 /** One step, and the gap between steps, exactly as the board draws them. */
 const STEP_WIDTH = 4;
 const STEP_GAP = 2;
-const BAR_WIDTH = SCALE_STEPS * STEP_WIDTH + (SCALE_STEPS - 1) * STEP_GAP;
+export const SCALE_BAR_WIDTH =
+  SCALE_STEPS * STEP_WIDTH + (SCALE_STEPS - 1) * STEP_GAP;
 
 /** The label sits this far from its own bar, right-aligned against it. */
-const LABEL_GAP = 9;
+export const SCALE_LABEL_GAP = 8;
 
 export type ModelScaleProps = {
   /** Already-translated label, for example "Speed". */
@@ -48,9 +49,9 @@ export const ModelScale = ({
     <Tooltip title={description} placement="top">
       <Stack
         direction="row"
-        spacing={`${LABEL_GAP}px`}
+        spacing={`${SCALE_LABEL_GAP}px`}
         sx={{
-          width: labelWidth + LABEL_GAP + BAR_WIDTH,
+          width: labelWidth + SCALE_LABEL_GAP + SCALE_BAR_WIDTH,
           flexShrink: 0,
           cursor: "help",
         }}
