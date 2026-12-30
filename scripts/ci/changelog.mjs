@@ -34,12 +34,80 @@ const ENTRY_HEADING =
   /^ {0,3}##[ \t]+(?:\[([^\]\r\n]+)\]|([^\s[\]]+))[ \t]*-[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$/;
 const LEVEL_TWO_HEADING = /^ {0,3}##(?:[ \t]|$)/;
 const HEADING_ONLY = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const DETAILS_NAME = "details";
+const HORIZONTAL_SPACE = " \t";
+const INLINE_CODE = /(`+)(?:[^\n]|\n(?!\s*\n))*?\1/g;
+
+const isHorizontalSpace = (char) =>
+  char !== undefined && HORIZONTAL_SPACE.includes(char);
+
+const isWhitespace = (char) => char !== undefined && /\s/.test(char);
+
 // A close tag carries no attributes, so only whitespace may sit between the
 // name and the bracket. Prose such as "when </details is missing its final
-// bracket" would otherwise pair with a later `>` and read as a close.
-const DETAILS_TAG =
-  /<(?<close>\/)details[ \t]*\n?[ \t]*>|<details(?=[\s>])(?:[^<>\n]|\n(?!\s*\n))*>/gi;
-const INLINE_CODE = /(`+)(?:[^\n]|\n(?!\s*\n))*?\1/g;
+// bracket" must not pair with a later `>` and read as a close.
+const closeTagEnd = (text, from) => {
+  let at = from;
+  while (isHorizontalSpace(text[at])) at += 1;
+  if (text[at] === "\n") {
+    at += 1;
+    while (isHorizontalSpace(text[at])) at += 1;
+  }
+  return text[at] === ">" ? at + 1 : null;
+};
+
+// An open tag runs to the first `>` that no `<` and no blank line precedes, so
+// one tag cannot swallow the next and a stray bracket never spans a paragraph.
+const openTagEnd = (text, from) => {
+  let at = from;
+  while (at < text.length) {
+    const char = text[at];
+    if (char === ">") return at + 1;
+    if (char === "<") return null;
+    if (char === "\n") {
+      let next = at + 1;
+      while (isHorizontalSpace(text[next])) next += 1;
+      if (text[next] === "\n") return null;
+      at = next;
+      continue;
+    }
+    at += 1;
+  }
+  return null;
+};
+
+const detailsTagAt = (text, index) => {
+  let at = index + 1;
+  const close = text[at] === "/";
+  if (close) at += 1;
+  if (text.slice(at, at + DETAILS_NAME.length).toLowerCase() !== DETAILS_NAME) {
+    return null;
+  }
+  at += DETAILS_NAME.length;
+  if (!close && text[at] !== ">" && !isWhitespace(text[at])) return null;
+  const end = close ? closeTagEnd(text, at) : openTagEnd(text, at);
+  return end === null ? null : { index, end, close };
+};
+
+// One forward pass over the text, so the cost stays linear on an entry that
+// holds a long unterminated tag. This is the twin of `detailsTags` in
+// `packages/desktop-utils/src/release-notes.ts`.
+const detailsTags = (text) => {
+  const tags = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const index = text.indexOf("<", cursor);
+    if (index < 0) break;
+    const tag = detailsTagAt(text, index);
+    if (tag) {
+      tags.push(tag);
+      cursor = tag.end;
+      continue;
+    }
+    cursor = index + 1;
+  }
+  return tags;
+};
 
 export function normalizeVersionToken(token) {
   return String(token ?? "")
@@ -182,15 +250,14 @@ const detailsDepth = (entry) => {
   const fences = fencedRanges(entry);
   const skips = fences.concat(codeSpanRanges(text, fences));
   let depth = 0;
-  for (const match of text.matchAll(DETAILS_TAG)) {
-    const start = match.index ?? 0;
-    if (insideRanges(skips, start)) continue;
-    if (!match.groups?.close) {
+  for (const tag of detailsTags(text)) {
+    if (insideRanges(skips, tag.index)) continue;
+    if (!tag.close) {
       depth += 1;
       continue;
     }
     if (depth === 0) {
-      const line = entry.line + countLinesBefore(text, start);
+      const line = entry.line + countLinesBefore(text, tag.index);
       throw new Error(
         `CHANGELOG.md:${line} closes a <details> block that entry ` +
           `${entry.version} never opened.`,

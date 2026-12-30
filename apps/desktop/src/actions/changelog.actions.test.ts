@@ -310,6 +310,36 @@ describe("fetchChangelog", () => {
     expect(entry?.body).toBe("- A note.");
   });
 
+  it("reads a tag written in upper case", async () => {
+    const body = [
+      "<DETAILS>",
+      "<SUMMARY>What's new</SUMMARY>",
+      "",
+      "- A note.",
+      "",
+      "</DETAILS>",
+    ].join("\n");
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const [entry] = await fetchChangelog();
+
+    expect(entry?.body).toBe("- A note.");
+  });
+
+  it("scans a long unterminated tag without backtracking", async () => {
+    // A future rewrite that reintroduced backtracking would blow the budget
+    // here, because every start position would rescan the tail.
+    const body = `<details ${"a".repeat(200000)}\n\n- A note.`;
+    fetchMock.mockResolvedValue(okResponse([row({ body })]));
+
+    const started = performance.now();
+    const [entry] = await fetchChangelog();
+    const elapsedMs = performance.now() - started;
+
+    expect(entry?.body).toBe(body);
+    expect(elapsedMs).toBeLessThan(1000);
+  });
+
   it("keeps the notes when a stray backtick precedes a backticked close tag", async () => {
     const notes = [
       "- Fixed a stray ` in the parser.",

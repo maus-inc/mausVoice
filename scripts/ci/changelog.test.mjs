@@ -223,6 +223,24 @@ describe("changelog parsing", () => {
     assert.equal(parseChangelog(markdown).length, 1);
   });
 
+  it("reads a tag written in upper case", () => {
+    const body = ["<DETAILS>", "- A note.", "</DETAILS>"].join("\n");
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    assert.equal(parseChangelog(markdown).length, 1);
+    assert.match(extractReleaseNotes(markdown, "0.1.6"), /A note\./);
+  });
+
+  it("scans a long unterminated tag without backtracking", () => {
+    // A future rewrite that reintroduced backtracking would blow the budget
+    // here, because every start position would rescan the tail.
+    const body = `<details ${"a".repeat(200000)}\n\n- A note.`;
+    const markdown = entry("0.1.6", "2026-12-28", body);
+    const started = process.hrtime.bigint();
+    assert.equal(parseChangelog(markdown).length, 1);
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(elapsedMs < 1000, `took ${elapsedMs.toFixed(0)}ms`);
+  });
+
   it("keeps the notes when a stray backtick precedes a backticked close tag", () => {
     const body = [
       "- Fixed a stray ` in the parser.",

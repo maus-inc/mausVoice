@@ -8,12 +8,83 @@
  * technical history or the downloads table that sit beside them.
  */
 
-const DETAILS_OPEN = /<details(?=[\s>])(?:[^<>\n]|\n(?!\s*\n))*>/gi;
+const DETAILS_NAME = "details";
+const HORIZONTAL_SPACE = " \t";
+
+type DetailsTag = { index: number; end: number; close: boolean };
+
+const isHorizontalSpace = (char: string | undefined): boolean =>
+  char !== undefined && HORIZONTAL_SPACE.includes(char);
+
+const isWhitespace = (char: string | undefined): boolean =>
+  char !== undefined && /\s/.test(char);
+
 // A close tag carries no attributes, so only whitespace may sit between the
 // name and the bracket. Prose such as "when </details is missing its final
-// bracket" would otherwise pair with a later `>` and read as a close.
-const DETAILS_TAG =
-  /<(?<close>\/)details[ \t]*\n?[ \t]*>|<details(?=[\s>])(?:[^<>\n]|\n(?!\s*\n))*>/gi;
+// bracket" must not pair with a later `>` and read as a close.
+const closeTagEnd = (text: string, from: number): number | null => {
+  let at = from;
+  while (isHorizontalSpace(text[at])) at += 1;
+  if (text[at] === "\n") {
+    at += 1;
+    while (isHorizontalSpace(text[at])) at += 1;
+  }
+  return text[at] === ">" ? at + 1 : null;
+};
+
+// An open tag runs to the first `>` that no `<` and no blank line precedes, so
+// one tag cannot swallow the next and a stray bracket never spans a paragraph.
+const openTagEnd = (text: string, from: number): number | null => {
+  let at = from;
+  while (at < text.length) {
+    const char = text[at];
+    if (char === ">") return at + 1;
+    if (char === "<") return null;
+    if (char === "\n") {
+      let next = at + 1;
+      while (isHorizontalSpace(text[next])) next += 1;
+      if (text[next] === "\n") return null;
+      at = next;
+      continue;
+    }
+    at += 1;
+  }
+  return null;
+};
+
+const detailsTagAt = (text: string, index: number): DetailsTag | null => {
+  let at = index + 1;
+  const close = text[at] === "/";
+  if (close) at += 1;
+  if (text.slice(at, at + DETAILS_NAME.length).toLowerCase() !== DETAILS_NAME) {
+    return null;
+  }
+  at += DETAILS_NAME.length;
+  if (!close && text[at] !== ">" && !isWhitespace(text[at])) return null;
+  const end = close ? closeTagEnd(text, at) : openTagEnd(text, at);
+  return end === null ? null : { index, end, close };
+};
+
+// One forward pass over the text, so the cost stays linear on a body that holds
+// a long unterminated tag. This is the twin of `detailsTags` in
+// `scripts/ci/changelog.mjs`; the CI script cannot import a built package.
+const detailsTags = (text: string): DetailsTag[] => {
+  const tags: DetailsTag[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const index = text.indexOf("<", cursor);
+    if (index < 0) break;
+    const tag = detailsTagAt(text, index);
+    if (tag) {
+      tags.push(tag);
+      cursor = tag.end;
+      continue;
+    }
+    cursor = index + 1;
+  }
+  return tags;
+};
+
 const SUMMARY_AT_START = /^\s*<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
 const WHATS_NEW_TITLE = /what['\u2019]?s\s+new/i;
 const HEADING = /^(#{1,6})[ \t]+\S/;
@@ -127,28 +198,26 @@ const stripTags = (value: string): string =>
 const bodyUntilOuterDetailsCloses = (
   source: string,
   start: number,
+  tags: DetailsTag[],
   skips: Range[],
 ): string | null => {
-  DETAILS_TAG.lastIndex = start;
   let depth = 1;
-  for (
-    let match = DETAILS_TAG.exec(source);
-    match;
-    match = DETAILS_TAG.exec(source)
-  ) {
-    if (insideRanges(skips, match.index)) continue;
-    depth += match.groups?.close ? -1 : 1;
-    if (depth === 0) return source.slice(start, match.index);
+  for (const tag of tags) {
+    if (tag.index < start) continue;
+    if (insideRanges(skips, tag.index)) continue;
+    depth += tag.close ? -1 : 1;
+    if (depth === 0) return source.slice(start, tag.index);
   }
   return null;
 };
 
 const whatsNewBody = (
   source: string,
-  open: RegExpExecArray,
+  open: DetailsTag,
+  tags: DetailsTag[],
   skips: Range[],
 ): string | null => {
-  const afterOpen = (open.index ?? 0) + open[0].length;
+  const afterOpen = open.end;
   const summary = SUMMARY_AT_START.exec(source.slice(afterOpen));
   if (!summary || !WHATS_NEW_TITLE.test(stripTags(summary[1] ?? ""))) {
     return null;
@@ -156,14 +225,16 @@ const whatsNewBody = (
   return bodyUntilOuterDetailsCloses(
     source,
     afterOpen + summary[0].length,
+    tags,
     skips,
   );
 };
 
 const whatsNewDetails = (source: string, skips: Range[]): string | null => {
-  for (const open of source.matchAll(DETAILS_OPEN)) {
-    if (insideRanges(skips, open.index ?? 0)) continue;
-    const notes = whatsNewBody(source, open, skips);
+  const tags = detailsTags(source);
+  for (const open of tags) {
+    if (open.close || insideRanges(skips, open.index)) continue;
+    const notes = whatsNewBody(source, open, tags, skips);
     if (notes !== null) return notes;
   }
   return null;
