@@ -179,6 +179,30 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_owner_sends_nothing_and_keeps_the_text() {
+        let entry = RefCell::new("typed".to_string());
+        let sent = submit_presented_entry(&entry, Some("r1"), false, |_| {
+            panic!("a stale owner must not send")
+        });
+        assert!(!sent);
+        assert_eq!(entry.borrow().as_str(), "typed");
+    }
+
+    #[test]
+    fn a_current_owner_sends_and_clears_the_entry() {
+        let entry = RefCell::new("typed".to_string());
+        let sent = RefCell::new(Vec::new());
+        assert!(submit_presented_entry(
+            &entry,
+            Some("r1"),
+            true,
+            sink(&sent)
+        ));
+        assert_eq!(decisions(&sent), vec!["insert"]);
+        assert!(entry.borrow().is_empty());
+    }
+
+    #[test]
     fn a_close_answers_the_pending_review() {
         let sent = RefCell::new(Vec::new());
         close_assistant_with(Some("r1"), Some("r1"), sink(&sent));

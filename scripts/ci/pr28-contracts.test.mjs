@@ -4866,13 +4866,16 @@ describe("native gesture adapter contracts", () => {
       click,
       /if\s*!state\.presented_owner\.borrow\(\)\.is_current\(\)\s*\{\s*return\s*;/,
     );
+    // The stale-owner guard has one owner in the shared crate. A backend proves
+    // which owner it presents and hands that answer to the shared submit, and the
+    // shared crate proves the guard drops a stale owner without sending.
     assert.match(
       rustBody("macInput", "fn submit_entry("),
-      /submit_entry_with\([\s\S]*?state\.entry_generation\.get\(\)/,
+      /submit_presented_entry\([\s\S]*?state\.presented_entry_is_current\(\)[\s\S]*?ipc::send/,
     );
     assert.match(
-      rustBody("macInput", "fn submit_entry_with("),
-      /if\s*!owner\.owns_editor\(is_typing,\s*entry_generation\)\s*\{\s*return false/,
+      readRaw("packages/rust_pill_shared/src/review_actions.rs"),
+      /owner_current\s*&&\s*submit_entry_inner\(entry_text, review_id, send\)/,
     );
     for (const marker of [
       "fn text_field_action(",
@@ -4955,8 +4958,8 @@ describe("native gesture adapter contracts", () => {
       /!state\.presented_owner\.borrow\(\)\.is_current\(\)/,
     );
     assert.match(
-      codeOf("windowsInput", "fn submit_presented_entry_with("),
-      /!state\.presented_entry_is_current\(\)/,
+      codeOf("windowsInput", "fn submit_entry("),
+      /submit_presented_entry\([\s\S]*?state\.presented_entry_is_current\(\)[\s\S]*?ipc::send/,
     );
     assert.doesNotMatch(
       codeOf("windowsPill", "fn reload_entry_for_review("),
