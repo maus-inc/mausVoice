@@ -148,6 +148,106 @@ it("keeps the visible readout on a newer queued value while an older save settle
   }
 });
 
+it("keeps the drag value while a save from the previous gesture settles", async () => {
+  let finishSave!: () => void;
+  const saveGate = new Promise<void>((resolve) => {
+    finishSave = resolve;
+  });
+  const committed: number[] = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const Harness = () => {
+    const [saved, setSaved] = useState(0.35);
+    const onCommit = async (value: number) => {
+      committed.push(value);
+      await saveGate;
+      setSaved(value);
+    };
+    return (
+      <IntlProvider locale="en" messages={en}>
+        <ThemeProvider theme={theme}>
+          <div data-saved={String(saved)}>
+            <SettingSlider
+              title="Volume"
+              description="A description"
+              value={saved}
+              onCommit={onCommit}
+            />
+          </div>
+        </ThemeProvider>
+      </IntlProvider>
+    );
+  };
+  const slider = () =>
+    host.querySelector<HTMLInputElement>('input[type="range"]')!;
+  const savedValue = () =>
+    host.querySelector("[data-saved]")?.getAttribute("data-saved");
+
+  try {
+    act(() => root.render(<Harness />));
+    act(() => {
+      slider().focus();
+      slider().dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+      );
+    });
+    expect(committed).toEqual([0.4]);
+
+    // The hand goes back onto the thumb before the first save resolves. A
+    // pointer drag that has not been released is the gesture MUI reports as
+    // live, and it is what a queued save must not overwrite.
+    const root_ = slider().closest<HTMLElement>(".MuiSlider-root")!;
+    vi.spyOn(root_, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      width: 100,
+      top: 0,
+      height: 20,
+      right: 100,
+      bottom: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    const pointer = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX,
+        clientY: 10,
+        button: 0,
+        buttons: 1,
+      });
+      Object.defineProperty(event, "pointerId", { value: 1 });
+      return event;
+    };
+    act(() => {
+      root_.dispatchEvent(pointer("pointerdown", 55));
+      document.dispatchEvent(pointer("pointermove", 55));
+    });
+    expect(host.textContent).toContain("55%");
+
+    // The save resolves and the parent publishes 40%, and a macrotask lets the
+    // settled effect run before the readout is read. Waiting on the published
+    // value is what stops the assertion from passing before the copy it tests
+    // for could have happened.
+    await act(async () => {
+      finishSave();
+      await saveGate;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(savedValue()).toBe("0.4");
+
+    // The settled effect has re-run with nothing pending. A readout copy that
+    // ignored the live gesture would have pulled 40% over the thumb at 55%.
+    expect(host.textContent).toContain("55%");
+    expect(host.textContent).not.toContain("40%");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
 it("keeps the heading and value with keyboard focus only when the setting fits", () => {
   const host = document.createElement("div");
   document.body.append(host);

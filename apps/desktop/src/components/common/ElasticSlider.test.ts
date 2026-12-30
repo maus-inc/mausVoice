@@ -167,6 +167,18 @@ describe("ElasticSlider thumb shadow follows the active scheme", () => {
     expect(sliderThumb.dark).toBe(TEST_SHADOW);
   });
 
+  it("registers a light and a dark colour for the token it uses", () => {
+    // One declaration serves both schemes, so the colour behind it has to be
+    // registered twice. A registry that lost either value would leave the thumb
+    // with no shadow, or with the same shadow on both surfaces.
+    const entry = shadowColorVariables.find(
+      (variable) => variable.name === "--app-shadow-slider-thumb-1",
+    );
+    expect(entry).toBeDefined();
+    expect(entry?.light).toBe("rgba(28, 29, 32, 0.25)");
+    expect(entry?.dark).toBe("rgba(0, 0, 0, 0.45)");
+  });
+
   it("carries the token into every halo state", () => {
     for (const [state, size] of [
       ["&:hover", "6px"],
