@@ -6,6 +6,8 @@ use chacha20poly1305::{
 use rand::{rngs::OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use url::Url;
 
@@ -22,6 +24,9 @@ const LEGACY_VOQUILL_SALT_LEN: usize = 16;
 static RUNTIME_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
 static LEGACY_FALLBACK_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
 static PRE_INSTALL_FALLBACK_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
+static INSTALL_ONLY_FALLBACK_SECRET: OnceLock<Vec<u8>> = OnceLock::new();
+#[cfg(unix)]
+static FALLBACK_SECRET_DIR_SYNCED: AtomicBool = AtomicBool::new(false);
 static LOGGED_FALLBACK: OnceLock<()> = OnceLock::new();
 static FALLBACK_SECRET_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -119,10 +124,31 @@ fn publish_fallback_secret(dir: &Path, path: &Path, secret: &[u8]) -> std::io::R
                 );
                 std::fs::rename(&temp, path)
             }
-        }
+        }?;
+        // The bytes are on disk, but the name that points at them is not until the
+        // directory is flushed. A crash in between leaves rows encrypted under a secret
+        // nothing can find, so a failure here is reported rather than settled for: the
+        // caller must not write a row it cannot promise to read back.
+        sync_fallback_secret_dir(dir)
     })();
     let _ = std::fs::remove_file(&temp);
     published
+}
+
+/// Flush the directory that holds the secret file, and record that it happened.
+///
+/// Only Unix lets a process open a directory and sync it. Windows reports the publish as
+/// successful without the flush rather than failing a write it cannot make durable.
+#[cfg(unix)]
+fn sync_fallback_secret_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::File::open(dir)?.sync_all()?;
+    FALLBACK_SECRET_DIR_SYNCED.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sync_fallback_secret_dir(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// The device fallback derivation. `machine` is the OS device id and `install` the
@@ -175,6 +201,33 @@ fn legacy_fallback_secret() -> &'static [u8] {
             hasher.finalize().to_vec()
         })
         .as_slice()
+}
+
+/// The derivation a host used while it exposed no device id and kept a per-install secret.
+///
+/// A device id that starts answering between runs moves the runtime derivation to
+/// machine + install, so a row written under the install secret alone would stop opening.
+/// Offering that derivation as its own candidate keeps such a row readable. It reads the
+/// file without creating it: a row written under this derivation means the file existed,
+/// and a decrypt path must not mint a secret no row was written under.
+fn install_only_fallback_secret() -> Option<&'static [u8]> {
+    if let Some(secret) = INSTALL_ONLY_FALLBACK_SECRET.get() {
+        return Some(secret.as_slice());
+    }
+    let dir = FALLBACK_SECRET_DIR.get()?;
+    let install = match read_fallback_secret(&dir.join(FALLBACK_SECRET_FILE)) {
+        Ok(Some(secret)) => secret,
+        Ok(None) => return None,
+        Err(error) => {
+            log::warn!("could not read the per-install fallback secret for decryption: {error}");
+            return None;
+        }
+    };
+    Some(
+        INSTALL_ONLY_FALLBACK_SECRET
+            .get_or_init(|| derive_device_fallback_secret(None, Some(&install)))
+            .as_slice(),
+    )
 }
 
 pub struct ProtectedApiKey {
@@ -374,11 +427,12 @@ fn decryption_candidates() -> DecryptionCandidates {
         build_time_secret(),
         std::env::var(SECRET_ENV).ok().as_deref(),
     );
-    decryption_secrets(runtime_secret(), explicit)
+    decryption_secrets(runtime_secret(), install_only_fallback_secret(), explicit)
 }
 
 fn decryption_secrets(
     runtime: Result<&'static [u8], CryptoError>,
+    install_only: Option<&'static [u8]>,
     explicit: bool,
 ) -> DecryptionCandidates {
     // Every row written under an explicit secret used it, so an unreadable runtime
@@ -403,6 +457,15 @@ fn decryption_secrets(
     match runtime {
         Ok(secret) => secrets.push(secret),
         Err(error) => storage_error = Some(error),
+    }
+    // A device id that appeared between runs moves the runtime derivation, so a row
+    // written under the install secret alone needs its own candidate. A host whose id
+    // disappeared has the opposite gap and nothing can fill it, because the id is the
+    // material the row was written under and it is no longer readable here.
+    if let Some(secret) = install_only {
+        if !secrets.contains(&secret) {
+            secrets.push(secret);
+        }
     }
     secrets.push(pre_install_fallback_secret());
     secrets.push(legacy_fallback_secret());
@@ -788,6 +851,7 @@ mod tests {
             .expect("encrypt");
         let candidates = decryption_secrets(
             Err(CryptoError::SecretUnavailable("no config dir".to_string())),
+            None,
             false,
         );
 
@@ -806,6 +870,7 @@ mod tests {
             .expect("encrypt");
         let candidates = decryption_secrets(
             Err(CryptoError::SecretUnavailable("no config dir".to_string())),
+            None,
             false,
         );
 
@@ -828,6 +893,7 @@ mod tests {
     fn keeps_an_explicit_secret_fail_closed() {
         let candidates = decryption_secrets(
             Err(CryptoError::SecretUnavailable("no config dir".to_string())),
+            None,
             true,
         );
 
@@ -1219,5 +1285,85 @@ mod tests {
         let with = derive_device_fallback_secret(None, Some(&[7u8; FALLBACK_SECRET_LEN]));
         assert_ne!(without, with);
         assert_eq!(without, derive_device_fallback_secret(None, None), "stable");
+    }
+
+    #[test]
+    fn flushes_the_directory_entry_after_publishing() {
+        let dir = temp_dir("sync");
+        persisted_fallback_secret(&dir).expect("create");
+        #[cfg(unix)]
+        assert!(
+            FALLBACK_SECRET_DIR_SYNCED.load(Ordering::Relaxed),
+            "a Unix host flushes the entry before the row can be written"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opens_a_row_written_under_the_install_secret_alone() {
+        // A host with no device id wrote this row. The device id now answers, so the
+        // runtime derivation is machine + install and only the install-only candidate
+        // still matches the row.
+        let install = [9u8; FALLBACK_SECRET_LEN];
+        let install_only: &'static [u8] =
+            Box::leak(derive_device_fallback_secret(None, Some(&install)).into_boxed_slice());
+        let nonce = generate_nonce();
+        let ciphertext = cipher_for(&install_only, &nonce)
+            .encrypt(
+                XNonce::from_slice(&nonce),
+                b"gsk_install_only_row".as_slice(),
+            )
+            .expect("encrypt");
+        let candidates = decryption_secrets(
+            Ok(b"a different runtime secret"),
+            Some(&install_only),
+            false,
+        );
+
+        let revealed = decrypt_with_candidates(candidates, &nonce, ciphertext.as_slice())
+            .expect("the install-only row opens");
+
+        assert_eq!(revealed, "gsk_install_only_row");
+    }
+
+    #[test]
+    fn the_wired_candidates_offer_the_install_only_derivation() {
+        // The unit test above proves the candidate opens a row. This one proves the
+        // decrypt path is wired to it, which a missing argument in `decryption_candidates`
+        // would break without any other test noticing.
+        let dir = temp_dir("wired");
+        std::fs::create_dir_all(&dir).expect("dir");
+        init_fallback_secret_dir(dir.clone());
+        let install = persisted_fallback_secret(&dir).expect("create");
+        let expected = derive_device_fallback_secret(None, Some(&install));
+
+        let candidates = decryption_candidates();
+
+        assert!(
+            candidates
+                .secrets
+                .iter()
+                .any(|secret| *secret == expected.as_slice()),
+            "the decrypt path must offer the install-only derivation"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn offers_the_install_only_candidate_once() {
+        let install_only: &'static [u8] = Box::leak(
+            derive_device_fallback_secret(None, Some(&[9u8; FALLBACK_SECRET_LEN]))
+                .into_boxed_slice(),
+        );
+        let candidates = decryption_secrets(Ok(install_only), Some(install_only), false);
+
+        assert_eq!(
+            candidates
+                .secrets
+                .iter()
+                .filter(|secret| **secret == install_only)
+                .count(),
+            1
+        );
     }
 }

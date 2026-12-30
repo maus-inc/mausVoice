@@ -221,9 +221,13 @@ pub fn surface_dashboard_window(window: &tauri::WebviewWindow) -> Result<(), Str
             }
             // The platform path clears the WebView2 keepalive only where it
             // confirmed the window on screen, so this fallback has to do it for
-            // the dashboard it just surfaced.
+            // the dashboard it just surfaced. The read and the clear go to the
+            // main thread together, or a hide landing in between leaves a hidden
+            // window with its webview suspended.
             #[cfg(target_os = "windows")]
-            window::release_webview_keepalive_if_on_screen(window);
+            if let Err(err) = window::release_webview_keepalive_after_surface(window) {
+                log::warn!("could not release the WebView2 keepalive on the main thread: {err}");
+            }
             Ok(())
         }
     }

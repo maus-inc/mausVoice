@@ -74,20 +74,29 @@ pub fn set_webview_keepalive(active: bool) {
 }
 
 /// Release the keepalive for a window the direct surface has just put on
-/// screen.
+/// screen, on the main thread.
 ///
 /// The platform surface clears it on its own path, and a caller that falls back
 /// to the shared tail bypasses that clear. Without this the worker keeps
 /// scheduling WebView work every 500 ms for a dashboard the person can already
-/// see. The same on-screen agreement decides it, because clearing for a window
-/// that is not really visible freezes background JS and with it hotkey
-/// detection.
-pub fn release_webview_keepalive_if_on_screen(window: &tauri::WebviewWindow) {
-    let visible = window.is_visible().unwrap_or(false);
-    let minimized = window.is_minimized().unwrap_or(true);
-    if keepalive_can_be_released(visible, minimized) {
-        set_webview_keepalive(false);
-    }
+/// see. The read and the clear run together on the main thread, where the hide
+/// handler also runs, because a hide landing between them releases the keepalive
+/// for a window that is no longer on screen. The same on-screen agreement decides
+/// it, because clearing for a window that is not really visible freezes
+/// background JS and with it hotkey detection.
+pub fn release_webview_keepalive_after_surface(
+    window: &tauri::WebviewWindow,
+) -> Result<(), String> {
+    let window_for_task = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let visible = window_for_task.is_visible().unwrap_or(false);
+            let minimized = window_for_task.is_minimized().unwrap_or(true);
+            if keepalive_can_be_released(visible, minimized) {
+                set_webview_keepalive(false);
+            }
+        })
+        .map_err(|err| err.to_string())
 }
 
 /// Keep the WebView2 rendering active after the host window is hidden.
