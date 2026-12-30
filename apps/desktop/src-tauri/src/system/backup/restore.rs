@@ -1813,6 +1813,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_replacement_leaves_the_destination_and_cleans_the_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("staged.sqlite");
+        let pool = crate::db::open::open_app_database_strict(&staged)
+            .await
+            .expect("build a migrated database to stage");
+        pool.close().await;
+
+        // A directory cannot be renamed over, so the swap fails after the staged
+        // copy verified. The point is the failure path: the destination is
+        // untouched and the temp copy is removed.
+        let db_path = dir.path().join("profile.sqlite");
+        std::fs::create_dir(&db_path).unwrap();
+
+        let result = install_staged_database(&db_path, &staged).await;
+        assert!(
+            result.is_err(),
+            "a replacement that cannot run must not report success"
+        );
+        assert!(
+            db_path.is_dir(),
+            "the destination must survive a failed replacement"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".restore-install-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "the staged temp must be cleaned up, found {leftovers:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn the_archive_copy_stops_at_the_limit() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("source.mvbackup");

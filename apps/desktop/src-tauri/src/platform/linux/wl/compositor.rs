@@ -2,7 +2,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 use crate::domain::CompositorBinding;
@@ -584,19 +586,34 @@ fn kwriteconfig_cmd() -> &'static str {
 /// A crash or a short write leaves the previous file in place rather than a
 /// half-written config, and the rename is atomic, so a reader never observes a
 /// partial shortcut file. The old database sidecar pattern is the same idea.
+///
+/// Two syncs can run at once, one from the settings panel and one from a hotkey
+/// change, so the temporary name carries a per-process sequence and the write
+/// claims the name with `create_new`. A shared name would let the second sync
+/// truncate the first one's temp file, and the first rename would then install
+/// the other's bytes or fail on a missing temp.
 fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
     })?;
     let file_name = path.file_name().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
     })?;
+    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.subsec_nanos())
+        .unwrap_or_default();
     let mut temp_name = std::ffi::OsString::from(".");
     temp_name.push(file_name);
-    temp_name.push(format!(".tmp-{}", std::process::id()));
+    temp_name.push(format!(".tmp-{}-{sequence}-{nanos}", std::process::id()));
     let temp = parent.join(temp_name);
     let result = (|| {
-        let mut file = fs::File::create(&temp)?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
         file.write_all(contents)?;
         file.sync_all()?;
         fs::rename(&temp, path)
@@ -654,9 +671,18 @@ fn remove_stale_kde_desktop_files(apps_dir: &Path, keep: &[String]) -> Result<bo
     Ok(changed)
 }
 
-fn remove_stale_kde_shortcut_groups(kwriteconfig: &str, shortcuts_rc: &Path, keep: &[String]) {
+/// Delete the shortcut groups of desktop files this sync no longer owns.
+///
+/// A group left behind keeps a stale shortcut registered, so a `kwriteconfig`
+/// that exits non-zero is reported rather than swallowed: the sync then says it
+/// failed instead of claiming a cleanup that did not happen.
+fn remove_stale_kde_shortcut_groups(
+    kwriteconfig: &str,
+    shortcuts_rc: &Path,
+    keep: &[String],
+) -> Result<(), String> {
     let Ok(content) = fs::read_to_string(shortcuts_rc) else {
-        return;
+        return Ok(());
     };
     for line in content.lines() {
         if line.starts_with("[services][")
@@ -668,16 +694,23 @@ fn remove_stale_kde_shortcut_groups(kwriteconfig: &str, shortcuts_rc: &Path, kee
             if keep.iter().any(|kept| kept == inner) {
                 continue;
             }
-            let _ = Command::new(kwriteconfig)
-                .args(["--file", "kglobalshortcutsrc"])
-                .arg("--group")
-                .arg("services")
-                .arg("--group")
-                .arg(inner)
-                .args(["--key", "_launch", "--delete"])
-                .status();
+            run_command_status(
+                kwriteconfig,
+                &[
+                    "--file",
+                    "kglobalshortcutsrc",
+                    "--group",
+                    "services",
+                    "--group",
+                    inner,
+                    "--key",
+                    "_launch",
+                    "--delete",
+                ],
+            )?;
         }
     }
+    Ok(())
 }
 
 fn kde_desktop_name(action_name: &str) -> String {
@@ -799,7 +832,7 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
         desired_names.push(desktop_name);
         synced += 1;
     }
-    remove_stale_kde_shortcut_groups(kwriteconfig, &shortcuts_rc, &desired_names);
+    remove_stale_kde_shortcut_groups(kwriteconfig, &shortcuts_rc, &desired_names)?;
     desktop_files_changed |= remove_stale_kde_desktop_files(&apps_dir, &desired_names)?;
 
     rebuild_kde_sycoca(desktop_files_changed);
@@ -1119,6 +1152,42 @@ mod compositor_config_tests {
         write_atomically(&target, b"new").unwrap();
 
         assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        let leftovers: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "a temp file was left behind: {leftovers:?}"
+        );
+    }
+
+    /// Two syncs can run at once against the same config file. A temporary name
+    /// shared by both lets one truncate the other's temp file, and the first
+    /// rename then installs the wrong bytes or fails on a missing temp.
+    #[test]
+    fn concurrent_writes_to_one_path_all_succeed() {
+        let root = ScratchDir::new();
+        let target = root.path().join("config");
+        let writers: Vec<_> = (0..8)
+            .map(|index| {
+                let target = target.clone();
+                std::thread::spawn(move || {
+                    write_atomically(&target, format!("writer-{index}").as_bytes())
+                })
+            })
+            .collect();
+
+        for writer in writers {
+            writer.join().unwrap().unwrap();
+        }
+
+        let content = fs::read_to_string(&target).unwrap();
+        assert!(
+            content.starts_with("writer-"),
+            "the file must hold one whole write, found {content:?}"
+        );
         let leftovers: Vec<_> = fs::read_dir(root.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
