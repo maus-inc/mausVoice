@@ -7,7 +7,11 @@ import { getIntl } from "../i18n";
 import type { AppState } from "../state/app.state";
 import { getAppState, produceAppState } from "../store";
 import { getMyEffectiveUserId, getMyUser } from "../utils/user.utils";
-import { getActiveManualToneIds, getSortedToneIds } from "../utils/tone.utils";
+import {
+  getActiveManualToneIds,
+  getManuallySelectedToneId,
+  getSortedToneIds,
+} from "../utils/tone.utils";
 import { setLocalStorageValue } from "./local-storage.actions";
 import { updateUser } from "./user-actions-core";
 
@@ -185,19 +189,46 @@ export const setSelectedToneId = async (
 ): Promise<void> => {
   selectManualStyleNow(toneId, source, lease);
   const intl = getIntl();
-  await updateUser(
-    (user) => {
-      user.selectedToneId = toneId;
-    },
-    intl.formatMessage({
-      defaultMessage: "Unable to select style. User not found.",
-    }),
-    intl.formatMessage({
-      defaultMessage: "Failed to select style. Please try again.",
-    }),
-    lease,
-  );
+  try {
+    await updateUser(
+      (user) => {
+        user.selectedToneId = toneId;
+      },
+      intl.formatMessage({
+        defaultMessage: "Unable to select style. User not found.",
+      }),
+      intl.formatMessage({
+        defaultMessage: "Failed to select style. Please try again.",
+      }),
+      lease,
+    );
+  } catch (error) {
+    // A failed write puts the stored selection back, and the transition that
+    // set it aside dropped the provenance that explained the divergence. Left
+    // that way the marker reads as stale on the next start, which drops a
+    // choice the person already saved. Keep it protected, and retriable.
+    if (source !== "explicit") restoreAdoptedProvenanceAfterFailedWrite();
+    throw error;
+  }
   setLocalStorageValue("mausvoice:checklist-writing-style", true, lease);
+};
+
+/**
+ * Record why the live selection stopped naming the person's choice, after a
+ * write that re-applied that choice failed and the stored selection came back.
+ *
+ * Only a marker that survived the transition but no longer names the live
+ * selection needs this. A marker the transition dropped said the choice was
+ * superseded, and a selection that still names it needs no explanation.
+ */
+const restoreAdoptedProvenanceAfterFailedWrite = (): void => {
+  produceAppState((draft) => {
+    const marker = draft.local.explicitManualStyleToneId;
+    const live = getManuallySelectedToneId(draft);
+    if (marker === null || marker === live) return;
+    if (draft.local.adoptedManualStyleToneId !== null) return;
+    draft.local.adoptedManualStyleToneId = live;
+  });
 };
 
 export const activateAndSelectTone = async (

@@ -67,19 +67,25 @@ live where the head had already closed them.
 
 ## Decisions taken
 
+This file owns one decision, how the 236 remediation is scoped and delivered, plus the
+triage method that produced the scope. Each decision taken along the way lives in its own
+file, so a later change can supersede one without touching the others.
+
+- Delivery and scope, this file. 236 cannot be reopened, so the fixes ship as one
+  integration pull request against `0.1.6`, and the scope comes from the snippet check
+  above rather than from the raw thread count.
 - The no-machine-id fallback is decided in
   `docs/decisions/api-key-fallback-secret-per-install.md`, which records the per-install
   secret and the three read derivations. The follow-up that remains is migrating the rows
   written under the profile-only derivation, which needs a decision before it is built.
-- `createMessageId` truncates an i18n key at 60 characters by design. The findings that
-  call the truncation a defect are not defects.
+- The 60 character i18n id bound is decided in
+  `docs/decisions/i18n-ids-truncate-the-message.md`, with the collision measurement that
+  answers the findings calling it a defect.
 - The guard precision holes in `scripts/ci/release-shell-contracts.test.mjs` and
-  `scripts/ci/pr28-contracts.test.mjs` were closed on this branch rather than deferred.
-  Each guard now tests the resolved path instead of a literal, reads a step even when it
-  has no `name:`, bounds the release-environment match to the job that declares it,
-  recognises `secrets['NAME']`, resolves a checkout named through a workflow variable and
-  reads a `--help` probe at the command position. Each change came with a case that fails
-  without it.
+  `scripts/ci/pr28-contracts.test.mjs` are decided in
+  `docs/decisions/ci-guards-assert-resolved-commands.md`, which lists the six holes and
+  the reader change that closed each one.
 - The macOS and Windows only crates are verified by their CI jobs, not on the Linux
-  sandbox. `Test Rust Transcription (Windows)` and `Build Desktop (macOS)` on 574 are the
-  evidence for those paths.
+  sandbox, as recorded in `docs/decisions/windows-gated-tests-run-on-windows.md`.
+  `Test Rust Transcription (Windows)` and `Build Desktop (macOS)` on 574 are the evidence
+  for those paths.
