@@ -464,22 +464,12 @@ pub(crate) fn drawn_for_pending(state: &PillState, drawn_for: Option<&str>) -> b
 }
 
 fn close_assistant(state: &PillState, drawn_for: Option<&str>) {
-    // A Close drawn for an earlier review must not cancel the one that replaced
-    // it. The click is dropped and the next frame offers the current button.
-    if !drawn_for_pending(state, drawn_for) {
-        return;
-    }
-    // Closing the panel while a transcript is under review is a cancel
-    // decision, not a silent dismissal: the desktop needs an answer to release
-    // the queued reviews.
-    match pending_review_id(state) {
-        Some(review_id) => {
-            send_review_decision(&review_id, "cancel", None);
-        }
-        None => {
-            ipc::send(&OutMessage::AssistantClose);
-        }
-    }
+    let pending = pending_review_id(state);
+    rust_pill_shared::review_actions::close_assistant_with(
+        pending.as_deref(),
+        drawn_for,
+        ipc::send,
+    );
 }
 
 fn pending_review_id(state: &PillState) -> Option<String> {
@@ -490,37 +480,28 @@ fn pending_review_id(state: &PillState) -> Option<String> {
         .map(|review| review.id.clone())
 }
 
-fn insert_review(state: &PillState, id: &str) {
-    // The entry is the transcript, edits included, and it travels exactly as the
-    // user left it. An empty one has nothing to insert, so the card simply stays
-    // up.
-    let text = entry_text(state);
-    if !text.trim().is_empty() {
-        send_review_decision(id, "insert", Some(text));
-    }
+fn insert_review(state: &PillState, review_id: &str) {
+    rust_pill_shared::review_actions::insert_review_with(review_id, &entry_text(state), ipc::send);
 }
 
 fn open_in_new(state: &PillState) {
-    let Some(review_id) = pending_review_id(state) else {
-        if let Some(ref id) = *state.assistant_conversation_id.borrow() {
-            ipc::send(&OutMessage::OpenConversation {
-                conversation_id: id.clone(),
-            });
-        }
-        ipc::send(&OutMessage::AssistantClose);
-        return;
-    };
-    // The desktop receives this exact edit and settles the review only after its
-    // caller confirms it is durable.
-    send_review_decision(&review_id, "open", Some(entry_text(state)));
+    let pending = pending_review_id(state);
+    let conversation = state.assistant_conversation_id.borrow().clone();
+    rust_pill_shared::review_actions::open_in_new_with(
+        pending.as_deref(),
+        conversation.as_deref(),
+        &entry_text(state),
+        ipc::send,
+    );
 }
 
-fn resolve_permission(id: &str, status: &str, always_allow: bool) {
-    ipc::send(&OutMessage::ResolvePermission {
-        permission_id: id.to_string(),
-        status: status.to_string(),
+fn resolve_permission(permission_id: &str, status: &str, always_allow: bool) {
+    rust_pill_shared::review_actions::resolve_permission_with(
+        permission_id,
+        status,
         always_allow,
-    });
+        ipc::send,
+    );
 }
 
 fn submit_send_button(state: &PillState) {
