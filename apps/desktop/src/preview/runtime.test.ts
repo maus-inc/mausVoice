@@ -21,6 +21,24 @@ const createSparseWarningArray = (): string[] => {
   return warnings;
 };
 
+// The seeded profile carries the month the preview module loaded on, so a run
+// months later would start above January and hide the late save this file
+// measures. Pin it to the month under test instead of the wall clock.
+const pinProfileMonth = (month: string) => {
+  const profileId = requireMyProfile().id;
+  produceAppState((draft) => {
+    draft.userById[profileId].wordsThisMonthMonth = month;
+  });
+};
+
+const requireMyProfile = () => {
+  const profile = getMyUser(getAppState());
+  if (!profile) {
+    throw new Error("the populated scenario seeds a profile");
+  }
+  return profile;
+};
+
 describe("browser preview transport", () => {
   beforeEach(() => {
     applyPreviewScenario("populated");
@@ -128,30 +146,20 @@ describe("browser preview transport", () => {
     try {
       vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 58));
       simulateInFlightSave();
-
-      // The seeded profile carries the month the preview module loaded on, so a
-      // run months later would start above January and keep its newer month.
-      // Pin it to the month the clock is in, so this test measures the late
-      // save and not the calendar.
-      const profileId = getMyUser(getAppState())?.id;
-      produceAppState((draft) => {
-        const profile = profileId ? draft.userById[profileId] : undefined;
-        if (profile) profile.wordsThisMonthMonth = "2026-12";
-      });
+      pinProfileMonth("2026-12");
 
       vi.setSystemTime(new Date(2027, 0, 1, 0, 0, 1));
       simulateDictation();
-      const january = getMyUser(getAppState());
-      expect(january?.wordsThisMonthMonth).toBe("2027-01");
-      const januaryWords = january?.wordsThisMonth ?? 0;
-      const januaryTotal = january?.wordsTotal ?? 0;
+      const january = requireMyProfile();
+      const januaryWords = january.wordsThisMonth;
+      const januaryTotal = january.wordsTotal;
 
       vi.advanceTimersByTime(PREVIEW_IN_FLIGHT_SAVE_MS);
 
-      const after = getMyUser(getAppState());
-      expect(after?.wordsThisMonthMonth).toBe("2027-01");
-      expect(after?.wordsThisMonth).toBe(januaryWords);
-      expect(after?.wordsTotal).toBeGreaterThan(januaryTotal);
+      const after = requireMyProfile();
+      expect(after.wordsThisMonthMonth).toBe("2027-01");
+      expect(after.wordsThisMonth).toBe(januaryWords);
+      expect(after.wordsTotal).toBeGreaterThan(januaryTotal);
     } finally {
       vi.useRealTimers();
     }

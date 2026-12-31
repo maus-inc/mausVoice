@@ -33,7 +33,7 @@ export const PendingHistoryAnnouncer = () => {
   );
 };
 
-export const usePendingHistoryEntries = (): PendingHistoryEntry[] =>
+const usePendingHistoryEntries = (): PendingHistoryEntry[] =>
   useAppStore((state) => state.transcriptions.pendingHistoryEntries);
 
 /**
