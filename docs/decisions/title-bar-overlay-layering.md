@@ -95,28 +95,29 @@ the backdrop below the bar still closes the dialog.
   paints over it exactly as it did before this change.
 - A surface added later has to decide which side of the bar it belongs on,
   because the lint rejects a bare literal.
-- Dialogs remain modal to the page, not to the window: MUI marks the app root
-  `aria-hidden` while one is open, so the bar's controls leave the accessibility
-  tree and the tab order for that time. That matches the modality the issue
-  asked for, and keyboard users reach the dialog instead of the chrome. Window
-  management stays on the keyboard through the operating system's own
-  shortcuts, which the modal cannot take away, so the pointer-only chrome does
-  not remove a function from keyboard users. The one content control in the bar,
-  the theme menu, is unavailable to keyboard and assistive technology only while
-  a dialog is open, and returns when it closes. Measured in the preview with the
-  profile dialog open, `#root` carries `aria-hidden="true"`, the dialog carries
-  `aria-modal="true"`, and the bar's `Theme settings` button is reachable by
-  pointer only. Closing that last gap means either tracking modal state in the
-  bar or rendering dialogs without a portal, and both are separate decisions
-  rather than part of this layering change. A stylesheet keyed on the
-  `aria-hidden` attribute cannot close it, because MUI marks the root the same
-  way for a menu, so disabling the bar's controls whenever the attribute is set
-  would also disable them while the bar's own theme menu is open, which is worse
-  than the gap it fixes. MUI offers no exclusion either. `ariaHiddenSiblings` in
-  `@mui/material/Modal/ModalManager.js` walks the container's children and sets
-  `aria-hidden` on every one except the modal mount, so a bar that is a sibling
-  of the dialog cannot stay exposed while the dialog is modal. A real fix needs
-  a dialog primitive that marks only the content region inert, and that changes
-  every dialog in the app: 41 files render a `Dialog`, and a theme-level
-  default would move the portal container for menus and popovers too.
-  Issue #597 tracks that work and carries the acceptance criteria.
+- Dialogs and popovers portal into the page content region, so a modal hides
+  the page and leaves the title bar in the accessibility tree. Measured in the
+  preview at 1280x800 with the profile dialog open: the two content children of
+  `#app-content` carry `aria-hidden="true"`, the dialog mount does not, `#root`
+  is untouched, and the bar's `Theme settings` button resolves as exposed. With
+  the theme menu opened from the bar on top of the dialog, the bar and the menu
+  stay exposed and the dialog's own mount is hidden, which is the nested-modal
+  scope MUI already applies to a select opened inside a dialog.
+- Tab still stays inside an open dialog. `FocusTrap`'s sentinels wrap the tab
+  order (`@mui/material/Unstable_TrapFocus/FocusTrap.js`, `handleFocusSentinel`
+  and `contain`), and `disableEnforceFocus` does not skip that path, so a modal
+  dialog cannot hand Tab to the bar. Measured: fourteen presses of Tab with the
+  profile dialog open cycle `Change profile photo`, `Change photo`, the name
+  input and `Cancel`. Window management stays on the keyboard through the
+  operating system's own shortcuts, which a modal cannot take away.
+
+## Correction, 2026-12-31
+
+The first version of this record said the accessibility gap could only be
+closed by a dialog primitive that marks just the content region inert, and that
+a theme-level portal default would move menus and popovers as well. Both were
+wrong. MUI portals to `container` and marks that container's children, so a
+content region that is a sibling of the bar is enough, and giving `MuiPopover`
+the same container keeps the bar exposed when a menu opens from it. Issue #597
+is closed by this change. The keyboard limit above remains, and it belongs to
+modal dialogs rather than to the layering.

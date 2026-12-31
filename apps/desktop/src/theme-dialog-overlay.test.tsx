@@ -14,7 +14,7 @@ import {
   TITLE_BAR_INSET_VAR,
   titleBarInsetCss,
 } from "./components/root/titleBarGeometry";
-import { LAYERS } from "./styles/layers";
+import { APP_CONTENT_ID, LAYERS } from "./styles/layers";
 import { theme } from "./theme";
 
 ensureUiHarness();
@@ -89,6 +89,36 @@ describe("dialog overlay and the title bar", () => {
     expect(popper).not.toBeNull();
     expect(getComputedStyle(popper as Element).zIndex).toBe(
       String(LAYERS.popover),
+    );
+  });
+
+  it("hides the page, not the title bar, from assistive technology", () => {
+    const shell = document.createElement("div");
+    const bar = document.createElement("div");
+    bar.id = "title-bar";
+    const content = document.createElement("div");
+    content.id = APP_CONTENT_ID;
+    const page = document.createElement("div");
+    content.append(page);
+    shell.append(bar, content);
+    document.body.append(shell);
+
+    renderDialog();
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(content.contains(dialog)).toBe(true);
+    expect(page.getAttribute("aria-hidden")).toBe("true");
+    expect(bar.getAttribute("aria-hidden")).toBeNull();
+    expect(shell.getAttribute("aria-hidden")).toBeNull();
+
+    shell.remove();
+  });
+
+  it("covers the whole window when there is no content region", () => {
+    renderDialog();
+    expect(document.querySelector(".MuiDialog-root")?.parentElement).toBe(
+      document.body,
     );
   });
 

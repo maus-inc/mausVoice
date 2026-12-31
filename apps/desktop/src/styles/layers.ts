@@ -28,3 +28,29 @@ export const LAYERS = {
   /** Confetti and other full-window celebrations, above everything else. */
   celebration: 2100,
 } as const;
+
+/**
+ * The element id of the page content region, the sibling of the title bar.
+ *
+ * Dialogs portal here rather than to `document.body`. MUI marks every child of
+ * the modal's container `aria-hidden`, so a dialog portalled to the body hides
+ * the whole app root, the title bar included, from assistive technology while
+ * it is open. Portalling into the content region hides the content and leaves
+ * the bar exposed.
+ *
+ * A window that renders no bar (welcome, composer) has no content region, so
+ * its dialogs fall back to the body and keep covering the whole window.
+ */
+export const APP_CONTENT_ID = "app-content";
+
+/**
+ * The portal target for every modal surface.
+ *
+ * Read at render time so a window that mounts later, or a window without a
+ * content region, resolves on its own. `null` means "portal to the body",
+ * which is MUI's default and keeps a barless window covering the whole view.
+ */
+export const appContentContainer = (): HTMLElement | null =>
+  typeof document === "undefined"
+    ? null
+    : document.getElementById(APP_CONTENT_ID);

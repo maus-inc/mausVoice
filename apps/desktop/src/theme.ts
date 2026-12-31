@@ -11,6 +11,7 @@ declare module "@mui/material/styles" {
 }
 
 import { stopComposingEscape } from "./components/common/ime-keyboard";
+import { appContentContainer } from "./styles/layers";
 import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
 import {
@@ -508,6 +509,10 @@ export const theme = createTheme({
     },
 
     MuiDialog: {
+      // Portalled into the content region rather than the body, so the dialog
+      // hides the page from assistive technology without hiding the title bar,
+      // which MUI would mark along with the rest of the app root.
+      defaultProps: { container: appContentContainer },
       styleOverrides: {
         // The dialog is modal to the content below the title bar, not to the
         // window. The backdrop starts under the bar so the chrome is never
@@ -722,10 +727,14 @@ export const theme = createTheme({
     },
 
     MuiPopover: {
+      // The same portal scope as a dialog, so opening a menu from the bar
+      // hides the content instead of marking the whole app root, the bar
+      // included, and taking the bar's own anchor out of the accessibility
+      // tree.
+      defaultProps: { container: appContentContainer },
       styleOverrides: {
-        // A Popover surface opened near the top of the content area has to
-        // paint over the bar rather than be clipped by it. MUI defaults them
-        // to `zIndex.modal`, which is the rung below the bar.
+        // A menu or select opens over a dialog and over the bar, so it names
+        // the popover rung instead of MUI's modal rung.
         root: { zIndex: LAYERS.popover },
         paper: ({ theme }) => ({
           backgroundColor: theme.vars.palette.level1,

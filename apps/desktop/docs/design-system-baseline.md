@@ -105,17 +105,24 @@ disabled, and loading where relevant.
 
 ## Window layering
 
-- **The title bar is chrome, not page content.** It sits at
-  `LAYERS.titleBar` (1310) in `src/styles/layers.ts`, above every dialog and
-  below every transient surface, so a dialog is modal to the content under the
-  bar and never to the window.
+- **The title bar is chrome, not page content.** It is not on the ladder in
+  `src/styles/layers.ts` and keeps its own low layer, so a dialog is modal to
+  the content under the bar and never to the window. Never lift the bar to win
+  against a dialog: every surface between the bar and the modal rung would then
+  render underneath it.
 - **A dialog backdrop starts under the bar.** The bar publishes its height as
   `--maus-title-bar-inset` while it is mounted, and `MuiDialog` reads it through
   `titleBarInsetCss` for the backdrop's `top`, the fullScreen container's
   padding, and the paper's `max-height`. Never dim or blur the chrome.
 - **Anything that opens from the bar paints over it.** Menus, selects,
-  autocompletes and context menus take `LAYERS.popover`. A surface that must
-  never be clipped by the bar picks a rung above `titleBar`.
+  autocompletes and context menus take `LAYERS.popover`.
+- **Modals portal into the page content region, not the body.** `PageLayout`
+  wraps everything below the bar in `#app-content`, and `MuiDialog` and
+  `MuiPopover` default their portal container to it through
+  `appContentContainer`. MUI marks every child of the container `aria-hidden`,
+  so this hides the page and leaves the bar in the accessibility tree. A window
+  without a bar has no content region, so its dialogs fall back to the body and
+  cover the whole window.
 - **Never write a raw layer.** `ui-lint` fails any `zIndex` at or above `1000`
   that is not a rung, because a literal is how a surface lands on the wrong side
   of the chrome.
