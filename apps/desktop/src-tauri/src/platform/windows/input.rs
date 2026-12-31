@@ -444,7 +444,7 @@ fn send_unicode_unit(unit: u16) -> bool {
     unsafe { SendInput(&[down, up], mem::size_of::<INPUT>() as i32) == 2 }
 }
 
-fn send_right_click() -> bool {
+fn send_right_click() -> ComboOutcome {
     let down = INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
