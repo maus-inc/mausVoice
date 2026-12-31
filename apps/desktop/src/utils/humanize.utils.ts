@@ -267,13 +267,22 @@ const withoutBlockMarkers = (line: string): string => {
 const isAtxHeading = (line: string): boolean =>
   /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line);
 
-// Leading whitespace measured the way GFM counts it, a tab advancing to the next tab
-// stop, so an indented delimiter is compared in columns rather than characters.
-const indentOf = (line: string): number =>
-  [...(/^[ \t]*/.exec(line)?.[0] ?? "")].reduce(
+// Widths are measured the way GFM counts them, a tab advancing to the next tab stop, so
+// an indented delimiter is compared in columns rather than characters.
+const columnWidth = (text: string): number =>
+  [...text].reduce(
     (width, char) => (char === "\t" ? width + 4 - (width % 4) : width + 1),
     0,
   );
+
+// The column where a line's own text starts. Container markers come off first: `> | a |`
+// and `>     | --- |` differ by the delimiter's indent inside the quote, while `- | a |`
+// and a four-space continuation differ by nothing once the marker is counted.
+const textColumn = (line: string): number => {
+  const text = withoutBlockMarkers(line);
+  const markers = line.slice(0, line.length - text.length);
+  return columnWidth(markers) + columnWidth(/^[ \t]*/.exec(text)?.[0] ?? "");
+};
 
 // GFM recognises a table only when the header and delimiter hold the same number
 // of cells. Preserving a mismatched pair would shield prose from scrubbing for
@@ -301,10 +310,10 @@ const readTableBlock = (
   // the header does not belong to starts a new block, and stripping its marker
   // would pair two rows no renderer draws as a table.
   if (quoteDepth(delimiter) !== quoteDepth(line)) return null;
-  // A block allows three spaces of indentation, and four opens an indented code block, so
+  // A block allows three columns of indentation, and four opens an indented code block, so
   // a delimiter deeper than that cannot continue the header. Trimming hid the difference:
   // `| utilize |` followed by four spaces and `| --- |` paired as a one-column table.
-  if (indentOf(delimiter) > indentOf(line) + 3) return null;
+  if (textColumn(delimiter) > textColumn(line) + 3) return null;
   const header = withoutBlockMarkers(line);
   // Checked after the markers come off, so `> # utilize | Detail` is a heading too.
   if (isAtxHeading(header)) return null;

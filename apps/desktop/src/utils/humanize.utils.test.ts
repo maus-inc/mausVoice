@@ -335,8 +335,24 @@ describe("a delimiter indented four spaces", () => {
     expect(humanizeScrub(table)).toContain(table);
   });
 
+  it("is scrubbed inside a blockquote too", () => {
+    // The quote marker is not indentation, so the delimiter sits four columns past the
+    // header inside the quote, where GFM draws an indented code block instead of a table.
+    const notATable = ["> | utilize |", ">     | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("| use |");
+    expect(result).not.toContain("utilize");
+  });
+
   it("keeps a table indented as a list item continuation", () => {
     const table = ["- item", "    | utilize |", "    | --- |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+
+  it("keeps a table a list item opens, with an indented delimiter", () => {
+    // The list marker sets the content column, so the delimiter two columns past it
+    // continues the same block even though its raw indent is four.
+    const table = ["- | utilize |", "    | --- |"].join("\n");
     expect(humanizeScrub(table)).toContain(table);
   });
 });
