@@ -16,7 +16,6 @@ import {
 } from "../../styles/palette";
 import { tooltipOpenDelayMs } from "../../styles/motion";
 import { hairline, titleBarShadow } from "../../styles/shadows";
-import { LAYERS } from "../../styles/layers";
 import { hasNativeWindow, isTauriRuntime } from "../../utils/env.utils";
 import { getPlatform, type Platform } from "../../utils/platform.utils";
 import { LogoWithText } from "../common/LogoWithText";
@@ -702,9 +701,7 @@ const titleBarSx = (
     pl,
     pr,
     position: "relative",
-    // Window chrome, so it paints above the dialog layer and below every
-    // transient surface (menus, toasts, tooltips). See `styles/layers.ts`.
-    zIndex: LAYERS.titleBar,
+    zIndex: 20,
     // Same wash as the navigation rail, so the bar and the rail read as one
     // material. They share that paint but are not contiguous: the page header
     // sits between them, and the content area carries none of it.

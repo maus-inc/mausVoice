@@ -4,7 +4,6 @@ declare module "@mui/material/styles" {
   interface ZIndex {
     tipToaster: number;
     dialogRaised: number;
-    titleBar: number;
     popover: number;
     windowChrome: number;
     celebration: number;
@@ -512,14 +511,20 @@ export const theme = createTheme({
       styleOverrides: {
         // The dialog is modal to the content below the title bar, not to the
         // window. The backdrop starts under the bar so the chrome is never
-        // dimmed or blurred, and the bar carries a higher layer so its window
-        // controls stay reachable while the dialog is open. The custom
-        // property is unset on a window without a bar, which keeps the welcome
-        // and composer overlays covering the whole window.
-        backdrop: { top: titleBarInsetCss },
-        // A fullScreen dialog fills the content area rather than the window,
-        // so its title row never disappears behind the bar.
+        // dimmed or blurred, and the container stops taking pointers so a
+        // click in the bar band reaches the bar instead of the modal surface.
+        // The custom property is unset on a window without a bar, which keeps
+        // the welcome and composer overlays covering the whole window.
+        // The modal root covers the window so the content below it is inert,
+        // but the title bar is window chrome and keeps taking its own clicks.
+        // Stopping pointers on the root lets a click in the bar band reach the
+        // bar, while the backdrop and the paper take theirs back.
+        root: { pointerEvents: "none" },
+        backdrop: { top: titleBarInsetCss, pointerEvents: "auto" },
         container: {
+          pointerEvents: "none",
+          // A fullScreen dialog fills the content area rather than the window,
+          // so its title row never disappears behind the bar.
           variants: [
             {
               props: { fullScreen: true },
@@ -529,6 +534,9 @@ export const theme = createTheme({
         },
         paper: ({ theme }) => ({
           ...dialogPaperSx(theme),
+          // The container no longer takes pointers, so the paper has to take
+          // them back or the dialog itself would be inert.
+          pointerEvents: "auto",
           // A centred paper is capped at `100% - 64px`, which leaves its top
           // edge 8px above a 40px bar. Shrinking the cap by the inset keeps
           // the tallest dialogs inside the content area without moving the

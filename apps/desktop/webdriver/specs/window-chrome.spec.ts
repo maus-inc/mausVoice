@@ -207,19 +207,15 @@ describe("native window chrome", () => {
         );
         return hit !== null && bar.contains(hit);
       });
-      const dialogLayer = (() => {
-        let node: Element | null = dialog;
-        while (node) {
-          const value = Number.parseInt(getComputedStyle(node).zIndex, 10);
-          if (Number.isFinite(value)) return value;
-          node = node.parentElement;
-        }
-        return Number.NaN;
-      })();
       return {
         barHeight: Math.round(barRect.height),
-        barLayer: Number.parseInt(getComputedStyle(bar).zIndex, 10),
-        dialogLayer,
+        dialogPointerEvents: dialog
+          ? getComputedStyle(dialog).pointerEvents
+          : null,
+        paperPointerEvents: (() => {
+          const paper = document.querySelector(".MuiDialog-paper");
+          return paper ? getComputedStyle(paper).pointerEvents : null;
+        })(),
         backdropTop: backdrop
           ? Math.round(backdrop.getBoundingClientRect().top)
           : null,
@@ -235,8 +231,11 @@ describe("native window chrome", () => {
     expect(geometry.probes).toEqual([true, true, true, true, true]);
     // The dimming starts where the bar ends, so the bar is never dimmed.
     expect(geometry.backdropTop).toBe(geometry.barHeight);
-    // The bar sits above the dialog's layer, not merely above the backdrop.
-    expect(geometry.barLayer).toBeGreaterThan(geometry.dialogLayer);
+    // The bar keeps its own low layer and the modal surface stops taking
+    // pointers instead, so the bar is reachable without being lifted over the
+    // menus that open from it.
+    expect(geometry.dialogPointerEvents).toBe("none");
+    expect(geometry.paperPointerEvents).toBe("auto");
 
     const bar = await browser.$("[data-focused]");
     await bar.click();

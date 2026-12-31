@@ -5,11 +5,11 @@
  * carrying a literal, so the order is reviewable in one place and a new
  * floating surface picks a rung rather than inventing `9999`.
  *
- * The ladder exists because the title bar is window chrome, not page content.
- * Dialogs are modal to the content below the bar, so they paint under it;
- * menus, selects and popovers open from the bar's own controls, so they paint
- * over it. Anything that must never be clipped by the bar takes a rung above
- * `titleBar`.
+ * The title bar is not on the ladder. It keeps its own low layer, and the
+ * dialog surface is inset below it instead, so a popup opened from the bar
+ * still paints over the bar the way it always has. Raising the bar would make
+ * every menu, select and context menu that sits between the bar and the modal
+ * layer render underneath it, which reads as a clipped or shifted popup.
  *
  * These values are mirrored into the MUI theme's `zIndex` in `theme.ts`, which
  * is where components that read the theme find them.
@@ -19,10 +19,8 @@ export const LAYERS = {
   tipToaster: 1100,
   /** MUI's own default for Dialog, Menu and Popover roots. Dialogs stay here. */
   modal: 1300,
-  /** Dialogs that must sit above other dialogs, and still under the chrome. */
+  /** Dialogs that must sit above other dialogs. */
   dialogRaised: 1305,
-  /** The window's title bar. Above every dialog, below every transient surface. */
-  titleBar: 1310,
   /** Menus, selects and autocompletes, which may open over the title bar. */
   popover: 1320,
   /** Frameless resize grips: pure hit targets, above every painted surface. */

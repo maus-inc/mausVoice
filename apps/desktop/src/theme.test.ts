@@ -557,19 +557,18 @@ describe("overlay layering", () => {
     LAYERS.tipToaster,
     LAYERS.modal,
     LAYERS.dialogRaised,
-    LAYERS.titleBar,
     LAYERS.popover,
     LAYERS.windowChrome,
   ];
 
-  it("orders the ladder so the bar sits above dialogs and below menus", () => {
+  it("orders the ladder so a raised dialog sits under every transient surface", () => {
     expect(ladder).toEqual([...ladder].sort((a, b) => a - b));
     expect(new Set(ladder).size).toBe(ladder.length);
-    // A toast and a caption-cell tooltip have to read over the bar, so MUI's
-    // own defaults for both must stay above it.
-    expect(theme.zIndex.snackbar).toBeGreaterThan(LAYERS.titleBar);
-    expect(theme.zIndex.tooltip).toBeGreaterThan(LAYERS.titleBar);
-    // Dialogs are modal to the page, so they stay on MUI's own rung.
+    // The bar is not on the ladder. It keeps its own low layer and the dialog
+    // surface is inset below it, so a menu opened from the bar paints over the
+    // bar the way it always has.
+    expect(theme.zIndex.snackbar).toBeGreaterThan(LAYERS.popover);
+    expect(theme.zIndex.tooltip).toBeGreaterThan(LAYERS.popover);
     expect(theme.zIndex.modal).toBe(LAYERS.modal);
   });
 
@@ -579,11 +578,23 @@ describe("overlay layering", () => {
     }
   });
 
-  it("starts the dialog backdrop under the title bar", () => {
+  it("starts the dialog backdrop under the title bar and keeps its clicks", () => {
     expect(titleBarInsetCss).toBe(`var(${TITLE_BAR_INSET_VAR}, 0px)`);
     expect(theme.components?.MuiDialog?.styleOverrides?.backdrop).toEqual({
       top: titleBarInsetCss,
+      pointerEvents: "auto",
     });
+  });
+
+  it("stops the modal surface taking the bar's clicks", () => {
+    const overrides = theme.components?.MuiDialog?.styleOverrides;
+    expect(overrides?.root).toEqual({ pointerEvents: "none" });
+    const container = overrides?.container as { pointerEvents?: string };
+    expect(container.pointerEvents).toBe("none");
+    const paper = overrides?.paper as (args: {
+      theme: typeof theme;
+    }) => Record<string, unknown>;
+    expect(paper({ theme }).pointerEvents).toBe("auto");
   });
 
   it("keeps a fullScreen dialog out of the chrome band", () => {

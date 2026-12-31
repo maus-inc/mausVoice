@@ -1734,9 +1734,13 @@ it("publishes its height for portalled overlays and takes it back on unmount", a
   expect(docStyle.getPropertyValue(TITLE_BAR_INSET_VAR)).toBe("");
 });
 
-it("paints above the dialog layer so its controls stay reachable", async () => {
+it("keeps its own layer rather than climbing above transient surfaces", async () => {
   await renderBar();
   const bar = document.querySelector("[data-focused]");
   expect(bar).not.toBeNull();
-  expect(getComputedStyle(bar as Element).zIndex).toBe(String(LAYERS.titleBar));
+  // The bar must stay under menus, selects and context menus, which is what
+  // keeps a popup opened from the bar painting over it instead of behind it.
+  expect(Number(getComputedStyle(bar as Element).zIndex)).toBeLessThan(
+    LAYERS.modal,
+  );
 });
