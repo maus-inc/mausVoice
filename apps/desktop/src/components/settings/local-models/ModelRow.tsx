@@ -25,6 +25,7 @@ import {
 } from "../../../utils/local-model-presentation";
 import type { ModelFit } from "../../../utils/model-recommendation.utils";
 import { cssTransition } from "../../../styles/motion";
+import { RADIUS_PILL } from "../../../styles/radii";
 import { selectedOutlineSx } from "../../../styles/selection";
 import { visuallyHidden } from "../../../styles/a11y";
 import { formatBytes } from "../../../utils/format-bytes.utils";
@@ -118,7 +119,7 @@ const rowFocusRingSx = {
 /** The pill every row action uses, so the four states cannot drift apart. */
 const actionPillSx = {
   ...rowFocusRingSx,
-  borderRadius: 999,
+  borderRadius: RADIUS_PILL,
   minWidth: ACTION_PILL_MIN_WIDTH,
   px: "6px",
   height: ACTION_HEIGHT,
@@ -469,7 +470,7 @@ const TransferControl = ({
             height: ACTION_HEIGHT,
             minWidth: ACTION_PILL_MIN_WIDTH,
             px: "8px",
-            borderRadius: 999,
+            borderRadius: RADIUS_PILL,
             border: 1,
             borderColor: paused ? "divider" : "text.primary",
             color: paused ? "text.secondary" : "text.primary",
@@ -816,7 +817,7 @@ const ModelIdentity = ({
         color: "inherit",
         textAlign: "left",
         cursor: "pointer",
-        borderRadius: 999,
+        borderRadius: RADIUS_PILL,
         // The family mark sits in its own grid column, and it belongs to the
         // model rather than to an action, so the button reaches back over that
         // column: the negative margin and matching padding cancel out, leaving
