@@ -1095,14 +1095,6 @@ fn spawn_and_install_restart(
     startup: &PillStartup,
     pill: &Arc<PillProcess>,
 ) -> Result<PillSpawnTiming, PillFailure> {
-    if pill.generation.load(Ordering::Acquire) > FIRST_GENERATION
-        && replacement_survived_handoff(pill)
-    {
-        return Err(PillFailure::SpawnFailed(
-            "the running pill process was not replaced".to_string(),
-        ));
-    }
-
     let (stdin, reader, timing) = spawn_and_await_ready(app, pill_path, startup, "Restarting the")?;
 
     let mut slot = startup.lock_pending();

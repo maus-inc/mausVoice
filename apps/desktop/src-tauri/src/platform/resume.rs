@@ -100,11 +100,12 @@ pub struct EpisodeTracker {
 }
 
 impl EpisodeTracker {
-    /// Decides admission from the signal's arrival time, not from the moment the
-    /// worker dequeues it. A signal that arrives while an episode runs waits in
-    /// the channel until that episode finishes, and a dequeue-time check would
-    /// start a second episode for the same wake whenever the first ran past the
-    /// window.
+    /// Decides admission from `arrived_at`, the instant the worker took the
+    /// signal off the channel, measured against the start of the last episode.
+    /// A signal that arrived while an episode ran is folded into that episode by
+    /// its drain rather than admitted here, so the window only has to cover the
+    /// signals of one wake that reach the channel after the previous episode
+    /// started.
     ///
     /// A session unlock is the exception. It is the one signal that can invalidate
     /// a hook the episode has already checked, so an unlock that arrives after that
@@ -112,13 +113,9 @@ impl EpisodeTracker {
     /// invalidated, and a hook that failed the check would stay broken until the
     /// next wake.
     pub fn admit(&mut self, signal: ResumeSignal, arrived_at: Instant) -> Admission {
-        let covered = self.started_at.is_some_and(|started| {
-            let during_episode = arrived_at >= started
-                && self
-                    .finished_at
-                    .is_none_or(|finished| arrived_at < finished);
-            during_episode || arrived_at.saturating_duration_since(started) < COALESCE_WINDOW
-        });
+        let covered = self
+            .started_at
+            .is_some_and(|started| arrived_at.saturating_duration_since(started) < COALESCE_WINDOW);
         // Only a finished episode can be invalidated. While one runs, the
         // unlock folds in and the step's own re-check handles it. A finished
         // episode with no recorded check never got that far, a panic for
@@ -315,7 +312,7 @@ pub fn run_episode<E: RecoveryEffects>(
     episode: u64,
     signals: &[ResumeSignal],
 ) -> EpisodeReport {
-    run_episode_draining(effects, episode, signals, &Vec::new)
+    run_episode_draining(effects, episode, signals, &|| Vec::new())
 }
 
 /// Runs the steps, then folds in the signals that arrived while they ran.
@@ -343,11 +340,10 @@ fn run_episode_draining<E: RecoveryEffects>(
             .join(","),
     );
 
-    let mut steps = vec![
-        time_step("keyboard", || effects.recover_keyboard()),
-        time_step("audio", || effects.recover_audio()),
-        time_step("pill", || effects.recover_pill()),
-    ];
+    let keyboard_started = Instant::now();
+    let mut keyboard = time_step("keyboard", || effects.recover_keyboard());
+    let audio = time_step("audio", || effects.recover_audio());
+    let pill = time_step("pill", || effects.recover_pill());
 
     // The instant is taken before the last read, not after it. Everything queued
     // at this instant is read by the drain that follows, so it was seen. A signal
@@ -366,7 +362,7 @@ fn run_episode_draining<E: RecoveryEffects>(
             log::info!(
                 "lifecycle: a session unlock arrived after the keyboard step; asking the hook again"
             );
-            steps[0] = time_step("keyboard", || effects.recover_keyboard());
+            keyboard = time_step("keyboard", || effects.recover_keyboard());
             rechecks += 1;
             continue;
         }
@@ -375,12 +371,13 @@ fn run_episode_draining<E: RecoveryEffects>(
         // Reporting it as ok would be the same false proof the re-check exists
         // to prevent, and the loop needs a bound so a machine that keeps locking
         // cannot hold the episode open.
-        steps[0] = StepReport {
+        keyboard = StepReport {
             subsystem: "keyboard",
             outcome: StepOutcome::Failed(
                 "the session kept locking, so the hook could not be proven".into(),
             ),
-            duration: steps[0].duration,
+            // Every attempt, because the outcome describes all of them.
+            duration: keyboard_started.elapsed(),
         };
         break read_at;
     };
@@ -389,7 +386,7 @@ fn run_episode_draining<E: RecoveryEffects>(
     let report = EpisodeReport {
         episode,
         signals,
-        steps,
+        steps: vec![keyboard, audio, pill],
         duration: started.elapsed(),
         checked_at,
     };
@@ -817,22 +814,6 @@ mod tests {
             tracker.admit(ResumeSignal::ApmResume, now + Duration::from_millis(500)),
             Admission::Coalesce,
             "a signal that arrived mid-episode belongs to that episode",
-        );
-    }
-
-    /// A second wake while the first episode is still running belongs to it.
-    /// Starting a rival episode would put two keyboard restarts in flight.
-    #[test]
-    fn a_signal_while_the_episode_is_still_running_never_starts_a_second() {
-        let (mut tracker, now) = tracker_and_clock();
-        assert_eq!(
-            tracker.admit(ResumeSignal::ApmResume, now),
-            Admission::Start(1)
-        );
-        assert_eq!(
-            tracker.admit(ResumeSignal::ApmResume, now + COALESCE_WINDOW * 10),
-            Admission::Coalesce,
-            "an episode that has not finished is still the current one",
         );
     }
 

@@ -2323,7 +2323,9 @@ mod tests {
             classify_quiet(&crate::platform::CaptureHealth::Unknown),
             QuietCapture::Unanswered
         );
-        const { assert!(QUIET_UNANSWERED_LIMIT as u64 * QUIET_RECEIVE_TICK_MS > 800) };
+        // The budget has to outlast the 2 s a resume may hold the capture worker
+        // for, so a resume's own repair cannot be mistaken for a dead device.
+        const { assert!(QUIET_UNANSWERED_LIMIT as u64 * QUIET_RECEIVE_TICK_MS >= 3_000) };
     }
 
     #[test]
