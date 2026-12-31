@@ -43,13 +43,20 @@ describe("container queries", () => {
     // The syntax had been retyped in every dialog, and a threshold retyped per
     // call site drifts. `styles/viewport.ts` owns it, so a literal here is the
     // defect returning, and the scan fails on it rather than waiting for a
-    // screenshot to disagree.
+    // screenshot to disagree. All three quote shapes count, because an
+    // interpolated threshold is the likeliest way to reintroduce it.
     const offenders = sourceFiles(join(SOURCE_ROOT, "src")).filter(
       (file) =>
         !file.endsWith(join("styles", "viewport.ts")) &&
-        /"@container \(/.test(readFileSync(file, "utf8")),
+        !/\.test\.tsx?$|__tests__/.test(file) &&
+        /["'`]@container \(/.test(readFileSync(file, "utf8")),
     );
 
     expect(offenders).toEqual([]);
+  });
+
+  it("catches an interpolated container query, not just a quoted one", () => {
+    const literal = "`@container (max-width: ${280}px)`";
+    expect(/["'`]@container \(/.test(literal)).toBe(true);
   });
 });
