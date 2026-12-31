@@ -80,15 +80,17 @@ jobs:
           echo "WebView2 runtime installed: $present"
       - name: Install tauri-driver
         run: cargo install tauri-driver --locked
-      - name: Install msedgedriver for the installed Edge
+      - name: Install msedgedriver for the WebView2 runtime
+        # The app loads the WebView2 runtime, not the Edge browser, so the
+        # driver has to match the runtime. Reading msedge.exe picked a driver
+        # newer than the runtime and the session was refused.
         shell: pwsh
         run: |
-          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-          if (-not (Test-Path $edge)) {
-            $edge = "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe"
-          }
-          if (-not (Test-Path $edge)) { throw "Edge is not installed on this runner" }
-          $version = (Get-Item $edge).VersionInfo.ProductVersion
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty $key -ErrorAction SilentlyContinue).pv
+          if (-not $version) { throw "The WebView2 runtime is not installed on this runner" }
+          $version = ($version -split '-')[0]
+          Write-Host "WebView2 runtime: $version"
           $url = "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
           $zip = Join-Path $env:RUNNER_TEMP "edgedriver.zip"
           $dest = Join-Path $env:RUNNER_TEMP "edgedriver"
