@@ -268,6 +268,12 @@ node scripts/verify/pill-harness.mjs record \
 fields, the message vocabulary, what the environment cannot show, and every failure
 mode with its fix. `docs/visual-verification/pill-scenarios/` ships the pill flows, including the loading-indicator scenarios.
 
+When the question is about a monitor seam, a layer-shell surface, or a pointer drag
+over a real window manager, Xvfb cannot answer it. `scripts/verify/sway-pill-capture.sh`
+runs the same binary under sway with two headless outputs and reads the composited
+result with `grim`. `docs/visual-verification/sway-pill-harness.md` is its reference
+page, including what a pointer clip can and cannot show.
+
 The env, if you run a stage by hand. The vendored payload at
 `vendor/sandbox-toolchain` carries `ffmpeg`, `ffprobe`, `gifsicle`, `tesseract`
 and Chromium; `NODE_PATH` is what lets the skill's `capture.mjs` find a
