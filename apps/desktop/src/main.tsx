@@ -12,6 +12,7 @@ import React, { useMemo } from "react";
 import { IntlProvider } from "react-intl";
 import { AppWithLoading } from "./components/root/AppWithLoading";
 import { SnackbarEmitter } from "./components/root/SnackbarEmitter";
+import { PendingHistoryAnnouncer } from "./components/transcriptions/PendingHistoryRow";
 import { getIntlConfig } from "./i18n";
 import {
   THEME_COLOR_SCHEME_SELECTOR,
@@ -163,6 +164,7 @@ try {
   root.render(
     <Main>
       <SnackbarEmitter />
+      <PendingHistoryAnnouncer />
       <AppWithLoading />
     </Main>,
   );

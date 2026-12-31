@@ -22,11 +22,14 @@ import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState, useAppStore } from "../../store";
 import { createDefaultPreferences } from "../../actions/user-actions-core";
 import {
+  TRANSCRIPT_FOOTER_HEIGHT,
+  TRANSCRIPT_RESERVED_HEIGHT,
   transcriptionCardSx,
   transcriptionDetailsTriggerSx,
   transcriptionDividerSx,
   transcriptClickLayerSx,
 } from "./transcription-card.styles";
+import { TranscriptionRowSkeleton } from "./TranscriptionRowSkeleton";
 import { Button, Dialog, DialogContent, DialogTitle } from "@mui/material";
 import { HistoryListSkeleton } from "./HistoryListSkeleton";
 
@@ -379,6 +382,56 @@ describe("TranscriptionRow card composition", () => {
     expect(resolved["&:active"]).toEqual({
       backgroundColor: "action.selected",
     });
+  });
+
+  it("reserves the same transcript block and footer lane on a saved row and a skeleton row", async () => {
+    root = await renderRow(container);
+
+    const savedBlock = requireElement<HTMLElement>(
+      container,
+      '[data-testid="transcript-reserve"]',
+    );
+    const savedFooter = requireElement<HTMLElement>(
+      container,
+      '[data-testid="transcript-footer"]',
+    );
+
+    const skeletonHost = document.createElement("div");
+    document.body.appendChild(skeletonHost);
+    const skeletonRoot = createRoot(skeletonHost);
+    await act(() => {
+      skeletonRoot.render(
+        createElement(
+          ThemeProvider,
+          { theme },
+          createElement(TranscriptionRowSkeleton, {
+            firstLineWidth: "82%",
+            secondLineWidth: "64%",
+            thirdLineWidth: "48%",
+          }),
+        ),
+      );
+    });
+    const skeletonBlock = requireElement<HTMLElement>(
+      skeletonHost,
+      '[data-testid="transcript-reserve"]',
+    );
+    const skeletonFooter = requireElement<HTMLElement>(
+      skeletonHost,
+      '[data-testid="transcript-footer"]',
+    );
+
+    const block = `${TRANSCRIPT_RESERVED_HEIGHT}px`;
+    const footer = `${TRANSCRIPT_FOOTER_HEIGHT}px`;
+    expect(getComputedStyle(savedBlock).minHeight).toBe(block);
+    expect(getComputedStyle(skeletonBlock).minHeight).toBe(block);
+    expect(getComputedStyle(savedFooter).minHeight).toBe(footer);
+    expect(getComputedStyle(skeletonFooter).minHeight).toBe(footer);
+
+    await act(() => {
+      skeletonRoot.unmount();
+    });
+    skeletonHost.remove();
   });
 
   it("narrows and edge-fades the card divider across light and dark modes", () => {

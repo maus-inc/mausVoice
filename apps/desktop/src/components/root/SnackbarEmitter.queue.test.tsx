@@ -20,6 +20,18 @@ const toasts = () =>
     (node) => node.textContent?.trim() ?? "",
   );
 
+// Sonner commits its list after the act boundary on a loaded runner, so a
+// synchronous read of the DOM can see an empty list that is about to fill.
+const settleToasts = async (ready: (shown: string[]) => boolean) => {
+  for (let attempt = 0; attempt < 200 && !ready(toasts()); attempt += 1) {
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 10);
+      });
+    });
+  }
+};
+
 const mount = async () => {
   const container = document.createElement("div");
   document.body.appendChild(container);
@@ -58,6 +70,10 @@ it("shows every snackbar raised in one tick, not only the last", async () => {
       showSnackbar("first message");
       showSnackbar("second message");
     });
+    await settleToasts(
+      (shown) =>
+        shown.includes("first message") && shown.includes("second message"),
+    );
     const shown = toasts();
     expect(shown).toContain("first message");
     expect(shown).toContain("second message");
@@ -79,6 +95,7 @@ it("keeps the counter order when three are raised together", async () => {
     });
     // Sonner stacks newest first, so the order is the reverse of the queue --
     // which is how the reader sees it, and what makes "three" the top toast.
+    await settleToasts((shown) => shown.length === 3);
     expect(toasts()).toEqual(["three", "two", "one"]);
   } finally {
     act(() => root.unmount());
