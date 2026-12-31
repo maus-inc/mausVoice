@@ -383,6 +383,23 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
 
+  it("does not re-queue a drain that failed after typing part of the text", async () => {
+    const strategy = new DictationStrategy();
+    setTargetState("editable");
+    hasDictationBacklogMock.mockReturnValue(true);
+    const drainAttempted = deferred<void>();
+    drainDictationBacklogMock.mockImplementationOnce(async () => {
+      drainAttempted.resolve();
+      throw new TypingDeliveryError("could not type character at position 2");
+    });
+
+    strategy.handleInterimSegment("partial");
+    await drainAttempted.promise;
+    await Promise.resolve();
+
+    expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
   it("serializes the finalize drain with a polled drain (no double delivery)", async () => {
     const strategy = new DictationStrategy();
     const firstSegmentBacklogged = deferred<void>();

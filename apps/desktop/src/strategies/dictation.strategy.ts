@@ -246,14 +246,16 @@ export class DictationStrategy extends BaseStrategy {
    */
   private async drainBacklogAndAppendSpace(
     newSegment?: string,
-  ): Promise<boolean> {
-    if (!ownsDictationBacklog(this.takeId)) return false;
+  ): Promise<{ delivered: boolean; typingFailed: boolean }> {
+    if (!ownsDictationBacklog(this.takeId))
+      return { delivered: false, typingFailed: false };
     // Ownership survives a cancellation of a detached take -- the generation and
     // the backlog lease are not touched until finalization ends -- so the
     // cancelled poll below would otherwise paste text the user cancelled. The
     // check is here, at the drain itself, because this is the one path both
     // callers reach.
-    if (this.deliveryCancelled) return false;
+    if (this.deliveryCancelled)
+      return { delivered: false, typingFailed: false };
     try {
       const result = await drainDictationBacklog(
         newSegment,
@@ -271,10 +273,15 @@ export class DictationStrategy extends BaseStrategy {
       if (result.delivered && !newSegment) {
         this.streamedProcessedText += " ";
       }
-      return result.delivered;
+      return { delivered: result.delivered, typingFailed: false };
     } catch (error) {
       getLogger().error(`Backlog drain failed: ${error}`);
-      return false;
+      // A drain that typed part of the text must not be queued again: the
+      // characters that landed would be typed a second time.
+      return {
+        delivered: false,
+        typingFailed: error instanceof TypingDeliveryError,
+      };
     }
   }
 
@@ -435,8 +442,14 @@ export class DictationStrategy extends BaseStrategy {
     text: string,
     generation: number,
   ): Promise<void> {
-    const delivered = await this.drainBacklogAndAppendSpace(text);
+    const { delivered, typingFailed } =
+      await this.drainBacklogAndAppendSpace(text);
     if (this.sessionGeneration !== generation) return;
+    if (typingFailed) {
+      // The drain may have typed part of this text. Queuing it again would
+      // type the characters that already landed a second time.
+      return;
+    }
     if (!delivered) {
       this.appendToBacklog(text);
       return;
