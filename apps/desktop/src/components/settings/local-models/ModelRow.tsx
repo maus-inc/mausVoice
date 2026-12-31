@@ -1048,6 +1048,11 @@ export const ModelRow = ({
     onDelete,
     intl,
   };
+  const recovery =
+    presentation.kind === "validation-failed" &&
+    !presentation.runtimeUnavailable ? (
+      <RecoverableDownload {...actionContext} />
+    ) : null;
 
   return (
     <Box
@@ -1068,21 +1073,16 @@ export const ModelRow = ({
         onSelect={onSelect}
         actions={renderActions(actionContext)}
       />
-      {failure && (
+      {failure && (failure.message || recovery) ? (
         <Box sx={{ color: "text.secondary", pl: 6 }}>
           <ModelFailureMessage
             message={failure.message}
             id={detailsId}
             open={failureOpen}
-            recovery={
-              presentation.kind === "validation-failed" &&
-              !presentation.runtimeUnavailable ? (
-                <RecoverableDownload {...actionContext} />
-              ) : null
-            }
+            recovery={recovery}
           />
         </Box>
-      )}
+      ) : null}
     </Box>
   );
 };
