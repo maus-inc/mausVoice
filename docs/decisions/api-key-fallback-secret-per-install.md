@@ -25,12 +25,15 @@ Three parts, each proved by a test in this change.
   `/sys/class/dmi/id/product_uuid`, first non-empty wins. `first_non_empty` is a separate
   function so the ordering is tested with temporary files rather than assumed.
 - A host with no device id reads a 32-byte random secret from
-  `api-key-fallback.secret` in the app config directory, creating it with `create_new` and
-  mode 0600 on first use. The file sits outside the database, so the data does not carry
-  it. `create_new` makes two processes starting together agree on the winner rather than
-  mint two secrets. The `0600` mode is Unix only, which is why the code gates it on
-  `cfg(unix)`; Windows inherits the config directory's ACL, which is already scoped to the
-  account the app runs as.
+  `api-key-fallback.secret` in the app config directory, and mints one on first use. The
+  secret goes into a temporary file opened with `create_new` and mode 0600, which
+  `hard_link` then publishes under the final name. `hard_link` is the step that makes two
+  processes starting together agree on the winner, because it never replaces an existing
+  file. A filesystem without hard links falls back to `rename`, and the caller re-reads the
+  file afterwards, which settles any disagreement. The file sits outside the database, so
+  the data does not carry it. The `0600` mode is Unix only, which is why the code gates it
+  on `cfg(unix)`; Windows inherits the config directory's ACL, which is already scoped to
+  the account the app runs as.
 - The derivation label stays `mausvoice-device-fallback-v1`. Rows written before this
   change hashed that label with the machine id, or with neither machine id nor install
   secret. `decryption_candidates` offers the device derivation, the pre-install derivation

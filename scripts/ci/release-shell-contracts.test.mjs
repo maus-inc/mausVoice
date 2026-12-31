@@ -39,7 +39,7 @@ const POSIX_ONLY = [/\bif\s*\[/, /^\s*elif\b/m, /^\s*fi\b/m, /^\s*then\b/m];
 // paths, so they are not branch code. A single regex, read by both the assertion that
 // guards the real workflow and the tests that exercise it, which is why it lives here.
 const BRANCH_SCRIPT =
-  /(?:^|[\s;&|('"=])(?![-$\/~])(?:\.\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*\.(?:sh|bash|zsh|mjs|cjs|js|ts|py|ps1)(?=$|[\s;&|)'",<>])/;
+  /(?:^|[\s;&|('"=])(?![-$\/~])(?:\.\/)?[A-Za-z0-9_.@+-]+(?:\/[A-Za-z0-9_.@+-]+)*\.(?:sh|bash|zsh|mjs|cjs|js|ts|py|ps1)(?=$|[\s;&|)'",<>])/;
 
 // A script with no extension is branch code too, and the repository's convention puts those
 // under a `scripts/` directory (`scripts/ci/run`). Kept as a second branch of the predicate
@@ -52,7 +52,7 @@ const BRANCH_SCRIPT =
 // code, `/scripts/tool` is a host path, and the two branches must not disagree about
 // which of those a token is.
 const SCRIPTS_DIR =
-  /(?:^|[\s;&|('"=])(?![-$\/~])(?:\.\/)?(?:[A-Za-z0-9_.@-]+\/)*scripts\/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*(?=$|[\s;&|)'",<>])/;
+  /(?:^|[\s;&|('"=])(?![-$\/~])(?:\.\/)?(?:[A-Za-z0-9_.@+-]+\/)*scripts\/[A-Za-z0-9_.@+-]+(?:\/[A-Za-z0-9_.@+-]+)*(?=$|[\s;&|)'",<>])/;
 
 const resolvesBranchScript = (code) =>
   BRANCH_SCRIPT.test(code) || SCRIPTS_DIR.test(code);
@@ -212,6 +212,17 @@ const scannedCode = (lines) =>
     .filter((line) => line.trim() !== "")
     .join("\n");
 
+// A single-line `run:` value is YAML text, and its quotes belong to YAML: `run: 'gitleaks
+// detect --help'` runs an unquoted command. Read verbatim, the whole value looked like one
+// shell-quoted span, `maskShellSyntax` blanked it, and the step counted as a scan.
+const decodeInlineRun = (value) => {
+  const single = /^'((?:[^']|'')*)'$/.exec(value);
+  if (single) return single[1].replace(/''/g, "'");
+  const double = /^"((?:[^"\\]|\\.)*)"$/.exec(value);
+  if (double) return double[1].replace(/\\(["\\])/g, "$1");
+  return value;
+};
+
 const gitleaksHelpProbe = (code) =>
   code
     .replace(/\\\r?\n/g, " ")
@@ -309,7 +320,7 @@ const applyUnnamedStep = (lines, index, current, unnamed) => {
     return index;
   }
   if (!/^[|>][+-]?\s*$/.test(unnamed[3])) {
-    current.run.push(unnamed[3]);
+    current.run.push(decodeInlineRun(unnamed[3]));
     return index;
   }
   const dashIndent = lines[index].match(/^(\s*)/)[1].length;
@@ -393,7 +404,7 @@ const readStepBody = (lines, index, step) => {
   // exactly that.
   const inlineRun = line.match(/^\s*run:\s*(\S.*?)\s*$/);
   if (inlineRun) {
-    step.run.push(inlineRun[1]);
+    step.run.push(decodeInlineRun(inlineRun[1]));
     return index;
   }
   // `shell:`, `uses:` and `with:` lines are recorded here. A step's `uses:` matters
@@ -981,6 +992,10 @@ describe("release workflow shell contracts", () => {
       ["./scripts/ci/evil.sh", "executed directly, no interpreter"],
       ["scripts/ci/evil.sh", "relative path, no interpreter"],
       ["./scripts/ci/run", "executed directly, no interpreter"],
+      [
+        "./scripts/ci/check+env",
+        "an extensionless name with a plus, which is a legal file name",
+      ],
       ["source scripts/ci/env.sh", "sourced, not forked"],
       [". scripts/ci/env.sh", "sourced by POSIX dot"],
       ["sh -c 'node scripts/ci/evil.mjs'", "interpreter behind a flag"],
@@ -2131,6 +2146,35 @@ describe("release workflow shell contracts", () => {
           "both -- not a step added without one.",
       );
     }
+  });
+
+  it("reads a quoted inline run value as the command it runs", () => {
+    const workflow = [
+      "jobs:",
+      "  scan:",
+      "    steps:",
+      "      - name: Quoted probe",
+      "        run: 'gitleaks detect --help'",
+      "      - name: Quoted with an escape",
+      '        run: "gitleaks detect --help --log-opts=\\"a b\\""',
+      "      - name: Plain probe",
+      "        run: gitleaks detect --help",
+      "",
+    ].join("\n");
+    const steps = extractSteps(workflow);
+    // YAML quoting is not shell quoting: read verbatim, each of these looked like one
+    // shell-quoted span, so `--help` was blanked and the step counted as a real scan.
+    for (const step of steps) {
+      assert.ok(
+        gitleaksHelpProbe(scannedCode(step.run)),
+        `${step.name} must read as a help probe`,
+      );
+    }
+    assert.strictEqual(steps[0].run[0], "gitleaks detect --help");
+    assert.strictEqual(
+      steps[1].run[0],
+      'gitleaks detect --help --log-opts="a b"',
+    );
   });
 
   it("secret-scan never lets the scanned checkout supply its own baseline", () => {

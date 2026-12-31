@@ -39,16 +39,19 @@ export const selectManualStyleNow = (
   produceAppState((draft) => {
     const user = getMyUser(draft);
     if (!user) return;
-    const previousLive = user.selectedToneId ?? null;
+    const storedLive = user.selectedToneId ?? null;
     const previousAdopted = draft.local.adoptedManualStyleToneId;
+    const marker = draft.local.explicitManualStyleToneId;
     // A marker that already stopped naming the live selection protects nothing.
-    // Adoption is the one write that can make such a marker name the live value
-    // again, because the resolver reads the adopted value as proof the choice
-    // still stands, so it is dropped here before the adoption is recorded.
+    // The live selection is the stored value, the value an adoption put there, or,
+    // when nothing is stored, the style the resolver falls back to. That fallback is
+    // what the pill shows, so a failed save that left `selectedToneId` null must not
+    // read as the choice going stale.
     const markerNamesLiveSelection =
-      draft.local.explicitManualStyleToneId !== null &&
-      (draft.local.explicitManualStyleToneId === previousLive ||
-        (previousAdopted !== null && previousLive === previousAdopted));
+      marker !== null &&
+      (marker === storedLive ||
+        (previousAdopted !== null && storedLive === previousAdopted) ||
+        (storedLive === null && marker === getManuallySelectedToneId(draft)));
     user.selectedToneId = toneId;
     if (source === "explicit") {
       markExplicitManualStyleChoice(draft, getMyEffectiveUserId(draft), toneId);

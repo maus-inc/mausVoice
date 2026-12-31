@@ -363,6 +363,29 @@ describe("an older selection save", () => {
   });
 });
 
+describe("a choice whose save left nothing stored", () => {
+  it("stays protected while the resolver still shows it", async () => {
+    // The first active style is the one the person picks, so the resolver's
+    // fallback and the choice name the same style.
+    produceAppState((draft) => {
+      const user = draft.userById[LOCAL_USER_ID];
+      if (user) user.activeToneIds = ["email", "default", "chat"];
+    });
+    await applyWritingStyleSelection("email");
+    // The save failed and the reloaded row holds no selection, while the pill
+    // still reads the fallback, which is the style the person chose.
+    produceAppState((draft) => {
+      const user = draft.userById[LOCAL_USER_ID];
+      if (user) user.selectedToneId = null;
+    });
+    expect(displayedToneId()).toBe("email");
+
+    selectManualStyleNow("chat", "adopted");
+
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+  });
+});
+
 describe("application changes", () => {
   it("loads the new app's style when no explicit choice protects the selection", async () => {
     setAppTone(GMAIL, "chat");

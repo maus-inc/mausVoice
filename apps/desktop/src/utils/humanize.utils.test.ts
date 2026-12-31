@@ -302,6 +302,45 @@ describe("a header and delimiter in different containers", () => {
   });
 });
 
+describe("a heading that holds a pipe", () => {
+  it("is scrubbed, because a heading cannot open a table", () => {
+    const notATable = ["# utilize | Detail", "| --- | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("use | Detail");
+    expect(result).not.toContain("utilize");
+  });
+
+  it("is scrubbed inside a blockquote too", () => {
+    const notATable = ["> # utilize | Detail", "> | --- | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("use | Detail");
+  });
+
+  it("leaves a real table under the heading intact", () => {
+    const table = ["| utilize | Detail |", "| --- | --- |"].join("\n");
+    expect(humanizeScrub(`# Title\n\n${table}`)).toContain(table);
+  });
+});
+
+describe("a delimiter indented four spaces", () => {
+  it("is scrubbed, because four spaces open an indented code block", () => {
+    const notATable = ["| utilize |", "    | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("| use |");
+    expect(result).not.toContain("utilize");
+  });
+
+  it("keeps a table whose delimiter is indented three spaces", () => {
+    const table = ["| utilize |", "   | --- |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+
+  it("keeps a table indented as a list item continuation", () => {
+    const table = ["- item", "    | utilize |", "    | --- |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+});
+
 describe("a table body row that opens a list", () => {
   it("ends the table, because a cell cannot hold a list", () => {
     const result = humanizeScrub(
