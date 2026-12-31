@@ -13,15 +13,23 @@ pub fn parse_paste_keystroke(keybind: Option<&str>) -> PasteKeystroke {
     }
 }
 
+impl PasteKeystroke {
+    /// The label a user recognises for this paste method, used in the error
+    /// shown when the gesture cannot be delivered.
+    pub fn label(self) -> &'static str {
+        match self {
+            PasteKeystroke::CtrlV => "Ctrl+V",
+            PasteKeystroke::CtrlShiftV => "Ctrl+Shift+V",
+            PasteKeystroke::ShiftInsert => "Shift+Insert",
+        }
+    }
+}
+
 /// The label a user recognises for a paste method, used in the error shown when
 /// a keystroke cannot be delivered. It reads from the same parse the injection
 /// path uses, so the message never names a method the app did not try.
 pub fn paste_keystroke_label(keybind: Option<&str>) -> &'static str {
-    match parse_paste_keystroke(keybind) {
-        PasteKeystroke::CtrlV => "Ctrl+V",
-        PasteKeystroke::CtrlShiftV => "Ctrl+Shift+V",
-        PasteKeystroke::ShiftInsert => "Shift+Insert",
-    }
+    parse_paste_keystroke(keybind).label()
 }
 
 #[cfg(test)]

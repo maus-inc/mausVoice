@@ -169,7 +169,13 @@ const useVoiceActivationModelMissing = (
 ): boolean => {
   const [missing, setMissing] = useState(false);
   useEffect(() => {
-    if (!enabled || enabling) return;
+    if (!enabled || enabling) {
+      // A download in flight, or the feature off, is not a missing model the
+      // card should prompt for. Reset rather than keep the last check's result,
+      // so the missing alert cannot sit beside the progress bar.
+      setMissing(false);
+      return;
+    }
     let active = true;
     const check = () => {
       void getVoiceActivationModelStatus()
@@ -295,22 +301,26 @@ const DownloadPhaseAlert = ({
   phase,
   error,
   canDownload,
+  recoverFocus,
   onDownload,
 }: {
   phase: DownloadPhase;
   error: string | null;
   canDownload: boolean;
+  recoverFocus: boolean;
   onDownload: () => void;
 }) => {
   const actionRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // Cancelling unmounts the Cancel button, so focus would fall to the body.
-    // A failed cancel unmounts it too. The alert's Download button is the
-    // stable next control in both states.
-    if (phase === "cancelled" || phase === "failed") {
+    // A failed cancel unmounts it too. Only recover focus when the transfer
+    // actually stopped and focus was lost: a dialog opened with a stale failed
+    // or cancelled phase keeps the dialog's own initial focus, and the user's
+    // Configure focus stays put.
+    if (recoverFocus && document.activeElement === document.body) {
       actionRef.current?.focus();
     }
-  }, [phase]);
+  }, [recoverFocus]);
   return (
     <Alert
       severity={phase === "failed" ? "error" : "info"}
@@ -333,6 +343,11 @@ const DownloadPhaseAlert = ({
   );
 };
 
+/** Phases where the transfer is in flight and the Cancel button owns focus. */
+const TRANSFER_RUNNING_PHASES = new Set(["downloading", "verifying"]);
+/** Phases where the transfer stopped and its Cancel button has unmounted. */
+const TRANSFER_STOPPED_PHASES = new Set(["paused", "failed", "cancelled"]);
+
 /**
  * The activation model transfer, driven by the store so it survives leaving
  * Settings. Progress is determinate only when the sidecar reports a real
@@ -350,6 +365,18 @@ const ModelDownloadStatus = ({
     (state) => state.voiceActivationRuntime.modelDownload,
   );
   const error = useAppStore((state) => state.voiceActivationRuntime.modelError);
+  const previousPhaseRef = useRef(phase);
+  const [recoverFocus, setRecoverFocus] = useState(false);
+  useEffect(() => {
+    const previous = previousPhaseRef.current;
+    previousPhaseRef.current = phase;
+    // Only a transfer that stopped while this card was open lost the Cancel
+    // button's focus. A card that mounts already stopped must not move focus.
+    setRecoverFocus(
+      TRANSFER_RUNNING_PHASES.has(previous) &&
+        TRANSFER_STOPPED_PHASES.has(phase),
+    );
+  }, [phase]);
 
   if (phase === "idle" || phase === "ready") return null;
 
@@ -366,6 +393,7 @@ const ModelDownloadStatus = ({
       phase={phase}
       error={error}
       canDownload={canEnable}
+      recoverFocus={recoverFocus}
       onDownload={onDownload}
     />
   );
@@ -1634,6 +1662,7 @@ const EnableAlerts = ({
   disableError,
   enabled,
   canEnable,
+  enabling,
   status,
   modelMissing,
   onDownload,
@@ -1643,6 +1672,7 @@ const EnableAlerts = ({
   disableError: DisableFailure | null;
   enabled: boolean;
   canEnable: boolean;
+  enabling: boolean;
   status: string;
   modelMissing: boolean;
   onDownload: () => void;
@@ -1679,7 +1709,7 @@ const EnableAlerts = ({
       </Alert>
     );
   }
-  if (enabled && modelMissing) {
+  if (enabled && modelMissing && !enabling) {
     return (
       <Alert
         severity="info"
@@ -2030,6 +2060,7 @@ const EnableCard = ({
         disableError={disableError}
         enabled={enabled}
         canEnable={canEnable}
+        enabling={enabling}
         status={status}
         modelMissing={modelMissing}
         onDownload={() => onEnableChange(true)}

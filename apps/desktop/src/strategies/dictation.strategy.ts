@@ -92,9 +92,23 @@ type BulkTranscriptState = {
   pendingPersistence: HandleTranscriptResult["pendingPersistence"];
 };
 
+/**
+ * Shown in the saved transcript when simulated typing failed partway through a
+ * streamed take. The characters that landed are not typed again, so the field
+ * can be missing the tail and the person needs to know to check it.
+ */
+const STREAMED_TYPING_FAILED_WARNING =
+  "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.";
+
 export class DictationStrategy extends BaseStrategy {
   private streamedSegmentCount = 0;
   private streamedProcessedText = "";
+  /**
+   * Set when simulated typing fails partway through a streamed take. The text
+   * that landed is not queued again, so the field may be missing the tail, and
+   * the final result carries a warning so the person can check the field.
+   */
+  private streamedTypingFailed = false;
   private pasteQueue: Promise<void> = Promise.resolve();
   private currentAppId: string | null = null;
   /** True when the last known paste target was NOT editable, meaning
@@ -278,10 +292,9 @@ export class DictationStrategy extends BaseStrategy {
       getLogger().error(`Backlog drain failed: ${error}`);
       // A drain that typed part of the text must not be queued again: the
       // characters that landed would be typed a second time.
-      return {
-        delivered: false,
-        typingFailed: error instanceof TypingDeliveryError,
-      };
+      const typingFailed = error instanceof TypingDeliveryError;
+      if (typingFailed) this.streamedTypingFailed = true;
+      return { delivered: false, typingFailed };
     }
   }
 
@@ -403,6 +416,17 @@ export class DictationStrategy extends BaseStrategy {
     });
   }
 
+  /**
+   * Resolves once the paste queue and every drain chained onto it have settled.
+   * The stored chain swallows its own errors, so this never rejects. A caller
+   * that needs to know an interim segment's delivery is finished (a test, or a
+   * finalize that must not race the queue) awaits this instead of guessing at
+   * a microtask count.
+   */
+  whenIdle(): Promise<void> {
+    return this.pasteQueue;
+  }
+
   private async deliverLocalInterim(
     text: string,
     textToPaste: string,
@@ -492,6 +516,7 @@ export class DictationStrategy extends BaseStrategy {
       if (error instanceof TypingDeliveryError) {
         // The field may hold a partial segment. Queuing the full text would
         // type the characters that already landed a second time.
+        this.streamedTypingFailed = true;
         return;
       }
       this.appendToBacklog(text);
@@ -591,7 +616,8 @@ export class DictationStrategy extends BaseStrategy {
         this.sendStageLabel(
           getIntl().formatMessage({ defaultMessage: "Inserting" }),
         );
-        await this.drainBacklogAndAppendSpace();
+        const { typingFailed } = await this.drainBacklogAndAppendSpace();
+        if (typingFailed) this.streamedTypingFailed = true;
       }
     });
 
@@ -609,7 +635,9 @@ export class DictationStrategy extends BaseStrategy {
       transcript: transcript,
       sanitizedTranscript,
       postProcessMetadata: {},
-      postProcessWarnings: [],
+      postProcessWarnings: this.streamedTypingFailed
+        ? [STREAMED_TYPING_FAILED_WARNING]
+        : [],
       remoteStatus: null,
       remoteDeviceId: null,
     };

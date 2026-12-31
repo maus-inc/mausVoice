@@ -2468,9 +2468,14 @@ pub async fn user_set_one(
     database: State<'_, crate::state::OptionKeyDatabase>,
 ) -> Result<crate::domain::User, String> {
     let _write_guard = acquire_local_data_write_guard().await?;
-    crate::db::user_queries::upsert_user(database.pool(), &user)
+    let pool = database.pool();
+    let stored = crate::db::user_queries::upsert_user(pool.clone(), &user)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(|err| err.to_string())?;
+    // The save reply lands in app state, so it carries the same ledger floor the
+    // read and usage writes carry. Without it a save drops the displayed total
+    // back to the raw stored counter until the next read.
+    floor_user_totals(&pool, stored).await
 }
 
 #[tauri::command]

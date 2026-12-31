@@ -480,44 +480,67 @@ fn send_right_click() -> bool {
     }
 }
 
-/// Presses a modifier combo and releases it in reverse order. Returns whether
-/// every event was injected, because a blocked event (for example under UIPI)
-/// would otherwise read as a paste that happened.
-fn send_key_combo(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> bool {
-    let mut injected = true;
+/// What a keystroke combo injected. `activated` means every event up to and
+/// including the paste key's release reached the target, so the target has had
+/// its chance to act on the paste. `released` means the modifier releases
+/// reached it too: a false here can leave a modifier held, but the paste itself
+/// was already delivered.
+struct ComboOutcome {
+    activated: bool,
+    released: bool,
+}
+
+/// Presses a modifier combo and releases it in reverse order.
+///
+/// Activation and modifier release are reported separately. A failed release
+/// after the paste key went down and up must not read as a paste that never
+/// happened: the target may have already inserted the text, and reporting a
+/// failure makes the text eligible for a replay that inserts it twice.
+fn send_key_combo(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> ComboOutcome {
+    let mut activated = true;
     for modifier in modifiers {
-        injected &= send_key_down(*modifier);
+        activated &= send_key_down(*modifier);
     }
-    injected &= send_key_down(key);
+    activated &= send_key_down(key);
     thread::sleep(Duration::from_millis(20));
-    injected &= send_key_up(key);
+    activated &= send_key_up(key);
+    let mut released = true;
     for modifier in modifiers.iter().rev() {
-        injected &= send_key_up(*modifier);
+        released &= send_key_up(*modifier);
     }
-    injected
+    ComboOutcome { activated, released }
 }
 
 fn send_paste_keys(keybind: Option<&str>) -> Result<(), PasteFailure> {
-    use crate::platform::paste_keybind::{
-        parse_paste_keystroke, paste_keystroke_label, PasteKeystroke,
-    };
+    use crate::platform::paste_keybind::{parse_paste_keystroke, PasteKeystroke};
 
     let is_console = is_console_window();
-    let injected = match parse_paste_keystroke(keybind) {
+    let gesture = parse_paste_keystroke(keybind);
+    // The console branch swaps Ctrl+V for a right-click, so the label and the
+    // failure both name what was actually sent rather than the keystroke the
+    // keybind asked for.
+    let label = if is_console && gesture == PasteKeystroke::CtrlV {
+        "right-click"
+    } else {
+        gesture.label()
+    };
+    let outcome = match gesture {
         PasteKeystroke::CtrlV if is_console => {
             log::info!("detected console window, using right-click to paste");
-            send_right_click()
+            ComboOutcome { activated: send_right_click(), released: true }
         }
         PasteKeystroke::CtrlV => send_key_combo(&[VK_CONTROL], VK_V),
         PasteKeystroke::CtrlShiftV => send_key_combo(&[VK_CONTROL, VK_SHIFT], VK_V),
         PasteKeystroke::ShiftInsert => send_key_combo(&[VK_SHIFT], VK_INSERT),
     };
-    if injected {
+    if !outcome.released {
+        log::warn!("the {label} paste release was not delivered; the paste itself was");
+    }
+    if outcome.activated {
         Ok(())
     } else {
         Err(PasteFailure::Injection(format!(
-            "the {} paste keystroke was not delivered to the focused window",
-            paste_keystroke_label(keybind)
+            "the {label} paste was not delivered to the focused window"
         )))
     }
 }

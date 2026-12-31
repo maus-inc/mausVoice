@@ -99,10 +99,11 @@ describe("caption glyph geometry", () => {
   });
 
   it("keeps the cross smaller than the maximize outline, as the reference draws it", () => {
-    // The approved reference draws a close cross at about 0.22 of the cell and
-    // a maximize outline at about 0.4. Drawing all three at the box edge is what
-    // made the cluster read as three equal, unlabelled targets, so the relation
-    // between the two sizes is part of the design rather than a coincidence.
+    // The approved reference draws a close cross smaller than the maximize
+    // outline. Drawing all three at the box edge is what made the cluster read
+    // as three equal, unlabelled targets, so the relation between the two sizes
+    // is part of the design rather than a coincidence. The cross sits at the
+    // upper end of that band so the packaged close does not read as too small.
     const maximize = CAPTION_GLYPHS.maximize;
     if (maximize.kind !== "rect") throw new Error("maximize must be a rect");
     const close = numbersOf("close");

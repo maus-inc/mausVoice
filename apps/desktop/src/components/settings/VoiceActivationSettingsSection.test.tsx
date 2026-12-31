@@ -729,9 +729,15 @@ describe("VoiceActivationSettingsSection", () => {
       expect(block?.textContent).toContain("Verifying the speech model");
     });
 
-    it("shows a retry with the reason after a failed download", () => {
-      setRuntime({ modelPhase: "failed", modelError: "network down" });
+    it("focuses the retry with the reason after a failed download", () => {
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
       openDialog();
+      // The Cancel button unmounts when the transfer fails, so focus falls to
+      // the body and the alert recovers it.
+      (document.activeElement as HTMLElement | null)?.blur();
+      act(() =>
+        setRuntime({ modelPhase: "failed", modelError: "network down" }),
+      );
       const block = document.querySelector(
         '[data-voice-activation-model-phase="failed"]',
       );
@@ -743,9 +749,11 @@ describe("VoiceActivationSettingsSection", () => {
       expect(document.activeElement).toBe(action);
     });
 
-    it("shows a download action after a cancelled transfer", () => {
-      setRuntime({ modelPhase: "cancelled" });
+    it("focuses the download action after a cancelled transfer", () => {
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
       openDialog();
+      (document.activeElement as HTMLElement | null)?.blur();
+      act(() => setRuntime({ modelPhase: "cancelled" }));
       const block = document.querySelector(
         '[data-voice-activation-model-phase="cancelled"]',
       );
@@ -755,6 +763,19 @@ describe("VoiceActivationSettingsSection", () => {
         (button) => button.textContent === "Download",
       );
       expect(document.activeElement).toBe(action);
+    });
+
+    it("does not steal focus when a failed phase is already present on open", () => {
+      setRuntime({ modelPhase: "failed", modelError: "network down" });
+      openDialog();
+      const block = document.querySelector(
+        '[data-voice-activation-model-phase="failed"]',
+      );
+      const action = Array.from(block?.querySelectorAll("button") ?? []).find(
+        (button) => button.textContent === "Retry",
+      );
+      expect(action).toBeTruthy();
+      expect(document.activeElement).not.toBe(action);
     });
 
     it("keeps the transfer state when the dialog is reopened", () => {

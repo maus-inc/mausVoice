@@ -383,19 +383,38 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
 
+  it("carries a warning in the final result when streamed typing fails", async () => {
+    const strategy = new DictationStrategy();
+    setTargetState("editable");
+    routeTranscriptOutputMock.mockImplementationOnce(async () => {
+      throw new TypingDeliveryError("could not type character at position 1");
+    });
+
+    strategy.handleInterimSegment("partial words");
+    await strategy.whenIdle();
+
+    const result = await strategy.handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "partial words" }),
+    );
+
+    expect(result.postProcessWarnings).toContain(
+      "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.",
+    );
+  });
+
   it("does not re-queue a drain that failed after typing part of the text", async () => {
     const strategy = new DictationStrategy();
     setTargetState("editable");
     hasDictationBacklogMock.mockReturnValue(true);
-    const drainAttempted = deferred<void>();
     drainDictationBacklogMock.mockImplementationOnce(async () => {
-      drainAttempted.resolve();
       throw new TypingDeliveryError("could not type character at position 2");
     });
 
     strategy.handleInterimSegment("partial");
-    await drainAttempted.promise;
-    await Promise.resolve();
+    // Wait for the serial queue to settle rather than a guessed microtask
+    // count: the assertion must run after `deliverThroughBacklog` has had its
+    // chance to re-queue, or removing the early return would not fail here.
+    await strategy.whenIdle();
 
     expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
