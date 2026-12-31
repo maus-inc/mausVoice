@@ -508,7 +508,10 @@ fn send_key_combo(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> ComboOutcome {
     for modifier in modifiers.iter().rev() {
         released &= send_key_up(*modifier);
     }
-    ComboOutcome { activated, released }
+    ComboOutcome {
+        activated,
+        released,
+    }
 }
 
 fn send_paste_keys(keybind: Option<&str>) -> Result<(), PasteFailure> {
@@ -527,7 +530,10 @@ fn send_paste_keys(keybind: Option<&str>) -> Result<(), PasteFailure> {
     let outcome = match gesture {
         PasteKeystroke::CtrlV if is_console => {
             log::info!("detected console window, using right-click to paste");
-            ComboOutcome { activated: send_right_click(), released: true }
+            ComboOutcome {
+                activated: send_right_click(),
+                released: true,
+            }
         }
         PasteKeystroke::CtrlV => send_key_combo(&[VK_CONTROL], VK_V),
         PasteKeystroke::CtrlShiftV => send_key_combo(&[VK_CONTROL, VK_SHIFT], VK_V),
