@@ -193,9 +193,10 @@ describe("native window chrome", () => {
       this.skip();
     }
 
-    // A modal that is already open would swallow the trigger click below, so
-    // close it and start from the page. Its text goes to the log, because an
-    // unexpected one is worth naming rather than stepping around silently.
+    // The first launch shows a feature tour, which is a modal with no backdrop
+    // close, and its backdrop swallows the trigger click below. Walk it to its
+    // last page and dismiss it. Its text goes to the log, because an
+    // unexpected modal is worth naming rather than stepping around silently.
     const alreadyOpen = await browser.execute(
       () =>
         document.querySelector('[role="dialog"]')?.textContent?.slice(0, 120) ??
@@ -203,12 +204,20 @@ describe("native window chrome", () => {
     );
     if (alreadyOpen !== null) {
       console.log(
-        `closing a dialog that was already open: ${JSON.stringify(alreadyOpen)}`,
+        `dismissing a dialog that was already open: ${JSON.stringify(alreadyOpen)}`,
       );
-      await browser.execute(() => {
-        const backdrop = document.querySelector(".MuiBackdrop-root");
-        if (backdrop instanceof HTMLElement) backdrop.click();
-      });
+      const dialog = await browser.$('[role="dialog"]');
+      for (let page = 0; page < 6; page += 1) {
+        const dismiss = await dialog.$("button*=Got it");
+        if (await dismiss.isExisting()) {
+          await dismiss.click();
+          break;
+        }
+        const next = await dialog.$("button*=Next");
+        if (!(await next.isExisting())) break;
+        await next.click();
+        await browser.pause(300);
+      }
       await browser.waitUntil(
         async () =>
           !(await browser.execute(
