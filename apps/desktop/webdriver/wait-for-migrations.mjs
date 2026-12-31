@@ -37,27 +37,43 @@ export const waitForMigrations = async ({
   timeoutMs = TIMEOUT_MS,
   pollMs = POLL_MS,
 } = {}) => {
-  const db = new DatabaseSync(dbPath);
+  // Read-only, because the app is still running and owns the writes. A reader
+  // can still meet `SQLITE_BUSY` while a migration commits, so an unreadable
+  // poll restarts the quiet window instead of failing the run.
+  const db = new DatabaseSync(dbPath, { readOnly: true });
   const deadline = Date.now() + timeoutMs;
   let previous = null;
   let stableSince = null;
+  let lastError = null;
   try {
     for (;;) {
-      const ledger = readLedger(db);
+      let ledger = null;
+      try {
+        ledger = readLedger(db);
+        lastError = null;
+      } catch (error) {
+        lastError = error;
+        stableSince = null;
+        previous = null;
+      }
       const current = JSON.stringify(ledger);
-      if (current !== previous) {
-        previous = current;
-        stableSince = Date.now();
-      } else if (
-        ledger !== null &&
-        stableSince !== null &&
-        Date.now() - stableSince >= quietMs
-      ) {
-        return ledger;
+      if (lastError === null) {
+        if (current !== previous) {
+          previous = current;
+          stableSince = Date.now();
+        } else if (
+          ledger !== null &&
+          stableSince !== null &&
+          Date.now() - stableSince >= quietMs
+        ) {
+          return ledger;
+        }
       }
       if (Date.now() > deadline) {
+        const reason =
+          lastError === null ? describe(ledger) : `unreadable: ${lastError}`;
         throw new Error(
-          `the migration ledger did not settle in ${timeoutMs}ms: ${describe(ledger)}`,
+          `the migration ledger did not settle in ${timeoutMs}ms: ${reason}`,
         );
       }
       await new Promise((resolve) => setTimeout(resolve, pollMs));
