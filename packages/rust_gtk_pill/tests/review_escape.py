@@ -130,6 +130,28 @@ def run_pill(binary, connection, config):
                 child.kill()
 
 
+def check_exits_when_stdin_closes(binary, config):
+    """Closing stdin is how a desktop exit reaches the pill, so the real binary
+    has to follow it. `quit` and end of stream reach the same shutdown, and
+    this pins the end-of-stream route against the real binary rather than a
+    stand-in child. A pill that outlived its desktop would keep reporting to a
+    pipe nobody reads, which is the lifetime half of issue #490.
+    """
+    env = {**os.environ, "GDK_BACKEND": "x11", "XDG_CONFIG_HOME": config}
+    with subprocess.Popen(
+        [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        text=True, encoding="utf-8", env=env,
+    ) as child:
+        try:
+            first = child.stdout.readline()
+            assert first, "the pill must report on stdout before stdin closes"
+            child.stdin.close()
+            assert child.wait(timeout=5) == 0, "the pill must exit on stdin EOF"
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 if __name__ == "__main__":
     connection = display.Display()
     try:
@@ -142,5 +164,6 @@ if __name__ == "__main__":
                 '@binding-set probe { bind "Escape" { "backspace" () }; }\n'
                 'entry { -gtk-key-bindings: probe; }\n', encoding="utf-8")
             run_pill(sys.argv[1], connection, config)
+            check_exits_when_stdin_closes(sys.argv[1], config)
     finally:
         connection.close()
