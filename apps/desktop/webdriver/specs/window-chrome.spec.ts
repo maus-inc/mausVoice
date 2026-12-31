@@ -247,6 +247,84 @@ describe("native window chrome", () => {
     expect(dialogSurvived).toBe(true);
   });
 
+  /**
+   * The issue asks for the window commands to keep working while a dialog is
+   * open, not just for the bar to stay clickable. On Windows the bar draws the
+   * caption cells, so this drives the real window and reads the native rect
+   * back instead of trusting the renderer's own state.
+   *
+   * Minimize and close are not driven here. A minimized window has no rect to
+   * read back, and closing ends the session the assertions live in. Both call
+   * the same window commands as the cells, and the Rust tests in
+   * `src-tauri/src/platform` cover those handlers directly.
+   */
+  it("maximizes and restores from the bar while a dialog is open", async function (this: Mocha.Context) {
+    if (process.platform !== "win32") {
+      this.skip();
+    }
+
+    const isDialogOpen = () =>
+      browser.execute(() => document.querySelector('[role="dialog"]') !== null);
+
+    if (!(await isDialogOpen())) {
+      const trigger = await browser.$("button*=Edit profile");
+      if (!(await trigger.isExisting())) {
+        this.skip();
+      }
+      await trigger.click();
+      await browser.waitUntil(async () => isDialogOpen(), {
+        timeout: BAR_LOAD,
+        timeoutMsg: "the profile dialog did not open",
+      });
+    }
+
+    const restore = await browser.$('button[aria-label="Restore"]');
+    if (await restore.isExisting()) {
+      // A previous run left the window maximized. Start from the restored
+      // state so the assertion below measures the transition.
+      await restore.click();
+      await browser.pause(500);
+    }
+
+    const before = await browser.getWindowRect();
+    const maximize = await browser.$('button[aria-label="Maximize"]');
+    await maximize.click();
+
+    await browser.waitUntil(
+      async () => {
+        const rect = await browser.getWindowRect();
+        return rect.width > before.width || rect.height > before.height;
+      },
+      {
+        timeout: 10_000,
+        timeoutMsg: "the window did not grow when Maximize was clicked",
+      },
+    );
+
+    const maximized = await browser.getWindowRect();
+    const labelFlipped = await browser.execute(
+      () => document.querySelector('button[aria-label="Restore"]') !== null,
+    );
+    const survivedMaximize = await isDialogOpen();
+
+    await browser.$('button[aria-label="Restore"]').click();
+    await browser.waitUntil(
+      async () => {
+        const rect = await browser.getWindowRect();
+        return rect.width === before.width && rect.height === before.height;
+      },
+      {
+        timeout: 10_000,
+        timeoutMsg: "the window did not return to its size after Restore",
+      },
+    );
+
+    expect(labelFlipped).toBe(true);
+    expect(survivedMaximize).toBe(true);
+    expect(await isDialogOpen()).toBe(true);
+    expect(maximized.width).toBeGreaterThan(before.width);
+  });
+
   it("asks the Linux window manager for a frame instead of drawing one", async () => {
     if (process.platform !== "linux") {
       // Windows and macOS run the undecorated branch by config, which the
