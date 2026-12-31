@@ -92,8 +92,9 @@ largest z-index there is.
   `aria-hidden` on every one except the modal mount, so a bar that is a sibling
   of the dialog cannot stay exposed while the dialog is modal. A real fix needs
   a dialog primitive that marks only the content region inert, and that changes
-  every dialog in the app. Issue #597 tracks that work and carries the
-  acceptance criteria.
+  every dialog in the app: 41 files render a `Dialog`, and a theme-level
+  default would move the portal container for menus and popovers too.
+  Issue #597 tracks that work and carries the acceptance criteria.
 - The bar paints above every dialog. A dialog can no longer cover the window
   controls, and a maximum-height dialog is capped so it cannot hide behind the
   bar either.
