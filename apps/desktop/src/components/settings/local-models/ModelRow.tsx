@@ -34,9 +34,10 @@ import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
  * The row draws two facts around the name and one control column: a card tall
  * enough for the name over its purpose, a 30px action, and fixed comparison and
  * control columns so the scales, the state and the action sit at one x down the
- * whole catalogue. Every measurement below is read off the design board: the
- * row is 713 x 59 with a 28 x 28 mark, a 13 px name cap over a 9 px purpose cap,
- * a 30 px action pill and a corner curve that spans 21 px of the 59.
+ * whole catalogue. The board's row is 713 x 59 with a 28 x 28 mark, a 13 px
+ * name cap over a 9 px purpose cap, a 30 px action pill and a corner curve that
+ * spans 21 px of the 59. This row is 3 px taller because the card is 65 px
+ * wider, so the curve and the name carry over at the board's own ratio.
  */
 const ROW_MARK_SIZE = 28;
 const ROW_HEIGHT = 62;
