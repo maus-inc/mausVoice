@@ -119,7 +119,7 @@ jobs:
       - name: Launch once so the database and its migrations exist
         shell: bash
         run: |
-          ./apps/desktop/src-tauri/target/debug/mausVoice.exe &
+          ./apps/desktop/src-tauri/target/debug/mausVoice.exe > app-startup.log 2>&1 &
           db="$APPDATA/com.mausinc.desktop/mausvoice.db"
           for _ in $(seq 1 30); do
             if [ -f "$db" ]; then echo "database created: $db"; break; fi
@@ -130,10 +130,20 @@ jobs:
             exit 1
           }
           # The file exists before the migrations finish, so stopping the app as
-          # soon as it appears can leave the ledger half applied. Wait for it to
-          # settle, then stop the app.
-          node apps/desktop/webdriver/wait-for-migrations.mjs
+          # soon as it appears can leave the ledger half applied. The app logs
+          # `setup-complete` once it has opened, migrated and wired the window,
+          # so wait for that line, then stop it.
+          for _ in $(seq 1 60); do
+            if grep -q "startup stage=setup-complete" app-startup.log; then break; fi
+            sleep 2
+          done
+          grep -q "startup stage=setup-complete" app-startup.log || {
+            tail -40 app-startup.log
+            echo "::error::the app never logged setup-complete, so its migrations did not finish"
+            exit 1
+          }
           taskkill //IM mausVoice.exe //F || true
+          node apps/desktop/webdriver/check-migrations.mjs
       - name: Seed an onboarded profile
         shell: bash
         run: node apps/desktop/webdriver/seed-profile.mjs
