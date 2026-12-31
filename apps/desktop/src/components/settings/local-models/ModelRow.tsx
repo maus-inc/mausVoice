@@ -27,6 +27,7 @@ import type { ModelFit } from "../../../utils/model-recommendation.utils";
 import { cssTransition } from "../../../styles/motion";
 import { selectedOutlineSx } from "../../../styles/selection";
 import { visuallyHidden } from "../../../styles/a11y";
+import { formatBytes } from "../../../utils/format-bytes.utils";
 import type { LocalWhisperModel } from "../../../utils/local-transcription.utils";
 import {
   formatModelSize,
@@ -436,16 +437,20 @@ const TransferControl = ({
       ? presentation.progress
       : null;
   const percent = progress?.percent ?? null;
+  const formattedPercent =
+    percent == null
+      ? null
+      : intl.formatNumber(percent / 100, { style: "percent" });
   const model = intl.formatMessage(entry.name);
   const label =
-    percent == null
+    formattedPercent == null
       ? intl.formatMessage(
           { defaultMessage: "Download options for {model}, starting" },
           { model },
         )
       : intl.formatMessage(
-          { defaultMessage: "Download options for {model}, {percent}% done" },
-          { model, percent },
+          { defaultMessage: "Download options for {model}, {percent} done" },
+          { model, percent: formattedPercent },
         );
   const close = () => setAnchor(null);
 
@@ -482,17 +487,10 @@ const TransferControl = ({
               fontVariantNumeric: "tabular-nums",
             }}
           >
-            {percent == null ? (
-              <FormattedMessage defaultMessage="Starting" />
-            ) : (
-              `${percent}%`
-            )}
+            {formattedPercent ?? <FormattedMessage defaultMessage="Starting" />}
           </Typography>
         </ButtonBase>
       </Tooltip>
-      <Box component="span" sx={visuallyHidden} aria-live="polite">
-        {percent == null ? null : `${Math.round(percent / 10) * 10}%`}
-      </Box>
       <Menu
         anchorEl={anchor}
         open={Boolean(anchor)}
@@ -500,6 +498,17 @@ const TransferControl = ({
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
+        {progress?.totalBytes != null ? (
+          <MenuItem disabled sx={{ typography: "caption" }}>
+            <FormattedMessage
+              defaultMessage="Downloaded {done} of {total}"
+              values={{
+                done: formatBytes(progress.downloadedBytes),
+                total: formatBytes(progress.totalBytes),
+              }}
+            />
+          </MenuItem>
+        ) : null}
         <MenuItem
           onClick={() => {
             close();
@@ -914,12 +923,15 @@ const ModelRowControls = ({
         sx={{
           alignItems: "center",
           justifyContent: "flex-end",
-          width: SIZE_SLOT_WIDTH,
+          width: "auto",
+          minWidth: SIZE_SLOT_WIDTH,
+          maxWidth: 132,
           flexShrink: 0,
           color: "text.primary",
           whiteSpace: "nowrap",
           fontVariantNumeric: "tabular-nums",
           overflow: "hidden",
+          textOverflow: "ellipsis",
         }}
       >
         <Typography
@@ -1060,6 +1072,25 @@ const ModelRowContent = ({
   );
 };
 
+/**
+ * What a screen reader hears while a transfer runs, in ten percent steps so a
+ * tick of progress does not become a stream of interruptions.
+ */
+const transferAnnouncement = (
+  presentation: LocalModelPresentation,
+  intl: ReturnType<typeof useIntl>,
+): string | null => {
+  if (presentation.kind !== "downloading" && presentation.kind !== "paused") {
+    return null;
+  }
+  const percent = presentation.progress?.percent;
+  if (percent == null) {
+    return null;
+  }
+  const bucket = Math.round(percent / 10) * 10;
+  return intl.formatNumber(bucket / 100, { style: "percent" });
+};
+
 export const ModelRow = ({
   entry,
   presentation,
@@ -1090,31 +1121,38 @@ export const ModelRow = ({
   };
 
   return (
-    <Box
-      data-model-row={entry.id}
-      data-model-state={presentation.kind}
-      aria-busy={busy || undefined}
-      sx={rowFrameSx(emphasised, compact)}
-    >
-      <ModelRowContent
-        entry={entry}
-        presentation={presentation}
-        fit={fit}
-        recommended={recommended}
-        compact={compact}
-        failureOpen={failureOpen}
-        detailsId={detailsId}
-        onToggleFailure={() => setFailureOpen((value) => !value)}
-        onSelect={onSelect}
-        actions={renderActions(actionContext)}
-      />
-      <ModelFailureArea
-        presentation={presentation}
-        failure={failure}
-        id={detailsId}
-        open={failureOpen}
-        actionContext={actionContext}
-      />
-    </Box>
+    <>
+      <Box
+        data-model-row={entry.id}
+        data-model-state={presentation.kind}
+        aria-busy={busy || undefined}
+        sx={rowFrameSx(emphasised, compact)}
+      >
+        <ModelRowContent
+          entry={entry}
+          presentation={presentation}
+          fit={fit}
+          recommended={recommended}
+          compact={compact}
+          failureOpen={failureOpen}
+          detailsId={detailsId}
+          onToggleFailure={() => setFailureOpen((value) => !value)}
+          onSelect={onSelect}
+          actions={renderActions(actionContext)}
+        />
+        <ModelFailureArea
+          presentation={presentation}
+          failure={failure}
+          id={detailsId}
+          open={failureOpen}
+          actionContext={actionContext}
+        />
+      </Box>
+      {/* aria-busy defers every change inside the row, so the announcement
+          has to sit beside it rather than under it. */}
+      <Box component="span" sx={visuallyHidden} aria-live="polite">
+        {transferAnnouncement(presentation, intl)}
+      </Box>
+    </>
   );
 };

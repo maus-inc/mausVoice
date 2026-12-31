@@ -51,7 +51,7 @@ export const ModelProgressRing = ({ percent }: ModelProgressRingProps) => {
         cy={RING_SIZE / 2}
         r={RADIUS}
         fill="none"
-        stroke={theme.palette.divider}
+        stroke={theme.vars?.palette.divider ?? theme.palette.divider}
         strokeWidth={RING_STROKE}
       />
       {filled > 0 ? (

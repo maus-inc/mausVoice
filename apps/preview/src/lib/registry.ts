@@ -1265,13 +1265,13 @@ export const REGISTRY: RegistryEntry[] = [
         key: "row-gap",
         label: "Row gap",
         type: "number",
-        default: 10,
+        default: 8,
         unit: "px",
         target: {
           kind: "source",
-          file: `${D}components/settings/local-models/LocalModelManager.tsx`,
+          file: `${D}components/settings/local-models/ModelCatalogueList.tsx`,
         },
-        mapsTo: `${D}components/settings/local-models/LocalModelManager.tsx → Stack spacing 1.25 between rows`,
+        mapsTo: `${D}components/settings/local-models/ModelCatalogueList.tsx → Stack spacing 8px between rows`,
       },
       {
         key: "scale-steps",

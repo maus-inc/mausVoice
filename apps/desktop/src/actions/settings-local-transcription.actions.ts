@@ -400,6 +400,9 @@ export const selectLocalTranscriptionModel = async (
   }
 
   if (status.checked && status.valid) {
+    // A choice that needs no check still supersedes one that is still running,
+    // even when it lands on the model that was saved when that check started.
+    modelSelectionSequence += 1;
     await setPreferredTranscriptionModelSize(normalized);
     return true;
   }

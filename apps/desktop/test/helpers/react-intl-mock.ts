@@ -23,8 +23,12 @@ const useIntlMock = (): Partial<IntlShape> => {
   ) => descriptor.defaultMessage ?? "") as IntlShape["formatMessage"];
   const formatDate = ((): string => "date") as IntlShape["formatDate"];
   const formatTime = ((): string => "time") as IntlShape["formatTime"];
-  const formatNumber = ((value: number) =>
-    String(value)) as IntlShape["formatNumber"];
+  // Honour the options the way useIntl does, so a percent assertion sees the
+  // percent the user sees rather than the raw fraction.
+  const formatNumber = ((value: number, options?: Intl.NumberFormatOptions) =>
+    new Intl.NumberFormat("en", options).format(
+      value,
+    )) as IntlShape["formatNumber"];
   return {
     formatMessage,
     formatDate,

@@ -551,6 +551,34 @@ describe("selectLocalTranscriptionModel", () => {
     expect(setPreferredModel).toHaveBeenCalledWith("medium");
   });
 
+  it("keeps a checked model chosen while an earlier check is pending", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        tiny: { ...status("tiny", true, true), checked: true, valid: true },
+        base: { ...status("base", true, false), checked: false },
+      }),
+    });
+    const settle: Record<string, () => void> = {};
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) =>
+        new Promise((resolve) => {
+          settle[model] = () => resolve(status(model, true, true));
+        }),
+    );
+
+    const pending = selectLocalTranscriptionModel("base");
+    await vi.waitFor(() => expect(settle.base).toBeDefined());
+    // The user goes back to the model that was saved when the check started,
+    // which passes the saved-model comparison on its own.
+    await expect(selectLocalTranscriptionModel("tiny")).resolves.toBe(true);
+    expect(setPreferredModel).toHaveBeenLastCalledWith("tiny");
+
+    settle.base();
+    await expect(pending).resolves.toBe(false);
+    expect(setPreferredModel).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a model that is not downloaded", async () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
 

@@ -131,10 +131,10 @@ One searchable list of every local transcription model. Each row states what the
 | Element | Value |
 | --- | --- |
 | Dialog width | 795 px paper with a 40 px content inset and its 1 px border, so the row is the board's 713 |
-| Heading | \`h5\` "Models", 600 weight, search field 300 px to its right |
+| Heading | \`h5\` "Models", 600 weight, search field 258 px to its right |
 | Device row | \`caption\` facts (RAM, cores, GPU) plus the device chip and the "10 models" count |
 | Row radius | \`ROW_RADIUS: 21\`, the board's own curve on its 59 px row; 62 px tall, 1 px border |
-| Row gap | 10 px |
+| Row gap | 8 px |
 | Row padding | 14 px left and 15 px right plus the 1 px border; 8 px vertical |
 | Identity mark | 28 px family mark inset 15, 15 px before the name, which starts at 58 |
 | Identity | name 18 px 600, purpose line 13 px |
@@ -158,7 +158,7 @@ Rows crossfade their border on selection through \`cssTransition\`. The progress
 | ready, installed | status "Downloaded" | size, Delete |
 | unchecked | status "Not checked yet." | size, Delete |
 | download failed | status "Download failed" in error ink, inline Details | size, Retry |
-| check failed | fit warning after the name, failure sentence, inline Details | size, Delete, or Download when the runtime is missing |
+| check failed | fit warning after the name, failure sentence, inline Details | size, Delete, or Download again when the runtime is present |
 | empty search | "No models match" with a Clear search action | None |
 
 A row is a button only when the model can become active. Its download, pause, resume, cancel and delete actions are siblings of that button, so using them never selects the model.
@@ -167,7 +167,7 @@ A row is a button only when the model can become active. Its download, pause, re
 The select control is a native \`button\` labelled "Use {model}". Icon-only marks are \`aria-hidden\`. Each comparative column is \`role="img"\` labelled "{label}: {value} of 6. {description}", and the description says the ranking is not a benchmark. The progress ring is \`role="progressbar"\` with \`aria-valuenow\` and an \`aria-valuetext\` of the percentage. Every row action carries an accessible name that includes the model. Failure detail opens from a button with \`aria-expanded\` and \`aria-controls\`.
 
 ## Live-spec mapping
-Row radius is a local constant because it is the board's 21, wider than the shared theme's 14, and the row gap is patch-only because it comes from the manager's stack. The dialog width and every column width are local to this surface, so the row lands on the board's own measurements. The six scale steps are patch-only by design: the ranking comes from each model's documented strengths, so the scale is documentation rather than a measurement.
+Row radius is a local constant because it is the board's 21, wider than the shared theme's 14, and the row gap is patch-only because it comes from the list's stack. The dialog width and every column width are local to this surface, so the row lands on the board's own measurements. The six scale steps are patch-only by design: the ranking comes from each model's documented strengths, so the scale is documentation rather than a measurement.
 `,
   ],
   [

@@ -372,11 +372,14 @@ describe("LocalModelManager", () => {
 
     const items = await openTransferMenu(pill);
     expect(items.map((item) => item.textContent)).toEqual([
+      "Downloaded 100 B of 200 B",
       "Pause download",
       "Cancel download",
     ]);
+    // The byte line reports the transfer, so it must not read as an action.
+    expect(items[0]?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
-      items[0]?.click();
+      items[1]?.click();
     });
     expect(mocks.pause).toHaveBeenCalledWith("tiny");
   });
@@ -421,11 +424,12 @@ describe("LocalModelManager", () => {
     expect(pill).toBeDefined();
     const items = await openTransferMenu(pill);
     expect(items.map((item) => item.textContent)).toEqual([
+      "Downloaded 100 B of 200 B",
       "Resume download",
       "Cancel download",
     ]);
     await act(async () => {
-      items[0]?.click();
+      items[1]?.click();
     });
     expect(mocks.resume).toHaveBeenCalledWith("tiny");
   });
@@ -696,6 +700,28 @@ describe("LocalModelManager", () => {
     ).not.toBeNull();
   });
 
+  it("keeps the device picker when the capability read fails", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    // The picker reads the device list, not the capability summary, so a
+    // failed capability read must not take the choice away.
+    capabilities = null;
+    seed({
+      devices: [
+        { id: "cpu", name: "CPU", mode: "cpu" },
+        { id: "gpu:0", name: "NVIDIA GeForce RTX 4060", mode: "gpu" },
+      ],
+    });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("Device details unavailable");
+    expect(
+      container.querySelector('[aria-label="Processing device"]'),
+    ).not.toBeNull();
+    capabilities = { ramGb: 8, cpuCores: 4, gpus: [] };
+  });
+
   it("names the GPU and the families it does not accelerate", async () => {
     await act(async () => {
       root.unmount();
@@ -746,11 +772,12 @@ describe("LocalModelManager", () => {
     expect(pill).toBeDefined();
     const items = await openTransferMenu(pill);
     expect(items.map((item) => item.textContent)).toEqual([
+      "Downloaded 100 B of 200 B",
       "Pause download",
       "Cancel download",
     ]);
     await act(async () => {
-      items[1]?.click();
+      items[2]?.click();
     });
     expect(mocks.cancel).toHaveBeenCalledWith("tiny");
   });

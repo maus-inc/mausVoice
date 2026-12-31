@@ -6,6 +6,7 @@ import {
   Typography,
 } from "@mui/material";
 import { PackageSearch, X } from "lucide-react";
+import { useRef } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { LocalSidecarDevice } from "../../../sidecars";
 import type { HardwareSummary } from "../../../utils/model-recommendation.utils";
@@ -46,6 +47,7 @@ export const ModelCatalogueHeader = ({
   totalCount,
 }: ModelCatalogueHeaderProps) => {
   const intl = useIntl();
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   return (
     <Stack spacing={1.25} sx={{ width: "100%" }}>
@@ -76,6 +78,7 @@ export const ModelCatalogueHeader = ({
               }),
             },
             input: {
+              ref: inputRef,
               startAdornment: (
                 <InputAdornment position="start">
                   <PackageSearch
@@ -96,7 +99,12 @@ export const ModelCatalogueHeader = ({
                     aria-label={intl.formatMessage({
                       defaultMessage: "Clear search",
                     })}
-                    onClick={() => onSearchChange("")}
+                    onClick={() => {
+                      onSearchChange("");
+                      // The adornment unmounts with the query, so the focus
+                      // it held has to come back to the field.
+                      inputRef.current?.focus();
+                    }}
                   >
                     <X size={14} strokeWidth={1.9} aria-hidden="true" />
                   </IconButton>

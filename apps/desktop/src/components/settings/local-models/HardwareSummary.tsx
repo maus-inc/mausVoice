@@ -173,50 +173,6 @@ export const HardwareSummary = ({
                 </HardwareFact>
               </Stack>
             </Tooltip>
-            {devices.length > 1 ? (
-              <FormControl size="small" sx={{ flexShrink: 0 }}>
-                <Select
-                  value={device}
-                  onChange={(event) =>
-                    onDeviceChange(String(event.target.value))
-                  }
-                  disabled={devicesLoading}
-                  renderValue={(selected) => {
-                    const chosen = devices.find((item) => item.id === selected);
-                    return chosen ? deviceModeLabel(chosen) : "";
-                  }}
-                  inputProps={{
-                    "aria-label": intl.formatMessage({
-                      defaultMessage: "Processing device",
-                    }),
-                  }}
-                  sx={(theme) => ({
-                    typography: "bodySmall",
-                    color: "text.secondary",
-                    bgcolor: "transparent",
-                    "& .MuiSelect-select": {
-                      py: 0,
-                      pl: 0,
-                      pr: `${theme.spacing(2)} !important`,
-                    },
-                    "& .MuiOutlinedInput-notchedOutline": { border: 0 },
-                    "& .MuiSelect-icon": { right: 0, color: "text.secondary" },
-                    // The chip has no border of its own, so focus draws one.
-                    "&.Mui-focused .MuiSelect-select": {
-                      outline: "2px solid var(--app-focus-ring)",
-                      outlineOffset: 2,
-                      borderRadius: 0.5,
-                    },
-                  })}
-                >
-                  {devices.map((item) => (
-                    <MenuItem key={item.id} value={item.id}>
-                      {`${item.name} (${deviceModeLabel(item)})`}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            ) : null}
             {summary.gpu ? (
               <Box component="span" sx={visuallyHidden}>
                 <GpuScopeNote />
@@ -224,6 +180,51 @@ export const HardwareSummary = ({
             ) : null}
           </>
         )}
+
+        {/* The picker reads the device list, not the capability summary, so a
+            failed capability read must not take it away. */}
+        {devices.length > 1 ? (
+          <FormControl size="small" sx={{ flexShrink: 0 }}>
+            <Select
+              value={device}
+              onChange={(event) => onDeviceChange(String(event.target.value))}
+              disabled={devicesLoading}
+              renderValue={(selected) => {
+                const chosen = devices.find((item) => item.id === selected);
+                return chosen ? deviceModeLabel(chosen) : "";
+              }}
+              inputProps={{
+                "aria-label": intl.formatMessage({
+                  defaultMessage: "Processing device",
+                }),
+              }}
+              sx={(theme) => ({
+                typography: "bodySmall",
+                color: "text.secondary",
+                bgcolor: "transparent",
+                "& .MuiSelect-select": {
+                  py: 0,
+                  pl: 0,
+                  pr: `${theme.spacing(2)} !important`,
+                },
+                "& .MuiOutlinedInput-notchedOutline": { border: 0 },
+                "& .MuiSelect-icon": { right: 0, color: "text.secondary" },
+                // The chip has no border of its own, so focus draws one.
+                "&.Mui-focused .MuiSelect-select": {
+                  outline: "2px solid var(--app-focus-ring)",
+                  outlineOffset: 2,
+                  borderRadius: 0.5,
+                },
+              })}
+            >
+              {devices.map((item) => (
+                <MenuItem key={item.id} value={item.id}>
+                  {`${item.name} (${deviceModeLabel(item)})`}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        ) : null}
 
         {devicesLoading && devices.length === 0 && (
           <Typography variant="bodySmall" sx={{ color: "inherit" }}>

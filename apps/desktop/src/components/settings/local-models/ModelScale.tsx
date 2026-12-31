@@ -68,9 +68,11 @@ export const ModelScale = ({
             width: labelWidth,
             flexShrink: 0,
             color: "text.secondary",
-            whiteSpace: "nowrap",
             lineHeight: "12px",
             textAlign: "right",
+            // A translation longer than the English slot wraps inside it, so
+            // it never runs into the steps beside it.
+            overflowWrap: "anywhere",
           }}
         >
           {label}
