@@ -6,6 +6,7 @@ import {
 } from "../state/settings.state";
 import { getAppState, produceAppState, setAppState } from "../store";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
+import { resolveLocalModelPresentation } from "../utils/local-model-presentation";
 import { showErrorSnackbar } from "./app.actions";
 import {
   cancelLocalTranscriptionModelDownload,
@@ -302,7 +303,8 @@ describe("refreshLocalTranscriptionModelStatuses", () => {
 });
 
 const downloadSnapshot = (
-  status: "pending" | "running" | "paused" | "completed" | "failed",
+  status:
+    "pending" | "running" | "paused" | "completed" | "failed" | "canceled",
   overrides: Record<string, unknown> = {},
 ) => ({
   jobId: "job-1",
@@ -517,6 +519,38 @@ describe("selectLocalTranscriptionModel", () => {
     expect(setPreferredModel).not.toHaveBeenCalled();
   });
 
+  it("lets the later choice win when the earlier check finishes first", async () => {
+    seedState({
+      modelSize: "tiny",
+      statuses: statusMap({
+        tiny: status("tiny", true, true),
+        base: { ...status("base", true, false), checked: false },
+        medium: { ...status("medium", true, false), checked: false },
+      }),
+    });
+    const settle: Record<string, () => void> = {};
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) =>
+        new Promise((resolve) => {
+          settle[model] = () => resolve(status(model, true, true));
+        }),
+    );
+
+    const first = selectLocalTranscriptionModel("base");
+    await vi.waitFor(() => expect(settle.base).toBeDefined());
+    const second = selectLocalTranscriptionModel("medium");
+    await vi.waitFor(() => expect(settle.medium).toBeDefined());
+
+    // The first click answers first and must not take the selection.
+    settle.base();
+    await expect(first).resolves.toBe(false);
+    expect(setPreferredModel).not.toHaveBeenCalled();
+
+    settle.medium();
+    await expect(second).resolves.toBe(true);
+    expect(setPreferredModel).toHaveBeenCalledWith("medium");
+  });
+
   it("refuses a model that is not downloaded", async () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
 
@@ -616,6 +650,52 @@ describe("deleteLocalTranscriptionModel", () => {
     ).toMatchObject({ downloaded: true, valid: true });
     expect(manager.listModelStatuses).not.toHaveBeenCalled();
     expect(setPreferredModel).not.toHaveBeenCalled();
+  });
+
+  it("drops a retained failure along with the artifact it described", async () => {
+    seedState({
+      modelSize: "base",
+      statuses: statusMap({
+        tiny: status("tiny", true, true),
+        base: status("base", true, true),
+      }),
+    });
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.localModelManagement.modelDownloads.tiny =
+        downloadSnapshot("failed", {
+          jobId: "lost-job",
+          error: "network down",
+        }) as never;
+    });
+    manager.deleteModel.mockResolvedValue(status("tiny", false, false));
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({
+        // A model with no artifact and no failure has no error to report.
+        tiny: {
+          ...status("tiny", false, false),
+          validationError: null,
+        },
+        base: status("base", true, true),
+      }),
+    );
+
+    await deleteLocalTranscriptionModel("tiny");
+
+    const management =
+      getAppState().settings.aiTranscription.localModelManagement;
+    expect(management.modelDownloads.tiny).toBeUndefined();
+    // Nothing is left to report the row as failed, so it reads as never
+    // installed rather than showing a retry for a file that is gone.
+    expect(
+      resolveLocalModelPresentation({
+        status: management.modelStatuses.tiny,
+        download: management.modelDownloads.tiny,
+        deleting: false,
+        validating: false,
+        statusesLoaded: true,
+        active: false,
+      }),
+    ).toEqual({ kind: "not-installed" });
   });
 
   it("leaves the saved selection uninstalled when nothing else validates", async () => {
@@ -725,5 +805,33 @@ describe("cancelLocalTranscriptionModelDownload", () => {
       getAppState().settings.aiTranscription.localModelManagement.modelDownloads
         .tiny,
     ).toMatchObject({ status: "failed", error: "network down" });
+  });
+
+  it("ignores a progress report from a transfer the user already cancelled", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
+    manager.cancelModelDownload.mockResolvedValue(downloadSnapshot("canceled"));
+    let report: ((snapshot: unknown) => void) | undefined;
+    manager.downloadModel.mockImplementation(
+      ({ onProgress }: { onProgress: (snapshot: unknown) => void }) =>
+        new Promise(() => {
+          report = onProgress;
+        }),
+    );
+
+    const download = downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(1),
+    );
+    await cancelLocalTranscriptionModelDownload("tiny");
+    // The poll for the old job was already in flight when the cancel left.
+    report?.(downloadSnapshot("running", { progress: 0.9 }));
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toBeUndefined();
+    void download;
   });
 });

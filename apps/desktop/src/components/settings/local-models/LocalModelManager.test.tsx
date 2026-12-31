@@ -391,13 +391,22 @@ describe("LocalModelManager", () => {
     const pill = transferPill(container, "Whisper Tiny", "starting");
     expect(pill).toBeDefined();
     expect(pill?.textContent).toContain("Starting");
-    const arcs = Array.from(pill?.querySelectorAll("circle") ?? []).filter(
+    // A zero-length arc with a round cap paints a dot, which reads as progress
+    // that was never reported. Only the track is drawn until a fraction exists.
+    expect(pill?.querySelectorAll("circle")).toHaveLength(1);
+
+    // A real fraction draws the arc on the same track.
+    await act(async () => {
+      root.unmount();
+    });
+    seed({ downloads: { tiny: "running" }, progress: 0.42 });
+    ({ container, root } = await renderManager());
+    const running = transferPill(container, "Whisper Tiny", "42% done");
+    const arcs = Array.from(running?.querySelectorAll("circle") ?? []).filter(
       (circle) => circle.getAttribute("stroke-dasharray") !== null,
     );
     expect(arcs).toHaveLength(1);
-    expect(arcs[0].getAttribute("stroke-dasharray")?.startsWith("0 ")).toBe(
-      true,
-    );
+    expect(arcs[0].getAttribute("stroke-linecap")).toBe("round");
   });
 
   it("resumes a paused transfer", async () => {
@@ -499,6 +508,61 @@ describe("LocalModelManager", () => {
       buttonLabelled(container, "Download NVIDIA Canary 1B"),
     ).toBeUndefined();
     expect(buttonLabelled(container, "Delete NVIDIA Canary 1B")).toBeDefined();
+  });
+
+  it("prints a machine-fit warning as the row's own line", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    capabilities = { ramGb: 8, cpuCores: 4, gpus: [] };
+    ({ container, root } = await renderManager());
+
+    const lines = Array.from(container.querySelectorAll("p")).map(
+      (line) => line.textContent,
+    );
+    expect(lines).toContain("Too heavy for this device");
+    expect(lines).toContain("May be slow on this device");
+    // The blurb it replaced is not printed twice.
+    expect(
+      lines.filter((line) => line === "Too heavy for this device"),
+    ).toHaveLength(1);
+  });
+
+  it("keeps one pill on a model that will not load and offers the retry beside the error", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        tiny: status("tiny", {
+          downloaded: true,
+          checked: true,
+          valid: false,
+          validationError: "corrupt ggml header",
+        }),
+      },
+    });
+    ({ container, root } = await renderManager());
+
+    expect(container.textContent).toContain("Check failed");
+    expect(buttonLabelled(container, "Delete Whisper Tiny")).toBeDefined();
+    // The retry can never overlap the delete pill, so it does not share the
+    // fixed action column with it.
+    expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
+
+    const retry = buttonWithText(container, "Download again");
+    expect(retry).toBeDefined();
+    expect(retry?.closest(".MuiCollapse-root")?.className).toContain(
+      "MuiCollapse-hidden",
+    );
+
+    await act(async () => {
+      buttonWithText(container, "Details")?.click();
+    });
+    await act(async () => {
+      buttonWithText(container, "Download again")?.click();
+    });
+    expect(mocks.download).toHaveBeenCalledWith("tiny");
   });
 
   it("deletes an installed model from its own row", async () => {

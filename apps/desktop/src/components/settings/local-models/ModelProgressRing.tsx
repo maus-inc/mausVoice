@@ -22,7 +22,9 @@ export type ModelProgressRingProps = {
  * An unreported fraction draws an empty track, never a fixed arc. A quarter
  * arc would be indistinguishable from a real 25% report, and the pill writes
  * "Starting" beside it, so the empty ring says "no number yet" and cannot be
- * read as one.
+ * read as one. The arc is left out entirely at zero for the same reason the
+ * track has no cap: a rounded cap on a zero-length dash paints a dot, which
+ * reads as a report of a little progress that never happened.
  */
 export const ModelProgressRing = ({ percent }: ModelProgressRingProps) => {
   const theme = useTheme();
@@ -52,16 +54,18 @@ export const ModelProgressRing = ({ percent }: ModelProgressRingProps) => {
         stroke={theme.palette.divider}
         strokeWidth={RING_STROKE}
       />
-      <circle
-        cx={RING_SIZE / 2}
-        cy={RING_SIZE / 2}
-        r={RADIUS}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={RING_STROKE}
-        strokeLinecap="round"
-        strokeDasharray={`${filled} ${CIRCUMFERENCE}`}
-      />
+      {filled > 0 ? (
+        <circle
+          cx={RING_SIZE / 2}
+          cy={RING_SIZE / 2}
+          r={RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={RING_STROKE}
+          strokeLinecap="round"
+          strokeDasharray={`${filled} ${CIRCUMFERENCE}`}
+        />
+      ) : null}
     </Box>
   );
 };

@@ -47,6 +47,11 @@ const FAILURE_AUDIO_MESSAGES = [
 ];
 
 const REQUIRED_TRANSLATION_MESSAGES = [
+  // The two machine-fit warnings. Both were built as plain objects without
+  // `defineMessage`, which the extractor cannot see, so the keys left every
+  // catalog and each locale quietly printed the English sentence.
+  "may_be_slow_on_this_device",
+  "too_heavy_for_this_device",
   "could_not_activate_the_current_hotkey_please_try_again",
   "could_not_load_shortcuts",
   "does_the_shortcut_highlight_when_pressed",

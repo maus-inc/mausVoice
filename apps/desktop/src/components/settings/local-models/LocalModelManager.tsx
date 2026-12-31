@@ -74,7 +74,10 @@ const resolveDeviceSelectValue = (
  * The effect watches the two values that can change its mind rather than the
  * whole transcription slice, so a device switch or a download tick does not
  * start another scan, and the in-flight flag keeps a status read that arrives
- * mid-scan from starting a second one on top of it.
+ * mid-scan from starting a second one on top of it. That guard used to drop the
+ * arriving read instead of deferring it, which left a machine with no usable
+ * model and nothing scheduled to look again. A read that lands mid-scan now
+ * buys one more scan after the first one finishes.
  */
 const useValidModelFallback = (
   selectable: boolean,
@@ -82,19 +85,35 @@ const useValidModelFallback = (
   statuses: LocalTranscriptionModelStatusMap,
 ): void => {
   const scanInFlight = useRef(false);
+  const latest = useRef({ selectable, statusesLoaded, statuses });
+  latest.current = { selectable, statusesLoaded, statuses };
 
   useEffect(() => {
     if (!statusesLoaded || selectable || scanInFlight.current) {
       return;
     }
-    scanInFlight.current = true;
-    selectValidLocalTranscriptionFallbackModel()
-      .catch((error) => {
-        console.error("Local transcription model fallback failed", error);
-      })
-      .finally(() => {
-        scanInFlight.current = false;
-      });
+    void (async () => {
+      let scanned = statuses;
+      for (let pass = 0; pass < 2; pass += 1) {
+        scanInFlight.current = true;
+        try {
+          await selectValidLocalTranscriptionFallbackModel();
+        } catch (error) {
+          console.error("Local transcription model fallback failed", error);
+        } finally {
+          scanInFlight.current = false;
+        }
+        const next = latest.current;
+        if (
+          next.selectable ||
+          !next.statusesLoaded ||
+          next.statuses === scanned
+        ) {
+          return;
+        }
+        scanned = next.statuses;
+      }
+    })();
   }, [selectable, statusesLoaded, statuses]);
 };
 

@@ -104,6 +104,16 @@ let modelStatusRefreshGeneration = 0;
  */
 const activeDownloadAttempts = new Map<LocalWhisperModel, symbol>();
 
+/**
+ * The order in which the user asked for models, so a slow validation cannot
+ * commit over a choice made after it started.
+ *
+ * The saved model cannot answer this. Two unchecked models both read the same
+ * saved value when their requests begin, so whichever validation finished
+ * first used to win and the later click was dropped without a word.
+ */
+let modelSelectionSequence = 0;
+
 const applyModelStatusRefresh = (
   generation: number,
   update: (
@@ -317,7 +327,11 @@ export const downloadLocalTranscriptionModel = async (
       model,
       preferGpu,
       onProgress: (snapshot) => {
-        applyDownloadProgress(model, snapshot);
+        // A cancel ends ownership before its request leaves, so a report that
+        // was already in flight cannot revive the row it was cancelled from.
+        if (ownsAttempt()) {
+          applyDownloadProgress(model, snapshot);
+        }
       },
     });
 
@@ -395,6 +409,7 @@ export const selectLocalTranscriptionModel = async (
   }
 
   const selectionAtStart = state.settings.aiTranscription.modelSize;
+  const sequence = (modelSelectionSequence += 1);
   produceAppState((draft) => {
     draft.settings.aiTranscription.localModelManagement.modelSelectionValidations[
       normalized
@@ -423,6 +438,12 @@ export const selectLocalTranscriptionModel = async (
       return false;
     }
 
+    // Two rules decide this, and both must hold. The sequence keeps a choice
+    // made after this one started from being replaced by it. The saved model
+    // keeps an automatic fallback that landed mid-check from being replaced.
+    if (sequence !== modelSelectionSequence) {
+      return false;
+    }
     if (getAppState().settings.aiTranscription.modelSize !== selectionAtStart) {
       return false;
     }
@@ -531,17 +552,20 @@ export const deleteLocalTranscriptionModel = async (
     activeDownloadAttempts.delete(model);
 
     // The backend confirmed the files are gone, so the row must stop reporting
-    // them as installed even if the status refresh below fails.
+    // them as installed even if the status refresh below fails. The download
+    // snapshot goes with the artifact: a failure kept from an earlier attempt
+    // would otherwise take over the row once the status read cleared.
     produceAppState((draft) => {
-      draft.settings.aiTranscription.localModelManagement.modelStatuses[model] =
-        {
-          model,
-          downloaded: false,
-          valid: false,
-          checked: false,
-          fileBytes: null,
-          validationError: null,
-        };
+      const management = draft.settings.aiTranscription.localModelManagement;
+      management.modelStatuses[model] = {
+        model,
+        downloaded: false,
+        valid: false,
+        checked: false,
+        fileBytes: null,
+        validationError: null,
+      };
+      delete management.modelDownloads[model];
     });
 
     const activeModel = normalizeLocalWhisperModel(
@@ -605,6 +629,7 @@ export const selectValidLocalTranscriptionFallbackModel =
       return;
     }
     const selectionAtStart = state.settings.aiTranscription.modelSize;
+    const sequenceAtStart = modelSelectionSequence;
     const model = await findFirstValidLocalModel({
       statuses:
         state.settings.aiTranscription.localModelManagement.modelStatuses,
@@ -614,7 +639,11 @@ export const selectValidLocalTranscriptionFallbackModel =
     if (!model) {
       return;
     }
-    // A user choice made while validation awaited must win over the fallback.
+    // A user choice made while validation awaited must win over the fallback,
+    // whether it has committed yet or is still checking.
+    if (modelSelectionSequence !== sequenceAtStart) {
+      return;
+    }
     if (getAppState().settings.aiTranscription.modelSize !== selectionAtStart) {
       return;
     }

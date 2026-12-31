@@ -32,7 +32,7 @@ const HardwareFact = ({
       variant="bodySmall"
       sx={{
         color: "inherit",
-        whiteSpace: "nowrap",
+        overflowWrap: "anywhere",
       }}
     >
       {children}
@@ -154,17 +154,7 @@ export const HardwareSummary = ({
             >
               <Stack
                 component="span"
-                sx={{
-                  display: "inline-flex",
-                  minWidth: 0,
-                  maxWidth: 260,
-                  overflow: "hidden",
-                  "& .MuiTypography-root": {
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  },
-                }}
+                sx={{ display: "inline-flex", minWidth: 0 }}
               >
                 <HardwareFact
                   icon={
@@ -215,7 +205,7 @@ export const HardwareSummary = ({
                     "&.Mui-focused .MuiSelect-select": {
                       outline: "2px solid var(--app-focus-ring)",
                       outlineOffset: 2,
-                      borderRadius: 4,
+                      borderRadius: 0.5,
                     },
                   })}
                 >

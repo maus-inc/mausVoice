@@ -51,7 +51,12 @@ import {
 } from "@desktop/utils/keyboard.utils";
 import type { Hotkey } from "@maus-inc/types";
 import type { AppState } from "@desktop/state/app.state";
-import type { SettingsApiKey } from "@desktop/state/settings.state";
+import {
+  createEmptyLocalTranscriptionModelStatusMap,
+  type LocalTranscriptionModelStatusMap,
+  type SettingsApiKey,
+} from "@desktop/state/settings.state";
+import type { LocalWhisperModel } from "@desktop/utils/local-transcription.utils";
 import {
   HarnessGate,
   installSettingsBridge,
@@ -189,6 +194,27 @@ const INCAPABLE_STATE = (() => {
   return requested === "incapable";
 })();
 
+/**
+ * The local model catalogue, opened over the Dictation page, from
+ * `?catalogue=states`.
+ *
+ * The catalogue only exists in local mode and only inside a dialog the app's
+ * root mounts against a store flag, so the settings harness drew neither, and a
+ * row state that exists only while a transfer is part-way through a pause could
+ * not be looked at at all. This scenario seeds one row per state the catalogue
+ * can be in, on one machine, so a single frame shows whether the columns still
+ * line up when the words in them differ in length. Nothing else changes: the
+ * same components, the same bridge, the same providers.
+ *
+ * The states are the ones `resolveLocalModelPresentation` can return, and the
+ * active model is a downloaded one so the selected check is drawn too.
+ */
+const CATALOGUE_STATE = (() => {
+  return (
+    new URLSearchParams(window.location.search).get("catalogue") === "states"
+  );
+})();
+
 const HARNESS_INCAPABLE_KEY: SettingsApiKey = {
   id: "harness-claude",
   name: "Work Claude",
@@ -255,6 +281,85 @@ const seedSettings = (state: AppState): void => {
   );
   state.settings.hotkeyIds = HARNESS_HOTKEYS.map((hotkey) => hotkey.id);
   state.settings.hotkeysStatus = "success";
+  if (CATALOGUE_STATE) {
+    seedLocalCatalogue(state);
+  }
+};
+
+/**
+ * One row per state the local catalogue can be in.
+ *
+ * Written through the app's own state shape (`modelStatuses` and
+ * `modelDownloads`), so a row draws itself from the same values a real
+ * machine reports. The two failures are the two the catalogue separates: a
+ * checked model that will not load, and a runtime that cannot load it at all.
+ */
+const seedLocalCatalogue = (state: AppState): void => {
+  state.settings.aiTranscription.mode = "local";
+  state.settings.aiTranscription.modelSize = "parakeet-tdt-0.6b";
+  state.settings.aiTranscription.device = "cpu";
+  state.settings.aiTranscription.availableDevices = [
+    { id: "cpu", name: "CPU", mode: "cpu" },
+  ] as AppState["settings"]["aiTranscription"]["availableDevices"];
+  state.settings.aiTranscriptionDialogOpen = true;
+
+  const management = state.settings.aiTranscription.localModelManagement;
+  const checked = (model: LocalWhisperModel, valid: boolean) => ({
+    model,
+    downloaded: true,
+    checked: true,
+    valid,
+    fileBytes: 488_000_000,
+    validationError: valid ? null : "ggml tensor type mismatch",
+  });
+  management.modelStatusesLoaded = true;
+  management.modelStatuses = {
+    ...createEmptyLocalTranscriptionModelStatusMap(),
+    "parakeet-tdt-0.6b": checked("parakeet-tdt-0.6b", true),
+    base: {
+      model: "base",
+      downloaded: true,
+      checked: false,
+      valid: false,
+      fileBytes: 148_000_000,
+      validationError: null,
+    },
+    small: checked("small", false),
+    "canary-1b": {
+      ...checked("canary-1b", false),
+      validationError:
+        "cannot validate 'canary-1b' without a working ONNX Runtime",
+    },
+  } as LocalTranscriptionModelStatusMap;
+  management.modelDownloads = {
+    medium: {
+      jobId: "harness-medium",
+      model: "medium",
+      status: "running",
+      bytesDownloaded: 642_000_000,
+      totalBytes: 1_530_000_000,
+      progress: 0.42,
+      error: null,
+    },
+    turbo: {
+      jobId: "harness-turbo",
+      model: "turbo",
+      status: "paused",
+      bytesDownloaded: 1_030_000_000,
+      totalBytes: 1_600_000_000,
+      progress: 0.64,
+      error: null,
+    },
+    large: {
+      jobId: "harness-large",
+      model: "large",
+      status: "failed",
+      bytesDownloaded: 12_000_000,
+      totalBytes: 3_100_000_000,
+      progress: 0.01,
+      error: "The network connection was lost while reading the response.",
+    },
+  } as AppState["settings"]["aiTranscription"]["localModelManagement"]["modelDownloads"];
 };
 
 /** The routed settings panes, kept apart from the shell that frames them. */

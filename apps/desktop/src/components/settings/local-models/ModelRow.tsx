@@ -12,7 +12,13 @@ import {
 } from "@mui/material";
 import { Check, Crown, Download, Trash2, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
-import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
+import {
+  defineMessage,
+  FormattedMessage,
+  useIntl,
+  type IntlShape,
+  type MessageDescriptor,
+} from "react-intl";
 import {
   isLocalModelActionable,
   type LocalModelPresentation,
@@ -43,6 +49,8 @@ const ROW_HEIGHT = 62;
 const ROW_RADIUS = 21;
 /** The board's 13 px name cap height, which is 18 px of type. */
 const NAME_FONT_SIZE = 18;
+/** The percentage inside a transfer pill, sized to the pill's 30 px height. */
+const TRANSFER_PERCENT_FONT_SIZE = 12.5;
 const ACTION_HEIGHT = 30;
 /**
  * The state or size column. It holds the longest state the row prints,
@@ -141,6 +149,11 @@ const ModelFailureToggle = ({
       p: 0,
       ml: 0.5,
       typography: "caption",
+      // Caption line height is 23.25 px, and a button keeps it, so the
+      // disclosure would stand a third taller than the 13 px text beside it and
+      // grow the 62 px row. Matches the note line's own 1.3.
+      lineHeight: 1.3,
+      minHeight: 0,
       color: "text.secondary",
       textDecoration: "underline",
       textUnderlineOffset: "2px",
@@ -160,28 +173,32 @@ const ModelFailureMessage = ({
   message,
   id,
   open,
+  recovery,
 }: {
   message: string;
   id: string;
   open: boolean;
+  recovery: React.ReactNode;
 }) => (
   <Collapse in={open}>
-    <Typography
-      id={id}
-      component="pre"
-      variant="caption"
-      sx={{
-        m: 0,
-        mt: 0.5,
-        maxHeight: 120,
-        overflow: "auto",
-        whiteSpace: "pre-wrap",
-        overflowWrap: "anywhere",
-        color: "text.secondary",
-      }}
-    >
-      {message}
-    </Typography>
+    <Box>
+      <Typography
+        id={id}
+        component="pre"
+        variant="caption"
+        sx={{
+          m: 0,
+          maxHeight: 120,
+          overflow: "auto",
+          whiteSpace: "pre-wrap",
+          overflowWrap: "anywhere",
+          color: "text.secondary",
+        }}
+      >
+        {message}
+      </Typography>
+      {recovery}
+    </Box>
   </Collapse>
 );
 
@@ -224,12 +241,24 @@ const rowStateText = (
   }
 };
 
-const fitNote = (fit: ModelFit | null): React.ReactNode => {
-  if (fit?.level === "caution") {
-    return <FormattedMessage defaultMessage="May be slow on this device" />;
-  }
-  if (fit?.level === "discouraged") {
-    return <FormattedMessage defaultMessage="Too heavy for this device" />;
+/**
+ * The sentence a row prints when this machine is a poor fit for the model. It
+ * replaces the catalogue blurb in the same line rather than sitting behind a
+ * glyph, because it is the one fact that differs between two people reading the
+ * same list.
+ */
+const FIT_NOTE: Record<"caution" | "discouraged", MessageDescriptor> = {
+  caution: defineMessage({
+    defaultMessage: "May be slow on this device",
+  }),
+  discouraged: defineMessage({
+    defaultMessage: "Too heavy for this device",
+  }),
+};
+
+const fitNote = (fit: ModelFit | null): MessageDescriptor | null => {
+  if (fit?.level === "caution" || fit?.level === "discouraged") {
+    return FIT_NOTE[fit.level];
   }
   return null;
 };
@@ -397,7 +426,7 @@ const TransferControl = ({
           <Typography
             component="span"
             sx={{
-              fontSize: 12.5,
+              fontSize: TRANSFER_PERCENT_FONT_SIZE,
               fontWeight: 600,
               lineHeight: 1,
               fontVariantNumeric: "tabular-nums",
@@ -460,6 +489,33 @@ const transferActions = (ctx: ActionContext): React.ReactNode =>
     />
   ) : null;
 
+/**
+ * The recovery for a model that is on disk but will not load: download it
+ * again, printed beside the error it answers rather than as a second pill.
+ */
+const RecoverableDownload = ({ entry, onDownload }: ActionContext) => (
+  <Box>
+    <Button
+      size="small"
+      variant="text"
+      color="inherit"
+      onClick={() => onDownload(entry.id)}
+      sx={{
+        minWidth: 0,
+        p: 0,
+        typography: "caption",
+        color: "text.secondary",
+        textDecoration: "underline",
+        textUnderlineOffset: "2px",
+        "&:hover": { bgcolor: "transparent", color: "text.primary" },
+        ...rowFocusRingSx,
+      }}
+    >
+      <FormattedMessage defaultMessage="Download again" />
+    </Button>
+  </Box>
+);
+
 const installedActions = (ctx: ActionContext): React.ReactNode => {
   switch (ctx.presentation.kind) {
     case "not-installed":
@@ -467,14 +523,11 @@ const installedActions = (ctx: ActionContext): React.ReactNode => {
       return downloadAction(ctx);
     case "ready":
     case "unchecked":
-      return deleteAction(ctx);
     case "validation-failed":
-      return (
-        <>
-          {!ctx.presentation.runtimeUnavailable && downloadAction(ctx)}
-          {deleteAction(ctx)}
-        </>
-      );
+      // A model that is on disk and will not load keeps one pill. Retrying is
+      // the recovery that answers the failure, so it sits in the failure block
+      // beside the error instead of crowding a second pill into the column.
+      return deleteAction(ctx);
     default:
       return null;
   }
@@ -519,7 +572,7 @@ const RowBadge = ({
   children,
 }: {
   ink: string | ((theme: Theme) => string);
-  label: React.ReactNode;
+  label?: React.ReactNode;
   children: React.ReactNode;
 }) => (
   <Box
@@ -532,23 +585,31 @@ const RowBadge = ({
     }}
   >
     {children}
-    <Box component="span" sx={visuallyHidden}>
-      {label}
-    </Box>
+    {label ? (
+      <Box component="span" sx={visuallyHidden}>
+        {label}
+      </Box>
+    ) : null}
   </Box>
 );
 
+/**
+ * The name line: the model, and the glyphs that mark a fact about it. The
+ * machine-fit warning and the selected check carry a word beneath them, so
+ * their glyphs are decoration; a crown has no word anywhere, so it keeps one
+ * only a screen reader can hear.
+ */
 const ModelNameLine = ({
   name,
   recommended,
   selected,
-  note,
+  hasNote,
   fitLevel,
 }: {
   name: string;
   recommended: boolean;
   selected: boolean;
-  note: React.ReactNode;
+  hasNote: boolean;
   fitLevel: ModelFit["level"] | undefined;
 }) => (
   <Stack
@@ -579,10 +640,10 @@ const ModelNameLine = ({
         <Crown size={16} strokeWidth={1.9} aria-hidden="true" />
       </RowBadge>
     )}
-    {note && (
+    {hasNote && (
       <RowBadge
         ink={fitLevel === "discouraged" ? "error.main" : warningInk}
-        label={note}
+        label={null}
       >
         <TriangleAlert size={16} strokeWidth={1.9} aria-hidden="true" />
       </RowBadge>
@@ -607,9 +668,10 @@ const ModelNameLine = ({
 const ModelIdentity = ({
   name,
   description,
+  noteText,
   recommended,
   selected,
-  note,
+  hasNote,
   fitLevel,
   selectable,
   selectLabel,
@@ -618,39 +680,60 @@ const ModelIdentity = ({
 }: {
   name: string;
   description: string;
+  /** A fact about this machine, printed in place of the catalogue blurb. */
+  noteText: string | null;
   recommended: boolean;
   selected: boolean;
-  note: React.ReactNode;
+  hasNote: boolean;
   fitLevel: ModelFit["level"] | undefined;
   selectable: boolean;
   selectLabel: string;
   onSelect: () => void;
   trailing?: React.ReactNode;
 }) => {
+  // The machine fits fewer models than the catalogue lists, so a warning about
+  // this device outranks the blurb the catalogue repeats on every row. The
+  // description stays searchable either way.
+  const line = noteText ?? description;
   const content = (
     <Stack spacing="2px" sx={{ minWidth: 0 }}>
       <ModelNameLine
         name={name}
         recommended={recommended}
         selected={selected}
-        note={note}
+        hasNote={hasNote}
         fitLevel={fitLevel}
       />
-      <Typography
-        variant="bodySmall"
-        component="p"
-        sx={{
-          m: 0,
-          color: "text.secondary",
-          lineHeight: 1.3,
-          whiteSpace: "nowrap",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-        }}
+      <Stack
+        direction="row"
+        useFlexGap
+        spacing="6px"
+        sx={{ alignItems: "baseline", minWidth: 0 }}
       >
-        {description}
-        {trailing}
-      </Typography>
+        <Typography
+          variant="bodySmall"
+          component="p"
+          sx={{
+            m: 0,
+            minWidth: 0,
+            color: noteText ? "inherit" : "text.secondary",
+            lineHeight: 1.3,
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
+          {line}
+        </Typography>
+        {trailing ? (
+          // Flex, not the default block: a block wrapper inherits the line
+          // box and stands 23.25 px tall around a 17 px control, which is
+          // what pushed failure rows 3 px past every other row.
+          <Box sx={{ flexShrink: 0, display: "flex", alignItems: "center" }}>
+            {trailing}
+          </Box>
+        ) : null}
+      </Stack>
     </Stack>
   );
 
@@ -860,6 +943,8 @@ const ModelRowContent = ({
   const name = intl.formatMessage(entry.name);
   const failure = failureMessage(presentation);
   const showFailureToggle = Boolean(failure) && !selectable;
+  const note = fitNote(fit);
+  const noteText = note ? intl.formatMessage(note) : null;
 
   return (
     <Box
@@ -892,9 +977,10 @@ const ModelRowContent = ({
       <ModelIdentity
         name={name}
         description={intl.formatMessage(entry.description)}
+        noteText={noteText}
         recommended={recommended}
         selected={selected}
-        note={fitNote(fit)}
+        hasNote={noteText !== null}
         fitLevel={fit?.level}
         selectable={selectable}
         selectLabel={intl.formatMessage(
@@ -953,7 +1039,12 @@ export const ModelRow = ({
   };
 
   return (
-    <Box aria-busy={busy || undefined} sx={rowFrameSx(emphasised, compact)}>
+    <Box
+      data-model-row={entry.id}
+      data-model-state={presentation.kind}
+      aria-busy={busy || undefined}
+      sx={rowFrameSx(emphasised, compact)}
+    >
       <ModelRowContent
         entry={entry}
         presentation={presentation}
@@ -972,6 +1063,12 @@ export const ModelRow = ({
             message={failureMessage(presentation) ?? ""}
             id={detailsId}
             open={failureOpen}
+            recovery={
+              presentation.kind === "validation-failed" &&
+              !presentation.runtimeUnavailable ? (
+                <RecoverableDownload {...actionContext} />
+              ) : null
+            }
           />
         </Box>
       )}
