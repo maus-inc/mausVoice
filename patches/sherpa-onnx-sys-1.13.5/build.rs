@@ -726,10 +726,10 @@ fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
         Symlink(PathBuf),
     }
 
-    // Windows accepts either separator, so the digest states one form there. Every
-    // other platform leaves the path text untouched: on Unix a backslash is an
-    // ordinary character, and folding it into a separator would hash `a\b` and
-    // `a/b` alike, which are different files to the linker.
+    // Windows accepts either separator, so the digest states one form there. Unix has
+    // no text form at all: a backslash is an ordinary character there, and folding it
+    // into a separator would hash `a\b` and `a/b` alike, which are different files to
+    // the linker.
     #[cfg(not(unix))]
     fn portable(path: &Path) -> String {
         path.to_string_lossy().replace('\\', "/")
