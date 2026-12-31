@@ -30,9 +30,10 @@ import { EmptyState } from "../common/EmptyState";
 import { EmptyStateArt } from "../common/empty-state-art";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
+import { buildHistoryItems, type HistoryListItem } from "./history-items";
 import { HistoryListSkeleton } from "./HistoryListSkeleton";
+import { HistoryRowSlot } from "./HistoryRowSlot";
 import { TranscriptionsSideEffects } from "./TranscriptionsSideEffects";
-import { TranscriptionRow } from "./TranscriptRow";
 import {
   AUTO_LANGUAGE,
   type DictationLanguageCode,
@@ -105,28 +106,25 @@ const useImportDialogState = (
   };
 };
 
-const useTranscriptionDayLabels = (
-  transcriptionIds: string[],
-  transcriptionCreatedAtSignature: string,
+const useHistoryDayLabels = (
+  items: readonly HistoryListItem[],
 ): Map<string, ThreadDayGroup | null> =>
   useMemo(() => {
     const labels = new Map<string, ThreadDayGroup | null>();
     const occupied = new Set<ThreadDayGroup>();
     let previous: ThreadDayGroup | null = null;
-    const { transcriptionById } = useAppStore.getState();
-    for (const id of transcriptionIds) {
-      const row = transcriptionById[id];
-      if (!row) continue;
-      const group = threadDayGroup(row.createdAt);
+    for (const item of items) {
+      if (!item.createdAt) continue;
+      const group = threadDayGroup(item.createdAt);
       occupied.add(group);
-      labels.set(id, group !== previous ? group : null);
+      labels.set(item.id, group !== previous ? group : null);
       previous = group;
     }
     if (occupied.size < 2) {
       return new Map<string, ThreadDayGroup | null>();
     }
     return labels;
-  }, [transcriptionIds, transcriptionCreatedAtSignature]);
+  }, [items]);
 
 /**
  * Empty vs error placeholder for a zero-row History view.
@@ -222,11 +220,11 @@ const performAudioFileImport = async ({
 };
 
 const renderHistoryItem = (
-  id: string,
+  item: HistoryListItem,
   dayLabelById: Map<string, ThreadDayGroup | null>,
   intl: IntlShape,
 ) => {
-  const group = dayLabelById.get(id);
+  const group = dayLabelById.get(item.id);
   return (
     <>
       {group ? (
@@ -245,15 +243,17 @@ const renderHistoryItem = (
           {formatThreadDayGroupLabel(intl, group)}
         </Typography>
       ) : null}
-      <TranscriptionRow key={id} id={id} />
+      <HistoryRowSlot key={item.id} id={item.id} pending={item.pending} />
     </>
   );
 };
 
-const getTranscriptionCreatedAtSignature = (state: AppState): string =>
-  state.transcriptions.transcriptionIds
-    .map((id) => `${id}:${state.transcriptionById[id]?.createdAt ?? ""}`)
-    .join("|");
+const getHistoryItems = (state: AppState): HistoryListItem[] =>
+  buildHistoryItems(
+    state.transcriptions.pendingHistoryEntries,
+    state.transcriptions.transcriptionIds,
+    state.transcriptionById,
+  );
 
 const closeImportDialog = (
   isImporting: boolean,
@@ -436,9 +436,7 @@ export default function TranscriptionsPage() {
   const transcriptionStatus = useAppStore(
     (state) => state.transcriptions.status,
   );
-  const transcriptionCreatedAtSignature = useAppStore(
-    getTranscriptionCreatedAtSignature,
-  );
+  const historyItems = useAppStore(getHistoryItems);
   const defaultLanguage = useAppStore((state) => getMyDictationLanguage(state));
   const styleSelectionAvailable = useAppStore(isStyleSelectionAvailable);
   const tones = useAppStore((state) =>
@@ -457,10 +455,7 @@ export default function TranscriptionsPage() {
     setIsImporting,
   } = useImportDialogState(defaultLanguage);
 
-  const dayLabelById = useTranscriptionDayLabels(
-    transcriptionIds,
-    transcriptionCreatedAtSignature,
-  );
+  const dayLabelById = useHistoryDayLabels(historyItems);
 
   const isInitialLoading = isInitialHistoryLoading(
     transcriptionIds.length,
@@ -486,6 +481,8 @@ export default function TranscriptionsPage() {
         <ScrollListPage
           title={<FormattedMessage defaultMessage="History" />}
           subtitle={
+            // Persisted records only. A placeholder is not a save yet, so
+            // counting it would say the row landed before it did.
             <FormattedMessage
               defaultMessage="{count} {count, plural, one {transcription} other {transcriptions}}"
               values={{ count: transcriptionIds.length }}
@@ -511,9 +508,9 @@ export default function TranscriptionsPage() {
               onRetry={() => void retryHistoryLoad(() => mountedRef.current)}
             />
           }
-          items={transcriptionIds}
-          computeItemKey={(id) => id}
-          renderItem={(id) => renderHistoryItem(id, dayLabelById, intl)}
+          items={historyItems}
+          computeItemKey={(item) => item.id}
+          renderItem={(item) => renderHistoryItem(item, dayLabelById, intl)}
         />
       </Stack>
 

@@ -46,6 +46,35 @@ export const transcriptionCardSx = (
   },
 });
 
+/** The transcript clamps to this many lines, and the row reserves all of them. */
+export const TRANSCRIPT_CLAMP_LINES = 3;
+
+/** Line height the clamped transcript is set at. */
+export const TRANSCRIPT_LINE_HEIGHT = 1.36;
+
+/** Height of one placeholder line, and the gap beneath it. */
+export const TRANSCRIPT_SKELETON_BAR_HEIGHT = 15;
+export const TRANSCRIPT_SKELETON_BAR_GAP = 6;
+
+/**
+ * Height a transcript block reserves whatever its length.
+ *
+ * The incoming-save placeholder draws the clamp's three lines, so a saved row
+ * with one line would be shorter and pull every row below it up at the swap.
+ * Every card reserves the placeholder's own height, so the swap replaces bars
+ * with text in the same box and the rows below never move.
+ */
+export const TRANSCRIPT_RESERVED_HEIGHT =
+  TRANSCRIPT_CLAMP_LINES * TRANSCRIPT_SKELETON_BAR_HEIGHT +
+  (TRANSCRIPT_CLAMP_LINES - 1) * TRANSCRIPT_SKELETON_BAR_GAP;
+
+export const transcriptReserveSx: SystemStyleObject<Theme> = {
+  minHeight: TRANSCRIPT_RESERVED_HEIGHT,
+};
+
+/** Height of the footer's control lane, which its shortest row still reserves. */
+export const TRANSCRIPT_FOOTER_HEIGHT = 24;
+
 /**
  * Native details button stretched over a transcription card's plain surface.
  *

@@ -1,6 +1,7 @@
 import type { Transcription } from "@maus-inc/types";
 import dayjs from "dayjs";
 import { getTranscriptionRepo } from "../repos";
+import { registerStoredTranscription } from "../state/transcriptions.state";
 import { getAppState, produceAppState } from "../store";
 import { createId } from "../utils/id.utils";
 import { isPersistenceAllowed } from "../utils/incognito.utils";
@@ -74,13 +75,7 @@ const storeRemoteTranscription = async (
     getPendingTranscriptionDeleteIds(),
   );
   produceAppState((draft) => {
-    draft.transcriptionById[stored.transcription.id] = stored.transcription;
-    draft.transcriptions.transcriptionIds = [
-      stored.transcription.id,
-      ...draft.transcriptions.transcriptionIds.filter(
-        (id) => id !== stored.transcription.id,
-      ),
-    ];
+    registerStoredTranscription(draft, stored.transcription);
   }, lease);
   applyTranscriptionRetention(stored.evictedIds, [], lease);
 };

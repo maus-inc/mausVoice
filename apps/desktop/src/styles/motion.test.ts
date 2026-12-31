@@ -17,6 +17,7 @@ import {
   odometerRollEase,
   odometerWheelEase,
   odometerWheelSeconds,
+  pendingHistoryRevealDelayMs,
   pressScale,
   pressTransition,
   riseVariants,
@@ -117,5 +118,12 @@ describe("motion profiles", () => {
     expect([...odometerWheelEase]).toEqual([0.24, 1.34, 0.38, 1]);
     expect(odometerWheelEase[1]).toBeGreaterThan(1);
     expect(odometer.blurPx).toBe(2);
+  });
+});
+
+describe("pending History reveal delay", () => {
+  it("skips a fast save without making a slow one feel late", () => {
+    expect(pendingHistoryRevealDelayMs).toBeGreaterThan(0);
+    expect(pendingHistoryRevealDelayMs).toBeLessThanOrEqual(150);
   });
 });

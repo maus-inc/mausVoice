@@ -3,7 +3,7 @@ import { ThemeProvider } from "@mui/material";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { showSnackbar } from "../../actions/app.actions";
 import { getAppState, produceAppState, setAppState } from "../../store";
 import { INITIAL_APP_STATE } from "../../state/app.state";
@@ -19,6 +19,18 @@ const toasts = () =>
   Array.from(document.body.querySelectorAll("[data-sonner-toast]")).map(
     (node) => node.textContent?.trim() ?? "",
   );
+
+// Sonner commits its list after the act boundary on a loaded runner, so a
+// synchronous read of the DOM can see an empty list that is about to fill.
+const settleToasts = async (ready: (shown: string[]) => boolean) => {
+  for (let attempt = 0; attempt < 200 && !ready(toasts()); attempt += 1) {
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 10);
+      });
+    });
+  }
+};
 
 const mount = async () => {
   const container = document.createElement("div");
@@ -58,6 +70,10 @@ it("shows every snackbar raised in one tick, not only the last", async () => {
       showSnackbar("first message");
       showSnackbar("second message");
     });
+    await settleToasts(
+      (shown) =>
+        shown.includes("first message") && shown.includes("second message"),
+    );
     const shown = toasts();
     expect(shown).toContain("first message");
     expect(shown).toContain("second message");
@@ -78,7 +94,7 @@ it("preserves the compact-scrollable flag only for the requested notice", async 
       });
       showSnackbar("Ordinary message", { duration: Infinity });
     });
-    await vi.waitFor(() => expect(toasts()).toHaveLength(2));
+    await settleToasts((shown) => shown.length === 2);
     const notices = [...document.querySelectorAll("[data-sonner-toast]")];
     expect(
       notices
@@ -108,14 +124,8 @@ it("keeps the counter order when three are raised together", async () => {
     });
     // Sonner stacks newest first, so the order is the reverse of the queue --
     // which is how the reader sees it, and what makes "three" the top toast.
-    //
-    // Awaited rather than read synchronously: sonner renders through its own
-    // scheduler, and under a full-suite run the three toasts are occasionally
-    // still arriving at the moment the synchronous read happens, which made
-    // this the one flake in the desktop project. The assertion is the same.
-    await vi.waitFor(() => {
-      expect(toasts()).toEqual(["three", "two", "one"]);
-    });
+    await settleToasts((shown) => shown.length === 3);
+    expect(toasts()).toEqual(["three", "two", "one"]);
   } finally {
     act(() => root.unmount());
     container.remove();
