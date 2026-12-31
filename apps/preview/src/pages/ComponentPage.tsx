@@ -66,7 +66,7 @@ export const ComponentPage = () => {
   return (
     <Box
       data-preview-component={entry.id}
-      sx={{ p: { xs: 2, md: 4 }, maxWidth: 1200 }}
+      sx={{ p: { xs: 2, md: 4 }, maxWidth: 1440 }}
     >
       <Button
         component={Link}
@@ -94,7 +94,7 @@ export const ComponentPage = () => {
         </Alert>
       )}
       <Grid container spacing={3}>
-        <Grid size={{ xs: 12, lg: 7.5 }}>
+        <Grid size={{ xs: 12, lg: 9 }}>
           <Typography variant="titleSmall" sx={{ mb: 2 }}>
             States
           </Typography>
@@ -131,7 +131,7 @@ export const ComponentPage = () => {
             </Box>
           </Paper>
         </Grid>
-        <Grid size={{ xs: 12, lg: 4.5 }}>
+        <Grid size={{ xs: 12, lg: 3 }}>
           <Paper
             variant="flat"
             sx={{ p: 2.5, position: { lg: "sticky" }, top: 16 }}
