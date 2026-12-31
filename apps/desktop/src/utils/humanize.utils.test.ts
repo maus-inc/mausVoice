@@ -256,3 +256,234 @@ describe("humanizeScrub slop-word variants", () => {
     expect(humanizeScrub("1–3 sentences")).toBe("1–3 sentences");
   });
 });
+
+describe("a single-column table", () => {
+  it("is preserved verbatim instead of being scrubbed as prose", () => {
+    const table = ["| Word |", "| --- |", "| utilize |"].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+
+  it("is not read from a lone pipe, which GFM rejects as a header", () => {
+    // `|` alone carries no cell, so the block is not a table and the prose below
+    // it is scrubbed like any other text.
+    const result = humanizeScrub(["|", "| --- |", "| utilize |"].join("\n"));
+    expect(result).toContain("use");
+    expect(result).not.toContain("utilize");
+  });
+
+  it("keeps `||` as one explicitly empty cell", () => {
+    const table = ["||", "| --- |", "| utilize |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+});
+
+describe("indented code that looks like a quoted table", () => {
+  it("keeps the whole code block, including the line below the rows", () => {
+    // A four-space indent is code before it is a table, so the block stays whole and
+    // the line after the pipe rows is never scrubbed.
+    const code = [
+      "    > | A | B |",
+      "    > | --- | --- |",
+      "    unlock()",
+    ].join("\n");
+    const result = humanizeScrub(code);
+    expect(result).not.toContain("enable()");
+    expect(result).toContain("    > | --- | --- |\n    unlock()");
+  });
+});
+
+describe("a header and delimiter in different containers", () => {
+  it("is scrubbed, because the delimiter opens a blockquote of its own", () => {
+    const notATable = ["| utilize | Detail |", "> | --- | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("use");
+    expect(result).not.toContain("utilize");
+  });
+});
+
+describe("a heading that holds a pipe", () => {
+  it("is scrubbed, because a heading cannot open a table", () => {
+    const notATable = ["# utilize | Detail", "| --- | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("use | Detail");
+    expect(result).not.toContain("utilize");
+  });
+
+  it("is scrubbed inside a blockquote too", () => {
+    const notATable = ["> # utilize | Detail", "> | --- | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("use | Detail");
+  });
+
+  it("leaves a real table under the heading intact", () => {
+    const table = ["| utilize | Detail |", "| --- | --- |"].join("\n");
+    expect(humanizeScrub(`# Title\n\n${table}`)).toContain(table);
+  });
+});
+
+describe("a delimiter indented four spaces", () => {
+  it("is scrubbed, because four spaces open an indented code block", () => {
+    const notATable = ["| utilize |", "    | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("| use |");
+    expect(result).not.toContain("utilize");
+  });
+
+  it("keeps a table whose delimiter is indented three spaces", () => {
+    const table = ["| utilize |", "   | --- |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+
+  it("is scrubbed inside a blockquote too", () => {
+    // The quote marker is not indentation, so the delimiter sits four columns past the
+    // header inside the quote, where GFM draws an indented code block instead of a table.
+    const notATable = ["> | utilize |", ">     | --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).toContain("| use |");
+    expect(result).not.toContain("utilize");
+  });
+
+  it("keeps a table indented as a list item continuation", () => {
+    const table = ["- item", "    | utilize |", "    | --- |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+
+  it("keeps a table a list item opens, with an indented delimiter", () => {
+    // The list marker sets the content column, so the delimiter two columns past it
+    // continues the same block even though its raw indent is four.
+    const table = ["- | utilize |", "    | --- |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+});
+
+describe("a table body row that opens a list", () => {
+  it("ends the table, because a cell cannot hold a list", () => {
+    const result = humanizeScrub(
+      ["> | Word | Detail |", "> | --- | --- |", "> - utilize | this"].join(
+        "\n",
+      ),
+    );
+    expect(result).toContain("> | Word | Detail |");
+    expect(result).toContain("> - use | this");
+  });
+});
+
+describe("a header whose first cell starts with a non-breaking space", () => {
+  it("keeps three cells, because the character is content and not indent", () => {
+    const table = [
+      "\u00a0| utilize | Detail |",
+      "| --- | --- | --- |",
+      "| value | x | y |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+
+  it("drops the table for an ASCII space, which is spacing and not a cell", () => {
+    const table = [
+      " | utilize | Detail |",
+      "| --- | --- | --- |",
+      "| value | x | y |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain("use");
+    expect(result).not.toContain("utilize");
+  });
+});
+
+describe("a delimiter cell that starts with a non-breaking space", () => {
+  it("is scrubbed, because GFM does not accept the character as spacing", () => {
+    const notATable = ["| utilize |", "| \u00a0--- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).not.toContain(notATable);
+    expect(result).toContain("use");
+  });
+
+  it("still accepts the same delimiter surrounded by ASCII spaces", () => {
+    const table = ["| utilize |", "|  ---  |"].join("\n");
+    expect(humanizeScrub(table)).toContain(table);
+  });
+});
+
+describe("a table row with a long internal run of spaces", () => {
+  it("parses in linear time rather than backtracking on every offset", () => {
+    const row = `|${" ".repeat(40000)}| utilize |`;
+    const table = [row, "| --- | --- |", "| value | x |"].join("\n");
+    const started = Date.now();
+    expect(humanizeScrub(table)).toContain(table);
+    // The anchored end trim this replaces took about 310 ms per call at 16,000
+    // spaces and quadrupled with each doubling, so the old code needs seconds
+    // here while the index walk needs under a millisecond.
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("a header and delimiter with different cell counts", () => {
+  it("is scrubbed as prose, because GFM does not draw it as a table", () => {
+    const notATable = ["Use | utilize", "| --- |"].join("\n");
+    const result = humanizeScrub(notATable);
+    expect(result).not.toContain(notATable);
+    expect(result).toContain("Use | use");
+  });
+});
+
+describe("a table whose cell holds an escaped pipe", () => {
+  it("is preserved verbatim, because the escaped pipe is not a separator", () => {
+    const table = ["| a \\| b | c |", "| --- | --- |", "| utilize | x |"].join(
+      "\n",
+    );
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+});
+
+describe("a table inside another block", () => {
+  it("is preserved in a list item, where the marker is not a cell", () => {
+    const table = [
+      "- | utilize | Detail |",
+      "  | --- | --- |",
+      "  | value | x |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+
+  it("is preserved in a blockquote", () => {
+    const table = [
+      "> | utilize | Detail |",
+      "> | --- | --- |",
+      "> | value | x |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+
+  it("is not protected past the end of the blockquote", () => {
+    // GFM ends a quoted table at the first line that drops the marker, so an unquoted
+    // line is prose even when it holds a pipe.
+    const result = humanizeScrub(
+      "> | Word | Detail |\n> | --- | --- |\nutilize | this",
+    );
+    expect(result).toContain("> | Word | Detail |");
+    expect(result).toContain("use | this");
+  });
+
+  it("is not protected when the delimiter opens the next list item", () => {
+    // Two list items are not a table. The delimiter row carries its own marker, so it
+    // cannot continue the header's item, and the prose in both rows is scrubbed.
+    const result = humanizeScrub("- utilize | Detail\n- --- | ---");
+    expect(result).toContain("- use | Detail");
+    expect(result).toContain("- --- | ---");
+  });
+
+  it("is preserved when a quote and a list item both prefix the rows", () => {
+    const table = [
+      "> - | utilize | Detail |",
+      ">   | --- | --- |",
+      ">   | value | x |",
+    ].join("\n");
+    const result = humanizeScrub(`Before.\n\n${table}\n\nAfter.`);
+    expect(result).toContain(table);
+  });
+});

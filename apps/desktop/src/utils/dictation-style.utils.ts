@@ -166,27 +166,63 @@ export const isActivationComboHeld = (
  *
  * `liveToneId` is the style the pill names, not the raw stored selection: the
  * recording has to use what the person sees.
+ *
+ * Protection is per app. `satisfied` says this start already uses the choice,
+ * so the caller stops protecting the choice here and nowhere else. An app row
+ * that holds the choice while the pill names another style is not satisfied:
+ * the recording would use the style the person did not pick.
+ * `stale` says the marker no longer names the live selection, so it protects
+ * nothing and the caller can drop it.
  */
 export type ManualStyleStartDecision =
   | { kind: "adopt"; toneId: string }
-  | { kind: "keep"; clearExplicitChoice: boolean };
+  | { kind: "restore"; toneId: string }
+  | { kind: "keep"; satisfied: boolean; stale: boolean };
 
 export const resolveManualStyleAtStart = (args: {
   appToneId: string | null;
   activeToneIds: readonly string[];
   liveToneId: string;
   explicitToneId: string | null;
+  adoptedToneId: string | null;
 }): ManualStyleStartDecision => {
-  const { appToneId, activeToneIds, liveToneId, explicitToneId } = args;
+  const {
+    appToneId,
+    activeToneIds,
+    liveToneId,
+    explicitToneId,
+    adoptedToneId,
+  } = args;
+  // The live selection names the choice, or it names a tone an app adopted over
+  // it, which does not supersede it. Any other value is a newer pick made
+  // elsewhere, and that does.
+  // A choice naming a style the person deactivated can never be recorded: the
+  // recording uses the live selection, which no longer names it, so restoring it
+  // would write an inactive style and leave the app on whatever falls back.
+  const explicitChoiceIsActive =
+    explicitToneId !== null && activeToneIds.includes(explicitToneId);
   const explicitChoiceIsLive =
-    explicitToneId !== null && explicitToneId === liveToneId;
+    explicitChoiceIsActive &&
+    (explicitToneId === liveToneId || liveToneId === adoptedToneId);
   if (explicitChoiceIsLive) {
-    return { kind: "keep", clearExplicitChoice: appToneId === liveToneId };
+    if (explicitToneId === liveToneId) {
+      return {
+        kind: "keep",
+        satisfied: appToneId === liveToneId,
+        stale: false,
+      };
+    }
+    // The app's own style replaced the choice during an earlier start. The
+    // choice is still the newest decision for this app, so it goes back. The
+    // app already holding the choice does not settle this start: the recording
+    // uses the live selection, which is the app's style here, so the choice is
+    // restored whether or not the app's row matches it.
+    return { kind: "restore", toneId: explicitToneId };
   }
   const appToneIsUsable =
     appToneId !== null && activeToneIds.includes(appToneId);
   if (appToneIsUsable && appToneId !== liveToneId) {
     return { kind: "adopt", toneId: appToneId };
   }
-  return { kind: "keep", clearExplicitChoice: explicitToneId !== null };
+  return { kind: "keep", satisfied: false, stale: explicitToneId !== null };
 };
