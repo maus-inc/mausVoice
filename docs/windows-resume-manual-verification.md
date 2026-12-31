@@ -27,10 +27,19 @@ sidecar and the transcription binaries are the ones a user gets.
 ## The build under test
 
 The artifacts from the workflow run below, which built `54893b2ed26ab7f3184328c7c1e35c984c4c7515`,
-the head of pull request #555. That head carries every line this procedure reads, the held
-path included, so no scenario needs a workaround. Every digest below was measured from two
-downloads of this run, and the two downloads agreed. A re-run of the workflow builds
-different bytes, so hash what you download from this run and not what another run produced:
+the head of pull request #555. That head carries every log line the reading rules below
+quote, the held path included, because no log format changed after it, checked through
+`6a88ef35`. Every digest below was measured from two downloads of this run, and the two
+downloads agreed. A re-run of the workflow builds different bytes, so hash what you download
+from this run and not what another run produced.
+
+Two recovery steps did change after that build, and a build from it reports them the old
+way. `11436240` introduced the listener generation the resume step claims before it waits
+for the hook proof, so a restarted hook can be reported as failed without it. `c1440a87`
+added the check that a replacement pill survived its handoff, so a replacement that had
+already stopped can be reported `pill=ok` without it. Test a build from a head that
+contains both, and read the table as the record of the digests measured on `54893b2e`
+rather than a hash of the head you test:
 
 | | |
 | --- | --- |
