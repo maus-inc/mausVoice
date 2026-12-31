@@ -737,6 +737,10 @@ describe("VoiceActivationSettingsSection", () => {
       );
       expect(block?.textContent).toContain("network down");
       expect(block?.textContent).toContain("Retry");
+      const action = Array.from(block?.querySelectorAll("button") ?? []).find(
+        (button) => button.textContent === "Retry",
+      );
+      expect(document.activeElement).toBe(action);
     });
 
     it("shows a download action after a cancelled transfer", () => {
@@ -747,6 +751,10 @@ describe("VoiceActivationSettingsSection", () => {
       );
       expect(block?.textContent).toContain("cancelled");
       expect(block?.textContent).toContain("Download");
+      const action = Array.from(block?.querySelectorAll("button") ?? []).find(
+        (button) => button.textContent === "Download",
+      );
+      expect(document.activeElement).toBe(action);
     });
 
     it("keeps the transfer state when the dialog is reopened", () => {

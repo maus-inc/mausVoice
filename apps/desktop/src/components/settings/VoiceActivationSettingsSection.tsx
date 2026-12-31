@@ -305,8 +305,9 @@ const DownloadPhaseAlert = ({
   const actionRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // Cancelling unmounts the Cancel button, so focus would fall to the body.
-    // The alert's Download button is the stable next control for that state.
-    if (phase === "cancelled") {
+    // A failed cancel unmounts it too. The alert's Download button is the
+    // stable next control in both states.
+    if (phase === "cancelled" || phase === "failed") {
       actionRef.current?.focus();
     }
   }, [phase]);
