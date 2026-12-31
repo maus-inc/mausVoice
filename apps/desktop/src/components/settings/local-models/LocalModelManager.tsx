@@ -33,14 +33,16 @@ import {
   normalizeLocalWhisperModel,
   type LocalWhisperModel,
 } from "../../../utils/local-transcription.utils";
-import { EmptyState } from "../../common/EmptyState";
 import {
   filterModelCatalogue,
   LOCAL_MODEL_CATALOGUE,
   type LocalModelCatalogueEntry,
 } from "./model-catalogue";
+import {
+  ModelCatalogueList,
+  type ModelCatalogueItem,
+} from "./ModelCatalogueList";
 import { ModelCatalogueHeader } from "./ModelCatalogueHeader";
-import { ModelRow } from "./ModelRow";
 
 /**
  * The stored device, or the first available one when the saved id is no longer
@@ -127,50 +129,32 @@ const useModelActions = (): ModelActions => {
   return { onSelect, onDownload, onPause, onResume, onCancel, onDelete };
 };
 
-const ModelCatalogueList = ({
+const toCatalogueItems = ({
   entries,
   management,
   activeModel,
   capabilities,
   recommendedModel,
-  compact,
-  actions,
 }: {
   entries: LocalModelCatalogueEntry[];
   management: LocalTranscriptionModelManagementState;
   activeModel: LocalWhisperModel;
   capabilities: SystemCapabilities | null;
   recommendedModel: LocalWhisperModel | null;
-  compact: boolean;
-  actions: ModelActions;
-}) => (
-  <Stack
-    spacing="7px"
-    sx={{ width: "100%", minWidth: 0, px: compact ? 0 : "38px" }}
-  >
-    {entries.map((entry) => {
-      const active = entry.id === activeModel;
-      return (
-        <ModelRow
-          key={entry.id}
-          entry={entry}
-          presentation={resolveLocalModelPresentation({
-            status: management.modelStatuses[entry.id] ?? null,
-            download: management.modelDownloads[entry.id],
-            deleting: Boolean(management.modelDeletes[entry.id]),
-            validating: Boolean(management.modelSelectionValidations[entry.id]),
-            statusesLoaded: management.modelStatusesLoaded,
-            active,
-          })}
-          fit={capabilities ? getModelFit(capabilities, entry.id) : null}
-          recommended={entry.id === recommendedModel}
-          compact={compact}
-          {...actions}
-        />
-      );
-    })}
-  </Stack>
-);
+}): ModelCatalogueItem[] =>
+  entries.map((entry) => ({
+    entry,
+    presentation: resolveLocalModelPresentation({
+      status: management.modelStatuses[entry.id] ?? null,
+      download: management.modelDownloads[entry.id],
+      deleting: Boolean(management.modelDeletes[entry.id]),
+      validating: Boolean(management.modelSelectionValidations[entry.id]),
+      statusesLoaded: management.modelStatusesLoaded,
+      active: entry.id === activeModel,
+    }),
+    fit: capabilities ? getModelFit(capabilities, entry.id) : null,
+    recommended: entry.id === recommendedModel,
+  }));
 
 export type LocalModelManagerProps = {
   /** Tighter rows for the onboarding column. */
@@ -253,6 +237,10 @@ export const LocalModelManager = ({
     setSearch(value);
   }, []);
 
+  const handleClearSearch = useCallback(() => {
+    setSearch("");
+  }, []);
+
   const entries = useMemo(
     () => filterModelCatalogue(LOCAL_MODEL_CATALOGUE, search, intl),
     [search, intl],
@@ -281,33 +269,19 @@ export const LocalModelManager = ({
         loaded={management.modelStatusesLoaded}
       />
 
-      {entries.length === 0 ? (
-        <EmptyState
-          density="compact"
-          title={<FormattedMessage defaultMessage="No models match" />}
-          description={
-            <FormattedMessage
-              defaultMessage="Nothing matches {query}."
-              values={{ query: `"${search.trim()}"` }}
-            />
-          }
-          action={{
-            label: <FormattedMessage defaultMessage="Clear search" />,
-            onClick: () => setSearch(""),
-            variant: "outlined",
-          }}
-        />
-      ) : (
-        <ModelCatalogueList
-          entries={entries}
-          management={management}
-          activeModel={activeModel}
-          capabilities={capabilities}
-          recommendedModel={recommendedModel}
-          compact={compact}
-          actions={actions}
-        />
-      )}
+      <ModelCatalogueList
+        items={toCatalogueItems({
+          entries,
+          management,
+          activeModel,
+          capabilities,
+          recommendedModel,
+        })}
+        actions={actions}
+        compact={compact}
+        search={search}
+        onClearSearch={handleClearSearch}
+      />
     </Stack>
   );
 };

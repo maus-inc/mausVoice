@@ -242,7 +242,7 @@ describe("LocalModelManager", () => {
     }
     expect(container.textContent).toContain("613 MB");
     expect(container.textContent).toContain("3.1 GB");
-    expect(container.textContent).toContain("Available models");
+    expect(container.textContent).toContain("10 models");
   });
 
   it("narrows the list from the search field and restores it on clear", async () => {
@@ -498,7 +498,7 @@ describe("LocalModelManager", () => {
     expect(
       buttonLabelled(container, "Download NVIDIA Canary 1B"),
     ).toBeUndefined();
-    expect(buttonWithText(container, "Delete")).toBeDefined();
+    expect(buttonLabelled(container, "Delete NVIDIA Canary 1B")).toBeDefined();
   });
 
   it("deletes an installed model from its own row", async () => {
@@ -515,7 +515,9 @@ describe("LocalModelManager", () => {
     const row = Array.from(container.querySelectorAll("div")).find((element) =>
       element.textContent?.startsWith("Whisper Base"),
     );
-    const del = row ? buttonWithText(row as HTMLElement, "Delete") : undefined;
+    const del = row
+      ? buttonLabelled(row as HTMLElement, "Delete Whisper Base")
+      : undefined;
     expect(del).toBeDefined();
     await act(async () => {
       del?.click();

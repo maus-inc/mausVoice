@@ -13,7 +13,7 @@ import { useState } from "react";
 import { useIntl } from "react-intl";
 import { LocalSidecarDevice } from "@desktop/sidecars";
 import { dialogPaperSx } from "@desktop/styles/dialog-paper";
-import { EmptyState } from "@desktop/components/common/EmptyState";
+import { ModelCatalogueList } from "@desktop/components/settings/local-models/ModelCatalogueList";
 import {
   filterModelCatalogue,
   LOCAL_MODEL_CATALOGUE,
@@ -175,6 +175,15 @@ const PRESENTATIONS: Array<{
 
 const noop = () => {};
 
+const DEMO_ACTIONS = {
+  onSelect: noop,
+  onDownload: noop,
+  onPause: noop,
+  onResume: noop,
+  onCancel: noop,
+  onDelete: noop,
+};
+
 const RowFixture = ({
   item,
   compact = false,
@@ -225,42 +234,20 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
           matchCount={entries.length}
           totalCount={LOCAL_MODEL_CATALOGUE.length}
         />
-        <Stack spacing="7px" sx={{ px: "38px" }}>
-          {entries.length === 0 ? (
-            <EmptyState
-              density="compact"
-              title={intl.formatMessage({ defaultMessage: "No models match" })}
-              description={intl.formatMessage(
-                { defaultMessage: "Nothing matches {query}." },
-                { query: `"${search.trim()}"` },
-              )}
-              action={{
-                label: intl.formatMessage({
-                  defaultMessage: "Clear search",
-                }),
-                onClick: () => setSearch(""),
-                variant: "outlined",
-              }}
-            />
-          ) : (
-            entries.map((item) => (
-              <RowFixture
-                key={item.id}
-                compact={compact}
-                item={{
-                  label: item.id,
-                  entry: item,
-                  presentation: BOARD_ROW_PRESENTATIONS[item.id] ?? {
-                    kind: "not-installed",
-                  },
-                  fit: getModelFit(CPU_ONLY_CAPABILITIES, item.id),
-                  recommended:
-                    getRecommendedModel(CPU_ONLY_CAPABILITIES) === item.id,
-                }}
-              />
-            ))
-          )}
-        </Stack>
+        <ModelCatalogueList
+          items={entries.map((item) => ({
+            entry: item,
+            presentation: BOARD_ROW_PRESENTATIONS[item.id] ?? {
+              kind: "not-installed",
+            },
+            fit: getModelFit(CPU_ONLY_CAPABILITIES, item.id),
+            recommended: getRecommendedModel(CPU_ONLY_CAPABILITIES) === item.id,
+          }))}
+          actions={DEMO_ACTIONS}
+          compact={compact}
+          search={search}
+          onClearSearch={() => setSearch("")}
+        />
       </Stack>
       <Divider sx={{ mt: 2 }} />
       <Stack

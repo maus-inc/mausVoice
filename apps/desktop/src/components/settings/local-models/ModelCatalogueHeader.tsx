@@ -1,5 +1,11 @@
-import { Box, Stack, TextField, Typography } from "@mui/material";
-import { PackageSearch } from "lucide-react";
+import {
+  IconButton,
+  InputAdornment,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { PackageSearch, X } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { LocalSidecarDevice } from "../../../sidecars";
 import type { HardwareSummary } from "../../../utils/model-recommendation.utils";
@@ -50,52 +56,64 @@ export const ModelCatalogueHeader = ({
       >
         <Typography
           component="h3"
-          sx={{
-            flex: "1 1 auto",
-            fontSize: 28,
-            lineHeight: "34px",
-            fontWeight: 500,
-            letterSpacing: "-0.02em",
-          }}
+          variant="titleMedium"
+          sx={{ flex: "1 1 auto" }}
         >
           <FormattedMessage defaultMessage="Models" />
         </Typography>
-        <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-          <PackageSearch
-            size={20}
-            strokeWidth={1.9}
-            aria-hidden="true"
-            style={{ flexShrink: 0 }}
-          />
-          <TextField
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            size="small"
-            type="search"
-            placeholder={intl.formatMessage({
-              defaultMessage: "Search models...",
-            })}
-            slotProps={{
-              htmlInput: {
-                "aria-label": intl.formatMessage({
-                  defaultMessage: "Search models...",
-                }),
-              },
-            }}
-            sx={{
-              flex: "0 1 258px",
-              minWidth: 180,
-              "& .MuiOutlinedInput-root": {
-                borderRadius: 999,
-                height: 36,
-                fontSize: 15,
-                "& fieldset": { borderColor: "text.disabled" },
-                "&:hover fieldset": { borderColor: "text.secondary" },
-              },
-              "& .MuiInputBase-input": { px: 2 },
-            }}
-          />
-        </Stack>
+        <TextField
+          value={search}
+          onChange={(event) => onSearchChange(event.target.value)}
+          size="small"
+          type="search"
+          placeholder={intl.formatMessage({
+            defaultMessage: "Search models...",
+          })}
+          slotProps={{
+            htmlInput: {
+              "aria-label": intl.formatMessage({
+                defaultMessage: "Search models...",
+              }),
+            },
+            input: {
+              startAdornment: (
+                <InputAdornment position="start">
+                  <PackageSearch
+                    size={16}
+                    strokeWidth={1.9}
+                    aria-hidden="true"
+                  />
+                </InputAdornment>
+              ),
+              // The engine draws its own cancel glyph, which arrives in the
+              // platform's colour rather than the app's. A themed button sits
+              // in its place.
+              endAdornment: search ? (
+                <InputAdornment position="end">
+                  <IconButton
+                    size="small"
+                    edge="end"
+                    aria-label={intl.formatMessage({
+                      defaultMessage: "Clear search",
+                    })}
+                    onClick={() => onSearchChange("")}
+                  >
+                    <X size={14} strokeWidth={2} aria-hidden="true" />
+                  </IconButton>
+                </InputAdornment>
+              ) : null,
+            },
+          }}
+          sx={{
+            flex: "0 1 258px",
+            minWidth: 180,
+            "& .MuiOutlinedInput-root": { height: 36 },
+            "& input::-webkit-search-cancel-button": {
+              WebkitAppearance: "none",
+              appearance: "none",
+            },
+          }}
+        />
       </Stack>
 
       <HardwareSummaryLine
@@ -107,17 +125,19 @@ export const ModelCatalogueHeader = ({
         onDeviceChange={onDeviceChange}
         trailing={
           <Typography
-            variant="caption"
+            variant="bodySmall"
             sx={{
               color: "text.secondary",
               ml: "auto",
               pl: 1.5,
               whiteSpace: "nowrap",
-              fontSize: 13,
             }}
           >
             {matchCount === totalCount ? (
-              <FormattedMessage defaultMessage="Available models" />
+              <FormattedMessage
+                defaultMessage="{count, plural, one {# model} other {# models}}"
+                values={{ count: totalCount }}
+              />
             ) : (
               <FormattedMessage
                 defaultMessage="{matchCount} of {totalCount} models"
@@ -126,15 +146,6 @@ export const ModelCatalogueHeader = ({
             )}
           </Typography>
         }
-      />
-
-      <Box
-        aria-hidden="true"
-        sx={(theme) => ({
-          height: "1px",
-          width: "100%",
-          background: `linear-gradient(90deg, transparent, ${theme.vars.palette.divider} 28%, ${theme.vars.palette.divider} 72%, transparent)`,
-        })}
       />
     </Stack>
   );

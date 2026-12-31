@@ -77,7 +77,7 @@ const MODEL_LOOKUP: Record<LocalWhisperModel, ModelMeta> = {
   "canary-1b": {
     label: defineMessage({ defaultMessage: "NVIDIA Canary 1B (1.03 GB)" }),
     helper: defineMessage({
-      defaultMessage: "Multilingual STT + automatic punctuation & casing",
+      defaultMessage: "Multilingual, with punctuation and casing",
     }),
     category: "fast",
   },

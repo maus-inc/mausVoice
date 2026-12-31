@@ -13,7 +13,7 @@ import type { LocalSidecarDevice } from "../../../sidecars";
 import type { HardwareSummary as HardwareValues } from "../../../utils/model-recommendation.utils";
 import { visuallyHidden } from "../../../styles/a11y";
 
-const FACT_GLYPH_SIZE = 15;
+const FACT_GLYPH_SIZE = 16;
 
 const HardwareFact = ({
   icon,
@@ -31,10 +31,9 @@ const HardwareFact = ({
   >
     {icon}
     <Typography
-      variant="caption"
+      variant="bodySmall"
       sx={{
         color: "inherit",
-        fontSize: 13,
         whiteSpace: "nowrap",
         textDecoration: struck ? "line-through" : undefined,
       }}
@@ -97,27 +96,26 @@ export const HardwareSummary = ({
         useFlexGap
         sx={{
           alignItems: "center",
-          flexWrap: "nowrap",
-          overflow: "hidden",
+          flexWrap: "wrap",
           color: "text.secondary",
         }}
         aria-live="polite"
       >
         {loading && (
-          <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
+          <Typography variant="bodySmall" sx={{ color: "inherit" }}>
             <FormattedMessage defaultMessage="Reading this device..." />
           </Typography>
         )}
         {!loading && !summary && (
-          <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
+          <Typography variant="bodySmall" sx={{ color: "inherit" }}>
             <FormattedMessage defaultMessage="Device details unavailable" />
           </Typography>
         )}
         {summary && (
           <>
             <Typography
-              variant="caption"
-              sx={{ color: "inherit", fontSize: 13, whiteSpace: "nowrap" }}
+              variant="bodySmall"
+              sx={{ color: "inherit", whiteSpace: "nowrap" }}
             >
               <FormattedMessage defaultMessage="This device:" />
             </Typography>
@@ -208,8 +206,7 @@ export const HardwareSummary = ({
                     }),
                   }}
                   sx={(theme) => ({
-                    typography: "caption",
-                    fontSize: 13,
+                    typography: "bodySmall",
                     color: "text.secondary",
                     bgcolor: "transparent",
                     "& .MuiSelect-select": {
@@ -221,7 +218,7 @@ export const HardwareSummary = ({
                     "& .MuiSelect-icon": { right: 0, color: "text.secondary" },
                     // The chip has no border of its own, so focus draws one.
                     "&.Mui-focused .MuiSelect-select": {
-                      outline: `2px solid ${theme.vars.palette.primary.main}`,
+                      outline: "2px solid var(--app-focus-ring)",
                       outlineOffset: 2,
                       borderRadius: 4,
                     },
@@ -244,12 +241,12 @@ export const HardwareSummary = ({
         )}
 
         {devicesLoading && devices.length === 0 && (
-          <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
+          <Typography variant="bodySmall" sx={{ color: "inherit" }}>
             <FormattedMessage defaultMessage="Loading devices..." />
           </Typography>
         )}
         {!devicesLoading && devices.length === 0 && (
-          <Typography variant="caption" sx={{ color: "inherit", fontSize: 13 }}>
+          <Typography variant="bodySmall" sx={{ color: "inherit" }}>
             <FormattedMessage defaultMessage="Device list unavailable" />
           </Typography>
         )}

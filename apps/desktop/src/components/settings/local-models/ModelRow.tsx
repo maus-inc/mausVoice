@@ -3,6 +3,7 @@ import {
   Button,
   ButtonBase,
   Collapse,
+  IconButton,
   Menu,
   MenuItem,
   Stack,
@@ -31,41 +32,41 @@ import { ModelProgressRing } from "./ModelProgressRing";
 import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
 
 /**
- * The row draws two facts around the name and one control column, so the
- * measurements below are the board's: a pill tall enough for a 19px name over a
- * 12.5px purpose, an 18px action pill, and a fixed comparison column so the two
- * scales and the action button sit at one x down the whole catalogue.
+ * The row draws two facts around the name and one control column: a card tall
+ * enough for a 16px name over a 13px purpose, a 30px action, and fixed
+ * comparison and control columns so the scales, the state and the action sit
+ * at one x down the whole catalogue.
  */
-const ROW_MARK_SIZE = 26;
-const ROW_HEIGHT = 66;
-const ACTION_HEIGHT = 31;
+const ROW_MARK_SIZE = 22;
+const ROW_HEIGHT = 60;
+const ACTION_HEIGHT = 30;
 /**
- * The state or size column, at the width the boards give it. Every word the
- * column prints is one short label, which is what keeps the size text and the
- * action button on the board's x instead of a slot sized for the longest
- * sentence the backend could produce.
+ * The state or size column. It holds the longest state the row prints,
+ * "Downloading...", so no state word is cut short and the size keeps the same
+ * x on every row.
  */
-const SIZE_SLOT_WIDTH = 72;
+const SIZE_SLOT_WIDTH = 92;
 /**
- * One px. The board's chain from the pill's right edge is 75 pill, 1 gap, 72
- * size slot, 9 grid gap, which lands its accuracy bar at 157. A 2 px gap put
- * every comparison anchor 1 px out.
+ * The board draws the state slot a pixel from the action, which at this density
+ * reads as one crowded block rather than a label and its control. Eight is the
+ * smallest gap the rest of the app puts between the two.
  */
-const CONTROLS_GAP = 1;
-/** The board's pill width, and the width a row reserves while it has no action. */
-const ACTION_PILL_WIDTH = 75;
-/** 72 size slot + 1 gap + 75 pill, the board's control column. */
+const CONTROLS_GAP = 8;
+/** A pill's floor, and the width a row reserves while it has no action. */
+const ACTION_PILL_MIN_WIDTH = 75;
+/** Wide enough for the longest pill label, "Download again". */
+const ACTION_SLOT_WIDTH = 104;
+/** The state slot, its gap and the action, so one right edge runs down the list. */
 const CONTROLS_COLUMN_WIDTH =
-  SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_PILL_WIDTH;
+  SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_SLOT_WIDTH;
 /**
- * The two scales, measured from the board by pixel run: a 37 px "Speed" label,
- * an 8 px gap, a 36 px bar, 19 px to the next label, a 58 px "Accuracy" label,
- * its 8 px gap and its bar. The label hugs its own bar and the 19 px sits
- * between the columns, so one gap cannot serve both.
+ * The two scales. Each label is sized to its own word at the caption size and
+ * sits 8 px from its bar; the 12 px between the two columns is wider than that,
+ * so the pairs stay legible as pairs.
  */
-const SPEED_LABEL_WIDTH = 37;
-const ACCURACY_LABEL_WIDTH = 58;
-const SCALES_GAP = 19;
+const SPEED_LABEL_WIDTH = 34;
+const ACCURACY_LABEL_WIDTH = 54;
+const SCALES_GAP = 12;
 const COMPARISON_COLUMN_WIDTH =
   SPEED_LABEL_WIDTH +
   SCALE_LABEL_GAP +
@@ -75,31 +76,26 @@ const COMPARISON_COLUMN_WIDTH =
   SCALE_LABEL_GAP +
   SCALE_BAR_WIDTH;
 /**
- * Every anchor below is a distance from the pill's right edge, read off the
- * board's own pixels: a 75 px pill, a 2 px gap to the 72 px size slot, and the
- * 9 px grid gap. That chain puts the accuracy bar 157 px out,
- * its label 201, the speed bar 278 and its label 322, and the four numbers in
- * `ModelScale` add the rest. The size slot is 72 px because the board prints
- * "Downloading..." in full and truncating it would break the comparison.
+ * Every anchor below is a distance from the row's right padding: the action
+ * slot, its gap to the state slot, and the 9 px grid gap before the scales.
  */
 const COMPARISON_TRAILING_GAP = 0;
 const ROW_COLUMN_GAP = "9px";
 /** The board insets the mark 15 px and the pill 15 px from the row edge. */
-const ROW_PADDING_LEFT = "14px";
-const ROW_PADDING_RIGHT = "14px";
+const ROW_PADDING_LEFT = "12px";
+const ROW_PADDING_RIGHT = "12px";
 
 /**
  * The keyboard ring for the row's controls, drawn by the select button on the
  * identity block and by each action pill beside it. It keys on the native
  * pseudo-class so a plain button and an MUI Button draw the same ring, and it
- * draws in `text.primary` because a contained pill's `currentColor` is the ink
- * on its own fill, which is the row surface's colour once the ring sits
- * outside it.
+ * draws in the chrome accent because the ring sits outside the control, where
+ * a filled pill's `currentColor` would be the ink of its own fill.
  */
 const rowFocusRingSx = {
   "&:focus-visible": {
     outline: "2px solid",
-    outlineColor: "text.primary",
+    outlineColor: "var(--app-focus-ring)",
     outlineOffset: 2,
   },
 } as const;
@@ -108,11 +104,10 @@ const rowFocusRingSx = {
 const actionPillSx = {
   ...rowFocusRingSx,
   borderRadius: 999,
-  minWidth: ACTION_PILL_WIDTH,
+  minWidth: ACTION_PILL_MIN_WIDTH,
   px: "6px",
   height: ACTION_HEIGHT,
-  fontSize: 12.5,
-  fontWeight: 600,
+  typography: "labelSmall",
   lineHeight: 1,
   textTransform: "none",
   boxShadow: "none",
@@ -290,7 +285,7 @@ const downloadAction = ({
 }: ActionContext) => (
   <Button
     size="small"
-    variant="contained"
+    variant="outlined"
     sx={actionPillSx}
     onClick={() => onDownload(entry.id)}
     aria-label={intl.formatMessage(
@@ -302,22 +297,27 @@ const downloadAction = ({
   </Button>
 );
 
-const deleteAction = ({ entry, onDelete, intl }: ActionContext) => (
-  <Button
-    size="small"
-    variant="contained"
-    color="error"
-    sx={actionPillSx}
-    startIcon={<Trash2 size={18} strokeWidth={1.9} aria-hidden="true" />}
-    onClick={() => onDelete(entry.id)}
-    aria-label={intl.formatMessage(
-      { defaultMessage: "Delete {model}" },
-      { model: intl.formatMessage(entry.name) },
-    )}
-  >
-    <FormattedMessage defaultMessage="Delete" />
-  </Button>
-);
+const deleteAction = ({ entry, onDelete, intl }: ActionContext) => {
+  const label = intl.formatMessage(
+    { defaultMessage: "Delete {model}" },
+    { model: intl.formatMessage(entry.name) },
+  );
+  return (
+    <Tooltip title={label}>
+      <span>
+        <IconButton
+          size="small"
+          color="error"
+          aria-label={label}
+          onClick={() => onDelete(entry.id)}
+          sx={rowFocusRingSx}
+        >
+          <Trash2 size={16} strokeWidth={1.9} aria-hidden="true" />
+        </IconButton>
+      </span>
+    </Tooltip>
+  );
+};
 
 /**
  * A transfer's one control, drawn as the boards draw it: an outlined pill
@@ -369,7 +369,7 @@ const TransferControl = ({
             alignItems: "center",
             gap: "4px",
             height: ACTION_HEIGHT,
-            minWidth: ACTION_PILL_WIDTH,
+            minWidth: ACTION_PILL_MIN_WIDTH,
             px: "8px",
             borderRadius: 999,
             border: 1,
@@ -543,17 +543,17 @@ const ModelNameLine = ({
   <Stack
     direction="row"
     useFlexGap
-    sx={{ alignItems: "center", gap: "6px", flexWrap: "wrap", minWidth: 0 }}
+    sx={{ alignItems: "center", gap: "6px", flexWrap: "nowrap", minWidth: 0 }}
   >
     <Typography
       component="span"
+      variant="titleSmall"
       sx={{
-        fontSize: 19,
-        lineHeight: "23px",
-        fontWeight: 600,
-        letterSpacing: "-0.01em",
-        overflowWrap: "anywhere",
+        flex: "0 1 auto",
         minWidth: 0,
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
       }}
     >
       {name}
@@ -579,7 +579,7 @@ const ModelNameLine = ({
         ink="text.primary"
         label={<FormattedMessage defaultMessage="Selected" />}
       >
-        <Check size={18} strokeWidth={1.9} aria-hidden="true" />
+        <Check size={16} strokeWidth={1.9} aria-hidden="true" />
       </RowBadge>
     )}
   </Stack>
@@ -624,12 +624,10 @@ const ModelIdentity = ({
         fitLevel={fitLevel}
       />
       <Typography
-        variant="caption"
+        variant="bodySmall"
         component="p"
         sx={{
           m: 0,
-          fontSize: 12,
-          lineHeight: "16px",
           color: "text.secondary",
           whiteSpace: "nowrap",
           overflow: "hidden",
@@ -682,14 +680,14 @@ const ModelIdentity = ({
 const rowFrameSx = (emphasised: boolean, compact: boolean) => (t: Theme) => ({
   border: 1,
   borderColor: "divider",
-  borderRadius: 999,
+  borderRadius: `${t.shape.borderRadius}px`,
   minHeight: compact ? 0 : ROW_HEIGHT,
   containerType: "inline-size" as const,
   pl: ROW_PADDING_LEFT,
   pr: ROW_PADDING_RIGHT,
-  py: "7px",
-  transition: cssTransition("border-color"),
-  "&:hover": { borderColor: "text.disabled" },
+  py: "8px",
+  transition: cssTransition("background-color"),
+  "&:hover": { backgroundColor: "action.hover" },
   ...(emphasised ? selectedOutlineSx(t) : null),
 });
 
@@ -768,7 +766,7 @@ const ModelRowControls = ({
         spacing="4px"
         sx={{
           alignItems: "center",
-          justifyContent: showSize ? "flex-end" : "flex-start",
+          justifyContent: "flex-end",
           width: SIZE_SLOT_WIDTH,
           flexShrink: 0,
           color: "text.primary",
@@ -779,21 +777,19 @@ const ModelRowControls = ({
       >
         <Typography
           component="span"
-          sx={{
-            fontSize: 10,
-            lineHeight: 1,
-            color: "inherit",
-            minWidth: 0,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
+          variant="bodySmall"
+          sx={{ lineHeight: 1, color: "inherit", minWidth: 0 }}
         >
           {state}
         </Typography>
         {showSize && (
           <>
-            <Download size={15} strokeWidth={1.9} aria-hidden="true" />
-            <Typography component="span" sx={{ fontSize: 11.5, lineHeight: 1 }}>
+            <Download size={16} strokeWidth={1.9} aria-hidden="true" />
+            <Typography
+              component="span"
+              variant="bodySmall"
+              sx={{ lineHeight: 1 }}
+            >
               {formatModelSize(entry.size, intl)}
             </Typography>
           </>
@@ -812,7 +808,7 @@ const ModelRowControls = ({
           {actions}
         </Stack>
       ) : (
-        <Box sx={{ width: ACTION_PILL_WIDTH, flexShrink: 0 }} />
+        <Box sx={{ width: ACTION_SLOT_WIDTH, flexShrink: 0 }} />
       )}
     </Stack>
   );
