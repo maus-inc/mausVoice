@@ -300,7 +300,8 @@ correct, and any other signal is the defect the folding rule describes.
 
 It exits 0 and prints `resume log ok (N episodes)` when the log matches, and otherwise
 prints one `FAIL <rule>: ...` line per problem. The rules are the reading rules above:
-an episode that started and never reported, episode numbers with a gap, a status the
+a log that holds no episode at all when no scenario or count says zero is right, an
+episode that started and never reported, episode numbers with a gap, a status the
 coordinator never writes, `pill=ok` with no restart line before the step, a missing
 device reported without naming it before the step, a second keyboard recovery with no
 unlock re-check between the attempts, an episode that did not recover when the scenario

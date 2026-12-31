@@ -117,6 +117,55 @@ test("a summary with no start line does not count as an episode", () => {
   );
 });
 
+test("a log that holds no episode fails when no count was asked for", () => {
+  // The bare form asks "is this log good". A log that lost its lines, or a
+  // launch where the feature never ran, must not read as a pass.
+  for (const text of ["", line("lifecycle", "nothing resumed here")]) {
+    const result = checkResumeLog(parseResumeLog(text));
+
+    assert.equal(result.ok, false);
+    assert.deepEqual(
+      result.problems.map((problem) => problem.rule),
+      ["no-episodes"],
+    );
+  }
+});
+
+test("a log that holds no episode passes when zero is the expectation", () => {
+  // `no-sleep` proves a display blink starts no episode, so it asks for zero.
+  const result = checkResumeLog(
+    parseResumeLog(line("lifecycle", "nothing resumed here")),
+    { expectedEpisodes: 0 },
+  );
+
+  assert.equal(result.ok, true, JSON.stringify(result.problems));
+});
+
+test("the log grammar the script documents parses as one episode", () => {
+  // The header comment is what a reader builds a fixture from, and it once put
+  // the signal list before `starting`, which parses to zero episodes.
+  const source = readFileSync(
+    fileURLToPath(new URL("../verify/check-resume-log.mjs", import.meta.url)),
+    "utf8",
+  );
+  const documented = source
+    .split("\n")
+    .filter((text) => text.startsWith("//   lifecycle: "))
+    .map((text) => line("lifecycle", text.slice("//   ".length)));
+
+  assert.ok(documented.length >= 5, "the header comment lost its log grammar");
+  const parsed = parseResumeLog(documented.join("\n"));
+
+  assert.equal(parsed.episodes.length, 1);
+  assert.equal(parsed.episodes[0].steps.length, 3);
+  assert.equal(parsed.episodes[0].summary.status, "recovered");
+  assert.deepEqual(
+    parsed.outside,
+    [],
+    "a documented line belongs to no episode, so the comment and the parser disagree",
+  );
+});
+
 test("episode numbers have to run from one without gaps", () => {
   const text = [episode({ number: 1 }), episode({ number: 3 })].join("\n");
 

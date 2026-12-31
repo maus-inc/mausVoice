@@ -8,7 +8,7 @@
 // The log grammar it reads, all of it written by `platform/resume.rs` and
 // `pill_process.rs`:
 //
-//   lifecycle: resume episode 1 (apm_resume,display_on) starting
+//   lifecycle: resume episode 1 starting (apm_resume,display_on)
 //   lifecycle: keyboard recovered in 640ms: restarted, health healthy_grab
 //   lifecycle: audio skipped: no capture stream is held
 //   lifecycle: pill did not recover in 12ms: ...
@@ -369,6 +369,16 @@ const deviceAfterEpisodeProblems = (afterEpisodes, expected) => {
 
 const logProblems = (episodes, expectedEpisodes) => {
   const problems = [];
+  // A log that holds no episode proves nothing about the recovery, and a caller
+  // who gave no count asked this checker whether the log is good. Only an
+  // explicit zero, which is what the `no-sleep` scenario names, makes it right.
+  if (episodes.length === 0 && expectedEpisodes === undefined) {
+    problems.push({
+      rule: "no-episodes",
+      message:
+        "no resume episode was found, so this log shows no recovery at all: pass --scenario or --expect-episodes when zero episodes is the expected outcome",
+    });
+  }
   const numbers = episodes.map((episode) => episode.number);
   const dense = numbers.every((number, index) => number === index + 1);
 
