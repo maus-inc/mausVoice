@@ -36,6 +36,14 @@ For UI copy, author a meaningful English `defaultMessage`, then run `pnpm --filt
 
 Run `pnpm --filter desktop test:unit` for source tests and `pnpm --filter desktop lint` for Prettier/Oxlint. Add tests near pure utilities/repos; use integration tests only when the real provider boundary is the behavior under test.
 
+## Incoming History rows
+
+A dictation that has been delivered but not yet written is a pending History entry, not a transcription record. `state/transcriptions.state.ts` owns `pendingHistoryEntries`, and `persistStoredRow` in `actions/transcribe.actions.ts` registers one just before the audio snapshot and the row write. It drops the entry in the same store write that adds the id to `transcriptionIds`, and a failed or abandoned write removes it in `finally`, so a placeholder cannot outlive the save it describes.
+
+Pending entries never enter `transcriptionById` or `transcriptionIds`. The History subtitle counts persisted records only, and the retention window ignores placeholders. `components/transcriptions/history-items.ts` merges both lists by `createdAt` for the two History surfaces, which is why a slow older write appears below a row that already landed. A local-data clear drops the entries with the rows they were waiting to become.
+
+`PendingHistoryRow` is decoration. It reserves the card footprint, reveals after `pendingHistoryRevealDelayMs`, and is hidden from assistive technology. `PendingHistoryAnnouncer` holds the status text, and it stays mounted when no save is running because a live region only announces text that changes after it exists.
+
 ## Navigation and saved-audio warming
 
 `utils/route-prefetch.ts` owns the dashboard module loaders shared by React Router's `lazy` routes and sidebar intent handlers. `hooks/intent-warmup.hooks.ts` runs the intent timer before warming a hovered or focused surface.

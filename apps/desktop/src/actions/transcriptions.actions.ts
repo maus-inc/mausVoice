@@ -29,6 +29,7 @@ import {
   beginRetranscribe,
   clearRetranscribeSuccess,
   finishRetranscribe,
+  registerStoredTranscription,
   isRetranscribingId,
   RETRANSCRIPTION_SUCCESS_VISIBLE_MS,
 } from "../state/transcriptions.state";
@@ -1726,15 +1727,11 @@ const recordSessionRowForImport = (
   // present only when the write actually ran.
   withLocalDataWriteSync((lease) => {
     markTranscriptionSessionOnly(memoryRecord.id);
+    // The History page and the recent list render from transcriptionIds, so
+    // a record written only by id would be invisible and the session-
+    // availability wording would point at a row the user cannot find.
     produceAppState((draft) => {
-      draft.transcriptionById[memoryRecord.id] = memoryRecord;
-      // The History page and the recent list render from transcriptionIds,
-      // so a record written only by id is invisible and the session-
-      // availability wording would point at a row the user cannot find.
-      draft.transcriptions.transcriptionIds = [
-        memoryRecord.id,
-        ...draft.transcriptions.transcriptionIds,
-      ];
+      registerStoredTranscription(draft, memoryRecord);
     }, lease);
     memoryRowRecorded = true;
   });
