@@ -541,7 +541,7 @@ describe("LocalModelManager", () => {
   it("reports the real hardware and hides a device picker with one device", () => {
     expect(container.textContent).toContain("8 GB RAM");
     expect(container.textContent).toContain("4 cores");
-    expect(container.textContent).toContain("No compatible GPU");
+    expect(container.textContent).toContain("No GPU");
     // One device is not a choice, so the picker stays out of the line.
     expect(
       container.querySelector('[aria-label="Processing device"]'),
@@ -637,7 +637,7 @@ describe("LocalModelManager", () => {
         ],
       });
     });
-    expect(container.textContent).toContain("No compatible GPU");
+    expect(container.textContent).toContain("No GPU");
     expect(container.textContent).not.toContain("Device list unavailable");
   });
 

@@ -178,7 +178,7 @@ export const HardwareSummary = ({
                   {summary.gpu ? (
                     summary.gpu.name
                   ) : (
-                    <FormattedMessage defaultMessage="No compatible GPU" />
+                    <FormattedMessage defaultMessage="No GPU" />
                   )}
                 </HardwareFact>
               </Stack>

@@ -8,6 +8,7 @@ const SCALE_STEPS = 6;
 /** One step, and the gap between steps, exactly as the board draws them. */
 const STEP_WIDTH = 4.5;
 const STEP_GAP = 1.8;
+const STEP_HEIGHT = 10;
 export const SCALE_BAR_WIDTH =
   SCALE_STEPS * STEP_WIDTH + (SCALE_STEPS - 1) * STEP_GAP;
 
@@ -78,14 +79,14 @@ export const ModelScale = ({
           direction="row"
           spacing={`${STEP_GAP}px`}
           aria-hidden="true"
-          sx={{ alignItems: "center", height: 12 }}
+          sx={{ alignItems: "center", height: STEP_HEIGHT }}
         >
           {Array.from({ length: SCALE_STEPS }, (_, index) => (
             <Box
               key={index}
               sx={{
                 width: STEP_WIDTH,
-                height: 12,
+                height: STEP_HEIGHT,
                 borderRadius: 0.5,
                 bgcolor: index < value ? "text.primary" : "divider",
               }}
