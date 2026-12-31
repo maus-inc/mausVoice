@@ -45,18 +45,19 @@ is not.
 The substitute runs on every head before a push:
 
 ```bash
-node_modules/.bin/fallow audit --gate new-only \
-  --base da9e70530faef6b1d96d5a988f311d48b220c3cc
+node_modules/.bin/fallow audit --gate new-only --base <base-tip>
 ```
 
-The base must be the pull request's base tip. `--base` compares against
-the merge base of that ref, so an older ref pulls in work already merged
-to the base branch and counts it as introduced, which can fail the gate on
-code this branch never wrote. An earlier revision of this record quoted
-`a5bb393f`, 94 commits behind the base, so its result answered a narrower
-question.
+The base must be the pull request's base tip, and the result below records the
+tip it was taken at. `--base` compares against the merge base of that ref, so an
+older ref widens the audit: it includes work already merged into the base branch
+after that ref and counts it as introduced, which can fail the gate on code this
+branch never wrote. An earlier revision of this record quoted `a5bb393f`, 50
+commits behind the base tip, and the audit then compared 120 changed files
+instead of this branch's 51, so its result answered a broader question than the
+one the gate asks.
 
-Its result with the base above is `verdict: pass`, `audit-verdict: pass`,
+Its result with `--base da9e70530faef6b1d96d5a988f311d48b220c3cc` is `verdict: pass`, `audit-verdict: pass`,
 with `dead_code_introduced 0`, `complexity_introduced 0`,
 `duplication_introduced 0`, `styling_introduced 0` and
 `diff_risk_introduced 0`. The run before this branch's last two fixes
