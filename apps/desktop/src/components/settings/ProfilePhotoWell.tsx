@@ -152,9 +152,7 @@ export const ProfilePhotoWell = ({
           type="button"
           onClick={pickFile}
           disabled={saving}
-          aria-label={intl.formatMessage({
-            defaultMessage: "Change profile photo",
-          })}
+          aria-label={intl.formatMessage({ defaultMessage: "Change photo" })}
           sx={{
             display: "block",
             p: 0,

@@ -256,4 +256,37 @@ describe("AudioDialog", () => {
       getUser.mockRestore();
     }
   });
+
+  it("offers one control named Close and names itself from the title alone", () => {
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.settings.audioDialogOpen = true;
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      act(() =>
+        root.render(
+          createElement(
+            IntlProvider,
+            { locale: "en", messages: en },
+            createElement(AudioDialog),
+          ),
+        ),
+      );
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      const closeControls = [...dialog.querySelectorAll("button")].filter(
+        (node) =>
+          (node.getAttribute("aria-label") ?? node.textContent ?? "").trim() ===
+          "Close",
+      );
+      expect(closeControls).toHaveLength(1);
+      const titleId = dialog.getAttribute("aria-labelledby")!;
+      expect(document.getElementById(titleId)?.textContent).toBe("Audio");
+    } finally {
+      act(() => root.unmount());
+      container.remove();
+    }
+  });
 });

@@ -4,6 +4,7 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
+  DialogTitle,
   Switch,
 } from "@mui/material";
 import { ChangeEvent, useId } from "react";
@@ -16,10 +17,7 @@ import {
 import { produceAppState, useAppStore } from "../../store";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { getMyUser } from "../../utils/user.utils";
-import {
-  DialogTitleWithClose,
-  useDialogTitleId,
-} from "../common/DialogTitleWithClose";
+import { useDialogTitleId } from "../common/DialogTitleWithClose";
 import { SettingSection } from "../common/SettingSection";
 import { SettingSlider } from "../common/SettingSlider";
 import {
@@ -110,9 +108,9 @@ export const AudioDialog = () => {
         },
       }}
     >
-      <DialogTitleWithClose onClose={handleClose} titleId={titleId}>
+      <DialogTitle id={titleId}>
         <FormattedMessage defaultMessage="Audio" />
-      </DialogTitleWithClose>
+      </DialogTitle>
       <DialogContent
         role="group"
         aria-labelledby={titleId}
