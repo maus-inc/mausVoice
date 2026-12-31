@@ -627,10 +627,7 @@ export class DictationStrategy extends BaseStrategy {
       transcript: transcript,
       sanitizedTranscript,
       postProcessMetadata: {},
-      // Simulated typing failed partway through a streamed take. The characters
-      // that landed are not typed again, so the field can be missing the tail
-      // and the person needs to know to check it. Resolved here so the warning
-      // follows the active locale.
+      // Resolved at finalization so the warning follows the active locale.
       postProcessWarnings: this.streamedTypingFailed
         ? [
             getIntl().formatMessage({
