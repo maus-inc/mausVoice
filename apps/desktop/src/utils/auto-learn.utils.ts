@@ -23,7 +23,7 @@ const MAX_EDIT_TOKENS = 8;
 // tokens. Array.from splits on code points rather than UTF-16 code units, so a
 // supplementary-plane letter is never split into surrogates that each look like
 // an edge character.
-const TOKEN_EDGE_CHARACTER = /[^\p{L}\p{N}'’-]/u;
+const TOKEN_EDGE_CHARACTER = /[^\p{L}\p{M}\p{N}'’-]/u;
 const POSSESSIVE_SUFFIX_PATTERN = /['’]s$/iu;
 const UPPERCASE_LETTER_PATTERN = /^\p{Lu}/u;
 const LETTER_PATTERN = /\p{L}/u;
@@ -520,15 +520,37 @@ export const computeRemovedTokens = (
   return computeAddedTokens(from, to);
 };
 
+// Combining marks are stripped before the lookup, so a decomposed "A\u0301"
+// reads as "a" and stays out of the dictionary. The floor below counts base
+// letters for the same reason: the mark must not lift a single letter over it.
+const COMBINING_MARK_PATTERN = /\p{M}+/gu;
+const baseForm = (word: string): string =>
+  word.normalize("NFD").replace(COMBINING_MARK_PATTERN, "");
+
+// The stop list carries precomposed entries such as "señor", and the lookup
+// key has its marks stripped, so the entries need the same treatment or the
+// accented ones never match a typed "Señor".
+const COMMON_WORD_BASES = new Set(
+  Array.from(COMMON_WORDS, (word) => baseForm(word).toLowerCase()),
+);
+
 const isCommonWord = (word: string): boolean =>
-  COMMON_WORDS.has(word.toLowerCase());
+  COMMON_WORD_BASES.has(baseForm(word).toLowerCase());
+
+const baseLetterCount = (token: string): number =>
+  Array.from(baseForm(token)).filter((character) =>
+    LETTER_PATTERN.test(character),
+  ).length;
 
 const isLearnableProperNoun = (token: string): boolean => {
   if (!LETTER_PATTERN.test(token)) {
     return false;
   }
 
-  if (token.length < MIN_TERM_LENGTH || token.length > MAX_TERM_LENGTH) {
+  if (
+    baseLetterCount(token) < MIN_TERM_LENGTH ||
+    token.length > MAX_TERM_LENGTH
+  ) {
     return false;
   }
 
@@ -541,6 +563,9 @@ const isLearnableProperNoun = (token: string): boolean => {
   return UPPERCASE_LETTER_PATTERN.test(token);
 };
 
+const glossaryKey = (term: string): string =>
+  term.normalize("NFC").toLowerCase();
+
 /**
  * Filters candidate tokens down to the learnable proper nouns, skipping
  * existing dictionary terms and duplicates, capped at MAX_LEARNED_TERMS.
@@ -549,8 +574,11 @@ export const collectLearnableTerms = (
   candidates: string[],
   existingTerms: string[],
 ): string[] => {
+  // Compared in NFC, because a decomposed spelling of a term the glossary
+  // already holds (`Jose` plus a combining accent) is the same word and must
+  // not be learned a second time.
   const existing = new Set(
-    existingTerms.map((term) => term.trim().toLowerCase()).filter(Boolean),
+    existingTerms.map((term) => glossaryKey(term.trim())).filter(Boolean),
   );
 
   const learnedTerms: string[] = [];
@@ -565,7 +593,7 @@ export const collectLearnableTerms = (
       continue;
     }
 
-    const lower = token.toLowerCase();
+    const lower = glossaryKey(token);
     if (existing.has(lower) || seen.has(lower)) {
       continue;
     }

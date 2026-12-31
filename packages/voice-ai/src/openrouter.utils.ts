@@ -23,6 +23,7 @@ import {
   isOpenAIOReasoningModel,
   openaiCompatibleStreamChat,
 } from "./openai.utils";
+import { probeCredentialStatus } from "./provider-probe.utils";
 import type { CustomFetch } from "./types";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -289,15 +290,26 @@ export type OpenRouterTestIntegrationArgs = {
   customFetch?: CustomFetch;
 };
 
-/** Test authentication without depending on a fixed inference model. */
+/**
+ * Test authentication without depending on a fixed inference model.
+ *
+ * `models.list()` is public, so an invalid key passed it and the settings page
+ * reported a working connection. `/key` requires the credential, which is what
+ * this probe is asking about.
+ */
 export const openrouterTestIntegration = async ({
   apiKey,
-  customFetch,
-}: OpenRouterTestIntegrationArgs): Promise<boolean> => {
-  const client = createClient(apiKey, customFetch);
-  await client.models.list();
-  return true;
-};
+  customFetch = fetch,
+}: OpenRouterTestIntegrationArgs): Promise<boolean> =>
+  probeCredentialStatus({
+    customFetch,
+    label: "OpenRouter",
+    url: `${OPENROUTER_BASE_URL}/key`,
+    init: {
+      headers: { Authorization: `Bearer ${apiKey.trim()}` },
+      redirect: "error",
+    },
+  });
 
 // ============================================================================
 // Transcribe Audio

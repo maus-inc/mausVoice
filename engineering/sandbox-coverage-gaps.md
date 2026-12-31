@@ -482,6 +482,50 @@ build. The payload itself is still 1.88.0, so a restricted Linux sandbox cannot 
 `cargo fmt`, `cargo clippy`, `cargo test` or `cargo check --target` for any of the seven
 workspaces, and must report those gates as not run with this gap number.
 
+Measured on 2026-12-26 in an Arena agent sandbox that reaches `static.rust-lang.org` and
+`crates.io`: the gates do run there, without the payload's Rust. Install the pinned channel
+from the upstream dist into `/tmp`, unpack the `vendor/sandbox-toolchain` branch tarball into
+`/tmp/vend` as `engineering/sandbox-vendored-toolchain.md` describes, extract the payload's
+`/tmp/vend/system/debian12-dev-sysroot.tar.xz.part-*` into `/tmp/sysroot`, and point the C
+dependencies at it.
+
+```bash
+# Toolchain. The download and the unpacked archive stay under /tmp, because `--prefix`
+# moves only the installation destination and a reader who starts at the repository root
+# would otherwise write both into the checkout.
+mkdir -p /tmp/rust-dist && cd /tmp/rust-dist
+curl -fsSLO https://static.rust-lang.org/dist/rust-1.97.0-x86_64-unknown-linux-gnu.tar.xz
+tar -xf rust-1.97.0-x86_64-unknown-linux-gnu.tar.xz
+./rust-1.97.0-x86_64-unknown-linux-gnu/install.sh --prefix=/tmp/rust197 \
+  --components=rustc,cargo,rust-std-x86_64-unknown-linux-gnu,rustfmt-preview,clippy-preview
+cd -
+
+# GTK, WebKit and PulseAudio headers and libraries. The payload is unpacked at /tmp/vend,
+# never inside the checkout, so every path below reads from there: V names the payload root
+# and `system/` is relative to it. A recipe run from the repository root with a bare
+# `system/` path finds nothing and the extraction fails.
+V=/tmp/vend
+cat "$V"/system/debian12-dev-sysroot.tar.xz.part-* > /tmp/sysroot.tar.xz
+# The destination must exist before the extraction, or tar fails on a fresh sandbox.
+mkdir -p /tmp/sysroot
+tar -xf /tmp/sysroot.tar.xz -C /tmp/sysroot
+
+S=/tmp/sysroot
+export PATH=/tmp/vend/system/tools/bin:/tmp/rust197/bin:$PATH
+export PKG_CONFIG_SYSROOT_DIR=$S PKG_CONFIG_LIBDIR=$S/usr/lib/x86_64-linux-gnu/pkgconfig:$S/usr/share/pkgconfig
+export CC=clang-14 CXX=clang++-14 CFLAGS="--sysroot=$S" CXXFLAGS="--sysroot=$S"
+export LIBRARY_PATH=$S/usr/lib/x86_64-linux-gnu:$S/usr/lib CARGO_BUILD_JOBS=1
+export CARGO_TARGET_DIR=/tmp/target-1.97 CARGO_HOME=/tmp/cargo-1.97
+```
+
+The Tauri build script also refuses to start until the two sidecar resource paths exist, so
+create empty executables at `apps/desktop/src-tauri/binaries/rust-transcription-{cpu,gpu}-x86_64-unknown-linux-gnu`
+(the directory is ignored by git) before the first `cargo` invocation. With that,
+`cargo fmt -- --check`, `cargo clippy --locked -- -D warnings` and
+`cargo test --locked --lib` all ran on this tree: clippy exit 0 and 229 `system::` tests
+passed. On a host with no egress the gap stands as written and the gates are reported not
+run.
+
 Closing the gap now takes one change: rebuild the branch per
 `docs/sandbox-toolchain-vendor-spec.md` at the pinned channel, with the crate vendor tree
 re-resolved against the migrated lockfiles and the `x86_64-pc-windows-gnu` standard

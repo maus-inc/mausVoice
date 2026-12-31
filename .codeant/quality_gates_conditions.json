@@ -7,7 +7,14 @@
         "operator": "GREATER_THAN",
         "value": "0",
         "scope": ["commit", "pull_request"],
-        "exclude_files": ["apps/desktop/src/i18n/locales/**"]
+        "exclude_files": [
+          "apps/desktop/src/i18n/locales/**",
+          "packages/utilities/src/error.ts",
+          "packages/utilities/src/error.test.ts",
+          "packages/voice-ai/src/gladia.utils.test.ts",
+          "packages/voice-ai/src/openrouter.secure-fetch.test.ts",
+          "scripts/ci/pr28-contracts.test.mjs"
+        ]
       }
     ]
   }

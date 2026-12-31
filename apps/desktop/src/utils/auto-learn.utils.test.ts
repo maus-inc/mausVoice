@@ -58,6 +58,17 @@ describe("extractAutoLearnTerms", () => {
     expect(learn("name is Sonia", "name is Soniya", ["Soniya"])).toEqual([]);
   });
 
+  it("treats a decomposed spelling as the term the dictionary holds", () => {
+    // `Jose` plus a combining acute is the same word as the precomposed `José`,
+    // so learning it would store a second entry for one name.
+    expect(learn("name is Sonia", "name is Jose\u0301", ["Jos\u00e9"])).toEqual(
+      [],
+    );
+    expect(learn("name is Sonia", "name is Jose\u0301")).toEqual([
+      "Jose\u0301",
+    ]);
+  });
+
   it("deduplicates repeated new tokens", () => {
     expect(learn("Sonia and Sonia", "Soniya and Soniya")).toEqual(["Soniya"]);
   });
@@ -89,6 +100,16 @@ describe("extractAutoLearnTerms", () => {
   it("learns two-letter proper nouns but drops single letters", () => {
     expect(learn("her name is Jo", "her name is Bo")).toEqual(["Bo"]);
     expect(learn("I said A", "I said B")).toEqual([]);
+  });
+
+  it("does not let a combining mark lift a single letter over the floor", () => {
+    // The token length counted the mark, so a corrected "A" with an accent
+    // became a two-character term and the common-word check no longer saw "a".
+    expect(learn("I said A", "I said A\u0301")).toEqual([]);
+    // A real name keeps its mark and stays learnable.
+    expect(learn("her name is Jose", "her name is Jose\u0301")).toEqual([
+      "Jose\u0301",
+    ]);
   });
 
   it("learns a casing-only correction (the word exists, capitalization changed)", () => {
@@ -188,5 +209,22 @@ describe("tokenizeForComparison", () => {
 
     expect(tokenizeForComparison(token)).toEqual(["word"]);
     expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
+describe("a decomposed accent", () => {
+  it("keeps the combining mark so the name is learned whole", () => {
+    const corrected = "Jose\u0301";
+    expect(tokenizeForComparison(corrected)).toEqual([corrected]);
+    expect(learn("Jose said hello", `${corrected} said hello`)).toEqual([
+      corrected,
+    ]);
+  });
+
+  it("matches an accented stop-list entry", () => {
+    // The stop list holds "señor" precomposed while the lookup key is stripped
+    // of marks, so the entry only matches when both sides are stripped.
+    expect(learn("I met someone", "I met Señor")).toEqual([]);
+    expect(learn("I met someone", "I met Você")).toEqual([]);
   });
 });

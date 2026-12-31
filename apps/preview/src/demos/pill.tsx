@@ -135,7 +135,7 @@ export const AssistantPanelDemo = () => {
 export const AudioPlayerPillDemo = () => (
   <DemoSection
     title="AudioPlayerPill (recreated + simulated clock)"
-    hint="Radius 999 pill, level1, divider border, maxWidth 350. Bars 2–4px / gap 2 / count 24–120, veil wipes with 140ms linear."
+    hint="Radius 999 pill, level1, divider border, maxWidth 350. Bars 2–3px / gap 2 / count 24–120, veil wipes with 140ms linear."
   >
     <TryIt>press play — progress wipes the waveform like production.</TryIt>
     <Matrix>

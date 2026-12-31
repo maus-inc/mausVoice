@@ -312,6 +312,39 @@ const clearVisibleProposalId = (): void => {
   visibleProposalId = null;
 };
 
+/** Claim the next watch id, so this dictation outranks every earlier one. */
+const claimWatchId = (): number => {
+  const id = nextWatchId;
+  nextWatchId += 1;
+  latestWatchId = id;
+  return id;
+};
+
+/**
+ * Drop the previous dictation's prompt, which answers a question the current
+ * dictation no longer owns.
+ *
+ * Clearing the id is not enough: the native toast is a separate object with its
+ * own lifetime, so without this the user is left looking at a prompt whose
+ * buttons act on a proposal that no longer exists. The dismissal is conditional
+ * on a proposal actually being up. An unconditional dismiss would also remove
+ * whatever toast the current dictation just showed (for example a
+ * clipboard-fallback Copy toast, which is enqueued during the paste that
+ * precedes this call), and would advance the toast generation, invalidating
+ * that toast's action.
+ *
+ * Deliberately not part of `clearVisibleProposalId`: a TTL expiry clears the
+ * store proposal while the prompt is still up, and that click has to stay
+ * answerable. Only a supersession dismisses.
+ */
+const dismissSupersededProposal = (): void => {
+  const hadVisibleProposal = visibleProposalId !== null;
+  clearVisibleProposalId();
+  if (hadVisibleProposal) {
+    runToast(dismissToast());
+  }
+};
+
 /**
  * Starts watching the target app for corrections after a dictation was
  * inserted. Replaces any previous snapshot; a no-op when the feature is off.
@@ -323,9 +356,7 @@ export const beginEditWatch = (text: string): void => {
   clearAutoLearnProposal();
   // Claimed before the snapshot exists, so a dictation that starts no watch at
   // all still counts as a later one for the lapsed-proposal record.
-  const id = nextWatchId;
-  nextWatchId += 1;
-  latestWatchId = id;
+  const id = claimWatchId();
   const normalized = text.trim();
   if (!normalized || !isFeatureEnabled()) {
     activeWatch = null;
@@ -348,30 +379,26 @@ export const beginEditWatch = (text: string): void => {
   // that proposed it, so it is dropped here rather than left for the accept
   // path to compare against: nothing the user is now looking at refers to it.
   recentlyLapsedProposal = null;
-  // The prompt from the previous dictation may still be on the pill, but it
-  // answered a question this watch no longer owns. Clearing the id is not
-  // enough: the native toast is a separate object with its own lifetime, so
-  // without this the user is left looking at a prompt whose buttons act on a
-  // proposal that no longer exists. Enqueued before any proposal this watch goes
-  // on to raise, so the ordering on the toast queue is the right way round.
-  //
-  // Deliberately not part of `clearVisibleProposalId`: a TTL expiry clears the
-  // store proposal while the prompt is still up, and that click has to stay
-  // answerable. Only a supersession dismisses.
-  //
-  // The dismissal is conditional on a proposal actually being up. An
-  // unconditional dismiss would also remove whatever toast the current
-  // dictation just showed (for example a clipboard-fallback Copy toast,
-  // which is enqueued during the paste that precedes this watch), and would
-  // advance the toast generation, invalidating that toast's action.
-  const hadVisibleProposal = visibleProposalId !== null;
-  clearVisibleProposalId();
-  if (hadVisibleProposal) {
-    runToast(dismissToast());
-  }
+  dismissSupersededProposal();
   // Fire and forget. captureBaseline swallows its own errors, so this cannot
   // surface as an unhandled rejection.
   void captureBaseline(snapshot);
+};
+
+/**
+ * A later dictation that inserted nothing still supersedes the previous watch.
+ *
+ * A clipboard-only outcome writes no text into the app, so there is nothing to
+ * diff and no watch is started. The previous dictation's proposal must still be
+ * dropped and its watch id outranked, or a stale proposal stays answerable and
+ * keeps blocking polls for a dictation the user has already moved past.
+ */
+export const supersedeEditWatch = (): void => {
+  clearAutoLearnProposal();
+  claimWatchId();
+  activeWatch = null;
+  recentlyLapsedProposal = null;
+  dismissSupersededProposal();
 };
 
 export const endEditWatch = (): void => {

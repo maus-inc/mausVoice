@@ -75,17 +75,33 @@ fn read_platform_uuid() -> Option<String> {
         .map(str::to_string)
 }
 
+/// The first of `paths` that holds a non-empty, trimmed value.
+///
+/// Kept separate from the platform list so the ordering is testable: a host with
+/// `/etc/machine-id` empty and `/var/lib/dbus/machine-id` populated is a real container
+/// shape, and the list below is the only place that decides which file wins.
+#[cfg(target_os = "linux")]
+fn first_non_empty(paths: &[&str]) -> Option<String> {
+    paths.iter().find_map(|path| {
+        let value = std::fs::read_to_string(path).ok()?;
+        let trimmed = value.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    })
+}
+
+// Linux exposes the device id in three places, and which one exists depends on the
+// distribution and the container runtime. `/etc/machine-id` alone was the whole list, so a
+// host that kept the id in `/var/lib/dbus/machine-id` (Debian's original location, still
+// present on systems whose `/etc/machine-id` is a link or missing) or only in the DMI
+// product UUID resolved to no id at all, and the API-key fallback secret collapsed to the
+// home-and-user derivation.
 #[cfg(target_os = "linux")]
 fn read_machine_id_file() -> Option<String> {
-    let trimmed = std::fs::read_to_string("/etc/machine-id")
-        .ok()?
-        .trim()
-        .to_string();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed)
-    }
+    first_non_empty(&[
+        "/etc/machine-id",
+        "/var/lib/dbus/machine-id",
+        "/sys/class/dmi/id/product_uuid",
+    ])
 }
 
 fn resolve_machine_id() -> Option<String> {
@@ -103,4 +119,37 @@ fn resolve_machine_id() -> Option<String> {
     }
     #[allow(unreachable_code)]
     None
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::first_non_empty;
+
+    #[test]
+    fn falls_through_to_the_next_path_when_one_is_missing_or_blank() {
+        let dir = std::env::temp_dir().join(format!("maus-id-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let blank = dir.join("blank");
+        let filled = dir.join("filled");
+        std::fs::write(&blank, "  \n").expect("write blank");
+        std::fs::write(&filled, "device-42\n").expect("write filled");
+        let missing = dir.join("missing");
+        let found = first_non_empty(&[
+            missing.to_str().expect("utf8"),
+            blank.to_str().expect("utf8"),
+            filled.to_str().expect("utf8"),
+        ]);
+        assert_eq!(found.as_deref(), Some("device-42"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reports_none_when_no_path_holds_a_value() {
+        let dir = std::env::temp_dir().join(format!("maus-id-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let blank = dir.join("blank");
+        std::fs::write(&blank, "\n").expect("write");
+        assert_eq!(first_non_empty(&[blank.to_str().expect("utf8")]), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
