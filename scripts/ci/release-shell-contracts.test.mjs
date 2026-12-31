@@ -202,6 +202,16 @@ const maskShellSyntax = (line) => {
   return masked;
 };
 
+// A `run:` body prepared for path scanning. Comment-only lines and trailing comments both
+// come off: a `#` line and `echo ready # ./helper.sh` execute no script, while
+// `bash ./helper.sh # explanation` does. Read by both places that ask whether a step
+// resolves branch code, so the two cannot disagree about what a comment is.
+const scannedCode = (lines) =>
+  lines
+    .map(stripShellComment)
+    .filter((line) => line.trim() !== "")
+    .join("\n");
+
 const gitleaksHelpProbe = (code) =>
   code
     .replace(/\\\r?\n/g, " ")
@@ -545,7 +555,9 @@ function assertEveryJobDeclaresPermissions(workflowText, label) {
       (job) =>
         /^ {4}permissions:\s*(?:#.*)?$/m.test(job.body) &&
         !permissionScopeLines(job.body).some((line) =>
-          /^\s{5,}\S+: \S+/.test(line),
+          // `contents:  read` is legal YAML and grants exactly what the one-space
+          // form grants, so the scope value is read past any horizontal whitespace.
+          /^\s{5,}\S+:[^\S\r\n]+\S+/.test(line),
         ),
     )
     .map((job) => job.name);
@@ -949,10 +961,9 @@ describe("release workflow shell contracts", () => {
       const step = steps[verdict - 1];
       // The same three things the real assertion does: comments off, the workflow's own
       // variables resolved, then the path.
-      const code = step.run
-        .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
-        .join("\n");
-      return resolvesBranchScript(expandWorkflowVars(code, synthetic(body)));
+      return resolvesBranchScript(
+        expandWorkflowVars(scannedCode(step.run), synthetic(body)),
+      );
     };
 
     // Every spelling of "runs a path out of the checkout" that this subject recognises.
@@ -989,6 +1000,7 @@ describe("release workflow shell contracts", () => {
         "the workspace root, named through the variable that spells it",
       ],
       ["${{ github.workspace }}/evil.sh", "the workspace expression itself"],
+      ["bash ./helper.sh # explanation", "a real call with a trailing comment"],
     ]) {
       assert.ok(
         isHazard(body),
@@ -1011,6 +1023,7 @@ describe("release workflow shell contracts", () => {
       "bash $RUNNER_TEMP/scan.sh",
       "/scripts/tool",
       "echo nothing to see",
+      "echo ready # ./helper.sh",
     ]) {
       assert.ok(
         !isHazard(body),
@@ -1110,9 +1123,7 @@ describe("release workflow shell contracts", () => {
     // file rather than on this one. The sentence above it was already the proof.
     for (const [index, step] of steps.entries()) {
       if (index >= verdictIndex) continue;
-      const code = step.run
-        .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"))
-        .join("\n");
+      const code = scannedCode(step.run);
       // The shared predicate, not the extension-only pattern: an extensionless
       // `scripts/ci/run` is branch code too, and testing the narrower regex here
       // let it through while the tests below claimed it was covered. The workflow's own
@@ -2617,6 +2628,26 @@ describe("release workflow shell contracts", () => {
         ),
         "named.yml",
       ),
+    );
+  });
+
+  it("accepts a scope value that follows more than one space", () => {
+    const workflow = [
+      "name: synthetic",
+      "on: [push]",
+      "jobs:",
+      "  spaced:",
+      "    runs-on: ubuntu-latest",
+      "    permissions:",
+      "      contents:  read",
+      "    steps:",
+      "      - run: echo hi",
+      "",
+    ].join("\n");
+    // Two spaces after the colon are legal YAML and grant what one space grants, so
+    // reading the value only after exactly one space reported a named block as empty.
+    assert.doesNotThrow(() =>
+      assertEveryJobDeclaresPermissions(workflow, "spaced.yml"),
     );
   });
 

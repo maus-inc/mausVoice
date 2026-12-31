@@ -181,6 +181,7 @@ const UNIX_ONLY_TESTS = [
   "tests::digest_covers_a_symlink_target",
   "tests::digest_does_not_read_a_file_and_a_symlink_as_the_same_entry",
   "tests::a_backslash_in_a_link_target_is_a_character_not_a_separator",
+  "tests::digest_keeps_link_targets_that_differ_only_in_invalid_bytes_apart",
 ];
 
 export function requiredTests(platform = process.platform) {

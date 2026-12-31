@@ -730,20 +730,32 @@ fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
     // other platform leaves the path text untouched: on Unix a backslash is an
     // ordinary character, and folding it into a separator would hash `a\b` and
     // `a/b` alike, which are different files to the linker.
+    #[cfg(not(unix))]
     fn portable(path: &Path) -> String {
-        let text = path.to_string_lossy();
-        if cfg!(windows) {
-            text.replace('\\', "/")
-        } else {
-            text.into_owned()
-        }
+        path.to_string_lossy().replace('\\', "/")
     }
 
-    fn relative_path(root: &Path, path: &Path) -> String {
-        portable(path.strip_prefix(root).unwrap_or(path))
+    // The bytes the digest is taken over. On Unix a path is bytes, and
+    // `to_string_lossy` replaces each invalid sequence with one replacement
+    // character, so two names or link targets that differ only in those bytes hashed
+    // alike. A UTF-8 path produces the same bytes either way, so every digest this
+    // recorded before is still valid and `TREE_DIGEST_LAYOUT_VERSION` does not move.
+    #[cfg(unix)]
+    fn portable_bytes(path: &Path) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt as _;
+        path.as_os_str().as_bytes().to_vec()
     }
 
-    fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, Hashed)>) -> io::Result<()> {
+    #[cfg(not(unix))]
+    fn portable_bytes(path: &Path) -> Vec<u8> {
+        portable(path).into_bytes()
+    }
+
+    fn relative_bytes(root: &Path, path: &Path) -> Vec<u8> {
+        portable_bytes(path.strip_prefix(root).unwrap_or(path))
+    }
+
+    fn walk(root: &Path, dir: &Path, files: &mut Vec<(Vec<u8>, Hashed)>) -> io::Result<()> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .collect();
@@ -754,9 +766,9 @@ fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
             if file_type.is_dir() {
                 walk(root, &path, files)?;
             } else if file_type.is_file() {
-                files.push((relative_path(root, &path), Hashed::File(path)));
+                files.push((relative_bytes(root, &path), Hashed::File(path)));
             } else if file_type.is_symlink() {
-                files.push((relative_path(root, &path), Hashed::Symlink(path)));
+                files.push((relative_bytes(root, &path), Hashed::Symlink(path)));
             }
             // A symlink is hashed by its target and never followed, which keeps
             // both properties: the recursion only descends into real directories,
@@ -793,7 +805,7 @@ fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
     let mut buffer = [0u8; 64 * 1024];
     for (relative, entry) in &files {
         hasher.update((relative.len() as u64).to_le_bytes());
-        hasher.update(relative.as_bytes());
+        hasher.update(relative);
         let path = match entry {
             Hashed::File(path) => {
                 hasher.update([0u8]);
@@ -801,10 +813,9 @@ fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
             }
             Hashed::Symlink(path) => {
                 hasher.update([1u8]);
-                let target = fs::read_link(path)?;
-                let target = portable(&target);
+                let target = portable_bytes(&fs::read_link(path)?);
                 hasher.update((target.len() as u64).to_le_bytes());
-                hasher.update(target.as_bytes());
+                hasher.update(&target);
                 continue;
             }
         };
@@ -1175,6 +1186,32 @@ mod tests {
         assert_ne!(
             backslash, separator,
             "a link target holding a backslash names a different file on Unix"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn digest_keeps_link_targets_that_differ_only_in_invalid_bytes_apart() {
+        // A target is bytes on Unix. `to_string_lossy` folded both of these onto the
+        // same replacement character, so two different links hashed alike and a cache
+        // built from one verified against the other.
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let digest_for = |tag: &str, invalid: u8| {
+            let scratch = Scratch::new(tag);
+            let path = scratch.path().join("lib/libonnxruntime.so");
+            fs::create_dir_all(path.parent().expect("parent")).expect("create lib");
+            let mut bytes = b"core\xff.a".to_vec();
+            bytes[4] = invalid;
+            let target = std::ffi::OsStr::from_bytes(&bytes);
+            std::os::unix::fs::symlink(target, &path).expect("link");
+            digest_extracted_tree(scratch.path()).expect("digest")
+        };
+
+        assert_ne!(
+            digest_for("invalid-a", 0xfe),
+            digest_for("invalid-b", 0xfd),
+            "two link targets differing only in an invalid byte must not hash alike"
         );
     }
 
