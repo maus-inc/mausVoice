@@ -511,14 +511,10 @@ export const theme = createTheme({
       styleOverrides: {
         // The dialog is modal to the content below the title bar, not to the
         // window. The backdrop starts under the bar so the chrome is never
-        // dimmed or blurred, and the container stops taking pointers so a
-        // click in the bar band reaches the bar instead of the modal surface.
+        // dimmed, and the modal surface stops taking pointers so a click in
+        // the bar band reaches the bar; the backdrop and the paper opt back in.
         // The custom property is unset on a window without a bar, which keeps
         // the welcome and composer overlays covering the whole window.
-        // The modal root covers the window so the content below it is inert,
-        // but the title bar is window chrome and keeps taking its own clicks.
-        // Stopping pointers on the root lets a click in the bar band reach the
-        // bar, while the backdrop and the paper take theirs back.
         root: { pointerEvents: "none" },
         backdrop: { top: titleBarInsetCss, pointerEvents: "auto" },
         container: {

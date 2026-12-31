@@ -70,7 +70,7 @@ describe("dialog overlay and the title bar", () => {
     );
   });
 
-  it("gives an autocomplete popper the rung above the bar", () => {
+  it("gives an autocomplete popper the transient surface rung", () => {
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
