@@ -27,9 +27,10 @@ These requirements do not change between heads, which is why they belong here.
    (Gitleaks, Full-diff coding standards review, Kilo Code Review, CodeAnt SAST, CodeAnt
    Quality Gates), which is the reason this work exists.
 3. Every recovered review thread is remediated or dispositioned with evidence.
-4. Review rounds from more than one reviewer cover the integrated head. CodeRabbit
-   reviews a `main` base only (`.coderabbit.yaml`), so its rounds on this base are
-   requested by comment. CodeAnt reviews the head itself.
+4. Review rounds from more than one reviewer cover the integrated head. `.coderabbit.yaml`
+   auto-reviews a `main` or `0.1.6` base, but the included review allowance ran out during
+   this work, so CodeRabbit answered each request with the Fair Usage Limits notice and
+   every round on this head is requested by comment. CodeAnt reviews the head itself.
 5. Sonar reports zero new issues, zero hotspots and zero duplication on a head that
    carries the fixes.
 6. Every required check passes on the shipped head.

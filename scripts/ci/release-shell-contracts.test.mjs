@@ -141,6 +141,12 @@ const nextQuoteState = (quote, char) => {
   return char === '"' || char === "'" ? char : null;
 };
 
+// A backslash escapes the next character outside quotes and inside double quotes. Inside
+// single quotes it is literal, so `'policy\'` ends at the second quote and the flag after
+// it is shell syntax again. Reading the escaped quote as text kept the string open and
+// blanked the `--help` that makes the step a probe.
+const escapesNext = (quote, char) => char === "\\" && quote !== "'";
+
 const stripShellComment = (line) => {
   let quote = null;
   for (let index = 0; index < line.length; index += 1) {
@@ -149,7 +155,7 @@ const stripShellComment = (line) => {
     // does not close it and `\#` outside quotes does not start a comment. Reading the
     // escaped character as syntax ended the string early and cut a real argument as a
     // comment, which turned a help probe into a scan.
-    if (char === "\\") {
+    if (escapesNext(quote, char)) {
       index += 1;
       continue;
     }
@@ -168,7 +174,7 @@ const quotedSpanEnd = (line, index) => {
   const quote = line[index];
   let end = index + 1;
   while (end < line.length && line[end] !== quote) {
-    end += line[end] === "\\" ? 2 : 1;
+    end += escapesNext(quote, line[end]) ? 2 : 1;
   }
   return end;
 };
@@ -3136,6 +3142,26 @@ describe("the workflow parser sees what the guards depend on", () => {
       stripShellComment("gitleaks detect --config x\\#y --help"),
       "gitleaks detect --config x\\#y --help",
       "an escaped # is part of the argument, not the start of a comment",
+    );
+  });
+
+  it("treats a backslash inside single quotes as a literal character", () => {
+    // Nothing is special inside single quotes, so the quote after the backslash closes
+    // the argument and `--help` is shell syntax again.
+    assert.equal(
+      gitleaksHelpProbe("gitleaks detect --config 'policy\\' --help"),
+      true,
+      "the single-quoted argument ends at the second quote",
+    );
+    assert.equal(
+      gitleaksHelpProbe("gitleaks detect --config 'policy\\' --config other"),
+      false,
+      "with no help flag the step is still a scan",
+    );
+    assert.equal(
+      stripShellComment("gitleaks detect --config 'a\\' # note"),
+      "gitleaks detect --config 'a\\' ",
+      "a # after the closed string begins a comment",
     );
   });
 
