@@ -7,7 +7,10 @@ import type {
   RouteTranscriptOutputArgs,
   RouteTranscriptOutputResult,
 } from "@maus-inc/types";
-import { beginEditWatch } from "../actions/edit-watch.actions";
+import {
+  beginEditWatch,
+  supersedeEditWatch,
+} from "../actions/edit-watch.actions";
 import {
   beginClipboardFallbackOutput,
   completeClipboardFallbackOutput,
@@ -304,8 +307,16 @@ const resolveLocalInsertResult = (
   // After a final dictation lands in the target app, watch for corrections
   // the user makes there and offer to learn them. Interim streamed segments
   // are excluded: there is no single "final" paste to diff against.
+  // A clipboard-only outcome inserted nothing, so any later edit in the focused
+  // app is the user's own typing, not a correction of this text. It still
+  // supersedes the previous dictation's watch, whose proposal would otherwise
+  // stay answerable and keep blocking polls.
   if (!args.isInterim && args.mode === "dictation") {
-    beginEditWatch(outputText);
+    if (outcome === "copied_to_clipboard") {
+      supersedeEditWatch();
+    } else {
+      beginEditWatch(outputText);
+    }
   }
 
   return { delivered: true, remote: false, deliveredText: outputText };

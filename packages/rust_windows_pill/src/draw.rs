@@ -1950,15 +1950,9 @@ fn draw_user_prompt_preview(
     alpha: f64,
 ) {
     let max_w = panel_w * 0.5;
-    let mut display = prompt.to_string();
-    loop {
-        let (tw, _) = gfx.measure_text(&display, 14.0, false);
-        if tw <= max_w || display.len() < 4 {
-            break;
-        }
-        display.truncate(display.len() - 4);
-        display.push('…');
-    }
+    let display = rust_pill_shared::ellipsize_to_fit(prompt, |candidate| {
+        gfx.measure_text(candidate, 14.0, false).0 <= max_w
+    });
 
     let (tw, th) = gfx.measure_text(&display, 14.0, false);
     let tx = panel_x + panel_w - PANEL_HEADER_OFFSET_RIGHT - tw;

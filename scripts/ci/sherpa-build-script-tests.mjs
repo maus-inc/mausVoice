@@ -173,6 +173,23 @@ const REQUIRED_TESTS = [
   "tests::the_wiring_archive_has_a_production_pin",
 ];
 
+// The digest covers a symlink by reading its target, and the two tests that prove
+// it create links with `std::os::unix::fs::symlink`, so they exist only under
+// `cfg(unix)`. Requiring them on Windows would fail a binary that is correct:
+// the harness names what the running platform compiles, nothing more.
+const UNIX_ONLY_TESTS = [
+  "tests::digest_covers_a_symlink_target",
+  "tests::digest_does_not_read_a_file_and_a_symlink_as_the_same_entry",
+  "tests::a_backslash_in_a_link_target_is_a_character_not_a_separator",
+  "tests::digest_keeps_link_targets_that_differ_only_in_invalid_bytes_apart",
+];
+
+export function requiredTests(platform = process.platform) {
+  return platform === "win32"
+    ? REQUIRED_TESTS
+    : [...REQUIRED_TESTS, ...UNIX_ONLY_TESTS];
+}
+
 class HarnessError extends Error {}
 
 /** How much of cargo's own output to echo when the harness cannot use it. */
@@ -483,7 +500,6 @@ function capture(label, command, args, options) {
  */
 function stageProbeCrate(workDir) {
   const crateDir = join(workDir, "crate");
-  const targetDir = join(workDir, "target");
   mkdirSync(crateDir, { recursive: true });
   copyFileSync(manifest, join(crateDir, "Cargo.toml"));
   copyFileSync(buildRs, join(crateDir, "build.rs"));
@@ -516,7 +532,7 @@ function stageProbeCrate(workDir) {
   // the pin in so rustup resolves the same channel here that it resolves for the rest
   // of the repository.
   stageToolchainPin(crateDir);
-  return { crateDir, targetDir, seedLock };
+  return { crateDir, seedLock };
 }
 
 // Ladder of attempts, most constrained first. Each rung differs in exactly one
@@ -549,11 +565,32 @@ function resolveCargoHome(homes) {
   return found;
 }
 
-function runProbeAttempt(attempt, { crateDir, targetDir, home }) {
-  if (!attempt.seeded) {
-    const lock = join(crateDir, "Cargo.lock");
+/**
+ * Puts the copied crate's lockfile in the state an attempt asks for.
+ *
+ * The unseeded rung deletes the lock, and a later seeded rung then ran without
+ * one, so the attempt labelled "workspace lockfile seeded" compiled against
+ * whatever the index resolved. Seeding has to restore the file, not assume the
+ * first rung left it in place.
+ */
+export function applyLockfileState({
+  crateDir,
+  seeded,
+  seedLockPath = workspaceLock,
+}) {
+  const lock = join(crateDir, "Cargo.lock");
+  if (!seeded) {
     if (existsSync(lock)) rmSync(lock);
+    return;
   }
+  // A seeded rung exists to exercise the seeded path, so it takes the workspace
+  // lockfile whatever an earlier unseeded rung left behind. Copying only when the
+  // file is absent would keep a cargo-generated lockfile under a seeded label.
+  if (existsSync(seedLockPath)) copyFileSync(seedLockPath, lock);
+}
+
+function runProbeAttempt(attempt, { crateDir, targetDir, home }) {
+  applyLockfileState({ crateDir, seeded: attempt.seeded });
   const result = capture(
     "cargo build -vv",
     process.env.CARGO || "cargo",
@@ -581,18 +618,33 @@ function runProbeAttempt(attempt, { crateDir, targetDir, home }) {
   };
 }
 
+/**
+ * One target directory per rung. A shared one accumulates a `build/<pkg>-<hash>`
+ * directory from every rung, so a rung that failed after compiling its build
+ * script left a second candidate behind and the lookup then refused with "found
+ * 2", which names the wrong cause.
+ */
+export function attemptTargetDir(workDir, index) {
+  return join(workDir, `target-${index}`);
+}
+
 function probeBuild(workDir) {
   const staged = stageProbeCrate(workDir);
   const homes = candidateCargoHomes();
   const home = resolveCargoHome(homes);
   const failures = [];
-  for (const attempt of buildAttempts()) {
-    const { result, log } = runProbeAttempt(attempt, { ...staged, home });
+  for (const [index, attempt] of buildAttempts().entries()) {
+    const targetDir = attemptTargetDir(workDir, index);
+    const { result, log } = runProbeAttempt(attempt, {
+      crateDir: staged.crateDir,
+      targetDir,
+      home,
+    });
     if (result.status === 0) {
       return {
         output: log,
         crateDir: staged.crateDir,
-        targetDir: staged.targetDir,
+        targetDir,
       };
     }
     failures.push({ note: attempt.note, status: result.status, log });
@@ -1038,12 +1090,13 @@ function listTestNames(testBinary, crateDir, testEnv) {
   );
 }
 
-function assertRequiredTestsPresent(names) {
-  const missing = REQUIRED_TESTS.filter((name) => !names.has(name));
+function assertRequiredTestsPresent(names, platform = process.platform) {
+  const required = requiredTests(platform);
+  const missing = required.filter((name) => !names.has(name));
   if (missing.length === 0) return;
   fail(
     `the test binary built from ${buildRs} does not contain ${missing.length} of ` +
-      `the ${REQUIRED_TESTS.length} tests this harness exists to run:\n  ` +
+      `the ${required.length} tests this harness exists to run:\n  ` +
       missing.join("\n  ") +
       `\nIt listed ${names.size}. A green test binary that ran fewer tests than ` +
       "this asserts nothing about the code it was supposed to cover.",
@@ -1073,7 +1126,7 @@ function reportHarnessSuccess(testCount) {
       " tests in " +
       buildRs +
       " -- including all " +
-      REQUIRED_TESTS.length +
+      requiredTests().length +
       " this harness names -- were compiled by replaying the rustc invocation " +
       "cargo printed for that build script with --test appended, and all of them ran.",
   );

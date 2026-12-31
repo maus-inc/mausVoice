@@ -1,5 +1,16 @@
 const MAX_ERROR_MESSAGE_LENGTH = 512;
 const MAX_REDACT_DEPTH = 8;
+// Traversal budgets. The rendered message is capped at 512 characters after
+// serialization, so walking a provider response of thousands of entries bought
+// nothing and cost the caller the time and memory of serializing all of it.
+// These bounds are far above anything that can survive the message cap.
+const MAX_REDACT_NODES = 256;
+const MAX_REDACT_COLLECTION_ENTRIES = 32;
+const MAX_REDACT_STRING_LENGTH = 2_048;
+const TRUNCATED_MARKER = "[Truncated]";
+
+/** The traversal budget one `unknownToMessage` call spends. */
+type RedactBudget = { nodes: number };
 const REDACTED = "[redacted]";
 
 const BEARER_TOKEN = /\bBearer\s+\S+/gi;
@@ -519,8 +530,78 @@ const FREE_FORM_SECRET_BARE = new RegExp(
   String.raw`${SECRET_LABEL}\s*([:=])\s*(?:(?:${AUTHORIZATION_SCHEME_WORDS})\s+)?([^"';\s][^,;]*)`,
   "gi",
 );
+// The value stops at a `;` as well as at the line end. `String.replace` consumes the
+// whole matched span, so a run that crossed a header separator swallowed the header
+// behind it: `authorization=missing; proxy-authorization: Digest nonce="n",
+// response="r"` deferred on the first header, which needed no replacement, and the
+// Digest parameters were never redacted.
+//
+// A `;` inside a quoted parameter value is part of the credential, not a separator:
+// `Digest nonce="first;second", response="r"` is one value, and stopping at the inner
+// `;` redacted the fragment in front of it and left `second` and `response-value` in
+// the clear.
+//
+// The quoted body is read with its escapes, because without them the `\"` in
+// `nonce="a\";second"` reads as the closing quote and the run stops at the `;` that
+// quote protects. A quote that never closes takes the rest of the line, because that is
+// the only reading that cannot leave the tail of the value readable.
+const quotedParameterBody = (quote: string): string =>
+  String.raw`${quote}(?:[^${quote}\\\r\n]|\\[^\r\n])*`;
+const SCHEME_VALUE_CLOSED_QUOTED = `(?:${quotedParameterBody('"')}"|${quotedParameterBody("'")}')`;
+const SCHEME_VALUE_UNCLOSED_QUOTED = `(?:${quotedParameterBody('"')}|${quotedParameterBody("'")})`;
+const SCHEME_VALUE_RUN = String.raw`(?:[^;"'\r\n]|${SCHEME_VALUE_CLOSED_QUOTED})*(?:${SCHEME_VALUE_UNCLOSED_QUOTED})?`;
 const AUTHORIZATION_SCHEME = new RegExp(
-  String.raw`\b(authorization|proxy-authorization)\s*:\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?([^\r\n]*)`,
+  String.raw`\b(authorization|proxy-authorization)\s*([:=])\s*(?:(${AUTHORIZATION_SCHEME_WORDS})\s+)?(${SCHEME_VALUE_RUN})`,
+  "gi",
+);
+// A quoted value whose closing quote is really the opening quote of a label
+// nested inside it, as in `api_key="password="alpha beta""`. The quoted pass
+// reads the inner `"password="` as the whole value and would leave `alpha beta`
+// in the clear, so this pass runs first and takes the run to the end of the
+// line. The marker is a label and its separator sitting just before a closing
+// quote, which no ordinary value ends with.
+//
+// The quoted span is matched on its own and the marker is judged in the
+// callback. Repeating the label core inside the quoted body made the engine
+// retry it at every position of a long value, which cost roughly the square of
+// its length: a 32 KiB value took seconds. The marker has to sit immediately
+// before the closing quote, so only the body's tail can decide the answer and
+// the cost stays linear.
+const NESTED_LABEL_QUOTED_SECRET = new RegExp(
+  String.raw`${SECRET_LABEL}\s*([:=])\s*(${QUOTED_SECRET_VALUE})`,
+  "gi",
+);
+// The marker is the label that ends the quoted body, and only the tail can decide that:
+// the test runs on the last 64 characters before the separator, one slice per quoted
+// value. Anchoring the whole body read a value that carries prose before its label
+// (`api_key="see password="alpha beta""`) as an ordinary quoted value and left the
+// passphrase readable, and searching the whole body from every position measured 65 s on
+// 256 KiB because the qualifier run is retried at each one. Sixty-four is enough because
+// the longest name is `ocp_apim_subscription_key` at 26 characters, and `token` and `key`
+// are alternatives of their own, so a tier-2 label is read however long its holder run is.
+// The leading boundary is what keeps `hotkey` and `sort_key` out: without it the bare
+// alternatives match the `key` inside an ordinary word and the pass consumes the line.
+const NESTED_LABEL_TAIL_LENGTH = 64;
+const NESTED_LABEL_END = new RegExp(
+  String.raw`\b(?:${CREDENTIAL_LABEL_CORE}|token|key)(?:s|[_-]?\d+)?\s*$`,
+  "i",
+);
+/**
+ * True when the quoted body ends with a label and its separator, which makes the quote
+ * that closes it the opening quote of a label nested inside the value.
+ */
+const endsWithNestedLabel = (quoted: string): boolean => {
+  const body = quoted.slice(1, -1).trimEnd();
+  if (!body.endsWith(":") && !body.endsWith("=")) return false;
+  return NESTED_LABEL_END.test(
+    body.slice(0, -1).slice(-NESTED_LABEL_TAIL_LENGTH),
+  );
+};
+// A quoted value that never closes. The quoted pass needs both quotes, and the
+// bare passes refuse a value that opens with one, so without this the fallback
+// masks only the first word and prints the rest of the passphrase.
+const UNTERMINATED_QUOTED_SECRET = new RegExp(
+  String.raw`${SECRET_LABEL}\s*([:=])\s*(?:"[^"]*$|'[^']*$)`,
   "gi",
 );
 const CLOSER_TO_OPENER: Readonly<Record<string, string>> = {
@@ -642,52 +723,77 @@ const quotedValueEnd = (text: string, index: number): number => {
  * split a single run between them and multiply that further. Each character here
  * has exactly one reading.
  */
-const parameterEnd = (text: string, index: number): number => {
-  let cursor = spaceEnd(text, index);
-  if (text[cursor] === ",") cursor = spaceEnd(text, cursor + 1);
-  const nameStart = cursor;
+/**
+ * Whether the value starting at `index` opens on a quote that is itself
+ * escaped, as in `password=\"x\"` or `password=\\\"x\\\"`. Such a value comes
+ * from a header embedded in a quoted string, where the delimiter depth cannot
+ * be recovered: pairing the opening run with the next one splits a value that
+ * holds an escaped quote, and the tail then reads as prose.
+ * `password=\"alpha charlie\" omega\"` lost `charlie\" omega\"` that way.
+ */
+const opensOnEscapedQuote = (text: string, index: number): boolean => {
+  let cursor = index;
+  while (text[cursor] === "\\") cursor += 1;
+  return cursor > index && (text[cursor] === '"' || text[cursor] === "'");
+};
+
+const parameterNameEnd = (text: string, index: number): number => {
+  let cursor = index;
   while (
     cursor < text.length &&
     SCHEME_VALUE_NAME_CHARACTERS.test(text[cursor])
   ) {
     cursor += 1;
   }
-  if (cursor === nameStart || text[cursor] !== "=") return index;
-  cursor += 1;
-  const quote = text[cursor];
+  return cursor;
+};
+
+/** End of the value after a parameter's `=`, or the line end when it cannot close. */
+const parameterValueEnd = (text: string, index: number): number => {
+  const quote = text[index];
   if (quote === '"' || quote === "'") {
-    const quoted = quotedValueEnd(text, cursor);
-    return quoted === cursor ? text.length : quoted;
+    const quoted = quotedValueEnd(text, index);
+    return quoted === index ? text.length : quoted;
   }
-  return tokenEnd(text, cursor);
+  // `tokenEnd` reads a lone backslash as nothing, so the entry would end at the
+  // `=` and the value's tail would read as prose. See `opensOnEscapedQuote`.
+  if (opensOnEscapedQuote(text, index)) return text.length;
+  return tokenEnd(text, index);
+};
+
+const parameterEnd = (text: string, index: number): number => {
+  let cursor = spaceEnd(text, index);
+  if (text[cursor] === ",") cursor = spaceEnd(text, cursor + 1);
+  const nameEnd = parameterNameEnd(text, cursor);
+  if (nameEnd === cursor || text[nameEnd] !== "=") return index;
+  return parameterValueEnd(text, nameEnd + 1);
+};
+
+// A credential whose first token is a quoted run is that whole run. Past the
+// first token the text is a parameter list, and a quote there belongs to a
+// parameter value: read as a credential of its own it ran
+// `Digest nonce="x", "model": "llama-3"` on to swallow the `"model"` field, so
+// the redaction ate the document's own JSON syntax.
+const openingValueEnd = (text: string, cursor: number): number | null => {
+  const quoted = quotedValueEnd(text, cursor);
+  if (quoted !== cursor) return quoted;
+  // The rest of the line is the only reading that cannot leak an escaped
+  // delimiter's value. See `opensOnEscapedQuote`.
+  if (opensOnEscapedQuote(text, cursor)) return text.length;
+  return null;
 };
 
 export const schemeValueEnd = (text: string): number => {
   let end = 0;
-  // Whether any non-whitespace token has been read yet. A quote opens the
-  // credential only before the first one; after it, a quote is a parameter's.
   let readAnyToken = false;
   while (end < text.length) {
     if (SCHEME_WHITESPACE.test(text[end])) {
       end += 1;
       continue;
     }
-    // A quoted run where the credential itself starts is the credential whole.
-    // Without this the value ended at the opening quote, the scan resumed
-    // inside the string, and `authorization: Basic "abc def"` redacted only
-    // `Basic` -- leaving `def` in the clear, because the tail of a quoted
-    // secret has no `=` for the parameter reader below to recognise.
-    //
-    // Only the FIRST token is read this way. Past it the text is a parameter
-    // list, and a quote there belongs to a parameter value: read as a
-    // credential of its own it ran `Digest nonce="x", "model": "llama-3"` on to
-    // swallow the `"model"` field as well, so the redaction ate the document's
-    // own JSON syntax.
     if (!readAnyToken) {
-      const quoted = quotedValueEnd(text, end);
-      if (quoted !== end) {
-        return quoted;
-      }
+      const opening = openingValueEnd(text, end);
+      if (opening !== null) return opening;
     }
     const parameter = parameterEnd(text, end);
     if (parameter !== end) {
@@ -869,79 +975,248 @@ const splitTrailingClosers = (value: string): [string, string] => {
   return [value.slice(0, end), value.slice(end)];
 };
 
-export const redactSensitiveTokens = (message: string): string =>
-  message
-    // First, and only for the labels whose value is free-form. `LABELED_SECRET_BARE`
-    // captures one token, which is the whole of a token-shaped credential but
-    // only the first word of a passphrase or a key blob; this pass re-reads the
-    // run from where that token ended and takes it to the separator.
-    //
-    // It runs before every pass that writes the marker, and that ordering is the
-    // point rather than an accident. A pass that ran after them would have to
-    // recognise the marker to tell an already-redacted value from a credential
-    // that begins with the marker's own characters, and any such test has a
-    // hole: `password: [redacted] hunter2` is either a finished redaction or a
-    // passphrase starting with a bracket. Reading the value first means the
-    // marker is never there to be confused, so both cases redact.
-    .replace(
-      FREE_FORM_SECRET_BARE,
-      (match, label: string, sep: string, rawValue: string) => {
-        // Every other label, including both authorization headers, is left
-        // entirely to the passes below, which is the whole of how this pattern
-        // differs from `LABELED_SECRET_BARE`: same label, same scheme-word
-        // step-over, same guards -- a run for the value instead of one token.
-        if (!isFreeFormSecretLabel(label)) return match;
-        const [value, tail] = splitTrailingClosers(rawValue);
-        if (describesField(value)) return match;
-        return `${label}${sep}${REDACTED}${tail}`;
-      },
-    )
+/**
+ * Whether the character at `index` of `run` opens or closes a quoted value.
+ * `open` is the quote the run starts inside, or null when it starts outside one.
+ */
+const countsAsQuote = (
+  run: string,
+  index: number,
+  open: string | null,
+): boolean => {
+  const char = run[index];
+  if (char !== '"' && char !== "'") return false;
+  if (char !== "'" || open === "'") return true;
+  // An apostrophe in prose is not a quote. A single-quoted value opens only
+  // after an assignment, which is the shape `private_key= '...'` has, so the
+  // apostrophe in `don't retry` neither opens nor closes one. The assignment
+  // patterns allow whitespace after the separator, so the check skips it too.
+  return endsWithAssignment(run, index);
+};
+
+/** Whether the text before `index` is an assignment separator, whitespace aside. */
+const endsWithAssignment = (run: string, index: number): boolean => {
+  let cursor = index - 1;
+  while (cursor >= 0 && (run[cursor] === " " || run[cursor] === "\t"))
+    cursor -= 1;
+  return cursor >= 0 && (run[cursor] === "=" || run[cursor] === ":");
+};
+
+/** The quote still open at the end of `run`, or null when every quote closes. */
+const openQuoteAtEnd = (run: string, open: string | null): string | null => {
+  let current = open;
+  for (let index = 0; index < run.length; index += 1) {
+    if (run[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (!countsAsQuote(run, index, current)) continue;
+    if (current === null) {
+      current = run[index];
+    } else if (current === run[index]) {
+      current = null;
+    }
+  }
+  return current;
+};
+
+/** Index just past the next unescaped `quote` at or after `from`, or -1. */
+const nextQuoteEnd = (message: string, from: number, quote: string): number => {
+  for (let index = from; index < message.length; index += 1) {
+    if (message[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (message[index] === quote) return index + 1;
+  }
+  return -1;
+};
+
+/**
+ * End of the quoted value left open at the end of a redaction run, or `runEnd`
+ * when the run closes everything it opens.
+ *
+ * A run that consumes a credential label consumes the only thing that named the
+ * lines after it, so a value that closes on a later line survived the label's
+ * removal and printed its key material. A quote that never closes takes the rest
+ * of the message, which is the rule an unterminated value already follows: the
+ * lines after the label cannot be shown to be prose.
+ */
+const extendAcrossOpenQuote = (
+  message: string,
+  run: string,
+  runEnd: number,
+  open: string | null,
+): number => {
+  const stillOpen = openQuoteAtEnd(run, open);
+  if (stillOpen === null) return runEnd;
+  const closing = nextQuoteEnd(message, runEnd, stillOpen);
+  return closing === -1 ? message.length : closing;
+};
+
+/**
+ * Replace each match of `rule`, letting the builder choose the end of the text it
+ * consumes as well as the replacement. `String.replace` cannot: a run that has to
+ * swallow the lines a removed label introduced reaches past the match, and the
+ * callback cannot remove text the match did not cover.
+ */
+const replaceRuns = (
+  message: string,
+  rule: RegExp,
+  build: (match: RegExpExecArray) => { text: string; end: number } | null,
+): string => {
+  const scan = new RegExp(rule.source, "gi");
+  let result = "";
+  let cursor = 0;
+  let match = scan.exec(message);
+  while (match !== null) {
+    const spanEnd = match.index + match[0].length;
+    const run = build(match);
+    if (run === null) {
+      scan.lastIndex = spanEnd;
+      match = scan.exec(message);
+      continue;
+    }
+    result += message.slice(cursor, match.index) + run.text;
+    cursor = run.end;
+    scan.lastIndex = run.end;
+    match = scan.exec(message);
+  }
+  return result + message.slice(cursor);
+};
+
+/**
+ * Redact the nested quoted values, and leave the rest of the line readable.
+ *
+ * A nested match takes the run to the end of the line, because everything after the
+ * inner quote belongs to the outer value. A match that is not nested puts its text back
+ * where it was and the scan resumes at the closing quote, so a second secret later on
+ * the same line is still read. Consuming the line for both cases is what let
+ * `api_key="ordinary" api_key="password="alpha beta""` leave `alpha beta` in the clear.
+ */
+const redactNestedQuotedValues = (message: string): string =>
+  replaceRuns(message, NESTED_LABEL_QUOTED_SECRET, (match) => {
+    const [full, label, separator, quoted] = match as unknown as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    if (!endsWithNestedLabel(quoted)) return null;
+    const newline = message.indexOf("\n", match.index + full.length);
+    const lineEnd = newline === -1 ? message.length : newline;
+    // The body's closing quote opens the nested value, and the replacement
+    // removes it, so the run starts inside that value.
+    const open = full.at(-1) ?? null;
+    return {
+      text: `${label}${separator}${REDACTED}`,
+      end: extendAcrossOpenQuote(
+        message,
+        message.slice(match.index + full.length, lineEnd),
+        lineEnd,
+        open,
+      ),
+    };
+  });
+
+/**
+ * Redact an authorization header's scheme credential.
+ *
+ * The label here is the header, so the credential run takes any nested label with
+ * it. When that run leaves a quote open, the value it introduced closes on a later
+ * line and the run has to reach that quote, or the value prints under a header
+ * that reads as redacted.
+ */
+const redactAuthorizationSchemes = (message: string): string =>
+  replaceRuns(message, AUTHORIZATION_SCHEME, (match) => {
+    const [full, header, separator, scheme, value] = match as unknown as [
+      string,
+      string,
+      string,
+      string | undefined,
+      string | undefined,
+    ];
+    if (scheme === undefined || value === undefined) return null;
+    const spanEnd = match.index + full.length;
+    const valueStart = spanEnd - value.length;
+    const credentialEnd = valueStart + schemeValueEnd(value);
+    if (describesField(message.slice(valueStart, credentialEnd))) return null;
+    const end = extendAcrossOpenQuote(
+      message,
+      message.slice(match.index, spanEnd),
+      spanEnd,
+      null,
+    );
+    // Past the closing quote there is no surrounding text left to keep: the run
+    // swallowed it along with the value.
+    const tail = end === spanEnd ? message.slice(credentialEnd, spanEnd) : "";
+    return { text: `${header}${separator} ${scheme} ${REDACTED}${tail}`, end };
+  });
+
+export const redactSensitiveTokens = (message: string): string => {
+  const labelled = redactAuthorizationSchemes(
+    message
+      // First, and only for the labels whose value is free-form. `LABELED_SECRET_BARE`
+      // captures one token, which is the whole of a token-shaped credential but
+      // only the first word of a passphrase or a key blob; this pass re-reads the
+      // run from where that token ended and takes it to the separator.
+      //
+      // It runs before every pass that writes the marker, and that ordering is the
+      // point rather than an accident. A pass that ran after them would have to
+      // recognise the marker to tell an already-redacted value from a credential
+      // that begins with the marker's own characters, and any such test has a
+      // hole: `password: [redacted] hunter2` is either a finished redaction or a
+      // passphrase starting with a bracket. Reading the value first means the
+      // marker is never there to be confused, so both cases redact.
+      .replace(
+        FREE_FORM_SECRET_BARE,
+        (match, label: string, sep: string, rawValue: string) => {
+          // Every other label, including both authorization headers, is left
+          // entirely to the passes below, which is the whole of how this pattern
+          // differs from `LABELED_SECRET_BARE`: same label, same scheme-word
+          // step-over, same guards -- a run for the value instead of one token.
+          if (!isFreeFormSecretLabel(label)) return match;
+          const [value, tail] = splitTrailingClosers(rawValue);
+          if (describesField(value)) return match;
+          return `${label}${sep}${REDACTED}${tail}`;
+        },
+      ),
+  )
     // Before the labelled passes: those match the `authorization` label and
     // would otherwise consume only the scheme word, leaving the credential
     // beside it. A bare value with no scheme is left to the placeholder
     // handling below, so `authorization: missing` still reads as prose.
-    .replace(
-      AUTHORIZATION_SCHEME,
-      (match, header: string, scheme: string | undefined, value?: string) => {
-        if (scheme === undefined) {
-          // No scheme token, so this is a plain labelled value such as
-          // `authorization: missing`; defer to the passes that understand
-          // placeholder values.
-          return match;
-        }
-        if (value === undefined) return match;
-        const end = schemeValueEnd(value);
-        const credential = value.slice(0, end);
-        const tail = value.slice(end);
-        if (describesField(credential)) {
-          // `authorization: token missing` describes the field in front of the
-          // scheme, so defer rather than redact a value the caller needs to
-          // read. LABELED_SECRET_BARE steps over the scheme word to judge the
-          // word behind it, so this text survives both passes.
-          return match;
-        }
-        return `${header}: ${scheme} ${REDACTED}${tail}`;
-      },
-    )
     .replace(BEARER_TOKEN, "Bearer [redacted]")
-    .replace(PROVIDER_KEY_PREFIX, REDACTED)
-    .replace(LABELED_SECRET_QUOTED, "$1$2[redacted]")
-    .replace(
-      LABELED_SECRET_BARE,
-      (match, label: string, sep: string, rawValue: string) => {
-        const [value, tail] = splitTrailingClosers(rawValue);
-        if (describesField(value)) return match;
-        // An earlier pass may have already replaced this value with the marker,
-        // as AUTHORIZATION_SCHEME does for a scheme credential. Matching the
-        // marker as though it were the value destroyed the scheme word and left
-        // the credential's tail sitting in the clear right beside it --
-        // `authorization: Bearer abc def` became
-        // `authorization:[redacted] def`, which reads as redacted and is not.
-        // The marker is not a value, so there is nothing here to redact.
-        if (value === REDACTED) return match;
-        return `${label}${sep}${REDACTED}${tail}`;
-      },
-    );
+    .replace(PROVIDER_KEY_PREFIX, REDACTED);
+
+  // The nested pass reads a quoted span that closes on an inner label, so it
+  // runs after the labelled passes and before the quoted ones: those would
+  // otherwise read the inner quote as the end of the value.
+  return (
+    redactNestedQuotedValues(labelled)
+      // A closed quoted value is consumed before the unterminated rule sees the
+      // text: otherwise that rule can match from a label to a quote much later on
+      // the line and leave the words between them readable.
+      .replace(LABELED_SECRET_QUOTED, "$1$2[redacted]")
+      .replace(UNTERMINATED_QUOTED_SECRET, "$1$2[redacted]")
+      .replace(
+        LABELED_SECRET_BARE,
+        (match, label: string, sep: string, rawValue: string) => {
+          const [value, tail] = splitTrailingClosers(rawValue);
+          if (describesField(value)) return match;
+          // An earlier pass may have already replaced this value with the marker,
+          // as AUTHORIZATION_SCHEME does for a scheme credential. Matching the
+          // marker as though it were the value destroyed the scheme word and left
+          // the credential's tail sitting in the clear right beside it --
+          // `authorization: Bearer abc def` became
+          // `authorization:[redacted] def`, which reads as redacted and is not.
+          // The marker is not a value, so there is nothing here to redact.
+          if (value === REDACTED) return match;
+          return `${label}${sep}${REDACTED}${tail}`;
+        },
+      )
+  );
+};
 
 /**
  * Cuts the message at a character boundary rather than at a code-unit offset.
@@ -1005,13 +1280,14 @@ const redactJsonForm = (
   value: { toJSON(): unknown },
   depth: number,
   seen: WeakSet<object>,
+  budget: RedactBudget,
 ): unknown => {
   // Depth is charged for the resolution, so a `toJSON` that returns itself -- or
   // two objects whose `toJSON` methods hand each other back -- runs into the
   // same ceiling as any other deep structure instead of recursing.
   if (depth >= MAX_REDACT_DEPTH) return REDACTED;
   try {
-    return redactUnknown(value.toJSON(), depth + 1, seen);
+    return redactUnknown(value.toJSON(), depth + 1, seen, budget);
   } catch {
     // A `toJSON` that throws cannot be rendered by `JSON.stringify` either, so
     // a marker is the honest outcome; the value behind it is never printed.
@@ -1023,6 +1299,7 @@ const redactUnknown = (
   value: unknown,
   depth: number,
   seen: WeakSet<object>,
+  budget: RedactBudget,
 ): unknown => {
   // `seen` is the current PATH, not the set of everything visited, so it is removed on
   // the way back out.
@@ -1043,13 +1320,31 @@ const redactUnknown = (
     seen.add(collection);
     try {
       if (Array.isArray(collection)) {
-        return collection.map((item) => redactUnknown(item, depth + 1, seen));
+        const kept = collection
+          .slice(0, MAX_REDACT_COLLECTION_ENTRIES)
+          .map((item) => redactUnknown(item, depth + 1, seen, budget));
+        if (collection.length > kept.length) kept.push(TRUNCATED_MARKER);
+        return kept;
       }
       const out: Record<string, unknown> = {};
-      for (const [key, child] of Object.entries(collection)) {
+      let kept = 0;
+      // `Object.keys` and a read per kept key, not `Object.entries`, which builds the
+      // whole list first. A getter past the budget then never runs, so the bound holds
+      // against the value and not only against the output size.
+      for (const key of Object.keys(collection)) {
+        if (kept >= MAX_REDACT_COLLECTION_ENTRIES) {
+          out[TRUNCATED_MARKER] = true;
+          break;
+        }
+        kept += 1;
         out[key] = isCredentialLabel(key)
           ? REDACTED
-          : redactUnknown(child, depth + 1, seen);
+          : redactUnknown(
+              (collection as Record<string, unknown>)[key],
+              depth + 1,
+              seen,
+              budget,
+            );
       }
       return out;
     } finally {
@@ -1057,11 +1352,23 @@ const redactUnknown = (
     }
   };
 
-  if (typeof value === "string") return redactSensitiveTokens(value);
+  budget.nodes += 1;
+  if (budget.nodes > MAX_REDACT_NODES) return TRUNCATED_MARKER;
+  // Redaction runs before the cut, so a token is never left half-printed: a
+  // prefix of a secret is still a secret, and the cut is on the redacted text.
+  if (typeof value === "string") {
+    const redacted = redactSensitiveTokens(value);
+    return redacted.length > MAX_REDACT_STRING_LENGTH
+      ? `${redacted.slice(0, MAX_REDACT_STRING_LENGTH)}…`
+      : redacted;
+  }
+  // JSON.stringify throws on a BigInt, and the fallback then collapses the whole
+  // error to `[object Object]`, losing every sibling field. Render the digits.
+  if (typeof value === "bigint") return value.toString();
   if (value === null || typeof value !== "object") return value;
   // Resolved at every depth, not only at the top: a nested `toJSON` leaked too,
   // under an ordinary key, and a top-level-only guard would have left that one.
-  if (hasJsonForm(value)) return redactJsonForm(value, depth, seen);
+  if (hasJsonForm(value)) return redactJsonForm(value, depth, seen, budget);
   if (depth >= MAX_REDACT_DEPTH) return REDACTED;
   return walkCollection(value);
 };
@@ -1072,9 +1379,22 @@ const redactJsonIfPossible = (message: string): string => {
     return redactSensitiveTokens(message);
   }
   try {
-    return JSON.stringify(redactUnknown(JSON.parse(trimmed), 0, new WeakSet()));
+    return JSON.stringify(
+      redactUnknown(JSON.parse(trimmed), 0, new WeakSet(), { nodes: 0 }),
+    );
   } catch {
     return redactSensitiveTokens(message);
+  }
+};
+
+// `String(error)` is itself able to throw, through a `toString` or a getter that
+// raises, so the fallback that exists because traversal failed can fail too and
+// take the caller's logging path with it.
+const stringifyRedacted = (error: unknown): string => {
+  try {
+    return redactSensitiveTokens(String(error));
+  } catch {
+    return REDACTED;
   }
 };
 
@@ -1083,11 +1403,11 @@ const messageFromUnknown = (error: unknown): string => {
   if (error instanceof Error) return redactJsonIfPossible(error.message);
   try {
     return (
-      JSON.stringify(redactUnknown(error, 0, new WeakSet())) ??
-      redactSensitiveTokens(String(error))
+      JSON.stringify(redactUnknown(error, 0, new WeakSet(), { nodes: 0 })) ??
+      stringifyRedacted(error)
     );
   } catch {
-    return redactSensitiveTokens(String(error));
+    return stringifyRedacted(error);
   }
 };
 
