@@ -56,7 +56,7 @@ export const ModelCatalogueHeader = ({
       >
         <Typography
           component="h3"
-          variant="titleMedium"
+          variant="titleLarge"
           sx={{ flex: "1 1 auto" }}
         >
           <FormattedMessage defaultMessage="Models" />

@@ -17,11 +17,9 @@ const FACT_GLYPH_SIZE = 16;
 
 const HardwareFact = ({
   icon,
-  struck = false,
   children,
 }: {
   icon: React.ReactNode;
-  struck?: boolean;
   children: React.ReactNode;
 }) => (
   <Stack
@@ -35,7 +33,6 @@ const HardwareFact = ({
       sx={{
         color: "inherit",
         whiteSpace: "nowrap",
-        textDecoration: struck ? "line-through" : undefined,
       }}
     >
       {children}
@@ -70,8 +67,7 @@ export type HardwareSummaryProps = {
  * The detected machine, and the control that overrides which device runs a
  * model. The values are the real ones `SystemCapabilities` returned; loading and
  * unavailable are separate states, and an answered machine with no compatible
- * adapter says so in the same line, struck through so it reads as a capability
- * this machine does not have rather than a value it does.
+ * adapter says so in the same line, in words.
  *
  * The device picker appears only when there is a choice to make. One device is
  * not a decision, and a select that cannot change anything is a control that
@@ -171,7 +167,6 @@ export const HardwareSummary = ({
                 }}
               >
                 <HardwareFact
-                  struck={!summary.gpu}
                   icon={
                     <Gpu
                       size={FACT_GLYPH_SIZE}

@@ -3,7 +3,6 @@ import {
   Button,
   ButtonBase,
   Collapse,
-  IconButton,
   Menu,
   MenuItem,
   Stack,
@@ -38,7 +37,7 @@ import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
  * at one x down the whole catalogue.
  */
 const ROW_MARK_SIZE = 22;
-const ROW_HEIGHT = 60;
+const ROW_HEIGHT = 62;
 const ACTION_HEIGHT = 30;
 /**
  * The state or size column. It holds the longest state the row prints,
@@ -285,7 +284,7 @@ const downloadAction = ({
 }: ActionContext) => (
   <Button
     size="small"
-    variant="outlined"
+    variant="contained"
     sx={actionPillSx}
     onClick={() => onDownload(entry.id)}
     aria-label={intl.formatMessage(
@@ -297,25 +296,36 @@ const downloadAction = ({
   </Button>
 );
 
+/**
+ * The board paints Delete in the error fill with a chalk label. On this scheme's
+ * `error.main` that label reaches 3.26:1 at 12px, so the row uses the darker
+ * step, which reaches 4.98:1 and holds on hover.
+ */
+const deletePillSx = (theme: Theme) => ({
+  ...actionPillSx,
+  ...theme.applyStyles("dark", {
+    backgroundColor: theme.vars.palette.error.dark,
+    "&:hover": { backgroundColor: theme.vars.palette.error.dark },
+  }),
+});
+
 const deleteAction = ({ entry, onDelete, intl }: ActionContext) => {
   const label = intl.formatMessage(
     { defaultMessage: "Delete {model}" },
     { model: intl.formatMessage(entry.name) },
   );
   return (
-    <Tooltip title={label}>
-      <span>
-        <IconButton
-          size="small"
-          color="error"
-          aria-label={label}
-          onClick={() => onDelete(entry.id)}
-          sx={rowFocusRingSx}
-        >
-          <Trash2 size={16} strokeWidth={1.9} aria-hidden="true" />
-        </IconButton>
-      </span>
-    </Tooltip>
+    <Button
+      size="small"
+      variant="contained"
+      color="error"
+      aria-label={label}
+      onClick={() => onDelete(entry.id)}
+      startIcon={<Trash2 size={18} strokeWidth={1.9} aria-hidden="true" />}
+      sx={deletePillSx}
+    >
+      <FormattedMessage defaultMessage="Delete" />
+    </Button>
   );
 };
 
@@ -478,11 +488,8 @@ const rowFlags = (presentation: LocalModelPresentation) => {
   return {
     selectable: isLocalModelActionable(presentation),
     selected: presentation.kind === "ready" && presentation.active,
-    /** A selected or moving row carries the board's bright outline. */
-    emphasised:
-      (presentation.kind === "ready" && presentation.active) ||
-      transfer ||
-      presentation.kind === "deleting",
+    /** The board rings the active model and nothing else. */
+    emphasised: presentation.kind === "ready" && presentation.active,
     progress:
       presentation.kind === "downloading" || presentation.kind === "paused"
         ? presentation.progress
@@ -547,10 +554,11 @@ const ModelNameLine = ({
   >
     <Typography
       component="span"
-      variant="titleSmall"
+      variant="titleMedium"
       sx={{
         flex: "0 1 auto",
         minWidth: 0,
+        lineHeight: 1.2,
         whiteSpace: "nowrap",
         overflow: "hidden",
         textOverflow: "ellipsis",
@@ -615,7 +623,7 @@ const ModelIdentity = ({
   trailing?: React.ReactNode;
 }) => {
   const content = (
-    <Stack spacing="3px" sx={{ minWidth: 0 }}>
+    <Stack spacing="2px" sx={{ minWidth: 0 }}>
       <ModelNameLine
         name={name}
         recommended={recommended}
@@ -629,6 +637,7 @@ const ModelIdentity = ({
         sx={{
           m: 0,
           color: "text.secondary",
+          lineHeight: 1.3,
           whiteSpace: "nowrap",
           overflow: "hidden",
           textOverflow: "ellipsis",
