@@ -34,14 +34,12 @@ export const configDir = ({
 export const databasePath = (options) =>
   path.join(configDir(options), DB_FILENAME);
 
-const SEED_SQL = `
-INSERT INTO user_profiles (id, name, bio, onboarded, has_finished_tutorial, onboarded_at, created_at)
-VALUES (?, 'Emulator User', '', 1, 1, datetime('now'), datetime('now'))
-ON CONFLICT(id) DO UPDATE SET
-  onboarded = 1,
-  has_finished_tutorial = 1,
-  onboarded_at = COALESCE(user_profiles.onboarded_at, datetime('now'));
-`;
+// A fresh database is built from the consolidated schema, so a column that an
+// older migration added may not exist here. Only `onboarded` is written, and
+// the row is inserted only when the app did not create it at first launch.
+const MARK_ONBOARDED = "UPDATE user_profiles SET onboarded = 1 WHERE id = ?";
+const INSERT_PROFILE =
+  "INSERT INTO user_profiles (id, name, bio, onboarded) VALUES (?, 'Emulator User', '', 1)";
 
 /**
  * Marks the local profile as onboarded. Returns the row read back, so a caller
@@ -50,11 +48,10 @@ ON CONFLICT(id) DO UPDATE SET
 export const seedProfile = (dbPath) => {
   const db = new DatabaseSync(dbPath);
   try {
-    db.prepare(SEED_SQL).run(LOCAL_USER_ID);
+    const marked = db.prepare(MARK_ONBOARDED).run(LOCAL_USER_ID);
+    if (marked.changes === 0) db.prepare(INSERT_PROFILE).run(LOCAL_USER_ID);
     const row = db
-      .prepare(
-        "SELECT id, onboarded, has_finished_tutorial FROM user_profiles WHERE id = ?",
-      )
+      .prepare("SELECT id, onboarded FROM user_profiles WHERE id = ?")
       .get(LOCAL_USER_ID);
     if (!row || row.onboarded !== 1) {
       throw new Error(
