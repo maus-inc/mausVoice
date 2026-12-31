@@ -1,16 +1,19 @@
 /**
  * Client statuses that another identical attempt cannot fix: a malformed
  * request, a missing or exhausted credential, a forbidden or absent resource,
- * or a payload the service refuses to process. Resending the same call only
+ * a method the endpoint does not accept, or a payload the service refuses to
+ * process. Resending the same call only
  * repeats the same rejection, so the shared `retry` helper treats these as
  * terminal by default.
  *
- * The set is exactly the set the provider utils already filtered themselves
- * (`isCerebrasTerminalStatus`), so moving the default into the helper cannot
- * change a call site that already rejected these statuses.
+ * The set is the set the provider utils already filtered themselves
+ * (`isCerebrasTerminalStatus`) plus 405, which Cerebras does not list. A call
+ * site that rejected the original six statuses behaves the same, and a call
+ * site on the shared default now stops on the first 405 instead of retrying a
+ * method the endpoint does not accept.
  */
 export const TERMINAL_CLIENT_STATUSES: ReadonlySet<number> = new Set([
-  400, 401, 402, 403, 404, 422,
+  400, 401, 402, 403, 404, 405, 422,
 ]);
 
 /**
@@ -30,6 +33,24 @@ const DELTA_SECONDS = /^\d+$/;
 
 export const isTerminalHttpStatus = (status: number): boolean =>
   TERMINAL_CLIENT_STATUSES.has(status);
+
+/**
+ * Statuses the same request can survive by being sent again: a timeout the
+ * server reports (408), a request that was retried too early (425) and a rate
+ * limit (429). 408 was the one this policy disagreed with at a call site, which
+ * treated the whole sub-500 range except 429 as permanent and so failed a
+ * transient timeout on the first attempt.
+ *
+ * 5xx is deliberately absent. A server failure is retryable only where the
+ * caller owns the attempt budget and the endpoint has no side effect to repeat,
+ * so each caller decides that for itself: the Gemini path retries a 5xx itself
+ * and asks this helper only about the statuses below. A client rejection (4xx)
+ * is never retryable, because the same request fails the same way.
+ */
+const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([408, 425, 429]);
+
+export const isRetryableHttpStatus = (status: number): boolean =>
+  RETRYABLE_STATUSES.has(status);
 
 /**
  * Read a numeric HTTP status off a thrown value. Provider SDKs (`openai`,

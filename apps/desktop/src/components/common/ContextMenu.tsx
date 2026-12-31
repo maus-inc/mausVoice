@@ -31,24 +31,58 @@ type EditableTarget = {
 };
 
 /**
- * Whether `el` is a text field whose selection can be read and set.
- *
- * The tag name alone is not enough. `<input>` covers checkbox, radio, button, range, colour
- * and file too, and `setSelectionRange` throws `InvalidStateError` on every one of those --
- * verified in jsdom: a checkbox reports `selectionStart === null` and throws, while a text
- * input and a textarea report `0` and do not.
- *
- * That mattered because `resolveEditableTarget` tests this FIRST, so a right-click on a
- * checkbox produced an editable target with `selectionStart ?? 0` papering over the null, and
- * "Select All" -- the one item with no `disabled` flag -- then called `setSelectionRange` on it
- * and threw uncaught. Gating on `selectionStart` fixes both halves: a checkbox is no longer
- * treated as editable at all, which is also right, since there is no text in it to edit.
+ * Input types a person types into. `selectionStart` is null for every type
+ * outside this set, so a null test cannot stand in for "this holds text": it
+ * also rejected `email` and `number`, which are text fields whose selection the
+ * DOM simply does not expose, and right-clicking the sign-in email field lost
+ * Cut, Copy, Paste and Select All.
  */
-const isTextInput = (
+const TEXT_ENTRY_INPUT_TYPES: ReadonlySet<string> = new Set([
+  "text",
+  "search",
+  "url",
+  "tel",
+  "password",
+  "email",
+  "number",
+]);
+
+/** Whether `el` is a text field, whether or not the DOM exposes its selection. */
+const isTextField = (
+  el: HTMLElement,
+): el is HTMLInputElement | HTMLTextAreaElement =>
+  el.tagName === "TEXTAREA" ||
+  (el.tagName === "INPUT" &&
+    TEXT_ENTRY_INPUT_TYPES.has((el as HTMLInputElement).type));
+
+/**
+ * Whether `el`'s selection can be read and set through `selectionStart`.
+ *
+ * A checkbox, radio, button, range, colour or file input reports `null` and
+ * throws `InvalidStateError` from `setSelectionRange`, so only the fields that
+ * pass this test may have their range restored programmatically. The rest fall
+ * back to the browser's own clipboard commands, which act on the real selection.
+ */
+const hasSelectionApi = (
   el: HTMLElement,
 ): el is HTMLInputElement | HTMLTextAreaElement =>
   el.tagName === "TEXTAREA" ||
   (el.tagName === "INPUT" && (el as HTMLInputElement).selectionStart !== null);
+
+/**
+ * Whether a text field holds text whose selection the browser owns because the
+ * DOM does not expose it (`email`, `number`). Clipboard commands still apply,
+ * they just run through the browser rather than reading `selectionStart`.
+ *
+ * A number field can show text it refuses to report: typing `1e` leaves
+ * `value === ""` while the field still displays the characters and
+ * `validity.badInput` is true. Judging that field by `value` alone disabled Cut
+ * and Copy on a visible selection, so the flag counts as text too.
+ */
+const browserSelectionHasText = (el: HTMLElement): boolean =>
+  isTextField(el) &&
+  el.selectionStart === null &&
+  (el.value.length > 0 || el.validity.badInput);
 
 /** Snapshot the current selection for a contenteditable element. */
 const contentEditableSelection = (): { text: string; range: Range | null } => {
@@ -80,12 +114,12 @@ const getContentEditableHost = (target: HTMLElement): HTMLElement | null => {
  * click is not on (or inside) an editable surface.
  */
 const resolveEditableTarget = (target: HTMLElement): EditableTarget | null => {
-  if (isTextInput(target)) {
-    const start = target.selectionStart ?? 0;
-    const end = target.selectionEnd ?? 0;
+  if (isTextField(target)) {
+    const start = target.selectionStart ?? -1;
+    const end = target.selectionEnd ?? -1;
     return {
       el: target,
-      text: target.value.slice(start, end),
+      text: start >= 0 ? target.value.slice(start, end) : "",
       start,
       end,
       range: null,
@@ -95,12 +129,18 @@ const resolveEditableTarget = (target: HTMLElement): EditableTarget | null => {
   const host = getContentEditableHost(target);
   if (!host) return null;
   const selection = contentEditableSelection();
+  // A selection that lives outside the host being right-clicked belongs to
+  // another surface. Copying it here would put text on the clipboard that the
+  // user did not click on, so only a selection inside this host counts.
+  const inside =
+    selection.range !== null &&
+    host.contains(selection.range.commonAncestorContainer);
   return {
     el: host,
-    text: selection.text,
+    text: inside ? selection.text : "",
     start: -1,
     end: -1,
-    range: selection.range,
+    range: inside ? selection.range : null,
   };
 };
 
@@ -119,8 +159,10 @@ export const isEditableTarget = (target: EventTarget | null): boolean => {
 /** Focus the editable and restore its selection so clipboard commands act on it. */
 const focusEditable = (t: EditableTarget): void => {
   t.el.focus();
-  if (isTextInput(t.el)) {
-    if (t.start >= 0) t.el.setSelectionRange(t.start, t.end);
+  if (isTextField(t.el)) {
+    if (hasSelectionApi(t.el) && t.start >= 0) {
+      t.el.setSelectionRange(t.start, t.end);
+    }
     return;
   }
   if (t.range) {
@@ -175,7 +217,14 @@ export const ContextMenuProvider = ({
       e.preventDefault();
 
       const hasSelection = editable.text.length > 0;
+      const canActOnSelection =
+        hasSelection || browserSelectionHasText(editable.el);
       const copySelection = () => {
+        if (!hasSelection) {
+          focusEditable(editable);
+          document.execCommand("copy"); // NOSONAR: the selection is not readable here
+          return;
+        }
         // `writeText` can reject (permission denied in some webviews); swallow
         // it rather than surface an unhandled rejection.
         void navigator.clipboard
@@ -189,7 +238,7 @@ export const ContextMenuProvider = ({
           {
             label: intl.formatMessage({ defaultMessage: "Cut" }),
             icon: <Scissors size={16} strokeWidth={1.9} />,
-            disabled: !hasSelection,
+            disabled: !canActOnSelection,
             onClick: () => {
               // Restore focus + selection to the editable so the native cut
               // operates on it, not on the (auto-focused) menu.
@@ -202,7 +251,7 @@ export const ContextMenuProvider = ({
           {
             label: intl.formatMessage({ defaultMessage: "Copy" }),
             icon: <ClipboardCopy size={16} strokeWidth={1.9} />,
-            disabled: !hasSelection,
+            disabled: !canActOnSelection,
             onClick: copySelection,
             accelerator: modKey + "+C",
           },
@@ -229,7 +278,7 @@ export const ContextMenuProvider = ({
             icon: <SquareDashedMousePointer size={16} strokeWidth={1.9} />,
             onClick: () => {
               focusEditable(editable);
-              if (isTextInput(editable.el)) {
+              if (isTextField(editable.el)) {
                 editable.el.select();
               } else {
                 document.execCommand("selectAll"); // NOSONAR: no non-deprecated API for Select All

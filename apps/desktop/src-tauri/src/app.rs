@@ -823,6 +823,12 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let autostart_launch = autostart_requested(std::env::args_os());
     let timeline = crate::system::diagnostics::StartupTimeline::new();
     log::info!("Primary launch (autostart={autostart_launch})");
+    // Before any command can read a stored API key: a host with no OS device id keeps its
+    // fallback secret here, and the first read of a key must find the same one every run.
+    match app.path().app_config_dir() {
+        Ok(dir) => crate::system::crypto::init_fallback_secret_dir(dir),
+        Err(error) => log::warn!("no config dir for the fallback secret: {error}"),
+    }
     timeline.begin("setup-backup-recovery");
     crate::system::backup::cleanup_stale_staging(app.handle());
     if let Err(error) = crate::system::backup::recover_interrupted_restore(app.handle()) {

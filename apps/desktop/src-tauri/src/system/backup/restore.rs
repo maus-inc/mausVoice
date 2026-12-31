@@ -1555,7 +1555,8 @@ where
             .execute(&pool)
             .await
         } else {
-            let protected = protect_api_key(&credential.secret);
+            let protected = protect_api_key(&credential.secret)
+                .map_err(|error| BackupError::Io(error.to_string()))?;
             sqlx::query(
                 "UPDATE api_keys
                  SET salt = ?1, key_hash = ?2, key_ciphertext = ?3, key_suffix = ?4,
