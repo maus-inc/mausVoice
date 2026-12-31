@@ -116,12 +116,13 @@ export const readGladiaLiveWsRetryConfig = (
 ): GladiaLiveWsRetryConfig =>
   (client as unknown as GladiaClientOptionsView).options.wsRetry;
 
+const hasGladiaApiKey = (apiKey: string): boolean => apiKey.trim().length > 0;
+
 const requireGladiaApiKey = (apiKey: string): string => {
-  const normalized = apiKey.trim();
-  if (!normalized) {
+  if (!hasGladiaApiKey(apiKey)) {
     throw new Error("A Gladia API key is required.");
   }
-  return normalized;
+  return apiKey.trim();
 };
 
 /**
@@ -233,7 +234,7 @@ export const gladiaTestIntegration = async ({
   apiKey: string;
   customFetch?: typeof globalThis.fetch;
 }): Promise<boolean> => {
-  if (!apiKey.trim()) return false;
+  if (!hasGladiaApiKey(apiKey)) return false;
   // Only a rejected credential answers false here. A provider failure has to
   // reach the settings page as itself, or an outage reads as a bad key.
   return await probeCredentialStatus({
