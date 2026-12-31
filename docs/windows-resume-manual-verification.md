@@ -26,34 +26,26 @@ sidecar and the transcription binaries are the ones a user gets.
 
 ## The build under test
 
-The artifacts from the workflow run below, which built `54893b2ed26ab7f3184328c7c1e35c984c4c7515`,
-the head of pull request #555. That head carries every log line the reading rules below
-quote, the held path included, because no log format changed after it, checked through
-`6a88ef35`. Every digest below was measured from two downloads of this run, and the two
-downloads agreed. A re-run of the workflow builds different bytes, so hash what you download
-from this run and not what another run produced.
-
-Two recovery steps did change after that build, and a build from it reports them the old
-way. `11436240` introduced the listener generation the resume step claims before it waits
-for the hook proof, so a restarted hook can be reported as failed without it. `c1440a87`
-added the check that a replacement pill survived its handoff, so a replacement that had
-already stopped can be reported `pill=ok` without it. Test a build from a head that
-contains both, and read the table as the record of the digests measured on `54893b2e`
-rather than a hash of the head you test:
+The artifacts from the workflow run below, which built `7d045d2e589faa79725ea8f3ff6f96fce0894fd1`,
+the code head of pull request #555. That build carries every recovery change in the pull
+request, the held path and the pill handoff included, and the only commits after it on the
+branch are documentation. Every digest below was measured from two downloads of this run,
+and the two downloads agreed. A re-run of the workflow builds different bytes, so hash what
+you download from this run and not what another run produced:
 
 | | |
 | --- | --- |
-| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52453781726` |
-| Head | `54893b2ed26ab7f3184328c7c1e35c984c4c7515` |
+| Workflow run | `http://github.com/maus-inc/mausVoice/actions/runs/52984128955` |
+| Head | `7d045d2e589faa79725ea8f3ff6f96fce0894fd1` |
 | x64 artifact | `mausvoice-windows-x64` |
-| x64 MSI | `mausVoice_0.1.6_x64_en-US.msi`, 39,784,448 bytes, `7b0bb343e62154c8b07b827ba1c87f941fc5cb490f1bac1b555fc2aaf7c4862b` |
-| x64 setup | `mausVoice_0.1.6_x64-setup.exe`, 30,393,521 bytes, `cfb84dcddf97460d36df627a39b991ad47e640e122d12f9e4df295132edcbc36` |
+| x64 MSI | `mausVoice_0.1.6_x64_en-US.msi`, 39,829,504 bytes, `5127901cb40236f0126435f34f4476c33415efa9c1302c89388f23ab87e48084` |
+| x64 setup | `mausVoice_0.1.6_x64-setup.exe`, 30,413,098 bytes, `19cd9c68c7fa4e0849d1ee6fbd1a1bf19ca0d3f279239a0dd090858b470c5cde` |
 | ARM64 artifact | `mausvoice-windows-arm64` |
-| ARM64 MSI | `mausVoice_0.1.6_arm64_en-US.msi`, 38,354,944 bytes, `8e0fe8bee869a01327068a91941451f21edecaff3bae07bc28dd1b65a5b5c2bb` |
-| ARM64 setup | `mausVoice_0.1.6_arm64-setup.exe`, 28,186,323 bytes, `2921e0a9771edc401219cb2871b25d71b718ba4884f9604db293c2969cc1f0a9` |
+| ARM64 MSI | `mausVoice_0.1.6_arm64_en-US.msi`, 38,359,040 bytes, `7343ca1b8a6c4003dcc6159e7c44da89f51c29d1b261e7747968b8a7247b1488` |
+| ARM64 setup | `mausVoice_0.1.6_arm64-setup.exe`, 28,212,602 bytes, `170f58abc6d7e5537815bdd23e44819730c1d61157389df21af4e90df03feadf` |
 
 ```bash
-gh run download 52453781726 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
+gh run download 52984128955 --repo maus-inc/mausVoice --name mausvoice-windows-x64 --dir resume-build-1
 find resume-build-1 -name '*.msi' -exec sha256sum {} +   # equals the x64 MSI digest above
 find resume-build-1 -name '*.exe' -exec sha256sum {} +   # equals the x64 setup digest, when you install that one
 ```
@@ -62,7 +54,7 @@ On an ARM64 machine download the other artifact, and hash the installer you will
 run rather than the one you happened to fetch:
 
 ```bash
-gh run download 52453781726 --repo maus-inc/mausVoice --name mausvoice-windows-arm64 --dir resume-build-arm
+gh run download 52984128955 --repo maus-inc/mausVoice --name mausvoice-windows-arm64 --dir resume-build-arm
 find resume-build-arm -name '*.msi' -exec sha256sum {} +   # equals the ARM64 MSI digest above
 find resume-build-arm -name '*.exe' -exec sha256sum {} +   # equals the ARM64 setup digest, if you use it
 ```
@@ -141,6 +133,7 @@ missing = [
         "no capture stream is held",
         "is not present on host",
         "Native pill overlay restarted after its process exited",
+        "the session kept locking, so the hook could not be proven",
     ]
     if needle.encode() not in binary
 ]
@@ -152,9 +145,9 @@ sys.exit(1 if missing else 0)
 It exits 0 when every line is present and 1 with the missing ones named. Run it on the
 ARM64 file in `resume-build-arm/msi/` for the ARM64 configuration.
 
-Both installers of run `52453781726` printed `yes` for every line: the x64 `Path` stream is
-60,583,424 bytes and the ARM64 one is 51,654,656. A build that printed `NO` would be a
-build without the recovery code, and the pass would prove nothing.
+Both installers of run `52984128955` printed `yes` for every line: the x64 `Path` stream is
+37,324,531 bytes and the ARM64 one is 35,853,860. A build that printed `NO` would be a build
+without the recovery code, and the pass would prove nothing.
 
 ## Before you start
 
