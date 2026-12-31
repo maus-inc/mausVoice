@@ -53,7 +53,7 @@ export const seedProfile = (dbPath) => {
     const row = db
       .prepare("SELECT id, onboarded FROM user_profiles WHERE id = ?")
       .get(LOCAL_USER_ID);
-    if (!row || row.onboarded !== 1) {
+    if (row?.onboarded !== 1) {
       throw new Error(
         `seeded profile is not onboarded: ${JSON.stringify(row ?? null)}`,
       );
@@ -65,7 +65,10 @@ export const seedProfile = (dbPath) => {
 };
 
 const main = () => {
-  const dbPath = process.argv[2] ?? databasePath();
+  // The path comes from the platform's config directory only. A caller-supplied
+  // path would be an argument that reaches a database connection, and this
+  // script has no reason to open a database the app does not own.
+  const dbPath = databasePath();
   if (!fs.existsSync(dbPath)) {
     throw new Error(
       `No database at "${dbPath}". Launch the app once so it creates the file and runs the migrations, then seed it.`,
