@@ -193,6 +193,34 @@ describe("native window chrome", () => {
       this.skip();
     }
 
+    // A modal that is already open would swallow the trigger click below, so
+    // close it and start from the page. Its text goes to the log, because an
+    // unexpected one is worth naming rather than stepping around silently.
+    const alreadyOpen = await browser.execute(
+      () =>
+        document.querySelector('[role="dialog"]')?.textContent?.slice(0, 120) ??
+        null,
+    );
+    if (alreadyOpen !== null) {
+      console.log(
+        `closing a dialog that was already open: ${JSON.stringify(alreadyOpen)}`,
+      );
+      await browser.execute(() => {
+        const backdrop = document.querySelector(".MuiBackdrop-root");
+        if (backdrop instanceof HTMLElement) backdrop.click();
+      });
+      await browser.waitUntil(
+        async () =>
+          !(await browser.execute(
+            () => document.querySelector('[role="dialog"]') !== null,
+          )),
+        {
+          timeout: 5_000,
+          timeoutMsg: "the dialog that was already open did not close",
+        },
+      );
+    }
+
     const trigger = await browser.$("button*=Edit profile");
     if (!(await trigger.isExisting())) {
       this.skip();
