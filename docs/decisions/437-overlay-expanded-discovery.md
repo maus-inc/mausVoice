@@ -61,10 +61,10 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/AIAgentModeDialog.tsx` | `Dialog:139` (jsx), `Dialog:288` (jsx) |
 | `apps/desktop/src/components/settings/AIPostProcessingDialog.tsx` | `Dialog:134` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionConfiguration.tsx` | `Select:856` (jsx), `Select:906` (jsx) |
-| `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | `Dialog:27` (jsx) |
+| `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | `Dialog:29` (jsx) |
 | `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1181` (jsx), `OpenRouterModelPicker:1213` (jsx), `OllamaModelPicker:1227` (jsx), `GenericModelPicker:1247` (jsx), `Autocomplete:1324` (jsx), `Tooltip:1407` (jsx), `Dialog:2346` (jsx) |
 | `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | `Dialog:121` (jsx), `Select:144` (jsx), `Select:208` (jsx), `Select:430` (jsx), `Select:473` (jsx) |
-| `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:76` (jsx) |
+| `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:74` (jsx) |
 | `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:49` (jsx) |
 | `apps/desktop/src/components/settings/ChangePasswordDialog.tsx` | `Dialog:102` (jsx) |
 | `apps/desktop/src/components/settings/DeleteAccountDialog.tsx` | `Dialog:276` (jsx) |
@@ -104,11 +104,11 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/tones/ToneEditorDialog.tsx` | `ToneEditDialog:30` (jsx) |
 | `apps/desktop/src/components/tones/ToneSelect.tsx` | `MenuPopoverBuilder:198` (jsx), `Tooltip:204` (jsx), `Select:289` (jsx), `ToneManagementMenu:318` (jsx) |
 | `apps/desktop/src/components/transcriptions/RetranscribeDialog.tsx` | `Dialog:171` (jsx), `Select:188` (jsx), `Select:220` (jsx) |
-| `apps/desktop/src/components/transcriptions/TranscriptRow.tsx` | `TranscriptionOptionsMenu:278` (jsx) |
+| `apps/desktop/src/components/transcriptions/TranscriptRow.tsx` | `TranscriptionOptionsMenu:284` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionDetailsDialog.tsx` | `Dialog:206` (jsx) |
 | `apps/desktop/src/components/transcriptions/TranscriptionOptionsMenu.tsx` | `Tooltip:706` (jsx), `HistoryActionTooltip:766` (jsx), `HistoryActionTooltip:815` (jsx), `MenuPopoverBuilder:849` (jsx), `HistoryActionTooltip:857` (jsx) |
-| `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | `Dialog:294` (jsx), `Select:351` (jsx), `Select:387` (jsx), `ImportAudioDialog:520` (jsx) |
-| `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:138` (jsx), `Tooltip:174` (jsx), `ChangelogDialog:218` (jsx), `GpuMigrationDialog:223` (jsx), `ClearLocalDataDialog:239` (jsx), `ElevationDeclinedDialog:240` (jsx), `UpdateDialog:241` (jsx) |
+| `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | `Dialog:294` (jsx), `Select:351` (jsx), `Select:387` (jsx), `ImportAudioDialog:517` (jsx) |
+| `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:140` (jsx), `Tooltip:179` (jsx), `ChangelogDialog:223` (jsx), `GpuMigrationDialog:228` (jsx), `ClearLocalDataDialog:245` (jsx), `ElevationDeclinedDialog:246` (jsx), `UpdateDialog:247` (jsx) |
 
 ## Snapshot scope and status
 
