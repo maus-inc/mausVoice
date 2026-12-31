@@ -56,3 +56,28 @@ that exists is neither hidden nor presented as current.
 The gap closes the moment a slot frees or usage-based reviews are enabled, and
 the next agent that finds this pull request blocked by a bot review can read this
 record instead of spending an hour rediscovering the rolling-window behaviour.
+
+## Update 2026-12-31, head `81b0ce78`
+
+The pause was cleared and the review still did not arrive on request.
+
+The check run for `81b0ce78` reads `completed/skipped` with the title `Review
+paused`, last updated at `21:34:34Z`. A resume request at `22:43:11Z` was answered
+at `22:43:30Z` with "I'll resume automatic reviews for this PR". Three review
+requests followed, at `22:46:32Z`, `23:01:35Z` and `23:10:20Z`, the last one
+containing only the tag. None produced a reply, a review or a new check suite.
+Asking GitHub to add the app as a requested reviewer was accepted by the API and
+added nothing, because an app is not a reviewer account.
+
+The silence is the seat, not this branch. No open pull request received a
+CodeRabbit review between `02:28:52Z` on #592 and `23:35Z`, and the refusal this
+record already quotes names 109 review attempts in seven days with an allowance
+of one review per hour.
+
+The two human actions that lift it are unchanged: enable usage-based reviews in
+the CodeRabbit billing settings, or ask for the review in a window when the seat
+is quiet. Until one of them happens this branch carries no CodeRabbit assessment
+of its final diff. The reviews it does carry are from `f445ce81` and `18d194cd`,
+both superseded, with every finding fixed and every thread resolved. CodeAnt is
+`APPROVED` on `81b0ce78` and SonarCloud's gate passed there with zero new issues,
+so the head is not unreviewed, it is unreviewed by that one bot.
