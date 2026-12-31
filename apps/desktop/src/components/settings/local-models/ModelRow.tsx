@@ -67,6 +67,8 @@ const ACTION_SLOT_WIDTH = 75;
 /** The state slot, its gap and the action, so one right edge runs down the list. */
 const CONTROLS_COLUMN_WIDTH =
   SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_SLOT_WIDTH;
+/** The same column with room to spare, so a longer state word is not cut. */
+const CONTROLS_COLUMN_TRACK = `minmax(${CONTROLS_COLUMN_WIDTH}px, auto)`;
 /**
  * The two scales. Each label is sized to its own word at the caption size and
  * sits 8 px from its bar; the 12 px between the two columns is wider than that,
@@ -1015,12 +1017,12 @@ const ModelRowContent = ({
         display: "grid",
         alignItems: "center",
         columnGap: ROW_COLUMN_GAP,
-        gridTemplateColumns: `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${CONTROLS_COLUMN_WIDTH}px`,
+        gridTemplateColumns: `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${CONTROLS_COLUMN_TRACK}`,
         ...(compact
           ? null
           : {
               "@container (min-width: 660px)": {
-                gridTemplateColumns: `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH + COMPARISON_TRAILING_GAP}px ${CONTROLS_COLUMN_WIDTH}px`,
+                gridTemplateColumns: `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH + COMPARISON_TRAILING_GAP}px ${CONTROLS_COLUMN_TRACK}`,
               },
             }),
       }}

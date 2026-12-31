@@ -139,10 +139,10 @@ One searchable list of every local transcription model. Each row states what the
 | Identity mark | 28 px family mark inset 15, 15 px before the name, which starts at 58 |
 | Identity | name 18 px 600, purpose line 13 px |
 | Comparative columns | 191 px: "Speed" label 37 px right-aligned, 8 px gap, 36 px six-step bar of 4.5 x 10 px steps, 12 px, then a 54 px "Accuracy" label with its 8 px gap and 36 px bar |
-| Control column | 169 px fixed: 85 px size slot, 9 px gap, 75 px action slot holding a 75 x 30 pill, the last pill ending 16 px from the row edge |
+| Control column | 169 px minimum: 85 px size slot, 9 px gap, 75 px action slot holding a 75 x 30 pill, the last pill ending 16 px from the row edge. The column grows with a longer state word, up to a 132 px slot, and the name column gives up the difference |
 | Pill actions | \`borderRadius: 999\`, 12.5 px 600 label, 30 px tall, filled for the state's one action |
 
-The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 660 px, which is what keeps a narrow onboarding card readable.
+The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. The control column is a minimum rather than a maximum: a translated state word longer than the 85 px slot, German's "Wird heruntergeladen..." at 129 px being the longest, widens the column so the pill keeps its 75 px, and the name column gives up that width instead. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 660 px, which is what keeps a narrow onboarding card readable.
 
 ## Motion
 Rows crossfade their border on selection through \`cssTransition\`. The progress ring draws its arc from \`strokeDasharray\` and spins only while the backend has not reported a fraction; the global reduced-motion rule freezes that spin and the percentage text carries the reading.
