@@ -35,6 +35,24 @@ export const tooltipOpenDelayMs = 500;
 export const pendingHistoryRevealDelayMs = 100;
 
 /**
+ * How a History placeholder resolves into the row that replaced it.
+ *
+ * The bars leave on the exit budget while the saved row sharpens from
+ * `blurPx` on the enter budget, so the replacement reads as one resolve
+ * instead of a cut. Asymmetric on purpose: a cross-fade with equal halves
+ * looks reluctant to finish (`engineering/motion-design.md`).
+ */
+export const rowResolve = {
+  inSeconds: duration.base,
+  outSeconds: duration.exit,
+  blurPx: 4,
+} as const;
+
+/** How long the leaving placeholder stays mounted beside the resolved row. */
+export const rowResolveMs =
+  Math.round(Math.max(rowResolve.inSeconds, rowResolve.outSeconds) * 1000) + 40;
+
+/**
  * Builds a CSS `transition` declaration from the shared duration and easing
  * tokens (`cssTransition("opacity")` -> `"opacity 150ms cubic-bezier(…)"`), so
  * product surfaces never hardcode `150ms` or `ease` inline. Defaults to the

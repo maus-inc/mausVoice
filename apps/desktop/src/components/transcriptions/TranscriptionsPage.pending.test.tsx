@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Transcription } from "@maus-inc/types";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { getAppState, produceAppState, setAppState } from "../../store";
+import { pendingHistoryRevealDelayMs, rowResolveMs } from "../../styles/motion";
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn<() => Promise<Transcription[]>>(),
@@ -284,5 +285,51 @@ describe("TranscriptionsPage incoming saves", () => {
       incomingEntry,
     ]);
     expect(getAppState().transcriptions.transcriptionIds).toEqual(["t1"]);
+  });
+
+  it("resolves a finished save into its card instead of cutting", async () => {
+    mocks.list.mockResolvedValueOnce([]);
+    await mountPage();
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.transcriptions.pendingHistoryEntries = [
+          pending("saving", hoursAgo(0)),
+        ];
+      });
+    });
+    await act(async () => {
+      await new Promise((settle) =>
+        setTimeout(settle, pendingHistoryRevealDelayMs + 40),
+      );
+    });
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.transcriptions.pendingHistoryEntries = [];
+        draft.transcriptions.transcriptionIds = ["saving"];
+        draft.transcriptionById["saving"] = row("saving", hoursAgo(0));
+      });
+    });
+
+    expect(
+      container.querySelector('[data-testid="pending-history-resolve"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="row-saving"]'),
+    ).not.toBeNull();
+    // The header counts saved records, and the swap is the moment the record
+    // exists, so the count moves once rather than twice.
+    expect(container.textContent).toContain("1 transcription");
+
+    await act(async () => {
+      await new Promise((settle) => setTimeout(settle, rowResolveMs + 40));
+    });
+    expect(
+      container.querySelector('[data-testid="pending-history-resolve"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-testid="row-saving"]'),
+    ).not.toBeNull();
   });
 });

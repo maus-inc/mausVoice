@@ -1,7 +1,8 @@
 {
   "name": "desktop-history-pending-save",
-  "description": "History while a dictation save is still running: the pending row appears at once, then the saved row replaces it in the same slot.",
+  "description": "History while a dictation save is still running: the pending row appears at once, then the saved row resolves into the same slot, sharpening from a blur as the placeholder bars leave.",
   "url": "http://127.0.0.1:1420/dashboard/transcriptions?scenario=populated&previewPopup=shown",
+  "locale": "en-US",
   "viewport": {
     "width": 1152,
     "height": 720
@@ -69,7 +70,7 @@
     },
     {
       "action": "subtitle",
-      "text": "The save finishes and the row stays put"
+      "text": "The save lands and the row resolves in place"
     },
     {
       "action": "wait",

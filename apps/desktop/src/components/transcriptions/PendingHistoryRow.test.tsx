@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pendingHistoryRevealDelayMs } from "../../styles/motion";
 
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlMockModule } =
@@ -10,6 +9,8 @@ vi.mock("react-intl", async (importOriginal) => {
 });
 
 import { mountWithTheme } from "../../../test/helpers/render";
+import { INITIAL_APP_STATE } from "../../state/app.state";
+import { produceAppState, setAppState } from "../../store";
 import {
   PendingHistoryAnnouncer,
   PendingHistoryRow,
@@ -22,9 +23,13 @@ const pendingRow = (container: HTMLElement) =>
   container.querySelector<HTMLElement>('[data-testid="pending-history-row"]');
 
 describe("PendingHistoryAnnouncer", () => {
+  afterEach(() => {
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  });
+
   it("keeps a polite status region mounted and silent before a save", () => {
     const { container, unmount } = mountWithTheme(
-      createElement(PendingHistoryAnnouncer, { active: false }),
+      createElement(PendingHistoryAnnouncer),
     );
 
     expect(status(container)).not.toBeNull();
@@ -34,10 +39,19 @@ describe("PendingHistoryAnnouncer", () => {
     unmount();
   });
 
-  it("announces the save while an entry is pending", () => {
+  it("announces a save that starts after the announcer is already mounted", () => {
     const { container, unmount } = mountWithTheme(
-      createElement(PendingHistoryAnnouncer, { active: true }),
+      createElement(PendingHistoryAnnouncer),
     );
+    expect(status(container)?.textContent).toBe("");
+
+    act(() => {
+      produceAppState((draft) => {
+        draft.transcriptions.pendingHistoryEntries = [
+          { id: "saving", createdAt: new Date().toISOString() },
+        ];
+      });
+    });
 
     expect(status(container)?.textContent).toBe(
       "Saving transcription to History",
@@ -55,7 +69,7 @@ describe("PendingHistoryRow", () => {
 
   it("is decoration: hidden from assistive tech and not interactive", () => {
     const { container, unmount } = mountWithTheme(
-      createElement(PendingHistoryRow),
+      createElement(PendingHistoryRow, { revealed: true }),
     );
     const row = pendingRow(container);
 
@@ -69,28 +83,23 @@ describe("PendingHistoryRow", () => {
     unmount();
   });
 
-  it("waits a beat before painting so a fast save never flashes a skeleton", () => {
-    vi.useFakeTimers();
-    const { container, unmount } = mountWithTheme(
-      createElement(PendingHistoryRow),
+  it("paints at the opacity the slot hands it", () => {
+    const hidden = mountWithTheme(
+      createElement(PendingHistoryRow, { revealed: false }),
     );
-    const row = pendingRow(container) as HTMLElement;
-
-    expect(getComputedStyle(row).opacity).toBe("0");
+    const hiddenRow = pendingRow(hidden.container) as HTMLElement;
+    expect(getComputedStyle(hiddenRow).opacity).toBe("0");
     // An opacity fade only; the shared baseline collapses it under reduced
     // motion, and nothing here moves.
-    expect(getComputedStyle(row).transition).toContain("opacity");
+    expect(getComputedStyle(hiddenRow).transition).toContain("opacity");
+    hidden.unmount();
 
-    act(() => {
-      vi.advanceTimersByTime(pendingHistoryRevealDelayMs - 1);
-    });
-    expect(getComputedStyle(row).opacity).toBe("0");
-
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(getComputedStyle(row).opacity).toBe("1");
-
-    unmount();
+    const shown = mountWithTheme(
+      createElement(PendingHistoryRow, { revealed: true }),
+    );
+    expect(
+      getComputedStyle(pendingRow(shown.container) as HTMLElement).opacity,
+    ).toBe("1");
+    shown.unmount();
   });
 });

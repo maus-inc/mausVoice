@@ -21,6 +21,7 @@ import { RootConfetti } from "../components/root/RootConfetti";
 import { RootDialogs } from "../components/root/RootDialogs";
 import { ClearLocalDataDialog } from "../components/settings/ClearLocalDataDialog";
 import { SnackbarEmitter } from "../components/root/SnackbarEmitter";
+import { PendingHistoryAnnouncer } from "../components/transcriptions/PendingHistoryRow";
 import { VoiceTypingTipSideEffects } from "../components/root/VoiceTypingTipSideEffects";
 import {
   applyPreviewScenario,
@@ -198,6 +199,7 @@ export const PreviewRoot = () => {
       <AppViewport>
         <RootConfetti />
         <SnackbarEmitter />
+        <PendingHistoryAnnouncer />
         <VoiceTypingTipSideEffects />
         <RootDialogs />
         <ClearLocalDataDialog />

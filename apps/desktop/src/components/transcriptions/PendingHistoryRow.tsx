@@ -1,32 +1,30 @@
 import { Box } from "@mui/material";
-import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import type { PendingHistoryEntry } from "../../state/transcriptions.state";
 import { useAppStore } from "../../store";
 import { visuallyHidden } from "../../styles/a11y";
-import {
-  cssTransition,
-  pendingHistoryRevealDelayMs,
-} from "../../styles/motion";
+import { cssTransition } from "../../styles/motion";
 import { TranscriptionRowSkeleton } from "./TranscriptionRowSkeleton";
 
 /**
  * The hidden polite status for an incoming save.
  *
- * Rendered by every surface that can show a pending row and mounted even with
- * nothing to say: a live region only announces content that changes after it
- * exists in the DOM. The text is identical for every entry, so a second
- * concurrent save does not repeat the announcement.
+ * Mounted once above the routes, beside the snackbar emitter, and never by a
+ * surface that shows a pending row: a live region only announces content that
+ * changes after it exists in the DOM, so a History page that mounted it with a
+ * save already in flight would open silently. The text is identical for every
+ * entry, so a second concurrent save does not repeat the announcement.
  *
  * No `aria-busy` here. A busy live region defers its announcement until the
  * flag clears, and this one clears in the same commit that empties the text, so
  * the message would never be spoken.
  */
-export const PendingHistoryAnnouncer = ({ active }: { active: boolean }) => {
+export const PendingHistoryAnnouncer = () => {
   const intl = useIntl();
+  const pending = usePendingHistoryEntries();
   return (
     <Box role="status" data-testid="pending-history-status" sx={visuallyHidden}>
-      {active
+      {pending.length > 0
         ? intl.formatMessage({
             defaultMessage: "Saving transcription to History",
           })
@@ -38,26 +36,28 @@ export const PendingHistoryAnnouncer = ({ active }: { active: boolean }) => {
 export const usePendingHistoryEntries = (): PendingHistoryEntry[] =>
   useAppStore((state) => state.transcriptions.pendingHistoryEntries);
 
-const useRevealedAfter = (delayMs: number): boolean => {
-  const [revealed, setRevealed] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setRevealed(true), delayMs);
-    return () => window.clearTimeout(timer);
-  }, [delayMs]);
-  return revealed;
-};
+/**
+ * The bars the incoming row draws, also used by the resolve that follows it.
+ *
+ * Shared so the placeholder a person watched fading out is the same shape as
+ * the one that was on screen a frame earlier.
+ */
+export const PENDING_ROW_WIDTHS = {
+  firstLineWidth: "84%",
+  secondLineWidth: "56%",
+} as const;
 
 /**
  * One incoming row, drawn from the same skeleton parts as the initial load.
  *
- * The reveal waits a beat so a fast write swaps in the real card without a
- * skeleton flashing first. The row reserves its space from the first frame, so
- * the wait never shifts the list; only the paint is delayed. It is decoration,
- * not content: no focus targets, no pointer events, and hidden from assistive
- * tech, which hears the status region above instead.
+ * The reveal waits a beat, and `revealed` is owned by the slot so a fast write
+ * can swap in the real card without a skeleton flashing first. The row reserves
+ * its space from the first frame, so the wait never shifts the list; only the
+ * paint is delayed. It is decoration, not content: no focus targets, no pointer
+ * events, and hidden from assistive tech, which hears the status region above
+ * instead.
  */
-export const PendingHistoryRow = () => {
-  const revealed = useRevealedAfter(pendingHistoryRevealDelayMs);
+export const PendingHistoryRow = ({ revealed }: { revealed: boolean }) => {
   return (
     <Box
       data-testid="pending-history-row"
@@ -68,7 +68,7 @@ export const PendingHistoryRow = () => {
         pointerEvents: "none",
       }}
     >
-      <TranscriptionRowSkeleton firstLineWidth="84%" secondLineWidth="56%" />
+      <TranscriptionRowSkeleton {...PENDING_ROW_WIDTHS} />
     </Box>
   );
 };

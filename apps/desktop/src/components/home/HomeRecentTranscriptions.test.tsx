@@ -197,7 +197,7 @@ describe("HomeRecentTranscriptions loading, empty, and error states", () => {
     expect(container.textContent).not.toContain("No transcriptions yet.");
   });
 
-  it("announces the save without adding a second live region per entry", async () => {
+  it("draws every pending row and leaves the live region to the app root", async () => {
     produceAppState((draft) => {
       draft.transcriptions.pendingHistoryEntries = [
         { id: "one", createdAt: "2026-12-30T09:00:00.000Z" },
@@ -207,9 +207,11 @@ describe("HomeRecentTranscriptions loading, empty, and error states", () => {
 
     await mountComponent();
 
-    const regions = container.querySelectorAll('[role="status"]');
-    expect(regions).toHaveLength(1);
-    expect(regions[0].textContent).toBe("Saving transcription to History");
+    // One status region sits above the routes, so a second save is announced
+    // without this surface mounting another one. A region mounted here would
+    // also announce nothing when the surface opened mid-save, which is the
+    // reason it moved.
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
     expect(
       container.querySelectorAll('[data-testid="pending-history-row"]'),
     ).toHaveLength(2);

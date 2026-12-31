@@ -32,13 +32,8 @@ import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { buildHistoryItems, type HistoryListItem } from "./history-items";
 import { HistoryListSkeleton } from "./HistoryListSkeleton";
-import {
-  PendingHistoryAnnouncer,
-  PendingHistoryRow,
-  usePendingHistoryEntries,
-} from "./PendingHistoryRow";
+import { HistoryRowSlot } from "./HistoryRowSlot";
 import { TranscriptionsSideEffects } from "./TranscriptionsSideEffects";
-import { TranscriptionRow } from "./TranscriptRow";
 import {
   AUTO_LANGUAGE,
   type DictationLanguageCode,
@@ -247,11 +242,7 @@ const renderHistoryItem = (
           {formatThreadDayGroupLabel(intl, group)}
         </Typography>
       ) : null}
-      {item.pending ? (
-        <PendingHistoryRow />
-      ) : (
-        <TranscriptionRow key={item.id} id={item.id} />
-      )}
+      <HistoryRowSlot key={item.id} id={item.id} pending={item.pending} />
     </>
   );
 };
@@ -406,7 +397,6 @@ export default function TranscriptionsPage() {
     (state) => state.transcriptions.status,
   );
   const historyItems = useAppStore(getHistoryItems);
-  const pendingEntries = usePendingHistoryEntries();
   const defaultLanguage = useAppStore((state) => getMyDictationLanguage(state));
   const styleSelectionAvailable = useAppStore(isStyleSelectionAvailable);
   const tones = useAppStore((state) =>
@@ -448,7 +438,6 @@ export default function TranscriptionsPage() {
     <>
       <TranscriptionsSideEffects />
       <Stack spacing={2} sx={{ height: "100%" }}>
-        <PendingHistoryAnnouncer active={pendingEntries.length > 0} />
         <ScrollListPage
           title={<FormattedMessage defaultMessage="History" />}
           subtitle={

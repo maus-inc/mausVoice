@@ -23,10 +23,13 @@ branch can lift it. It is also not a sandbox limit: the check runs on GitHub's
 infrastructure and reports the account state back to the pull request.
 
 The repository already carries a local analyzer that answers the same question
-for a diff, and it is the one the pre-push gate runs:
-`fallow audit --gate new-only --base <base>`. Its gate is enforced, not
-advisory, and it reports introduced findings only, so inherited debt in a
-touched file does not mask a new defect.
+for a diff. Its enforced form is the pull request step `pnpm run fallow:audit`
+(`fallow audit --gate new-only --skip architecture --base <base>` in
+`.github/workflows/fallow.yml`), and it reports introduced findings only, so
+inherited debt in a touched file does not mask a new defect. The form quoted in
+the verification gate drops `--skip architecture`, so it is the stricter manual
+step rather than the one CI runs. Running `fallow audit --gate new-only --base
+<base>` by hand is therefore a superset of what the workflow checks.
 
 ## Decision
 

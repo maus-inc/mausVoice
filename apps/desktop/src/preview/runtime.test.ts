@@ -129,6 +129,16 @@ describe("browser preview transport", () => {
       vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 58));
       simulateInFlightSave();
 
+      // The seeded profile carries the month the preview module loaded on, so a
+      // run months later would start above January and keep its newer month.
+      // Pin it to the month the clock is in, so this test measures the late
+      // save and not the calendar.
+      const profileId = getMyUser(getAppState())?.id;
+      produceAppState((draft) => {
+        const profile = profileId ? draft.userById[profileId] : undefined;
+        if (profile) profile.wordsThisMonthMonth = "2026-12";
+      });
+
       vi.setSystemTime(new Date(2027, 0, 1, 0, 0, 1));
       simulateDictation();
       const january = getMyUser(getAppState());

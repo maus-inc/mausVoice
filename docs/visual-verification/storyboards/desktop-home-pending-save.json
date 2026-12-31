@@ -1,7 +1,8 @@
 {
   "name": "desktop-home-pending-save",
-  "description": "Home's Recent transcriptions while a save is still running: the incoming row appears at once in the newest slot, then the saved card replaces it.",
+  "description": "Home while a dictation save is still running: the pending row appears at once, then the saved row resolves into the same slot, sharpening from a blur as the placeholder bars leave.",
   "url": "http://127.0.0.1:1420/dashboard?scenario=populated&previewPopup=shown",
+  "locale": "en-US",
   "viewport": {
     "width": 1152,
     "height": 720

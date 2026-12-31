@@ -15,12 +15,8 @@ import {
   type HistoryListItem,
 } from "../transcriptions/history-items";
 import { HistoryListSkeleton } from "../transcriptions/HistoryListSkeleton";
-import {
-  PendingHistoryAnnouncer,
-  PendingHistoryRow,
-  usePendingHistoryEntries,
-} from "../transcriptions/PendingHistoryRow";
-import { TranscriptionRow } from "../transcriptions/TranscriptRow";
+
+import { HistoryRowSlot } from "../transcriptions/HistoryRowSlot";
 
 /** The section shows the newest two entries, pending ones included. */
 const RECENT_LIMIT = 2;
@@ -89,7 +85,6 @@ export const HomeRecentTranscriptions = () => {
     (state) => state.transcriptions.transcriptionIds,
   );
   const status = useAppStore((state) => state.transcriptions.status);
-  const pendingEntries = usePendingHistoryEntries();
   const recentItems = useAppStore(getRecentItems);
   const handleViewAll = useCallback(() => {
     navigate("/dashboard/transcriptions");
@@ -110,14 +105,9 @@ export const HomeRecentTranscriptions = () => {
       >
         <FormattedMessage defaultMessage="Recent transcriptions" />
       </Typography>
-      <PendingHistoryAnnouncer active={pendingEntries.length > 0} />
-      {recentItems.map((item) =>
-        item.pending ? (
-          <PendingHistoryRow key={item.id} />
-        ) : (
-          <TranscriptionRow key={item.id} id={item.id} />
-        ),
-      )}
+      {recentItems.map((item) => (
+        <HistoryRowSlot key={item.id} id={item.id} pending={item.pending} />
+      ))}
       {recentIds.length > 0 ? (
         <Box sx={{ display: "flex", justifyContent: "center", mt: 0.5 }}>
           <Chip
