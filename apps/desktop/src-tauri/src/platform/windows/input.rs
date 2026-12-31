@@ -554,6 +554,10 @@ fn send_paste_keys(keybind: Option<&str>) -> Result<(), PasteFailure> {
         PasteKeystroke::CtrlShiftV => send_key_combo(&[VK_CONTROL, VK_SHIFT], VK_V),
         PasteKeystroke::ShiftInsert => send_key_combo(&[VK_SHIFT], VK_INSERT),
     };
+    paste_outcome(label, outcome)
+}
+
+fn paste_outcome(label: &str, outcome: ComboOutcome) -> Result<(), PasteFailure> {
     if !outcome.released {
         log::warn!("the {label} paste release was not delivered; the paste itself was");
     }
@@ -670,5 +674,26 @@ mod injection_tests {
         assert!(!outcome.activated);
         // Without its modifier the key would type a stray character.
         assert!(!sent.contains(&(VK_V, false)));
+    }
+
+    #[test]
+    fn a_failed_paste_key_release_is_not_an_injection_failure() {
+        let outcome = ComboOutcome {
+            activated: true,
+            released: false,
+        };
+        assert!(paste_outcome("Ctrl+V", outcome).is_ok());
+    }
+
+    #[test]
+    fn an_undelivered_paste_key_is_an_injection_failure() {
+        let outcome = ComboOutcome {
+            activated: false,
+            released: true,
+        };
+        assert!(matches!(
+            paste_outcome("Ctrl+V", outcome),
+            Err(PasteFailure::Injection(_))
+        ));
     }
 }
