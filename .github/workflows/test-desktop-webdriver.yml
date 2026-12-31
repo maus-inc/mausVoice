@@ -106,9 +106,12 @@ jobs:
         run: pnpm --filter desktop build
       - name: Build the desktop binary
         # Built through cargo rather than the tauri wrapper: the wrapper also
-        # builds the transcription sidecar, which this job never launches.
+        # builds the transcription sidecar, which this job never launches. A
+        # debug build follows `build.devUrl` when it is set, and this job runs
+        # no dev server, so the patch clears it and the binary loads the built
+        # frontend that the step above produced.
         env:
-          TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
+          TAURI_CONFIG: '{"build":{"devUrl":null},"bundle":{"externalBin":[]}}'
         run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Launch once so the database and its migrations exist
         shell: bash

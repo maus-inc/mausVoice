@@ -132,10 +132,23 @@ const motifClearsDecorations = (hints: string): boolean => {
 
 describe("native window chrome", () => {
   before(async () => {
-    await browser.waitUntil(async () => (await readBar()).captions >= 0, {
-      timeout: BAR_LOAD,
-      timeoutMsg: "the title bar did not render",
-    });
+    try {
+      await browser.waitUntil(async () => (await readBar()).captions >= 0, {
+        timeout: BAR_LOAD,
+        timeoutMsg: "the title bar did not render",
+      });
+    } catch (error) {
+      // A window with no bar is loading, on onboarding, or pointed at a dev
+      // server that is not running. Name which, so the log says where to look
+      // instead of only that the wait expired.
+      const url = await browser.getUrl().catch(() => "unreadable");
+      const text = await browser
+        .execute(() => document.body?.innerText.slice(0, 200) ?? "")
+        .catch(() => "unreadable");
+      throw new Error(
+        `${(error as Error).message}: url=${url} text=${JSON.stringify(text)}`,
+      );
+    }
   });
 
   it("draws one set of window controls, owned by the platform", async () => {
