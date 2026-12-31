@@ -89,12 +89,12 @@ const ROW_PADDING_LEFT = "14px";
 const ROW_PADDING_RIGHT = "14px";
 
 /**
- * A keyboard ring for the controls in this row. The row sits inside a button,
- * and a nested control inherits no visible focus of its own without this. The
- * ring keys on the native pseudo-class because MUI's focus-visible class is
- * not applied to a control focused inside the row button, and it draws in
- * `text.primary` because a contained pill's `currentColor` is the ink on its
- * own fill, which is the row surface's colour once the ring sits outside it.
+ * The keyboard ring for the row's controls, drawn by the select button on the
+ * identity block and by each action pill beside it. It keys on the native
+ * pseudo-class so a plain button and an MUI Button draw the same ring, and it
+ * draws in `text.primary` because a contained pill's `currentColor` is the ink
+ * on its own fill, which is the row surface's colour once the ring sits
+ * outside it.
  */
 const rowFocusRingSx = {
   "&:focus-visible": {
@@ -661,6 +661,15 @@ const ModelIdentity = ({
         color: "inherit",
         textAlign: "left",
         cursor: "pointer",
+        borderRadius: 999,
+        // The family mark sits in its own grid column, and it belongs to the
+        // model rather than to an action, so the button reaches back over that
+        // column: the negative margin and matching padding cancel out, leaving
+        // the text where the grid put it while the mark becomes part of the
+        // control and inside its keyboard ring.
+        ml: `calc(-1 * (${ROW_MARK_SIZE}px + ${ROW_COLUMN_GAP}))`,
+        pl: `calc(${ROW_MARK_SIZE}px + ${ROW_COLUMN_GAP})`,
+        ...rowFocusRingSx,
       }}
     >
       {content}
