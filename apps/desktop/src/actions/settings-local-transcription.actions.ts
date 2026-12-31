@@ -5,7 +5,10 @@ import {
   isLocalTranscriptionModelDownloadInProgress,
   type LocalTranscriptionModelStatusMap,
 } from "../state/settings.state";
-import type { LocalSidecarDownloadSnapshot } from "../sidecars/local-transcription.sidecar";
+import type {
+  LocalSidecarDownloadSnapshot,
+  LocalSidecarModelStatus,
+} from "../sidecars/local-transcription.sidecar";
 import { getAppState, produceAppState } from "../store";
 import {
   getLocalTranscriptionSidecarManager,
@@ -103,6 +106,37 @@ let modelStatusRefreshGeneration = 0;
  * cancellation as a failure the user has to dismiss.
  */
 const activeDownloadAttempts = new Map<LocalWhisperModel, symbol>();
+
+type SettledTransfer =
+  { outcome: "completed" } | { outcome: "failed"; message: string };
+
+/**
+ * What a transfer reported while a cancel held its ownership.
+ *
+ * The cancel takes ownership before its request leaves, so a poll that lands
+ * mid-cancel is ignored. When the backend refuses the cancel because the job
+ * already ended, ownership comes back but the result is gone. Parking it here
+ * lets that cancel apply the real outcome instead of leaving the row on a
+ * snapshot that never stopped.
+ */
+const settledWhileCancelling = new Map<LocalWhisperModel, SettledTransfer>();
+
+const settledTransfer = (
+  finalStatus: LocalSidecarModelStatus | null,
+): SettledTransfer => {
+  if (!finalStatus?.downloaded) {
+    return {
+      outcome: "failed",
+      message: "The download stopped before the model finished.",
+    };
+  }
+  return finalStatus.valid
+    ? { outcome: "completed" }
+    : {
+        outcome: "failed",
+        message: "The download finished but the model could not be loaded.",
+      };
+};
 
 /**
  * The order in which the user asked for models, so a slow validation cannot
@@ -276,6 +310,22 @@ const failedSnapshot = (
   error: message,
 });
 
+const applySettledTransfer = async (
+  model: LocalWhisperModel,
+  settled: SettledTransfer,
+): Promise<void> => {
+  if (settled.outcome === "failed") {
+    recordDownloadFailure(model, settled.message);
+  } else {
+    produceAppState((draft) => {
+      delete draft.settings.aiTranscription.localModelManagement.modelDownloads[
+        model
+      ];
+    });
+  }
+  await refreshLocalTranscriptionModelStatuses({ showErrors: false });
+};
+
 const recordDownloadFailure = (
   model: LocalWhisperModel,
   message: string,
@@ -319,6 +369,7 @@ export const downloadLocalTranscriptionModel = async (
   const preferGpu = getPreferGpu(state);
   const attempt = Symbol(model);
   activeDownloadAttempts.set(model, attempt);
+  settledWhileCancelling.delete(model);
   const ownsAttempt = (): boolean =>
     activeDownloadAttempts.get(model) === attempt;
 
@@ -335,7 +386,12 @@ export const downloadLocalTranscriptionModel = async (
       },
     });
 
-    if (ownsAttempt() && finalStatus?.downloaded && finalStatus?.valid) {
+    if (!ownsAttempt()) {
+      settledWhileCancelling.set(model, settledTransfer(finalStatus));
+      return;
+    }
+
+    if (finalStatus?.downloaded && finalStatus?.valid) {
       produceAppState((draft) => {
         delete draft.settings.aiTranscription.localModelManagement
           .modelDownloads[model];
@@ -344,6 +400,10 @@ export const downloadLocalTranscriptionModel = async (
     }
   } catch (error) {
     if (!ownsAttempt()) {
+      settledWhileCancelling.set(model, {
+        outcome: "failed",
+        message: toErrorMessage(error),
+      });
       return;
     }
     const current =
@@ -502,10 +562,20 @@ const applyTransferControl = async (
     activeDownloadAttempts.delete(model);
     try {
       await sidecarManager.cancelModelDownload({ model, preferGpu });
+      settledWhileCancelling.delete(model);
       cancelled = true;
     } catch (error) {
       if (attempt !== undefined) {
         activeDownloadAttempts.set(model, attempt);
+      }
+      // A refusal means the backend has no job left to cancel, so the transfer
+      // already ended. Its result landed while the cancel held ownership and
+      // was ignored, so it is applied here rather than left on the row as a
+      // snapshot that never stops.
+      const settled = settledWhileCancelling.get(model);
+      if (settled) {
+        settledWhileCancelling.delete(model);
+        await applySettledTransfer(model, settled);
       }
       throw error;
     }

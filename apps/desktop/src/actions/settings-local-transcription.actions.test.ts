@@ -875,6 +875,92 @@ describe("cancelLocalTranscriptionModelDownload", () => {
     void download;
   });
 
+  it("applies a transfer that ended while the cancel was in flight", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({ tiny: status("tiny", true, true) }),
+    );
+    manager.getModelStatus.mockResolvedValue(status("tiny", true, true));
+    let finishDownload: ((status: unknown) => void) | undefined;
+    let refuseCancel: ((error: Error) => void) | undefined;
+    manager.downloadModel.mockImplementation(
+      ({ onProgress }: { onProgress: (snapshot: unknown) => void }) =>
+        new Promise((resolve) => {
+          onProgress(downloadSnapshot("running", { progress: 0.9 }));
+          finishDownload = resolve;
+        }),
+    );
+    manager.cancelModelDownload.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          refuseCancel = reject;
+        }),
+    );
+
+    const download = downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(1),
+    );
+    const cancel = cancelLocalTranscriptionModelDownload("tiny");
+    await vi.waitFor(() =>
+      expect(manager.cancelModelDownload).toHaveBeenCalledTimes(1),
+    );
+
+    // The poll reports the finished transfer before the cancel answers, so the
+    // cancel took the ownership the completion needed.
+    finishDownload?.(status("tiny", true, true));
+    await download;
+    refuseCancel?.(new Error("no active job"));
+    await cancel;
+
+    // The refusal means the job had already ended, so the row must not keep
+    // reporting a download that stopped.
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toBeUndefined();
+  });
+
+  it("reports a transfer that failed while the cancel was in flight", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
+    let failDownload: ((error: Error) => void) | undefined;
+    let refuseCancel: ((error: Error) => void) | undefined;
+    manager.downloadModel.mockImplementation(
+      ({ onProgress }: { onProgress: (snapshot: unknown) => void }) =>
+        new Promise((_, reject) => {
+          onProgress(downloadSnapshot("running", { progress: 0.4 }));
+          failDownload = reject;
+        }),
+    );
+    manager.cancelModelDownload.mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          refuseCancel = reject;
+        }),
+    );
+
+    const download = downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(1),
+    );
+    const cancel = cancelLocalTranscriptionModelDownload("tiny");
+    await vi.waitFor(() =>
+      expect(manager.cancelModelDownload).toHaveBeenCalledTimes(1),
+    );
+
+    failDownload?.(new Error("stream dropped"));
+    await download;
+    refuseCancel?.(new Error("no active job"));
+    await cancel;
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toMatchObject({ status: "failed", error: "stream dropped" });
+  });
+
   it("ignores a progress report from a transfer the user already cancelled", async () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
     manager.listModelStatuses.mockResolvedValue(statusMap({}));
