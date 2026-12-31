@@ -11,7 +11,6 @@ declare module "@mui/material/styles" {
 }
 
 import { stopComposingEscape } from "./components/common/ime-keyboard";
-import { appContentContainer } from "./styles/layers";
 import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
 import {
@@ -40,7 +39,7 @@ import {
 } from "./styles/shadows";
 import { schemePaintVariables } from "./styles/scheme-paint";
 import { dialogPaperSx } from "./styles/dialog-paper";
-import { LAYERS } from "./styles/layers";
+import { appContentContainer, LAYERS } from "./styles/layers";
 import { titleBarInsetCss } from "./components/root/titleBarGeometry";
 import {
   cssEase,

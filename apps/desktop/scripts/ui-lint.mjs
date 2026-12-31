@@ -189,7 +189,7 @@ function scanOverlayLayers(rel, text) {
   if (rel === "styles/layers.ts" || allowRawOverlayLayer.has(rel)) return [];
   const issues = [];
   for (const [, value] of text.matchAll(RAW_OVERLAY_LAYER)) {
-    if (Number(value.replace(/_/g, "")) >= 1000) {
+    if (Number(value.replaceAll("_", "")) >= 1000) {
       issues.push(
         `${rel}: raw overlay layer ${value}, name a rung in styles/layers.ts`,
       );
