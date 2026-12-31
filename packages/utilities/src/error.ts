@@ -1011,8 +1011,11 @@ const openQuoteAtEnd = (run: string, open: string | null): string | null => {
       continue;
     }
     if (!countsAsQuote(run, index, current)) continue;
-    current =
-      current === null ? run[index] : current === run[index] ? null : current;
+    if (current === null) {
+      current = run[index];
+    } else if (current === run[index]) {
+      current = null;
+    }
   }
   return current;
 };
@@ -1104,7 +1107,7 @@ const redactNestedQuotedValues = (message: string): string =>
     const lineEnd = newline === -1 ? message.length : newline;
     // The body's closing quote opens the nested value, and the replacement
     // removes it, so the run starts inside that value.
-    const open = full[full.length - 1];
+    const open = full.at(-1) ?? null;
     return {
       text: `${label}${separator}${REDACTED}`,
       end: extendAcrossOpenQuote(
