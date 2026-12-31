@@ -267,7 +267,7 @@ export const LocalModelCatalogueDemo = () => (
       hint="Header, ten rows and the fixed footer at the shipped 795 px dialog width."
     >
       <Box sx={{ width: "100%", overflowX: "auto" }}>
-        <Box sx={{ minWidth: 795 }}>
+        <Box sx={{ width: 795, minWidth: 795 }}>
           <CatalogueSurface />
         </Box>
       </Box>

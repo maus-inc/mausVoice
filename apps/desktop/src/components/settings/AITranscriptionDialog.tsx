@@ -42,7 +42,8 @@ export const AITranscriptionDialog = () => {
           <X size={20} strokeWidth={1.9} />
         </IconButton>
       </DialogTitle>
-      <DialogContent dividers>
+      {/* The board draws its 713 px row inside a 795 px paper, and the paper border takes the other 2 px. */}
+      <DialogContent dividers sx={{ px: 5 }}>
         <Stack
           spacing={3}
           sx={{

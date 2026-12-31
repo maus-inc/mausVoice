@@ -12,7 +12,7 @@ One searchable list of every local transcription model. Each row states what the
 
 | Element             | Value                                                                                                                                                              |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Dialog width        | 795 px paper, 40 px content padding, 38 px list inset, so the row is the board's 713                                                                               |
+| Dialog width        | 795 px paper with a 40 px content inset and its 1 px border, so the row is the board's 713                                                                         |
 | Heading             | `h5` "Models", 600 weight, search field 300 px to its right                                                                                                        |
 | Device row          | `caption` facts (RAM, cores, GPU) plus the device chip and the "10 models" count                                                                                   |
 | Row radius          | `ROW_RADIUS: 21`, the board's own curve on its 59 px row; 62 px tall, 1 px border                                                                                  |
@@ -20,7 +20,7 @@ One searchable list of every local transcription model. Each row states what the
 | Row padding         | 14 px left and 15 px right plus the 1 px border; 8 px vertical                                                                                                     |
 | Identity mark       | 28 px family mark inset 15, 15 px before the name, which starts at 58                                                                                              |
 | Identity            | name 18 px 600, purpose line 13 px                                                                                                                                 |
-| Comparative columns | 188 px: "Speed" label 34 px right-aligned, 8 px gap, 36 px six-step bar of 4.5 x 10 px steps, 12 px, then a 54 px "Accuracy" label with its 8 px gap and 36 px bar |
+| Comparative columns | 191 px: "Speed" label 37 px right-aligned, 8 px gap, 36 px six-step bar of 4.5 x 10 px steps, 12 px, then a 54 px "Accuracy" label with its 8 px gap and 36 px bar |
 | Control column      | 169 px fixed: 85 px size slot, 9 px gap, 75 px action slot holding a 75 x 30 pill, the last pill ending 16 px from the row edge                                    |
 | Pill actions        | `borderRadius: 999`, 12.5 px 600 label, 30 px tall, filled for the state's one action                                                                              |
 
