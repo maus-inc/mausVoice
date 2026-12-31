@@ -1,16 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { Box, Chip, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
 import { showErrorSnackbar } from "../../actions/app.actions";
+import type { AppState } from "../../state/app.state";
 import type { TranscriptionsState } from "../../state/transcriptions.state";
 import { useAppStore } from "../../store";
 import { refreshVisibleTranscriptions } from "../../utils/visible-transcriptions";
 import { EmptyState } from "../common/EmptyState";
 import { EmptyStateArt } from "../common/empty-state-art";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
+import {
+  buildHistoryItems,
+  type HistoryListItem,
+} from "../transcriptions/history-items";
 import { HistoryListSkeleton } from "../transcriptions/HistoryListSkeleton";
-import { TranscriptionRow } from "../transcriptions/TranscriptRow";
+
+import { HistoryRowSlot } from "../transcriptions/HistoryRowSlot";
+
+/** The section shows the newest two entries, pending ones included. */
+const RECENT_LIMIT = 2;
+
+const getRecentItems = (state: AppState): HistoryListItem[] =>
+  buildHistoryItems(
+    state.transcriptions.pendingHistoryEntries,
+    state.transcriptions.transcriptionIds,
+    state.transcriptionById,
+  ).slice(0, RECENT_LIMIT);
 
 const retryRecentTranscriptions = async (isCurrent: () => boolean) => {
   try {
@@ -69,7 +85,7 @@ export const HomeRecentTranscriptions = () => {
     (state) => state.transcriptions.transcriptionIds,
   );
   const status = useAppStore((state) => state.transcriptions.status);
-  const topIds = useMemo(() => recentIds.slice(0, 2), [recentIds]);
+  const recentItems = useAppStore(getRecentItems);
   const handleViewAll = useCallback(() => {
     navigate("/dashboard/transcriptions");
   }, [navigate]);
@@ -89,24 +105,23 @@ export const HomeRecentTranscriptions = () => {
       >
         <FormattedMessage defaultMessage="Recent transcriptions" />
       </Typography>
-      {topIds.length > 0 ? (
-        <>
-          {topIds.map((id) => (
-            <TranscriptionRow key={id} id={id} />
-          ))}
-          <Box sx={{ display: "flex", justifyContent: "center", mt: 0.5 }}>
-            <Chip
-              label={<FormattedMessage defaultMessage="View all" />}
-              variant="outlined"
-              clickable
-              onClick={handleViewAll}
-              sx={{ border: "none" }}
-            />
-          </Box>
-        </>
-      ) : (
-        renderZeroRecentState(status, handleRetry, handleViewAll)
-      )}
+      {recentItems.map((item) => (
+        <HistoryRowSlot key={item.id} id={item.id} pending={item.pending} />
+      ))}
+      {recentIds.length > 0 ? (
+        <Box sx={{ display: "flex", justifyContent: "center", mt: 0.5 }}>
+          <Chip
+            label={<FormattedMessage defaultMessage="View all" />}
+            variant="outlined"
+            clickable
+            onClick={handleViewAll}
+            sx={{ border: "none" }}
+          />
+        </Box>
+      ) : null}
+      {recentItems.length === 0
+        ? renderZeroRecentState(status, handleRetry, handleViewAll)
+        : null}
     </Box>
   );
 };

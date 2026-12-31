@@ -16,6 +16,7 @@ vi.mock("./runtime", () => ({
   applyPreviewScenario: vi.fn(),
   getActivePreviewScenario: () => "populated",
   simulateDictation: vi.fn(),
+  simulateInFlightSave: vi.fn(),
 }));
 vi.mock("../components/root/RootDialogs", () => ({ RootDialogs: () => null }));
 vi.mock("../components/root/RootConfetti", () => ({
