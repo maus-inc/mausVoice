@@ -54,8 +54,8 @@ Consequences that the code has to carry:
 The approved reference is a design board. Measured against one board cell, the
 glyphs are 0.21 to 0.38 of the cell wide and the stroke is 0.05 to 0.06 of the
 bar height. At `TITLE_BAR_HEIGHT` of 40 that lands on a 16px glyph box with a 2px
-stroke, a 12px minus, a 16 by 14 maximize outline and a cross that paints
-11.4px. The cross is deliberately smaller than the maximize outline, which is
+stroke, a 12px minus, a 16 by 12 maximize outline and a cross that paints
+11.4px. The cross is deliberately narrower than the maximize outline, which is
 what makes the cluster read as three different targets rather than three
 identical squares.
 
@@ -101,18 +101,17 @@ Issue #590 reports the Close cross as too small and heavy, and the red as not
 native enough. The geometry matched the #451 reference, but the packaged render
 read smaller than the native Fluent close, whose Dismiss glyph fills about
 three quarters of its box. The cross moved to the upper end of the approved
-smaller band, and the maximize grew two pixels in height so the cross stays the
-smaller of the two.
+smaller band; the maximize keeps its custom landscape box.
 
 The shipped markup is a 16px box with a 2px stroke, path
-`M3 3L13 13M13 3L3 13` for the cross and a 14 by 12 maximize rectangle. A
+`M3 3L13 13M13 3L3 13` for the cross and a 14 by 10 maximize rectangle. A
 headless Chromium render at 1x and 2x, with the 40px cell and the `#C42B1C`
 light and `#A20905` dark hover fills, shows the cross painting 11.4px, which is
 0.285 of the 40px cell and inside the approved 0.21 to 0.38 band recorded
 above. The 2px stroke paints 0.05 of the bar height, also inside the band, and
 stays sharp at 2x because every edge is a whole CSS pixel. `CaptionGlyphs.test`
 still asserts the whole-pixel edges, the centred cluster, and that the cross
-stays smaller than the maximize outline.
+stays inside the maximize outline.
 
 Only the glyph geometry was compared against the design board. The hover fills
 `#C42B1C` and `#A20905` are the measured native Windows caption reds recorded

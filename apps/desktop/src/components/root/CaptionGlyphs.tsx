@@ -28,8 +28,8 @@ import { Box } from "@mui/material";
  * cluster read as three equal, unlabelled targets. The cross sits at the upper
  * end of that smaller band because the packaged Windows close read as too small
  * against the native Fluent close, whose Dismiss glyph fills about three
- * quarters of its box; the maximize grew two pixels in height so the cross
- * stays the smaller of the two.
+ * quarters of its box. The maximize keeps its custom landscape box; only the
+ * close grew.
  */
 export const CAPTION_GLYPH_SIZE = 16;
 export const CAPTION_GLYPH_STROKE = 2;
@@ -49,7 +49,7 @@ export type CaptionGlyphName = "minimize" | "maximize" | "close";
 
 export const CAPTION_GLYPHS: Record<CaptionGlyphName, CaptionGlyphShape> = {
   minimize: { kind: "path", d: "M2 8H14" },
-  maximize: { kind: "rect", x: 1, y: 2, width: 14, height: 12, rx: 1 },
+  maximize: { kind: "rect", x: 1, y: 3, width: 14, height: 10, rx: 1 },
   close: { kind: "path", d: "M3 3L13 13M13 3L3 13" },
 };
 
