@@ -216,13 +216,22 @@ const decodeBinary = (bytes: Uint8Array): StopRecordingResponse => {
 /**
  * Whether `value` can back a `Float32Array` without surprising the caller.
  *
- * A typed array or a plain array of real numbers can. `null`, a string, an
- * object, and a sparse array cannot: those reached `Float32Array.from` and
- * `.length` downstream and either threw or quietly produced a recording of
- * the wrong shape.
+ * A `Float32Array` or a plain array of finite numbers can. Any other buffer
+ * view, such as a `DataView` or a `Uint8Array`, cannot: `ArrayBuffer.isView`
+ * admitted them and `Float32Array.from` then read their bytes as samples,
+ * which produced a recording of the wrong shape instead of an empty result.
  */
-const isSampleArray = (value: unknown): value is Float32Array | number[] =>
-  ArrayBuffer.isView(value) || Array.isArray(value);
+const isSampleArray = (value: unknown): value is Float32Array | number[] => {
+  if (value instanceof Float32Array) return true;
+  if (!Array.isArray(value)) return false;
+  // Not `every`, which skips the holes of a sparse array: `Float32Array.from`
+  // fills each hole with NaN, and that reached the recording as a silent sample.
+  // A `for...of` walk visits a hole as `undefined`, so the type test rejects it.
+  for (const sample of value) {
+    if (typeof sample !== "number" || !Number.isFinite(sample)) return false;
+  }
+  return true;
+};
 
 /**
  * Decode the `stop_recording` IPC body: `[sampleRate u32 LE][f32 LE...]`.

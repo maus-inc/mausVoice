@@ -10,7 +10,7 @@
  *  radius 999 · 1px divider border · level1 · px1 py0.25 gap1 · flex 0 1 236px ·
  *  minWidth 0 · maxWidth 236 (centered in card top row between time + Options) ·
  *  IconButton p0.5 · body2 secondary tnum duration minWidth 42 ·
- *  bars: width clamp 2–4, gap 2, count 24–120 (default 58),
+ *  bars: width clamp 2–3, gap 2, count 24–120 (default 58),
  *  height 35+value*55%, radius spacing 0.25, primary.main fill,
  *  progress veil level1 @ .5, transform translateX(progress%) 150ms linear.
  * Playback is a simulated clock; the deterministic outline comes from a
@@ -20,26 +20,20 @@
 import { AudioPlaybackButton } from "@desktop/components/transcriptions/AudioPlaybackButton";
 import { AudioWaveformBars } from "@desktop/components/transcriptions/AudioWaveformBars";
 import { getScrubSeekForKey } from "@desktop/components/transcriptions/audio-pill-scrub";
+import {
+  DEFAULT_WAVEFORM_BAR_COUNT,
+  MAX_COMPUTED_BAR_COUNT,
+  MIN_COMPUTED_BAR_COUNT,
+  MIN_WAVEFORM_BAR_VALUE,
+  WAVEFORM_BAR_GAP,
+  WAVEFORM_BAR_MAX_WIDTH,
+  WAVEFORM_BAR_MIN_WIDTH,
+  formatDuration,
+} from "@desktop/utils/audio-playback.utils";
 import { Box, Typography } from "@mui/material";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { useSpecValue } from "../lib/spec-store";
-
-const DEFAULT_COUNT = 58;
-const MIN_BAR = 0.05;
-const MIN_COUNT = 24;
-const MAX_COUNT = 120;
-const BAR_MIN_W = 2;
-const BAR_MAX_W = 4;
-const BAR_GAP = 2;
-
-const formatDuration = (durationMs?: number | null): string => {
-  if (!durationMs || !Number.isFinite(durationMs)) return "0:00";
-  const totalSeconds = Math.floor(durationMs / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-};
 
 const seededOutline = (seed: string, count: number): number[] => {
   let h = 2166136261;
@@ -53,7 +47,10 @@ const seededOutline = (seed: string, count: number): number[] => {
     h ^= h >>> 16;
     return (h >>> 0) / 4294967296;
   };
-  return Array.from({ length: count }, () => MIN_BAR + rand() * (1 - MIN_BAR));
+  return Array.from(
+    { length: count },
+    () => MIN_WAVEFORM_BAR_VALUE + rand() * (1 - MIN_WAVEFORM_BAR_VALUE),
+  );
 };
 
 const useSimulatedPlayback = ({
@@ -147,11 +144,15 @@ export const AudioPlayerPillPreview = ({
   }, [transcriptionId]);
 
   const count = useMemo(() => {
-    if (waveformWidth <= 0) return DEFAULT_COUNT;
+    if (waveformWidth <= 0) return DEFAULT_WAVEFORM_BAR_COUNT;
     const approx = Math.floor(
-      (waveformWidth + BAR_GAP) / (BAR_MIN_W + BAR_GAP),
+      (waveformWidth + WAVEFORM_BAR_GAP) /
+        (WAVEFORM_BAR_MIN_WIDTH + WAVEFORM_BAR_GAP),
     );
-    return Math.max(MIN_COUNT, Math.min(MAX_COUNT, approx));
+    return Math.max(
+      MIN_COMPUTED_BAR_COUNT,
+      Math.min(MAX_COMPUTED_BAR_COUNT, approx),
+    );
   }, [waveformWidth]);
 
   const bars = useMemo(
@@ -160,10 +161,13 @@ export const AudioPlayerPillPreview = ({
   );
 
   const barWidth = useMemo(() => {
-    if (waveformWidth <= 0 || bars.length === 0) return BAR_MIN_W;
-    const gaps = BAR_GAP * Math.max(bars.length - 1, 0);
+    if (waveformWidth <= 0 || bars.length === 0) return WAVEFORM_BAR_MIN_WIDTH;
+    const gaps = WAVEFORM_BAR_GAP * Math.max(bars.length - 1, 0);
     const per = Math.max(waveformWidth - gaps, 0) / bars.length;
-    return Math.max(BAR_MIN_W, Math.min(BAR_MAX_W, per));
+    return Math.max(
+      WAVEFORM_BAR_MIN_WIDTH,
+      Math.min(WAVEFORM_BAR_MAX_WIDTH, per),
+    );
   }, [bars.length, waveformWidth]);
 
   const progressPercent = Math.min(Math.max(progress, 0), 1) * 100;
@@ -212,7 +216,7 @@ export const AudioPlayerPillPreview = ({
         sx={{
           display: "flex",
           alignItems: "center",
-          gap: `${BAR_GAP}px`,
+          gap: `${WAVEFORM_BAR_GAP}px`,
           flex: 1,
           minWidth: 0,
           height: 22,

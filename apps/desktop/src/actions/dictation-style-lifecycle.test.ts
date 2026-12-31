@@ -62,7 +62,11 @@ import {
   applyInDictationStyleSwitch,
   applyWritingStyleSelection,
 } from "./tone.actions";
-import { selectManualStyleNow, setSelectedToneId } from "./user-style.actions";
+import {
+  markExplicitManualStyleSatisfiedForApp,
+  selectManualStyleNow,
+  setSelectedToneId,
+} from "./user-style.actions";
 
 const SLACK = "slack";
 const GMAIL = "gmail";
@@ -252,6 +256,79 @@ describe("a style save that fails", () => {
     const store = await startTake();
     expect(store.read().start.id).toBe(displayedToneId());
   });
+
+  it("keeps a saved choice protected when restoring it cannot be written", async () => {
+    await applyWritingStyleSelection("email");
+    // An app's own style took the live selection while the choice stands.
+    selectManualStyleNow("chat", "adopted");
+    const stored = structuredClone(getAppState().userById[LOCAL_USER_ID]!);
+    userRepo.setMyUser.mockRejectedValueOnce(new Error("database is locked"));
+    // The failed write re-reads the row, which still holds the app's style.
+    userRepo.getMyUser.mockResolvedValueOnce(stored);
+
+    // The start restores "email", the write fails, and the stored "chat" comes
+    // back. The choice is still the newest decision, so the next start has to
+    // try the restore again instead of reading the marker as stale and
+    // dropping it.
+    await loadManualStyleForCurrentApp();
+    expect(displayedToneId()).toBe("chat");
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+
+    const store = await startTake();
+    expect(store.read().start.id).toBe("email");
+  });
+
+  it("replaces the provenance of an adoption that could not be saved", async () => {
+    await applyWritingStyleSelection("email");
+    // An app's own style took the live selection while the choice stands.
+    selectManualStyleNow("chat", "adopted");
+    // App News already answers the choice, so its start adopts its own style
+    // over the live selection.
+    setAppTone("news", "default");
+    markExplicitManualStyleSatisfiedForApp("news");
+    focusApp("News");
+    const stored = structuredClone(getAppState().userById[LOCAL_USER_ID]!);
+    userRepo.setMyUser.mockRejectedValueOnce(new Error("database is locked"));
+    userRepo.getMyUser.mockResolvedValueOnce(stored);
+
+    // The adoption fails and "chat" comes back, so the provenance has to name
+    // "chat" rather than the "default" that was never stored. Left naming
+    // "default", the next start would read the marker as stale and clear it.
+    await loadManualStyleForCurrentApp();
+    expect(displayedToneId()).toBe("chat");
+    expect(getAppState().local.adoptedManualStyleToneId).toBe("chat");
+
+    focusApp("Slack");
+    const store = await startTake();
+    expect(store.read().start.id).toBe("email");
+  });
+
+  it("keeps the choice retriable after the take saves the failed restore's tone", async () => {
+    await applyWritingStyleSelection("email");
+    // The app's own style took the live selection while the choice stands.
+    selectManualStyleNow("chat", "adopted");
+    const stored = structuredClone(getAppState().userById[LOCAL_USER_ID]!);
+    // Every user write fails for the length of this take, so the start cannot
+    // restore the choice and the live selection stays on the app's tone.
+    userRepo.setMyUser.mockRejectedValue(new Error("database is locked"));
+    userRepo.getMyUser.mockResolvedValue(stored);
+
+    const store = await startTake();
+    expect(displayedToneId()).toBe("chat");
+    expect(store.read().start.id).toBe("chat");
+
+    // The take finishes and saves "chat" to the app. That save is not the choice
+    // reaching this app, so it must not release the choice.
+    expect(await stopTake(store)).toBe("chat");
+    expect(row(SLACK)?.toneId).toBe("chat");
+
+    // With the store writable again, the next start restores "email" instead of
+    // keeping the fallback the failed restore left behind.
+    userRepo.setMyUser.mockImplementation(async (user) => user);
+    userRepo.getMyUser.mockResolvedValue(null);
+    expect(await runTake()).toBe("email");
+    expect(displayedToneId()).toBe("email");
+  });
 });
 
 describe("an older selection save", () => {
@@ -283,6 +360,29 @@ describe("an older selection save", () => {
     expect(getAppState().local.explicitManualStyleToneId).toBe("email");
     const store = await startTake();
     expect(store.read().start.id).toBe("email");
+  });
+});
+
+describe("a choice whose save left nothing stored", () => {
+  it("stays protected while the resolver still shows it", async () => {
+    // The first active style is the one the person picks, so the resolver's
+    // fallback and the choice name the same style.
+    produceAppState((draft) => {
+      const user = draft.userById[LOCAL_USER_ID];
+      if (user) user.activeToneIds = ["email", "default", "chat"];
+    });
+    await applyWritingStyleSelection("email");
+    // The save failed and the reloaded row holds no selection, while the pill
+    // still reads the fallback, which is the style the person chose.
+    produceAppState((draft) => {
+      const user = draft.userById[LOCAL_USER_ID];
+      if (user) user.selectedToneId = null;
+    });
+    expect(displayedToneId()).toBe("email");
+
+    selectManualStyleNow("chat", "adopted");
+
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
   });
 });
 
@@ -332,8 +432,10 @@ describe("persistence across recordings", () => {
     await applyWritingStyleSelection("email");
     expect(await runTake()).toBe("email");
 
-    setAppTone(GMAIL, "chat");
-    focusApp("Gmail");
+    // The take wrote the choice into Slack's row, so Slack answers for itself
+    // now. Another app the choice never reached keeps it.
+    setAppTone(SLACK, "chat");
+    focusApp("Slack");
 
     expect(await runTake()).toBe("chat");
   });
@@ -347,6 +449,32 @@ describe("persistence across recordings", () => {
 
     expect(selectedToneId()).toBe("email");
     expect(await runTake()).toBe("email");
+  });
+});
+
+describe("a choice the live selection has superseded", () => {
+  it("is dropped before an app style is adopted, so it cannot come back", async () => {
+    await applyWritingStyleSelection("email");
+    // A newer pick arrived by a route that does not own the marker, which is
+    // the state the resolver already classifies as stale.
+    produceAppState((draft) => {
+      const user = draft.userById[LOCAL_USER_ID];
+      if (user) user.selectedToneId = "default";
+    });
+
+    selectManualStyleNow("news", "adopted");
+
+    expect(getAppState().local.explicitManualStyleToneId).toBeNull();
+    expect(getAppState().local.adoptedManualStyleToneId).toBe("news");
+  });
+
+  it("survives an adoption while it still names the live selection", async () => {
+    await applyWritingStyleSelection("email");
+
+    selectManualStyleNow("news", "adopted");
+
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+    expect(getAppState().local.adoptedManualStyleToneId).toBe("news");
   });
 });
 

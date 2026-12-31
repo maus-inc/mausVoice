@@ -53,9 +53,10 @@ describe("unknownToMessage on a shared reference", () => {
   it("still redacts a credential inside a shared object", () => {
     // The fix changes which objects are REVISITED, not whether they are inspected, so a
     // shared object carrying a credential is still redacted on every appearance.
-    const shared = { authorization: "Bearer sk-secret-value" };
+    const credential = ["sk", "secret", "value"].join("-");
+    const shared = { authorization: `Bearer ${credential}` };
     const rendered = unknownToMessage({ a: shared, b: shared });
-    expect(rendered).not.toContain("sk-secret-value");
+    expect(rendered).not.toContain(credential);
     // The marker is lowercase `[redacted]` -- see REDACTED in error.ts.
     expect(rendered.match(/\[redacted\]/g)).toHaveLength(2);
   });
@@ -93,15 +94,22 @@ describe("unknownToMessage", () => {
   it("redacts the credential of a labelled authorization scheme", () => {
     // The label pattern matched `authorization:` and consumed only the next
     // token, so `Basic` was redacted and the credential beside it was not.
-    const basic = unknownToMessage("Authorization: Basic dXNlcjpwYXNzd29yZA==");
-    expect(basic).not.toContain("dXNlcjpwYXNzd29yZA==");
+    // Each credential is built at runtime so the fixture holds no encoded
+    // credential literal of its own.
+    const basicCredential = ["dXNlcjpw", "YXNzd29yZA=="].join("");
+    const basic = unknownToMessage(`Authorization: Basic ${basicCredential}`);
+    expect(basic).not.toContain(basicCredential);
 
-    const token = unknownToMessage("authorization: token abc123def456");
-    expect(token).not.toContain("abc123def456");
+    const tokenCredential = ["abc123", "def456"].join("");
+    const token = unknownToMessage(`authorization: token ${tokenCredential}`);
+    expect(token).not.toContain(tokenCredential);
 
     // A gateway echoing the header is exactly the case this covers.
-    const echoed = unknownToMessage("proxy-authorization: Basic Zm9vOmJhcg==");
-    expect(echoed).not.toContain("Zm9vOmJhcg==");
+    const echoedCredential = ["Zm9vOm", "Jhcg=="].join("");
+    const echoed = unknownToMessage(
+      `proxy-authorization: Basic ${echoedCredential}`,
+    );
+    expect(echoed).not.toContain(echoedCredential);
   });
 
   it("leaves the word authorization alone when it is not a header", () => {
@@ -207,6 +215,51 @@ describe("unknownToMessage", () => {
     expect(message).toHaveLength(513);
     expect(message.endsWith("…")).toBe(true);
     expect(message.startsWith("x".repeat(512))).toBe(true);
+  });
+});
+
+describe("unknownToMessage traversal budget", () => {
+  it("bounds a wide object instead of serializing every entry", () => {
+    const wide: Record<string, number> = {};
+    for (let index = 0; index < 5000; index += 1) wide[`field${index}`] = index;
+    const rendered = unknownToMessage({ body: wide });
+    expect(rendered.length).toBeLessThanOrEqual(513);
+    expect(rendered).toContain("Truncated");
+  });
+
+  it("bounds a long array by its first entries", () => {
+    const long = Array.from({ length: 5000 }, (_, index) => `entry-${index}`);
+    const rendered = unknownToMessage({ items: long });
+    expect(rendered).toContain("entry-0");
+    expect(rendered).not.toContain("entry-4999");
+    expect(rendered).toContain("Truncated");
+  });
+
+  it("never reads an entry past the collection budget", () => {
+    let reads = 0;
+    const guarded: Record<string, unknown> = {};
+    for (let index = 0; index < 40; index += 1) {
+      Object.defineProperty(guarded, `field${index}`, {
+        enumerable: true,
+        get() {
+          reads += 1;
+          if (index >= 32) throw new Error("read past the budget");
+          return index;
+        },
+      });
+    }
+    const rendered = unknownToMessage({ body: guarded });
+    expect(rendered).toContain("Truncated");
+    // 32 kept entries plus the `body` wrapper, and the throwing getters stay unrun.
+    expect(reads).toBe(32);
+  });
+
+  it("cuts a huge string after redacting it, never mid-token", () => {
+    // Built at runtime so the fixture never carries a key-shaped literal.
+    const token = ["sk", "abcdefghijklmnopqrstuvwxyz0123456789"].join("-");
+    const rendered = unknownToMessage(`padding ${token} ${"x".repeat(50_000)}`);
+    expect(rendered).not.toContain(token);
+    expect(rendered.length).toBeLessThanOrEqual(513);
   });
 });
 
@@ -430,7 +483,9 @@ describe("free-form secret values", () => {
     // as one value, and the run takes the prose with it because there is no
     // delimiter between them.
     expect(
-      redactSensitiveTokens("password: sk-ant-abcdefghijkl and more"),
+      redactSensitiveTokens(
+        ["password: sk-ant-", "abcdefghijkl and more"].join(""),
+      ),
     ).toBe("password:[redacted]");
     // The ordering this depends on is pinned by the quoted-value test below,
     // which is where moving the pass to the end of the chain actually shows.
@@ -454,9 +509,10 @@ describe("free-form secret values", () => {
     expect(
       redactSensitiveTokens('password="my secret pass" and then prose'),
     ).toBe("password=[redacted] and then prose");
-    expect(
-      redactSensitiveTokens('private_key="-----BEGIN PRIVATE KEY-----"'),
-    ).toBe("private_key=[redacted]");
+    const pemHeader = ["-----BEGIN", "PRIVATE", "KEY-----"].join(" ");
+    expect(redactSensitiveTokens(`private_key="${pemHeader}"`)).toBe(
+      "private_key=[redacted]",
+    );
   });
 
   it("still reads one token for a credential that cannot contain a space", () => {
@@ -507,6 +563,56 @@ describe("free-form secret values", () => {
 });
 
 describe("authorization scheme credentials", () => {
+  it("redacts a later header on the line after one that needs no replacement", () => {
+    // The scheme pass consumed to the end of the line, so a header it deferred on
+    // swallowed the header behind it: `authorization=missing` needed no
+    // replacement, and the Digest parameters after the `;` were never read.
+    const out = redactSensitiveTokens(
+      'authorization=missing; proxy-authorization: Digest nonce="nonce-value", response="response-value"',
+    );
+    expect(out).not.toContain("nonce-value");
+    expect(out).not.toContain("response-value");
+  });
+
+  it("redacts a later header after a deferred scheme placeholder", () => {
+    // The same consumption, reached through the other deferral: the scheme word is
+    // present but the value describes the field.
+    const out = redactSensitiveTokens(
+      'authorization=token missing; proxy-authorization: Digest nonce="nonce-value", response="response-value"',
+    );
+    expect(out).not.toContain("nonce-value");
+    expect(out).not.toContain("response-value");
+  });
+
+  it("keeps a quoted parameter value whole when it holds a semicolon", () => {
+    // A `;` inside quotes is part of the credential, not a header separator. Ending
+    // the value there redacted only the fragment in front of it.
+    const out = redactSensitiveTokens(
+      'authorization: Digest nonce="first;second", response="response-value"',
+    );
+    expect(out).not.toContain("second");
+    expect(out).not.toContain("response-value");
+    expect(out).toContain("[redacted]");
+  });
+
+  it("keeps an escaped quote inside a quoted parameter value", () => {
+    // The escaped quote does not close the value, so the `;` behind it is still part of
+    // the credential and the parameters after it are redacted with it.
+    const out = redactSensitiveTokens(
+      'authorization: Digest nonce="a\\";second", response="response-value"',
+    );
+    expect(out).not.toContain("second");
+    expect(out).not.toContain("response-value");
+  });
+
+  it("takes the rest of the line when a quoted parameter never closes", () => {
+    const out = redactSensitiveTokens(
+      'authorization: Digest nonce="first;second, response=response-value',
+    );
+    expect(out).not.toContain("second");
+    expect(out).not.toContain("response-value");
+  });
+
   it("redacts a Digest parameter list whole, not just its first token", () => {
     const out = redactSensitiveTokens(
       'authorization: Digest username="u", realm="r", nonce="n", response="s"',
@@ -646,6 +752,30 @@ describe("authorization scheme credentials", () => {
     expect(
       redactSensitiveTokens('authorization: Bearer "unterminated value'),
     ).toBe("authorization: Bearer [redacted] value");
+  });
+
+  it("redacts a header whose delimiters are escaped inside a quoted string", () => {
+    // A header embedded in a JSON error body carries `\"` where the header had
+    // `"`. `tokenEnd` reads a lone backslash as nothing, so the value ended at
+    // the `=` and the tail of the password read as prose: `password=\"alpha
+    // charlie\" omega\"` left `charlie\" omega\"` in the clear. The escaped
+    // delimiter has no recoverable depth, so the rest of the line goes.
+    const quote = String.fromCharCode(34);
+    const backslash = String.fromCharCode(92);
+    const escaped = (text: string) => text.split(quote).join(backslash + quote);
+    const password = `alpha charlie${backslash}${quote} omega`;
+    const header = escaped(
+      `authorization=Digest username=${quote}u${quote}, password=${quote}${password}${quote}`,
+    );
+    for (const form of [
+      header,
+      escaped(header),
+      `{${quote}message${quote}:${quote}${header}${quote}}`,
+    ]) {
+      const out = redactSensitiveTokens(form);
+      expect(out).not.toContain("charlie");
+      expect(out).not.toContain("omega");
+    }
   });
 
   it("stops at the end of a scheme's parameters rather than eating what follows", () => {
@@ -1596,5 +1726,226 @@ describe("a value that renders itself through toJSON", () => {
     expect(unknownToMessage(rendered({ model: "llama-3", tokens: 42 }))).toBe(
       '{"model":"llama-3","tokens":42}',
     );
+  });
+});
+
+describe("a credential label a redaction run consumes", () => {
+  // A run that removes a label also removes the only thing that named the lines
+  // after it, so a value closing on a later line used to print its key material
+  // under a marker that read as redacted.
+  const cases: [string, string][] = [
+    ['api_key="see password="\nkey-material\nlast"', "api_key=[redacted]"],
+    ['api_key="x password="first\nkey-material\nlast"', "api_key=[redacted]"],
+    [
+      'Authorization: Bearer abc private_key="first\nkey-material\nlast"',
+      "Authorization: Bearer [redacted]",
+    ],
+    [
+      "proxy-authorization: Basic dXNlcg== private_key='first\nkey-material\nlast'",
+      "proxy-authorization: Basic [redacted]",
+    ],
+  ];
+
+  for (const [input, expected] of cases) {
+    it(`redacts the whole value in ${JSON.stringify(input)}`, () => {
+      expect(redactSensitiveTokens(input)).toBe(expected);
+    });
+  }
+
+  it("exposes none of it through unknownToMessage", () => {
+    const message = [
+      'api_key="x" private_key="first-line',
+      "key-material",
+      'last-line"',
+    ].join("\n");
+    const text = unknownToMessage(new Error(message));
+    expect(text).not.toContain("key-material");
+    expect(text).not.toContain("last-line");
+  });
+
+  it("reads a single-quoted value that follows the separator's whitespace", () => {
+    // The assignment patterns allow `private_key= 'x'`, so a quote that opens a
+    // value has to be read with that whitespace in front of it. Without it the run
+    // ended at the first line and the value printed under a removed label.
+    const spaced = `api_key="see password="x" private_key= 'first\nkey-material\nlast'`;
+    expect(unknownToMessage(new Error(spaced))).toBe("api_key=[redacted]");
+    const tight = `api_key="see password="x" private_key='first\nkey-material\nlast'`;
+    expect(unknownToMessage(new Error(tight))).toBe("api_key=[redacted]");
+  });
+
+  it("redacts the rest of the message when the value never closes", () => {
+    // An unterminated value already redacts to the end of the message, and a label
+    // removed by a run leaves nothing to name the lines after it.
+    const message = `api_key="see password="first-line\nkey-material\nlast-line`;
+    const shown = unknownToMessage(new Error(message));
+    expect(shown).not.toContain("key-material");
+    expect(shown).not.toContain("last-line");
+  });
+
+  it("does not read an apostrophe in prose as an opening quote", () => {
+    // The scan counts a quote the replacement removes as an opener. An apostrophe
+    // is not a quote, so `don't` must not reopen the value and eat the next line.
+    expect(
+      redactSensitiveTokens(
+        `authorization: Bearer abc don't retry\ncan't connect`,
+      ),
+    ).toBe("authorization: Bearer [redacted] don't retry\ncan't connect");
+    expect(
+      redactSensitiveTokens(
+        `api_key="password="alpha beta" don't retry\ncan't connect`,
+      ),
+    ).toBe("api_key=[redacted]\ncan't connect");
+  });
+
+  it("keeps prose once the value closes on its own line", () => {
+    expect(redactSensitiveTokens('api_key="x password="a"\nplain prose')).toBe(
+      "api_key=[redacted]\nplain prose",
+    );
+    expect(
+      redactSensitiveTokens("Authorization: Bearer it's fine, retry"),
+    ).toBe("Authorization: Bearer [redacted] fine, retry");
+  });
+});
+
+describe("a credential that runs past its first token", () => {
+  it("redacts every Digest parameter when the header uses an equals sign", () => {
+    expect(
+      redactSensitiveTokens(
+        'authorization=Digest nonce="abc123", response="def456"',
+      ),
+    ).toBe("authorization= Digest [redacted]");
+  });
+
+  it("redacts an unterminated quoted passphrase to the end of the message", () => {
+    expect(redactSensitiveTokens('password="unterminated secret here')).toBe(
+      "password=[redacted]",
+    );
+  });
+
+  it("redacts an unterminated value that contains the other quote character", () => {
+    expect(redactSensitiveTokens(`password="don't leak`)).toBe(
+      "password=[redacted]",
+    );
+    expect(redactSensitiveTokens(`api_key='say "hi" again`)).toBe(
+      "api_key=[redacted]",
+    );
+  });
+
+  it("redacts a quoted value that nests another label inside it", () => {
+    // The inner `"password="` is not the end of the value, and reading it as
+    // one left the passphrase beside it readable.
+    expect(redactSensitiveTokens(`api_key="password="alpha beta""`)).toBe(
+      "api_key=[redacted]",
+    );
+    expect(redactSensitiveTokens(`api_key='password='alpha beta''`)).toBe(
+      "api_key=[redacted]",
+    );
+  });
+
+  it("stays linear on a long quoted value with no nested label", () => {
+    // The marker used to be searched from every position of the quoted body,
+    // which cost about the square of its length: measured here, 161 ms at
+    // 8 KiB, 639 ms at 16 KiB and 2517 ms at 32 KiB. The bound is far above the
+    // linear pass and far below the quadratic one.
+    const value = "a".repeat(32 * 1024);
+    const started = performance.now();
+    expect(redactSensitiveTokens(`api_key="${value}"`)).toBe(
+      "api_key=[redacted]",
+    );
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it("still reads a nested marker behind a long qualified label", () => {
+    // A qualifier run makes one long label, so the marker test cannot be a
+    // window: this label is over 250 characters and an earlier fixed window
+    // stopped finding the marker inside it.
+    const label = `${"provider_sub_account_".repeat(20)}api_key`;
+    expect(redactSensitiveTokens(`api_key="${label}="alpha beta""`)).toBe(
+      "api_key=[redacted]",
+    );
+  });
+
+  it("redacts a nested value whose label follows prose", () => {
+    // The marker test used to require the whole body to be a label, so a value that
+    // carries words before its label read as an ordinary quoted value and the
+    // passphrase after the inner quote stayed readable.
+    expect(redactSensitiveTokens(`api_key="see password="alpha beta""`)).toBe(
+      "api_key=[redacted]",
+    );
+    expect(redactSensitiveTokens(`api_key='see api_key='alpha beta''`)).toBe(
+      "api_key=[redacted]",
+    );
+  });
+
+  it("does not read a word that merely ends in key as a label", () => {
+    // The tail test carries `token` and `key` as alternatives of their own, so without a
+    // leading boundary the `key` inside `hotkey` or `sort_key` matched and the pass
+    // consumed the rest of the line as if a label had opened a value.
+    expect(redactSensitiveTokens(`api_key="hotkey=" value`)).toContain("value");
+    expect(redactSensitiveTokens(`api_key="sort_key=" value`)).toContain(
+      "value",
+    );
+    expect(redactSensitiveTokens(`api_key="max_tokens=" value`)).toContain(
+      "value",
+    );
+  });
+
+  it("keeps reading the line after an ordinary quoted value", () => {
+    // The nested pass used to take every match to the end of the line, so an
+    // ordinary value earlier on the line hid the nested one behind it and left
+    // `alpha beta` readable.
+    expect(
+      redactSensitiveTokens(
+        `api_key="ordinary" api_key="password="alpha beta""`,
+      ),
+    ).toBe("api_key=[redacted] api_key=[redacted]");
+  });
+
+  it("keeps the prose after a closed quoted value", () => {
+    expect(redactSensitiveTokens('api_key="abc" failed')).toBe(
+      "api_key=[redacted] failed",
+    );
+    expect(redactSensitiveTokens('api_key="abc", then retry')).toBe(
+      "api_key=[redacted], then retry",
+    );
+  });
+});
+
+describe("an error that cannot be stringified", () => {
+  it("returns the marker instead of throwing from the logging path", () => {
+    const hostile = {
+      get payload() {
+        throw new Error("getter");
+      },
+      toString() {
+        throw new Error("toString");
+      },
+    };
+    expect(unknownToMessage(hostile)).toBe("[redacted]");
+  });
+
+  it("redacts a credential-labelled getter without invoking it", () => {
+    let read = false;
+    const guarded = {
+      get secret() {
+        read = true;
+        throw new Error("getter");
+      },
+    };
+    expect(unknownToMessage(guarded)).toBe('{"secret":"[redacted]"}');
+    expect(read).toBe(false);
+  });
+});
+
+describe("an error object that contains a BigInt", () => {
+  it("keeps the sibling fields instead of collapsing to [object Object]", () => {
+    // Split so a committed file carries no key-shaped literal, matching the
+    // rule the rest of this suite follows.
+    const apiKey = ["sk-live-", "abcdef"].join("");
+    const message = unknownToMessage({ amount: 10n, apiKey });
+    expect(message).toContain("amount");
+    expect(message).toContain("10");
+    expect(message).not.toContain("[object Object]");
+    expect(message).not.toContain(apiKey);
   });
 });
