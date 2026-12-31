@@ -131,8 +131,9 @@ static PHASE_SEQ: AtomicU64 = AtomicU64::new(0);
 /// The generation of the child a launch spawns first.
 const FIRST_GENERATION: u64 = 1;
 
-/// The marker for a handle whose reader has never returned.
-const NO_READER_STOPPED: u64 = 0;
+/// The marker for a generation that has never been recorded, for both the
+/// reader stop and the child exit.
+const NO_GENERATION_RECORDED: u64 = 0;
 
 /// A failed `write_all` can have written a prefix. Closing the channel on
 /// failure prevents either a retry or another sender from appending to it.
@@ -146,8 +147,8 @@ impl PillProcess {
             _child: Mutex::new(child),
             stdin: Mutex::new(Some(stdin)),
             generation: AtomicU64::new(FIRST_GENERATION),
-            stopped_generation: AtomicU64::new(NO_READER_STOPPED),
-            exited_generation: AtomicU64::new(NO_READER_STOPPED),
+            stopped_generation: AtomicU64::new(NO_GENERATION_RECORDED),
+            exited_generation: AtomicU64::new(NO_GENERATION_RECORDED),
             dispatch_gate: Mutex::new(()),
         }
     }
@@ -1169,6 +1170,7 @@ fn failure_stage(failure: &PillFailure) -> &'static str {
         PillFailure::ExitedBeforeReady(_)
         | PillFailure::ReadyTimeout(_)
         | PillFailure::ReaderEnded
+        | PillFailure::StoppedAfterReady
         | PillFailure::Cancelled => "native-pill-ready",
     }
 }
