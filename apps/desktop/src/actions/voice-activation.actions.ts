@@ -290,11 +290,16 @@ export const setVoiceActivationEnabled = async (
   if (!enabled) {
     // A transfer still running belongs to this feature. Stop it so a disable
     // does not leave a hidden download behind.
+    let cancelFailed = false;
     if (
       runtimeState().modelPhase === "downloading" ||
       runtimeState().modelPhase === "verifying"
     ) {
       await cancelVoiceActivationModelDownload();
+      // A rejected cancel leaves the transfer running and records "failed".
+      // Keep that outcome so a disable does not hide a transfer that is still
+      // running and a cancellation the user was never told failed.
+      cancelFailed = runtimeState().modelPhase === "failed";
     }
     // Stop the worker before writing the preference off. A failed stop then
     // leaves the saved state on, so the switch matches a worker that is still
@@ -335,8 +340,11 @@ export const setVoiceActivationEnabled = async (
     }
     // The feature is off and the worker stopped, so any download outcome from
     // this feature no longer applies. Clear it so a stale failure or cancel
-    // does not linger in the card.
-    updateRuntimeState({ modelPhase: "idle", modelError: null });
+    // does not linger in the card. A failed cancel keeps the transfer running,
+    // so leave its outcome for the next progress event to report.
+    if (!cancelFailed) {
+      updateRuntimeState({ modelPhase: "idle", modelError: null });
+    }
     return true;
   }
   await updateUserPreferences((preferences) => {

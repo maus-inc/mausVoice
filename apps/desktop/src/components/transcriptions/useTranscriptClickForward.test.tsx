@@ -61,7 +61,14 @@ describe("useTranscriptClickForward", () => {
     expect(onTrigger).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(299);
+    });
+    // Still inside the window: a regression that shortened the delay to 1 ms
+    // would fire here and must fail this test.
+    expect(onTrigger).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
     });
     expect(onTrigger).toHaveBeenCalledTimes(1);
   });

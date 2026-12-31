@@ -3329,11 +3329,12 @@ export const DictationSideEffects = () => {
       });
       trackAppUsed(appTarget?.name ?? "Unknown");
 
-      // Persistence runs behind delivery: the transcript insertion and the gate
-      // release must finish before this write, so a slow app-target write cannot
-      // hold the pill or block the next recording. The write is ordered by
-      // choiceVersion and never rejects, so a newer selection is not overwritten
-      // and a failure is logged inside saveManualStyleForApp.
+      // The style write starts here and is never awaited: transcript insertion
+      // and the gate release must not wait on it, so a slow app-target write
+      // cannot hold the pill or block the next recording. Starting it before
+      // delivery keeps the style saved even when delivery fails. The write is
+      // ordered by choiceVersion and never rejects, so a newer selection is not
+      // overwritten and a failure is logged inside saveManualStyleForApp.
       void saveTakeStyleForApp(take, appTarget);
 
       // Manual mode: ONE style applies to the whole utterance and the LATEST

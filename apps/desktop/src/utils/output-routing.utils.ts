@@ -528,8 +528,10 @@ const takeBacklogSnapshot = (): BacklogSnapshot => {
  * - Empty backlog + no newSegment → return
  *   `{ delivered: false, copiedToClipboard: false }`.
  *
- * The backlog is CLEARED on successful delivery. If the drain fails, the
- * backlog is preserved so the user doesn't lose text.
+ * The backlog is CLEARED on successful delivery. If the drain fails while
+ * pasting, the backlog is preserved so the user doesn't lose text. A typing
+ * failure is the exception: part of the text may already be in the field, so
+ * the backlog is cleared to stop the next drain from typing it again.
  *
  * @param newSegment  Optional additional segment to deliver with the backlog.
  * @param currentAppId  Optional app target id for resolving app-specific
@@ -593,7 +595,19 @@ export const drainDictationBacklog = async (
       outputGeneration,
       isCancelled,
     ),
-  );
+  ).catch((error: unknown) => {
+    // A typing failure can land part of the combined text before it fails.
+    // Keeping the backlog would type those characters again on the next
+    // drain, so drop it under the same nonce guard as the success path.
+    if (
+      error instanceof TypingDeliveryError &&
+      getAppState().dictationBacklogNonce === snap.nonce
+    ) {
+      clearDictationBacklog();
+    }
+    completeClipboardFallbackOutput(outputGeneration);
+    throw error;
+  });
 
   if (pasteOutcome === "cancelled_before_start") {
     return { delivered: false, copiedToClipboard: false };

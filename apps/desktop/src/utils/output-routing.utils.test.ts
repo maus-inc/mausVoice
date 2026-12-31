@@ -1027,6 +1027,42 @@ describe("dictation backlog lease", () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
+  it("clears the backlog when a typing drain fails partway", async () => {
+    // A typing failure can leave part of the combined text in the field, so a
+    // later drain must not type the same backlog again.
+    const state = installBacklog(["AB"]);
+    installWindowMock();
+    getPrefsMock.mockReturnValue({ insertionMethod: "type", typingSpeedMs: 0 });
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "simulate_type"
+        ? Promise.reject(new Error("injection failed"))
+        : Promise.resolve(undefined),
+    );
+
+    try {
+      await expect(
+        drainDictationBacklog(undefined, null, {}, undefined),
+      ).rejects.toBeInstanceOf(TypingDeliveryError);
+      expect(state.dictationBacklog).toEqual([]);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
+  it("keeps the backlog when a non-typing drain fails", async () => {
+    const state = installBacklog(["keep me"]);
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      typingSpeedMs: 0,
+    });
+    invokeMock.mockRejectedValue(new Error("paste failed"));
+
+    await expect(
+      drainDictationBacklog(undefined, null, {}, undefined),
+    ).rejects.toThrow("paste failed");
+    expect(state.dictationBacklog).toEqual(["keep me"]);
+  });
+
   it("lets go of the backlog without clearing a newer owner's text", async () => {
     const state = installBacklog([]);
     const { claimDictationBacklog, releaseDictationBacklog } =

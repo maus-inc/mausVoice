@@ -1187,6 +1187,47 @@ describe("setVoiceActivationEnabled turning off", () => {
     expect(prefs.voiceActivationEnabled).toBe(true);
     expect(updateUserPreferences).not.toHaveBeenCalled();
   });
+
+  it("keeps a failed cancel and the running transfer visible", async () => {
+    // A cancel the sidecar rejects leaves the transfer running. Clearing the
+    // model outcome here would hide a download that is still running and a
+    // cancellation the user was never told failed.
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    setPrefs(prefs);
+    setAppState({
+      voiceActivationRuntime: {
+        ...INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
+        modelPhase: "downloading",
+      },
+    });
+    mocks.invoke.mockImplementation(() => Promise.resolve());
+    mocks.cancelModelDownload.mockRejectedValueOnce(new Error("ipc down"));
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      update(prefs as never);
+    });
+
+    await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("failed");
+    expect(getAppState().voiceActivationRuntime.modelError).toBeTruthy();
+  });
+
+  it("clears the model outcome when the cancel succeeds", async () => {
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    setPrefs(prefs);
+    setAppState({
+      voiceActivationRuntime: {
+        ...INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
+        modelPhase: "downloading",
+      },
+    });
+    mocks.invoke.mockImplementation(() => Promise.resolve());
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      update(prefs as never);
+    });
+
+    await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("idle");
+  });
 });
 
 describe("worker handles in the store", () => {
