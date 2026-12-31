@@ -6,6 +6,7 @@ import type {
   RecordedVoiceSample,
   VoiceActivationTestResult,
 } from "../repos/voice-activation.repo";
+import { TRANSFER_RUNNING_PHASES } from "../state/voice-activation.state";
 import type {
   DisableFailure,
   VoiceActivationRuntimeState,
@@ -291,10 +292,7 @@ export const setVoiceActivationEnabled = async (
     // A transfer still running belongs to this feature. Stop it so a disable
     // does not leave a hidden download behind.
     let cancelFailed = false;
-    if (
-      runtimeState().modelPhase === "downloading" ||
-      runtimeState().modelPhase === "verifying"
-    ) {
+    if (TRANSFER_RUNNING_PHASES.has(runtimeState().modelPhase)) {
       await cancelVoiceActivationModelDownload();
       // A rejected cancel leaves the transfer running and records
       // "cancel-failed". Keep that outcome so a disable does not hide a

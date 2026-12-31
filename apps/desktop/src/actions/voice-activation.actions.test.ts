@@ -1213,6 +1213,27 @@ describe("setVoiceActivationEnabled turning off", () => {
     expect(getAppState().voiceActivationRuntime.modelError).toBeTruthy();
   });
 
+  it("retries the cancel while a rejected cancel still has a transfer running", async () => {
+    // "cancel-failed" keeps the transfer running, so a second disable must
+    // still ask the sidecar to stop it instead of leaving a hidden download.
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    setPrefs(prefs);
+    setAppState({
+      voiceActivationRuntime: {
+        ...INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
+        modelPhase: "cancel-failed",
+      },
+    });
+    mocks.invoke.mockImplementation(() => Promise.resolve());
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      update(prefs as never);
+    });
+
+    await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
+    expect(mocks.cancelModelDownload).toHaveBeenCalledTimes(1);
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("idle");
+  });
+
   it("clears the model outcome when the cancel succeeds", async () => {
     const prefs: Record<string, unknown> = { ...enabledPrefs };
     setPrefs(prefs);

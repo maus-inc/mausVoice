@@ -34,6 +34,13 @@ export type VoiceActivationModelPhase =
   | "cancel-failed"
   | "cancelled";
 
+/** Phases where the transfer is in flight and its Cancel button is mounted. */
+export const TRANSFER_RUNNING_PHASES: ReadonlySet<VoiceActivationModelPhase> =
+  new Set(["downloading", "verifying", "cancel-failed"]);
+/** Phases where the transfer stopped and its Cancel button has unmounted. */
+export const TRANSFER_STOPPED_PHASES: ReadonlySet<VoiceActivationModelPhase> =
+  new Set(["paused", "failed", "cancelled"]);
+
 export type VoiceActivationRuntimeState = {
   /** Releases the sidecar pin held while the worker runs. */
   leaseRelease: (() => void) | null;

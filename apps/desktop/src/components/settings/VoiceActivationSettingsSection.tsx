@@ -73,6 +73,10 @@ import { getMyUserPreferences } from "../../utils/user.utils";
 import { getLogger } from "../../utils/log.utils";
 import { logOnRejection } from "../../utils/promise.utils";
 import type { AppState } from "../../state/app.state";
+import {
+  TRANSFER_RUNNING_PHASES,
+  TRANSFER_STOPPED_PHASES,
+} from "../../state/voice-activation.state";
 import type { DisableFailure } from "../../state/voice-activation.state";
 import { togglePageSetting } from "./toggle-page-setting";
 import {
@@ -163,15 +167,6 @@ const useVoiceActivationStatus = (enabled: boolean): string => {
   }, [enabled]);
   return status;
 };
-
-/** Phases where the transfer is in flight and its Cancel button is mounted. */
-const TRANSFER_RUNNING_PHASES = new Set([
-  "downloading",
-  "verifying",
-  "cancel-failed",
-]);
-/** Phases where the transfer stopped and its Cancel button has unmounted. */
-const TRANSFER_STOPPED_PHASES = new Set(["paused", "failed", "cancelled"]);
 
 /**
  * Reports whether the activation model is missing while the feature is on, so
