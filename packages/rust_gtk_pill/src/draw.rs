@@ -2376,16 +2376,10 @@ fn draw_user_prompt_preview(
     cr.set_font_size(14.0);
 
     let max_w = panel_w * 0.5;
-    let mut display = prompt.to_string();
-    loop {
-        match cr.text_extents(&display) {
-            Ok(ext) if ext.width() <= max_w || display.len() < 4 => break,
-            Ok(_) => {}
-            Err(_) => return,
-        }
-        display.truncate(display.len() - 4);
-        display.push('…');
-    }
+    let display = rust_pill_shared::ellipsize_to_fit(
+        prompt,
+        |candidate| matches!(cr.text_extents(candidate), Ok(ext) if ext.width() <= max_w),
+    );
 
     let Ok(ext) = cr.text_extents(&display) else {
         return;

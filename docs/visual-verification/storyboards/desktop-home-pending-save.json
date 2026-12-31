@@ -1,0 +1,96 @@
+{
+  "name": "desktop-home-pending-save",
+  "description": "Home while a dictation save is still running: the pending row appears at once, then the saved row resolves into the same slot, sharpening from a blur as the placeholder bars leave.",
+  "url": "http://127.0.0.1:1420/dashboard?scenario=populated&previewPopup=shown",
+  "locale": "en-US",
+  "viewport": {
+    "width": 1152,
+    "height": 720
+  },
+  "colorScheme": "dark",
+  "fps": 30,
+  "captureFps": 60,
+  "settleMs": 1400,
+  "tailMs": 1200,
+  "steps": [
+    {
+      "action": "badge",
+      "text": "home-pending-save"
+    },
+    {
+      "action": "subtitle",
+      "text": "Home before the save starts"
+    },
+    {
+      "action": "move",
+      "selector": "main",
+      "ms": 400
+    },
+    {
+      "action": "scroll",
+      "dy": 760
+    },
+    {
+      "action": "wait",
+      "ms": 900
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "before"
+    },
+    {
+      "action": "subtitle",
+      "text": "A save starts and the newest row appears"
+    },
+    {
+      "action": "move",
+      "selector": "button:has-text(\"Simulate a save in flight\")",
+      "ms": 400
+    },
+    {
+      "action": "click",
+      "selector": "button:has-text(\"Simulate a save in flight\")",
+      "ms": 0
+    },
+    {
+      "action": "click",
+      "selector": "button[aria-label=\"Hide preview popup\"]",
+      "ms": 0
+    },
+    {
+      "action": "move",
+      "selector": "#home-recent-transcriptions-heading",
+      "ms": 400
+    },
+    {
+      "action": "wait",
+      "ms": 500
+    },
+    {
+      "action": "wait",
+      "ms": 1400
+    },
+    {
+      "action": "screenshot",
+      "label": "pending"
+    },
+    {
+      "action": "subtitle",
+      "text": "The save lands and the row stays put"
+    },
+    {
+      "action": "wait",
+      "ms": 4200
+    },
+    {
+      "action": "dismiss"
+    },
+    {
+      "action": "screenshot",
+      "label": "saved"
+    }
+  ]
+}

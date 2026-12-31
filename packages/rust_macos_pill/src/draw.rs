@@ -2032,15 +2032,9 @@ fn draw_user_prompt_preview(
     ctx.set_font_size(14.0);
 
     let max_w = panel_w * 0.5;
-    let mut display = prompt.to_string();
-    loop {
-        let ext = ctx.text_extents(&display);
-        if ext.width <= max_w || display.len() < 4 {
-            break;
-        }
-        display.truncate(display.len() - 4);
-        display.push('…');
-    }
+    let display = rust_pill_shared::ellipsize_to_fit(prompt, |candidate| {
+        ctx.text_extents(candidate).width <= max_w
+    });
 
     let ext = ctx.text_extents(&display);
     let tx = panel_x + panel_w - PANEL_HEADER_OFFSET_RIGHT - ext.width - ext.x_bearing;

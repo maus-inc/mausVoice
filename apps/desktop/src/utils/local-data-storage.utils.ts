@@ -1,4 +1,5 @@
 import { INITIAL_LOCAL_STATE } from "../state/local.state";
+import { clearPendingHistoryEntries } from "../state/transcriptions.state";
 import { produceAppState } from "../store";
 import { getLocalStorage } from "./local-storage.utils";
 import { disableAnalyticsPersistenceForLocalDataClear } from "./analytics-persistence.utils";
@@ -39,6 +40,7 @@ export const clearAppLocalStorage = (): void => {
   // The clear gate blocks persistence while the live store drops sensitive data.
   produceAppState((draft) => {
     draft.local = INITIAL_LOCAL_STATE;
+    clearPendingHistoryEntries(draft.transcriptions);
   });
 
   const keysToRemove: string[] = [];

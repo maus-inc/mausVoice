@@ -840,7 +840,82 @@ describe("loadManualStyleForCurrentApp", () => {
     await loadManualStyleForCurrentApp();
 
     expect(seededUser().selectedToneId).toBe("email");
+    // Protection is per app: this app is released, the choice itself stays.
+    expect(
+      getAppState().local.explicitManualStyleSatisfiedAppTargetIds,
+    ).toEqual(["testapp"]);
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+  });
+
+  it("keeps the choice for an app whose style is older than an assignment elsewhere", async () => {
+    seedTestApp("default");
+    produceAppState((draft) => {
+      draft.appTargetById.other = targetWithTone("other", "formal");
+    });
+    selectManualStyleNow("email", "explicit");
+
+    await setAppTargetTone("other", "formal");
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("email");
+    expect(
+      getAppState().local.explicitManualStyleSatisfiedAppTargetIds,
+    ).toEqual(["other"]);
+  });
+
+  it("follows the app whose style was assigned while another app keeps the choice", async () => {
+    seedTestApp("default");
+    produceAppState((draft) => {
+      draft.appTargetById.other = targetWithTone("other", "default");
+    });
+    selectManualStyleNow("email", "explicit");
+    await setAppTargetTone("other", "default");
+    invokeMock.mockResolvedValue({ appName: "Other" });
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("default");
+  });
+
+  it("keeps the choice for a later app after a satisfied app adopts its style", async () => {
+    seedTestApp("default");
+    produceAppState((draft) => {
+      draft.appTargetById.other = targetWithTone("other", "default");
+    });
+    selectManualStyleNow("email", "explicit");
+    await setAppTargetTone("other", "default");
+    invokeMock.mockResolvedValue({ appName: "Other" });
+
+    await loadManualStyleForCurrentApp();
+
+    expect(seededUser().selectedToneId).toBe("default");
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+
+    invokeMock.mockResolvedValue({ appName: "TestApp" });
+    await loadManualStyleForCurrentApp();
+
+    // The person's pick is still the newest decision for an app whose own
+    // style never answered it, so it comes back instead of being lost.
+    expect(seededUser().selectedToneId).toBe("email");
+    expect(getAppState().local.explicitManualStyleToneId).toBe("email");
+  });
+
+  it("drops a protection this account left on a style it no longer holds", async () => {
+    seedTestApp("email");
+    seededUser().selectedToneId = "email";
+    produceAppState((draft) => {
+      draft.local.explicitManualStyleToneId = "chat";
+      draft.local.explicitManualStyleUserId = LOCAL_USER_ID;
+      draft.local.adoptedManualStyleToneId = "polished";
+    });
+
+    await loadManualStyleForCurrentApp();
+
+    // The selection names neither the choice nor a tone an app adopted over it,
+    // so the choice is stale and goes, along with the adoption that outlived it.
     expect(getAppState().local.explicitManualStyleToneId).toBeNull();
+    expect(getAppState().local.explicitManualStyleUserId).toBeNull();
+    expect(getAppState().local.adoptedManualStyleToneId).toBeNull();
   });
 
   it("drops a protection whose style is no longer the selection", async () => {
