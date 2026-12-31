@@ -12,6 +12,10 @@ import { formatVoiceTypingTipBody } from "../../actions/voice-typing-tip.actions
 import { useAppStore } from "../../store";
 import { visuallyHidden } from "../../styles/a11y";
 import {
+  TIP_STACK_INSET_GAP,
+  TIP_STACK_INSET_VAR,
+} from "../../styles/tip-stack-inset";
+import {
   ONBOARDING_TIPS,
   type OnboardingTip,
   type OnboardingTipId,
@@ -173,6 +177,36 @@ export const TipToaster = () => {
   const announcement = useTipLiveAnnouncement(tips, voiceTypingTipPrompt, intl);
   const dockBottomLeft = useVoiceTypingTipDockLeft(voiceTypingTipPrompt);
   const rightStackBottom = import.meta.env.MODE === "preview" ? 68 : 16;
+  // A portal mounts its children after the first commit, so the stack element
+  // arrives in a second render. Holding it in state is what lets the inset
+  // effect run once it exists instead of finding a null ref on mount.
+  const [stack, setStack] = useState<HTMLDivElement | null>(null);
+  const liveTipCount = tips.length;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const resetInset = () => root.style.setProperty(TIP_STACK_INSET_VAR, "0px");
+    if (!stack || (liveTipCount === 0 && !voiceTypingTipPrompt)) {
+      resetInset();
+      return;
+    }
+    const publishInset = () => {
+      root.style.setProperty(
+        TIP_STACK_INSET_VAR,
+        `${rightStackBottom + stack.offsetHeight + TIP_STACK_INSET_GAP}px`,
+      );
+    };
+    publishInset();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(publishInset);
+    observer?.observe(stack);
+    return () => {
+      observer?.disconnect();
+      resetInset();
+    };
+  }, [stack, liveTipCount, voiceTypingTipPrompt, rightStackBottom]);
 
   return (
     <Portal>
@@ -190,6 +224,7 @@ export const TipToaster = () => {
         )}
       </Box>
       <Box
+        ref={setStack}
         sx={{
           position: "fixed",
           right: 16,

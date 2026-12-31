@@ -1,0 +1,18 @@
+import type { SxProps, Theme } from "@mui/material/styles";
+
+/**
+ * The floating tip stack publishes the distance from the window bottom to its
+ * own top edge under this property, and a scrolling pane pads its end by that
+ * amount. A tip floats over the page by design, so the reservation is what
+ * stops the last rows of a page that fits from sitting under the card with no
+ * way to scroll them clear.
+ */
+export const TIP_STACK_INSET_VAR = "--tip-stack-inset";
+
+export const TIP_STACK_INSET_GAP = 8;
+
+export const tipStackInset = `var(${TIP_STACK_INSET_VAR}, 0px)`;
+
+export const tipStackInsetPadding: SxProps<Theme> = {
+  paddingBottom: tipStackInset,
+};

@@ -171,6 +171,17 @@ describe("CollapsingHeaderPage", () => {
     expect(page.contains(scroller())).toBe(true);
   });
 
+  it("pads the scroller by the floating tip stack's published inset", () => {
+    render();
+
+    const rules = emittedRules(container);
+    expect(
+      rules.some((rule) =>
+        /padding-bottom:var\(--tip-stack-inset,\s*0px\)/.test(rule),
+      ),
+    ).toBe(true);
+  });
+
   it("drives the band, the spacer and the scroll inset from the measured clones", () => {
     stubHeaderGeometry();
     render();

@@ -8,6 +8,7 @@ import {
   ensureUiHarness,
   setMatchMedia,
 } from "../../../test/helpers/jsdom-ui-harness";
+import { TIP_STACK_INSET_VAR } from "../../styles/tip-stack-inset";
 import { THEME_PROVIDER_CONFIG, theme } from "../../theme";
 
 vi.mock("react-intl", async (importOriginal) => {
@@ -257,6 +258,24 @@ describe("TipToaster", () => {
     await renderToaster("/dashboard/styling");
 
     expect(noteCount()).toBe(0);
+  });
+
+  it("reserves the stack's height for the page so content scrolls clear", async () => {
+    // jsdom lays nothing out, so the stack reports a zero height and the
+    // published inset is the corner offset plus the gap. The contract is that
+    // the property carries a value while a tip is up and returns to zero when
+    // the route has none, which is what lets a pane pad its own end.
+    const navigate = renderNavigable("/dashboard/styling");
+
+    expect(
+      document.documentElement.style.getPropertyValue(TIP_STACK_INSET_VAR),
+    ).toBe("24px");
+
+    navigate("/dashboard/help");
+
+    expect(
+      document.documentElement.style.getPropertyValue(TIP_STACK_INSET_VAR),
+    ).toBe("0px");
   });
 
   it("anchors the stack to the bottom-right corner, under overlays", async () => {

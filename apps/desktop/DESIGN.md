@@ -172,6 +172,13 @@ choice below names what it rules out.
   confirmation toast may sit on a tip for a few seconds, a tip must never sit
   on a toast. A tip is never anchored in the page flow, and there is no second
   corner.
+- **The page reserves the stack's height.** A tip floats over the page by
+  design, so the page has to be able to move its own content out from under
+  it. The stack publishes the distance from the window bottom to its top edge
+  as `--tip-stack-inset` (`styles/tip-stack-inset.ts`), and a scrolling pane
+  pads its end by that amount. Without the reservation the last rows of a page
+  whose content already fits stay beneath the card, and nothing the person can
+  do scrolls them clear.
 - **Pattern-image header on the live card, bare glyph on the listing.** One
   abstract monochrome ink pattern (`assets/tip-toast-pattern.png`), shared by
   all five tips and generated from the app's own ink/onyx/silver tokens

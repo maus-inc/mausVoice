@@ -98,6 +98,10 @@ disabled, and loading where relevant.
   container width, use a 208px side rail and a 32px gap, leaving 416px for the
   reading column after the 24px outer inset. Below that threshold, wrap the
   navigation links above the content instead of horizontally scrolling them.
+- **A floating corner stack publishes its own inset.** The tip stack sets
+  `--tip-stack-inset` to the distance from the window bottom to its top edge,
+  and a scrolling pane pads its end by `var(--tip-stack-inset, 0px)`, so the
+  page can always scroll its last row clear of the card.
 - **Sighted-silent content imports `visuallyHidden`** from `styles/a11y.ts`
   instead of copying the declaration set. The helper pins the clipped box with
   `top` and `left`; an unpinned box keeps its static position and the last
