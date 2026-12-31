@@ -103,6 +103,26 @@ describe("ui-lint overlay layer guardrails", () => {
     ]);
   });
 
+  it("ignores a raw layer named in a comment", () => {
+    expect(
+      scanSourceText("components/demo.tsx", "// zIndex: 1400 stays a comment"),
+    ).toEqual([]);
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        "/* z-index: 1400 */\nconst demo = 1;",
+      ),
+    ).toEqual([]);
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        "// zIndex: 1400 stays a comment\nsx={{ zIndex: 1400 }}",
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+  });
+
   it("flags a raw layer however its key and value are quoted", () => {
     for (const source of [
       'sx={{ zIndex: "1400" }}',

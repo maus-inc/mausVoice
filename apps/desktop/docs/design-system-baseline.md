@@ -110,6 +110,12 @@ disabled, and loading where relevant.
   the content under the bar and never to the window. Never lift the bar to win
   against a dialog: every surface between the bar and the modal rung would then
   render underneath it.
+- **A modal keeps the pointer, not the keyboard.** While a dialog is open the
+  bar stays in the accessibility tree and takes pointer input, and Tab stays
+  inside the dialog because MUI's `FocusTrap` wraps the tab order at its
+  sentinels. Window management stays reachable through the operating system's
+  own shortcuts. Do not promise keyboard reachability of the bar from the theme
+  layer: that needs a modal primitive that leaves the chrome interactive.
 - **A dialog backdrop starts under the bar.** The bar publishes its height as
   `--maus-title-bar-inset` while it is mounted, and `MuiDialog` reads it through
   `titleBarInsetCss` for the backdrop's `top`, the fullScreen container's
@@ -123,9 +129,13 @@ disabled, and loading where relevant.
   so this hides the page and leaves the bar in the accessibility tree. A window
   without a bar has no content region, so its dialogs fall back to the body and
   cover the whole window.
-- **Never write a raw layer.** `ui-lint` fails any `zIndex` at or above `1000`
-  that is not a rung, because a literal is how a surface lands on the wrong side
-  of the chrome.
+- **Never write a raw layer.** `ui-lint` fails a `zIndex` or `z-index`
+  declaration at or above `1000` in the files it scans, because a literal is how
+  a surface lands on the wrong side of the chrome. It reads colon-separated
+  declarations, so an assignment such as `el.style.zIndex = 1400` is not
+  caught. `styles/layers.ts` is exempt because that is where the rungs are
+  defined, and comments are masked before the rule runs so a rule explained in
+  prose does not fail the file that explains it.
 
 ## Native pill parity
 

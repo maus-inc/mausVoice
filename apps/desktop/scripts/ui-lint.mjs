@@ -204,20 +204,48 @@ function scanLegacyBlues(rel, text) {
   return blues.length ? [`${rel}: leftover hue-blue ${blues.join(",")}`] : [];
 }
 
+// The text rules read raw literals, so a comment that mentions one would fail
+// the file that explains the rule. Mask comment ranges before they run. Offsets
+// are preserved so a finding still points at the line it came from. A regex
+// literal containing a double slash is read as a line comment, which can only
+// hide a finding on that one line.
+function maskComments(text) {
+  const masked = text.split("");
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    text,
+  );
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken;) {
+    if (
+      token === ts.SyntaxKind.SingleLineCommentTrivia ||
+      token === ts.SyntaxKind.MultiLineCommentTrivia
+    ) {
+      for (let i = scanner.getTokenStart(); i < scanner.getTokenEnd(); i += 1) {
+        masked[i] = " ";
+      }
+    }
+    token = scanner.scan();
+  }
+  return masked.join("");
+}
+
 export function scanSourceText(rel, text) {
   const issues = [];
-  if (/transition:\s*["']?all["']?/.test(text)) {
+  const code = maskComments(text);
+  if (/transition:\s*["']?all["']?/.test(code)) {
     issues.push(`${rel}: transition: all`);
   }
-  if (/borderRadius:\s*["']\d+px["']/.test(text)) {
+  if (/borderRadius:\s*["']\d+px["']/.test(code)) {
     issues.push(`${rel}: pixel borderRadius literal`);
   }
-  if (/\.format\(\s*["']MMM /.test(text)) {
+  if (/\.format\(\s*["']MMM /.test(code)) {
     issues.push(`${rel}: dayjs display format string`);
   }
   issues.push(
-    ...scanOverlayLayers(rel, text),
-    ...scanLegacyBlues(rel, text),
+    ...scanOverlayLayers(rel, code),
+    ...scanLegacyBlues(rel, code),
     ...scanSourceDashes(rel, text),
   );
   return issues;

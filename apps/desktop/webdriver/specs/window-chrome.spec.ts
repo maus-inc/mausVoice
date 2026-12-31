@@ -195,7 +195,7 @@ describe("native window chrome", () => {
 
     const geometry = await browser.execute(() => {
       const bar = document.querySelector("[data-focused]");
-      const dialog = document.querySelector('[role="dialog"]');
+      const modalRoot = document.querySelector(".MuiDialog-root");
       const backdrop = document.querySelector(".MuiBackdrop-root");
       if (!(bar instanceof HTMLElement)) return null;
       const barRect = bar.getBoundingClientRect();
@@ -209,8 +209,8 @@ describe("native window chrome", () => {
       });
       return {
         barHeight: Math.round(barRect.height),
-        dialogPointerEvents: dialog
-          ? getComputedStyle(dialog).pointerEvents
+        rootPointerEvents: modalRoot
+          ? getComputedStyle(modalRoot).pointerEvents
           : null,
         paperPointerEvents: (() => {
           const paper = document.querySelector(".MuiDialog-paper");
@@ -234,17 +234,35 @@ describe("native window chrome", () => {
     // The bar keeps its own low layer and the modal surface stops taking
     // pointers instead, so the bar is reachable without being lifted over the
     // menus that open from it.
-    expect(geometry.dialogPointerEvents).toBe("none");
+    expect(geometry.rootPointerEvents).toBe("none");
     expect(geometry.paperPointerEvents).toBe("auto");
+
+    const isDialogOpen = () =>
+      browser.execute(() => document.querySelector('[role="dialog"]') !== null);
 
     const bar = await browser.$("[data-focused]");
     await bar.click();
-    const dialogSurvived = await browser.execute(
-      () => document.querySelector('[role="dialog"]') !== null,
-    );
+    // MUI runs a 225ms exit transition, so reading the DOM straight after the
+    // click would still find a dialog that had started to close. Wait past the
+    // transition, or this assertion passes on the bug it exists to catch.
+    await browser.pause(600);
     // A click on the bar that reaches the backdrop closes the dialog. This is
     // the bug the issue reports, asserted against the native window.
-    expect(dialogSurvived).toBe(true);
+    expect(await isDialogOpen()).toBe(true);
+
+    // The same wait proves the check can see a real close: the backdrop below
+    // the bar is still the close affordance, and the dialog leaves the DOM.
+    const backdropClicked = await browser.execute(() => {
+      const backdrop = document.querySelector(".MuiBackdrop-root");
+      if (!(backdrop instanceof HTMLElement)) return false;
+      backdrop.click();
+      return true;
+    });
+    expect(backdropClicked).toBe(true);
+    await browser.waitUntil(async () => !(await isDialogOpen()), {
+      timeout: 5_000,
+      timeoutMsg: "the backdrop click did not close the dialog",
+    });
   });
 
   /**
