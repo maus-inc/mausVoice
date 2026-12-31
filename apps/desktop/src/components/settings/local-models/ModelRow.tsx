@@ -144,6 +144,7 @@ const ModelFailureToggle = ({
       textDecoration: "underline",
       textUnderlineOffset: "2px",
       "&:hover": { bgcolor: "transparent", color: "text.primary" },
+      ...rowFocusRingSx,
     }}
   >
     {open ? (
