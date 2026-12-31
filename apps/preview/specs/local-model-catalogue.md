@@ -12,16 +12,16 @@ One searchable list of every local transcription model. Each row states what the
 
 | Element             | Value                                                                                                                                                              |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Dialog width        | 860 px paper, 40 px content padding, 38 px list inset                                                                                                              |
+| Dialog width        | 795 px paper, 40 px content padding, 38 px list inset, so the row is the board's 713                                                                               |
 | Heading             | `h5` "Models", 600 weight, search field 300 px to its right                                                                                                        |
 | Device row          | `caption` facts (RAM, cores, GPU) plus the device chip and the "10 models" count                                                                                   |
-| Row radius          | `ROW_RADIUS: 22`, 62 px tall, 1 px border, the board's 21 px curve on its 59 px row                                                                                |
+| Row radius          | `ROW_RADIUS: 21`, the board's own curve on its 59 px row; 62 px tall, 1 px border                                                                                  |
 | Row gap             | 10 px                                                                                                                                                              |
-| Row padding         | 12 px horizontal plus the 1 px border; 8 px vertical                                                                                                               |
-| Identity mark       | 28 px family mark, 9 px before the name                                                                                                                            |
+| Row padding         | 14 px left and 15 px right plus the 1 px border; 8 px vertical                                                                                                     |
+| Identity mark       | 28 px family mark inset 15, 15 px before the name, which starts at 58                                                                                              |
 | Identity            | name 18 px 600, purpose line 13 px                                                                                                                                 |
-| Comparative columns | 204 px: "Speed" label 34 px right-aligned, 8 px gap, 36 px six-step bar of 4.5 x 10 px steps, 12 px, then a 58 px "Accuracy" label with its 8 px gap and 36 px bar |
-| Control column      | 204 px fixed: 92 px size slot, 8 px gap, 104 px action slot holding a 75 x 30 pill                                                                                 |
+| Comparative columns | 188 px: "Speed" label 34 px right-aligned, 8 px gap, 36 px six-step bar of 4.5 x 10 px steps, 12 px, then a 54 px "Accuracy" label with its 8 px gap and 36 px bar |
+| Control column      | 169 px fixed: 85 px size slot, 9 px gap, 75 px action slot holding a 75 x 30 pill, the last pill ending 16 px from the row edge                                    |
 | Pill actions        | `borderRadius: 999`, 12.5 px 600 label, 30 px tall, filled for the state's one action                                                                              |
 
 The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 660 px, which is what keeps a narrow onboarding card readable.
@@ -32,18 +32,18 @@ Rows crossfade their border on selection through `cssTransition`. The progress r
 
 ## States
 
-| State            | Identity                                                     | Control                                                     |
-| ---------------- | ------------------------------------------------------------ | ----------------------------------------------------------- |
-| not installed    | name, description, acceleration · runtime · languages        | size, Download                                              |
-| downloading      | status "Downloading...", bytes in place of the facts         | ring with percent, Pause, Cancel                            |
-| paused           | status "Paused" in warning ink, bytes                        | ring in warning ink, Resume, Cancel                         |
-| verifying        | status "Checking the download...", facts                     | indeterminate ring                                          |
-| ready, selected  | check after the name, outline on the row                     | size, Delete                                                |
-| ready, installed | status "Downloaded"                                          | size, Delete                                                |
-| unchecked        | status "Not checked yet."                                    | size, Delete                                                |
-| download failed  | status "Download failed" in error ink, inline Details        | size, Retry                                                 |
-| check failed     | fit warning after the name, failure sentence, inline Details | size, Delete, or Download again when the runtime is missing |
-| empty search     | "No models match" with a Clear search action                 | None                                                        |
+| State            | Identity                                                     | Control                                               |
+| ---------------- | ------------------------------------------------------------ | ----------------------------------------------------- |
+| not installed    | name, description, acceleration · runtime · languages        | size, Download                                        |
+| downloading      | status "Downloading...", bytes in place of the facts         | ring with percent, Pause, Cancel                      |
+| paused           | status "Paused" in warning ink, bytes                        | ring in warning ink, Resume, Cancel                   |
+| verifying        | status "Checking the download...", facts                     | indeterminate ring                                    |
+| ready, selected  | check after the name, outline on the row                     | size, Delete                                          |
+| ready, installed | status "Downloaded"                                          | size, Delete                                          |
+| unchecked        | status "Not checked yet."                                    | size, Delete                                          |
+| download failed  | status "Download failed" in error ink, inline Details        | size, Retry                                           |
+| check failed     | fit warning after the name, failure sentence, inline Details | size, Delete, or Download when the runtime is missing |
+| empty search     | "No models match" with a Clear search action                 | None                                                  |
 
 A row is a button only when the model can become active. Its download, pause, resume, cancel and delete actions are siblings of that button, so using them never selects the model.
 
@@ -53,4 +53,4 @@ The select control is a native `button` labelled "Use {model}". Icon-only marks 
 
 ## Live-spec mapping
 
-Row radius is a local constant because the board's curve is wider than the shared theme's 14, and the row gap is patch-only because it comes from the manager's stack. The six scale steps are patch-only by design: the ranking comes from each model's documented strengths, so the scale is documentation rather than a measurement.
+Row radius is a local constant because it is the board's 21, wider than the shared theme's 14, and the row gap is patch-only because it comes from the manager's stack. The dialog width and every column width are local to this surface, so the row lands on the board's own measurements. The six scale steps are patch-only by design: the ranking comes from each model's documented strengths, so the scale is documentation rather than a measurement.

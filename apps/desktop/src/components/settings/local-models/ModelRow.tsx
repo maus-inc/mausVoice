@@ -34,15 +34,13 @@ import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
  * The row draws two facts around the name and one control column: a card tall
  * enough for the name over its purpose, a 30px action, and fixed comparison and
  * control columns so the scales, the state and the action sit at one x down the
- * whole catalogue. The board's row is 713 x 59 with a 28 x 28 mark, a 13 px
- * name cap over a 9 px purpose cap, a 30 px action pill and a corner curve that
- * spans 21 px of the 59. This row is 3 px taller because the card is 65 px
- * wider, so the curve and the name carry over at the board's own ratio.
+ * whole catalogue. Every number below is the board's own, measured on it: a
+ * 713 px row with a 28 x 28 mark inset 15, a name at 58, a 30 px action pill
+ * inset 16, and a corner curve of 21.
  */
 const ROW_MARK_SIZE = 28;
 const ROW_HEIGHT = 62;
-/** The board's 21 px curve on its 59 px row, carried to this row's 62 px. */
-const ROW_RADIUS = 22;
+const ROW_RADIUS = 21;
 /** The board's 13 px name cap height, which is 18 px of type. */
 const NAME_FONT_SIZE = 18;
 const ACTION_HEIGHT = 30;
@@ -51,17 +49,11 @@ const ACTION_HEIGHT = 30;
  * "Downloading...", so no state word is cut short and the size keeps the same
  * x on every row.
  */
-const SIZE_SLOT_WIDTH = 92;
-/**
- * The board draws the state slot a pixel from the action, which at this density
- * reads as one crowded block rather than a label and its control. Eight is the
- * smallest gap the rest of the app puts between the two.
- */
-const CONTROLS_GAP = 8;
+const SIZE_SLOT_WIDTH = 85;
+const CONTROLS_GAP = 9;
 /** A pill's floor, and the width a row reserves while it has no action. */
 const ACTION_PILL_MIN_WIDTH = 75;
-/** Wide enough for the longest pill label, "Download again". */
-const ACTION_SLOT_WIDTH = 104;
+const ACTION_SLOT_WIDTH = 75;
 /** The state slot, its gap and the action, so one right edge runs down the list. */
 const CONTROLS_COLUMN_WIDTH =
   SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_SLOT_WIDTH;
@@ -70,7 +62,7 @@ const CONTROLS_COLUMN_WIDTH =
  * sits 8 px from its bar; the 12 px between the two columns is wider than that,
  * so the pairs stay legible as pairs.
  */
-const SPEED_LABEL_WIDTH = 34;
+const SPEED_LABEL_WIDTH = 37;
 const ACCURACY_LABEL_WIDTH = 54;
 const SCALES_GAP = 12;
 const COMPARISON_COLUMN_WIDTH =
@@ -87,9 +79,17 @@ const COMPARISON_COLUMN_WIDTH =
  */
 const COMPARISON_TRAILING_GAP = 0;
 const ROW_COLUMN_GAP = "9px";
-/** The board insets the mark 15 px and the pill 15 px from the row edge. */
-const ROW_PADDING_LEFT = "12px";
-const ROW_PADDING_RIGHT = "12px";
+/**
+ * The board insets the mark and the pill 15 px from the row edge. The border
+ * carries one of those pixels, so the padding is the remainder.
+ */
+const ROW_PADDING_LEFT = "14px";
+const ROW_PADDING_RIGHT = "15px";
+/**
+ * The board leaves 15 px between the mark and the name, 6 more than the grid
+ * gap, so the mark's track carries the difference.
+ */
+const MARK_TRACK_WIDTH = ROW_MARK_SIZE + 6;
 
 /**
  * The keyboard ring for the row's controls, drawn by the select button on the
@@ -239,9 +239,6 @@ const renderDownloadLabel = (
 ): React.ReactNode => {
   if (kind === "download-failed") {
     return <FormattedMessage defaultMessage="Retry" />;
-  }
-  if (kind === "validation-failed") {
-    return <FormattedMessage defaultMessage="Download again" />;
   }
   return <FormattedMessage defaultMessage="Download" />;
 };
@@ -794,7 +791,7 @@ const ModelRowControls = ({
       >
         <Typography
           component="span"
-          variant="bodySmall"
+          variant="caption"
           sx={{ lineHeight: 1, color: "inherit", minWidth: 0 }}
         >
           {state}
@@ -804,7 +801,7 @@ const ModelRowControls = ({
             <Download size={16} strokeWidth={1.9} aria-hidden="true" />
             <Typography
               component="span"
-              variant="bodySmall"
+              variant="caption"
               sx={{ lineHeight: 1 }}
             >
               {formatModelSize(entry.size, intl)}
@@ -870,12 +867,12 @@ const ModelRowContent = ({
         display: "grid",
         alignItems: "center",
         columnGap: ROW_COLUMN_GAP,
-        gridTemplateColumns: `${ROW_MARK_SIZE}px minmax(0, 1fr) ${CONTROLS_COLUMN_WIDTH}px`,
+        gridTemplateColumns: `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${CONTROLS_COLUMN_WIDTH}px`,
         ...(compact
           ? null
           : {
               "@container (min-width: 660px)": {
-                gridTemplateColumns: `${ROW_MARK_SIZE}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH + COMPARISON_TRAILING_GAP}px ${CONTROLS_COLUMN_WIDTH}px`,
+                gridTemplateColumns: `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH + COMPARISON_TRAILING_GAP}px ${CONTROLS_COLUMN_WIDTH}px`,
               },
             }),
       }}

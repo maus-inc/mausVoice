@@ -217,7 +217,7 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
       sx={(theme: Theme) => ({
         ...dialogPaperSx(theme),
         width: "100%",
-        maxWidth: 860,
+        maxWidth: 795,
         overflow: "hidden",
       })}
     >
@@ -264,10 +264,10 @@ export const LocalModelCatalogueDemo = () => (
   <Box>
     <DemoSection
       title="Catalogue surface"
-      hint="Header, ten rows and the fixed footer at the shipped 860 px dialog width."
+      hint="Header, ten rows and the fixed footer at the shipped 795 px dialog width."
     >
       <Box sx={{ width: "100%", overflowX: "auto" }}>
-        <Box sx={{ minWidth: 860 }}>
+        <Box sx={{ minWidth: 795 }}>
           <CatalogueSurface />
         </Box>
       </Box>
@@ -277,12 +277,12 @@ export const LocalModelCatalogueDemo = () => (
       title="On a GPU machine"
       hint="The same header with an adapter present. The device picker appears only when there is a choice, and the GPU fact carries the note about which runtimes can use it."
     >
-      <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 860 }}>
+      <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 795 }}>
         <Box
           sx={(theme: Theme) => ({
             ...dialogPaperSx(theme),
             width: "100%",
-            maxWidth: 860,
+            maxWidth: 795,
             px: 5,
             py: 3,
           })}
@@ -307,7 +307,7 @@ export const LocalModelCatalogueDemo = () => (
       title="Row states"
       hint="One row per presentation the sidecar can report. Every row keeps the same columns, so only the action slot changes."
     >
-      <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 860 }}>
+      <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 795 }}>
         {PRESENTATIONS.map((item) => (
           <State key={item.label} label={item.label} wide>
             <Box sx={{ width: "100%" }}>
