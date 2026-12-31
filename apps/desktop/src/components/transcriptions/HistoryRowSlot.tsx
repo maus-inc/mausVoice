@@ -92,15 +92,16 @@ export const HistoryRowSlot = ({ id, pending }: HistoryRowSlotProps) => {
   }
 
   return (
-    <Box
-      sx={{
-        position: "relative",
-        animation: resolving
-          ? `${resolveIn} ${rowResolve.inSeconds}s ${cssEase(easeOutCubic)} both`
-          : "none",
-      }}
-    >
-      <TranscriptionRow id={id} />
+    <Box sx={{ position: "relative" }}>
+      <Box
+        sx={{
+          animation: resolving
+            ? `${resolveIn} ${rowResolve.inSeconds}s ${cssEase(easeOutCubic)} both`
+            : "none",
+        }}
+      >
+        <TranscriptionRow id={id} />
+      </Box>
       {resolving ? (
         <Box
           aria-hidden="true"

@@ -90,8 +90,13 @@ describe("HistoryRowSlot", () => {
     expect(resolved).not.toBeNull();
     expect(pendingRow(container)).toBeNull();
     expect(resolveOverlay(container)).not.toBeNull();
+    const cardLayer = resolved?.parentElement as HTMLElement;
+    expect(getComputedStyle(cardLayer).animation).not.toBe("none");
+    // The card's enter runs on its own layer. If it sat on the slot, its
+    // opacity would hide the exiting bars and they would flash instead of fade.
+    expect(cardLayer.contains(resolveOverlay(container))).toBe(false);
     expect(
-      getComputedStyle(resolved?.parentElement as HTMLElement).animation,
+      getComputedStyle(resolveOverlay(container) as HTMLElement).animation,
     ).not.toBe("none");
 
     await act(async () => {

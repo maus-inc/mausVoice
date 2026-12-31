@@ -18,9 +18,11 @@ Your current Analysis quota has been exhausted. Upgrade your subscription plan t
 increase your Analysis quota.
 ```
 
-A quota belongs to the DeepSource account, not to the code, so no change in this
-branch can lift it. It is also not a sandbox limit: the check runs on GitHub's
-infrastructure and reports the account state back to the pull request.
+A quota belongs to the DeepSource account, not to the code, so no change
+in this branch can lift it. It is also not a sandbox limit: DeepSource
+checks out the code and runs the analysis on its own infrastructure, then
+publishes the result to the pull request, so the reason above is that
+account state rather than anything this branch controls.
 
 The repository already carries a local analyzer that answers the same question
 for a diff. Its enforced form is the pull request step `pnpm run fallow:audit`
@@ -43,12 +45,24 @@ is not.
 The substitute runs on every head before a push:
 
 ```bash
-node_modules/.bin/fallow audit --gate new-only --base a5bb393f
+node_modules/.bin/fallow audit --gate new-only \
+  --base da9e70530faef6b1d96d5a988f311d48b220c3cc
 ```
 
-Its result on head `6ccc93f` is `verdict: pass`, `audit-verdict: pass`, with
-`dead_code_introduced 0`, `complexity_introduced 0`, `duplication_introduced 0`,
-`styling_introduced 0` and `diff_risk_introduced 0`.
+The base must be the pull request's base tip. `--base` compares against
+the merge base of that ref, so an older ref pulls in work already merged
+to the base branch and counts it as introduced, which can fail the gate on
+code this branch never wrote. An earlier revision of this record quoted
+`a5bb393f`, 94 commits behind the base, so its result answered a narrower
+question.
+
+Its result with the base above is `verdict: pass`, `audit-verdict: pass`,
+with `dead_code_introduced 0`, `complexity_introduced 0`,
+`duplication_introduced 0`, `styling_introduced 0` and
+`diff_risk_introduced 0`. The run before this branch's last two fixes
+reported `dead_code_introduced 1` and `complexity_introduced 1`, both in
+files this branch wrote, and both were fixed rather than suppressed, so
+the gate does catch real work.
 
 The substitute is not equivalent to the DeepSource ruleset. It does not run
 DeepSource's own analyzers or its secret and anti-pattern batteries, so a
