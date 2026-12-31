@@ -19,7 +19,10 @@ import type { SxProps, Theme } from "@mui/material/styles";
 import { FormattedMessage, useIntl } from "react-intl";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { BusyButtonLabel } from "./BusyButtonLabel";
-import { compactDialogQuery } from "../../styles/viewport";
+import {
+  compactDialogContainerQuery,
+  compactDialogQuery,
+} from "../../styles/viewport";
 
 export type ConfirmDialogProps = {
   isOpen: boolean;
@@ -173,7 +176,7 @@ const compactPaperSx: SxProps<Theme> = {
     width: "calc(100% - 24px)",
     maxHeight: "calc(100% - 24px)",
   },
-  "@container (max-width: 220px)": {
+  [compactDialogContainerQuery]: {
     "& .MuiDialogTitle-root": {
       flexShrink: 0,
       px: 1.5,

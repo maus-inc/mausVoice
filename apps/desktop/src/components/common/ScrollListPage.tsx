@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import type { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
+import { containerQuery } from "../../styles/viewport";
 import { CollapsingHeaderPage } from "./CollapsingHeaderPage";
 import { ScrollArea } from "./ScrollArea";
 
@@ -111,7 +112,7 @@ const EmptyScrollListView = ({
                 justifyContent: "space-between",
                 ...(wrapHeaderAction
                   ? {
-                      "@container (max-width: 460px)": {
+                      [containerQuery(460)]: {
                         flexDirection: "column",
                       },
                     }

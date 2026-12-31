@@ -325,4 +325,7 @@ choice below names what it rules out.
 
 ## Radius
 
-- 7 chips · 14 cards/rows/dialogs/inputs (MUI radius 1) · 28 large dialogs · 999 pills only.
+- 7 chips and keycaps · 10 tooltips and slider value bubbles · 12 menu papers and
+  menu rows · 14 cards/rows/dialogs/inputs (MUI radius 1) · 28 large dialogs ·
+  999 pills only. The rungs that are not the shape token live in
+  `src/styles/overlay.ts`.

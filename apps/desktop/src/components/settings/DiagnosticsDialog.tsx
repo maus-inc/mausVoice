@@ -34,7 +34,10 @@ import {
   getMyUser,
   getTranscriptionPrefs,
 } from "../../utils/user.utils";
-import { compactDialogQuery } from "../../styles/viewport";
+import {
+  compactDialogContainerQuery,
+  compactDialogQuery,
+} from "../../styles/viewport";
 
 function useDiagnosticsData() {
   const version = useAsyncData(getVersion, []);
@@ -219,7 +222,7 @@ export const DiagnosticsDialog = () => {
         paper: {
           sx: {
             containerType: "inline-size",
-            "@container (max-width: 220px)": {
+            [compactDialogContainerQuery]: {
               "& .MuiDialogTitle-root": { flexWrap: "wrap", gap: 1 },
               "& .MuiDialogContent-root": {
                 flex: "0 0 auto",

@@ -23,10 +23,11 @@ import {
 } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import { activeRowSx } from "../../styles/selection";
-import { useNoHoverPointer } from "../../styles/motion";
-import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
+import { useNoHoverPointer } from "../../styles/motion";
+import { activeRowSx } from "../../styles/selection";
+import { compactDialogContainerQuery } from "../../styles/viewport";
+import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 
 export type OpenRouterModelListItem =
   | { type: "header"; label: string; count: number }
@@ -286,7 +287,7 @@ const ModelSearchHeader = ({
         p: 1.5,
         borderBottom: 1,
         borderColor: "divider",
-        "@container (max-width: 220px)": {
+        [compactDialogContainerQuery]: {
           p: 0.5,
           "& .MuiInputAdornment-positionStart": { display: "none" },
           "& .MuiInputAdornment-positionEnd .MuiIconButton-root": {

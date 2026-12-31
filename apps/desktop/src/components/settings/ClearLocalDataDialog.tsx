@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
+import { compactDialogContainerQuery } from "../../styles/viewport";
 import { invoke } from "@tauri-apps/api/core";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
@@ -319,7 +320,7 @@ const ClearLocalDataActions = ({
       sx={{
         justifyContent: "space-between",
         gap: 2,
-        "@container (max-width: 220px)": { flexWrap: "wrap" },
+        [compactDialogContainerQuery]: { flexWrap: "wrap" },
       }}
     >
       <BackupFooterHint>{hint}</BackupFooterHint>
@@ -354,7 +355,7 @@ const ClearLocalDataActions = ({
                 // Keep the ring inside a scrolled paper at very large zoom.
                 outlineOffset: -2,
               },
-            "@container (max-width: 220px)": {
+            [compactDialogContainerQuery]: {
               "& .MuiStack-root": {
                 flexDirection: "column",
                 "& > :not(style) ~ :not(style)": { ml: 0, mt: 0.5 },

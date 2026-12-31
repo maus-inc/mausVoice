@@ -1,11 +1,10 @@
 /**
  * The overlay corner ladder, as CSS lengths.
  *
- * `apps/desktop/DESIGN.md` names the rungs (7 / 14 / 28 / 999) and
- * `theme.shape.borderRadius` holds the main one. Not every surface sits on it,
- * though: a menu paper is tighter than a card, a tooltip tighter still, so those
- * two rungs had been written as bare literals in two different files and could
- * drift from the ladder without anyone noticing.
+ * `apps/desktop/DESIGN.md` names the six rungs (7 / 10 / 12 / 14 / 28 / 999) and
+ * `theme.shape.borderRadius` holds the main one, 14. The two tightest rungs, a
+ * menu paper and a tooltip, had been written as bare literals in two different
+ * files and could drift from the ladder without anyone noticing.
  *
  * They live here rather than inline for the usual reason, plus one specific to
  * this app: MUI multiplies a *numeric* `borderRadius` in the `sx` path by the

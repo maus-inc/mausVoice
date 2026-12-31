@@ -22,7 +22,11 @@ import {
 } from "../common/DialogTitleWithClose";
 import { SettingSection } from "../common/SettingSection";
 import { SettingSlider } from "../common/SettingSlider";
-import { compactDialogQuery } from "../../styles/viewport";
+import {
+  compactDialogContainerQuery,
+  compactDialogQuery,
+  containerQuery,
+} from "../../styles/viewport";
 
 /** The Rust sink's safe window for the pill click, mirrored here. */
 const THOCK_MIN_VOLUME = 0.05;
@@ -84,7 +88,7 @@ export const AudioDialog = () => {
               width: "calc(100% - 24px)",
               maxHeight: "calc(100% - 24px)",
             },
-            "@container (max-width: 280px)": {
+            [containerQuery(280)]: {
               "& .MuiDialogContent-root > .MuiStack-root": {
                 flexDirection: "column",
                 alignItems: "stretch",
@@ -93,7 +97,7 @@ export const AudioDialog = () => {
                 alignSelf: "flex-end",
               },
             },
-            "@container (max-width: 220px)": {
+            [compactDialogContainerQuery]: {
               "& .MuiDialogContent-root": {
                 flex: "0 0 auto",
                 overflow: "visible",

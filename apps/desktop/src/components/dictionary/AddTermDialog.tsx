@@ -29,7 +29,7 @@ import {
   DialogTitleWithClose,
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
-import { compactDialogQuery } from "../../styles/viewport";
+import { compactDialogQuery, containerQuery } from "../../styles/viewport";
 
 type SaveStatus = "idle" | "saving" | "uncertain";
 
@@ -512,6 +512,13 @@ const TermDiscardConfirmation = ({
   />
 );
 
+/**
+ * This dialog folds its own body earlier than the shared 220px rung: the
+ * original/replacement pair plus the switch needs the width, so the actions
+ * row and the title start tightening at 340px of paper.
+ */
+const ADD_TERM_NARROW_CONTAINER_QUERY = containerQuery(340);
+
 const termDialogPaperSx = (theme: Theme) => ({
   ...(typeof chromeDialogPaperSx === "function"
     ? chromeDialogPaperSx(theme)
@@ -522,7 +529,7 @@ const termDialogPaperSx = (theme: Theme) => ({
     width: "calc(100% - 24px)",
     maxHeight: "calc(100% - 24px)",
   },
-  "@container (max-width: 340px)": {
+  [ADD_TERM_NARROW_CONTAINER_QUERY]: {
     "& .MuiDialogTitle-root": {
       flexShrink: 0,
       px: 1.5,
@@ -548,7 +555,7 @@ const termDialogPaperSx = (theme: Theme) => ({
         minWidth: 0,
         px: 1,
         py: 0.5,
-        fontSize: "0.8125rem",
+        fontSize: (theme: Theme) => theme.typography.labelSmall?.fontSize ?? 13,
         whiteSpace: "nowrap",
       },
     },

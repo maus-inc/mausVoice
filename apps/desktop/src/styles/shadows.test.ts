@@ -12,6 +12,7 @@ import {
   switchThumb,
   switchTrack,
   titleBarShadow,
+  tooltipSurface,
   type ShadowLayer,
 } from "./shadows";
 
@@ -349,6 +350,7 @@ describe("theme.ts consumers", () => {
       ...Object.values(switchTrack),
       ...Object.values(raisedEdge),
       ...Object.values(insetRim),
+      ...Object.values(tooltipSurface),
       "none",
     ]);
     const found = new Set<string>();
@@ -377,6 +379,7 @@ describe("theme.ts consumers", () => {
       ...Object.values(switchTrack),
       ...Object.values(raisedEdge),
       ...Object.values(insetRim),
+      ...Object.values(tooltipSurface),
     ]) {
       const referenced = [...token.matchAll(/var\((--[a-z0-9-]+)\)/g)].map(
         (match) => match[1],
@@ -391,6 +394,14 @@ describe("theme.ts consumers", () => {
         ).toBe(true);
       }
     }
+  });
+
+  it("gives the tooltip one shadow string in both schemes", () => {
+    // `theme.ts` declares the tooltip shadow once, from the light token, because
+    // the layers differ only by registered colour. A future scheme-specific
+    // geometry would make that declaration silently wrong, so it fails here
+    // rather than as a flat shadow in one scheme.
+    expect(tooltipSurface.dark).toBe(tooltipSurface.light);
   });
 
   it("keeps one geometry per shadow across both schemes", () => {

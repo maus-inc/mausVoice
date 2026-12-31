@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { chromeMenuPaperSx } from "./chromeMenu";
 import { ListTile } from "./ListTile";
+import { crampedPopoverContainerQuery } from "../../styles/viewport";
 import { keyboardMenuSx, useMenuNavigation } from "./use-menu-navigation";
 
 export type MenuPopoverCallbackArgs = {
@@ -330,7 +331,7 @@ export const MenuPopover = ({
                     // tiny zoomed viewport that can place it outside the window.
                     // Keep it below the desktop title bar and bound the scrollable
                     // surface so every action remains reachable.
-                    "@container (max-width:320px) or (max-height:320px)": {
+                    [crampedPopoverContainerQuery]: {
                       top: "48px !important",
                       left: "16px !important",
                       right: "16px !important",

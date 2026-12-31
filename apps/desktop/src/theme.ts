@@ -7,6 +7,7 @@ declare module "@mui/material/styles" {
 }
 
 import { stopComposingEscape } from "./components/common/ime-keyboard";
+import { FOCUS_OUTLINE_WIDTH } from "./styles/a11y";
 import { OVERLAY_RADIUS } from "./styles/overlay";
 import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
@@ -33,6 +34,7 @@ import {
   switchThumb,
   switchTrack,
   shadowColorVariables,
+  tooltipSurface,
 } from "./styles/shadows";
 import { schemePaintVariables } from "./styles/scheme-paint";
 import { dialogPaperSx } from "./styles/dialog-paper";
@@ -234,6 +236,11 @@ export const theme = createTheme({
         chromeActive: inkSolid.pressed,
         onChrome: surfaces.light.level1,
 
+        // Text on ink is the same pair the primary button already uses, so a
+        // hint and a filled control agree about what sits on that surface.
+        tooltipBg: inkSolid.base,
+        tooltipFg: solidContrast.light,
+
         ...surfaces.light,
       },
     },
@@ -261,6 +268,9 @@ export const theme = createTheme({
         chromeHover: chalkSolid.raised,
         chromeActive: chalkSolid.pressed,
         onChrome: surfaces.dark.level0,
+
+        tooltipBg: surfaces.dark.level3,
+        tooltipFg: text.dark.primary,
 
         ...surfaces.dark,
       },
@@ -536,26 +546,28 @@ export const theme = createTheme({
 
     MuiTooltip: {
       styleOverrides: {
-        // The one surface the palette never reached. MUI's stock tooltip is
-        // `rgba(97, 97, 97, 0.92)` with white text in *both* schemes, so every
-        // tooltip in the app was a grey chip of Material chrome sitting on
-        // cream paper or onyx. It now wears the same inverted ink surface as
-        // the rest of the product's chrome and takes its text from the
-        // scheme's own paper, so the pair flips together.
+        // MUI's stock tooltip is `rgba(97, 97, 97, 0.92)` with white text in
+        // *both* schemes, so every tooltip in the app was a grey chip of
+        // Material chrome sitting on cream paper or on onyx.
+        //
+        // The paint is the `tooltipBg` / `tooltipFg` pair, which carries the one
+        // answer that works in both schemes: ink over a white card, and the top
+        // rung of the ladder over a dark one. See the token's comment in
+        // `mui.d.ts` for why one scheme inverts and the other climbs.
         tooltip: ({ theme }) => ({
-          backgroundColor: theme.vars.palette.text.primary,
-          color: theme.vars.palette.background.paper,
+          backgroundColor: theme.vars.palette.tooltipBg,
+          color: theme.vars.palette.tooltipFg,
           fontSize: theme.typography.pxToRem(13),
           fontWeight: 550,
           borderRadius: OVERLAY_RADIUS.tooltip,
           padding: "8px 12px",
-          boxShadow: premiumSurface.light.rest,
-          ...theme.applyStyles("dark", {
-            boxShadow: premiumSurface.dark.rest,
-          }),
+          // The token's layers differ only by registered colour, so both
+          // schemes share one string and a dark override would be dead code.
+          // `shadows.test.ts` asserts the two schemes stay identical.
+          boxShadow: tooltipSurface.light,
         }),
         arrow: ({ theme }) => ({
-          color: theme.vars.palette.text.primary,
+          color: theme.vars.palette.tooltipBg,
         }),
       },
     },
@@ -575,7 +587,7 @@ export const theme = createTheme({
           // The input's focus outline is clipped inside the moving thumb. Put
           // the keyboard indicator around the stationary track instead.
           "& .MuiSwitch-switchBase.Mui-focusVisible + .MuiSwitch-track": {
-            outline: `2px solid ${theme.vars.palette.text.primary}`,
+            outline: `${FOCUS_OUTLINE_WIDTH} solid ${theme.vars.palette.text.primary}`,
             outlineOffset: 2,
           },
           "& .MuiSwitch-switchBase.Mui-focusVisible .MuiSwitch-input": {

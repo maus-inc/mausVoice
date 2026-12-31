@@ -11,6 +11,7 @@ import {
 import type { SystemStyleObject } from "@mui/system";
 import headerEdgeGrain from "../../assets/header-edge-grain.png";
 import { collapsingHeaderDisabledQuery } from "../../styles/motion";
+import { containerQuery } from "../../styles/viewport";
 import { ScrollArea } from "./ScrollArea";
 import { SCROLLBAR_LANE_WIDTH } from "./overlayScrollbar";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -399,7 +400,7 @@ export function CollapsingHeaderPage({
   const rowSx: SxProps<Theme> = wrapHeaderAction
     ? {
         ...titleRowSx,
-        "@container (max-width: 460px)": {
+        [containerQuery(460)]: {
           flexDirection: "column",
           "& > :first-of-type": { flex: "none", width: "100%" },
         },

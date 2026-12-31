@@ -39,11 +39,37 @@ parses; the alpha values live in `HALO_ALPHA` inside `ElasticSlider`, and the
 reasoning about which engine drops which function is recorded there rather than
 spread across callers.
 
-Tooltips and slider value bubbles both wear the app's inverted ink chip: body
-`text.primary`, contents `background.paper`, arrow matched to the body so the
-pointer reads as part of the shape. This is the same pair the onboarding and
-hotkey tooltips already used, so the product now has one tooltip appearance
-instead of three.
+Tooltips, onboarding coach marks and slider value bubbles share one paint, a
+palette token pair: `tooltipBg` for the body and the arrow, `tooltipFg` for the
+contents, with the `tooltipSurface` rim-and-lift recipe on top. Because it is a
+palette entry, MUI publishes it as a CSS variable and the pair flips with the
+scheme without a branch in any component.
+
+The token exists because the two schemes need opposite answers, and this took
+three attempts to see:
+
+1. The first version inverted the pair in both schemes, body `text.primary` and
+   contents `background.paper`, and claimed it matched the coach marks. It did
+   not. Measured in Chromium against the real component, it put a
+   `rgb(242, 241, 238)` chip on a `rgb(22, 22, 23)` app, so the brightest object
+   on a dark screen was a three-word hint. Contrast was never the problem, about
+   15:1, so no automated check would have caught it.
+2. The second version put both schemes on `level1`, the card surface. In the
+   light scheme `level1` is `#FFFFFF` and so is the card underneath, so the chip
+   had no edge at all. In the dark scheme `level1` is `#161617`, darker than the
+   `#1F1F21` card, so the hint read as sunk into the page rather than floating.
+3. The third version moved both schemes to `level3`. Light then read as a
+   pressed control, because the light ladder only goes darker, so every rung
+   below white means recessed.
+
+The ladder cannot express "above" in the light scheme, because white is its top
+and cards are already white. So the light scheme inverts to ink, where the
+relationship is unambiguous, and the dark scheme climbs to `level3`, where the
+ladder genuinely ascends. One token, two scheme values, no branching.
+
+The coach marks stay on the card rung, 14px, rather than the tooltip rung, 10px,
+because they hold keycaps and a second line. The paint is what makes them one
+family, not the corner.
 
 ## Consequences
 
@@ -55,13 +81,16 @@ where it follows the drag and cannot cover anything, and leaves
 `valueLabelDisplay` available to a caller with no readout of its own.
 
 A surface is now correct in both schemes by construction: there is no literal to
-invert, only tokens that flip together. The cost is that the value bubble and the
-tooltip are visually identical, so a bubble drawn over text needs its own spacing
-rather than relying on colour to separate it, which is why the slider's bubble
-keeps MUI's offset and gains no outline.
+invert, only tokens that flip together. The value bubble and the tooltip share a
+fill and a text colour, so a bubble drawn over text needs its own spacing rather
+than relying on colour to separate it, which is why the slider's bubble keeps
+MUI's offset and gains no lift of its own: it rides the thumb rather than
+floating above the page.
 
 The `color-mix()` prohibition is easy to reintroduce because it works everywhere
 except the platform the product ships on. `ElasticSlider.test.ts` asserts that
 every halo value starts with `rgba(` and contains no `color-mix`, and
-`theme-overlay-surfaces.test.ts` asserts the tooltip is not the stock grey, so a
-reintroduction fails a unit test rather than a Linux screenshot nobody takes.
+`theme-overlay-surfaces.test.ts` asserts the tooltip is not the stock grey, that
+its body resolves to `tooltipBg`, and that the dark scheme's `tooltipBg` is not
+its near-white `text.primary`, so a reintroduction of the first version fails a
+unit test rather than a Linux screenshot nobody takes.

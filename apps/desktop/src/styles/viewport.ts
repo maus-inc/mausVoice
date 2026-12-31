@@ -22,8 +22,26 @@ export const compactDialogQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}
 /** Below the compact width and the tight height, where the body folds hardest. */
 export const compactDialogTightQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}px) and (max-height: ${COMPACT_DIALOG_TIGHT_HEIGHT_PX}px)`;
 
+/**
+ * A container query for a paper narrower than `px`. The dialogs measure their
+ * own width with this rather than the window's, because a dialog can be narrow
+ * inside a wide window once the OS scales the app or the user shrinks it.
+ */
+export const containerQuery = (px: number) => `@container (max-width: ${px}px)`;
+
+/**
+ * A popover paper with less than 320px in either direction. MUI positions a
+ * popover in viewport coordinates, so in a very small or heavily zoomed window
+ * it can land outside the app; both menus that hit this pin themselves inside
+ * the window instead.
+ */
+export const crampedPopoverContainerQuery =
+  "@container (max-width:320px) or (max-height:320px)";
+
 /** Paper narrower than this, measured on the dialog itself rather than the window. */
-const compactDialogContainerQuery = `@container (max-width: ${COMPACT_DIALOG_CONTAINER_PX}px)`;
+export const compactDialogContainerQuery = containerQuery(
+  COMPACT_DIALOG_CONTAINER_PX,
+);
 
 /** Narrow window, or a short one, which both crowd the dialog header. */
 export const compactDialogOrShortQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}px), (max-height: ${COMPACT_DIALOG_SHORT_HEIGHT_PX}px)`;

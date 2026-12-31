@@ -86,6 +86,17 @@ declare module "@mui/material/styles" {
     level1: string;
     level2: string;
     level3: string;
+
+    /**
+     * The paint every floating hint wears: tooltips, coach marks and the
+     * slider's value bubble. It is a token rather than a computed pair because
+     * the two schemes need opposite answers. A light card is the lightest
+     * surface the ladder has, so a hint there can only read as above by
+     * inverting to ink. In the dark scheme an inverted chip becomes the
+     * brightest object on screen, so the hint climbs to `level3` instead.
+     */
+    tooltipBg: string;
+    tooltipFg: string;
   }
 }
 

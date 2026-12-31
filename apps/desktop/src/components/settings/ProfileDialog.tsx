@@ -17,7 +17,10 @@ import { produceAppState, useAppStore } from "../../store";
 import { readAvatarFile, type AvatarReadError } from "../../utils/avatar.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
 import { ProfilePhotoWell } from "./ProfilePhotoWell";
-import { compactDialogQuery } from "../../styles/viewport";
+import {
+  compactDialogContainerQuery,
+  compactDialogQuery,
+} from "../../styles/viewport";
 
 /**
  * Name and photo, in one dialog.
@@ -320,7 +323,7 @@ export const ProfileDialog = () => {
                 width: "calc(100% - 24px)",
                 maxHeight: "calc(100% - 24px)",
               },
-              "@container (max-width: 220px)": {
+              [compactDialogContainerQuery]: {
                 "& form": { flex: "0 0 auto" },
                 "& .MuiDialogTitle-root, & .MuiDialogContent-root": {
                   px: 1.5,

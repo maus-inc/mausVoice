@@ -20,6 +20,7 @@ import { FormattedMessage, useIntl } from "react-intl";
 import { changeThemeScheme } from "../../utils/theme-transition.utils";
 import { cssTransition } from "../../styles/motion";
 import { OVERLAY_RADIUS } from "../../styles/overlay";
+import { crampedPopoverContainerQuery } from "../../styles/viewport";
 
 type ThemeChoice = "light" | "dark" | "system";
 
@@ -237,7 +238,7 @@ export const ThemeModeToggle = () => {
               minWidth: 140,
               mt: 0.5,
               borderRadius: OVERLAY_RADIUS.menu,
-              "@container (max-width:320px) or (max-height:320px)": {
+              [crampedPopoverContainerQuery]: {
                 top: "24px !important",
                 left: "16px !important",
                 right: "16px !important",

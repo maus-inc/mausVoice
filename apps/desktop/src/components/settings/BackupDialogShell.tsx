@@ -5,7 +5,10 @@ import {
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
 import { BackupStepRail } from "./BackupFlow";
-import { compactDialogQuery } from "../../styles/viewport";
+import {
+  compactDialogContainerQuery,
+  compactDialogQuery,
+} from "../../styles/viewport";
 
 const BackupTitleContext = createContext<string | undefined>(undefined);
 
@@ -53,7 +56,7 @@ export const BackupDialogShell = ({
         paper: {
           sx: {
             containerType: "inline-size",
-            "@container (max-width: 220px)": {
+            [compactDialogContainerQuery]: {
               "& .MuiDialogContent-root": {
                 flex: "0 0 auto",
                 overflow: "visible",

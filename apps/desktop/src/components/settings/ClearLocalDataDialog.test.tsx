@@ -130,6 +130,23 @@ describe("ClearLocalDataDialog", () => {
     container.remove();
   });
 
+  it("emits the shared compact container rule, not a literal per dialog", () => {
+    openDialog();
+    render();
+
+    // The threshold lives in `styles/viewport.ts` and is used as a computed
+    // style key, so a typo there would silently drop the rule instead of
+    // failing to compile. Read the generated sheet the way the browser does.
+    const generatedStyles = Array.from(
+      document.querySelectorAll("style[data-emotion]"),
+      (style) => style.textContent ?? "",
+    )
+      .join("\n")
+      .replace(/\s+/g, "");
+
+    expect(generatedStyles).toContain("@container(max-width:220px)");
+  });
+
   it("starts only one wipe for two activations before rendering busy state", async () => {
     let reject!: (error: Error) => void;
     mocks.invoke.mockImplementationOnce(

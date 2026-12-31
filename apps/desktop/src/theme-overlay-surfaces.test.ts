@@ -64,32 +64,50 @@ describe("tooltip surface", () => {
       tooltip?: (props: { theme: typeof theme }) => {
         backgroundColor?: unknown;
         color?: unknown;
+        boxShadow?: unknown;
       };
       arrow?: (props: { theme: typeof theme }) => { color?: unknown };
     };
   };
   const tooltip = override?.styleOverrides?.tooltip?.({ theme });
 
-  it("takes its background from the palette's ink, not MUI's stock grey", () => {
+  it("takes its body from the tooltip token, not MUI's stock grey", () => {
     // Both the rejection and the identity are asserted: `transparent` would
     // satisfy a not-equal check while leaving no chip at all.
     expect(String(tooltip?.backgroundColor)).not.toContain("97, 97, 97");
     expect(tooltip?.backgroundColor).toBe(
-      theme.vars?.palette.text.primary ?? theme.palette.text.primary,
+      theme.vars?.palette.tooltipBg ?? theme.palette.tooltipBg,
     );
   });
 
-  it("draws its text from the scheme's paper, not stock white", () => {
+  it("draws its text from the token's own pair", () => {
     expect(tooltip?.color).toBe(
-      theme.vars?.palette.background.paper ?? theme.palette.background.paper,
+      theme.vars?.palette.tooltipFg ?? theme.palette.tooltipFg,
     );
-    // The two must be different surfaces, or the text would be invisible.
     expect(tooltip?.color).not.toBe(tooltip?.backgroundColor);
   });
 
-  it("keeps the arrow on the same ink as the bubble", () => {
+  it("gives the dark scheme a body that is not its near-white ink", () => {
+    // The first version painted the body with `text.primary`, which is near
+    // white in the dark scheme, so a three-word hint outshone the dialog it
+    // annotated: `rgb(242, 241, 238)` on `rgb(22, 22, 23)`.
+    const dark = theme.colorSchemes.dark!.palette;
+    expect(dark.tooltipBg).not.toBe(dark.text?.primary);
+    expect(dark.tooltipBg).toBe(dark.level3);
+  });
+
+  it("keeps the arrow on the same surface as the bubble", () => {
     expect(override?.styleOverrides?.arrow?.({ theme })?.color).toBe(
       tooltip?.backgroundColor,
+    );
+  });
+
+  it("carries the rim-and-lift recipe from the registered shadow layers", () => {
+    // Var-backed, so the light and dark recipes flip with the scheme and no
+    // per-scheme override is needed. A literal here would not flip.
+    expect(String(tooltip?.boxShadow)).toContain("inset 0px 0px 0px 1px");
+    expect(String(tooltip?.boxShadow)).toContain(
+      "--app-shadow-tooltip-surface",
     );
   });
 });

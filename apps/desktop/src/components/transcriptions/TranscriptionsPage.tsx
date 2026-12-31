@@ -54,7 +54,7 @@ import {
   DialogTitleWithClose,
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
-import { compactDialogQuery } from "../../styles/viewport";
+import { compactDialogQuery, containerQuery } from "../../styles/viewport";
 
 const languageOptions = (
   [
@@ -309,7 +309,7 @@ const ImportAudioDialog = ({
               width: "calc(100% - 24px)",
               maxHeight: "calc(100% - 24px)",
             },
-            "@container (max-width: 340px)": {
+            [containerQuery(340)]: {
               "& .MuiDialogTitle-root": {
                 px: 1.5,
                 overflowWrap: "anywhere",

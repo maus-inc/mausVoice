@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useIntl } from "react-intl";
+import { containerQuery } from "../../styles/viewport";
 import { ElasticSlider } from "./ElasticSlider";
 
 export type SettingSliderProps = {
@@ -166,11 +167,11 @@ export const SettingSlider = ({
       sx={{
         scrollMarginBlock: "2px",
         '&[data-compact-control-first="true"] > [id$="-description"]': {
-          "@container (max-width: 280px)": { order: 2 },
+          [containerQuery(280)]: { order: 2 },
           "@media (max-height: 320px)": { order: 2 },
         },
         '&[data-compact-control-first="true"] > .MuiBox-root': {
-          "@container (max-width: 280px)": { order: 1 },
+          [containerQuery(280)]: { order: 1 },
           "@media (max-height: 320px)": { order: 1 },
         },
       }}

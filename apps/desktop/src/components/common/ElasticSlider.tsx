@@ -265,10 +265,10 @@ const elasticSliderPaint = (theme: Theme) => ({
   halo: elasticSliderHalo(
     theme.vars?.palette.chromeRgb ?? theme.palette.chromeRgb,
   ),
-  // The bubble is the app's inverted ink chip, the same pair its tooltips use.
-  bubble: theme.vars?.palette.text.primary ?? theme.palette.text.primary,
-  bubbleText:
-    theme.vars?.palette.background.paper ?? theme.palette.background.paper,
+  // The bubble wears the same paint as the app's tooltips, so the two read as
+  // one surface rather than two.
+  bubble: theme.vars?.palette.tooltipBg ?? theme.palette.tooltipBg,
+  bubbleText: theme.vars?.palette.tooltipFg ?? theme.palette.tooltipFg,
   // Shadow colours live in `styles/shadows.ts` and follow each scheme's ink.
   //
   thumbShadow: sliderThumb.light,

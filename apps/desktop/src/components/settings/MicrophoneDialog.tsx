@@ -44,7 +44,10 @@ import { PreferredMicrophoneSection } from "./PreferredMicrophoneSection";
 import { KeepReadySection } from "./KeepReadySection";
 import { LingerSection } from "./LingerSection";
 import { savePreference } from "./save-preference";
-import { compactDialogQuery } from "../../styles/viewport";
+import {
+  compactDialogContainerQuery,
+  compactDialogQuery,
+} from "../../styles/viewport";
 
 /**
  * Fades that mark an edge of the scrollable content.
@@ -111,7 +114,7 @@ const microphoneDialogSx = {
   "& .MuiDialog-paper": {
     position: "relative",
     containerType: "inline-size",
-    "@container (max-width: 220px)": {
+    [compactDialogContainerQuery]: {
       "& [data-microphone-content-wrap]": {
         display: "block",
         flex: "0 0 auto",

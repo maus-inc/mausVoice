@@ -26,8 +26,8 @@ call site is not an inspected surface.
 | --- | --- |
 | `apps/desktop/src/components/chats/ConversationListItem.tsx` | `MenuPopoverBuilder:171` (jsx) |
 | `apps/desktop/src/components/common/ConditionalTooltip.tsx` | `Tooltip:17` (jsx) |
-| `apps/desktop/src/components/common/ConfirmDialog.tsx` | `Dialog:319` (jsx) |
-| `apps/desktop/src/components/common/MenuPopover.tsx` | `Popover:156` (jsx), `Popover:301` (jsx), `MenuPopover:451` (jsx) |
+| `apps/desktop/src/components/common/ConfirmDialog.tsx` | `Dialog:322` (jsx) |
+| `apps/desktop/src/components/common/MenuPopover.tsx` | `Popover:157` (jsx), `Popover:302` (jsx), `MenuPopover:452` (jsx) |
 | `apps/desktop/src/components/common/OverflowTypography.tsx` | `Tooltip:79` (jsx) |
 | `apps/desktop/src/components/common/Section.tsx` | `Tooltip:77` (jsx) |
 | `apps/desktop/src/components/common/StatusTooltip.tsx` | `Tooltip:16` (jsx) |
@@ -37,7 +37,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/dashboard/DashboardPage.tsx` | `FeatureReleaseDialog:48` (jsx), `PermissionsDialog:49` (jsx), `TranscriptionDetailsDialog:50` (jsx), `TipToaster:51` (jsx), `DashboardMenu:66` (jsx) |
 | `apps/desktop/src/components/dashboard/FeatureReleaseDialog.tsx` | `Dialog:380` (jsx) |
 | `apps/desktop/src/components/dashboard/PermissionsDialog.tsx` | `Dialog:322` (jsx) |
-| `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | `ConfirmDialog:495` (jsx), `Dialog:657` (jsx) |
+| `apps/desktop/src/components/dictionary/AddTermDialog.tsx` | `ConfirmDialog:495` (jsx), `Dialog:664` (jsx) |
 | `apps/desktop/src/components/dictionary/DictionaryPage.tsx` | `AddTermDialog:236` (jsx) |
 | `apps/desktop/src/components/dictionary/DictionaryRowActions.tsx` | `StatusTooltip:24` (jsx) |
 | `apps/desktop/src/components/home/ActivityHeatmap.tsx` | `Tooltip:656` (jsx), `HeatmapTooltip:735` (jsx) |
@@ -55,7 +55,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/root/Header.tsx` | `GpuMigrationDialog:179` (jsx) |
 | `apps/desktop/src/components/root/RootDialogs.tsx` | `RetranscribeDialog:23` (jsx), `ToneEditorDialog:24` (jsx), `AITranscriptionDialog:25` (jsx), `AIPostProcessingDialog:26` (jsx), `AIAgentModeDialog:27` (jsx), `ProfileDialog:28` (jsx), `MicrophoneDialog:29` (jsx), `AudioDialog:30` (jsx), `ShortcutsDialog:31` (jsx), `CreateBackupDialog:32` (jsx), `RestoreBackupDialog:33` (jsx), `DeleteAccountDialog:34` (jsx), `ChangePasswordDialog:35` (jsx), `MultiDeviceDialog:36` (jsx), `DictationLanguageDialog:37` (jsx), `StyleHotkeysDialog:38` (jsx), `AppKeybindingsDialog:39` (jsx), `DiagnosticsDialog:40` (jsx) |
 | `apps/desktop/src/components/root/SenderReceiverChip.tsx` | `Tooltip:35` (jsx) |
-| `apps/desktop/src/components/root/ThemeModeToggle.tsx` | `Menu:226` (jsx) |
+| `apps/desktop/src/components/root/ThemeModeToggle.tsx` | `Menu:227` (jsx) |
 | `apps/desktop/src/components/root/TitleBar.tsx` | `Tooltip:520` (jsx) |
 | `apps/desktop/src/components/root/UpdateDialog.tsx` | `Dialog:346` (jsx), `ChangelogDialog:474` (jsx) |
 | `apps/desktop/src/components/settings/AIAgentModeDialog.tsx` | `Dialog:139` (jsx), `Dialog:288` (jsx) |
@@ -64,22 +64,22 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | `Dialog:27` (jsx) |
 | `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1181` (jsx), `OpenRouterModelPicker:1213` (jsx), `OllamaModelPicker:1227` (jsx), `GenericModelPicker:1247` (jsx), `Autocomplete:1324` (jsx), `Tooltip:1407` (jsx), `Dialog:2346` (jsx) |
 | `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | `Dialog:121` (jsx), `Select:144` (jsx), `Select:208` (jsx), `Select:430` (jsx), `Select:473` (jsx) |
-| `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:72` (jsx) |
-| `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:46` (jsx) |
+| `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:76` (jsx) |
+| `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:49` (jsx) |
 | `apps/desktop/src/components/settings/ChangePasswordDialog.tsx` | `Dialog:102` (jsx) |
 | `apps/desktop/src/components/settings/DeleteAccountDialog.tsx` | `Dialog:276` (jsx) |
-| `apps/desktop/src/components/settings/DiagnosticsDialog.tsx` | `Dialog:212` (jsx) |
+| `apps/desktop/src/components/settings/DiagnosticsDialog.tsx` | `Dialog:215` (jsx) |
 | `apps/desktop/src/components/settings/DictationLanguageDialog.tsx` | `Select:102` (jsx), `Dialog:358` (jsx) |
 | `apps/desktop/src/components/settings/FreeSoloModelAutocomplete.tsx` | `Autocomplete:63` (jsx) |
 | `apps/desktop/src/components/settings/LocalStyleProfilesSettings.tsx` | `SettingSelect:453` (jsx), `SettingSelect:486` (jsx), `SettingSelect:665` (jsx), `SettingSelect:871` (jsx), `SettingSelect:900` (jsx), `SettingSelect:942` (jsx), `SettingSelect:977` (jsx), `SettingSelect:1011` (jsx), `SettingSelect:1043` (jsx), `ConfirmDialog:1954` (jsx) |
-| `apps/desktop/src/components/settings/MicrophoneDialog.tsx` | `Dialog:399` (jsx) |
+| `apps/desktop/src/components/settings/MicrophoneDialog.tsx` | `Dialog:402` (jsx) |
 | `apps/desktop/src/components/settings/MultiDeviceDialog.tsx` | `Dialog:343` (jsx), `Select:373` (jsx), `Select:394` (jsx), `Dialog:492` (jsx), `Select:1393` (jsx), `Dialog:1536` (jsx), `PairDeviceDialog:1583` (jsx), `ImportInviteDialog:1597` (jsx) |
 | `apps/desktop/src/components/settings/OllamaModelPicker.tsx` | `FreeSoloModelAutocomplete:157` (jsx) |
 | `apps/desktop/src/components/settings/OpenAICompatibleModelPicker.tsx` | `FreeSoloModelAutocomplete:249` (jsx) |
 | `apps/desktop/src/components/settings/OpenRouterProviderRouting.tsx` | `Select:153` (jsx) |
 | `apps/desktop/src/components/settings/PillLoadingIndicatorSetting.tsx` | `SettingSelect:137` (jsx) |
 | `apps/desktop/src/components/settings/PillLocateModifierSetting.tsx` | `SettingSelect:95` (jsx) |
-| `apps/desktop/src/components/settings/ProfileDialog.tsx` | `Dialog:307` (jsx), `ConfirmDialog:436` (jsx) |
+| `apps/desktop/src/components/settings/ProfileDialog.tsx` | `Dialog:310` (jsx), `ConfirmDialog:439` (jsx) |
 | `apps/desktop/src/components/settings/ProviderFormFields.tsx` | `Tooltip:147` (jsx) |
 | `apps/desktop/src/components/settings/SettingRowControls.tsx` | `Select:66` (jsx) |
 | `apps/desktop/src/components/settings/SettingSummaryRow.tsx` | `ConditionalTooltip:218` (jsx) |
