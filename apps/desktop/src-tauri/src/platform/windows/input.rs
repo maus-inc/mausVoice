@@ -280,36 +280,35 @@ fn is_key_pressed(vk: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(vk.0 as i32) < 0 }
 }
 
-fn send_key_down(vk: VIRTUAL_KEY) -> bool {
-    let input = INPUT {
+fn key_input(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+    INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: vk,
                 wScan: 0,
-                dwFlags: Default::default(),
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    Default::default()
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
         },
-    };
-    unsafe { SendInput(&[input], mem::size_of::<INPUT>() as i32) == 1 }
+    }
+}
+
+fn send_input(input: &INPUT) -> bool {
+    unsafe { SendInput(&[*input], mem::size_of::<INPUT>() as i32) == 1 }
+}
+
+fn send_key_down(vk: VIRTUAL_KEY) -> bool {
+    send_input(&key_input(vk, false))
 }
 
 fn send_key_up(vk: VIRTUAL_KEY) -> bool {
-    let input = INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                wScan: 0,
-                dwFlags: KEYEVENTF_KEYUP,
-                time: 0,
-                dwExtraInfo: 0,
-            },
-        },
-    };
-    unsafe { SendInput(&[input], mem::size_of::<INPUT>() as i32) == 1 }
+    send_input(&key_input(vk, true))
 }
 
 fn type_char_as_physical_key(c: char) -> bool {
@@ -480,33 +479,49 @@ fn send_right_click() -> bool {
     }
 }
 
-/// What a keystroke combo injected. `activated` means every event up to and
-/// including the paste key's release reached the target, so the target has had
-/// its chance to act on the paste. `released` means the modifier releases
-/// reached it too: a false here can leave a modifier held, but the paste itself
-/// was already delivered.
+/// What a keystroke combo injected. `activated` means every modifier went down
+/// and the paste key itself went down, so the target has had its chance to act
+/// on the paste. `released` means every key release reached it too: a false
+/// here can leave a key held, but the paste itself may already have landed.
 struct ComboOutcome {
     activated: bool,
     released: bool,
 }
 
+fn send_key_combo(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> ComboOutcome {
+    send_key_combo_with(modifiers, key, send_input)
+}
+
 /// Presses a modifier combo and releases it in reverse order.
 ///
-/// Activation and modifier release are reported separately. A failed release
-/// after the paste key went down and up must not read as a paste that never
-/// happened: the target may have already inserted the text, and reporting a
-/// failure makes the text eligible for a replay that inserts it twice.
-fn send_key_combo(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> ComboOutcome {
+/// Activation covers the key presses only, because the target acts on the
+/// paste key's down. Every release, including the paste key's own, is reported
+/// through `released` alone. A release that fails leaves a key held, but a
+/// paste that already landed must not read as one that never happened: the
+/// caller replays a failed paste, and the text would be inserted twice.
+///
+/// A chord whose modifier never went down cannot paste, and pressing the bare
+/// key would type a stray character into the field, so the key is skipped in
+/// that case. `send` is injected so the accounting can be tested without
+/// touching the real input queue.
+fn send_key_combo_with(
+    modifiers: &[VIRTUAL_KEY],
+    key: VIRTUAL_KEY,
+    mut send: impl FnMut(&INPUT) -> bool,
+) -> ComboOutcome {
     let mut activated = true;
     for modifier in modifiers {
-        activated &= send_key_down(*modifier);
+        activated &= send(&key_input(*modifier, false));
     }
-    activated &= send_key_down(key);
+    let key_pressed = activated && send(&key_input(key, false));
+    activated &= key_pressed;
     thread::sleep(Duration::from_millis(20));
-    activated &= send_key_up(key);
     let mut released = true;
+    if key_pressed {
+        released &= send(&key_input(key, true));
+    }
     for modifier in modifiers.iter().rev() {
-        released &= send_key_up(*modifier);
+        released &= send(&key_input(*modifier, true));
     }
     ComboOutcome {
         activated,
@@ -606,7 +621,7 @@ fn paste_via_clipboard(
 
 #[cfg(test)]
 mod injection_tests {
-    use super::inject_with_unicode_fallback;
+    use super::*;
 
     #[test]
     fn a_failed_physical_key_falls_back_to_unicode() {
@@ -623,5 +638,37 @@ mod injection_tests {
         assert!(inject_with_unicode_fallback(true, || {
             panic!("unicode must not run when the physical key was delivered")
         }));
+    }
+
+    #[test]
+    fn a_failed_paste_key_release_still_counts_as_activated() {
+        let mut sent = Vec::new();
+        let outcome = send_key_combo_with(&[VK_CONTROL], VK_V, |input| {
+            let ki = unsafe { input.Anonymous.ki };
+            let up = ki.dwFlags.0 & KEYEVENTF_KEYUP.0 != 0;
+            sent.push((ki.wVk, up));
+            !(ki.wVk == VK_V && up)
+        });
+        // The paste key went down, so the target may already have pasted.
+        assert!(outcome.activated);
+        // The failed release is still reported, so a held key is not hidden.
+        assert!(!outcome.released);
+        // Every remaining release was still attempted.
+        assert!(sent.contains(&(VK_V, true)));
+        assert!(sent.contains(&(VK_CONTROL, true)));
+    }
+
+    #[test]
+    fn a_failed_modifier_press_does_not_press_the_bare_key() {
+        let mut sent = Vec::new();
+        let outcome = send_key_combo_with(&[VK_CONTROL], VK_V, |input| {
+            let ki = unsafe { input.Anonymous.ki };
+            let up = ki.dwFlags.0 & KEYEVENTF_KEYUP.0 != 0;
+            sent.push((ki.wVk, up));
+            !(ki.wVk == VK_CONTROL && !up)
+        });
+        assert!(!outcome.activated);
+        // Without its modifier the key would type a stray character.
+        assert!(!sent.contains(&(VK_V, false)));
     }
 }
