@@ -174,6 +174,18 @@ describe("ui-lint overlay layer guardrails", () => {
     ).toEqual([]);
   });
 
+  it("reads a property name, not a suffix that ends in one", () => {
+    expect(scanSourceText("components/demo.tsx", "maxZIndex: 1400")).toEqual(
+      [],
+    );
+    expect(scanSourceText("components/demo.tsx", "minZIndex: 1400")).toEqual(
+      [],
+    );
+    expect(scanSourceText("components/demo.tsx", "{ zIndex: 1400 }")).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+  });
+
   it("leaves in-page stacking and named rungs alone", () => {
     expect(scanSourceText("components/demo.tsx", "sx={{ zIndex: 3 }}")).toEqual(
       [],

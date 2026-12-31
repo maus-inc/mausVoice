@@ -130,6 +130,24 @@ const motifClearsDecorations = (hints: string): boolean => {
   return decorations === 0;
 };
 
+/**
+ * The dialog tests need the profile trigger, which only renders for a profile
+ * that has finished onboarding. The Windows job seeds one, so a missing
+ * trigger there means the seed or the app is wrong, not that the test should
+ * step aside. A local run against a fresh install opts out with
+ * `WDIO_ALLOW_UNONBOARDED=1`.
+ */
+const profileTrigger = async (context: Mocha.Context) => {
+  const trigger = await browser.$("button*=Edit profile");
+  if (await trigger.isExisting()) return trigger;
+  if (process.env.WDIO_ALLOW_UNONBOARDED === "1") context.skip();
+  throw new Error(
+    "the Edit profile trigger is absent, so this profile has not finished onboarding. " +
+      "The Windows job seeds one with apps/desktop/webdriver/seed-profile.mjs. " +
+      "Set WDIO_ALLOW_UNONBOARDED=1 to skip on a fresh local install.",
+  );
+};
+
 describe("native window chrome", () => {
   before(async () => {
     try {
@@ -186,13 +204,6 @@ describe("native window chrome", () => {
    * Run it on a profile that has completed onboarding.
    */
   it("keeps the bar above an open dialog and takes its clicks", async function (this: Mocha.Context) {
-    const barPresent = await browser.execute(
-      () => document.querySelector("[data-focused]") !== null,
-    );
-    if (!barPresent) {
-      this.skip();
-    }
-
     // The first launch shows a feature tour, which is a modal with no backdrop
     // close, and its backdrop swallows the trigger click below. Walk it to its
     // last page and dismiss it. Its text goes to the log, because an
@@ -230,10 +241,7 @@ describe("native window chrome", () => {
       );
     }
 
-    const trigger = await browser.$("button*=Edit profile");
-    if (!(await trigger.isExisting())) {
-      this.skip();
-    }
+    const trigger = await profileTrigger(this);
     await trigger.click();
     await browser.waitUntil(
       async () =>
@@ -301,14 +309,32 @@ describe("native window chrome", () => {
     expect(await isDialogOpen()).toBe(true);
 
     // The same wait proves the check can see a real close: the backdrop below
-    // the bar is still the close affordance, and the dialog leaves the DOM.
-    const backdropClicked = await browser.execute(() => {
-      const backdrop = document.querySelector(".MuiBackdrop-root");
-      if (!(backdrop instanceof HTMLElement)) return false;
-      backdrop.click();
-      return true;
+    // the bar is still the close affordance, and the dialog leaves the DOM. The
+    // pointer aims below the bar and left of the paper, so the window's own hit
+    // test decides where the click lands rather than a dispatched DOM click.
+    const point = await browser.execute(() => {
+      const bar = document.querySelector("[data-focused]");
+      const paper = document.querySelector(".MuiDialog-paper");
+      if (!(bar instanceof HTMLElement) || !(paper instanceof HTMLElement)) {
+        return null;
+      }
+      const barRect = bar.getBoundingClientRect();
+      const paperRect = paper.getBoundingClientRect();
+      return {
+        x: Math.round(Math.min(paperRect.left, 40) / 2),
+        y: Math.round(
+          barRect.bottom + Math.max((paperRect.top - barRect.bottom) / 2, 4),
+        ),
+      };
     });
-    expect(backdropClicked).toBe(true);
+    expect(point).not.toBeNull();
+    if (point === null) return;
+    await browser
+      .action("pointer")
+      .move({ x: point.x, y: point.y })
+      .down()
+      .up()
+      .perform();
     await browser.waitUntil(async () => !(await isDialogOpen()), {
       timeout: 5_000,
       timeoutMsg: "the backdrop click did not close the dialog",
@@ -335,10 +361,7 @@ describe("native window chrome", () => {
       browser.execute(() => document.querySelector('[role="dialog"]') !== null);
 
     if (!(await isDialogOpen())) {
-      const trigger = await browser.$("button*=Edit profile");
-      if (!(await trigger.isExisting())) {
-        this.skip();
-      }
+      const trigger = await profileTrigger(this);
       await trigger.click();
       await browser.waitUntil(async () => isDialogOpen(), {
         timeout: BAR_LOAD,

@@ -175,7 +175,9 @@ export function scanLocaleCatalog(localeLabel, messages) {
 // value rather than skipped for not being a run of digits.
 const NUMERIC_LITERAL = String.raw`\d[\d_]*(?:\.\d[\d_]*)?(?:e[+-]?\d+)?`;
 const RAW_OVERLAY_LAYER = new RegExp(
-  String.raw`["']?z-?index["']?\s*:\s*["']?(${NUMERIC_LITERAL})`,
+  // The leading guard keeps a longer identifier such as `maxZIndex` from
+  // matching, because its property name is not `zIndex`.
+  String.raw`(?<![\w$])["']?z-?index["']?\s*:\s*["']?(${NUMERIC_LITERAL})`,
   "gi",
 );
 const LEGACY_BLUE = /#1b8af8|#3198ff|#1a7cd4|#2787e6/i;

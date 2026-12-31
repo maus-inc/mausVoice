@@ -19,7 +19,10 @@ on:
       - ".github/workflows/test-desktop-webdriver.yml"
       - "apps/desktop/webdriver/**"
       - "apps/desktop/src/components/root/TitleBar.tsx"
+      - "apps/desktop/src/components/root/titleBarGeometry.ts"
       - "apps/desktop/src/components/common/PageLayout.tsx"
+      - "apps/desktop/src/styles/layers.ts"
+      - "apps/desktop/src/theme.ts"
       - "apps/desktop/src-tauri/src/platform/**"
 
 concurrency:
@@ -117,16 +120,20 @@ jobs:
         shell: bash
         run: |
           ./apps/desktop/src-tauri/target/debug/mausVoice.exe &
+          db="$APPDATA/com.mausinc.desktop/mausvoice.db"
           for _ in $(seq 1 30); do
-            db="$APPDATA/com.mausinc.desktop/mausvoice.db"
             if [ -f "$db" ]; then echo "database created: $db"; break; fi
             sleep 2
           done
-          taskkill //IM mausVoice.exe //F || true
-          test -f "$APPDATA/com.mausinc.desktop/mausvoice.db" || {
+          test -f "$db" || {
             echo "::error::the app did not create its database, so the profile cannot be seeded"
             exit 1
           }
+          # The file exists before the migrations finish, so stopping the app as
+          # soon as it appears can leave the ledger half applied. Wait for it to
+          # settle, then stop the app.
+          node apps/desktop/webdriver/wait-for-migrations.mjs
+          taskkill //IM mausVoice.exe //F || true
       - name: Seed an onboarded profile
         shell: bash
         run: node apps/desktop/webdriver/seed-profile.mjs
