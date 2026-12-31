@@ -834,7 +834,17 @@ async fn try_open(path: &Path) -> Result<SqlitePool, OpenError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// Disambiguates two `TempDb`s created inside one clock tick.
+    ///
+    /// The name was the process id plus `SystemTime::now()` in nanoseconds. Two tests
+    /// running in parallel can read the same tick, land on one directory, and then one
+    /// test's `Drop` removes the other's database mid-migration. CI failed that way:
+    /// `table _sqlx_migrations already exists` in one test, `unable to open database
+    /// file` in the other.
+    static NEXT_TEMP_DB: AtomicU64 = AtomicU64::new(0);
 
     struct TempDb {
         dir: PathBuf,
@@ -843,13 +853,22 @@ mod tests {
 
     impl TempDb {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "mausvoice-open-{}-{}",
-                std::process::id(),
+            Self::new_at(
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
+                    .as_nanos(),
+            )
+        }
+
+        /// [`Self::new`] with the clock supplied, so a test can hold it still and
+        /// prove the counter, not the clock, keeps two directories apart.
+        fn new_at(nanos: u128) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "mausvoice-open-{}-{}-{}",
+                std::process::id(),
+                nanos,
+                NEXT_TEMP_DB.fetch_add(1, Ordering::Relaxed)
             ));
             std::fs::create_dir_all(&dir).unwrap();
             Self {
@@ -863,6 +882,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn a_frozen_clock_still_gives_each_temp_database_its_own_directory() {
+        // The clock is held still, which is the collision: two tests in one process can
+        // read the same tick, and the name used to be the pid and the tick alone. With
+        // the counter removed this fails on every platform, not only on a coarse clock.
+        let first = TempDb::new_at(1_700_000_000_000_000_000);
+        let second = TempDb::new_at(1_700_000_000_000_000_000);
+        assert_ne!(
+            first.dir, second.dir,
+            "two TempDb instances claimed one directory, so one Drop would delete the other's database"
+        );
+        assert_ne!(first.path, second.path);
     }
 
     /// The quarantine directories currently in `dir`, as `is_quarantine_name` defines them.
