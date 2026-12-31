@@ -1253,13 +1253,13 @@ export const REGISTRY: RegistryEntry[] = [
         key: "row-radius",
         label: "Row radius",
         type: "number",
-        default: 14,
+        default: 22,
         unit: "px",
         target: {
           kind: "source",
           file: `${D}components/settings/local-models/ModelRow.tsx`,
         },
-        mapsTo: `${D}components/settings/local-models/ModelRow.tsx → borderRadius: 1 (theme shape 14) on the row box`,
+        mapsTo: `${D}components/settings/local-models/ModelRow.tsx → ROW_RADIUS 22, the board's 21 px curve carried to this row height`,
       },
       {
         key: "row-gap",
