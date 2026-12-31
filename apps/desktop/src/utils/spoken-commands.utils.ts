@@ -135,6 +135,7 @@ const COMMANDS: SpokenCommand[] = [
       ["warranty"],
       ["vesting"],
       ["blackout"],
+      ["retention"],
       ["semester"],
       ["sprint"],
       ["quarter"],
