@@ -508,62 +508,72 @@ const pathOf = (args) => {
   return undefined;
 };
 
+// A named scenario carries its own expectations, so any flag beside it would be
+// silently ignored. Returns undefined when the arguments name no scenario.
+const scenarioOptions = (args, expectAt, expectedSteps) => {
+  const scenarioAt = args.indexOf("--scenario");
+  if (scenarioAt === -1) return undefined;
+  const name = args[scenarioAt + 1];
+  if (!name || name.startsWith("--")) {
+    return { error: "--scenario needs a name" };
+  }
+  if (
+    expectAt !== -1 ||
+    expectedSteps.length > 0 ||
+    args.includes("--allow-degraded")
+  ) {
+    return {
+      error: `--scenario ${name} already carries its flags; drop the others so one of them is not silently ignored`,
+    };
+  }
+  return scenarioNamed(name);
+};
+
+const COUNT_ERROR = "--expect-episodes needs a whole number";
+
+// `Number("")` and `Number("  ")` are both zero, so a blank value would read as
+// an explicit zero and accept a log with no episodes. Only a written count is
+// converted.
+const episodeCount = (raw) => {
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { error: COUNT_ERROR };
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) return { error: COUNT_ERROR };
+  return { value };
+};
+
+const stepProblem = (steps) => {
+  const unknown = steps.find((step) => !STEP_EXPECTATION.test(step));
+  return unknown
+    ? `--expect-step takes <subsystem>=<status>, and "${unknown}" is not one`
+    : undefined;
+};
+
 const parseArgs = (args) => {
   const optionProblem = optionProblems(args);
   if (optionProblem) return { error: optionProblem };
   const path = pathOf(args);
-  const scenarioAt = args.indexOf("--scenario");
   const expectAt = args.indexOf("--expect-episodes");
   const expectedSteps = valuesOf(args, "--expect-step");
   if (expectedSteps.error) return { error: expectedSteps.error };
-  const unknownStep = expectedSteps.values.find(
-    (step) => !STEP_EXPECTATION.test(step),
-  );
-  if (unknownStep) {
-    return {
-      error: `--expect-step takes <subsystem>=<status>, and "${unknownStep}" is not one`,
-    };
-  }
+  const stepIssue = stepProblem(expectedSteps.values);
+  if (stepIssue) return { error: stepIssue };
 
-  if (scenarioAt !== -1) {
-    const name = args[scenarioAt + 1];
-    if (!name || name.startsWith("--")) {
-      return { error: "--scenario needs a name" };
-    }
-    if (
-      expectAt !== -1 ||
-      expectedSteps.values.length > 0 ||
-      args.includes("--allow-degraded")
-    ) {
-      return {
-        error: `--scenario ${name} already carries its flags; drop the others so one of them is not silently ignored`,
-      };
-    }
-    const scenario = scenarioNamed(name);
-    if (scenario.error) return scenario;
-    return { path, options: scenario.options, asJson: args.includes("--json") };
-  }
+  const asJson = args.includes("--json");
+  const scenario = scenarioOptions(args, expectAt, expectedSteps.values);
+  if (scenario?.error) return { error: scenario.error };
+  if (scenario) return { path, options: scenario.options, asJson };
 
   const options = {
     allowDegraded: args.includes("--allow-degraded"),
     expectedSteps: expectedSteps.values,
   };
-  const asJson = args.includes("--json");
-
   if (expectAt === -1) return { path, options, asJson };
 
-  // `Number("")` and `Number("  ")` are both zero, so a blank value would read
-  // as an explicit zero and accept a log with no episodes. Only a written digit
-  // counts as the count.
-  const raw = args[expectAt + 1];
-  if (typeof raw !== "string" || raw.trim() === "") {
-    return { error: "--expect-episodes needs a whole number" };
-  }
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 0) {
-    return { error: "--expect-episodes needs a whole number" };
-  }
-  options.expectedEpisodes = value;
+  const count = episodeCount(args[expectAt + 1]);
+  if (count.error) return { error: count.error };
+  options.expectedEpisodes = count.value;
   return { path, options, asJson };
 };
 
