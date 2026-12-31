@@ -11,6 +11,11 @@ import { getAppState, produceAppState, setAppState } from "../store";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import { getPendingTranscriptionDeleteIds } from "../utils/pending-transcription-delete";
 import { applyTranscriptionRetention } from "../utils/transcription-retention";
+import {
+  beginPendingHistoryEntry,
+  finishPendingHistoryEntry,
+  registerStoredTranscription,
+} from "../state/transcriptions.state";
 import { PreviewOperationError } from "./PreviewOperationError";
 import { emit } from "./tauri/event";
 import {
@@ -319,6 +324,39 @@ const getActivityCorrection = (
   return { oldDate: existing.localDate, oldTotal, newDateTotal };
 };
 
+type UsageTotals = {
+  wordsTotal: number;
+  wordsThisMonth: number;
+  wordsThisMonthMonth?: string | null;
+};
+
+/**
+ * An event dated in an older month must not roll the profile back. A delayed
+ * save can complete after the next month's first dictation, so the profile
+ * keeps its current month and monthly count and only the running total grows.
+ */
+const addWordsToUsageTotals = (
+  totals: UsageTotals,
+  month: string,
+  wordCount: number,
+): Required<UsageTotals> => {
+  const profileMonth = totals.wordsThisMonthMonth ?? "";
+  const wordsTotal = totals.wordsTotal + wordCount;
+  if (profileMonth > month) {
+    return {
+      wordsTotal,
+      wordsThisMonth: totals.wordsThisMonth,
+      wordsThisMonthMonth: profileMonth,
+    };
+  }
+  return {
+    wordsTotal,
+    wordsThisMonth:
+      profileMonth === month ? totals.wordsThisMonth + wordCount : wordCount,
+    wordsThisMonthMonth: month,
+  };
+};
+
 const getUpdatedUsageTotals = (
   user: WireRecord,
   event: UsageEventInput,
@@ -326,7 +364,6 @@ const getUpdatedUsageTotals = (
   WireRecord,
   "wordsTotal" | "wordsThisMonth" | "wordsThisMonthMonth"
 > => {
-  const month = event.localDate.slice(0, 7);
   const monthValue = user.wordsThisMonthMonth;
   if (
     monthValue !== null &&
@@ -335,28 +372,22 @@ const getUpdatedUsageTotals = (
   ) {
     throw new TypeError("Expected a string profile month");
   }
-  const profileMonth = typeof monthValue === "string" ? monthValue : "";
-  const olderMonthEvent = profileMonth > month;
-  const wordsTotal = Number(user.wordsTotal ?? 0) + event.wordCount;
-  let wordsThisMonth = Number(user.wordsThisMonth ?? 0);
-  if (!olderMonthEvent) {
-    wordsThisMonth =
-      profileMonth === month
-        ? wordsThisMonth + event.wordCount
-        : event.wordCount;
-  }
+  const totals = addWordsToUsageTotals(
+    {
+      wordsTotal: Number(user.wordsTotal ?? 0),
+      wordsThisMonth: Number(user.wordsThisMonth ?? 0),
+      wordsThisMonthMonth: monthValue,
+    },
+    event.localDate.slice(0, 7),
+    event.wordCount,
+  );
   if (
-    !Number.isSafeInteger(wordsTotal) ||
-    !Number.isSafeInteger(wordsThisMonth)
+    !Number.isSafeInteger(totals.wordsTotal) ||
+    !Number.isSafeInteger(totals.wordsThisMonth)
   ) {
     throw new RangeError("Usage totals exceed the safe-integer range");
   }
-
-  return {
-    wordsTotal,
-    wordsThisMonth,
-    wordsThisMonthMonth: olderMonthEvent ? profileMonth : month,
-  };
+  return totals;
 };
 
 const toLocalTerm = (term: PreviewData["terms"][number]): WireRecord => ({
@@ -504,6 +535,16 @@ const getStringList = (value: unknown): string[] =>
  */
 export const PREVIEW_RETENTION_WINDOW = 20;
 
+/** How long the preview holds a simulated save in flight for a capture. */
+export const PREVIEW_IN_FLIGHT_SAVE_MS = 6000;
+
+type PreviewDictationRow = {
+  id: string;
+  storeTranscription: Transcription;
+  localDate: string;
+  addedWords: number;
+};
+
 // SQLite compares ids with binary collation, so both the retention pass and the
 // list order compare code units rather than using a locale-aware order.
 const compareIds = (left: string, right: string): number => {
@@ -588,8 +629,15 @@ class PreviewRuntime {
   );
   private scenario: PreviewScenarioId = "populated";
   private backupCancelled = false;
+  private readonly inFlightSaveTimers = new Set<
+    ReturnType<typeof setTimeout>
+  >();
 
   reset(scenario: PreviewScenarioId): void {
+    for (const timer of this.inFlightSaveTimers) {
+      globalThis.clearTimeout(timer);
+    }
+    this.inFlightSaveTimers.clear();
     const snapshot = createPreviewScenario(scenario);
     this.scenario = scenario;
     this.database = toDatabase(snapshot.data);
@@ -1258,17 +1306,8 @@ class PreviewRuntime {
     return evictedIds;
   }
 
-  /**
-   * Mirrors a finished dictation: the mock database meters the transcript, and
-   * the store receives the row and the new totals in place. The Home snapshot is
-   * untouched, so the metric odometer rolls instead of snapping.
-   */
-  simulateDictation(): void {
-    const createdAt = new Date();
-    const timestamp = createdAt.valueOf();
-    const id = `preview-dictation-${timestamp}`;
-    const added = countWords(dictatedTranscript);
-    const localDate = toLocalDateKey(createdAt);
+  private buildDictation(createdAt: Date): PreviewDictationRow {
+    const id = `preview-dictation-${createdAt.valueOf()}`;
     const storeTranscription: Transcription = {
       id,
       createdAt: createdAt.toISOString(),
@@ -1284,38 +1323,82 @@ class PreviewRuntime {
       transcriptionMode: "local",
       transcriptionDurationMs: 960,
     };
+    return {
+      id,
+      storeTranscription,
+      localDate: toLocalDateKey(createdAt),
+      addedWords: countWords(dictatedTranscript),
+    };
+  }
+
+  private landDictation(
+    row: PreviewDictationRow,
+    finishPending: boolean,
+  ): void {
     const inserted = this.insertTranscription(
-      toLocalTranscription(storeTranscription),
+      toLocalTranscription(row.storeTranscription),
       getPendingTranscriptionDeleteIds(),
     );
     produceAppState((draft) => {
-      draft.transcriptionById[id] = storeTranscription;
-      draft.transcriptions.transcriptionIds = [
-        id,
-        ...draft.transcriptions.transcriptionIds.filter((each) => each !== id),
-      ];
+      registerStoredTranscription(draft, row.storeTranscription);
+      if (finishPending) {
+        finishPendingHistoryEntry(draft.transcriptions, row.id);
+      }
       const user = draft.userById[LOCAL_USER_ID];
       if (user) {
-        const month = localDate.slice(0, 7);
-        const sameMonth = user.wordsThisMonthMonth === month;
-        user.wordsTotal = (user.wordsTotal ?? 0) + added;
-        user.wordsThisMonth =
-          (sameMonth ? (user.wordsThisMonth ?? 0) : 0) + added;
-        user.wordsThisMonthMonth = month;
+        const totals = addWordsToUsageTotals(
+          user,
+          row.localDate.slice(0, 7),
+          row.addedWords,
+        );
+        user.wordsTotal = totals.wordsTotal;
+        user.wordsThisMonth = totals.wordsThisMonth;
+        user.wordsThisMonthMonth = totals.wordsThisMonthMonth;
       }
       const existing = draft.home.dailyActivity.find(
-        (entry) => entry.localDate === localDate,
+        (entry) => entry.localDate === row.localDate,
       );
       if (existing) {
-        existing.wordCount += added;
+        existing.wordCount += row.addedWords;
       } else {
         draft.home.dailyActivity = [
           ...draft.home.dailyActivity,
-          { localDate, wordCount: added },
+          { localDate: row.localDate, wordCount: row.addedWords },
         ];
       }
     });
     applyTranscriptionRetention(inserted.evictedIds);
+  }
+
+  /**
+   * Mirrors a finished dictation: the mock database meters the transcript, and
+   * the store receives the row and the new totals in place. The Home snapshot is
+   * untouched, so the metric odometer rolls instead of snapping.
+   */
+  simulateDictation(): void {
+    this.landDictation(this.buildDictation(new Date()), false);
+  }
+
+  /**
+   * Mirrors a dictation whose row write is still running: the pending History
+   * entry is registered at once and the row lands after the hold, with the
+   * entry dropped in the same store write that registers the id. That is the
+   * production sequence `persistStoredRow` performs, slowed so a capture can
+   * see both halves of it.
+   */
+  simulateInFlightSave(): void {
+    const row = this.buildDictation(new Date());
+    produceAppState((draft) => {
+      beginPendingHistoryEntry(draft.transcriptions, {
+        id: row.id,
+        createdAt: row.storeTranscription.createdAt,
+      });
+    });
+    const timer = globalThis.setTimeout(() => {
+      this.inFlightSaveTimers.delete(timer);
+      this.landDictation(row, true);
+    }, PREVIEW_IN_FLIGHT_SAVE_MS);
+    this.inFlightSaveTimers.add(timer);
   }
 
   private recordUsageWords(args: WireRecord): WireRecord {
@@ -1856,6 +1939,10 @@ export const getActivePreviewScenario = (): PreviewScenarioId =>
 
 export const simulateDictation = (): void => {
   runtime.simulateDictation();
+};
+
+export const simulateInFlightSave = (): void => {
+  runtime.simulateInFlightSave();
 };
 
 export const invokePreviewCommand = <T>(

@@ -1,5 +1,5 @@
 import { countWords } from "@maus-inc/utilities";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getAppState, produceAppState } from "../store";
 import { toLocalDateKey, toLocalMonthKey } from "../utils/date.utils";
 import { getMyUser } from "../utils/user.utils";
@@ -7,9 +7,11 @@ import {
   applyPreviewScenario,
   getActivePreviewScenario,
   invokePreviewCommand,
+  PREVIEW_IN_FLIGHT_SAVE_MS,
   PREVIEW_RETENTION_WINDOW,
   PreviewOperationError,
   simulateDictation,
+  simulateInFlightSave,
 } from "./runtime";
 import { createPreviewScenario } from "./scenarios";
 
@@ -17,6 +19,24 @@ const createSparseWarningArray = (): string[] => {
   const warnings: string[] = [];
   warnings.length = 1;
   return warnings;
+};
+
+// The seeded profile carries the month the preview module loaded on, so a run
+// months later would start above January and hide the late save this file
+// measures. Pin it to the month under test instead of the wall clock.
+const pinProfileMonth = (month: string) => {
+  const profileId = requireMyProfile().id;
+  produceAppState((draft) => {
+    draft.userById[profileId].wordsThisMonthMonth = month;
+  });
+};
+
+const requireMyProfile = () => {
+  const profile = getMyUser(getAppState());
+  if (!profile) {
+    throw new Error("the populated scenario seeds a profile");
+  }
+  return profile;
 };
 
 describe("browser preview transport", () => {
@@ -68,6 +88,100 @@ describe("browser preview transport", () => {
         (entry) => entry.localDate === today,
       )?.wordCount ?? 0,
     ).toBeGreaterThan(0);
+  });
+
+  it("shows the pending row at once and lands it after the hold", () => {
+    vi.useFakeTimers();
+    try {
+      const beforeIds = getAppState().transcriptions.transcriptionIds.length;
+
+      simulateInFlightSave();
+
+      const pending = getAppState().transcriptions.pendingHistoryEntries;
+      expect(pending).toHaveLength(1);
+      expect(getAppState().transcriptions.transcriptionIds).toHaveLength(
+        beforeIds,
+      );
+      expect(getAppState().transcriptionById[pending[0].id]).toBeUndefined();
+
+      vi.advanceTimersByTime(PREVIEW_IN_FLIGHT_SAVE_MS);
+
+      const after = getAppState().transcriptions;
+      expect(after.pendingHistoryEntries).toHaveLength(0);
+      expect(after.transcriptionIds).toHaveLength(beforeIds + 1);
+      expect(after.transcriptionIds[0]).toBe(pending[0].id);
+      expect(getAppState().transcriptionById[pending[0].id]).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds two overlapping saves as separate rows", () => {
+    vi.useFakeTimers();
+    try {
+      const beforeIds = getAppState().transcriptions.transcriptionIds.length;
+
+      simulateInFlightSave();
+      // A second click lands on a later millisecond, so the fixture ids differ
+      // the way two real dictations do.
+      vi.advanceTimersByTime(1);
+      simulateInFlightSave();
+
+      expect(getAppState().transcriptions.pendingHistoryEntries).toHaveLength(
+        2,
+      );
+
+      vi.advanceTimersByTime(PREVIEW_IN_FLIGHT_SAVE_MS);
+
+      const after = getAppState().transcriptions;
+      expect(after.pendingHistoryEntries).toHaveLength(0);
+      expect(after.transcriptionIds).toHaveLength(beforeIds + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the newer month when an older month's save completes late", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 23, 59, 58));
+      simulateInFlightSave();
+      pinProfileMonth("2026-12");
+
+      vi.setSystemTime(new Date(2027, 0, 1, 0, 0, 1));
+      simulateDictation();
+      const january = requireMyProfile();
+      const januaryWords = january.wordsThisMonth;
+      const januaryTotal = january.wordsTotal;
+
+      vi.advanceTimersByTime(PREVIEW_IN_FLIGHT_SAVE_MS);
+
+      const after = requireMyProfile();
+      expect(after.wordsThisMonthMonth).toBe("2027-01");
+      expect(after.wordsThisMonth).toBe(januaryWords);
+      expect(after.wordsTotal).toBeGreaterThan(januaryTotal);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops an in-flight save when the scenario resets", () => {
+    vi.useFakeTimers();
+    try {
+      simulateInFlightSave();
+      const [pending] = getAppState().transcriptions.pendingHistoryEntries;
+      expect(pending).toBeDefined();
+
+      applyPreviewScenario("empty");
+      vi.advanceTimersByTime(PREVIEW_IN_FLIGHT_SAVE_MS * 2);
+
+      const after = getAppState().transcriptions;
+      expect(after.pendingHistoryEntries).toHaveLength(0);
+      expect(after.transcriptionIds).not.toContain(pending.id);
+      expect(getAppState().transcriptionById[pending.id]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("preserves usage totals when a stale preview profile is saved", async () => {
