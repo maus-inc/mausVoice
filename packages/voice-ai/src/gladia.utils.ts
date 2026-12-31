@@ -5,6 +5,7 @@ import {
   type LiveV2SampleRate,
   type LiveV2WebSocketMessage,
 } from "@gladiaio/sdk";
+import { probeCredentialStatus } from "./provider-probe.utils";
 
 export const GLADIA_API_ORIGIN = "https://api.gladia.io";
 export const GLADIA_WEBSOCKET_ORIGIN = "wss://api.gladia.io";
@@ -115,12 +116,13 @@ export const readGladiaLiveWsRetryConfig = (
 ): GladiaLiveWsRetryConfig =>
   (client as unknown as GladiaClientOptionsView).options.wsRetry;
 
+const hasGladiaApiKey = (apiKey: string): boolean => apiKey.trim().length > 0;
+
 const requireGladiaApiKey = (apiKey: string): string => {
-  const normalized = apiKey.trim();
-  if (!normalized) {
+  if (!hasGladiaApiKey(apiKey)) {
     throw new Error("A Gladia API key is required.");
   }
-  return normalized;
+  return apiKey.trim();
 };
 
 /**
@@ -227,29 +229,23 @@ export const isAllowedGladiaWebSocketUrl = (candidate: string): boolean => {
 
 export const gladiaTestIntegration = async ({
   apiKey,
+  customFetch = fetch,
 }: {
   apiKey: string;
+  customFetch?: typeof globalThis.fetch;
 }): Promise<boolean> => {
-  try {
-    const normalizedApiKey = requireGladiaApiKey(apiKey);
-    const controller = new AbortController();
-    const abortTimer = setTimeout(() => controller.abort(), 10_000);
-    try {
-      const response = await fetch(
-        `${GLADIA_API_ORIGIN}/v2/pre-recorded?limit=1`,
-        {
-          headers: { "x-gladia-key": normalizedApiKey },
-          redirect: "error",
-          signal: controller.signal,
-        },
-      );
-      return response.ok;
-    } finally {
-      clearTimeout(abortTimer);
-    }
-  } catch {
-    return false;
-  }
+  if (!hasGladiaApiKey(apiKey)) return false;
+  // Only a rejected credential answers false here. A provider failure has to
+  // reach the settings page as itself, or an outage reads as a bad key.
+  return await probeCredentialStatus({
+    customFetch,
+    label: "Gladia",
+    url: `${GLADIA_API_ORIGIN}/v2/pre-recorded?limit=1`,
+    init: {
+      headers: { "x-gladia-key": apiKey.trim() },
+      redirect: "error",
+    },
+  });
 };
 
 const buildCustomVocabulary = (customizations?: GladiaCustomizations) => {

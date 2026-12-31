@@ -40,6 +40,16 @@ vi.mock("../store", () => ({
   // beginEditWatch clears any pending auto-learn proposal through the store.
   produceAppState: produceAppStateMock,
 }));
+const { beginEditWatchMock, supersedeEditWatchMock } = vi.hoisted(() => ({
+  beginEditWatchMock: vi.fn(),
+  supersedeEditWatchMock: vi.fn(),
+}));
+
+vi.mock("../actions/edit-watch.actions", () => ({
+  beginEditWatch: beginEditWatchMock,
+  supersedeEditWatch: supersedeEditWatchMock,
+}));
+
 vi.mock("./user.utils", () => ({
   getMyUserPreferences: getPrefsMock,
 }));
@@ -97,6 +107,8 @@ describe("routeTranscriptOutput hands-free delay", () => {
     vi.useFakeTimers();
     invokeMock.mockReset();
     reviewTranscriptBeforeInsertMock.mockReset();
+    beginEditWatchMock.mockReset();
+    supersedeEditWatchMock.mockReset();
     beginClipboardFallbackOutputMock.mockReset();
     completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
     let outputGeneration = 0;
@@ -1024,5 +1036,64 @@ describe("dictation backlog lease", () => {
     releaseDictationBacklog("take-1");
 
     expect(state.dictationBacklog).toEqual(["take 2 words"]);
+  });
+});
+
+describe("a clipboard-only paste", () => {
+  const baseState = {
+    appTargetById: {},
+    supportsPasteKeybinds: "none",
+    dictationBacklog: [],
+    dictationBacklogNonce: 0,
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    invokeMock.mockReset();
+    produceAppStateMock.mockReset();
+    reviewTranscriptBeforeInsertMock.mockReset();
+    beginEditWatchMock.mockReset();
+    supersedeEditWatchMock.mockReset();
+    beginClipboardFallbackOutputMock.mockReset();
+    completeClipboardFallbackOutputMock.mockReset().mockReturnValue(true);
+    beginClipboardFallbackOutputMock.mockImplementation(() => 1);
+    showClipboardFallbackNotificationMock.mockReset();
+    showClipboardFallbackNotificationMock.mockResolvedValue(undefined);
+    getAppStateMock.mockReturnValue(baseState);
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      typingSpeedMs: 5,
+      handsFreeDelayMs: 3000,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const route = async (): Promise<void> => {
+    const routing = routeTranscriptOutput({
+      text: "final words",
+      mode: "dictation",
+      currentAppId: null,
+    });
+    await vi.advanceTimersByTimeAsync(3000);
+    await routing;
+  };
+
+  it("does not start an edit watch, because nothing was inserted", async () => {
+    invokeMock.mockResolvedValue("copied_to_clipboard");
+    await route();
+    expect(beginEditWatchMock).not.toHaveBeenCalled();
+    // The previous dictation's proposal must not stay answerable.
+    expect(supersedeEditWatchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the edit watch after a real paste", async () => {
+    invokeMock.mockResolvedValue("pasted");
+    await route();
+    expect(beginEditWatchMock).toHaveBeenCalledWith("final words");
+    expect(supersedeEditWatchMock).not.toHaveBeenCalled();
   });
 });

@@ -306,6 +306,44 @@ pub fn bound_review_preview_text(full_text: &str) -> (String, bool) {
     (preview, true)
 }
 
+/// Shrink `text` until `fits` accepts it, marking the cut with an ellipsis.
+///
+/// The cut moves by whole characters. The call site this replaced subtracted a
+/// fixed byte count from `len()` and called `truncate`, which panics when the
+/// index lands inside a multibyte character, so a prompt in any non-ASCII
+/// script could take down the render loop. Prefixes are monotone in width, so
+/// the longest accepted one is found by binary search over the boundaries the
+/// string already reports rather than by re-measuring every prefix.
+pub fn ellipsize_to_fit(text: &str, mut fits: impl FnMut(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_string();
+    }
+    let boundaries: Vec<usize> = text.char_indices().map(|(index, _)| index).collect();
+    let candidate = |count: usize| {
+        let mut out = text[..boundaries.get(count).copied().unwrap_or(text.len())].to_string();
+        out.push('…');
+        out
+    };
+    let mut low = 0usize;
+    let mut high = boundaries.len();
+    let mut best: Option<usize> = None;
+    while low <= high && high > 0 {
+        let mid = (low + high) / 2;
+        if fits(&candidate(mid)) {
+            best = Some(mid);
+            low = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            high = mid - 1;
+        }
+    }
+    match best {
+        Some(count) => candidate(count),
+        None => "…".to_string(),
+    }
+}
+
 /// Clip the vertical span of a click target to the band of the panel that is
 /// actually on screen.
 ///
@@ -5083,6 +5121,40 @@ mod tests {
             "the scan read {end} bytes of a {} byte transcript",
             huge_text.len()
         );
+    }
+
+    #[test]
+    fn ellipsize_keeps_text_that_already_fits() {
+        let text = "short prompt";
+        let out = ellipsize_to_fit(text, |_| true);
+        assert_eq!(out, text);
+        assert!(!out.contains('…'));
+    }
+
+    #[test]
+    fn ellipsize_cuts_by_whole_characters_on_multibyte_text() {
+        // A fixed byte subtraction from `len()` lands inside these characters
+        // and panics, which is what the three pill renderers used to do.
+        let text = "プロンプトのプレビューを表示する長いテキスト".repeat(4);
+        let limit = 60.0;
+        let out = ellipsize_to_fit(&text, |candidate| candidate.chars().count() as f64 <= limit);
+        assert!(out.ends_with('…'));
+        assert!(out.chars().count() as f64 <= limit);
+        assert!(text.starts_with(out.trim_end_matches('…')));
+    }
+
+    #[test]
+    fn ellipsize_falls_back_to_a_lone_ellipsis_when_nothing_fits() {
+        assert_eq!(ellipsize_to_fit("prompt", |_| false), "…");
+    }
+
+    #[test]
+    fn ellipsize_returns_the_longest_prefix_that_fits() {
+        let text = "abcdefghij";
+        let out = ellipsize_to_fit(text, |candidate| candidate.chars().count() <= 5);
+        // Four characters plus the ellipsis is the widest five-character cut,
+        // and the six-character candidate does not fit.
+        assert_eq!(out, "abcd…");
     }
 
     #[test]
