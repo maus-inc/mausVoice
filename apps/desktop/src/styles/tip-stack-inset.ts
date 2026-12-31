@@ -9,9 +9,19 @@ import type { SxProps, Theme } from "@mui/material/styles";
  */
 export const TIP_STACK_INSET_VAR = "--tip-stack-inset";
 
+/**
+ * A route whose bottom edge holds a fixed bar, such as the chat composer,
+ * cannot pad its end to clear the stack: the bar is not scroll content.
+ * Instead the bar publishes its own height here and the stack lifts above it,
+ * so the bar keeps every control and the card keeps its corner column.
+ */
+export const TIP_STACK_LIFT_VAR = "--tip-stack-lift";
+
 export const TIP_STACK_INSET_GAP = 8;
 
 export const tipStackInset = `var(${TIP_STACK_INSET_VAR}, 0px)`;
+
+export const tipStackLift = `var(${TIP_STACK_LIFT_VAR}, 0px)`;
 
 export const tipStackInsetPadding: SxProps<Theme> = {
   paddingBottom: tipStackInset,

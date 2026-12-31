@@ -101,7 +101,9 @@ disabled, and loading where relevant.
 - **A floating corner stack publishes its own inset.** The tip stack sets
   `--tip-stack-inset` to the distance from the window bottom to its top edge,
   and a scrolling pane pads its end by `var(--tip-stack-inset, 0px)`, so the
-  page can always scroll its last row clear of the card.
+  page can always scroll its last row clear of the card. A route whose bottom
+  edge is a fixed bar, such as the chat composer, publishes its height as
+  `--tip-stack-lift` instead and the stack lifts above it.
 - **Sighted-silent content imports `visuallyHidden`** from `styles/a11y.ts`
   instead of copying the declaration set. The helper pins the clipped box with
   `top` and `left`; an unpinned box keeps its static position and the last

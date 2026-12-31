@@ -14,7 +14,9 @@ import { visuallyHidden } from "../../styles/a11y";
 import {
   TIP_STACK_INSET_GAP,
   TIP_STACK_INSET_VAR,
+  tipStackLift,
 } from "../../styles/tip-stack-inset";
+import { usePublishedCssLength } from "../../styles/use-published-css-length";
 import {
   ONBOARDING_TIPS,
   type OnboardingTip,
@@ -183,30 +185,12 @@ export const TipToaster = () => {
   const [stack, setStack] = useState<HTMLDivElement | null>(null);
   const liveTipCount = tips.length;
 
-  useEffect(() => {
-    const root = document.documentElement;
-    const resetInset = () => root.style.setProperty(TIP_STACK_INSET_VAR, "0px");
-    if (!stack || (liveTipCount === 0 && !voiceTypingTipPrompt)) {
-      resetInset();
-      return;
-    }
-    const publishInset = () => {
-      root.style.setProperty(
-        TIP_STACK_INSET_VAR,
-        `${rightStackBottom + stack.offsetHeight + TIP_STACK_INSET_GAP}px`,
-      );
-    };
-    publishInset();
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(publishInset);
-    observer?.observe(stack);
-    return () => {
-      observer?.disconnect();
-      resetInset();
-    };
-  }, [stack, liveTipCount, voiceTypingTipPrompt, rightStackBottom]);
+  usePublishedCssLength(
+    TIP_STACK_INSET_VAR,
+    stack,
+    rightStackBottom + TIP_STACK_INSET_GAP,
+    liveTipCount > 0 || Boolean(voiceTypingTipPrompt),
+  );
 
   return (
     <Portal>
@@ -228,7 +212,7 @@ export const TipToaster = () => {
         sx={{
           position: "fixed",
           right: 16,
-          bottom: rightStackBottom,
+          bottom: `calc(${rightStackBottom}px + ${tipStackLift})`,
           zIndex: (stackTheme) => stackTheme.zIndex.tipToaster,
           display: "flex",
           flexDirection: "column",

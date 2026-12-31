@@ -25,6 +25,7 @@ vi.mock("react-intl", async (importOriginal) => {
     await import("../../../test/helpers/react-intl-mock");
   return reactIntlMockModule(importOriginal);
 });
+import { TIP_STACK_LIFT_VAR } from "../../styles/tip-stack-inset";
 import { ChatPromptBox } from "./ChatPromptBox";
 ensureUiHarness();
 let container: HTMLDivElement;
@@ -212,5 +213,26 @@ describe("ChatPromptBox", () => {
       );
     });
     expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ChatPromptBox and the floating tip stack", () => {
+  it("publishes its own height so the stack lifts above it", async () => {
+    // jsdom lays nothing out, so the composer reports a zero height and the
+    // published lift is the gap alone. The contract is that the property is
+    // set while the composer is mounted and cleared when it unmounts, because
+    // a stale lift would leave the stack floating over an empty corner.
+    await render(false);
+
+    expect(
+      document.documentElement.style.getPropertyValue(TIP_STACK_LIFT_VAR),
+    ).toBe("8px");
+
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    expect(
+      document.documentElement.style.getPropertyValue(TIP_STACK_LIFT_VAR),
+    ).toBe("0px");
   });
 });

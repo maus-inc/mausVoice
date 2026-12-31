@@ -284,7 +284,9 @@ describe("TipToaster", () => {
     const style = getComputedStyle(stack());
     expect(style.position).toBe("fixed");
     expect(style.right).toBe("16px");
-    expect(style.bottom).toBe("16px");
+    // The corner offset plus whatever a bottom bar on this route published:
+    // with no bar mounted the lift is zero and the card sits at the corner.
+    expect(style.bottom).toBe("calc(16px + var(--tip-stack-lift, 0px))");
     // Below the transient Sonner toasts and the MUI overlay surfaces, above
     // the page content: a toast may sit on a tip, a tip never on a toast.
     expect(style.zIndex).toBe("1100");

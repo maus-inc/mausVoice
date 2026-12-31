@@ -179,6 +179,12 @@ choice below names what it rules out.
   pads its end by that amount. Without the reservation the last rows of a page
   whose content already fits stay beneath the card, and nothing the person can
   do scrolls them clear.
+- **A route with a bottom bar lifts the stack above it.** The chat composer
+  is the bottom edge of its route, so it cannot pad its end the way a
+  scrolling page does. It publishes its own height as `--tip-stack-lift`
+  (`styles/tip-stack-inset.ts`) and the stack adds that to its corner offset,
+  so the composer keeps its send control and the card keeps the same corner
+  column instead of covering the one control the route exists for.
 - **Pattern-image header on the live card, bare glyph on the listing.** One
   abstract monochrome ink pattern (`assets/tip-toast-pattern.png`), shared by
   all five tips and generated from the app's own ink/onyx/silver tokens
