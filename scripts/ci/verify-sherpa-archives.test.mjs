@@ -63,9 +63,10 @@ describe("sherpa-onnx-sys build verification contracts", () => {
     // Two call sites: the cache-hit branch (indented) and the download path. If one is
     // removed the other still satisfies the bare-presence regex, which is why that regex was
     // not enough on its own.
-    const calls = buildRs.match(
-      /verify_archive_digest\(&archive_path,\s*&archive_name\)\?;/g,
-    );
+    const calls =
+      buildRs.match(
+        /verify_archive_digest\(&archive_path,\s*&archive_name\)\?;/g,
+      ) ?? [];
     assert.equal(
       calls.length,
       2,

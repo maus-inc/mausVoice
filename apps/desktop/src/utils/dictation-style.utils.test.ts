@@ -386,6 +386,7 @@ describe("resolveManualStyleAtStart", () => {
     appToneId: string | null;
     liveToneId?: string;
     explicitToneId?: string | null;
+    adoptedToneId?: string | null;
     activeToneIds?: string[];
   }) =>
     resolveManualStyleAtStart({
@@ -393,6 +394,7 @@ describe("resolveManualStyleAtStart", () => {
       activeToneIds: args.activeToneIds ?? ["polished", "email", "formal"],
       liveToneId: args.liveToneId ?? "email",
       explicitToneId: args.explicitToneId ?? null,
+      adoptedToneId: args.adoptedToneId ?? null,
     });
 
   it("adopts the app style when nothing protects the live selection", () => {
@@ -405,14 +407,16 @@ describe("resolveManualStyleAtStart", () => {
   it("keeps an explicit choice the app has not caught up with", () => {
     expect(decide({ appToneId: "formal", explicitToneId: "email" })).toEqual({
       kind: "keep",
-      clearExplicitChoice: false,
+      satisfied: false,
+      stale: false,
     });
   });
 
   it("stops protecting a choice the app already holds", () => {
     expect(decide({ appToneId: "email", explicitToneId: "email" })).toEqual({
       kind: "keep",
-      clearExplicitChoice: true,
+      satisfied: true,
+      stale: false,
     });
   });
 
@@ -430,24 +434,88 @@ describe("resolveManualStyleAtStart", () => {
         liveToneId: "polished",
         explicitToneId: "email",
       }),
-    ).toEqual({ kind: "keep", clearExplicitChoice: true });
+    ).toEqual({ kind: "keep", satisfied: false, stale: true });
   });
 
   it("leaves the selection alone when the app has no usable style", () => {
     expect(decide({ appToneId: null })).toEqual({
       kind: "keep",
-      clearExplicitChoice: false,
+      satisfied: false,
+      stale: false,
     });
     expect(decide({ appToneId: "retired" })).toEqual({
       kind: "keep",
-      clearExplicitChoice: false,
+      satisfied: false,
+      stale: false,
     });
+  });
+
+  it("puts the choice back after an app replaced the selection", () => {
+    expect(
+      decide({
+        appToneId: "formal",
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: "polished",
+      }),
+    ).toEqual({ kind: "restore", toneId: "email" });
+  });
+
+  it("keeps the choice when it survives an adoption made elsewhere", () => {
+    expect(
+      decide({
+        appToneId: null,
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: "polished",
+      }),
+    ).toEqual({ kind: "restore", toneId: "email" });
+  });
+
+  it("restores the choice even when the app's row already holds it", () => {
+    // The row matching the choice is not the same as the start using it. The
+    // recording reads the live selection, which is still the app's style, so
+    // this start restores the choice instead of keeping it.
+    expect(
+      decide({
+        appToneId: "email",
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: "polished",
+      }),
+    ).toEqual({ kind: "restore", toneId: "email" });
+  });
+
+  it("drops a choice whose style was deactivated instead of restoring it", () => {
+    // The style is no longer active, so the choice cannot be recorded and the marker
+    // protects nothing. Restoring it would write an inactive style id.
+    expect(
+      decide({
+        appToneId: "polished",
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: "polished",
+        activeToneIds: ["polished", "formal"],
+      }),
+    ).toEqual({ kind: "keep", satisfied: false, stale: true });
+  });
+
+  it("treats a selection with no adoption behind it as a newer pick", () => {
+    expect(
+      decide({
+        appToneId: "formal",
+        liveToneId: "polished",
+        explicitToneId: "email",
+        adoptedToneId: null,
+      }),
+    ).toEqual({ kind: "adopt", toneId: "formal" });
   });
 
   it("does not adopt the style the live selection already names", () => {
     expect(decide({ appToneId: "email" })).toEqual({
       kind: "keep",
-      clearExplicitChoice: false,
+      satisfied: false,
+      stale: false,
     });
   });
 });

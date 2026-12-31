@@ -5602,7 +5602,8 @@ mod tests {
         let live_pool = open_app_database(&dirs.current_db_path())
             .await
             .expect("open migrated db");
-        let protected = crate::system::crypto::protect_api_key("gsk_fresh_valid_key_1234");
+        let protected = crate::system::crypto::protect_api_key("gsk_fresh_valid_key_1234")
+            .expect("protect the fresh key");
         sqlx::query(
             "UPDATE api_keys SET salt = ?1, key_hash = ?2, key_ciphertext = ?3, key_suffix = ?4 WHERE id = 'key-groq'",
         )

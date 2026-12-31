@@ -131,19 +131,22 @@ const splitProtectedSegments = (
       continue;
     }
 
-    const table = readTableBlock(lines, lineIndex);
-    if (table) {
-      flushProse();
-      lineBlocks.push({ protected: true, text: table.text });
-      lineIndex = table.nextIndex;
-      continue;
-    }
-
+    // Indented code is read first because a four-space indent is code before it is
+    // anything else. A quoted table sitting inside a code block passed the table
+    // test on its own markers, split the block, and exposed the line below it.
     const indented = readIndentedCodeBlock(lines, lineIndex, proseLines);
     if (indented) {
       flushProse();
       lineBlocks.push({ protected: true, text: indented.text });
       lineIndex = indented.nextIndex;
+      continue;
+    }
+
+    const table = readTableBlock(lines, lineIndex);
+    if (table) {
+      flushProse();
+      lineBlocks.push({ protected: true, text: table.text });
+      lineIndex = table.nextIndex;
       continue;
     }
 
@@ -206,20 +209,123 @@ const readIndentedCodeBlock = (
   return { text: codeLines.join("\n"), nextIndex };
 };
 
+// A block marker in front of a row is not a cell. GFM allows a table inside a
+// list item or a blockquote, and the marker would otherwise count as a cell on
+// every row it prefixes. Two simple patterns rather than one alternation that
+// repeats: a group of quantifiers inside a repeated group is the shape static
+// analysis reports as super-linear.
+const QUOTE_MARKER = /^[ \t]*>[ \t]*/;
+const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
+
+const stripOneBlockMarker = (line: string): string =>
+  line.replace(QUOTE_MARKER, "").replace(LIST_MARKER, "");
+
+// A table's container is the quote prefix its rows share. A row that drops the
+// `>` has left the blockquote, and GFM ends the table there, so reading that row
+// as table text shielded prose from scrubbing.
+const quoteDepth = (line: string): number => {
+  let depth = 0;
+  let current = line;
+  let next = current.replace(QUOTE_MARKER, "");
+  while (next !== current) {
+    depth += 1;
+    current = next;
+    next = current.replace(QUOTE_MARKER, "");
+  }
+  return depth;
+};
+
+const stripQuoteMarkers = (line: string): string => {
+  let current = line;
+  for (let depth = quoteDepth(line); depth > 0; depth -= 1) {
+    current = current.replace(QUOTE_MARKER, "");
+  }
+  return current;
+};
+
+// A delimiter row that carries a list marker opens the next list item, so it cannot
+// continue the table above it: `- utilize | Detail` and `- --- | ---` are two items, and
+// reading them as a table left `utilize` unscrubbed. A real delimiter inside a list item
+// is an indented continuation line, which carries no marker of its own.
+const carriesListMarker = (line: string): boolean =>
+  LIST_MARKER.test(stripQuoteMarkers(line));
+
+const withoutBlockMarkers = (line: string): string => {
+  let current = line;
+  let next = stripOneBlockMarker(current);
+  // Nesting is bounded by the document rather than by a fixed depth, so repeat
+  // until a pass removes nothing. Each pass shortens the line, so it terminates.
+  while (next !== current) {
+    current = next;
+    next = stripOneBlockMarker(current);
+  }
+  return current;
+};
+
+// An ATX heading is a leaf block, so it cannot open a table. A heading that holds a pipe
+// paired with a delimiter-shaped line and shielded its words from scrubbing.
+const isAtxHeading = (line: string): boolean =>
+  /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line);
+
+// Widths are measured the way GFM counts them, a tab advancing to the next tab stop, so
+// an indented delimiter is compared in columns rather than characters.
+const columnWidth = (text: string): number =>
+  [...text].reduce(
+    (width, char) => (char === "\t" ? width + 4 - (width % 4) : width + 1),
+    0,
+  );
+
+// The column where a line's own text starts. Container markers come off first: `> | a |`
+// and `>     | --- |` differ by the delimiter's indent inside the quote, while `- | a |`
+// and a four-space continuation differ by nothing once the marker is counted.
+const textColumn = (line: string): number => {
+  const text = withoutBlockMarkers(line);
+  const markers = line.slice(0, line.length - text.length);
+  return columnWidth(markers) + columnWidth(/^[ \t]*/.exec(text)?.[0] ?? "");
+};
+
+// GFM recognises a table only when the header and delimiter hold the same number
+// of cells. Preserving a mismatched pair would shield prose from scrubbing for
+// something no renderer draws as a table.
+const pairsAsTable = (header: string, delimiter: string): boolean =>
+  isMarkdownTableRow(header) &&
+  isMarkdownTableDelimiter(delimiter) &&
+  tableCells(header).length === tableCells(delimiter).length;
+
+// A row that opens a list is a block of its own. GFM ends the table there,
+// because a cell cannot hold a block-level structure.
+const continuesTable = (line: string, containerDepth: number): boolean =>
+  quoteDepth(line) === containerDepth &&
+  !carriesListMarker(line) &&
+  isMarkdownTableRow(line);
+
 const readTableBlock = (
   lines: string[],
   startIndex: number,
 ): { text: string; nextIndex: number } | null => {
   const line = lines[startIndex];
-  if (
-    !isMarkdownTableRow(line) ||
-    !isMarkdownTableDelimiter(lines[startIndex + 1] ?? "")
-  ) {
-    return null;
-  }
-  const tableLines = [line, lines[startIndex + 1]];
+  const delimiter = lines[startIndex + 1] ?? "";
+  if (carriesListMarker(delimiter)) return null;
+  // GFM builds a table inside one container. A delimiter that opens a blockquote
+  // the header does not belong to starts a new block, and stripping its marker
+  // would pair two rows no renderer draws as a table.
+  if (quoteDepth(delimiter) !== quoteDepth(line)) return null;
+  // A block allows three columns of indentation, and four opens an indented code block, so
+  // a delimiter deeper than that cannot continue the header. Trimming hid the difference:
+  // `| utilize |` followed by four spaces and `| --- |` paired as a one-column table.
+  if (textColumn(delimiter) > textColumn(line) + 3) return null;
+  const header = withoutBlockMarkers(line);
+  // Checked after the markers come off, so `> # utilize | Detail` is a heading too.
+  if (isAtxHeading(header)) return null;
+  const delimiterCells = withoutBlockMarkers(delimiter);
+  if (!pairsAsTable(header, delimiterCells)) return null;
+  const tableLines = [line, delimiter];
+  const containerDepth = quoteDepth(line);
   let nextIndex = startIndex + 2;
-  while (nextIndex < lines.length && isMarkdownTableRow(lines[nextIndex])) {
+  while (
+    nextIndex < lines.length &&
+    continuesTable(lines[nextIndex], containerDepth)
+  ) {
     tableLines.push(lines[nextIndex]);
     nextIndex++;
   }
@@ -243,13 +349,80 @@ const closesFence = (marker: string, opener: string): boolean =>
 // GitHub Flavored Markdown tables have a header row followed by a delimiter
 // row. The delimiter contains only optional alignment colons and hyphens.
 // Recognizing that pair lets the scrubber preserve every table cell verbatim.
+const isEscapedAt = (text: string, index: number): boolean => {
+  let backslashes = 0;
+  for (
+    let cursor = index - 1;
+    cursor >= 0 && text[cursor] === "\\";
+    cursor -= 1
+  ) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+};
+
+// A cell may hold an escaped pipe, so `| a \| b | c |` is a two-cell row. A
+// plain split counts three and then rejects a table GFM does render.
+// Markdown's own boundary spacing is a space, a tab, and the CR a CRLF split
+// leaves behind. `String.trim` also strips a non-breaking space, which is cell
+// content: a header opening on one then loses a cell and no longer matches its
+// delimiter.
+const isMarkdownSpacing = (char: string): boolean =>
+  char === " " || char === "\t" || char === "\r";
+
+// Both ends are walked by index rather than matched with an anchored run. A
+// trailing `[ \t\r]+$` backtracks from every offset in a long internal run of
+// spaces, so a single wide table row cost the renderer milliseconds.
+const trimMarkdownSpacing = (line: string): string => {
+  let end = line.length;
+  while (end > 0 && isMarkdownSpacing(line[end - 1])) end -= 1;
+  let start = 0;
+  while (start < end && (line[start] === " " || line[start] === "\t"))
+    start += 1;
+  return line.slice(start, end);
+};
+
+const stripOuterPipes = (
+  line: string,
+): { body: string; opened: boolean; closed: boolean } => {
+  let body = trimMarkdownSpacing(line);
+  const opened = body.startsWith("|");
+  if (opened) body = body.slice(1);
+  const last = body.length - 1;
+  const closed = last >= 0 && body[last] === "|" && !isEscapedAt(body, last);
+  return { body: closed ? body.slice(0, last) : body, opened, closed };
+};
+
+const splitOnPipes = (body: string): string[] => {
+  const cells: string[] = [];
+  let start = 0;
+  for (let index = 0; index < body.length; index += 1) {
+    if (body[index] !== "|" || isEscapedAt(body, index)) continue;
+    cells.push(body.slice(start, index));
+    start = index + 1;
+  }
+  cells.push(body.slice(start));
+  return cells;
+};
+
+const tableCells = (line: string): string[] => {
+  const { body, opened, closed } = stripOuterPipes(line);
+  // A lone pipe is not a cell: GFM needs a separator with content either side of
+  // it, so `|` alone carries nothing and must not count as a one-cell header that
+  // shields the block below it. `||` is one explicitly empty cell and stays valid.
+  if (opened && !closed && body === "") return [];
+  return splitOnPipes(body);
+};
+
 const isMarkdownTableDelimiter = (line: string): boolean => {
-  const cells = line
-    .trim()
-    .replace(/^\||\|\r?$/g, "")
-    .split("|");
+  const cells = tableCells(line);
+  // A single-column table is valid GFM, and its delimiter row still needs a
+  // pipe. Without that test a bare `---` would read as a table and shield the
+  // prose after it.
   return (
-    cells.length > 1 && cells.every((cell) => /^:?-+:?$/.test(cell.trim()))
+    line.includes("|") &&
+    cells.length > 0 &&
+    cells.every((cell) => /^:?-+:?$/.test(trimMarkdownSpacing(cell)))
   );
 };
 

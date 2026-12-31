@@ -93,13 +93,17 @@ M=$SV/rust/targets/x86_64-pc-windows-gnu/mingw
 # The payload ships the compiler, linker, import libraries and windres under
 # mingw/usr/bin, but no headers. Debian's gcc 12 packages restore the ones the
 # payload's compiler expects. These headers are build inputs for a local check,
-# so the fetch stays on https and refuses an http redirect.
+# so the fetch stays on https and refuses an http redirect. The download and the unpack
+# both stay under /tmp, so a reader who starts at the repository root never writes into
+# the checkout.
+mkdir -p /tmp/mingw-hdr && cd /tmp/mingw-hdr
 curl -fsSLO --proto '=https' --proto-redir '=https' \
   https://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-x86-64-dev_12.0.0-5_all.deb
 curl -fsSLO --proto '=https' --proto-redir '=https' \
   https://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-common_14.0.0-1_all.deb
 dpkg-deb -x mingw-w64-x86-64-dev_12.0.0-5_all.deb /tmp/mingw-hdr
 dpkg-deb -x mingw-w64-common_14.0.0-1_all.deb /tmp/mingw-hdr
+cd -
 mkdir -p "$M/usr/share" && cp -r /tmp/mingw-hdr/usr/share/mingw-w64 "$M/usr/share/"
 cp -rf /tmp/mingw-hdr/usr/share/mingw-w64/include/. "$M/usr/x86_64-w64-mingw32/include/"
 # No mirror access? The payload carries no headers either, so skip the gnu check and

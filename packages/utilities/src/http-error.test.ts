@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   HttpError,
   MAX_RETRY_AFTER_MS,
+  isRetryableHttpStatus,
+  isTerminalHttpStatus,
   parseRetryAfterMs,
   throwHttpError,
   toHttpError,
@@ -164,5 +166,36 @@ describe("throwHttpError", () => {
       throwHttpError(response, { message: (body) => body }),
     ).rejects.toThrow("bad request");
     expect(reads).toBe(1);
+  });
+});
+
+describe("isTerminalHttpStatus", () => {
+  it("treats a method the endpoint rejects as terminal", () => {
+    expect(isTerminalHttpStatus(405)).toBe(true);
+  });
+
+  it("leaves statuses a later attempt can fix to the retry policy", () => {
+    for (const status of [408, 409, 429, 500, 503]) {
+      expect(isTerminalHttpStatus(status)).toBe(false);
+    }
+  });
+});
+
+describe("isRetryableHttpStatus", () => {
+  it("retries a server-reported timeout, an early retry and a rate limit", () => {
+    for (const status of [408, 425, 429]) {
+      expect(isRetryableHttpStatus(status)).toBe(true);
+    }
+  });
+
+  it("leaves server failures to the retry policy", () => {
+    expect(isRetryableHttpStatus(500)).toBe(false);
+    expect(isRetryableHttpStatus(503)).toBe(false);
+  });
+
+  it("never calls a client rejection retryable", () => {
+    for (const status of [400, 401, 403, 404, 405, 422]) {
+      expect(isRetryableHttpStatus(status)).toBe(false);
+    }
   });
 });

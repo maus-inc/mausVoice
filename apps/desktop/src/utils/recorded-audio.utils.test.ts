@@ -52,6 +52,50 @@ describe("a capture that arrived as an object payload", () => {
   });
 });
 
+describe("a sample payload that is not sample data", () => {
+  it("rejects a DataView", () => {
+    const decoded = decodeStopRecordingPayload({
+      samples: new DataView(new ArrayBuffer(8)),
+      sampleRate: 16_000,
+    });
+
+    expect(decoded.samples.length).toBe(0);
+  });
+
+  it("rejects a typed array that is not Float32Array", () => {
+    const decoded = decodeStopRecordingPayload({
+      samples: new Uint8Array([1, 2, 3, 4]),
+      sampleRate: 16_000,
+    });
+
+    expect(decoded.samples.length).toBe(0);
+  });
+
+  it("rejects a plain array holding a non-number", () => {
+    const decoded = decodeStopRecordingPayload({
+      samples: [0.5, "not a sample"],
+      sampleRate: 16_000,
+    });
+
+    expect(decoded.samples.length).toBe(0);
+  });
+
+  it("rejects a sparse array, whose holes would become NaN samples", () => {
+    // `Array.prototype.every` skips holes, so a sparse payload passed the old
+    // check and `Float32Array.from` then filled each hole with NaN.
+    const sparse: number[] = [];
+    sparse.length = 3;
+    sparse[0] = 0.5;
+    sparse[2] = 0.75;
+    const decoded = decodeStopRecordingPayload({
+      samples: sparse,
+      sampleRate: 16_000,
+    });
+
+    expect(decoded.samples.length).toBe(0);
+  });
+});
+
 describe("decodeStopRecordingPayload", () => {
   it("decodes the raw [rate u32][f32...] IPC body", () => {
     const decoded = decodeStopRecordingPayload(encode(48_000, [0.5, -0.25, 1]));
