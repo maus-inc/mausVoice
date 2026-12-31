@@ -340,7 +340,11 @@ describe("native window chrome", () => {
     expect(labelFlipped).toBe(true);
     expect(survivedMaximize).toBe(true);
     expect(await isDialogOpen()).toBe(true);
-    expect(maximized.width).toBeGreaterThan(before.width);
+    // Maximize grows whichever dimension the screen leaves room in, so assert
+    // the same predicate the wait used rather than width alone.
+    expect(
+      maximized.width > before.width || maximized.height > before.height,
+    ).toBe(true);
   });
 
   it("asks the Linux window manager for a frame instead of drawing one", async () => {

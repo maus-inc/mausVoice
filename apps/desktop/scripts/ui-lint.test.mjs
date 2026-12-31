@@ -123,6 +123,28 @@ describe("ui-lint overlay layer guardrails", () => {
     ]);
   });
 
+  it("keeps code that only looks like a comment", () => {
+    // A regex literal holding a block-comment opener must not swallow the file.
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        "const opener = /\\/\\*x/; sx={{ zIndex: 1400 }}",
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    // `//` is not a comment in CSS, so an unquoted URL keeps its text.
+    expect(
+      scanSourceText("styles/demo.css", ".a { background: url(//cdn/x.png) }"),
+    ).toEqual([]);
+    expect(
+      scanSourceText(
+        "styles/demo.css",
+        "/* z-index: 1400 */ .a { color: red }",
+      ),
+    ).toEqual([]);
+  });
+
   it("flags a raw layer however its key and value are quoted", () => {
     for (const source of [
       'sx={{ zIndex: "1400" }}',

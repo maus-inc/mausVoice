@@ -205,35 +205,55 @@ function scanLegacyBlues(rel, text) {
 }
 
 // The text rules read raw literals, so a comment that mentions one would fail
-// the file that explains the rule. Mask comment ranges before they run. Offsets
-// are preserved so a finding still points at the line it came from. A regex
-// literal containing a double slash is read as a line comment, which can only
-// hide a finding on that one line.
-function maskComments(text) {
+// the file that explains the rule. Mask comment ranges before they run, using
+// the ranges the parser attaches to nodes, which keeps a `/*` inside a regex
+// literal or a string from being read as a comment. Offsets are preserved so a
+// finding still points at the line it came from. CSS has no `//` form, so only
+// its block comments are masked and an unquoted URL keeps its text.
+function maskComments(rel, text) {
   const masked = text.split("");
-  const scanner = ts.createScanner(
-    ts.ScriptTarget.Latest,
-    false,
-    ts.LanguageVariant.Standard,
-    text,
-  );
-  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken;) {
-    if (
-      token === ts.SyntaxKind.SingleLineCommentTrivia ||
-      token === ts.SyntaxKind.MultiLineCommentTrivia
-    ) {
-      for (let i = scanner.getTokenStart(); i < scanner.getTokenEnd(); i += 1) {
-        masked[i] = " ";
-      }
+  const mask = (ranges) => {
+    for (const range of ranges ?? []) {
+      for (let i = range.pos; i < range.end; i += 1) masked[i] = " ";
     }
-    token = scanner.scan();
+  };
+  if (extname(rel) === ".css") {
+    for (const match of text.matchAll(/\/\*[\s\S]*?\*\//g)) {
+      mask([{ pos: match.index, end: match.index + match[0].length }]);
+    }
+    return masked.join("");
   }
+  const scriptKind =
+    extname(rel) === ".tsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(
+    rel,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKind,
+  );
+  // Comments sit between tokens, so the walk has to reach tokens too. A node
+  // walk alone misses a comment with no node after it, such as the only
+  // argument of a call.
+  const visit = (node) => {
+    mask(ts.getLeadingCommentRanges(text, node.getFullStart()));
+    mask(ts.getTrailingCommentRanges(text, node.getEnd()));
+    for (const child of node.getChildren(sourceFile)) {
+      if (child.kind >= ts.SyntaxKind.FirstNode) {
+        visit(child);
+        continue;
+      }
+      mask(ts.getLeadingCommentRanges(text, child.getFullStart()));
+      mask(ts.getTrailingCommentRanges(text, child.getEnd()));
+    }
+  };
+  visit(sourceFile);
   return masked.join("");
 }
 
 export function scanSourceText(rel, text) {
   const issues = [];
-  const code = maskComments(text);
+  const code = maskComments(rel, text);
   if (/transition:\s*["']?all["']?/.test(code)) {
     issues.push(`${rel}: transition: all`);
   }
