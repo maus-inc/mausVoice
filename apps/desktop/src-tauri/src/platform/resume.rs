@@ -340,8 +340,12 @@ fn run_episode_draining<E: RecoveryEffects>(
             .join(","),
     );
 
-    let keyboard_started = Instant::now();
+    // Summed across attempts rather than measured as a span, because the audio
+    // and pill steps run between the first attempt and the re-checks and their
+    // time is reported by their own steps.
+    let mut keyboard_total = Duration::ZERO;
     let mut keyboard = time_step("keyboard", || effects.recover_keyboard());
+    keyboard_total += keyboard.duration;
     let audio = time_step("audio", || effects.recover_audio());
     let pill = time_step("pill", || effects.recover_pill());
 
@@ -363,6 +367,7 @@ fn run_episode_draining<E: RecoveryEffects>(
                 "lifecycle: a session unlock arrived after the keyboard step; asking the hook again"
             );
             keyboard = time_step("keyboard", || effects.recover_keyboard());
+            keyboard_total += keyboard.duration;
             rechecks += 1;
             continue;
         }
@@ -377,7 +382,7 @@ fn run_episode_draining<E: RecoveryEffects>(
                 "the session kept locking, so the hook could not be proven".into(),
             ),
             // Every attempt, because the outcome describes all of them.
-            duration: keyboard_started.elapsed(),
+            duration: keyboard_total,
         };
         break read_at;
     };
