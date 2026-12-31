@@ -358,7 +358,7 @@
   "count_plural_one_core_other_cores": "{count, plural, one {# core} other {# core}}",
   "count_plural_one_dictionary_term_other_dictionary_terms": "{count, plural, one {# termine del dizionario} other {# termini del dizionario}}",
   "count_plural_one_local_model_other_local_models": "{count, plural, one {# modello locale} other {# modelli locali}}",
-  "count_plural_one_model_other_models": "{count, plural, one {# model} other {# models}}",
+  "count_plural_one_model_other_models": "{count, plural, one {# modello} other {# modelli}}",
   "count_plural_one_recording_was_already_missing_when_this_bac": "{count, plural, one {# registrazione era già mancante quando è stato creato questo backup.} other {# registrazioni erano già mancanti quando è stato creato questo backup.}}",
   "count_plural_one_saved_api_provider_below_needs_attention_be": "{count, plural, one {# provider API salvato qui sotto richiede attenzione prima di poter essere utilizzato.} other {# provider API salvati qui sotto richiedono attenzione prima di poter essere utilizzati.}}",
   "count_plural_one_saved_api_provider_needs_attention_before_i": "{count, plural, one {# provider API salvato richiede attenzione prima di poter essere utilizzato. Controllalo nelle impostazioni IA e modelli.} other {# provider API salvati richiedono attenzione prima di poter essere utilizzati. Controllali nelle impostazioni IA e modelli.}}",

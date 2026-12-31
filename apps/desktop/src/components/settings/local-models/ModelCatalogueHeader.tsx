@@ -98,7 +98,7 @@ export const ModelCatalogueHeader = ({
                     })}
                     onClick={() => onSearchChange("")}
                   >
-                    <X size={14} strokeWidth={2} aria-hidden="true" />
+                    <X size={14} strokeWidth={1.9} aria-hidden="true" />
                   </IconButton>
                 </InputAdornment>
               ) : null,
