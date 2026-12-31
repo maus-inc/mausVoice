@@ -864,6 +864,9 @@ mod tests {
     #[derive(Default)]
     struct RecheckEffects {
         keyboard_calls: AtomicUsize,
+        /// Time the audio and pill steps burn, so a keyboard step that measured
+        /// a span across them would report their time as its own.
+        slow_step: Duration,
     }
 
     impl RecoveryEffects for RecheckEffects {
@@ -877,10 +880,12 @@ mod tests {
         }
 
         fn recover_audio(&self) -> StepOutcome {
+            std::thread::sleep(self.slow_step);
             StepOutcome::Skipped("no capture stream is held".into())
         }
 
         fn recover_pill(&self) -> StepOutcome {
+            std::thread::sleep(self.slow_step);
             StepOutcome::Skipped("the pill process is still running".into())
         }
     }
@@ -935,6 +940,28 @@ mod tests {
         assert_eq!(
             report.signals,
             vec![ResumeSignal::ApmResume, ResumeSignal::SessionUnlock],
+        );
+    }
+
+    #[test]
+    fn an_exhausted_recheck_reports_only_the_keyboard_attempts() {
+        // The audio and pill steps run between the first attempt and the
+        // re-checks, so a span measured across them would bill their time to the
+        // keyboard step. The step is what a diagnostics reader times, and the
+        // audio step alone is made slower than any keyboard attempt here.
+        let effects = RecheckEffects {
+            slow_step: Duration::from_millis(400),
+            ..Default::default()
+        };
+        let drain = || vec![ResumeSignal::SessionUnlock];
+        let report = run_episode_draining(&effects, 13, &[ResumeSignal::ApmResume], &drain);
+
+        assert!(matches!(report.steps[0].outcome, StepOutcome::Failed(_)));
+        assert!(
+            report.steps[0].duration < report.steps[1].duration,
+            "the keyboard step reported {:?}, and the audio step {:?}",
+            report.steps[0].duration,
+            report.steps[1].duration,
         );
     }
 
