@@ -2,7 +2,12 @@
 import type { Transcription, UserPreferences } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
-import { getAppState, produceAppState, setAppState } from "../store";
+import {
+  getAppState,
+  produceAppState,
+  setAppState,
+  useAppStore,
+} from "../store";
 import {
   appendTranscriptionWarnings,
   storeTranscription,
@@ -1329,6 +1334,214 @@ describe("storeTranscription history retention", () => {
     });
     expect(getAppState().transcriptionById.cleared?.transcript).toBe(
       "words cleared",
+    );
+  });
+});
+
+describe("storeTranscription pending History entries", () => {
+  const deferred = <T>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  };
+
+  const pendingIds = () =>
+    getAppState().transcriptions.pendingHistoryEntries.map((entry) => entry.id);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    invokeMock.mockReset();
+    recordUsageWordsMock.mockReset();
+    recordUsageWordsMock.mockResolvedValue(undefined);
+    refreshCurrentUserMock.mockReset();
+    refreshCurrentUserMock.mockResolvedValue(undefined);
+    createTranscriptionMock.mockReset();
+    purgeStaleAudioMock.mockReset();
+    purgeStaleAudioMock.mockResolvedValue({
+      evictedIds: [],
+      clearedAudioIds: [],
+    });
+    setPrefs({ preserveAudioOnFailure: false });
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  });
+
+  it("holds the slot while the row write runs and swaps it in one state write", async () => {
+    const write = deferred<{
+      transcription: Transcription;
+      evictedIds: string[];
+    }>();
+    let written: Transcription | undefined;
+    createTranscriptionMock.mockImplementationOnce((row: Transcription) => {
+      written = row;
+      return write.promise;
+    });
+
+    const snapshots: { pending: string[]; rows: string[] }[] = [];
+    const unsubscribe = useAppStore.subscribe((state) => {
+      snapshots.push({
+        pending: state.transcriptions.pendingHistoryEntries.map(
+          (entry) => entry.id,
+        ),
+        rows: state.transcriptions.transcriptionIds,
+      });
+    });
+
+    const saved = storeTranscription(buildInput());
+
+    await vi.waitFor(() => {
+      expect(getAppState().transcriptions.pendingHistoryEntries).toHaveLength(
+        1,
+      );
+      expect(written).toBeDefined();
+    });
+    const id = (written as Transcription).id;
+    expect(pendingIds()).toContain(id);
+    expect(getAppState().transcriptions.transcriptionIds).not.toContain(id);
+
+    write.resolve({ transcription: written as Transcription, evictedIds: [] });
+    await saved;
+    unsubscribe();
+
+    expect(pendingIds()).toEqual([]);
+    expect(getAppState().transcriptions.transcriptionIds).toContain(id);
+    expect(getAppState().transcriptionById[id]).toBeDefined();
+    // The placeholder and the real row never coexist, and there is no snapshot
+    // between them with neither: one render replaces the other.
+    const firstAppearance = snapshots.findIndex(
+      (snapshot) => snapshot.pending.includes(id) || snapshot.rows.includes(id),
+    );
+    expect(firstAppearance).toBeGreaterThanOrEqual(0);
+    const heldInExactlyOne = snapshots
+      .slice(firstAppearance)
+      .filter(
+        (snapshot) =>
+          snapshot.pending.includes(id) === snapshot.rows.includes(id),
+      );
+    expect(heldInExactlyOne).toEqual([]);
+    expect(
+      snapshots.some(
+        (snapshot) =>
+          snapshot.pending.includes(id) && !snapshot.rows.includes(id),
+      ),
+    ).toBe(true);
+    expect(
+      snapshots.some(
+        (snapshot) =>
+          !snapshot.pending.includes(id) && snapshot.rows.includes(id),
+      ),
+    ).toBe(true);
+  });
+
+  it("lands an older save in its capture-time slot", async () => {
+    const newer: Transcription = {
+      id: "newer-row",
+      createdAt: "2026-12-30T10:00:00.000Z",
+      createdByUserId: "me",
+      transcript: "newer",
+      isDeleted: false,
+    };
+    produceAppState((draft) => {
+      draft.transcriptionById[newer.id] = newer;
+      draft.transcriptions.transcriptionIds = [newer.id];
+    });
+    createTranscriptionMock.mockImplementationOnce(
+      async (row: Transcription) => ({ transcription: row, evictedIds: [] }),
+    );
+
+    await storeTranscription(
+      buildInput({ createdAt: "2026-12-30T09:00:00.000Z" }),
+    );
+
+    const ids = getAppState().transcriptions.transcriptionIds;
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBe(newer.id);
+  });
+
+  it("drops the placeholder when the row write fails", async () => {
+    createTranscriptionMock.mockRejectedValueOnce(new Error("db locked"));
+
+    const saved = await storeTranscription(buildInput());
+
+    expect(saved.transcription).toBeNull();
+    expect(pendingIds()).toEqual([]);
+    expect(getAppState().transcriptions.transcriptionIds).toEqual([]);
+  });
+
+  it("never shows a placeholder for a suppressed save", async () => {
+    setPrefs({ incognitoModeEnabled: true, preserveAudioOnFailure: false });
+
+    await storeTranscription(buildInput());
+
+    expect(createTranscriptionMock).not.toHaveBeenCalled();
+    expect(pendingIds()).toEqual([]);
+  });
+
+  it("never shows a placeholder when the capture forbade persistence", async () => {
+    await storeTranscription(buildInput({ persistAllowedAtCapture: false }));
+
+    expect(createTranscriptionMock).not.toHaveBeenCalled();
+    expect(pendingIds()).toEqual([]);
+  });
+
+  it("keeps each concurrent write's placeholder independent", async () => {
+    const firstWrite = deferred<{
+      transcription: Transcription;
+      evictedIds: string[];
+    }>();
+    const secondWrite = deferred<{
+      transcription: Transcription;
+      evictedIds: string[];
+    }>();
+    let firstRow: Transcription | undefined;
+    let secondRow: Transcription | undefined;
+    createTranscriptionMock.mockImplementationOnce((row: Transcription) => {
+      firstRow = row;
+      return firstWrite.promise;
+    });
+    createTranscriptionMock.mockImplementationOnce((row: Transcription) => {
+      secondRow = row;
+      return secondWrite.promise;
+    });
+
+    const firstSave = storeTranscription(buildInput());
+    const secondSave = storeTranscription(buildInput());
+
+    await vi.waitFor(() => {
+      expect(getAppState().transcriptions.pendingHistoryEntries).toHaveLength(
+        2,
+      );
+      expect(firstRow).toBeDefined();
+      expect(secondRow).toBeDefined();
+    });
+    const firstId = (firstRow as Transcription).id;
+    const secondId = (secondRow as Transcription).id;
+    expect(firstId).not.toBe(secondId);
+    expect(new Set(pendingIds())).toEqual(new Set([firstId, secondId]));
+
+    firstWrite.resolve({
+      transcription: firstRow as Transcription,
+      evictedIds: [],
+    });
+    await firstSave;
+
+    expect(pendingIds()).toEqual([secondId]);
+    expect(getAppState().transcriptions.transcriptionIds).toContain(firstId);
+
+    secondWrite.resolve({
+      transcription: secondRow as Transcription,
+      evictedIds: [],
+    });
+    await secondSave;
+
+    expect(pendingIds()).toEqual([]);
+    expect(getAppState().transcriptions.transcriptionIds).toEqual(
+      expect.arrayContaining([firstId, secondId]),
     );
   });
 });

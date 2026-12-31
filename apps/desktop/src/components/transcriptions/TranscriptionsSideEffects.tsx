@@ -25,8 +25,13 @@ export const TranscriptionsSideEffects = () => {
       const transcriptionIds = settled
         ? draft.transcriptions.transcriptionIds
         : [];
+      // A save can still be in flight when the route changes. Its placeholder
+      // belongs to the shared store, not to this page, so leaving History must
+      // not drop the entry the next surface is about to show.
+      const pendingHistoryEntries = draft.transcriptions.pendingHistoryEntries;
       Object.assign(draft.transcriptions, INITIAL_TRANSCRIPTIONS_STATE, {
         transcriptionIds,
+        pendingHistoryEntries,
         status: settled ? "success" : "idle",
       });
     });

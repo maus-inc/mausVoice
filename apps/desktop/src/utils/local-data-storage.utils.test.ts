@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { INITIAL_APP_STATE } from "../state/app.state";
+import { getAppState, produceAppState, setAppState } from "../store";
 import {
   clearAppLocalStorage,
   removeLocalDataClearPendingMarker,
@@ -56,5 +58,42 @@ describe("clearAppLocalStorage", () => {
         ["unrelated-key", "unrelated state"],
       ]),
     );
+  });
+});
+
+describe("clearAppLocalStorage pending History entries", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+  });
+
+  it("drops the placeholders whose rows the clear is about to remove", () => {
+    const entries = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        get length() {
+          return entries.size;
+        },
+        key: (index: number) => [...entries.keys()][index] ?? null,
+        getItem: (key: string) => entries.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          entries.set(key, value);
+        },
+        removeItem: (key: string) => {
+          entries.delete(key);
+        },
+        clear: () => entries.clear(),
+      } satisfies Storage,
+    });
+    setAppState(structuredClone(INITIAL_APP_STATE), true);
+    produceAppState((draft) => {
+      draft.transcriptions.pendingHistoryEntries = [
+        { id: "saving", createdAt: "2026-12-30T09:00:00.000Z" },
+      ];
+    });
+
+    clearAppLocalStorage();
+
+    expect(getAppState().transcriptions.pendingHistoryEntries).toEqual([]);
   });
 });
