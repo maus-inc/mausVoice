@@ -7,12 +7,20 @@ name: Test Desktop WebDriver
 # the behaviour #594 fixes, and it needs a profile that has finished onboarding:
 # a fresh install renders no bar at all, so the spec would skip.
 #
-# Dispatch only. Running a full Rust build on every desktop pull request is a
-# cost the maintainers should choose deliberately, and macOS needs
-# tauri-plugin-wdio-webdriver, which is a separate decision.
+# Runs when the window chrome or the suite that reads it changes, so a doubled
+# frame or a bar that swallows a dialog click fails here rather than on a user's
+# desktop. macOS needs tauri-plugin-wdio-webdriver, which is a separate
+# decision, so this covers Windows only.
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/test-desktop-webdriver.yml"
+      - "apps/desktop/webdriver/**"
+      - "apps/desktop/src/components/root/TitleBar.tsx"
+      - "apps/desktop/src/components/common/PageLayout.tsx"
+      - "apps/desktop/src-tauri/src/platform/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
