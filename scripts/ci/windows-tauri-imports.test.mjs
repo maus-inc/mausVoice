@@ -20,6 +20,18 @@ import { describe, it } from "node:test";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (p) => readFileSync(resolve(repoRoot, p), "utf8");
 
+// Every `cargo clippy` command in a workflow, with a backslash continuation
+// joined first so flags on a following line are judged with the command they
+// belong to. A line-split reader saw only `cargo clippy \` and so missed a
+// wrapped `--all-targets` on the desktop crate.
+const clippyCommands = (workflowText) =>
+  workflowText
+    .replace(/\\\r?\n\s*/g, " ")
+    .split("\n")
+    .filter(
+      (line) => /cargo clippy/.test(line) && !line.trimStart().startsWith("#"),
+    );
+
 const MODULES = ["apps/desktop/src-tauri/src/platform/windows/position.rs"];
 
 // The one job in this repository that compiles that tree.
@@ -747,6 +759,20 @@ describe("macOS-gated coverage is recorded, not silent", () => {
     );
   });
 
+  it("reads a wrapped clippy command as one command", () => {
+    const wrapped = [
+      "      - name: Lint desktop",
+      "        run: |",
+      "          cargo clippy \\",
+      "            --all-targets \\",
+      "            --locked -- -D warnings",
+    ].join("\n");
+    const commands = clippyCommands(wrapped);
+    assert.equal(commands.length, 1, "one wrapped command, not three lines");
+    assert.match(commands[0], /--all-targets/);
+    assert.doesNotMatch(commands[0], /--manifest-path/);
+  });
+
   it("keeps formatting checked for the desktop crate", () => {
     // The macOS job's `fmt` step was removed as an exact duplicate of this, so
     // this is now the only thing asserting `src-tauri` formatting.
@@ -757,12 +783,13 @@ describe("macOS-gated coverage is recorded, not silent", () => {
     );
   });
 
-  it("keeps the Windows job, which is the only --all-targets authority", () => {
+  it("keeps the Windows job's own --all-targets coverage", () => {
     // The Windows record above already asserts its own job exists. This is the
-    // other direction: the Windows half is NOT covered by `lint-desktop.yml`,
-    // which never runs clippy with `--all-targets` on any platform. That job is
-    // therefore load-bearing where the macOS matrix entry is not, and dropping it
-    // would remove the only authority for test and bench code in the crate.
+    // other direction: the job must keep compiling the desktop crate's test and
+    // bench code on a Windows runner, because `#[cfg(windows)]` code does not
+    // compile on the Linux runners at all. That coverage also exists in
+    // `test-desktop-unit.yml`, which runs the same flag for the desktop crate,
+    // so this job is one authority rather than the only one.
     const windowsJob = jobBlocks(read(WINDOWS_JOB_WORKFLOW)).find(
       (entry) => entry.name === WINDOWS_JOB,
     );
@@ -775,9 +802,8 @@ describe("macOS-gated coverage is recorded, not silent", () => {
     assert.match(
       windowsJob.text,
       /cargo clippy .*--all-targets.* -D warnings/,
-      `${WINDOWS_JOB} must keep --all-targets: \`lint-desktop.yml\` runs clippy ` +
-        "without that flag on every platform, so this job is the only authority " +
-        "for the crate's test and bench code",
+      `${WINDOWS_JOB} must keep --all-targets, which is what compiles the ` +
+        "desktop crate's test and bench code for Windows",
     );
   });
 });

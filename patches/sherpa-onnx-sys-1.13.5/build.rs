@@ -658,7 +658,7 @@ fn copy_windows_runtime_dlls(lib_dir: &Path) -> Result<(), DynError> {
 /// whenever the layout in `digest_extracted_tree` changes: every existing cache
 /// then reads as unverifiable and is re-extracted once, which is the same path a
 /// tampered tree already takes, so the cost is one redundant unpack per machine.
-const TREE_DIGEST_LAYOUT_VERSION: u64 = 1;
+const TREE_DIGEST_LAYOUT_VERSION: u64 = 2;
 
 /// Digests the extracted tree, so a cache hit can be checked against the content
 /// the linker will actually read rather than only against the archive it came
@@ -671,9 +671,14 @@ const TREE_DIGEST_LAYOUT_VERSION: u64 = 1;
 ///
 /// # Framing, and why every field is length-delimited
 ///
-/// Each entry contributes its path length, its path, its content length and its
-/// content, in that order, after a `TREE_DIGEST_LAYOUT_VERSION` tag. Both lengths
-/// are fixed-width little-endian `u64` counts of the bytes that follow them.
+/// Each entry contributes its path length, its path, an entry-kind byte, and then
+/// either its content length and content (a file) or its target length and target
+/// (a symlink), after a `TREE_DIGEST_LAYOUT_VERSION` tag. Every length is a
+/// fixed-width little-endian `u64` count of the bytes that follow it.
+///
+/// The kind byte is what keeps a file and a symlink apart. Without it, replacing
+/// a file whose content is `x` with a symlink whose target is `x` hashes the same
+/// bytes, and the linker follows the link to a different library.
 ///
 /// What that buys is a stream with exactly one parse: a reader can step through it
 /// entry by entry and always know where each path ends and where each file's
@@ -716,40 +721,64 @@ const TREE_DIGEST_LAYOUT_VERSION: u64 = 1;
 fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
     use std::io::Read as _;
 
-    fn walk(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+    enum Hashed {
+        File(PathBuf),
+        Symlink(PathBuf),
+    }
+
+    // Windows accepts either separator, so the digest states one form there. Unix has
+    // no text form at all: a backslash is an ordinary character there, and folding it
+    // into a separator would hash `a\b` and `a/b` alike, which are different files to
+    // the linker.
+    #[cfg(not(unix))]
+    fn portable(path: &Path) -> String {
+        path.to_string_lossy().replace('\\', "/")
+    }
+
+    // The bytes the digest is taken over. On Unix a path is bytes, and
+    // `to_string_lossy` replaces each invalid sequence with one replacement
+    // character, so two names or link targets that differ only in those bytes hashed
+    // alike. A UTF-8 path produces the same bytes either way, so every digest this
+    // recorded before is still valid and `TREE_DIGEST_LAYOUT_VERSION` does not move.
+    #[cfg(unix)]
+    fn portable_bytes(path: &Path) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt as _;
+        path.as_os_str().as_bytes().to_vec()
+    }
+
+    #[cfg(not(unix))]
+    fn portable_bytes(path: &Path) -> Vec<u8> {
+        portable(path).into_bytes()
+    }
+
+    fn relative_bytes(root: &Path, path: &Path) -> Vec<u8> {
+        portable_bytes(path.strip_prefix(root).unwrap_or(path))
+    }
+
+    fn walk(root: &Path, dir: &Path, files: &mut Vec<(Vec<u8>, Hashed)>) -> io::Result<()> {
         let mut entries: Vec<PathBuf> = fs::read_dir(dir)?
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .collect();
         entries.sort();
         for path in entries {
             let metadata = fs::symlink_metadata(&path)?;
-            if metadata.is_dir() {
+            let file_type = metadata.file_type();
+            if file_type.is_dir() {
                 walk(root, &path, files)?;
-            } else if metadata.is_file() {
-                let relative = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                files.push((relative, path));
+            } else if file_type.is_file() {
+                files.push((relative_bytes(root, &path), Hashed::File(path)));
+            } else if file_type.is_symlink() {
+                files.push((relative_bytes(root, &path), Hashed::Symlink(path)));
             }
-            // An entry that is neither a plain file nor a directory -- a symlink, a
-            // socket -- is skipped rather than followed. Two different things follow
-            // from that, and only one of them is a safety property.
+            // A symlink is hashed by its target and never followed, which keeps
+            // both properties: the recursion only descends into real directories,
+            // so a link cannot lead the walk out of the cache root, and a link that
+            // appears or is retargeted changes the digest, so the linker cannot be
+            // pointed at different code behind a verified tree.
             //
-            // For *traversal* it is the right behaviour, and is what this comment
-            // used to be about: the recursion only ever descends into real
-            // directories, so a symlink planted in the tree cannot lead the walk out
-            // of the cache root and have whatever it points at hashed as though it
-            // were part of the tree.
-            //
-            // For *integrity* it is a limit, not a safeguard, and the older wording
-            // was silent about it. A symlink is not hashed at all, so adding one to
-            // an otherwise untouched tree leaves the digest unchanged: such a tree
-            // verifies. That is narrower than "the digest covers everything under
-            // the tree", and the linker does follow a symlink planted where it
-            // expects a library. Closing it means hashing the link target too, which
-            // this does not do.
+            // Anything else -- a socket, a fifo, a device node -- is skipped. None
+            // of them can be a library the linker reads, and none can appear in an
+            // unpacked release archive.
         }
         Ok(())
     }
@@ -774,11 +803,24 @@ fn digest_extracted_tree(root: &Path) -> Result<String, DynError> {
     // what the prefix claimed; a mismatch is a hard error, which is the correct
     // outcome -- the alternative is a digest that silently describes no file.
     let mut buffer = [0u8; 64 * 1024];
-    for (relative, path) in &files {
+    for (relative, entry) in &files {
+        hasher.update((relative.len() as u64).to_le_bytes());
+        hasher.update(relative);
+        let path = match entry {
+            Hashed::File(path) => {
+                hasher.update([0u8]);
+                path
+            }
+            Hashed::Symlink(path) => {
+                hasher.update([1u8]);
+                let target = portable_bytes(&fs::read_link(path)?);
+                hasher.update((target.len() as u64).to_le_bytes());
+                hasher.update(&target);
+                continue;
+            }
+        };
         let mut file = File::open(path)?;
         let claimed = file.metadata()?.len();
-        hasher.update((relative.len() as u64).to_le_bytes());
-        hasher.update(relative.as_bytes());
         hasher.update(claimed.to_le_bytes());
         let mut hashed = 0u64;
         loop {
@@ -1106,6 +1148,89 @@ mod tests {
             digest_extracted_tree(a.path()).expect("digest a"),
             digest_extracted_tree(b.path()).expect("digest b"),
             "swapping contents between two paths must change the digest"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn digest_covers_a_symlink_target() {
+        let scratch = Scratch::new("symlink-target");
+        sample_tree(scratch.path());
+        let link = scratch.path().join("lib/libsherpa-onnx.so");
+        std::os::unix::fs::symlink("libsherpa-onnx-core.a", &link).expect("link");
+        let before = digest_extracted_tree(scratch.path()).expect("digest");
+
+        fs::remove_file(&link).expect("unlink");
+        std::os::unix::fs::symlink("libsherpa-onnx-c-api.a", &link).expect("relink");
+        let after = digest_extracted_tree(scratch.path()).expect("digest");
+
+        assert_ne!(
+            before, after,
+            "retargeting a library symlink must change the digest"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_in_a_link_target_is_a_character_not_a_separator() {
+        let scratch = Scratch::new("backslash-target");
+        sample_tree(scratch.path());
+        let link = scratch.path().join("lib/libsherpa-onnx.so");
+        std::os::unix::fs::symlink(Path::new(r"lib\core.a"), &link).expect("link");
+        let backslash = digest_extracted_tree(scratch.path()).expect("digest");
+
+        fs::remove_file(&link).expect("unlink");
+        std::os::unix::fs::symlink(Path::new("lib/core.a"), &link).expect("relink");
+        let separator = digest_extracted_tree(scratch.path()).expect("digest");
+
+        assert_ne!(
+            backslash, separator,
+            "a link target holding a backslash names a different file on Unix"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn digest_keeps_link_targets_that_differ_only_in_invalid_bytes_apart() {
+        // A target is bytes on Unix. `to_string_lossy` folded both of these onto the
+        // same replacement character, so two different links hashed alike and a cache
+        // built from one verified against the other.
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let digest_for = |tag: &str, invalid: u8| {
+            let scratch = Scratch::new(tag);
+            let path = scratch.path().join("lib/libonnxruntime.so");
+            fs::create_dir_all(path.parent().expect("parent")).expect("create lib");
+            let mut bytes = b"core\xff.a".to_vec();
+            bytes[4] = invalid;
+            let target = std::ffi::OsStr::from_bytes(&bytes);
+            std::os::unix::fs::symlink(target, &path).expect("link");
+            digest_extracted_tree(scratch.path()).expect("digest")
+        };
+
+        assert_ne!(
+            digest_for("invalid-a", 0xfe),
+            digest_for("invalid-b", 0xfd),
+            "two link targets differing only in an invalid byte must not hash alike"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn digest_does_not_read_a_file_and_a_symlink_as_the_same_entry() {
+        let scratch = Scratch::new("symlink-kind");
+        let path = scratch.path().join("lib/libsherpa-onnx.so");
+        fs::create_dir_all(path.parent().expect("parent")).expect("create lib");
+        fs::write(&path, b"libsherpa-onnx-core.a").expect("write file");
+        let as_file = digest_extracted_tree(scratch.path()).expect("digest");
+
+        fs::remove_file(&path).expect("unlink");
+        std::os::unix::fs::symlink("libsherpa-onnx-core.a", &path).expect("link");
+        let as_link = digest_extracted_tree(scratch.path()).expect("digest");
+
+        assert_ne!(
+            as_file, as_link,
+            "a file and a symlink with the same bytes must not hash alike"
         );
     }
 
