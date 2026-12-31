@@ -506,6 +506,17 @@ describe("path filters include the guards they run", () => {
     assert.deepEqual([...directCiTests(source)], []);
   });
 
+  it("keeps an escaped quote inside double quotes from ending the string", () => {
+    // Inside double quotes `\"` is a literal quote, so the `#` stays quoted and the
+    // command after `&&` runs. Read as the closing quote, the `#` became a comment and
+    // the test was reported as never running.
+    const source = String.raw`        run: echo "a \" # b" && node --test scripts/ci/example.test.mjs`;
+    assert.deepEqual(
+      [...directCiTests(source)],
+      ["scripts/ci/example.test.mjs"],
+    );
+  });
+
   it("lists every scripts/ci test a workflow executes", () => {
     for (const file of files()) {
       const source = workflow(file);
