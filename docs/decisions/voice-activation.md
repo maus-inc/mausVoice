@@ -515,3 +515,25 @@ take's tail needs the ring's origin on the stream timeline, which the ring does
 not carry. The trade stands as written: a few blocks of lost pre-roll for the
 next take against a stop phrase that leaks into its transcript. A ring-origin
 change can narrow it later without touching this ordering.
+
+## 2026-12-29: a rejected cancel keeps the transfer running
+
+Disabling voice activation while the model downloads cancels the transfer. When
+the sidecar rejects the cancel, `cancelVoiceActivationModelDownload` used to
+record `modelPhase: "failed"`, the phase a download failure uses. The card then
+replaced the progress bar and the Cancel button with a Retry alert, so the user
+lost the progress and the ability to retry the cancel while the transfer kept
+writing to disk.
+
+The phase is now `cancel-failed`. `TRANSFER_RUNNING_PHASES` in
+`VoiceActivationSettingsSection.tsx` includes it, so the progress bar and the
+Cancel button stay mounted, the warning says the cancel failed and the transfer
+is still running, and `useVoiceActivationModelMissing` stays suppressed. The
+next progress event returns the phase to `downloading`.
+`clearVoiceActivationModelOutcome` leaves the phase alone on purpose, because
+clearing it would hide a running transfer.
+
+`cancelVoiceActivationModelDownload` and `setVoiceActivationEnabled(false)`
+report the same phase, and
+`apps/desktop/src/actions/voice-activation.actions.test.ts` asserts it on both
+paths.

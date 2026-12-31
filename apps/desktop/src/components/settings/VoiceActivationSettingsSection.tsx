@@ -30,7 +30,14 @@ import {
   type Theme,
 } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { FormattedMessage, type IntlShape, useIntl } from "react-intl";
 
 import { showErrorSnackbar, showSnackbar } from "../../actions/app.actions";
@@ -157,6 +164,15 @@ const useVoiceActivationStatus = (enabled: boolean): string => {
   return status;
 };
 
+/** Phases where the transfer is in flight and its Cancel button is mounted. */
+const TRANSFER_RUNNING_PHASES = new Set([
+  "downloading",
+  "verifying",
+  "cancel-failed",
+]);
+/** Phases where the transfer stopped and its Cancel button has unmounted. */
+const TRANSFER_STOPPED_PHASES = new Set(["paused", "failed", "cancelled"]);
+
 /**
  * Reports whether the activation model is missing while the feature is on, so
  * the card can offer a download instead of leaving the user with an enabled
@@ -167,9 +183,14 @@ const useVoiceActivationModelMissing = (
   enabled: boolean,
   enabling: boolean,
 ): boolean => {
+  const phase = useAppStore((state) => state.voiceActivationRuntime.modelPhase);
+  // The phase lives in the store because `enabling` resets when Settings
+  // remounts, so returning to the page mid-download would otherwise look like
+  // an idle feature with no model.
+  const transferRunning = TRANSFER_RUNNING_PHASES.has(phase);
   const [missing, setMissing] = useState(false);
   useEffect(() => {
-    if (!enabled || enabling) {
+    if (!enabled || enabling || transferRunning) {
       // A download in flight, or the feature off, is not a missing model the
       // card should prompt for. Reset rather than keep the last check's result,
       // so the missing alert cannot sit beside the progress bar.
@@ -198,7 +219,7 @@ const useVoiceActivationModelMissing = (
       active = false;
       clearInterval(timer);
     };
-  }, [enabled, enabling]);
+  }, [enabled, enabling, transferRunning]);
   return missing;
 };
 
@@ -301,52 +322,34 @@ const DownloadPhaseAlert = ({
   phase,
   error,
   canDownload,
-  recoverFocus,
+  actionRef,
   onDownload,
 }: {
   phase: DownloadPhase;
   error: string | null;
   canDownload: boolean;
-  recoverFocus: boolean;
+  actionRef: RefObject<HTMLButtonElement | null>;
   onDownload: () => void;
-}) => {
-  const actionRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    // Cancelling unmounts the Cancel button, so focus would fall to the body.
-    // A failed cancel unmounts it too. Only recover focus when the transfer
-    // actually stopped and focus was lost: a dialog opened with a stale failed
-    // or cancelled phase keeps the dialog's own initial focus, and the user's
-    // Configure focus stays put.
-    if (recoverFocus && document.activeElement === document.body) {
-      actionRef.current?.focus();
+}) => (
+  <Alert
+    severity={phase === "failed" ? "error" : "info"}
+    sx={{ mx: 2, mb: 1 }}
+    data-voice-activation-model-phase={phase}
+    action={
+      <Button
+        ref={actionRef}
+        color="inherit"
+        size="small"
+        onClick={onDownload}
+        disabled={!canDownload}
+      >
+        {downloadPhaseAction(phase)}
+      </Button>
     }
-  }, [recoverFocus]);
-  return (
-    <Alert
-      severity={phase === "failed" ? "error" : "info"}
-      sx={{ mx: 2, mb: 1 }}
-      data-voice-activation-model-phase={phase}
-      action={
-        <Button
-          ref={actionRef}
-          color="inherit"
-          size="small"
-          onClick={onDownload}
-          disabled={!canDownload}
-        >
-          {downloadPhaseAction(phase)}
-        </Button>
-      }
-    >
-      {downloadPhaseMessage(phase, error)}
-    </Alert>
-  );
-};
-
-/** Phases where the transfer is in flight and the Cancel button owns focus. */
-const TRANSFER_RUNNING_PHASES = new Set(["downloading", "verifying"]);
-/** Phases where the transfer stopped and its Cancel button has unmounted. */
-const TRANSFER_STOPPED_PHASES = new Set(["paused", "failed", "cancelled"]);
+  >
+    {downloadPhaseMessage(phase, error)}
+  </Alert>
+);
 
 /**
  * The activation model transfer, driven by the store so it survives leaving
@@ -366,16 +369,21 @@ const ModelDownloadStatus = ({
   );
   const error = useAppStore((state) => state.voiceActivationRuntime.modelError);
   const previousPhaseRef = useRef(phase);
-  const [recoverFocus, setRecoverFocus] = useState(false);
+  const actionRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const previous = previousPhaseRef.current;
     previousPhaseRef.current = phase;
-    // Only a transfer that stopped while this card was open lost the Cancel
-    // button's focus. A card that mounts already stopped must not move focus.
-    setRecoverFocus(
+    // Cancelling or a failed transfer unmounts the Cancel button, so focus
+    // would fall to the body. Only recover it when the transfer stopped while
+    // this card was open: a card that mounts already stopped, or a dialog
+    // opened with a stale phase, must keep the focus it already has.
+    if (
       TRANSFER_RUNNING_PHASES.has(previous) &&
-        TRANSFER_STOPPED_PHASES.has(phase),
-    );
+      TRANSFER_STOPPED_PHASES.has(phase) &&
+      document.activeElement === document.body
+    ) {
+      actionRef.current?.focus();
+    }
   }, [phase]);
 
   if (phase === "idle" || phase === "ready") return null;
@@ -388,12 +396,28 @@ const ModelDownloadStatus = ({
   if (phase === "downloading" || phase === "verifying") {
     return <DownloadProgressStatus phase={phase} progress={progress} />;
   }
+  if (phase === "cancel-failed") {
+    // The transfer is still running, so its progress and Cancel button stay
+    // available. The failure belongs to the cancel, not to the download.
+    return (
+      <>
+        <Alert
+          severity="warning"
+          sx={{ mx: 2, mb: 1 }}
+          data-voice-activation-model-phase={phase}
+        >
+          <FormattedMessage defaultMessage="The speech model download could not be cancelled. It is still running." />
+        </Alert>
+        <DownloadProgressStatus phase="downloading" progress={progress} />
+      </>
+    );
+  }
   return (
     <DownloadPhaseAlert
       phase={phase}
       error={error}
       canDownload={canEnable}
-      recoverFocus={recoverFocus}
+      actionRef={actionRef}
       onDownload={onDownload}
     />
   );

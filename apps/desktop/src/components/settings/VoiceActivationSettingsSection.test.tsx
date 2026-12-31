@@ -76,6 +76,7 @@ import {
   clearVoiceActivationSamples,
   commitVoiceActivationSample,
   deleteVoiceActivationSample,
+  getVoiceActivationModelStatus,
   setVoiceActivationAudibleFeedback,
   setVoiceActivationEnabled,
   setVoiceActivationPhrases,
@@ -763,6 +764,73 @@ describe("VoiceActivationSettingsSection", () => {
         (button) => button.textContent === "Download",
       );
       expect(document.activeElement).toBe(action);
+    });
+
+    it("keeps progress and Cancel when the cancel is rejected", () => {
+      setRuntime({
+        modelPhase: "cancel-failed",
+        modelDownload: snapshot(),
+        modelError: "The speech model download could not be cancelled.",
+      });
+      openDialog();
+      const alert = document.querySelector(
+        '[data-voice-activation-model-phase="cancel-failed"]',
+      );
+      expect(alert?.textContent).toContain("could not be cancelled");
+      expect(alert?.textContent).not.toContain("could not be downloaded");
+      // The transfer is still running, so its progress and Cancel stay.
+      const progress = document.querySelector(
+        '[data-voice-activation-model-phase="downloading"]',
+      );
+      expect(progress?.textContent).toContain("42%");
+      const cancel = Array.from(
+        progress?.querySelectorAll("button") ?? [],
+      ).find((button) => button.textContent === "Cancel");
+      expect(cancel).toBeTruthy();
+    });
+
+    it("recovers focus when a rejected cancel later fails", () => {
+      setRuntime({ modelPhase: "cancel-failed", modelDownload: snapshot() });
+      openDialog();
+      (document.activeElement as HTMLElement | null)?.blur();
+      act(() =>
+        setRuntime({ modelPhase: "failed", modelError: "network down" }),
+      );
+      const block = document.querySelector(
+        '[data-voice-activation-model-phase="failed"]',
+      );
+      const action = Array.from(block?.querySelectorAll("button") ?? []).find(
+        (button) => button.textContent === "Retry",
+      );
+      expect(document.activeElement).toBe(action);
+    });
+
+    it("keeps the download prompt hidden while a transfer is running", async () => {
+      vi.mocked(getVoiceActivationModelStatus).mockResolvedValue({
+        downloaded: false,
+        valid: false,
+      });
+      setPrefs({ voiceActivationEnabled: true });
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
+      openDialog();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(document.body.textContent).not.toContain("is not downloaded");
+    });
+
+    it("offers the download once no transfer is running", async () => {
+      vi.mocked(getVoiceActivationModelStatus).mockResolvedValue({
+        downloaded: false,
+        valid: false,
+      });
+      setPrefs({ voiceActivationEnabled: true });
+      setRuntime({ modelPhase: "idle" });
+      openDialog();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(document.body.textContent).toContain("is not downloaded");
     });
 
     it("does not steal focus when a failed phase is already present on open", () => {

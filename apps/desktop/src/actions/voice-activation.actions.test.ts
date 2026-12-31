@@ -1207,7 +1207,9 @@ describe("setVoiceActivationEnabled turning off", () => {
     });
 
     await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
-    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("failed");
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe(
+      "cancel-failed",
+    );
     expect(getAppState().voiceActivationRuntime.modelError).toBeTruthy();
   });
 
@@ -1384,7 +1386,9 @@ describe("downloadVoiceActivationModel", () => {
 
     await cancelVoiceActivationModelDownload();
 
-    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("failed");
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe(
+      "cancel-failed",
+    );
     expect(getAppState().voiceActivationRuntime.modelError).toBeTruthy();
   });
 

@@ -92,14 +92,6 @@ type BulkTranscriptState = {
   pendingPersistence: HandleTranscriptResult["pendingPersistence"];
 };
 
-/**
- * Shown in the saved transcript when simulated typing failed partway through a
- * streamed take. The characters that landed are not typed again, so the field
- * can be missing the tail and the person needs to know to check it.
- */
-const STREAMED_TYPING_FAILED_WARNING =
-  "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.";
-
 export class DictationStrategy extends BaseStrategy {
   private streamedSegmentCount = 0;
   private streamedProcessedText = "";
@@ -635,8 +627,17 @@ export class DictationStrategy extends BaseStrategy {
       transcript: transcript,
       sanitizedTranscript,
       postProcessMetadata: {},
+      // Simulated typing failed partway through a streamed take. The characters
+      // that landed are not typed again, so the field can be missing the tail
+      // and the person needs to know to check it. Resolved here so the warning
+      // follows the active locale.
       postProcessWarnings: this.streamedTypingFailed
-        ? [STREAMED_TYPING_FAILED_WARNING]
+        ? [
+            getIntl().formatMessage({
+              defaultMessage:
+                "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.",
+            }),
+          ]
         : [],
       remoteStatus: null,
       remoteDeviceId: null,

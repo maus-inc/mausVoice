@@ -296,10 +296,11 @@ export const setVoiceActivationEnabled = async (
       runtimeState().modelPhase === "verifying"
     ) {
       await cancelVoiceActivationModelDownload();
-      // A rejected cancel leaves the transfer running and records "failed".
-      // Keep that outcome so a disable does not hide a transfer that is still
-      // running and a cancellation the user was never told failed.
-      cancelFailed = runtimeState().modelPhase === "failed";
+      // A rejected cancel leaves the transfer running and records
+      // "cancel-failed". Keep that outcome so a disable does not hide a
+      // transfer that is still running and a cancellation the user was never
+      // told failed.
+      cancelFailed = runtimeState().modelPhase === "cancel-failed";
     }
     // Stop the worker before writing the preference off. A failed stop then
     // leaves the saved state on, so the switch matches a worker that is still
@@ -529,8 +530,9 @@ export const downloadVoiceActivationModel = async (): Promise<boolean> => {
 /**
  * Cancels an active activation model download. The in-flight
  * `downloadVoiceActivationModel` resolves to null and records `cancelled`.
- * A cancel the sidecar rejects records `failed` instead, because the transfer
- * is still running.
+ * A cancel the sidecar rejects records `cancel-failed` instead, because the
+ * transfer is still running: the failure belongs to the cancel, not to the
+ * download.
  */
 export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
   const sidecar = getLocalTranscriptionSidecarManager();
@@ -548,7 +550,7 @@ export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
     // cancellation the user asked for, and let the next progress event restore
     // the live phase.
     updateRuntimeState({
-      modelPhase: "failed",
+      modelPhase: "cancel-failed",
       modelError: getIntl().formatMessage({
         defaultMessage: "The speech model download could not be cancelled.",
       }),

@@ -31,6 +31,7 @@ export type VoiceActivationModelPhase =
   | "verifying"
   | "ready"
   | "failed"
+  | "cancel-failed"
   | "cancelled";
 
 export type VoiceActivationRuntimeState = {
