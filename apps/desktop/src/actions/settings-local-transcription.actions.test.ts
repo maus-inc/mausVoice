@@ -824,9 +824,19 @@ describe("cancelLocalTranscriptionModelDownload", () => {
     await vi.waitFor(() =>
       expect(manager.downloadModel).toHaveBeenCalledTimes(1),
     );
+    report?.(downloadSnapshot("running", { progress: 0.2 }));
     await cancelLocalTranscriptionModelDownload("tiny");
-    report?.(downloadSnapshot("running", { progress: 0.42 }));
 
+    // The snapshot survives the refused cancel, so the next Download press
+    // still sees a transfer in progress instead of starting a second one.
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toBeDefined();
+    await downloadLocalTranscriptionModel("tiny");
+    expect(manager.downloadModel).toHaveBeenCalledTimes(1);
+
+    report?.(downloadSnapshot("running", { progress: 0.42 }));
     expect(
       getAppState().settings.aiTranscription.localModelManagement.modelDownloads
         .tiny,

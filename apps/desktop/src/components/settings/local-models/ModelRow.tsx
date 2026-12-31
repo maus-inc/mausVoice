@@ -208,6 +208,46 @@ const ModelFailureMessage = ({
   );
 
 /**
+ * The failure area under the row. It renders nothing when the failure has no
+ * text and no recovery to offer, which keeps an empty padded box off the row.
+ */
+const ModelFailureArea = ({
+  presentation,
+  failure,
+  id,
+  open,
+  actionContext,
+}: {
+  presentation: LocalModelPresentation;
+  failure: { message: string | null } | null;
+  id: string;
+  open: boolean;
+  actionContext: ActionContext;
+}) => {
+  if (!failure) {
+    return null;
+  }
+  const recovery =
+    presentation.kind === "validation-failed" &&
+    !presentation.runtimeUnavailable ? (
+      <RecoverableDownload {...actionContext} />
+    ) : null;
+  if (!failure.message && !recovery) {
+    return null;
+  }
+  return (
+    <Box sx={{ color: "text.secondary", pl: 6 }}>
+      <ModelFailureMessage
+        message={failure.message}
+        id={id}
+        open={open}
+        recovery={recovery}
+      />
+    </Box>
+  );
+};
+
+/**
  * The one line that stands where the file size stands: the transfer and install
  * state of a row. A row prints either its size or its state, never both, which
  * is what keeps the right column one width in every state.
@@ -1048,11 +1088,6 @@ export const ModelRow = ({
     onDelete,
     intl,
   };
-  const recovery =
-    presentation.kind === "validation-failed" &&
-    !presentation.runtimeUnavailable ? (
-      <RecoverableDownload {...actionContext} />
-    ) : null;
 
   return (
     <Box
@@ -1073,16 +1108,13 @@ export const ModelRow = ({
         onSelect={onSelect}
         actions={renderActions(actionContext)}
       />
-      {failure && (failure.message || recovery) ? (
-        <Box sx={{ color: "text.secondary", pl: 6 }}>
-          <ModelFailureMessage
-            message={failure.message}
-            id={detailsId}
-            open={failureOpen}
-            recovery={recovery}
-          />
-        </Box>
-      ) : null}
+      <ModelFailureArea
+        presentation={presentation}
+        failure={failure}
+        id={detailsId}
+        open={failureOpen}
+        actionContext={actionContext}
+      />
     </Box>
   );
 };

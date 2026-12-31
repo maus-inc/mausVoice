@@ -474,6 +474,7 @@ const applyTransferControl = async (
 
   const sidecarManager = getLocalTranscriptionSidecarManager();
   const preferGpu = getPreferGpu(state);
+  let cancelled = false;
 
   try {
     if (control === "pause") {
@@ -498,6 +499,7 @@ const applyTransferControl = async (
     activeDownloadAttempts.delete(model);
     try {
       await sidecarManager.cancelModelDownload({ model, preferGpu });
+      cancelled = true;
     } catch (error) {
       if (attempt !== undefined) {
         activeDownloadAttempts.set(model, attempt);
@@ -510,10 +512,15 @@ const applyTransferControl = async (
     );
   } finally {
     if (control === "cancel") {
-      produceAppState((draft) => {
-        delete draft.settings.aiTranscription.localModelManagement
-          .modelDownloads[model];
-      });
+      // A refused cancel leaves the transfer running, so its snapshot has to
+      // survive. Clearing it here would let the next Download press start a
+      // second attempt over the transfer that never stopped.
+      if (cancelled) {
+        produceAppState((draft) => {
+          delete draft.settings.aiTranscription.localModelManagement
+            .modelDownloads[model];
+        });
+      }
       await refreshLocalTranscriptionModelStatuses({ showErrors: false });
     }
   }
