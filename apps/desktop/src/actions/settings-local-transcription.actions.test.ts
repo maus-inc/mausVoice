@@ -807,6 +807,36 @@ describe("cancelLocalTranscriptionModelDownload", () => {
     ).toMatchObject({ status: "failed", error: "network down" });
   });
 
+  it("keeps the running transfer alive when the backend refuses the cancel", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
+    manager.cancelModelDownload.mockRejectedValue(new Error("sidecar busy"));
+    let report: ((snapshot: unknown) => void) | undefined;
+    manager.downloadModel.mockImplementation(
+      ({ onProgress }: { onProgress: (snapshot: unknown) => void }) =>
+        new Promise(() => {
+          report = onProgress;
+        }),
+    );
+
+    const download = downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(1),
+    );
+    await cancelLocalTranscriptionModelDownload("tiny");
+    report?.(downloadSnapshot("running", { progress: 0.42 }));
+
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toMatchObject({ progress: 0.42 });
+    expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalledWith(
+      expect.stringContaining("sidecar busy"),
+    );
+    void download;
+  });
+
   it("ignores a progress report from a transfer the user already cancelled", async () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
     manager.listModelStatuses.mockResolvedValue(statusMap({}));

@@ -565,6 +565,76 @@ describe("LocalModelManager", () => {
     expect(mocks.download).toHaveBeenCalledWith("tiny");
   });
 
+  it("scans again when a status map lands while the first scan is running", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        tiny: status("tiny", {
+          downloaded: false,
+          checked: false,
+          valid: false,
+        }),
+      },
+    });
+    const arriving = ["base", "small"] as const;
+    mocks.fallback.mockImplementation(async () => {
+      const call = mocks.fallback.mock.calls.length;
+      const model = arriving[call - 1];
+      if (!model) {
+        return;
+      }
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.localModelManagement.modelStatuses[
+          model
+        ] = status(model, {
+          downloaded: false,
+          checked: false,
+          valid: false,
+        }) as never;
+      });
+    });
+    ({ container, root } = await renderManager());
+
+    // A read that lands during the second scan still buys a third, which the
+    // fixed two-pass loop dropped.
+    await vi.waitFor(() => expect(mocks.fallback).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.fallback).toHaveBeenCalledTimes(3);
+  });
+
+  it("offers the retry on a model that will not load with no error text", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        tiny: status("tiny", {
+          downloaded: true,
+          checked: true,
+          valid: false,
+          validationError: null,
+        }),
+      },
+    });
+    ({ container, root } = await renderManager());
+
+    expect(buttonLabelled(container, "Delete Whisper Tiny")).toBeDefined();
+    const retry = buttonWithText(container, "Download again");
+    expect(retry).toBeDefined();
+    // With no text to disclose there is no Details toggle, so the retry has to
+    // sit outside the collapse or nothing could ever reveal it.
+    expect(retry?.closest(".MuiCollapse-root")).toBeNull();
+
+    await act(async () => {
+      retry?.click();
+    });
+    expect(mocks.download).toHaveBeenCalledWith("tiny");
+  });
+
   it("deletes an installed model from its own row", async () => {
     await act(async () => {
       root.unmount();

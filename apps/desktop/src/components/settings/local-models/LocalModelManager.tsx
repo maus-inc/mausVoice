@@ -77,41 +77,62 @@ const resolveDeviceSelectValue = (
  * mid-scan from starting a second one on top of it. That guard used to drop the
  * arriving read instead of deferring it, which left a machine with no usable
  * model and nothing scheduled to look again. A read that lands mid-scan now
- * buys one more scan after the first one finishes.
+ * marks a rescan, and the loop repeats until the map it scanned is the map the
+ * last read returned. The comparison is over the three facts the scan reads,
+ * not the object, because a refresh that changes nothing would otherwise keep
+ * the loop going.
  */
+const fallbackScanSignature = (
+  statuses: LocalTranscriptionModelStatusMap,
+): string =>
+  Object.values(statuses)
+    .map((status) =>
+      status
+        ? `${Number(status.downloaded)}${Number(status.valid)}${Number(status.checked)}`
+        : "-",
+    )
+    .join("");
+
 const useValidModelFallback = (
   selectable: boolean,
   statusesLoaded: boolean,
   statuses: LocalTranscriptionModelStatusMap,
 ): void => {
   const scanInFlight = useRef(false);
+  const rescanPending = useRef(false);
   const latest = useRef({ selectable, statusesLoaded, statuses });
   latest.current = { selectable, statusesLoaded, statuses };
 
   useEffect(() => {
-    if (!statusesLoaded || selectable || scanInFlight.current) {
+    if (!statusesLoaded || selectable) {
       return;
     }
+    if (scanInFlight.current) {
+      rescanPending.current = true;
+      return;
+    }
+    scanInFlight.current = true;
     void (async () => {
-      let scanned = statuses;
-      for (let pass = 0; pass < 2; pass += 1) {
-        scanInFlight.current = true;
-        try {
-          await selectValidLocalTranscriptionFallbackModel();
-        } catch (error) {
-          console.error("Local transcription model fallback failed", error);
-        } finally {
-          scanInFlight.current = false;
+      let scanned = fallbackScanSignature(statuses);
+      try {
+        for (;;) {
+          rescanPending.current = false;
+          try {
+            await selectValidLocalTranscriptionFallbackModel();
+          } catch (error) {
+            console.error("Local transcription model fallback failed", error);
+          }
+          if (!rescanPending.current || latest.current.selectable) {
+            return;
+          }
+          const next = fallbackScanSignature(latest.current.statuses);
+          if (next === scanned) {
+            return;
+          }
+          scanned = next;
         }
-        const next = latest.current;
-        if (
-          next.selectable ||
-          !next.statusesLoaded ||
-          next.statuses === scanned
-        ) {
-          return;
-        }
-        scanned = next.statuses;
+      } finally {
+        scanInFlight.current = false;
       }
     })();
   }, [selectable, statusesLoaded, statuses]);

@@ -175,32 +175,37 @@ const ModelFailureMessage = ({
   open,
   recovery,
 }: {
-  message: string;
+  message: string | null;
   id: string;
   open: boolean;
   recovery: React.ReactNode;
-}) => (
-  <Collapse in={open}>
-    <Box>
-      <Typography
-        id={id}
-        component="pre"
-        variant="caption"
-        sx={{
-          m: 0,
-          maxHeight: 120,
-          overflow: "auto",
-          whiteSpace: "pre-wrap",
-          overflowWrap: "anywhere",
-          color: "text.secondary",
-        }}
-      >
-        {message}
-      </Typography>
-      {recovery}
-    </Box>
-  </Collapse>
-);
+}) =>
+  message ? (
+    <Collapse in={open}>
+      <Box>
+        <Typography
+          id={id}
+          component="pre"
+          variant="caption"
+          sx={{
+            m: 0,
+            maxHeight: 120,
+            overflow: "auto",
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+            color: "text.secondary",
+          }}
+        >
+          {message}
+        </Typography>
+        {recovery}
+      </Box>
+    </Collapse>
+  ) : (
+    // Nothing to disclose, so the recovery stands on its own rather than
+    // waiting behind a Details toggle that has no text to open.
+    <Box>{recovery}</Box>
+  );
 
 /**
  * The one line that stands where the file size stands: the transfer and install
@@ -272,14 +277,19 @@ const renderDownloadLabel = (
   return <FormattedMessage defaultMessage="Download" />;
 };
 
-const failureMessage = (
+/**
+ * The failure a row carries, whether or not the backend recorded a reason. The
+ * recovery lives with it, so a model that will not load with no error text
+ * still offers the re-download that can replace it.
+ */
+const failureDetail = (
   presentation: LocalModelPresentation,
-): string | null => {
+): { message: string | null } | null => {
   if (presentation.kind === "download-failed") {
-    return presentation.message;
+    return { message: presentation.message };
   }
   if (presentation.kind === "validation-failed") {
-    return presentation.message;
+    return { message: presentation.message };
   }
   return null;
 };
@@ -941,8 +951,8 @@ const ModelRowContent = ({
   const intl = useIntl();
   const { selectable, selected } = rowFlags(presentation);
   const name = intl.formatMessage(entry.name);
-  const failure = failureMessage(presentation);
-  const showFailureToggle = Boolean(failure) && !selectable;
+  const failure = failureDetail(presentation);
+  const showFailureToggle = Boolean(failure?.message) && !selectable;
   const note = fitNote(fit);
   const noteText = note ? intl.formatMessage(note) : null;
 
@@ -1026,6 +1036,7 @@ export const ModelRow = ({
   const intl = useIntl();
   const detailsId = useId();
   const [failureOpen, setFailureOpen] = useState(false);
+  const failure = failureDetail(presentation);
   const { emphasised, busy } = rowFlags(presentation);
   const actionContext: ActionContext = {
     entry,
@@ -1057,10 +1068,10 @@ export const ModelRow = ({
         onSelect={onSelect}
         actions={renderActions(actionContext)}
       />
-      {failureMessage(presentation) && (
+      {failure && (
         <Box sx={{ color: "text.secondary", pl: 6 }}>
           <ModelFailureMessage
-            message={failureMessage(presentation) ?? ""}
+            message={failure.message}
             id={detailsId}
             open={failureOpen}
             recovery={

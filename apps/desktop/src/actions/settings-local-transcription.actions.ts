@@ -491,9 +491,19 @@ const applyTransferControl = async (
     // Ownership has to end before the request leaves: a progress or failure
     // snapshot that lands while the cancel is in flight would otherwise still
     // be applied, so a cancelled transfer could record a failure or revive its
-    // own progress bar.
+    // own progress bar. A cancel the backend refuses hands ownership back,
+    // because that transfer is still running and its reports, its completion
+    // and the status refresh they trigger must keep landing.
+    const attempt = activeDownloadAttempts.get(model);
     activeDownloadAttempts.delete(model);
-    await sidecarManager.cancelModelDownload({ model, preferGpu });
+    try {
+      await sidecarManager.cancelModelDownload({ model, preferGpu });
+    } catch (error) {
+      if (attempt !== undefined) {
+        activeDownloadAttempts.set(model, attempt);
+      }
+      throw error;
+    }
   } catch (error) {
     showErrorSnackbar(
       `Unable to ${control} download for '${model}': ${toErrorMessage(error)}`,
