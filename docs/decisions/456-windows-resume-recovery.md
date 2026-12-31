@@ -270,9 +270,22 @@ wrong thing. Each one changed the code.
   timer armed for a listener that was gone. The loop now retires the generation of a
   connection that did not prove itself, and leaves a proven connection's id alone.
 - A replaced pill cannot deliver events. The stdout reader dispatched every parsed line,
-  and only the end-of-stream path compared generations. Admission now happens under the
-  child lock that `install_child` takes before it advances the generation, so a stale
-  reader's click is dropped instead of reaching the main window.
+  and only the end-of-stream path compared generations. Admission was first added under the
+  child lock that `install_child` takes before it advances the generation, which stopped a
+  stale reader's click reaching the main window while that lock was held. The boundary below
+  closes the window it left open.
+- Admission and dispatch are one boundary. Checking the generation under the child lock
+  and dispatching after releasing it leaves a window where a line already admitted lands
+  on the window after the replacement installed. The reader now runs the check and the
+  emit inside `with_admitted_event`, which holds a gate that `install_child` takes before
+  it advances the generation. A replacement waits for an admitted event to finish, and the
+  gate is separate from the child lock because the emit must not hold it.
+- A replacement that stopped during the handoff fails the step. The child can report ready
+  and exit before `settle_ready` runs, and settling `Ready` on it leaves the renderer on a
+  native pill that is gone until the next resume. The restart now asks
+  `replacement_survived_handoff` first and settles `StoppedAfterReady` when the answer is
+  no. `child_exited` remembers the generation it observed, because `try_wait` reaps once
+  and a second call on a reaped child would report it as running.
 - The resume-log checker rejected a valid episode. It allowed two keyboard attempts where
   the coordinator allows one attempt plus `MAX_KEYBOARD_RECHECKS` re-checks, which is
   three. The guard now allows three, and its message names the real limit.

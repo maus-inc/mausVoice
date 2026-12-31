@@ -420,6 +420,49 @@ test("an unsupported option fails instead of being ignored", () => {
   );
   assert.match(documented, /resume log ok/);
 
+  // An empty value is not a count. `Number("")` is zero, so without the blank
+  // check this would quietly accept a log that holds no episode at all.
+  for (const blank of ["", "   "]) {
+    const empty = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL("../verify/check-resume-log.mjs", import.meta.url),
+        ),
+        "--expect-episodes",
+        blank,
+        logPath,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(
+      empty.status,
+      2,
+      `an empty count (${JSON.stringify(blank)}) is a usage error`,
+    );
+    assert.match(empty.stderr, /--expect-episodes needs a whole number/);
+  }
+
+  const zero = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../verify/check-resume-log.mjs", import.meta.url)),
+      "--expect-episodes",
+      "0",
+      logPath,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(
+    zero.status,
+    1,
+    "an explicit zero still runs the check and fails the one-episode log",
+  );
+  assert.match(
+    zero.stdout,
+    /episode-count: 1 episodes ran, and the scenario expects 0/,
+  );
+
   rmSync(dir, { recursive: true, force: true });
 });
 

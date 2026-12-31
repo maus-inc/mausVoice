@@ -42,6 +42,8 @@ pub enum PillFailure {
     ReadyTimeout(Duration),
     /// The child closed its output without reporting ready.
     ReaderEnded,
+    /// The child reported ready and then stopped before the handoff settled.
+    StoppedAfterReady,
     /// A pill process was already managed, so this attempt was rejected.
     AlreadyManaged,
     /// The app exited while the pill was still starting, so the child was
@@ -70,6 +72,9 @@ impl std::fmt::Display for PillFailure {
                     formatter,
                     "the pill closed its output before reporting ready"
                 )
+            }
+            Self::StoppedAfterReady => {
+                write!(formatter, "the pill stopped as soon as it reported ready")
             }
             Self::AlreadyManaged => write!(formatter, "another pill process is already managed"),
             Self::Cancelled => write!(formatter, "the app exited while the pill was starting"),
@@ -106,6 +111,16 @@ pub struct PillProcess {
     // is below the one now current, so it cannot mark a live child dead however
     // the two operations interleave.
     stopped_generation: AtomicU64,
+    // The newest generation observed to have exited, or zero. `try_wait` reaps
+    // the child, and a second `try_wait` on a reaped child reports "still
+    // running", so the observation is remembered rather than derived again.
+    exited_generation: AtomicU64,
+    // Serialises an admitted event's dispatch against a replacement. Separate
+    // from `_child` because dispatch emits to the window and must not hold the
+    // child lock, and because `install_child` has to wait for a dispatch that
+    // already passed its generation check instead of letting it land on the
+    // replacement.
+    dispatch_gate: Mutex<()>,
 }
 
 /// Monotonic sequence number for phase messages. A rapid loading -> idle
@@ -132,6 +147,8 @@ impl PillProcess {
             stdin: Mutex::new(Some(stdin)),
             generation: AtomicU64::new(FIRST_GENERATION),
             stopped_generation: AtomicU64::new(NO_READER_STOPPED),
+            exited_generation: AtomicU64::new(NO_READER_STOPPED),
+            dispatch_gate: Mutex::new(()),
         }
     }
 
@@ -148,13 +165,24 @@ impl PillProcess {
     /// The reader notices a dead child through end of stream, which can lag the
     /// exit itself, so a restart decides from the child as well as from the flag.
     fn child_exited(&self) -> bool {
+        let generation = self.generation.load(Ordering::Acquire);
+        if self.exited_generation.load(Ordering::Acquire) >= generation {
+            return true;
+        }
         let mut child = self
             ._child
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // A query that fails says nothing about the child's lifetime, so it
         // counts as alive; the reader's flag covers that case instead.
-        matches!(child.try_wait(), Ok(Some(_)))
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            // Reaping is once. Remembering the generation keeps the answer stable
+            // for the next caller, which would otherwise be told the collected
+            // child is still running.
+            self.exited_generation.store(generation, Ordering::Release);
+            return true;
+        }
+        false
     }
 
     /// Install a live child and the pipe to it, replacing the generation whose
@@ -169,6 +197,15 @@ impl PillProcess {
         // the check just before a replacement installs and then withdraw erases the
         // live child declared.
         let generation = {
+            // Taken before the child lock, and the only place that takes both, so
+            // no path can hold `_child` while waiting for the gate. A reader that
+            // already passed its generation check and is dispatching holds the
+            // gate, so this waits for that dispatch rather than letting a click on
+            // the retired pill land after the replacement is on screen.
+            let _gate = self
+                .dispatch_gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut slot = self
                 ._child
                 .lock()
@@ -194,19 +231,27 @@ impl PillProcess {
         generation
     }
 
-    /// Whether an event parsed by the reader for `generation` may still be
-    /// dispatched.
+    /// Dispatches one event parsed by the reader for `generation`, and answers
+    /// whether it was dispatched.
     ///
-    /// Taken under the child lock that [`Self::install_child`] holds while it
-    /// advances the generation, so an event cannot pass the check just before a
-    /// replacement installs. A retired reader's events are dropped: a click from
-    /// the child that was replaced is not a click on the pill on screen.
-    pub(crate) fn admits_event(&self, generation: u64) -> bool {
-        let _guard = self
-            ._child
+    /// The generation check and the dispatch happen under one gate, which
+    /// [`Self::install_child`] takes before it advances the generation. A retired
+    /// reader's events are dropped: a click from the child that was replaced is
+    /// not a click on the pill on screen, and checking the generation without
+    /// holding the gate leaves room for an admitted click to land after the
+    /// replacement installed. A replacement waits for an admitted event to finish
+    /// dispatching, and the gate is released before the reader parses the next
+    /// line, so a slow dispatch delays only its own replacement.
+    pub(crate) fn with_admitted_event(&self, generation: u64, dispatch: impl FnOnce()) -> bool {
+        let _gate = self
+            .dispatch_gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.generation.load(Ordering::Acquire) == generation
+        if self.generation.load(Ordering::Acquire) != generation {
+            return false;
+        }
+        dispatch();
+        true
     }
 
     /// Records that the reader for `generation` reached EOF, if that is still the
@@ -998,6 +1043,21 @@ pub fn restart_pill_after_resume(
     let restart = spawn_and_install_restart(app, pill_path, &startup, &pill);
     match restart {
         Ok(timing) => {
+            // A replacement that reported ready and then exited can beat this
+            // handoff. Settling `Ready` on it would leave the renderer on a native
+            // pill that is gone, and the renderer only drops its cached answer
+            // when this fails, so the step fails here instead. A child that exits
+            // after this check walks the Ready-then-exit path the next resume
+            // repairs.
+            if !replacement_survived_handoff(&pill) {
+                let failure = PillFailure::StoppedAfterReady;
+                startup.settle_unavailable(failure.clone());
+                log::error!(
+                    "The native pill stopped during its restart handoff ({failure}); \
+                     reviews open in the composer window from now on"
+                );
+                return Err(failure.to_string());
+            }
             startup.settle_ready(app);
             log::info!(
                 "Native pill overlay restarted after its process exited (spawned in {:.1}s, \
@@ -1018,6 +1078,15 @@ pub fn restart_pill_after_resume(
     }
 }
 
+/// Whether the replacement installed by a restart is still running.
+///
+/// The reader records its own end of stream, which can lag the exit, so both
+/// answers count as stopped: a replacement that reported ready and exited before
+/// this check is as gone as one whose reader already returned.
+fn replacement_survived_handoff(pill: &PillProcess) -> bool {
+    !pill.reader_stopped() && !pill.child_exited()
+}
+
 /// The bodies of a restart, kept apart so the caller owns the phase transitions.
 fn spawn_and_install_restart(
     app: &tauri::AppHandle,
@@ -1026,8 +1095,7 @@ fn spawn_and_install_restart(
     pill: &Arc<PillProcess>,
 ) -> Result<PillSpawnTiming, PillFailure> {
     if pill.generation.load(Ordering::Acquire) > FIRST_GENERATION
-        && !pill.reader_stopped()
-        && !pill.child_exited()
+        && replacement_survived_handoff(pill)
     {
         return Err(PillFailure::SpawnFailed(
             "the running pill process was not replaced".to_string(),
@@ -1613,12 +1681,15 @@ fn start_stdout_reader(
                     // would act on a pill that is no longer on screen. With no
                     // handle installed there is nothing that could have replaced
                     // it, so the event stands.
-                    let admitted = app
-                        .try_state::<std::sync::Arc<PillProcess>>()
-                        .is_none_or(|pill| pill.admits_event(generation));
-                    if admitted {
-                        dispatch_pill_event(&app, event);
-                    } else {
+                    let dispatched = match app.try_state::<std::sync::Arc<PillProcess>>() {
+                        Some(pill) => pill
+                            .with_admitted_event(generation, || dispatch_pill_event(&app, event)),
+                        None => {
+                            dispatch_pill_event(&app, event);
+                            true
+                        }
+                    };
+                    if !dispatched {
                         log::debug!(
                             "Pill overlay dropped an event from the replaced generation {generation}"
                         );
@@ -2976,6 +3047,8 @@ mod pill_publish_tests {
             stdin: Mutex::new(Some(stdin)),
             generation: std::sync::atomic::AtomicU64::new(1),
             stopped_generation: std::sync::atomic::AtomicU64::new(1),
+            exited_generation: std::sync::atomic::AtomicU64::new(0),
+            dispatch_gate: Mutex::new(()),
         }))
     }
 
@@ -3052,6 +3125,8 @@ mod pill_publish_tests {
             stdin: Mutex::new(Some(stdin)),
             generation: std::sync::atomic::AtomicU64::new(1),
             stopped_generation: std::sync::atomic::AtomicU64::new(0),
+            exited_generation: std::sync::atomic::AtomicU64::new(0),
+            dispatch_gate: Mutex::new(()),
         }))
     }
 
@@ -3113,24 +3188,155 @@ mod pill_publish_tests {
 
     #[test]
     fn a_replaced_generation_does_not_admit_events() {
+        use std::sync::atomic::Ordering;
         let _turn = crate::pill_position::take_latch();
         let process = pill_process();
         let current = process
             .0
             .generation
             .load(std::sync::atomic::Ordering::Acquire);
+        let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let flag = std::sync::Arc::clone(&ran);
         assert!(
-            process.0.admits_event(current),
+            process
+                .0
+                .with_admitted_event(current, move || flag.store(true, Ordering::SeqCst)),
             "the installed child's own reader dispatches its events"
         );
+        assert!(ran.swap(false, Ordering::SeqCst));
 
         let (child, stdin) = idle_child();
         let replacement = process.0.install_child(child, stdin);
+
+        let flag = std::sync::Arc::clone(&ran);
         assert!(
-            !process.0.admits_event(current),
+            !process
+                .0
+                .with_admitted_event(current, move || flag.store(true, Ordering::SeqCst)),
             "the replaced child's reader must not deliver a click the user did not make on it"
         );
-        assert!(process.0.admits_event(replacement));
+        assert!(
+            !ran.load(Ordering::SeqCst),
+            "a refused event must not reach the window at all"
+        );
+
+        let flag = std::sync::Arc::clone(&ran);
+        assert!(
+            process
+                .0
+                .with_admitted_event(replacement, move || flag.store(true, Ordering::SeqCst)),
+            "the installed child's reader still dispatches"
+        );
+        assert!(ran.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_replacement_waits_for_an_admitted_event_to_finish_dispatching() {
+        let _turn = crate::pill_position::take_latch();
+        let process = std::sync::Arc::new(pill_process());
+        let current = process
+            .0
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+
+        let reader = {
+            let process = std::sync::Arc::clone(&process);
+            std::thread::spawn(move || {
+                process.0.with_admitted_event(current, || {
+                    entered_tx.send(()).expect("the test waits for this");
+                    release_rx.recv().expect("the test releases this");
+                })
+            })
+        };
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the admitted event starts dispatching");
+
+        let (installed_tx, installed_rx) = std::sync::mpsc::channel();
+        let installer = {
+            let process = std::sync::Arc::clone(&process);
+            std::thread::spawn(move || {
+                let (child, stdin) = idle_child();
+                let generation = process.0.install_child(child, stdin);
+                installed_tx.send(generation).expect("the test reads this");
+            })
+        };
+
+        assert!(
+            installed_rx
+                .recv_timeout(Duration::from_millis(250))
+                .is_err(),
+            "the replacement must wait while the admitted event is dispatching"
+        );
+        release_tx.send(()).expect("the reader is waiting for this");
+        assert!(
+            installed_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the replacement installs once the dispatch returns"
+        );
+        assert!(
+            reader.join().expect("the reader thread finishes"),
+            "the admitted event was dispatched rather than dropped"
+        );
+        installer.join().expect("the installer thread finishes");
+    }
+
+    #[test]
+    fn a_replacement_that_stopped_before_the_handoff_does_not_survive_it() {
+        let _turn = crate::pill_position::take_latch();
+        let live = pill_process();
+        assert!(
+            super::replacement_survived_handoff(&live.0),
+            "a live replacement survives the handoff"
+        );
+
+        let stopped_reader = pill_process();
+        let generation = stopped_reader
+            .0
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        assert!(stopped_reader.0.record_reader_stop(generation));
+        assert!(
+            !super::replacement_survived_handoff(&stopped_reader.0),
+            "a replacement whose reader ended fails the handoff"
+        );
+
+        // Spawned and left unreaped, which is how an exit looks to `try_wait`
+        // before anything collects it.
+        let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+        if cfg!(windows) {
+            command.args(["/C", "exit 0"]);
+        } else {
+            command.args(["-c", "exit 0"]);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut exited = command.spawn().expect("spawn a child that exits");
+        let stdin = exited.stdin.take().expect("piped stdin");
+        let exited_process = pill_process();
+        exited_process.0.install_child(exited, stdin);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while super::replacement_survived_handoff(&exited_process.0)
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !super::replacement_survived_handoff(&exited_process.0),
+            "a replacement that exited fails the handoff even with no reader"
+        );
+        assert!(
+            !super::replacement_survived_handoff(&exited_process.0),
+            "the answer stays put after the exit is collected once"
+        );
+        assert!(
+            exited_process.0.child_exited(),
+            "the exit is remembered rather than derived from a reaped child"
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -3249,6 +3455,8 @@ mod pill_publish_tests {
             stdin: Mutex::new(Some(stdin)),
             generation: std::sync::atomic::AtomicU64::new(1),
             stopped_generation: std::sync::atomic::AtomicU64::new(0),
+            exited_generation: std::sync::atomic::AtomicU64::new(0),
+            dispatch_gate: Mutex::new(()),
         }));
         let level = r#"{"type":"levels","levels":[0.5]}"#;
         let phase = r#"{"type":"phase","phase":"idle"}"#;
@@ -3443,6 +3651,8 @@ mod pill_startup_tests {
             stdin: Mutex::new(Some(stdin)),
             generation: AtomicU64::new(1),
             stopped_generation: AtomicU64::new(0),
+            exited_generation: AtomicU64::new(0),
+            dispatch_gate: std::sync::Mutex::new(()),
         });
         (process, echo)
     }
@@ -4134,6 +4344,8 @@ mod pill_startup_state_tests {
             } else {
                 1
             }),
+            exited_generation: std::sync::atomic::AtomicU64::new(0),
+            dispatch_gate: std::sync::Mutex::new(()),
         })
     }
 
@@ -4156,6 +4368,8 @@ mod pill_startup_state_tests {
             } else {
                 1
             }),
+            exited_generation: std::sync::atomic::AtomicU64::new(0),
+            dispatch_gate: std::sync::Mutex::new(()),
         })
     }
 

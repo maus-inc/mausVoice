@@ -552,7 +552,14 @@ const parseArgs = (args) => {
 
   if (expectAt === -1) return { path, options, asJson };
 
-  const value = Number(args[expectAt + 1]);
+  // `Number("")` and `Number("  ")` are both zero, so a blank value would read
+  // as an explicit zero and accept a log with no episodes. Only a written digit
+  // counts as the count.
+  const raw = args[expectAt + 1];
+  if (typeof raw !== "string" || raw.trim() === "") {
+    return { error: "--expect-episodes needs a whole number" };
+  }
+  const value = Number(raw);
   if (!Number.isInteger(value) || value < 0) {
     return { error: "--expect-episodes needs a whole number" };
   }
