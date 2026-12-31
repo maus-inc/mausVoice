@@ -929,6 +929,7 @@ describe("postProcessFinalizedTranscript", () => {
       droppedChars?: number;
       postProcessMetadata?: PostProcessMetadata;
       editFailed?: boolean;
+      warnings?: string[];
     } = {},
   ) => {
     const order: string[] = [];
@@ -949,7 +950,7 @@ describe("postProcessFinalizedTranscript", () => {
             ? { postProcessEditFailed: true }
             : undefined),
         },
-        postProcessWarnings: [],
+        postProcessWarnings: options.warnings ?? [],
         remoteStatus: null,
         remoteDeviceId: null,
       });
@@ -1186,6 +1187,25 @@ describe("postProcessFinalizedTranscript", () => {
           "Styling failed because the provider request or usage limit was reached. The app did not insert the transcript or save it in History.",
         toastType: "error",
         action: undefined,
+      }),
+    );
+  });
+
+  it("shows a delivery warning even when History is missed", async () => {
+    const { input, showToast } = buildInput({
+      storeRejects: true,
+      warnings: [
+        "Some dictated text did not reach the focused field because the paste was blocked.",
+      ],
+    });
+
+    await expect(runPipeline(input)).resolves.toBeDefined();
+
+    expect(showToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          "Some dictated text did not reach the focused field because the paste was blocked.",
+        toastType: "error",
       }),
     );
   });

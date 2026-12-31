@@ -1419,6 +1419,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "Snoozed until {time} ({minutes, plural, one {# min left} other {# min left}}).",
   "software_update": "Software update",
   "some_app_icon_assets_could_not_be_copied": "Some app icon assets could not be copied.",
+  "some_dictated_text_did_not_reach_the_focused_field_because_t": "Some dictated text did not reach the focused field because the paste was blocked.",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.",
   "some_items_need_attention": "Some items need attention",
   "some_local_transcription_model_files_could_not_be_copied": "Some local transcription model files could not be copied.",

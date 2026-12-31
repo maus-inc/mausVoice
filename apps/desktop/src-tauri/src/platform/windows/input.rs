@@ -475,7 +475,12 @@ fn send_right_click() -> bool {
         let down_sent = SendInput(&[down], mem::size_of::<INPUT>() as i32) == 1;
         thread::sleep(Duration::from_millis(10));
         let up_sent = SendInput(&[up], mem::size_of::<INPUT>() as i32) == 1;
-        down_sent && up_sent
+        // A console host pastes on the button down, so a failed button up must
+        // not read as a paste that never happened.
+        ComboOutcome {
+            activated: down_sent,
+            released: up_sent,
+        }
     }
 }
 
@@ -486,10 +491,6 @@ fn send_right_click() -> bool {
 struct ComboOutcome {
     activated: bool,
     released: bool,
-}
-
-fn send_key_combo(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> ComboOutcome {
-    send_key_combo_with(modifiers, key, send_input)
 }
 
 /// Presses a modifier combo and releases it in reverse order.
@@ -530,9 +531,20 @@ fn send_key_combo_with(
 }
 
 fn send_paste_keys(keybind: Option<&str>) -> Result<(), PasteFailure> {
+    send_paste_keys_with(keybind, is_console_window(), send_right_click, send_input)
+}
+
+/// Sends the paste gesture with the console right-click and the key sender
+/// injected, so the gesture choice and its accounting are testable without
+/// touching the real input queue.
+fn send_paste_keys_with(
+    keybind: Option<&str>,
+    is_console: bool,
+    right_click: impl FnOnce() -> ComboOutcome,
+    send: impl FnMut(&INPUT) -> bool,
+) -> Result<(), PasteFailure> {
     use crate::platform::paste_keybind::{parse_paste_keystroke, PasteKeystroke};
 
-    let is_console = is_console_window();
     let gesture = parse_paste_keystroke(keybind);
     // The console branch swaps Ctrl+V for a right-click, so the label and the
     // failure both name what was actually sent rather than the keystroke the
@@ -545,14 +557,11 @@ fn send_paste_keys(keybind: Option<&str>) -> Result<(), PasteFailure> {
     let outcome = match gesture {
         PasteKeystroke::CtrlV if is_console => {
             log::info!("detected console window, using right-click to paste");
-            ComboOutcome {
-                activated: send_right_click(),
-                released: true,
-            }
+            right_click()
         }
-        PasteKeystroke::CtrlV => send_key_combo(&[VK_CONTROL], VK_V),
-        PasteKeystroke::CtrlShiftV => send_key_combo(&[VK_CONTROL, VK_SHIFT], VK_V),
-        PasteKeystroke::ShiftInsert => send_key_combo(&[VK_SHIFT], VK_INSERT),
+        PasteKeystroke::CtrlV => send_key_combo_with(&[VK_CONTROL], VK_V, send),
+        PasteKeystroke::CtrlShiftV => send_key_combo_with(&[VK_CONTROL, VK_SHIFT], VK_V, send),
+        PasteKeystroke::ShiftInsert => send_key_combo_with(&[VK_SHIFT], VK_INSERT, send),
     };
     paste_outcome(label, outcome)
 }
@@ -695,5 +704,40 @@ mod injection_tests {
             paste_outcome("Ctrl+V", outcome),
             Err(PasteFailure::Injection(_))
         ));
+    }
+
+    #[test]
+    fn a_console_paste_survives_a_failed_button_release() {
+        // The console host pastes on the button down, so a failed button up
+        // must not make the paste eligible for replay.
+        let result = send_paste_keys_with(
+            None,
+            true,
+            || ComboOutcome {
+                activated: true,
+                released: false,
+            },
+            |_| panic!("the console branch must not press the key combo"),
+        );
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn a_console_paste_that_never_pressed_is_an_injection_failure() {
+        let result = send_paste_keys_with(
+            None,
+            true,
+            || ComboOutcome {
+                activated: false,
+                released: true,
+            },
+            |_| panic!("the console branch must not press the key combo"),
+        );
+        let message = match result {
+            Err(PasteFailure::Injection(message)) => message,
+            Err(PasteFailure::Clipboard(_)) => panic!("expected an injection failure"),
+            Ok(()) => panic!("expected an injection failure"),
+        };
+        assert!(message.contains("right-click"), "{message}");
     }
 }

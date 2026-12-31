@@ -1419,6 +1419,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "En pausa hasta las {time} ({minutes, plural, one {queda # min} other {quedan # min}}).",
   "software_update": "Actualización de software",
   "some_app_icon_assets_could_not_be_copied": "No se pudieron copiar algunos iconos de aplicaciones.",
+  "some_dictated_text_did_not_reach_the_focused_field_because_t": "Parte del texto dictado no llegó al campo activo porque se bloqueó el pegado.",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "Es posible que parte del texto dictado no haya llegado al campo activo porque la escritura se detuvo a medias. Comprueba si falta texto en el campo.",
   "some_items_need_attention": "Algunos elementos necesitan atención",
   "some_local_transcription_model_files_could_not_be_copied": "No se pudieron copiar algunos archivos de modelos locales de transcripción.",

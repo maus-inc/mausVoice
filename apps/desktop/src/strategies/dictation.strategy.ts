@@ -31,6 +31,7 @@ import {
   drainDictationBacklog,
   hasDictationBacklog,
   ownsDictationBacklog,
+  OutputDeliveryError,
   releaseDictationBacklog,
   resolveInsertionMethod,
   TypingDeliveryError,
@@ -101,6 +102,12 @@ export class DictationStrategy extends BaseStrategy {
    * the final result carries a warning so the person can check the field.
    */
   private streamedTypingFailed = false;
+  /**
+   * Set when the paste that should have carried streamed text never reached the
+   * field. Nothing landed, so the text is not re-queued, and the final result
+   * warns that the text is missing rather than that it may be partial.
+   */
+  private streamedPasteFailed = false;
   private pasteQueue: Promise<void> = Promise.resolve();
   private currentAppId: string | null = null;
   /** True when the last known paste target was NOT editable, meaning
@@ -243,25 +250,26 @@ export class DictationStrategy extends BaseStrategy {
 
   /**
    * Drain the accumulated backlog, track the trailing space in
-   * `streamedProcessedText`, and log/recover from any failure.
-   * Returns `true` when text was delivered.
+   * `streamedProcessedText`, and log/recover from any failure. Reports whether
+   * text was delivered and which kind of failure stopped it.
    *
    * This is the single place backlog-drain + trailing-space bookkeeping
-   * happens, so the two callers (checkAndDrainBacklog,
-   * handleInterimSegment) cannot desync or double-space.
+   * happens, so its callers cannot desync or double-space.
    */
-  private async drainBacklogAndAppendSpace(
-    newSegment?: string,
-  ): Promise<{ delivered: boolean; typingFailed: boolean }> {
+  private async drainBacklogAndAppendSpace(newSegment?: string): Promise<{
+    delivered: boolean;
+    typingFailed: boolean;
+    pasteFailed: boolean;
+  }> {
     if (!ownsDictationBacklog(this.takeId))
-      return { delivered: false, typingFailed: false };
+      return { delivered: false, typingFailed: false, pasteFailed: false };
     // Ownership survives a cancellation of a detached take -- the generation and
     // the backlog lease are not touched until finalization ends -- so the
     // cancelled poll below would otherwise paste text the user cancelled. The
     // check is here, at the drain itself, because this is the one path both
     // callers reach.
     if (this.deliveryCancelled)
-      return { delivered: false, typingFailed: false };
+      return { delivered: false, typingFailed: false, pasteFailed: false };
     try {
       const result = await drainDictationBacklog(
         newSegment,
@@ -279,14 +287,22 @@ export class DictationStrategy extends BaseStrategy {
       if (result.delivered && !newSegment) {
         this.streamedProcessedText += " ";
       }
-      return { delivered: result.delivered, typingFailed: false };
+      return {
+        delivered: result.delivered,
+        typingFailed: false,
+        pasteFailed: false,
+      };
     } catch (error) {
       getLogger().error(`Backlog drain failed: ${error}`);
       // A drain that typed part of the text must not be queued again: the
-      // characters that landed would be typed a second time.
+      // characters that landed would be typed a second time. A paste that never
+      // started leaves the field empty, and the person still needs to know the
+      // text did not arrive.
       const typingFailed = error instanceof TypingDeliveryError;
+      const pasteFailed = error instanceof OutputDeliveryError;
       if (typingFailed) this.streamedTypingFailed = true;
-      return { delivered: false, typingFailed };
+      if (pasteFailed) this.streamedPasteFailed = true;
+      return { delivered: false, typingFailed, pasteFailed };
     }
   }
 
@@ -589,6 +605,31 @@ export class DictationStrategy extends BaseStrategy {
     await sendPillPhase(phase);
   }
 
+  /**
+   * What the person needs to know about text this take never put in the field.
+   * Resolved at finalization so each message follows the active locale.
+   */
+  private deliveryWarnings(): string[] {
+    const warnings: string[] = [];
+    if (this.streamedTypingFailed) {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.",
+        }),
+      );
+    }
+    if (this.streamedPasteFailed) {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Some dictated text did not reach the focused field because the paste was blocked.",
+        }),
+      );
+    }
+    return warnings;
+  }
+
   private async handleFinalStreamedTranscript(
     args: HandleTranscriptParams,
   ): Promise<HandleTranscriptResult> {
@@ -608,8 +649,7 @@ export class DictationStrategy extends BaseStrategy {
         this.sendStageLabel(
           getIntl().formatMessage({ defaultMessage: "Inserting" }),
         );
-        const { typingFailed } = await this.drainBacklogAndAppendSpace();
-        if (typingFailed) this.streamedTypingFailed = true;
+        await this.drainBacklogAndAppendSpace();
       }
     });
 
@@ -627,15 +667,7 @@ export class DictationStrategy extends BaseStrategy {
       transcript: transcript,
       sanitizedTranscript,
       postProcessMetadata: {},
-      // Resolved at finalization so the warning follows the active locale.
-      postProcessWarnings: this.streamedTypingFailed
-        ? [
-            getIntl().formatMessage({
-              defaultMessage:
-                "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.",
-            }),
-          ]
-        : [],
+      postProcessWarnings: this.deliveryWarnings(),
       remoteStatus: null,
       remoteDeviceId: null,
     };

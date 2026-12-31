@@ -1419,6 +1419,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "已暂停至 {time}（{minutes, plural, one {剩余 # 分钟} other {剩余 # 分钟}}）。",
   "software_update": "软件更新",
   "some_app_icon_assets_could_not_be_copied": "部分应用图标资源无法复制。",
+  "some_dictated_text_did_not_reach_the_focused_field_because_t": "由于粘贴被阻止，部分听写文本未到达当前输入框。",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "由于输入中途停止，部分听写文本可能未到达当前输入框。请检查输入框是否缺少文本。",
   "some_items_need_attention": "部分项目需要处理",
   "some_local_transcription_model_files_could_not_be_copied": "部分本地转录模型文件无法复制。",

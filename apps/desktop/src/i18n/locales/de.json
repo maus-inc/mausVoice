@@ -1419,6 +1419,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "Pausiert bis {time} ({minutes, plural, one {noch # Min.} other {noch # Min.}}).",
   "software_update": "Softwareaktualisierung",
   "some_app_icon_assets_could_not_be_copied": "Einige App-Symbol-Dateien konnten nicht kopiert werden.",
+  "some_dictated_text_did_not_reach_the_focused_field_because_t": "Ein Teil des diktierten Textes hat das aktive Feld nicht erreicht, weil das Einfügen blockiert wurde.",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "Ein Teil des diktierten Textes hat das aktive Feld möglicherweise nicht erreicht, weil die Eingabe mittendrin abgebrochen ist. Prüfe das Feld auf fehlenden Text.",
   "some_items_need_attention": "Einige Elemente benötigen Aufmerksamkeit",
   "some_local_transcription_model_files_could_not_be_copied": "Einige lokale Transkriptionsmodelldateien konnten nicht kopiert werden.",

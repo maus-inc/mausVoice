@@ -3,6 +3,7 @@ import {
   insertLocalTranscriptOutputViaPaste,
   insertLocalTranscriptOutputViaTyping,
   drainDictationBacklog,
+  OutputDeliveryError,
   resolveInsertionMethod,
   routeTranscriptOutput,
   TypingDeliveryError,
@@ -1069,9 +1070,11 @@ describe("dictation backlog lease", () => {
     });
     invokeMock.mockRejectedValue(new Error("paste failed"));
 
-    await expect(
-      drainDictationBacklog(undefined, null, {}, undefined),
-    ).rejects.toThrow("paste failed");
+    const failure = drainDictationBacklog(undefined, null, {}, undefined);
+    // A paste that never started is reported as an output failure, so the
+    // strategy can tell it apart from typing that landed part of the text.
+    await expect(failure).rejects.toBeInstanceOf(OutputDeliveryError);
+    await expect(failure).rejects.toThrow("paste failed");
     expect(state.dictationBacklog).toEqual(["keep me"]);
   });
 

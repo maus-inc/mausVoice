@@ -6,7 +6,10 @@ import { getAppState, produceAppState, setAppState } from "../store";
 import type { HandleTranscriptParams } from "../types/strategy.types";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import { DictationStrategy } from "./dictation.strategy";
-import { TypingDeliveryError } from "../utils/output-routing.utils";
+import {
+  OutputDeliveryError,
+  TypingDeliveryError,
+} from "../utils/output-routing.utils";
 
 const {
   invokeMock,
@@ -64,8 +67,18 @@ vi.mock("../utils/output-routing.utils", () => {
       this.name = "TypingDeliveryError";
     }
   }
+  class OutputDeliveryError extends Error {
+    readonly cause: unknown;
+
+    constructor(message: string, cause?: unknown) {
+      super(message);
+      this.name = "OutputDeliveryError";
+      this.cause = cause;
+    }
+  }
   return {
     TypingDeliveryError,
+    OutputDeliveryError,
     routeTranscriptOutput: routeTranscriptOutputMock,
     resolveInsertionMethod: resolveInsertionMethodMock,
     appendToDictationBacklog: appendToDictationBacklogMock,
@@ -399,6 +412,29 @@ describe("DictationStrategy backlog lifecycle", () => {
 
     expect(result.postProcessWarnings).toContain(
       "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.",
+    );
+  });
+
+  it("warns when a paste failure leaves the final backlog undelivered", async () => {
+    const strategy = new DictationStrategy();
+    // A non-editable target parks the segment, so finalize has a backlog to
+    // drain and that drain is the one that fails.
+    setTargetState("not_editable");
+    strategy.handleInterimSegment("hello");
+    await strategy.whenIdle();
+
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockImplementationOnce(async () => {
+      throw new OutputDeliveryError("paste failed");
+    });
+    setTargetState("editable");
+
+    const result = await strategy.handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "hello" }),
+    );
+
+    expect(result.postProcessWarnings).toContain(
+      "Some dictated text did not reach the focused field because the paste was blocked.",
     );
   });
 

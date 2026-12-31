@@ -70,6 +70,7 @@ import {
 } from "../../actions/voice-activation.actions";
 import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
+import { visuallyHidden } from "../../styles/a11y";
 import { getLogger } from "../../utils/log.utils";
 import { logOnRejection } from "../../utils/promise.utils";
 import type { AppState } from "../../state/app.state";
@@ -247,10 +248,20 @@ const DownloadProgressStatus = ({
 }) => {
   const intl = useIntl();
   const verifying = phase === "verifying";
+  const phaseAnnouncement = intl.formatMessage(
+    verifying
+      ? { defaultMessage: "Verifying the speech model..." }
+      : { defaultMessage: "Downloading the speech model..." },
+  );
   return (
     // The determinate progressbar exposes aria-valuenow; a live region on the
-    // percentage would announce every step.
+    // percentage would announce every step. The phase region stays mounted for
+    // the whole transfer and carries the phase alone, so the move to verifying
+    // is announced once.
     <Box data-voice-activation-model-phase={phase} sx={{ px: 2, pb: 1.5 }}>
+      <Box role="status" sx={visuallyHidden}>
+        {phaseAnnouncement}
+      </Box>
       <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
         <Typography variant="caption" color="text.secondary">
           {downloadProgressLabel(verifying, progress)}
@@ -271,15 +282,7 @@ const DownloadProgressStatus = ({
           progress !== null && !verifying ? "determinate" : "indeterminate"
         }
         value={progress ?? undefined}
-        aria-label={
-          verifying
-            ? intl.formatMessage({
-                defaultMessage: "Verifying the speech model...",
-              })
-            : intl.formatMessage({
-                defaultMessage: "Downloading the speech model...",
-              })
-        }
+        aria-label={phaseAnnouncement}
       />
     </Box>
   );

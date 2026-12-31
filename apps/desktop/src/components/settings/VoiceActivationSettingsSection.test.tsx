@@ -705,6 +705,22 @@ describe("VoiceActivationSettingsSection", () => {
       expect(cancelVoiceActivationModelDownload).toHaveBeenCalled();
     });
 
+    it("announces the move from downloading to verifying", () => {
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
+      openDialog();
+      const region = () =>
+        document.querySelector(
+          '[data-voice-activation-model-phase] [role="status"]',
+        );
+      expect(region()?.textContent).toBe("Downloading the speech model...");
+      act(() =>
+        setRuntime({ modelPhase: "verifying", modelDownload: snapshot() }),
+      );
+      expect(region()?.textContent).toBe("Verifying the speech model...");
+      // The percentage stays outside the region, so each step is silent.
+      expect(region()?.textContent).not.toContain("%");
+    });
+
     it("shows an indeterminate bar when no real progress is reported", () => {
       setRuntime({
         modelPhase: "downloading",

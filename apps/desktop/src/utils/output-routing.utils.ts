@@ -166,6 +166,21 @@ export class TypingDeliveryError extends Error {
   }
 }
 
+/**
+ * An output delivery that failed before any of the text reached the field.
+ * Unlike a `TypingDeliveryError`, the field holds nothing, so the caller may
+ * offer the text again and the person needs to know it never arrived.
+ */
+export class OutputDeliveryError extends Error {
+  readonly cause: unknown;
+
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    this.name = "OutputDeliveryError";
+    this.cause = cause;
+  }
+}
+
 export const insertLocalTranscriptOutputViaTyping = async (
   text: string,
   delayMs: number,
@@ -617,7 +632,11 @@ export const drainDictationBacklog = async (
       clearDictationBacklog();
     }
     completeClipboardFallbackOutput(outputGeneration);
-    throw error;
+    // Everything else failed before the field took any text, so the callers
+    // can tell "nothing arrived" apart from "part of it landed".
+    throw error instanceof TypingDeliveryError
+      ? error
+      : new OutputDeliveryError(String(error), error);
   });
 
   if (pasteOutcome === "cancelled_before_start") {

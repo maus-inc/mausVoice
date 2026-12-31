@@ -1419,6 +1419,7 @@
   "snoozed_until_time_minutes_plural_one_min_left_other_min_lef": "En pause jusqu'à {time} ({minutes, plural, one {# min restante} other {# min restantes}}).",
   "software_update": "Mise à jour logicielle",
   "some_app_icon_assets_could_not_be_copied": "Certaines icônes d'application n'ont pas pu être copiées.",
+  "some_dictated_text_did_not_reach_the_focused_field_because_t": "Une partie du texte dicté n'a pas atteint le champ actif, car le collage a été bloqué.",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "Une partie du texte dicté n'a peut-être pas atteint le champ actif, car la saisie s'est arrêtée en cours de route. Vérifiez le champ pour repérer le texte manquant.",
   "some_items_need_attention": "Certains éléments nécessitent votre attention",
   "some_local_transcription_model_files_could_not_be_copied": "Certains fichiers de modèles locaux de transcription n'ont pas pu être copiés.",

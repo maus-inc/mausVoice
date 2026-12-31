@@ -1323,6 +1323,12 @@ type StopPathHistoryContext = {
   input: PostTranscriptInput;
   owner: NonNullable<HandleTranscriptResult["historyOwner"]>;
   postProcessMetadata: HandleTranscriptResult["postProcessMetadata"];
+  /**
+   * Text the field never took. The person hears about it whether or not the
+   * row reaches History, because a missed warning leaves them with a field
+   * missing their words and no idea why.
+   */
+  deliveryWarnings: HandleTranscriptResult["postProcessWarnings"];
 };
 
 /** The pill toast shape the post-processing feedback is surfaced with. */
@@ -1448,18 +1454,33 @@ const combinePostProcessToasts = (
   };
 };
 
+/** The toast for text the field never took, shown whatever History did. */
+const buildDeliveryWarningToast = (
+  warnings: readonly string[],
+): PostProcessToastOptions | undefined =>
+  warnings.length === 0
+    ? undefined
+    : {
+        message: warnings.join(" "),
+        toastType: "error",
+        duration: 8_000,
+      };
+
 const notifyHistoryOutcome = (
   ctx: StopPathHistoryContext,
   historyEntryAvailable: boolean,
 ): void => {
   const toast = combinePostProcessToasts(
-    buildPartialEditFailureToast(
-      ctx.postProcessMetadata ?? {},
-      historyEntryAvailable,
-    ),
-    buildOutcomeFeedbackToast(
-      ctx.postProcessMetadata ?? {},
-      historyEntryAvailable,
+    buildDeliveryWarningToast(ctx.deliveryWarnings),
+    combinePostProcessToasts(
+      buildPartialEditFailureToast(
+        ctx.postProcessMetadata ?? {},
+        historyEntryAvailable,
+      ),
+      buildOutcomeFeedbackToast(
+        ctx.postProcessMetadata ?? {},
+        historyEntryAvailable,
+      ),
     ),
   );
   if (toast) {
@@ -1545,10 +1566,12 @@ const makeStopPathHistoryContext = (
   input: PostTranscriptInput,
   historyOwner: HandleTranscriptResult["historyOwner"],
   postProcessMetadata: HandleTranscriptResult["postProcessMetadata"],
+  deliveryWarnings: HandleTranscriptResult["postProcessWarnings"],
 ): StopPathHistoryContext => ({
   input,
   owner: historyOwner ?? "stop-path",
   postProcessMetadata,
+  deliveryWarnings,
 });
 
 const shouldStoreOnStopPath = (
@@ -1633,6 +1656,7 @@ const scheduleStopPathHistory = ({
     input,
     historyOwner,
     postProcessMetadata,
+    postProcessWarnings,
   );
   const concurrent = followConcurrentWrite(ctx, pendingPersistence);
   if (concurrent) {
