@@ -1020,11 +1020,13 @@ fn resolve_client_fallback(
         let mut children = [0; MAX_CLIENT_CHILD_PROBES];
         let count = children_of(node, &mut children).min(children.len());
         for child in children.into_iter().take(count) {
-            if len == MAX_CLIENT_TREE_NODES {
-                return frame;
-            }
+            // Test the child in hand before the cap answers: it was already fetched,
+            // so discarding it measures the frame instead of the client.
             if is_client(child) {
                 return child;
+            }
+            if len == MAX_CLIENT_TREE_NODES {
+                return frame;
             }
             queue[len] = (child, depth + 1);
             len += 1;
@@ -3056,6 +3058,49 @@ mod client_identity_tests {
                 |_| false
             ),
             99
+        );
+    }
+
+    #[test]
+    fn a_client_in_the_batch_that_fills_the_queue_is_found() {
+        assert_eq!(
+            MAX_CLIENT_TREE_NODES % MAX_CLIENT_CHILD_PROBES,
+            0,
+            "the fixture below assumes the cap is a whole number of batches"
+        );
+        let client: XWindow = 9_000;
+        // The node whose batch reaches the cap: `cap / width - 1` level-1 nodes fill
+        // their batches ahead of it, so its last child is the one the guard sees.
+        let crossing = 100 + (MAX_CLIENT_TREE_NODES / MAX_CLIENT_CHILD_PROBES) as XWindow - 1;
+        let first = 101 as XWindow;
+        let last = 100 + MAX_CLIENT_CHILD_PROBES as XWindow;
+        let children = |node, out: &mut [XWindow; MAX_CLIENT_CHILD_PROBES]| {
+            let list: Vec<XWindow> = if node == 10 {
+                (first..=last).collect()
+            } else if (first..=last).contains(&node) {
+                let width = if node == crossing {
+                    MAX_CLIENT_CHILD_PROBES - 1
+                } else {
+                    MAX_CLIENT_CHILD_PROBES
+                };
+                let mut list: Vec<XWindow> = (1..=width as XWindow)
+                    .map(|index| node * 100 + index)
+                    .collect();
+                if node == crossing {
+                    list.push(client);
+                }
+                list
+            } else {
+                Vec::new()
+            };
+            let count = list.len().min(out.len());
+            out[..count].copy_from_slice(&list[..count]);
+            count
+        };
+        assert_eq!(
+            resolve_client_fallback(10, None, children, |id| id == client),
+            client,
+            "the child that fills the queue must be tested before the cap answers"
         );
     }
 
