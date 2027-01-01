@@ -156,31 +156,34 @@ const clearRemovedToneIds = (
 };
 
 /**
- * Persist the whole local profile config and resynthesize the tones the style
- * picker reads. A local profile has no prompt, so it is never sent to a
- * provider; it only exists in this preference.
- */
-/**
  * The stored payload could not be read, so the write never started. Callers can
  * tell this apart from an uncertain native write, which may still commit.
  */
 export const LOCAL_PROFILES_UNREADABLE_CODE = "local_profiles_unreadable";
+
+const createLocalProfilesUnreadableError = (): Error =>
+  Object.assign(
+    new Error(
+      "The stored local profiles could not be read completely because the list was truncated or held an invalid entry, so this change was not saved.",
+    ),
+    { code: LOCAL_PROFILES_UNREADABLE_CODE },
+  );
 
 export const isLocalProfilesUnreadable = (error: unknown): boolean =>
   typeof error === "object" &&
   error !== null &&
   (error as { code?: unknown }).code === LOCAL_PROFILES_UNREADABLE_CODE;
 
+/**
+ * Persist the whole local profile config and resynthesize the tones the style
+ * picker reads. A local profile has no prompt, so it is never sent to a
+ * provider; it only exists in this preference.
+ */
 export const setLocalStyleProfiles = (
   update: LocalStyleProfilesUpdate,
 ): Promise<void> => {
   if (!getAppState().settings.localStyleProfilesReadable) {
-    const refusal = new Error(
-      "The stored local profiles could not be read completely because the list was truncated or held an invalid entry, so this change was not saved.",
-    );
-    return Promise.reject(
-      Object.assign(refusal, { code: LOCAL_PROFILES_UNREADABLE_CODE }),
-    );
+    return Promise.reject(createLocalProfilesUnreadableError());
   }
   const applyUpdate = (current: LocalStyleProfilesConfig) =>
     normalizeLocalStyleProfilesConfig(
@@ -245,8 +248,7 @@ export const setLocalStyleProfiles = (
       // over it would replace every stored profile with the one this edit names,
       // so the write stops and the row keeps the value a person can still repair
       // by hand. The caller reports the failed save.
-      if (!read.readable)
-        throw new Error("The stored local style profiles could not be read");
+      if (!read.readable) throw createLocalProfilesUnreadableError();
       const stored = read.config;
       const next = applyUpdate(stored);
       preferences.localStyleProfiles = JSON.stringify(next);

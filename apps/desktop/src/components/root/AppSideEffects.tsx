@@ -665,7 +665,7 @@ export const AppSideEffects = () => {
       draft.initialized = true;
     });
     if (isMainWindow) {
-      resumePendingTranscriptionDeletes();
+      void resumePendingTranscriptionDeletes();
     }
   }, [streamReady, initReady, initialized, elevationReady, isMainWindow]);
 

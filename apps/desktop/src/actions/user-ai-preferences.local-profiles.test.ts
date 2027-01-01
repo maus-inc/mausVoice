@@ -47,6 +47,7 @@ import {
   updateUserPreferences,
 } from "./user-actions-core";
 import {
+  isLocalProfilesUnreadable,
   setLocalStyleProfileOverrides,
   setLocalStyleProfiles,
 } from "./user-ai-preferences.actions";
@@ -97,6 +98,22 @@ it("refuses to save when the stored profile list was incomplete", async () => {
   await expect(
     setLocalStyleProfiles({ builtIn: {}, custom: [] }),
   ).rejects.toThrow("could not be read completely");
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("reports a payload that cannot be read at write time as a refusal", async () => {
+  const state = structuredClone(getAppState());
+  state.settings.localStyleProfilesReadable = true;
+  // The queue re-reads the payload it is about to replace, so a row that only
+  // becomes unreadable after the store was trusted stops before any SQLite call.
+  if (state.userPrefs) state.userPrefs.localStyleProfiles = "{not json";
+  setAppState(state, true);
+
+  const error = await setLocalStyleProfiles({ builtIn: {}, custom: [] }).catch(
+    (reason: unknown) => reason,
+  );
+
+  expect(isLocalProfilesUnreadable(error)).toBe(true);
   expect(mocks.save).not.toHaveBeenCalled();
 });
 

@@ -68,22 +68,12 @@ export const addSelectedTextToDictionary = async (
   }
 
   const key = text.toLowerCase();
-  // Do not claim "already in your dictionary" while the first write is still
-  // pending: an optimistic row is not confirmation.
+  // Claim the key before the first await. A check made before an await and a
+  // claim made after it cannot exclude each other, so a second hotkey press
+  // would slip through the window this guard exists to close.
   if (pendingSelections.has(key)) return;
-
-  // Adaptive rather than state-only: see `isAlreadyInDictionary`.
-  if (await isAlreadyInDictionary(key)) {
-    sendPillFlashMessage(
-      intl.formatMessage(
-        { defaultMessage: '"{text}" is already in your dictionary' },
-        { text },
-      ),
-    );
-    return;
-  }
-
   pendingSelections.add(key);
+
   const warnUnconfirmed = () =>
     sendPillFlashMessage(
       intl.formatMessage({
@@ -93,6 +83,17 @@ export const addSelectedTextToDictionary = async (
       { toastType: "error", duration: UNCONFIRMED_SELECTION_NOTICE_MS },
     );
   try {
+    // Adaptive rather than state-only: see `isAlreadyInDictionary`.
+    if (await isAlreadyInDictionary(key)) {
+      sendPillFlashMessage(
+        intl.formatMessage(
+          { defaultMessage: '"{text}" is already in your dictionary' },
+          { text },
+        ),
+      );
+      return;
+    }
+
     const { created, failed } = await createGlossaryTerms([text]);
     if (failed > 0) {
       warnUnconfirmed();

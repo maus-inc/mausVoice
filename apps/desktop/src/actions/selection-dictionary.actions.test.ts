@@ -89,6 +89,22 @@ describe("selection dictionary hotkey", () => {
     expect(mocks.notice).toHaveBeenCalledOnce();
   });
 
+  it("coalesces hotkeys that both pass the duplicate check before either write starts", async () => {
+    mocks.create.mockResolvedValue({ created: [{ id: "a" }], failed: 0 });
+    const firstRead = deferred<string | null>();
+    const secondRead = deferred<string | null>();
+    mocks.invoke
+      .mockReturnValueOnce(firstRead.promise)
+      .mockReturnValueOnce(secondRead.promise);
+    const first = addSelectedTextToDictionary(intl);
+    const second = addSelectedTextToDictionary(intl);
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(2));
+    firstRead.resolve("Quokka");
+    secondRead.resolve("quokka");
+    await Promise.all([first, second]);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+  });
+
   it("does not serialize different selections behind one pending write", async () => {
     const firstRead = deferred<string | null>();
     const secondRead = deferred<string | null>();
