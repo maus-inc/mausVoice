@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { LAYERS } from "../../styles/layers";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenuSurface";
 import {
   MENU_OFFSET,
@@ -369,7 +370,7 @@ export const useContextMenu = (): UseContextMenuReturn => {
           position: "fixed",
           left: state.position.left,
           top: state.position.top,
-          zIndex: 1400,
+          zIndex: LAYERS.popover,
         }}
       >
         <ContextMenu items={wrappedItems} />

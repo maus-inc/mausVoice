@@ -9,6 +9,7 @@ import {
   type Theme,
 } from "@mui/material";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { LAYERS } from "../../styles/layers";
 import { hairline, premiumSurface } from "../../styles/shadows";
 import {
   ITEM_HEIGHT,
@@ -191,7 +192,7 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
       sx={[
         (theme) => ({
           position: "fixed",
-          zIndex: 1400,
+          zIndex: LAYERS.popover,
           minWidth: `min(${MENU_MIN_WIDTH}px, calc(100vw - 24px))`,
           maxWidth: "calc(100vw - 24px)",
           maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100dvh - 24px))`,
