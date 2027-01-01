@@ -201,9 +201,7 @@ const createSurface = () => {
         publishIdleForTake();
         if (persistFailure) {
           await enqueueHistoryPersist(
-            async () => {
-              throw new Error("history write failed");
-            },
+            () => Promise.reject(new Error("history write failed")),
             "test history write",
             { awaited: true },
           ).catch((error: unknown) => {

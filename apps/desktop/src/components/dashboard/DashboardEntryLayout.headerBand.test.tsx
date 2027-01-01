@@ -149,18 +149,15 @@ describe("the Home header band", () => {
 
   it("stops a focused row below the band and the edge it dissolves into", () => {
     let measure: (() => void) | null = null;
-    vi.stubGlobal(
-      "ResizeObserver",
-      function (this: void, callback: () => void) {
-        measure = callback;
-        return {
-          observe: () => undefined,
-          disconnect: () => {
-            measure = null;
-          },
-        };
-      },
-    );
+    vi.stubGlobal("ResizeObserver", function (callback: () => void) {
+      measure = callback;
+      return {
+        observe: () => undefined,
+        disconnect: () => {
+          measure = null;
+        },
+      };
+    });
     renderBand();
     const scroller = scrollerOf(container);
     const band = bandOf(container);
