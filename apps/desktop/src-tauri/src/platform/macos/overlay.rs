@@ -126,6 +126,14 @@ pub fn try_create_native_overlays(
     crate::platform::OverlayStart::Started
 }
 
+/// The macOS pill is linked into this process, so a resume replaces nothing.
+///
+/// A suspend cannot take the window away from the process that owns it, and the
+/// delivery path already reports a failed send rather than silently succeeding.
+pub fn restart_after_resume(_app: &tauri::AppHandle) -> crate::platform::PillRestart {
+    crate::platform::PillRestart::Skipped("the macOS pill runs inside the app process")
+}
+
 /// The linked pill is available as soon as it is managed, so this does not
 /// wait the way the sidecar platforms do.
 pub fn pill_surface_status(app: &tauri::AppHandle) -> crate::platform::PillSurfaceStatus {
