@@ -732,12 +732,23 @@ mod injection_tests {
 
     #[test]
     fn a_failed_physical_key_falls_back_to_unicode() {
-        assert!(inject_with_unicode_fallback(false, || true));
+        assert!(inject_with_unicode_fallback(false, || {
+            UnicodeInsert::Delivered
+        }));
     }
 
     #[test]
     fn a_failed_physical_key_and_unicode_report_failure() {
-        assert!(!inject_with_unicode_fallback(false, || false));
+        assert!(!inject_with_unicode_fallback(false, || {
+            UnicodeInsert::NotDelivered
+        }));
+    }
+
+    #[test]
+    fn a_unicode_press_whose_release_failed_still_counts_as_delivered() {
+        assert!(inject_with_unicode_fallback(false, || {
+            UnicodeInsert::ReleasedNotConfirmed
+        }));
     }
 
     #[test]
