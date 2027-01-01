@@ -71,7 +71,7 @@ const NAME_FONT_SIZE = 18;
  * The narrow row gives the name a 90 px column, where an 18 px `SenseVoice`
  * broke across two lines. A step down keeps every shipped name whole.
  */
-export const NAME_FONT_SIZE_NARROW = 16;
+const NAME_FONT_SIZE_NARROW = 16;
 /** The percentage inside a transfer pill, sized to the pill's 30 px height. */
 const TRANSFER_PERCENT_FONT_SIZE = 12.5;
 const ACTION_HEIGHT = 30;
