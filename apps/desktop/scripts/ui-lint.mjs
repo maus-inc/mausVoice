@@ -274,18 +274,67 @@ function maskComments(rel, text) {
   };
   visit(sourceFile);
 
+  // A string handed to `cssText` or to `setAttribute("style", ...)` lands in the
+  // DOM as the style itself, so the scan reads it like a style block.
+  const reachesDomAsStyle = (node, parent) => {
+    if (parent?.kind === ts.SyntaxKind.PropertyAssignment) {
+      return /^["']?css-?text["']?$/i.test(parent.name.getText(sourceFile));
+    }
+    if (parent?.kind === ts.SyntaxKind.BinaryExpression) {
+      const left = parent.left;
+      if (left?.kind === ts.SyntaxKind.PropertyAccessExpression) {
+        return /^css-?text$/i.test(left.name.getText(sourceFile));
+      }
+      if (left?.kind === ts.SyntaxKind.ElementAccessExpression) {
+        return /^["']css-?text["']$/i.test(
+          left.argumentExpression?.getText(sourceFile) ?? "",
+        );
+      }
+      return false;
+    }
+    if (parent?.kind === ts.SyntaxKind.CallExpression) {
+      const first = parent.arguments[0];
+      return (
+        parent.arguments[1] === node &&
+        parent.expression.getText(sourceFile).endsWith("setAttribute") &&
+        first?.kind === ts.SyntaxKind.StringLiteral &&
+        first.text === "style"
+      );
+    }
+    return false;
+  };
+
   const maskInertLayerExample = (node) => {
+    const kind = node.kind;
     const isStringLike =
-      node.kind === ts.SyntaxKind.StringLiteral ||
-      node.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral ||
-      node.kind === ts.SyntaxKind.TemplateExpression;
+      kind === ts.SyntaxKind.StringLiteral ||
+      kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral ||
+      kind === ts.SyntaxKind.TemplateExpression;
     if (isStringLike && /\bz-?index\s*[:=]/i.test(node.getText(sourceFile))) {
       const parent = node.parent;
       const isLayerValue =
         parent?.kind === ts.SyntaxKind.PropertyAssignment &&
         /^["']?z-?index["']?$/i.test(parent.name.getText(sourceFile));
-      if (!isLayerValue)
-        mask([{ pos: node.getStart(sourceFile), end: node.getEnd() }]);
+      if (!isLayerValue && !reachesDomAsStyle(node, parent)) {
+        if (kind !== ts.SyntaxKind.TemplateExpression) {
+          mask([{ pos: node.getStart(sourceFile), end: node.getEnd() }]);
+          ts.forEachChild(node, maskInertLayerExample);
+          return;
+        }
+        // Only the literal chunks are inert. A substitution is code, so a layer
+        // written inside `${...}` stays visible to the scan.
+        mask([
+          { pos: node.head.getStart(sourceFile), end: node.head.getEnd() },
+        ]);
+        for (const span of node.templateSpans) {
+          mask([
+            {
+              pos: span.literal.getStart(sourceFile),
+              end: span.literal.getEnd(),
+            },
+          ]);
+        }
+      }
     }
     ts.forEachChild(node, maskInertLayerExample);
   };

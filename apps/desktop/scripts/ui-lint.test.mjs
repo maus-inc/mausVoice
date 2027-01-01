@@ -240,6 +240,41 @@ describe("ui-lint overlay layer guardrails", () => {
     ]);
   });
 
+  it("scans a layer that reaches the DOM through a string", () => {
+    // The literal chunks of a template are inert, but a substitution is code.
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        "const example = `zIndex: ${{ zIndex: 1400 }}`;",
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        'el.style.cssText = "z-index: 1400";',
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        'el.setAttribute("style", "z-index: 1400");',
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    // A string that is not handed to the DOM stays inert.
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        'const example = "z-index: 1400"; el.title = example;',
+      ),
+    ).toEqual([]);
+  });
+
   it("reads a property name, not a suffix that ends in one", () => {
     expect(scanSourceText("components/demo.tsx", "maxZIndex: 1400")).toEqual(
       [],
