@@ -128,10 +128,9 @@ describe("native pill review surface", () => {
     "refuses a click drawn for a panel owner that has since changed on $platform",
     ({ crate }) => {
       const input = readRepoSource(`${crate}/src/input.rs`);
-      const handler = extractRustBlock(
-        input,
-        "pub(crate) fn handle_click(state: &PillState, x: f64, y: f64)",
-      );
+      // The marker stops at the name so a change to the parameters does not
+      // read as a missing handler; the press origin is asserted below instead.
+      const handler = extractRustBlock(input, "pub(crate) fn handle_click(");
       // The regions are the ones the last frame presented. A frame that failed
       // after the panel owner changed leaves buttons on screen that were drawn
       // for something else, and those must act on nothing.
@@ -140,6 +139,9 @@ describe("native pill review surface", () => {
         /if !state\.presented_owner\.borrow\(\)\.is_current\(\) \{/,
       );
       expect(handler).toContain("click_at(");
+      // A press answers where it began, so the release point alone cannot decide
+      // a click. Every backend forwards the origin into the shared walk.
+      expect(handler).toContain("began_on_body,");
     },
   );
 
