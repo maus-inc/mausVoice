@@ -1431,6 +1431,17 @@ const applyShortInputRoute = async (
  * provider. When no capture is available, a missing tone under a `local:` id is
  * still the proof, because only a deleted profile leaves that shape.
  */
+/**
+ * With no capture, a missing tone under a `local:` id is the proof, because only
+ * a deleted profile leaves that shape. A cloud tone holding the id is still a
+ * cloud style, so it keeps the provider route.
+ */
+const isDeletedLocalProfileTake = (
+  tone: Nullable<Tone>,
+  toneId: Nullable<string>,
+): boolean =>
+  tone === null && toneId !== null && parseLocalProfileToneId(toneId) !== null;
+
 const isLocalStyledTake = (
   tone: Nullable<Tone>,
   {
@@ -1448,17 +1459,6 @@ const isLocalStyledTake = (
   if (state.settings.aiPostProcessing.mode === "local") return true;
   return isLocalStyleTone(tone) || isDeletedLocalProfileTake(tone, toneId);
 };
-
-/**
- * With no capture, a missing tone under a `local:` id is the proof, because only
- * a deleted profile leaves that shape. A cloud tone holding the id is still a
- * cloud style, so it keeps the provider route.
- */
-const isDeletedLocalProfileTake = (
-  tone: Nullable<Tone>,
-  toneId: Nullable<string>,
-): boolean =>
-  tone === null && toneId !== null && parseLocalProfileToneId(toneId) !== null;
 
 const applyPreProviderRoute = async (
   tone: Nullable<Tone>,
