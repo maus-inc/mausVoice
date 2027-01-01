@@ -182,19 +182,24 @@ export const TipToaster = () => {
   // A portal mounts its children after the first commit, so the stack element
   // arrives in a second render. Holding it in state is what lets the inset
   // effect run once it exists instead of finding a null ref on mount.
+  /** Whether any tip occupies the stack, which is what the reservation is for. */
+  const isAnyTipUp = (
+    tips: readonly OnboardingTip[],
+    voicePrompt: VoiceTypingTipPromptState | null,
+  ): boolean => tips.length > 0 || Boolean(voicePrompt);
+
   const [stack, setStack] = useState<HTMLDivElement | null>(null);
   // The voice card docks to the other corner when it would cover the focused
   // field, and the two docks never share a container, so both are measured and
   // the taller one is the reservation.
   const [leftDock, setLeftDock] = useState<HTMLDivElement | null>(null);
   const docks = useMemo(() => [stack, leftDock], [stack, leftDock]);
-  const liveTipCount = tips.length;
 
   usePublishedCssLength(
     TIP_STACK_INSET_VAR,
     docks,
     rightStackBottom + TIP_STACK_INSET_GAP,
-    liveTipCount > 0 || Boolean(voiceTypingTipPrompt),
+    isAnyTipUp(tips, voiceTypingTipPrompt),
   );
 
   return (
