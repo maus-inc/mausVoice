@@ -1225,6 +1225,27 @@ const recoverFromPostProcessFailure = async (
   return rawTranscript;
 };
 
+/**
+ * A named style that is gone must not be swapped for another one. The run
+ * reports it and delivers the raw transcript, the way the local path reports a
+ * style it cannot apply. A tone read that failed leaves the registry without
+ * the user's styles, so absence is not proof of deletion and the report says
+ * the style could not be loaded instead.
+ */
+const reportUnresolvedStyle = (
+  state: AppState,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+  rawTranscript: string,
+): string => {
+  const reason =
+    state.tones.userTonesComplete === false ? "unavailable" : "profile";
+  markLocalModeUnsupported(metadata, reason);
+  pushLocalUnsupportedWarning(reason, warnings);
+  metadata.postProcessMode = "none";
+  return rawTranscript;
+};
+
 const runPostProcessingRequest = async ({
   state,
   rawTranscript,
@@ -1250,17 +1271,7 @@ const runPostProcessingRequest = async ({
     capturedTone,
   );
   if (!request) {
-    // A named style that is gone must not be swapped for another one. The run
-    // reports it and delivers the raw transcript, the way the local path
-    // reports a style it cannot apply. A tone read that failed leaves the
-    // registry without the user's styles, so absence is not proof of deletion
-    // and the report says the style could not be loaded instead.
-    const reason =
-      state.tones.userTonesComplete === false ? "unavailable" : "profile";
-    markLocalModeUnsupported(metadata, reason);
-    pushLocalUnsupportedWarning(reason, warnings);
-    metadata.postProcessMode = "none";
-    return rawTranscript;
+    return reportUnresolvedStyle(state, metadata, warnings, rawTranscript);
   }
 
   // Attribution starts here, after the style resolved. Recorded earlier, a

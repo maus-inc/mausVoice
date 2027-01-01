@@ -20,14 +20,15 @@ can open between two requests, and another pull request on the same seat can
 spend it first. The branch that prompted this record waited several slots that
 way.
 
-Retrying is not neutral. Each refusal is answered with the same message, the
-allowance ages out by elapsed time, and
-`a-rate-limited-review-is-not-a-verdict.md` records a measurement where a
-refusal at `04:47Z` did not push the next review past a request that succeeded
-at `05:34Z`. So a retry neither improves the odds nor delays the next slot, and
-a burst of retries only adds noise to the pull request. Pushing an empty commit
-to trigger an automatic attempt spends the same shared allowance and moves the
-head the review is meant to cover.
+Retrying makes the wait longer. The refusal counts review attempts and reports
+the countdown to the next slot, so every request re-arms that countdown from the
+moment it arrives. On this branch refusals at `00:58Z`, `01:58Z`, `03:01Z` and
+`04:47Z` each answered with a fresh wait, which is why
+`a-rate-limited-review-is-not-a-verdict.md` now states the same mechanism. A
+burst of retries therefore delays the review it is trying to obtain and adds
+noise to the pull request. Pushing an empty commit to trigger an automatic
+attempt spends the same shared allowance and moves the head the review is meant
+to cover.
 
 ## Decision
 

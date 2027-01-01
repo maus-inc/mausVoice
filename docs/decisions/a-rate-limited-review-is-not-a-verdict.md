@@ -15,13 +15,15 @@ Two causes produce a missing review on a stacked pull request, and they need
 different responses. The base branch may be absent from
 `auto_review.base_branches` in `.coderabbit.yaml`, which
 `coderabbit-reviews-every-stacking-base.md` covers. Or the author's included
-allowance is used up. The allowance message states the current rate, for example
-one review per hour over a rolling seven-day window. Reviews age out of that
-window as they pass the interval, so a refused request does not push the next
-available review further away. On this branch a review completed at 04:28, a
-request at 04:47 was refused, and the head pushed at 05:26 was reviewed normally
-at 05:34. To check availability, read the CodeRabbit check run on the head with
-`gh pr checks` or the CodeRabbit dashboard, then request once and let it run.
+allowance is used up. The allowance message counts review attempts over a rolling seven-day window,
+and it reports a countdown instead of a verdict, for example "Your next included
+review will be available in 59 minutes". Each attempt re-arms that countdown, so
+a refusal moves the next available review a full interval further away rather
+than leaving it where it was. On this branch five requests between 00:58 and
+04:47 were refused in turn, each with a fresh countdown, and the head pushed at
+05:26 was then reviewed automatically at 05:34. To check availability, read the
+CodeRabbit check run on the head with `gh pr checks` or the CodeRabbit dashboard,
+then request once and wait out the countdown.
 
 ## Decision
 
