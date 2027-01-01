@@ -17,7 +17,6 @@ pub const MIN_AMPLITUDE: f64 = 0.03;
 pub const MAX_AMPLITUDE: f64 = 1.3;
 pub const TOOLTIP_GAP: f64 = crate::placement::PLACEMENT_GAP;
 pub const KB_BUTTON_GAP: f64 = 8.0;
-pub const CANCEL_BUTTON_SIZE: f64 = 18.0;
 pub const PERM_CARD_HEIGHT: f64 = 68.0;
 pub const PERM_BUTTON_WIDTH: f64 = 80.0;
 pub const PERM_BUTTON_HEIGHT: f64 = 26.0;

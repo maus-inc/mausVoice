@@ -888,8 +888,10 @@ fn draw_loading_circular(
     draw_edge_gradient(cr, rx, ry, pill_w, pill_h, radius, expand_t);
 }
 
-/// Draws the dimmed, centered pause bar (the paused counterpart to the
-/// waveform), crossfading in with `fade`.
+/// Draws the paused mark: two bars that read as "held".
+///
+/// This used to be the loading line, static and dimmed, which made the paused
+/// state and the transcribing state the same picture at a glance.
 #[allow(clippy::too_many_arguments)]
 fn draw_paused_bar(
     cr: &cairo::Context,
@@ -905,23 +907,13 @@ fn draw_paused_bar(
     rounded_rect(cr, rx, ry, pill_w, pill_h, radius);
     cr.clip();
 
-    let bar_h = 2.0;
-    let bar_y = ry + (pill_h - bar_h) / 2.0;
-    let pad = pill_h * 0.1;
-    let track_x = rx + pad;
-    let track_w = pill_w - pad * 2.0;
-
-    // Dimmed track
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.1 * expand_t * fade);
-    cr.rectangle(track_x, bar_y, track_w, bar_h);
-    let _ = cr.fill();
-
-    // Static centered indicator (same as loading but stationary and dimmed)
-    let indicator_w = track_w * LOADING_BAR_WIDTH_FRAC;
-    let ind_x = track_x + (track_w - indicator_w) / 2.0;
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.45 * expand_t * fade);
-    cr.rectangle(ind_x, bar_y, indicator_w, bar_h);
-    let _ = cr.fill();
+    let mark = rust_pill_shared::paused::PausedMark::for_capsule(rx, ry, pill_w, pill_h);
+    let alpha = rust_pill_shared::paused::PAUSED_BAR_ALPHA * expand_t * fade;
+    cr.set_source_rgba(1.0, 1.0, 1.0, alpha);
+    for bar in mark.bars {
+        rounded_rect(cr, bar.x, bar.y, bar.w, bar.h, mark.radius);
+        let _ = cr.fill();
+    }
 
     cr.restore().ok();
 }
@@ -2655,6 +2647,18 @@ fn painted_hit_rect(x: f64, y: f64, size: f64, scale: f64) -> (f64, f64, f64, f6
     (x + inset, y + inset, side, side)
 }
 
+/// Fill brightness for a side control, from whether the pointer is over it.
+fn control_fill(state: &PillState, x: f64, y: f64) -> f64 {
+    let over = rust_pill_shared::controls::pointer_over_control(
+        state.hover_intent.borrow().pointer(),
+        state.content_offset(),
+        x,
+        y,
+        CONTROL_SIZE,
+    );
+    rust_pill_shared::controls::control_alpha(over)
+}
+
 fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     let t = state.cancel_t.get();
     if t < 0.01 {
@@ -2663,15 +2667,10 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
 
     let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, ww, wh);
     // Cancel on the RIGHT side, fully clear of the pill body.
-    let (btn_x, btn_y) = rust_pill_shared::controls::cancel_origin(
-        pill_x,
-        pill_y,
-        pill_w,
-        pill_h,
-        CANCEL_BUTTON_SIZE,
-    );
-    let cx = btn_x + CANCEL_BUTTON_SIZE / 2.0;
-    let cy = btn_y + CANCEL_BUTTON_SIZE / 2.0;
+    let (btn_x, btn_y) =
+        rust_pill_shared::controls::cancel_origin(pill_x, pill_y, pill_w, pill_h, CONTROL_SIZE);
+    let cx = btn_x + CONTROL_SIZE / 2.0;
+    let cy = btn_y + CONTROL_SIZE / 2.0;
 
     let scale = 0.5 + 0.5 * t;
     cr.save().ok();
@@ -2679,8 +2678,12 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     cr.scale(scale, scale);
     cr.translate(-cx, -cy);
 
-    cr.arc(cx, cy, CANCEL_BUTTON_SIZE / 2.0, 0.0, TAU);
-    cr.set_source_rgba(0.46, 0.46, 0.46, t);
+    cr.arc(cx, cy, CONTROL_SIZE / 2.0, 0.0, TAU);
+    // The controls sit outside the capsule, so their backdrop is the desktop,
+    // which can be light. A grey fill keeps the disc and its white glyph apart
+    // on any wallpaper; white at an alpha would vanish on a pale one.
+    let fill = control_fill(state, btn_x, btn_y);
+    cr.set_source_rgba(fill, fill, fill, t);
     let _ = cr.fill();
 
     let s = 3.5;
@@ -2698,7 +2701,7 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
 
     if t > 0.5 {
         state.click_regions_staging.borrow_mut().push({
-            let (x, y, w, h) = painted_hit_rect(btn_x, btn_y, CANCEL_BUTTON_SIZE, scale);
+            let (x, y, w, h) = painted_hit_rect(btn_x, btn_y, CONTROL_SIZE, scale);
             ClickRegion::rect(x, y, w, h, ClickAction::CancelDictation)
         });
     }
@@ -2713,12 +2716,12 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
     let (pill_x, pill_y, _pill_w, pill_h) = pill_position(state, ww, wh);
     // Pause / resume on the LEFT side, fully clear of the pill body.
     let (pause_x, pause_y) =
-        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
-    let pause_cx = pause_x + CANCEL_BUTTON_SIZE / 2.0;
-    let pause_cy = pause_y + CANCEL_BUTTON_SIZE / 2.0;
+        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CONTROL_SIZE);
+    let pause_cx = pause_x + CONTROL_SIZE / 2.0;
+    let pause_cy = pause_y + CONTROL_SIZE / 2.0;
 
     let scale = 0.5 + 0.5 * t;
-    let r = (CANCEL_BUTTON_SIZE / 2.0) * scale;
+    let r = (CONTROL_SIZE / 2.0) * scale;
     let paused = state.phase.get() == Phase::Paused;
 
     cr.save().ok();
@@ -2727,25 +2730,28 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
     cr.translate(-pause_cx, -pause_cy);
 
     cr.arc(pause_cx, pause_cy, r, 0.0, TAU);
-    cr.set_source_rgba(0.52, 0.52, 0.52, t);
+    let fill = control_fill(state, pause_x, pause_y);
+    cr.set_source_rgba(fill, fill, fill, t);
     let _ = cr.fill();
 
     cr.set_source_rgba(1.0, 1.0, 1.0, t);
     cr.set_line_width(1.8);
     cr.set_line_cap(cairo::LineCap::Round);
     if paused {
-        // Resume: play chevron
+        // Resume: a closed play triangle, the same shape Windows draws. An open
+        // chevron read as "next" rather than "play" at this size.
         let s = 4.0 * scale;
         cr.move_to(pause_cx - s * 0.35, pause_cy - s);
         cr.line_to(pause_cx + s * 0.75, pause_cy);
         cr.line_to(pause_cx - s * 0.35, pause_cy + s);
+        cr.close_path();
         let _ = cr.stroke();
     } else {
         // Pause: two bars proportional to the control, matching the other
         // platforms so the glyph reads the same everywhere. The context is
         // already scaled above, so the bars use unscaled proportions.
-        let bw = CANCEL_BUTTON_SIZE * 0.13;
-        let bh = CANCEL_BUTTON_SIZE * 0.42;
+        let bw = CONTROL_SIZE * 0.13;
+        let bh = CONTROL_SIZE * 0.42;
         let offset = bw;
         cr.rectangle(pause_cx - offset - bw / 2.0, pause_cy - bh / 2.0, bw, bh);
         cr.rectangle(pause_cx + offset - bw / 2.0, pause_cy - bh / 2.0, bw, bh);
@@ -2761,7 +2767,7 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
             ClickAction::PauseDictation
         };
         state.click_regions_staging.borrow_mut().push({
-            let (x, y, w, h) = painted_hit_rect(pause_x, pause_y, CANCEL_BUTTON_SIZE, scale);
+            let (x, y, w, h) = painted_hit_rect(pause_x, pause_y, CONTROL_SIZE, scale);
             ClickRegion::rect(x, y, w, h, action)
         });
     }

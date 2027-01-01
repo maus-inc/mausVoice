@@ -2121,8 +2121,10 @@ fn draw_keyboard_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     }
 }
 
-/// Draws the dimmed pause bar that replaces the waveform while paused,
-/// crossfading in with `fade`.
+/// Draws the paused mark: two bars that read as "held".
+///
+/// This used to be the loading line, static and dimmed, which made the paused
+/// state and the transcribing state the same picture at a glance.
 #[allow(clippy::too_many_arguments)]
 fn draw_paused(
     ctx: &Ctx,
@@ -2139,23 +2141,31 @@ fn draw_paused(
     gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
     ctx.clip();
 
-    let bar_h = 2.0;
-    let bar_y = ry + (pill_h - bar_h) / 2.0;
-    let pad = pill_h * 0.1;
-    let track_x = rx + pad;
-    let track_w = pill_w - pad * 2.0;
-
-    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.1 * expand_t * fade);
-    ctx.rectangle(track_x, bar_y, track_w, bar_h);
-    ctx.fill();
-
-    let indicator_w = track_w * LOADING_BAR_WIDTH_FRAC;
-    let ind_x = track_x + (track_w - indicator_w) / 2.0;
-    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.45 * expand_t * fade);
-    ctx.rectangle(ind_x, bar_y, indicator_w, bar_h);
-    ctx.fill();
+    let mark = rust_pill_shared::paused::PausedMark::for_capsule(rx, ry, pill_w, pill_h);
+    ctx.set_source_rgba(
+        1.0,
+        1.0,
+        1.0,
+        rust_pill_shared::paused::PAUSED_BAR_ALPHA * expand_t * fade,
+    );
+    for bar in mark.bars {
+        gfx::rounded_rect(ctx, bar.x, bar.y, bar.w, bar.h, mark.radius);
+        ctx.fill();
+    }
 
     ctx.restore();
+}
+
+/// Fill brightness for a side control, from whether the pointer is over it.
+fn control_fill(state: &PillState, x: f64, y: f64) -> f64 {
+    let over = rust_pill_shared::controls::pointer_over_control(
+        state.hover_intent.borrow().pointer(),
+        state.content_offset(),
+        x,
+        y,
+        CONTROL_SIZE,
+    );
+    rust_pill_shared::controls::control_alpha(over)
 }
 
 fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
@@ -2170,38 +2180,35 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 
     // Pause / resume on the LEFT side, fully clear of the pill body.
     let (pause_x, pause_y) =
-        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
-    let pause_cx = pause_x + CANCEL_BUTTON_SIZE / 2.0;
-    let pause_cy = pause_y + CANCEL_BUTTON_SIZE / 2.0;
+        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CONTROL_SIZE);
+    let pause_cx = pause_x + CONTROL_SIZE / 2.0;
+    let pause_cy = pause_y + CONTROL_SIZE / 2.0;
     ctx.save();
     ctx.translate(pause_cx, pause_cy);
     ctx.scale(scale, scale);
     ctx.translate(-pause_cx, -pause_cy);
-    ctx.set_source_rgba(0.52, 0.52, 0.52, t);
+    let pause_alpha = control_fill(state, pause_x, pause_y);
+    ctx.set_source_rgba(pause_alpha, pause_alpha, pause_alpha, t);
     let pause_symbol = if phase == Phase::Paused {
         "play.circle.fill"
     } else {
         "pause.circle.fill"
     };
-    ctx.draw_symbol(pause_symbol, pause_cx, pause_cy, CANCEL_BUTTON_SIZE - 2.0);
+    ctx.draw_symbol(pause_symbol, pause_cx, pause_cy, CONTROL_SIZE - 2.0);
     ctx.restore();
 
     // Cancel on the RIGHT side, fully clear of the pill body.
-    let (btn_x, btn_y) = rust_pill_shared::controls::cancel_origin(
-        pill_x,
-        pill_y,
-        pill_w,
-        pill_h,
-        CANCEL_BUTTON_SIZE,
-    );
-    let cx = btn_x + CANCEL_BUTTON_SIZE / 2.0;
-    let cy = btn_y + CANCEL_BUTTON_SIZE / 2.0;
+    let (btn_x, btn_y) =
+        rust_pill_shared::controls::cancel_origin(pill_x, pill_y, pill_w, pill_h, CONTROL_SIZE);
+    let cx = btn_x + CONTROL_SIZE / 2.0;
+    let cy = btn_y + CONTROL_SIZE / 2.0;
     ctx.save();
     ctx.translate(cx, cy);
     ctx.scale(scale, scale);
     ctx.translate(-cx, -cy);
-    ctx.set_source_rgba(0.46, 0.46, 0.46, t);
-    ctx.draw_symbol("xmark.circle.fill", cx, cy, CANCEL_BUTTON_SIZE - 2.0);
+    let cancel_alpha = control_fill(state, btn_x, btn_y);
+    ctx.set_source_rgba(cancel_alpha, cancel_alpha, cancel_alpha, t);
+    ctx.draw_symbol("xmark.circle.fill", cx, cy, CONTROL_SIZE - 2.0);
     ctx.restore();
 
     if t > 0.5 {
@@ -2213,15 +2220,15 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         state.click_regions.borrow_mut().push(ClickRegion::rect(
             pause_x,
             pause_y,
-            CANCEL_BUTTON_SIZE,
-            CANCEL_BUTTON_SIZE,
+            CONTROL_SIZE,
+            CONTROL_SIZE,
             pause_action,
         ));
         state.click_regions.borrow_mut().push(ClickRegion::rect(
             btn_x,
             btn_y,
-            CANCEL_BUTTON_SIZE,
-            CANCEL_BUTTON_SIZE,
+            CONTROL_SIZE,
+            CONTROL_SIZE,
             ClickAction::CancelDictation,
         ));
     }

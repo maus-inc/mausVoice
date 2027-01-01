@@ -39,7 +39,7 @@ impl PresentedHitGeometry {
             }
         }
         self.side_controls.is_some_and(|pill| {
-            rust_pill_shared::controls::over_side_control(x, y, pill, CANCEL_BUTTON_SIZE)
+            rust_pill_shared::controls::over_side_control(x, y, pill, CONTROL_SIZE)
         })
     }
 }
@@ -342,7 +342,7 @@ pub(crate) fn is_in_hover_zone(state: &PillState, x: f64, y: f64) -> bool {
                 x,
                 y,
                 (pill_x, pill_y, pill_w, pill_h),
-                CANCEL_BUTTON_SIZE,
+                CONTROL_SIZE,
             )
         {
             return true;

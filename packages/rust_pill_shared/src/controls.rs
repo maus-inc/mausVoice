@@ -2,9 +2,9 @@
 //!
 //! Each pill crate paints the same two side controls at the same offsets, so
 //! the arithmetic lives here once. The crates keep their own painting and input
-//! code -- cairo on Linux, `CGContext` on macOS, Direct2D on Windows -- and each
-//! still owns the control size constant, which it passes in. Only the sums are
-//! shared, so the three renderers cannot drift apart on where a control lands.
+//! code -- cairo on Linux, `CGContext` on macOS, Direct2D on Windows -- and all
+//! three read the size, the offsets and the fill from this module, so they
+//! cannot drift apart on where a control lands or how bright it is.
 //!
 //! The controls must sit fully outside the pill body: any overlap would let a
 //! control's click region swallow presses meant for the pill itself, which is
@@ -16,6 +16,40 @@
 /// rounding difference could let one steal the other's clicks. Small enough
 /// that the pair still reads as attached to the pill.
 pub const CONTROL_EDGE_GAP: f64 = 6.0;
+
+/// Diameter of the pause/resume and cancel controls, in logical pixels.
+///
+/// 24 is the pointer target floor in WCAG 2.2 (2.5.8, Target Size Minimum) and
+/// the smallest size a circle can carry a glyph and still be hit reliably. The
+/// pair used to be 18, which read as two dots beside the pill and asked for
+/// more precision than the pill body itself.
+pub const CONTROL_SIZE: f64 = 24.0;
+
+const _: () = assert!(
+    CONTROL_SIZE >= 24.0,
+    "CONTROL_SIZE is below the WCAG 2.5.8 target size minimum"
+);
+
+/// Fill brightness of a control at rest, and while the pointer is over it.
+///
+/// One pair of values for both controls: they are the same class of control, so
+/// the pause button and the cancel button used to differ (0.52 against 0.46)
+/// for no reason a person could read. Only the glyph tells them apart.
+const CONTROL_REST: f64 = 0.52;
+const CONTROL_HOVER: f64 = 0.72;
+
+/// Fill alpha for a control, given whether the pointer is over it.
+///
+/// Hover is feedback the control owes on every platform. Windows tracked the
+/// pointer already; Linux and macOS brightened nothing, so the same control
+/// answered the hand differently depending on the desktop.
+pub fn control_alpha(over: bool) -> f64 {
+    if over {
+        CONTROL_HOVER
+    } else {
+        CONTROL_REST
+    }
+}
 
 /// Top-left corner of the pause/resume control, which sits left of the pill.
 ///
@@ -70,6 +104,94 @@ mod tests {
         assert_eq!(py, cy, "both controls share a baseline");
         let pill_centre = PILL.1 + PILL.3 / 2.0;
         assert!((py + SIZE / 2.0 - pill_centre).abs() < f64::EPSILON);
+    }
+}
+
+#[cfg(test)]
+mod control_alpha_tests {
+    use super::*;
+
+    #[test]
+    fn hover_is_brighter_than_rest() {
+        let rest = control_alpha(false);
+        let hover = control_alpha(true);
+        assert_eq!(rest, CONTROL_REST);
+        assert_eq!(hover, CONTROL_HOVER);
+        assert!(hover > rest);
+    }
+}
+
+/// Whether a pointer sample lies over a control painted at `(x, y)`.
+///
+/// The sample arrives in the window's own space and the paint is translated by
+/// the canvas offset, so the offset is applied here once instead of in each
+/// renderer. A renderer with no offset passes `(0.0, 0.0)`.
+pub fn pointer_over_control(
+    pointer: Option<(f64, f64)>,
+    offset: (f64, f64),
+    x: f64,
+    y: f64,
+    size: f64,
+) -> bool {
+    let Some((px, py)) = pointer else {
+        return false;
+    };
+    let (ox, oy) = offset;
+    crate::window::rect_contains(px - ox, py - oy, x, y, size, size)
+}
+
+#[cfg(test)]
+mod pointer_over_control_tests {
+    use super::*;
+
+    const CONTROL: (f64, f64) = (10.0, 52.0);
+
+    #[test]
+    fn a_sample_inside_the_control_answers_true() {
+        assert!(pointer_over_control(
+            Some((CONTROL.0 + 12.0, CONTROL.1 + 12.0)),
+            (0.0, 0.0),
+            CONTROL.0,
+            CONTROL.1,
+            CONTROL_SIZE
+        ));
+    }
+
+    #[test]
+    fn the_canvas_offset_is_applied_before_the_hit_test() {
+        // A window whose canvas starts 40 across and 30 down. The control is
+        // painted at (60, 94) inside the canvas, so its centre is (72, 106)
+        // there and (112, 136) in window coordinates.
+        let offset = (40.0, 30.0);
+        let painted = (60.0, 94.0);
+        let centre_in_window = Some((72.0 + offset.0, 106.0 + offset.1));
+        assert!(pointer_over_control(
+            centre_in_window,
+            offset,
+            painted.0,
+            painted.1,
+            CONTROL_SIZE
+        ));
+        // The same sample without the offset must miss, or the offset is being
+        // ignored and hover lands wherever the window happens to be.
+        assert!(!pointer_over_control(
+            centre_in_window,
+            (0.0, 0.0),
+            painted.0,
+            painted.1,
+            CONTROL_SIZE
+        ));
+    }
+
+    #[test]
+    fn no_sample_yet_is_never_hover() {
+        assert!(!pointer_over_control(
+            None,
+            (0.0, 0.0),
+            CONTROL.0,
+            CONTROL.1,
+            CONTROL_SIZE
+        ));
     }
 }
 

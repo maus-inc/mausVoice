@@ -3,6 +3,7 @@ pub(crate) use rust_pill_shared::window::{
 };
 
 // Shared pill metrics live in one place, so a size change lands once.
+pub(crate) use rust_pill_shared::controls::CONTROL_SIZE;
 pub(crate) use rust_pill_shared::metrics::*;
 
 // ── Dictation pill layout ──────────────────────────────────────────
@@ -24,7 +25,6 @@ pub(crate) const TOOLTIP_FIXED_WIDTH: f64 = 172.0;
 pub(crate) use rust_pill_shared::wave::{WaveFrame, WAVE_CONFIGS};
 
 // ── Loading — MUI LinearProgress indeterminate ────────────────────
-pub(crate) const LOADING_BAR_WIDTH_FRAC: f64 = rust_pill_shared::LOADING_BAR_WIDTH_FRAC;
 
 // ── Assistant panel — matching AssistantModePanel.tsx ──────────────
 pub(crate) use rust_pill_shared::panel::{

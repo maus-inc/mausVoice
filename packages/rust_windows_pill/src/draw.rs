@@ -2296,8 +2296,9 @@ fn draw_keyboard_button(gfx: &mut Gfx, state: &PillState, ww: f64, wh: f64) {
     }
 }
 
-/// Draws the dimmed pause bar that replaces the waveform while paused,
-/// crossfading in with `fade`.
+/// Draws the paused mark: two bars that read as "held". The loading line used
+/// to stand in here, which made paused and transcribing the same picture at a
+/// glance.
 #[allow(clippy::too_many_arguments)]
 fn draw_paused(
     gfx: &mut Gfx,
@@ -2309,7 +2310,6 @@ fn draw_paused(
     fade: f64,
     state: &PillState,
 ) {
-    // Same loading bar as the loading phase, but static/dimmed to convey "held".
     gfx.save();
     gfx.clip_rounded_rect(
         rx,
@@ -2319,31 +2319,18 @@ fn draw_paused(
         pill_radius(pill_w, pill_h, state.inflate_t.get()),
     );
 
-    let bar_h = 2.0;
-    let bar_y = ry + (pill_h - bar_h) / 2.0;
-    let pad = pill_h * 0.1;
-    let track_x = rx + pad;
-    let track_w = pill_w - pad * 2.0;
-
-    // Dimmed track line
-    gfx.fill_rect(
-        track_x,
-        bar_y,
-        track_w,
-        bar_h,
-        [1.0, 1.0, 1.0, 0.1 * expand_t * fade],
-    );
-
-    // Static indicator bar centered — same width as loading bar but dimmed
-    let indicator_w = track_w * LOADING_BAR_WIDTH_FRAC;
-    let ind_x = track_x + (track_w - indicator_w) / 2.0;
-    gfx.fill_rect(
-        ind_x,
-        bar_y,
-        indicator_w,
-        bar_h,
-        [1.0, 1.0, 1.0, 0.45 * expand_t * fade],
-    );
+    let mark = rust_pill_shared::paused::PausedMark::for_capsule(rx, ry, pill_w, pill_h);
+    let alpha = rust_pill_shared::paused::PAUSED_BAR_ALPHA * expand_t * fade;
+    for bar in mark.bars {
+        gfx.fill_rounded_rect(
+            bar.x,
+            bar.y,
+            bar.w,
+            bar.h,
+            mark.radius,
+            [1.0, 1.0, 1.0, alpha],
+        );
+    }
 
     gfx.restore();
 }
@@ -2357,21 +2344,15 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
     let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, ww, wh);
     let phase = state.phase.get();
     let scale = 0.5 + 0.5 * t;
-    let r = ((CANCEL_BUTTON_SIZE - 2.0) / 2.0) * scale;
+    let r = ((CONTROL_SIZE - 2.0) / 2.0) * scale;
 
     // Pause / resume on the LEFT side, fully clear of the pill body.
     let (pause_x, pause_y) =
-        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
-    let pause_cx = pause_x + CANCEL_BUTTON_SIZE / 2.0;
-    let pause_cy = pause_y + CANCEL_BUTTON_SIZE / 2.0;
-    let pause_hovered = is_mouse_over(
-        state,
-        pause_x,
-        pause_y,
-        CANCEL_BUTTON_SIZE,
-        CANCEL_BUTTON_SIZE,
-    );
-    let pause_brightness = if pause_hovered { 0.72 } else { 0.52 };
+        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CONTROL_SIZE);
+    let pause_cx = pause_x + CONTROL_SIZE / 2.0;
+    let pause_cy = pause_y + CONTROL_SIZE / 2.0;
+    let pause_hovered = is_mouse_over(state, pause_x, pause_y, CONTROL_SIZE, CONTROL_SIZE);
+    let pause_brightness = rust_pill_shared::controls::control_alpha(pause_hovered);
     gfx.fill_circle(
         pause_cx,
         pause_cy,
@@ -2410,8 +2391,8 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
     } else {
         // Pause: two bars, sized as a proportion of the control so the glyph
         // stays balanced (previously the bars read as a thin, wide-set pair).
-        let bw = CANCEL_BUTTON_SIZE * 0.13 * scale;
-        let bh = CANCEL_BUTTON_SIZE * 0.42 * scale;
+        let bw = CONTROL_SIZE * 0.13 * scale;
+        let bh = CONTROL_SIZE * 0.42 * scale;
         // Centre-to-centre distance; keeps a bar-width gutter between the bars.
         let offset = bw;
         gfx.fill_rounded_rect(
@@ -2433,17 +2414,12 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
     }
 
     // Cancel (X) on the RIGHT side, fully clear of the pill body.
-    let (btn_x, btn_y) = rust_pill_shared::controls::cancel_origin(
-        pill_x,
-        pill_y,
-        pill_w,
-        pill_h,
-        CANCEL_BUTTON_SIZE,
-    );
-    let cx = btn_x + CANCEL_BUTTON_SIZE / 2.0;
-    let cy = btn_y + CANCEL_BUTTON_SIZE / 2.0;
-    let cancel_hovered = is_mouse_over(state, btn_x, btn_y, CANCEL_BUTTON_SIZE, CANCEL_BUTTON_SIZE);
-    let cancel_brightness = if cancel_hovered { 0.6 } else { 0.46 };
+    let (btn_x, btn_y) =
+        rust_pill_shared::controls::cancel_origin(pill_x, pill_y, pill_w, pill_h, CONTROL_SIZE);
+    let cx = btn_x + CONTROL_SIZE / 2.0;
+    let cy = btn_y + CONTROL_SIZE / 2.0;
+    let cancel_hovered = is_mouse_over(state, btn_x, btn_y, CONTROL_SIZE, CONTROL_SIZE);
+    let cancel_brightness = rust_pill_shared::controls::control_alpha(cancel_hovered);
     gfx.fill_circle(
         cx,
         cy,
@@ -2466,8 +2442,8 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
             .push(ClickRegion::rect(
                 pause_x,
                 pause_y,
-                CANCEL_BUTTON_SIZE,
-                CANCEL_BUTTON_SIZE,
+                CONTROL_SIZE,
+                CONTROL_SIZE,
                 pause_action,
             ));
         state
@@ -2476,8 +2452,8 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
             .push(ClickRegion::rect(
                 btn_x,
                 btn_y,
-                CANCEL_BUTTON_SIZE,
-                CANCEL_BUTTON_SIZE,
+                CONTROL_SIZE,
+                CONTROL_SIZE,
                 ClickAction::CancelDictation,
             ));
     }

@@ -57,7 +57,7 @@ pub(crate) fn is_over_pill_area(state: &PillState, x: f64, y: f64) -> bool {
 
     // Pause / cancel side controls (live pill geometry, matching draw code)
     if state.phase.get() != Phase::Idle
-        && rust_pill_shared::controls::over_side_control(x, y, (px, py, pw, ph), CANCEL_BUTTON_SIZE)
+        && rust_pill_shared::controls::over_side_control(x, y, (px, py, pw, ph), CONTROL_SIZE)
     {
         return true;
     }
@@ -662,15 +662,10 @@ fn union_side_controls(
     // Callers pass the live pill_position() result so the controls follow
     // the pill after a Wayland/LayerShell drag.
     let (pause_x, pause_y) =
-        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
-    let (cancel_x, cancel_y) = rust_pill_shared::controls::cancel_origin(
-        pill_x,
-        pill_y,
-        pill_w,
-        pill_h,
-        CANCEL_BUTTON_SIZE,
-    );
-    let size = CANCEL_BUTTON_SIZE.ceil() as i32;
+        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CONTROL_SIZE);
+    let (cancel_x, cancel_y) =
+        rust_pill_shared::controls::cancel_origin(pill_x, pill_y, pill_w, pill_h, CONTROL_SIZE);
+    let size = CONTROL_SIZE.ceil() as i32;
     for (bx, by) in [(pause_x, pause_y), (cancel_x, cancel_y)] {
         let btn_rect = cairo::RectangleInt::new(
             (ox + bx).floor() as i32,
@@ -983,15 +978,10 @@ mod input_region_tests {
 
         // Both side controls (pause left, cancel right) must stay clickable.
         let (pause_x, pause_y) =
-            rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
-        let (cancel_x, cancel_y) = rust_pill_shared::controls::cancel_origin(
-            pill_x,
-            pill_y,
-            pill_w,
-            pill_h,
-            CANCEL_BUTTON_SIZE,
-        );
-        let size = CANCEL_BUTTON_SIZE;
+            rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CONTROL_SIZE);
+        let (cancel_x, cancel_y) =
+            rust_pill_shared::controls::cancel_origin(pill_x, pill_y, pill_w, pill_h, CONTROL_SIZE);
+        let size = CONTROL_SIZE;
         for (cx, cy, label) in [
             (pause_x + size / 2.0, pause_y + size / 2.0, "pause"),
             (cancel_x + size / 2.0, cancel_y + size / 2.0, "cancel"),
