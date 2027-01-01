@@ -446,6 +446,28 @@ describe("DictationStrategy backlog lifecycle", () => {
     );
   });
 
+  it("drops the paste warning once a later drain delivers the backlog", async () => {
+    const strategy = new DictationStrategy();
+    setTargetState("editable");
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockImplementationOnce(async () => {
+      throw new OutputDeliveryError("paste failed");
+    });
+
+    strategy.handleInterimSegment("hello");
+    await strategy.whenIdle();
+
+    await strategy.checkAndDrainBacklog();
+
+    const result = await strategy.handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "hello" }),
+    );
+
+    expect(result.postProcessWarnings).not.toContain(
+      "Some dictated text did not reach the focused field because the paste was blocked.",
+    );
+  });
+
   it("does not re-queue a drain that failed after typing part of the text", async () => {
     const strategy = new DictationStrategy();
     setTargetState("editable");

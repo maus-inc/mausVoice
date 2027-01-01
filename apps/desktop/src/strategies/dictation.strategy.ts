@@ -287,6 +287,11 @@ export class DictationStrategy extends BaseStrategy {
       if (result.delivered && !newSegment) {
         this.streamedProcessedText += " ";
       }
+      // A paste failure leaves its whole segment in the backlog, so a drain
+      // that delivered has put that text in the field and the warning about it
+      // is stale. A typing failure keeps its warning, because the characters it
+      // left behind are not in the backlog.
+      if (result.delivered) this.streamedPasteFailed = false;
       return {
         delivered: result.delivered,
         typingFailed: false,
