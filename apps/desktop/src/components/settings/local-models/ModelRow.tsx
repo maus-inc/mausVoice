@@ -255,6 +255,114 @@ const deleteAction = ({ entry, onDelete, intl }: ActionContext) => {
   );
 };
 
+const TransferMenuItems = ({
+  paused,
+  progress,
+  modelId,
+  close,
+  onPause,
+  onResume,
+  onCancel,
+}: {
+  paused: boolean;
+  progress: { downloadedBytes: number; totalBytes: number | null } | null;
+  modelId: LocalWhisperModel;
+  close: () => void;
+  onPause: (model: LocalWhisperModel) => void;
+  onResume: (model: LocalWhisperModel) => void;
+  onCancel: (model: LocalWhisperModel) => void;
+}) => (
+  <>
+    {progress?.totalBytes != null ? (
+      <MenuItem disabled sx={{ typography: "caption" }}>
+        <FormattedMessage
+          defaultMessage="Downloaded {done} of {total}"
+          values={{
+            done: formatBytes(progress.downloadedBytes),
+            total: formatBytes(progress.totalBytes),
+          }}
+        />
+      </MenuItem>
+    ) : null}
+    <MenuItem
+      onClick={() => {
+        close();
+        if (paused) {
+          onResume(modelId);
+        } else {
+          onPause(modelId);
+        }
+      }}
+    >
+      {paused ? (
+        <FormattedMessage defaultMessage="Resume download" />
+      ) : (
+        <FormattedMessage defaultMessage="Pause download" />
+      )}
+    </MenuItem>
+    <MenuItem
+      onClick={() => {
+        close();
+        onCancel(modelId);
+      }}
+    >
+      <FormattedMessage defaultMessage="Cancel download" />
+    </MenuItem>
+  </>
+);
+
+const TransferPill = ({
+  label,
+  percent,
+  formattedPercent,
+  paused,
+  open,
+  onOpen,
+}: {
+  label: string;
+  percent: number | null;
+  formattedPercent: string | null;
+  paused: boolean;
+  open: boolean;
+  onOpen: (anchor: HTMLElement) => void;
+}) => (
+  <Tooltip title={<FormattedMessage defaultMessage="Download options" />}>
+    <ButtonBase
+      onClick={(event) => onOpen(event.currentTarget)}
+      aria-haspopup="menu"
+      aria-expanded={open ? true : undefined}
+      aria-label={label}
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "4px",
+        height: ACTION_HEIGHT,
+        minWidth: ACTION_PILL_MIN_WIDTH,
+        px: "8px",
+        borderRadius: RADIUS_PILL,
+        border: 1,
+        borderColor: paused ? "divider" : "text.primary",
+        color: paused ? "text.secondary" : "text.primary",
+        flexShrink: 0,
+        ...rowFocusRingSx,
+      }}
+    >
+      <ModelProgressRing percent={percent} />
+      <Typography
+        component="span"
+        sx={{
+          fontSize: TRANSFER_PERCENT_FONT_SIZE,
+          fontWeight: 600,
+          lineHeight: 1,
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {formattedPercent ?? <FormattedMessage defaultMessage="Starting" />}
+      </Typography>
+    </ButtonBase>
+  </Tooltip>
+);
+
 /**
  * A transfer's one control, drawn as the boards draw it: an outlined pill
  * holding a ring and the percentage. The pill opens the transfer menu, so pause,
@@ -298,41 +406,14 @@ const TransferControl = ({
 
   return (
     <>
-      <Tooltip title={<FormattedMessage defaultMessage="Download options" />}>
-        <ButtonBase
-          onClick={(event) => setAnchor(event.currentTarget)}
-          aria-haspopup="menu"
-          aria-expanded={anchor ? true : undefined}
-          aria-label={label}
-          sx={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "4px",
-            height: ACTION_HEIGHT,
-            minWidth: ACTION_PILL_MIN_WIDTH,
-            px: "8px",
-            borderRadius: RADIUS_PILL,
-            border: 1,
-            borderColor: paused ? "divider" : "text.primary",
-            color: paused ? "text.secondary" : "text.primary",
-            flexShrink: 0,
-            ...rowFocusRingSx,
-          }}
-        >
-          <ModelProgressRing percent={percent} />
-          <Typography
-            component="span"
-            sx={{
-              fontSize: TRANSFER_PERCENT_FONT_SIZE,
-              fontWeight: 600,
-              lineHeight: 1,
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {formattedPercent ?? <FormattedMessage defaultMessage="Starting" />}
-          </Typography>
-        </ButtonBase>
-      </Tooltip>
+      <TransferPill
+        label={label}
+        percent={percent}
+        formattedPercent={formattedPercent}
+        paused={paused}
+        open={Boolean(anchor)}
+        onOpen={setAnchor}
+      />
       <Menu
         anchorEl={anchor}
         open={Boolean(anchor)}
@@ -348,38 +429,15 @@ const TransferControl = ({
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        {progress?.totalBytes != null ? (
-          <MenuItem disabled sx={{ typography: "caption" }}>
-            <FormattedMessage
-              defaultMessage="Downloaded {done} of {total}"
-              values={{
-                done: formatBytes(progress.downloadedBytes),
-                total: formatBytes(progress.totalBytes),
-              }}
-            />
-          </MenuItem>
-        ) : null}
-        <MenuItem
-          onClick={() => {
-            close();
-            if (paused) onResume(entry.id);
-            else onPause(entry.id);
-          }}
-        >
-          {paused ? (
-            <FormattedMessage defaultMessage="Resume download" />
-          ) : (
-            <FormattedMessage defaultMessage="Pause download" />
-          )}
-        </MenuItem>
-        <MenuItem
-          onClick={() => {
-            close();
-            onCancel(entry.id);
-          }}
-        >
-          <FormattedMessage defaultMessage="Cancel download" />
-        </MenuItem>
+        <TransferMenuItems
+          paused={paused}
+          progress={progress}
+          modelId={entry.id}
+          close={close}
+          onPause={onPause}
+          onResume={onResume}
+          onCancel={onCancel}
+        />
       </Menu>
     </>
   );

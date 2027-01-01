@@ -396,6 +396,70 @@ const applySettledTransfer = async (
   await refreshLocalTranscriptionModelStatuses({ showErrors: false });
 };
 
+/**
+ * Clears the row and re-reads the model once the sidecar reports the bytes are
+ * on disk and the model loads.
+ */
+const settleCompletedDownload = async (
+  model: LocalWhisperModel,
+  finalStatus: LocalSidecarModelStatus | null,
+): Promise<void> => {
+  if (!finalStatus?.downloaded || !finalStatus?.valid) {
+    return;
+  }
+  produceAppState((draft) => {
+    delete draft.settings.aiTranscription.localModelManagement.modelDownloads[
+      model
+    ];
+  });
+  await refreshLocalTranscriptionModelStatuses({ showErrors: false });
+};
+
+/**
+ * Reports a transfer that ended in an error.
+ *
+ * A row the user paused or cancelled keeps its snapshot: the request failing is
+ * the expected end of that path. A resume that never reported progress has
+ * nothing to show, so its failure is reported instead of read as a pause.
+ */
+const settleFailedDownload = async (
+  model: LocalWhisperModel,
+  error: unknown,
+  {
+    resumingPausedTransfer,
+    sawProgress,
+  }: {
+    resumingPausedTransfer: boolean;
+    sawProgress: boolean;
+  },
+): Promise<void> => {
+  const current =
+    getAppState().settings.aiTranscription.localModelManagement.modelDownloads[
+      model
+    ];
+  if (current?.status === "paused" || current?.status === "canceled") {
+    if (current.status === "paused" && resumingPausedTransfer && !sawProgress) {
+      showErrorSnackbar(
+        getIntl().formatMessage(COPY.downloadFailed, {
+          model,
+          error: toErrorMessage(error),
+        }),
+      );
+    }
+    return;
+  }
+
+  const message = toErrorMessage(error);
+  const transferCompleted = recordDownloadFailure(model, message);
+  await refreshLocalTranscriptionModelStatuses({ showErrors: false });
+  showErrorSnackbar(
+    getIntl().formatMessage(
+      transferCompleted ? COPY.downloadedButUnusable : COPY.downloadFailed,
+      { model, error: message },
+    ),
+  );
+};
+
 export const downloadLocalTranscriptionModel = async (
   model: LocalWhisperModel,
 ): Promise<void> => {
@@ -447,46 +511,16 @@ export const downloadLocalTranscriptionModel = async (
       return;
     }
 
-    if (finalStatus?.downloaded && finalStatus?.valid) {
-      produceAppState((draft) => {
-        delete draft.settings.aiTranscription.localModelManagement
-          .modelDownloads[model];
-      });
-      await refreshLocalTranscriptionModelStatuses({ showErrors: false });
-    }
+    await settleCompletedDownload(model, finalStatus);
   } catch (error) {
     if (!ownsAttempt()) {
       parkSettled({ outcome: "failed", message: toErrorMessage(error) });
       return;
     }
-    const current =
-      getAppState().settings.aiTranscription.localModelManagement
-        .modelDownloads[model];
-    if (current?.status === "paused" || current?.status === "canceled") {
-      if (
-        current?.status === "paused" &&
-        resumingPausedTransfer &&
-        !sawProgress
-      ) {
-        showErrorSnackbar(
-          getIntl().formatMessage(COPY.downloadFailed, {
-            model,
-            error: toErrorMessage(error),
-          }),
-        );
-      }
-      return;
-    }
-
-    const message = toErrorMessage(error);
-    const transferCompleted = recordDownloadFailure(model, message);
-    await refreshLocalTranscriptionModelStatuses({ showErrors: false });
-    showErrorSnackbar(
-      getIntl().formatMessage(
-        transferCompleted ? COPY.downloadedButUnusable : COPY.downloadFailed,
-        { model, error: message },
-      ),
-    );
+    await settleFailedDownload(model, error, {
+      resumingPausedTransfer,
+      sawProgress,
+    });
   } finally {
     if (ownsAttempt()) {
       activeDownloadAttempts.delete(model);
