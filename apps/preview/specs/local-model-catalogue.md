@@ -34,13 +34,13 @@ Rows fade their fill on hover through `cssTransition("background-color")`, and t
 
 | State            | Identity                                                     | Control                                                     |
 | ---------------- | ------------------------------------------------------------ | ----------------------------------------------------------- |
-| not installed    | name, description, acceleration · runtime · languages        | size, Download                                              |
+| not installed    | name, description, acceleration · runtime · languages        | size with the download glyph, Download                      |
 | downloading      | status "Downloading...", bytes in place of the facts         | ring with percent, Pause, Cancel                            |
 | paused           | status "Paused" in warning ink, bytes                        | ring in warning ink, Resume, Cancel                         |
-| verifying        | status "Verifying", facts                                    | empty ring until a fraction arrives                         |
-| ready, selected  | check after the name, outline on the row                     | size, Delete                                                |
-| ready, installed | status "Downloaded"                                          | size, Delete                                                |
-| unchecked        | status "Unchecked"                                           | size, Delete                                                |
+| verifying        | status "Verifying", facts                                    | no control while the check runs                             |
+| ready, selected  | check after the name, outline on the row                     | state "Downloaded" in the size slot, Delete                 |
+| ready, installed | state "Downloaded" in the size slot                          | Delete                                                      |
+| unchecked        | state "Unchecked" in the size slot                           | Delete                                                      |
 | download failed  | status "Failed" in error ink, inline Details                 | size, Retry                                                 |
 | check failed     | fit warning after the name, failure sentence, inline Details | size, Delete, or Download again when the runtime is present |
 | empty search     | "No models match" with a Clear search action                 | None                                                        |
