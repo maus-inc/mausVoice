@@ -15,7 +15,12 @@ from Xlib.ext import damage, shape, xtest
 from Xlib.protocol import event as xevent
 
 
-def check(pill, screen, restored_origin):
+def stdout_events(pill):
+    """The pill's stdout as a queue, so a read always has a deadline.
+
+    A blocking `readline()` cannot be interrupted, so a pill that stalls before
+    its first line would hang the harness instead of failing it.
+    """
     events = Queue()
 
     def read_stdout():
@@ -24,6 +29,11 @@ def check(pill, screen, restored_origin):
         events.put(None)
 
     Thread(target=read_stdout, daemon=True).start()
+    return events
+
+
+def check(pill, screen, restored_origin):
+    events = stdout_events(pill)
 
     def send(kind, **fields):
         print(json.dumps({"type": kind, **fields}), file=pill.stdin, flush=True)
@@ -705,6 +715,33 @@ def run_pill(binary, connection, config, restored_origin=None):
                 child.kill()
 
 
+def check_exits_when_stdin_closes(binary, config):
+    """Closing stdin is how a desktop exit reaches the pill, so the real binary
+    has to follow it. `quit` and end of stream reach the same shutdown, and
+    this pins the end-of-stream route against the real binary rather than a
+    stand-in child. A pill that outlived its desktop would keep reporting to a
+    pipe nobody reads, which is the lifetime half of issue #490.
+    """
+    env = {**os.environ, "GDK_BACKEND": "x11", "XDG_CONFIG_HOME": config}
+    with subprocess.Popen(
+        [binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        text=True, encoding="utf-8", env=env,
+    ) as child:
+        try:
+            try:
+                first = stdout_events(child).get(timeout=6)
+            except Empty:
+                raise AssertionError(
+                    "the pill must report on stdout before stdin closes"
+                ) from None
+            assert first, "the pill must report on stdout before stdin closes"
+            child.stdin.close()
+            assert child.wait(timeout=5) == 0, "the pill must exit on stdin EOF"
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary")
@@ -738,6 +775,7 @@ if __name__ == "__main__":
                         sleep(0.02)
                 run_pill(args.binary, connection, config)
                 run_pill(args.binary, connection, config, (200, 200))
+                check_exits_when_stdin_closes(args.binary, config)
                 check_boundary_preference(args.binary, connection, config, managed=bool(args.jwm))
                 if args.jwm:
                     subprocess.run(

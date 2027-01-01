@@ -28,8 +28,6 @@ export type UserPreferences = {
   gpuEnumerationEnabled: boolean;
   agentMode: Nullable<AgentMode>;
   agentModeApiKeyId: Nullable<string>;
-  openclawGatewayUrl: Nullable<string>;
-  openclawToken: Nullable<string>;
   lastSeenFeature: Nullable<string>;
   activeDictationLanguage: Nullable<string>;
   preferredMicrophone: Nullable<string>;

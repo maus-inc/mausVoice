@@ -30,6 +30,10 @@ INSERT INTO user_preferences (
     'top', 850, 0, 1, 1, '{"example":true}', 'beta'
 );
 
+UPDATE user_preferences
+SET openclaw_gateway_url = 'https://gateway.example', openclaw_token = 'stored-credential'
+WHERE user_id = 'intermediate-user';
+
 ALTER TABLE tones ADD COLUMN category TEXT;
 ALTER TABLE tones ADD COLUMN output_length TEXT;
 ALTER TABLE tones ADD COLUMN example_input_output TEXT;

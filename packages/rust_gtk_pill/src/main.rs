@@ -3,6 +3,7 @@ mod draw;
 mod font;
 mod input;
 mod ipc;
+mod layer_shell;
 mod pill;
 mod state;
 mod x11;
@@ -31,7 +32,7 @@ fn main() {
     let has_display_env = std::env::var_os("DISPLAY").is_some();
     if wants_x11_reexec(
         already_x11,
-        gtk_layer_shell::is_supported(),
+        layer_shell::is_supported(),
         is_x11_display,
         has_display_env,
     ) {

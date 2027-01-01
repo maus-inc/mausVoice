@@ -25,6 +25,7 @@ vi.mock("react-intl", async (importOriginal) => {
     await import("../../../test/helpers/react-intl-mock");
   return reactIntlMockModule(importOriginal);
 });
+import { TIP_STACK_LIFT_VAR } from "../../styles/tip-stack-inset";
 import { ChatPromptBox } from "./ChatPromptBox";
 ensureUiHarness();
 let container: HTMLDivElement;
@@ -212,5 +213,18 @@ describe("ChatPromptBox", () => {
       );
     });
     expect(mocks.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ChatPromptBox and the floating tip stack", () => {
+  it("leaves the lift to the bar that owns the composer's bottom padding", async () => {
+    // The composer's own box ends above the route's padding, so measuring it
+    // here would leave the stack over that padding. The route publishes the
+    // lift instead, and the composer must not publish one of its own.
+    await render(false);
+
+    expect(
+      document.documentElement.style.getPropertyValue(TIP_STACK_LIFT_VAR),
+    ).toBe("");
   });
 });
