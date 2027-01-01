@@ -775,7 +775,7 @@ type LocalStyleAttempt = {
  * edited or deleted while the take was in flight cannot restyle it. Without a
  * capture the live settings answer, which is what a fresh selection wants.
  */
-const applyProfile = async ({
+const applyProfile = ({
   rawTranscript,
   toneId,
   capturedProfile,
@@ -1168,8 +1168,9 @@ const runPostProcessingRequest = async ({
   // contacted either.
   // The captured name is the one the speaker picked. Reading the live tone
   // would attribute the run to whatever holds the id now.
-  const toneName =
-    capturedTone?.name ?? getToneById(state, toneId)?.name ?? null;
+  const toneName = capturedTone
+    ? capturedTone.name
+    : (getToneById(state, toneId)?.name ?? null);
   beginPostProcessingRequest({
     metadata,
     toneName,

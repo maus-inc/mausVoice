@@ -908,8 +908,7 @@ fn rebuild_kde_sycoca(desktop_files_changed: bool) -> Result<(), String> {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
-            .map(|status| status.success())
-            .unwrap_or(false);
+            .map_or(false, |status| status.success());
         if rebuilt {
             return Ok(());
         }

@@ -266,10 +266,19 @@ const mergeSpanList = (
   for (let index = 0; index < ordered.length;) {
     const span = mergeSpansFrom(ordered, index);
     const kinds = new Set<ProtectedSpan["kinds"][number]>();
+    // A member with no kinds is an opaque range the caller asked to leave
+    // alone. Merging it with a detected span must not hand the result a kind,
+    // or the sentence split would treat protected text as ordinary prose.
+    let opaque = false;
     for (let cursor = index; cursor < span.next; cursor += 1) {
+      if (ordered[cursor].kinds.length === 0) opaque = true;
       for (const kind of ordered[cursor].kinds) kinds.add(kind);
     }
-    merged.push({ start: span.start, end: span.end, kinds: [...kinds] });
+    merged.push({
+      start: span.start,
+      end: span.end,
+      kinds: opaque ? [] : [...kinds],
+    });
     index = span.next;
   }
   return merged;
