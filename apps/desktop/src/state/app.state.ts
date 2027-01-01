@@ -169,6 +169,13 @@ export type AppState = VoiceSampleDeleteState & {
    */
   pendingPillReview: Nullable<{ id: string; text: string }>;
   /**
+   * Bumped when a recovery episode replaced the pill process. The overlay sync
+   * pushes assistant state only when its slice changes, so without a bump a
+   * review that was open on the replaced process stays hidden until the next
+   * store change or its five-minute expiry.
+   */
+  pillResyncRevision: number;
+  /**
    * Active sustained-typing voice tip prompt, kept transient outside `local` so
    * appearance and the 10-second "No thanks" reveal never write localStorage.
    */
@@ -271,6 +278,7 @@ export const INITIAL_APP_STATE: AppState = {
   pillConversationId: null,
   assistantInputMode: "voice",
   pendingPillReview: null,
+  pillResyncRevision: 0,
   voiceTypingTipPrompt: null,
   home: INITIAL_HOME_STATE,
   local: INITIAL_LOCAL_STATE,
