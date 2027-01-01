@@ -280,9 +280,7 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     };
     let (bx, by, bw, bh, fill) = paint.cols();
 
-    trace_contour(cr, &plan.outline);
-    cr.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);
-    let _ = cr.fill();
+    paint_glass_body(cr, &plan.outline, (bx, by, bw, bh), fill, state);
 
     // The outline is the same silhouette inset by half a pixel, so a deformed pill
     // does not get a border of uneven thickness where the dent is deepest. The ring
@@ -340,16 +338,7 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
     // The outline follows the silhouette inset by half a pixel, so the border is an
     // even thickness on a dented pill instead of a rounded rectangle drawn over a
     // shape that gives way.
-    let border = inset_outline(&plan.outline, 0.5);
-    trace_contour(cr, &border);
-    cr.set_source_rgba(
-        1.0,
-        1.0,
-        1.0,
-        (BORDER_ALPHA * transform.border_lift()).min(1.0),
-    );
-    cr.set_line_width(1.0);
-    let _ = cr.stroke();
+    paint_glass_border(cr, &plan.outline, by, bh, transform.border_lift());
 
     // The ring's stroke width is constant and its *alpha* carries the depth. A
     // width that grew with the contact made the ring read as a second border
@@ -380,6 +369,151 @@ fn draw_pill(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
             body_h,
             ClickAction::Pill,
         ));
+}
+
+/// Interaction strength for the material, `0.0` at rest and `1.0` at full contact.
+///
+/// This reads the drag inflate only. The long-press ring is painted as its own
+/// layer over a body that is already on screen, so a body that also answered the
+/// ring would make that layer impossible to compare against the frame it is
+/// drawn on.
+fn glass_energy(state: &PillState) -> f64 {
+    let inflate = state.inflate_t.get();
+    if inflate.is_finite() {
+        inflate.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Paints the glass body: shadow, tint, lensing band and interior glow.
+///
+/// The three layers are painted in the order light behaves. The shadow sits
+/// outside the silhouette and lands first. The tint and the lensing band are
+/// clipped to the contour so a dented pill lenses along its own edge instead of
+/// a rounded rectangle of the laid-out box. The glow paints last, inside the
+/// same clip, so it never spills past the material.
+fn paint_glass_body(
+    cr: &cairo::Context,
+    outline: &rust_pill_shared::contour::Contour,
+    body: (f64, f64, f64, f64),
+    fill: [f64; 4],
+    state: &PillState,
+) {
+    let (bx, by, bw, bh) = body;
+    let glass = rust_pill_shared::glass::GlassMaterial::new(bh, fill[3], glass_energy(state), 1.0);
+    if !glass.is_visible() {
+        return;
+    }
+    paint_glass_shadow(cr, outline, &glass);
+
+    cr.save().ok();
+    trace_contour(cr, outline);
+    cr.clip();
+
+    let tint = cairo::LinearGradient::new(bx, by, bx, by + bh);
+    tint.add_color_stop_rgba(0.0, fill[0], fill[1], fill[2], glass.tint_top);
+    tint.add_color_stop_rgba(1.0, fill[0], fill[1], fill[2], glass.tint_bottom);
+    cr.set_source(&tint).ok();
+    cr.paint().ok();
+
+    if glass.sheen_top > 0.0 {
+        let sheen = cairo::LinearGradient::new(bx, by, bx, by + bh * glass.sheen_height);
+        sheen.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, glass.sheen_top);
+        sheen.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
+        cr.set_source(&sheen).ok();
+        cr.paint().ok();
+    }
+
+    if glass.rim_top > 0.0 {
+        let rim = outline.inset(glass.rim_px * 0.5);
+        let band = cairo::LinearGradient::new(bx, by, bx, by + bh);
+        band.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, glass.rim_top);
+        band.add_color_stop_rgba(0.55, 1.0, 1.0, 1.0, glass.rim_bottom);
+        band.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, glass.rim_bottom);
+        trace_contour(cr, &rim);
+        cr.set_source(&band).ok();
+        cr.set_line_width(glass.rim_px);
+        cr.stroke().ok();
+    }
+
+    if glass.glow > 0.0 {
+        let cx = bx + bw * 0.5;
+        let cy = by + bh * 0.55;
+        let radius = (bw * 0.6).max(bh);
+        let glow = cairo::RadialGradient::new(cx, cy, 0.0, cx, cy, radius);
+        glow.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, glass.glow);
+        glow.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.0);
+        cr.set_source(&glow).ok();
+        cr.paint().ok();
+    }
+
+    cr.restore().ok();
+}
+
+/// The outer shadow, as three stacked outset rings.
+///
+/// Cairo has no blur, so a single stroke reads as an outline drawn around the
+/// pill. Three rings at decreasing alpha approximate the falloff closely enough
+/// at this size, and their reach stays inside the gap between the pill and its
+/// window edge so the shadow cannot be clipped into a hard line.
+fn paint_glass_shadow(
+    cr: &cairo::Context,
+    outline: &rust_pill_shared::contour::Contour,
+    glass: &rust_pill_shared::glass::GlassMaterial,
+) {
+    if glass.shadow_alpha <= 0.0 || glass.shadow_px <= 0.0 {
+        return;
+    }
+    const PASSES: [(f64, f64); 3] = [(0.30, 0.55), (0.65, 0.30), (1.0, 0.15)];
+    cr.save().ok();
+    for (reach, weight) in PASSES {
+        let spread = glass.shadow_px * reach;
+        let ring = outline.outset(spread);
+        trace_contour(cr, &ring);
+        cr.set_source_rgba(0.0, 0.0, 0.0, glass.shadow_alpha * weight);
+        cr.set_line_width(1.2);
+        cr.stroke().ok();
+    }
+    cr.restore().ok();
+}
+
+/// The silhouette, lit from above: a specular gradient border with a dark
+/// hairline under the top edge so the bright line reads as thickness rather
+/// than as a drawn outline.
+fn paint_glass_border(
+    cr: &cairo::Context,
+    outline: &rust_pill_shared::contour::Contour,
+    by: f64,
+    bh: f64,
+    lift: f64,
+) {
+    let glass = rust_pill_shared::glass::GlassMaterial::new(bh, 0.0, 0.0, lift);
+    if !glass.is_visible() {
+        return;
+    }
+
+    let border = outline.inset(0.5);
+    let light = cairo::LinearGradient::new(0.0, by, 0.0, by + bh);
+    light.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, glass.specular_top);
+    let middle = (glass.specular_top * 0.62).max(glass.specular_bottom);
+    light.add_color_stop_rgba(0.45, 1.0, 1.0, 1.0, middle);
+    light.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, glass.specular_bottom);
+    trace_contour(cr, &border);
+    cr.set_source(&light).ok();
+    cr.set_line_width(1.0);
+    cr.stroke().ok();
+
+    if glass.inner_shadow > 0.0 {
+        let inner = outline.inset(1.8);
+        let shade = cairo::LinearGradient::new(0.0, by, 0.0, by + bh * 0.6);
+        shade.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, glass.inner_shadow);
+        shade.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+        trace_contour(cr, &inner);
+        cr.set_source(&shade).ok();
+        cr.set_line_width(1.6);
+        cr.stroke().ok();
+    }
 }
 
 /// Draws the long-press progress ring around the pill, kept at full

@@ -93,6 +93,34 @@ pub fn spring_integrate(
     stiffness: f64,
     dt: f64,
 ) -> (f64, f64) {
+    spring_integrate_damped(value, velocity, target, stiffness, 1.0, dt)
+}
+
+/// Damping ratio used for a settle that follows a throw.
+///
+/// Apple's rule is to add bounce only where the gesture itself carried
+/// momentum. Below `1.0` the spring crosses its target and swings back, which is
+/// what makes a released object read as physical; at `1.0` it approaches from
+/// one side and reads as an ease. `0.82` overshoots by a few percent and rings
+/// once, which is enough to feel alive and not enough to look loose.
+pub const MOMENTUM_DAMPING: f64 = 0.82;
+
+/// [`spring_integrate`] with an explicit damping ratio.
+///
+/// `damping_ratio` is the fraction of critical damping. `1.0` reproduces
+/// [`spring_integrate`] exactly. Values below `1.0` overshoot the target and
+/// oscillate, decaying by `exp(-damping_ratio * sqrt(stiffness) * t)`.
+///
+/// The overshoot is bounded by the launch velocity, not by the ratio, so a
+/// caller handing in a fling speed must still bound that speed itself.
+pub fn spring_integrate_damped(
+    value: f64,
+    velocity: f64,
+    target: f64,
+    stiffness: f64,
+    damping_ratio: f64,
+    dt: f64,
+) -> (f64, f64) {
     let dt = clamp_dt(dt);
     if dt == 0.0 || !target.is_finite() {
         return (value, velocity);
@@ -110,7 +138,12 @@ pub fn spring_integrate(
     };
     let steps = ((dt / SUBSTEP).ceil() as usize).max(1);
     let h = dt / steps as f64;
-    let damping = 2.0 * stiffness.sqrt();
+    let ratio = if damping_ratio.is_finite() {
+        damping_ratio.clamp(0.0, 4.0)
+    } else {
+        1.0
+    };
+    let damping = 2.0 * ratio * stiffness.sqrt();
     let (mut v, mut vel) = (value, velocity);
     for _ in 0..steps {
         vel += (stiffness * (target - v) - damping * vel) * h;
@@ -192,6 +225,57 @@ pub fn spring_px(value: &Cell<f64>, velocity: &Cell<f64>, target: f64, stiffness
     } else {
         value.set(new_v);
         velocity.set(new_vel);
+    }
+}
+
+#[cfg(test)]
+mod damped_tests {
+    use super::*;
+
+    #[test]
+    fn the_damped_integrator_reproduces_critical_damping_at_one() {
+        let (v1, s1) = spring_integrate(0.0, 3.0, 1.0, 200.0, 1.0 / 60.0);
+        let (v2, s2) = spring_integrate_damped(0.0, 3.0, 1.0, 200.0, 1.0, 1.0 / 60.0);
+        assert_eq!((v1, s1), (v2, s2));
+    }
+
+    #[test]
+    fn a_damping_ratio_below_one_overshoots_and_returns() {
+        let mut value = 0.0;
+        let mut velocity = 0.0;
+        let mut peak: f64 = 0.0;
+        for _ in 0..240 {
+            let (v, s) =
+                spring_integrate_damped(value, velocity, 1.0, 200.0, MOMENTUM_DAMPING, 1.0 / 60.0);
+            value = v;
+            velocity = s;
+            peak = peak.max(value);
+        }
+        assert!(
+            peak > 1.0,
+            "the under-damped spring never crossed its target"
+        );
+        assert!(peak < 1.05, "the overshoot ran past five percent: {peak}");
+        assert!((value - 1.0).abs() < 0.01, "it did not settle: {value}");
+    }
+
+    #[test]
+    fn a_damping_ratio_of_one_never_crosses_the_target() {
+        let mut value = 0.0;
+        let mut velocity = 0.0;
+        for _ in 0..240 {
+            let (v, s) = spring_integrate_damped(value, velocity, 1.0, 200.0, 1.0, 1.0 / 60.0);
+            value = v;
+            velocity = s;
+            assert!(value <= 1.0 + 1e-9, "critically damped overshot: {value}");
+        }
+    }
+
+    #[test]
+    fn an_invalid_ratio_falls_back_to_critical_damping() {
+        let (v1, s1) = spring_integrate(0.0, 3.0, 1.0, 200.0, 1.0 / 60.0);
+        let (v2, s2) = spring_integrate_damped(0.0, 3.0, 1.0, 200.0, f64::NAN, 1.0 / 60.0);
+        assert_eq!((v1, s1), (v2, s2));
     }
 }
 

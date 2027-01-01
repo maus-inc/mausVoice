@@ -3821,9 +3821,8 @@ mod painted_deformation_tests {
         for row in 0..h as usize {
             for col in 0..w as usize {
                 let at = row * stride + col * 4;
-                // ARGB32 in native byte order: B, G, R, A. Any real coverage counts;
-                // the faintest thing this pill paints is the 0.12 panel border.
-                if COVERED(data[at + 3]) {
+                // ARGB32 in native byte order: B, G, R, A.
+                if BODY_COVERED(data[at + 3]) {
                     x0 = x0.min(col as f64);
                     y0 = y0.min(row as f64);
                     x1 = x1.max(col as f64);
@@ -3858,7 +3857,7 @@ mod painted_deformation_tests {
             let mut sum = 0.0;
             let mut count = 0.0;
             for col in 0..w as usize {
-                if COVERED(data[row * stride + col * 4 + 3]) {
+                if BODY_COVERED(data[row * stride + col * 4 + 3]) {
                     sum += col as f64;
                     count += 1.0;
                 }
@@ -3876,7 +3875,7 @@ mod painted_deformation_tests {
             .filter(|row| {
                 let mut any = false;
                 for col in 0..w as usize {
-                    any |= COVERED(data[*row * stride + col * 4 + 3]);
+                    any |= BODY_COVERED(data[*row * stride + col * 4 + 3]);
                 }
                 any
             })
@@ -3890,8 +3889,14 @@ mod painted_deformation_tests {
         top - bottom
     }
 
-    /// Ignore alpha values at or below four when measuring the painted outline.
-    const COVERED: fn(u8) -> bool = |alpha| alpha > 4;
+    /// Coverage of the body rather than of everything the pill lays down.
+    ///
+    /// The glass material paints a drop shadow outside the silhouette, peaking
+    /// near alpha 0.13, and every silhouette measurement here would otherwise
+    /// grow by the shadow's reach and read a soft edge as the pill's own. The
+    /// body tint is at least 0.55 and the specular border at least 0.47, so this
+    /// threshold sits in the gap and measures the body the shape describes.
+    const BODY_COVERED: fn(u8) -> bool = |alpha| alpha > 100;
 
     /// Total alpha painted anywhere on the surface.
     ///

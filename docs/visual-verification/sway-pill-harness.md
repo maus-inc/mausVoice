@@ -120,3 +120,68 @@ conclusion about whether the pill painted.
 The macOS and Windows pills in `packages/rust_macos_pill` and
 `packages/rust_windows_pill` need their own host. This harness records the GTK
 pill only, and a clip from it is not evidence about either of the others.
+
+## The glass material, measured
+
+The pill body was a flat fill: one black alpha, one uniform white border. On a
+luminance-36 desktop the captured column read luminance 16 at the top of the body
+and 2 at the bottom, which is a hole rather than a lit surface, and the border
+was one weight all the way round. The material now comes from
+`packages/rust_pill_shared/src/glass.rs` and is painted by
+`paint_glass_body` and `paint_glass_border` in
+`packages/rust_gtk_pill/src/draw.rs`.
+
+Four layers, in the order light behaves:
+
+- A drop shadow outside the silhouette, as three stacked outset rings. Cairo has
+  no blur, so one stroke reads as an outline drawn around the pill. The reach is
+  capped at 4.6 px because the pill sits 6 px above its window edge, and a shadow
+  clipped by that edge reads as a hard cut.
+- A tint gradient that deepens toward the bottom, so the body has a direction.
+- A lit top face, a white ramp down the top 55 percent. This is what stops the
+  body reading as a slab.
+- A lensing band just inside the rim, plus an interior glow that follows the drag
+  inflate.
+
+The silhouette gets a gradient border with a dark hairline under the top edge, so
+the bright line reads as the thickness of a material rather than a drawn outline.
+The glow reads the drag inflate only: the long-press ring is painted as its own
+layer over a body that is already on screen, and a body that also answered the
+ring would make that layer impossible to compare against the frame it is drawn
+on. `long_press_ring_and_pulse_follow_the_painted_contour` is the test that
+caught the first version.
+
+Measured on a dark desktop, 119x31 body, at the vertical centre:
+
+| row | before | after |
+| --- | --- | --- |
+| top border | 164 | 149 |
+| under the border | 43 | 40 |
+| lensing band | 116, 146, 103 | 24, 25, 24 |
+| body, upper third | 16 | 24 |
+| body, middle | 6 | 10 |
+
+The band was a chrome bevel at luminance 146; it is a hairline now. The interior
+is lifted across the top half instead of being black at the top and darker below.
+
+Material thickness follows body height, so the 6 px idle line gets a 1 px rim and
+a shadow too small to smear, and the expanded pill gets the full 2 px rim. A
+height of zero or a non-finite input paints nothing.
+
+### Check the light desktop too
+
+The harness paints both outputs dark (`#20242b` and `#2b3a44`). The pill floats
+over whatever is behind it, so a dark-only check cannot see a material that only
+works on dark. Run a copy with the two background lines replaced:
+
+```bash
+sed 's|bg #20242b solid_color|bg #f0f1f4 solid_color|; s|bg #2b3a44 solid_color|bg #dde5ee solid_color|' \
+  scripts/verify/sway-pill-capture.sh > /tmp/sway-light.sh
+bash /tmp/sway-light.sh --mode phases --binary <pill> --out /tmp/glass-light
+```
+
+Over `#f0f1f4` the body reads 55 and the drop shadow reads 216 to 235 against a
+240 background, so the shadow separates the pill from a light desktop without a
+visible band. The top specular line is the first thing to look at in this mode,
+because a highlight tuned on a dark desktop is the one that turns into a hard
+white line on a light one.
