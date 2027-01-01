@@ -141,7 +141,7 @@ mod tests {
     fn no_follow_open_rejects_leaf_swapped_after_enumeration() {
         let root = tempfile::tempdir().unwrap();
         let logs_path = root.path().join("logs");
-        std::fs::create_dir(&logs_path).unwrap();
+        std::fs::create_dir_all(&logs_path).unwrap();
         let log = logs_path.join("active.log");
         std::fs::write(&log, b"legitimate log").unwrap();
         let secret = logs_path.join("different.log");
@@ -164,7 +164,7 @@ mod tests {
     fn empty_log_directory_is_a_valid_diagnostics_only_export() {
         let root = tempfile::tempdir().unwrap();
         let logs = root.path().join("logs");
-        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
         let destination = root.path().join("support.zip");
         write_diagnostics_archive_file(&destination, &logs, "details").unwrap();
         let archive = zip::ZipArchive::new(std::fs::File::open(destination).unwrap()).unwrap();
@@ -176,7 +176,7 @@ mod tests {
     fn rejects_log_symlink_to_external_file_without_replacing_destination() {
         let root = tempfile::tempdir().unwrap();
         let logs = root.path().join("logs");
-        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
         let secret = root.path().join("outside.txt");
         std::fs::write(&secret, b"private external text").unwrap();
         std::os::unix::fs::symlink(&secret, logs.join("linked.log")).unwrap();
@@ -193,7 +193,7 @@ mod tests {
     fn rejects_archive_unsafe_backslash_log_name() {
         let root = tempfile::tempdir().unwrap();
         let logs = root.path().join("logs");
-        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join(r"..\secret.txt"), b"data").unwrap();
         let result =
             write_diagnostics_archive_file(&root.path().join("support.zip"), &logs, "details");
@@ -207,7 +207,7 @@ mod tests {
         use std::os::unix::ffi::OsStringExt;
         let root = tempfile::tempdir().unwrap();
         let logs = root.path().join("logs");
-        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join(std::ffi::OsString::from_vec(vec![0xff])), b"data").unwrap();
         let result =
             write_diagnostics_archive_file(&root.path().join("support.zip"), &logs, "details");
@@ -231,7 +231,7 @@ mod tests {
     fn refuses_destination_through_an_alias_of_log_directory() {
         let root = tempfile::tempdir().unwrap();
         let logs = root.path().join("logs");
-        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
         let alias = root.path().join("alias");
         std::os::unix::fs::symlink(&logs, &alias).unwrap();
         let result = write_diagnostics_archive_file(&alias.join("support.zip"), &logs, "details");
@@ -245,7 +245,7 @@ mod tests {
     fn successful_export_replaces_destination_symlink_not_its_target() {
         let root = tempfile::tempdir().unwrap();
         let logs = root.path().join("logs");
-        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
         let target = root.path().join("do-not-overwrite.txt");
         std::fs::write(&target, b"existing private data").unwrap();
         let destination = root.path().join("support.zip");
@@ -263,7 +263,7 @@ mod tests {
     fn successful_export_replaces_destination_with_readable_archive() {
         let root = tempfile::tempdir().unwrap();
         let logs = root.path().join("logs");
-        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(logs.join("log.txt"), b"Safe log entry").unwrap();
         let destination = root.path().join("support.zip");
         std::fs::write(&destination, b"old file").unwrap();
@@ -311,7 +311,7 @@ mod tests {
     fn publish_failure_cleans_stage_without_modifying_destination_directory() {
         let root = tempfile::tempdir().unwrap();
         let destination = root.path().join("existing-directory");
-        std::fs::create_dir(&destination).unwrap();
+        std::fs::create_dir_all(&destination).unwrap();
         let result = write_staged_archive(&destination, root.path(), |file| {
             file.write_all(b"synthetic archive").unwrap();
             Ok(())
@@ -382,7 +382,7 @@ mod tests {
             b"Processed transcript: secret ascii\n\xff",
         )
         .unwrap();
-        std::fs::create_dir(dir.path().join("subdirectory")).unwrap();
+        std::fs::create_dir_all(dir.path().join("subdirectory")).unwrap();
 
         let bytes =
             write_diagnostics_archive(Cursor::new(Vec::new()), dir.path(), "account details")
