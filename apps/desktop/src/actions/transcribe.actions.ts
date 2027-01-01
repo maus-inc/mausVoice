@@ -1047,6 +1047,13 @@ const buildFastLocalStyle = async ({
   };
 };
 
+const pushLocalUnsupportedWarning = (
+  reason: PostProcessMetadata["postProcessUnsupportedLocalReason"],
+  warnings: string[],
+): void => {
+  warnings.push(localUnsupportedMessage(reason));
+};
+
 const recordFastLocalStyle = (
   { rawTranscript, toneId, metadata, warnings, reason }: LocalStyleRequest,
   fastDurationMs: number,
@@ -1331,13 +1338,6 @@ const runPostProcessingRequest = async ({
     // failure, without leaving a request to consume quota after this turn.
     postProcessAbort.abort();
   }
-};
-
-const pushLocalUnsupportedWarning = (
-  reason: PostProcessMetadata["postProcessUnsupportedLocalReason"],
-  warnings: string[],
-): void => {
-  warnings.push(localUnsupportedMessage(reason));
 };
 
 type RoutablePostProcessInput = Pick<
@@ -2276,6 +2276,27 @@ const abandonStoredRow = (
   return EMPTY_STORE_RESULT;
 };
 
+const recordProviderTiming = (
+  input: StoreTranscriptionInput,
+  lease: LocalDataWriteLease,
+): void => {
+  markPipeline(input.trace, "persisted");
+  const summary = summarizePipeline(input.trace);
+  if (!summary) {
+    return;
+  }
+  const providerKey = buildProviderTimingKey(
+    input.transcriptionMetadata,
+    input.postProcessMetadata,
+  );
+  produceAppState((draft) => {
+    draft.local.providerTiming[providerKey] = appendTimingSample(
+      draft.local.providerTiming[providerKey],
+      summary,
+    );
+  }, lease);
+};
+
 const persistStoredRow = async (
   plan: StorePlan,
 ): Promise<StoreTranscriptionOutput> => {
@@ -2321,27 +2342,6 @@ const persistStoredRow = async (
       finishPendingHistoryEntry(draft.transcriptions, plan.transcriptionId);
     });
   }
-};
-
-const recordProviderTiming = (
-  input: StoreTranscriptionInput,
-  lease: LocalDataWriteLease,
-): void => {
-  markPipeline(input.trace, "persisted");
-  const summary = summarizePipeline(input.trace);
-  if (!summary) {
-    return;
-  }
-  const providerKey = buildProviderTimingKey(
-    input.transcriptionMetadata,
-    input.postProcessMetadata,
-  );
-  produceAppState((draft) => {
-    draft.local.providerTiming[providerKey] = appendTimingSample(
-      draft.local.providerTiming[providerKey],
-      summary,
-    );
-  }, lease);
 };
 
 const storeTranscriptionWithWriteLease = async (

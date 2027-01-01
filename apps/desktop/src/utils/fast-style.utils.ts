@@ -1903,16 +1903,13 @@ const splitAtUnprotectedSemicolons = (
 ): Array<{ text: string; start: number }> => {
   const parts: Array<{ text: string; start: number }> = [];
   let from = 0;
-  for (let index = 0; index <= sentence.length; index += 1) {
-    const atEnd = index === sentence.length;
-    const breaks =
-      atEnd ||
-      (sentence[index] === ";" &&
-        !intersectsSpan(spans, offset + index, offset + index + 1));
-    if (!breaks) continue;
+  for (let index = 0; index < sentence.length; index += 1) {
+    if (sentence[index] !== ";") continue;
+    if (intersectsSpan(spans, offset + index, offset + index + 1)) continue;
     parts.push({ text: sentence.slice(from, index), start: offset + from });
     from = index + 1;
   }
+  parts.push({ text: sentence.slice(from), start: offset + from });
   return parts;
 };
 

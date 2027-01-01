@@ -2466,9 +2466,11 @@ export const DictationSideEffects = () => {
           );
           return;
         }
+        // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
         await startDictationRecording(claim);
       },
       () => recordingOperationRef.current,
+      // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
       () => stopDictationRecording(),
       () => dictationControllerRef.current?.isStopping ?? false,
     );
@@ -2487,9 +2489,11 @@ export const DictationSideEffects = () => {
       async (claim, isStillWanted) => {
         await revealPillForActivityIfHidden();
         if (!isStillWanted()) return;
+        // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
         await startAgentRecording(claim);
       },
       () => recordingOperationRef.current,
+      // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
       () => stopAgentRecording(),
     );
     return new ActivationController(activation.start, activation.stop);
@@ -2502,12 +2506,14 @@ export const DictationSideEffects = () => {
           async (claim, isStillWanted) => {
             await revealPillForActivityIfHidden();
             if (!isStillWanted()) return;
+            // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
             await startRecording(
               { mode: "dictate", language: entry.language },
               claim,
             );
           },
           () => recordingOperationRef.current,
+          // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
           () => stopRecording(),
         );
         return {
