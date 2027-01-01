@@ -135,4 +135,17 @@ describe("compile-path guard negative fixture", () => {
   it("passes a filter that lists every required path", () => {
     assert.deepEqual(missingCompilePaths(REQUIRED_COMPILE_PATHS), []);
   });
+
+  it("reads a later negation as excluding the path it names", () => {
+    // The parser handles a `!pattern` that re-excludes an earlier match, and
+    // nothing exercised it. Without that fixture a broken negation would read
+    // as "excluded", which is the safe direction, so the guard would pass while
+    // the check it performs no longer meant anything.
+    const paths = [...REQUIRED_COMPILE_PATHS, "!packages/**"];
+    assert.deepEqual(missingCompilePaths(paths), ["packages/**"]);
+    assert.equal(
+      includesPath(["packages/**", "!packages/**"], "packages/**"),
+      false,
+    );
+  });
 });
