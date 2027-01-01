@@ -165,6 +165,7 @@ const buildNativePillPermissions = (
 type NativePillSyncState = {
   activeRecordingMode: AppState["activeRecordingMode"];
   pendingPillReview: AppState["pendingPillReview"];
+  pillResyncRevision: AppState["pillResyncRevision"];
   assistantInputMode: AppState["assistantInputMode"];
   pillConversationId: AppState["pillConversationId"];
   chatMessageById: AppState["chatMessageById"];
@@ -177,6 +178,7 @@ type NativePillSyncState = {
 const selectNativePillState = (s: AppState): NativePillSyncState => ({
   activeRecordingMode: s.activeRecordingMode,
   pendingPillReview: s.pendingPillReview,
+  pillResyncRevision: s.pillResyncRevision,
   assistantInputMode: s.assistantInputMode,
   pillConversationId: s.pillConversationId,
   chatMessageById: s.chatMessageById,
