@@ -545,6 +545,19 @@ export const downloadLocalTranscriptionModel = async (
 };
 
 /**
+ * Whether the selection this caller started from is still the selection. The
+ * sequence keeps a choice made after this one started from being replaced by
+ * it, and the saved model keeps an automatic fallback that landed mid-check
+ * from being replaced by a manual one that lost the race.
+ */
+const selectionStillOurs = (
+  sequenceAtStart: number,
+  selectionAtStart: string,
+): boolean =>
+  modelSelectionSequence === sequenceAtStart &&
+  getAppState().settings.aiTranscription.modelSize === selectionAtStart;
+
+/**
  * Makes a downloaded model the active one.
  *
  * A model the runtime has already loaded is selected directly. An unchecked
@@ -638,19 +651,6 @@ export const selectLocalTranscriptionModel = async (
     });
   }
 };
-
-/**
- * Whether the selection this caller started from is still the selection. The
- * sequence keeps a choice made after this one started from being replaced by
- * it, and the saved model keeps an automatic fallback that landed mid-check
- * from being replaced by a manual one that lost the race.
- */
-const selectionStillOurs = (
-  sequenceAtStart: number,
-  selectionAtStart: string,
-): boolean =>
-  modelSelectionSequence === sequenceAtStart &&
-  getAppState().settings.aiTranscription.modelSize === selectionAtStart;
 
 /**
  * The sidecar and device a transfer control acts on, or null outside Local
