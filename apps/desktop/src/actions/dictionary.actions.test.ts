@@ -169,6 +169,9 @@ describe("createGlossaryTerms", () => {
     ]);
     expect(result.failed).toBe(1);
     expect(sources()).toEqual(["third", "first"]);
+    const failedTerm = written.find((term) => term.sourceValue === "second");
+    if (!failedTerm) throw new Error("expected the failed term to be written");
+    expect(getAppState().termById[failedTerm.id]).toBeUndefined();
   });
 
   it("adds one value at a time, in the order given", async () => {

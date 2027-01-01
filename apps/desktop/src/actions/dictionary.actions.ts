@@ -123,7 +123,9 @@ const addGlossaryTerm = async (
     },
     () => {
       produceAppState((draft) => {
-        delete draft.termById[newTerm.id];
+        draft.termById = Object.fromEntries(
+          Object.entries(draft.termById).filter(([id]) => id !== newTerm.id),
+        );
         draft.dictionary.termIds = draft.dictionary.termIds.filter(
           (id) => id !== newTerm.id,
         );
