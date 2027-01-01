@@ -20,35 +20,8 @@ pub(crate) const TOOLTIP_HEIGHT: f64 = 32.0;
 pub(crate) const TOOLTIP_RADIUS: f64 = 12.0;
 pub(crate) const TOOLTIP_FIXED_WIDTH: f64 = 172.0;
 
-// ── Waveform ─────────────────────────────────────────────────────
-
-pub(crate) struct WaveConfig {
-    pub(crate) frequency: f64,
-    pub(crate) multiplier: f64,
-    pub(crate) phase_offset: f64,
-    pub(crate) opacity: f64,
-}
-
-pub(crate) const WAVE_CONFIGS: &[WaveConfig] = &[
-    WaveConfig {
-        frequency: 0.8,
-        multiplier: 1.6,
-        phase_offset: 0.0,
-        opacity: 1.0,
-    },
-    WaveConfig {
-        frequency: 1.0,
-        multiplier: 1.35,
-        phase_offset: 0.85,
-        opacity: 0.78,
-    },
-    WaveConfig {
-        frequency: 1.25,
-        multiplier: 1.05,
-        phase_offset: 1.7,
-        opacity: 0.56,
-    },
-];
+// ── Waveform — the bands and the sampler are shared ───────────────
+pub(crate) use rust_pill_shared::wave::{WaveFrame, WAVE_CONFIGS};
 
 // ── Loading ──────────────────────────────────────────────────────
 pub(crate) const LOADING_BAR_WIDTH_FRAC: f64 = rust_pill_shared::LOADING_BAR_WIDTH_FRAC;

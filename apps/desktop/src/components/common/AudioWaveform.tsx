@@ -12,6 +12,12 @@ const WAVE_PHASE_GAIN = 0.32;
 const MIN_AMPLITUDE = 0.03;
 const MAX_AMPLITUDE = 1.3;
 const PROCESSING_BASE_LEVEL = 0.16;
+// Fraction of the room a full level fills, and the gap a peak keeps from the
+// edge. Without them the amplitude is larger than the box, so the SVG viewport
+// clips the crests into flat spikes. The Rust pills bound the same meter with
+// the same two numbers.
+const PEAK_FILL = 0.85;
+const PEAK_CLEARANCE = 2.5;
 const DEFAULT_WIDTH = 120;
 const DEFAULT_HEIGHT = 36;
 
@@ -32,6 +38,28 @@ type AnimationState = {
   phase: number;
   currentLevel: number;
   targetLevel: number;
+};
+
+/**
+ * Half-amplitude for one band, bounded by the room a stroke has between the
+ * baseline and the edge of the box, so a crest never reaches the edge.
+ */
+export const waveAmplitude = (
+  height: number,
+  strokeWidth: number,
+  level: number,
+  multiplier: number,
+): number => {
+  const factor = Math.min(
+    MAX_AMPLITUDE,
+    Math.max(MIN_AMPLITUDE, level * multiplier),
+  );
+  const room = Math.max(0.5, (height - strokeWidth) / 2 - PEAK_CLEARANCE);
+  const fill = Math.min(1, Math.max(0, factor / MAX_AMPLITUDE));
+  // A one-unit floor keeps the stroke visible at silence without letting it
+  // leave the box on a short meter.
+  const floor = Math.min(room, 1);
+  return Math.min(room, Math.max(floor, room * fill * PEAK_FILL));
 };
 
 const computeWavePhaseAdvance = (
@@ -203,8 +231,6 @@ export const AudioWaveform = ({
       state.phase = (state.phase + advance) % TAU;
 
       const baseline = height / 2 + baselineOffset;
-      const waveHeight = height;
-      const waveWidth = width;
 
       waveRefs.current.forEach((path, index) => {
         if (!path) {
@@ -212,14 +238,15 @@ export const AudioWaveform = ({
         }
         const config =
           WAVE_CONFIG[index] ?? WAVE_CONFIG[WAVE_CONFIG.length - 1];
-        const amplitudeFactor = Math.min(
-          MAX_AMPLITUDE,
-          Math.max(MIN_AMPLITUDE, level * config.multiplier),
+        const amplitude = waveAmplitude(
+          height,
+          strokeWidth,
+          level,
+          config.multiplier,
         );
-        const amplitude = Math.max(1, waveHeight * 0.75 * amplitudeFactor);
         const phase = state.phase + config.phaseOffset;
         const pathD = createWavePath(
-          waveWidth,
+          width,
           baseline,
           amplitude,
           config.frequency,

@@ -362,7 +362,6 @@ fn draw_waveform(
 ) {
     let wave_phase = state.wave_phase.get();
     let level = state.current_level.get();
-    let baseline = ry + pill_h / 2.0;
 
     gfx.save();
     gfx.clip_rounded_rect(
@@ -373,26 +372,24 @@ fn draw_waveform(
         pill_radius(pill_w, pill_h, state.inflate_t.get()),
     );
 
+    let frame = WaveFrame {
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        level,
+        fade,
+    };
     for config in WAVE_CONFIGS {
-        let amplitude_factor = (level * config.multiplier).clamp(MIN_AMPLITUDE, MAX_AMPLITUDE);
-        // `fade` flattens the wave towards the baseline as it hands over to
-        // the paused bar, so the two states share the same centre line.
-        let amplitude = (pill_h * 0.75 * amplitude_factor).max(1.0) * fade;
-        let phase = wave_phase + config.phase_offset;
         let alpha = config.opacity * expand_t * fade;
         let rgba = [1.0, 1.0, 1.0, alpha];
-
-        let segments = (pill_w / 2.0).max(72.0) as i32;
-        for i in 0..segments {
-            let t0 = i as f64 / segments as f64;
-            let t1 = (i + 1) as f64 / segments as f64;
-            let x0 = rx + pill_w * t0;
-            let x1 = rx + pill_w * t1;
-            let theta0 = config.frequency * t0 * TAU + phase;
-            let theta1 = config.frequency * t1 * TAU + phase;
-            let y0 = baseline + amplitude * theta0.sin();
-            let y1 = baseline + amplitude * theta1.sin();
-            gfx.draw_line(x0, y0, x1, y1, rgba, STROKE_WIDTH);
+        let phase = wave_phase + config.phase_offset;
+        let mut previous: Option<(f64, f64)> = None;
+        for point in frame.points(config, phase) {
+            if let Some((x0, y0)) = previous {
+                gfx.draw_line(x0, y0, point.0, point.1, rgba, STROKE_WIDTH);
+            }
+            previous = Some(point);
         }
     }
 

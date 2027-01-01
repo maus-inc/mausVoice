@@ -301,7 +301,6 @@ fn draw_waveform(
 ) {
     let wave_phase = state.wave_phase.get();
     let level = state.current_level.get();
-    let baseline = ry + pill_h / 2.0;
 
     ctx.save();
     gfx::rounded_rect(
@@ -314,28 +313,23 @@ fn draw_waveform(
     );
     ctx.clip();
 
+    let frame = WaveFrame {
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        level,
+        fade,
+    };
     for config in WAVE_CONFIGS {
-        let amplitude_factor = (level * config.multiplier).clamp(MIN_AMPLITUDE, MAX_AMPLITUDE);
-        // `fade` flattens the wave towards the baseline as it hands over to
-        // the paused bar, so the two states share the same centre line.
-        let amplitude = (pill_h * 0.75 * amplitude_factor).max(1.0) * fade;
-        let phase = wave_phase + config.phase_offset;
         let alpha = config.opacity * expand_t * fade;
-
         ctx.set_source_rgba(1.0, 1.0, 1.0, alpha);
         ctx.set_line_width(STROKE_WIDTH);
         ctx.set_line_cap_round();
         ctx.set_line_join_round();
 
-        let pad = pill_h * 0.1;
-        let wave_w = pill_w - pad * 2.0;
-        let segments = (wave_w / 2.0).max(72.0) as i32;
-        for i in 0..=segments {
-            let t = i as f64 / segments as f64;
-            let x = rx + pad + wave_w * t;
-            let theta = config.frequency * t * TAU + phase;
-            let y = baseline + amplitude * theta.sin();
-
+        let phase = wave_phase + config.phase_offset;
+        for (i, (x, y)) in frame.points(config, phase).enumerate() {
             if i == 0 {
                 ctx.move_to(x, y);
             } else {

@@ -8362,3 +8362,66 @@ describe("native pill loading animation behind stage text", () => {
     );
   });
 });
+
+describe("waveform meter geometry", () => {
+  it("keeps one sampler for the three backends and bounds the amplitude", () => {
+    const sharedWave = read("packages/rust_pill_shared/src/wave.rs");
+    assert.match(sharedWave, /pub struct WaveConfig/);
+    assert.match(sharedWave, /pub const WAVE_CONFIGS: &\[WaveConfig\] = &\[/);
+    assert.match(sharedWave, /pub fn wave_inset\(pill_h: f64\) -> f64/);
+    assert.match(sharedWave, /pub struct WaveFrame/);
+    assert.match(
+      sharedWave,
+      /pub fn amplitude\(&self, multiplier: f64\) -> f64/,
+    );
+    assert.match(sharedWave, /pub fn points<'a>\(/);
+    // The bound is the room between the baseline and the inside of the
+    // outline, so the peak can never be clipped into a spike.
+    assert.match(
+      sharedWave,
+      /\(self\.pill_h - STROKE_WIDTH\) \/ 2\.0 - PEAK_CLEARANCE/,
+    );
+    assert.match(
+      sharedWave,
+      /let amplitude = \(room \* fill \* PEAK_FILL\)\.clamp/,
+    );
+
+    for (const platform of ["gtk", "macos", "windows"]) {
+      const draw = read(`packages/rust_${platform}_pill/src/draw.rs`);
+      const constants = read(`packages/rust_${platform}_pill/src/constants.rs`);
+      // `read` collapses Rust whitespace, so the next definition starts at " fn ".
+      const body = draw.split("fn draw_waveform(")[1].split(" fn ")[0];
+
+      assert.match(
+        constants,
+        /pub\(crate\) use rust_pill_shared::wave::\{WaveFrame, WAVE_CONFIGS\};/,
+        `${platform}: the waveform bands must come from the shared module`,
+      );
+      assert.match(
+        body,
+        /let frame = WaveFrame \{/,
+        `${platform}: draw_waveform must build the shared WaveFrame`,
+      );
+      assert.match(
+        body,
+        /frame\.points\(config, phase\)/,
+        `${platform}: draw_waveform must sample through the shared WaveFrame`,
+      );
+      assert.doesNotMatch(
+        body,
+        /pill_h \* 0\.75/,
+        `${platform}: draw_waveform must not size the amplitude from the full pill height`,
+      );
+      assert.doesNotMatch(
+        body,
+        /theta\.sin\(\)/,
+        `${platform}: draw_waveform must not carry its own sine sampling`,
+      );
+      assert.doesNotMatch(
+        body,
+        /let pad = pill_h \* 0\.1;/,
+        `${platform}: the horizontal inset now belongs to the shared sampler`,
+      );
+    }
+  });
+});
