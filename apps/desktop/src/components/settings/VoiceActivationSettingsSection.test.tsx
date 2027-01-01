@@ -200,7 +200,9 @@ describe("VoiceActivationSettingsSection", () => {
       dialog?.querySelectorAll("button") ?? [],
     ).find((button) => button.textContent === "Record phrase");
     expect(recordPhrase).toBeTruthy();
-    await act(async () => recordPhrase?.click());
+    await act(() => {
+      recordPhrase?.click();
+    });
 
     const panel = document.querySelector<HTMLElement>('[role="region"]');
     const recordSample = Array.from(

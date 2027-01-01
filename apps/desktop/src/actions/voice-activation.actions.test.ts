@@ -934,8 +934,9 @@ describe("a start still in flight when the user turns voice activation off", () 
   it("reports the start as failed and stops the worker it started", async () => {
     const prefs = { ...enabledPrefs, voiceActivationEnabled: false };
     setPrefs(prefs);
-    vi.mocked(updateUserPreferences).mockImplementation(async (apply) => {
+    vi.mocked(updateUserPreferences).mockImplementation((apply) => {
       apply(prefs as never);
+      return Promise.resolve();
     });
     let releaseStart: () => void = () => undefined;
     mocks.invoke.mockImplementation((command: unknown) =>
@@ -1115,9 +1116,10 @@ describe("setVoiceActivationEnabled turning off", () => {
       if (command === "voice_activation_stop") order.push("stop");
       return Promise.resolve();
     });
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       order.push("write");
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await setVoiceActivationEnabled(false);
