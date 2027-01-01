@@ -125,7 +125,11 @@ vi.mock("./WindowResizeHandles", () => ({
   WindowResizeHandles: () => null,
 }));
 
+import { Dialog } from "@mui/material";
+import { ThemeProvider } from "@mui/material/styles";
 import { TitleBar } from "./TitleBar";
+import { LAYERS } from "../../styles/layers";
+import { theme } from "../../theme";
 import {
   CAPTION_CELL_SIZE,
   compactChromeThreshold,
@@ -136,6 +140,7 @@ import {
   isWordmarkHidden,
   MAC_TRAFFIC_LIGHT_INSET,
   TITLE_BAR_HEIGHT,
+  TITLE_BAR_INSET_VAR,
   wordmarkHideThreshold,
 } from "./titleBarGeometry";
 
@@ -839,6 +844,58 @@ describe("TitleBar on Windows and Linux", () => {
 
     await act(() => {
       close!.click();
+    });
+    expect(windowMocks.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the window controls working while a dialog is open", async () => {
+    // A real modal marks the app root `aria-hidden` and paints a backdrop over
+    // it, which is the state issue 594 reports. The caption cells must still
+    // reach the native window from there.
+    await act(() => {
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme },
+          createElement(TitleBar),
+          createElement(
+            Dialog,
+            { open: true, onClose: () => undefined },
+            "Body",
+          ),
+        ),
+      );
+    });
+
+    expect(document.querySelector(".MuiBackdrop-root")).not.toBeNull();
+    expect(document.querySelector("[data-tauri-drag-region]")).not.toBeNull();
+
+    const bar = document.querySelector("[data-focused]");
+    if (!(bar instanceof HTMLElement)) throw new Error("No title bar rendered");
+    // The backdrop dims the page below the bar and sits under it, so the bar
+    // keeps taking its own clicks instead of handing them to the backdrop.
+    // The layer comparison against the dialog runs in the native window, in
+    // `webdriver/specs/window-chrome.spec.ts`, because a jsdom tree reports no
+    // computed layer for the portalled modal.
+    expect(getComputedStyle(bar).pointerEvents).not.toBe("none");
+
+    for (const label of ["Minimize", "Maximize", "Close"]) {
+      expect((requireByLabel(label) as HTMLButtonElement).disabled).toBe(false);
+    }
+
+    await act(() => {
+      requireByLabel("Minimize").click();
+    });
+    expect(windowMocks.minimize).toHaveBeenCalledTimes(1);
+
+    await act(() => {
+      requireByLabel("Maximize").click();
+    });
+    expect(windowMocks.maximize).toHaveBeenCalledTimes(1);
+    expect(buttonByLabel("Restore")).toBeTruthy();
+
+    await act(() => {
+      requireByLabel("Close").click();
     });
     expect(windowMocks.close).toHaveBeenCalledTimes(1);
   });
@@ -1667,3 +1724,27 @@ it.each([
     expect(showError).toHaveBeenCalledWith(error);
   },
 );
+
+it("publishes its height for portalled overlays and takes it back on unmount", async () => {
+  const docStyle = document.documentElement.style;
+  expect(docStyle.getPropertyValue(TITLE_BAR_INSET_VAR)).toBe("");
+  await renderBar();
+  expect(docStyle.getPropertyValue(TITLE_BAR_INSET_VAR)).toBe(
+    `${TITLE_BAR_HEIGHT}px`,
+  );
+  // A bar that unmounts leaves no stale inset behind, so a window that draws
+  // no chrome gets a dialog backdrop that covers the whole window again.
+  act(() => root.render(null));
+  expect(docStyle.getPropertyValue(TITLE_BAR_INSET_VAR)).toBe("");
+});
+
+it("keeps its own layer rather than climbing above transient surfaces", async () => {
+  await renderBar();
+  const bar = document.querySelector("[data-focused]");
+  expect(bar).not.toBeNull();
+  // The bar must stay under menus, selects and context menus, which is what
+  // keeps a popup opened from the bar painting over it instead of behind it.
+  expect(Number(getComputedStyle(bar as Element).zIndex)).toBeLessThan(
+    LAYERS.modal,
+  );
+});
