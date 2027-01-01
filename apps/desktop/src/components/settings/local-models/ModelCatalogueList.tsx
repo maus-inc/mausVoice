@@ -5,6 +5,7 @@ import type { ModelFit } from "../../../utils/model-recommendation.utils";
 import { EmptyState } from "../../common/EmptyState";
 import type { LocalModelCatalogueEntry } from "./model-catalogue";
 import { ModelRow, type ModelRowProps } from "./ModelRow";
+import { ModelScaleLabels } from "./ModelScaleLabels";
 
 /** One row's inputs, resolved by whoever owns the model state. */
 export type ModelCatalogueItem = {
@@ -43,6 +44,7 @@ export const ModelCatalogueList = ({
   onClearSearch,
 }: ModelCatalogueListProps) => (
   <Stack spacing="8px" sx={{ width: "100%", minWidth: 0 }}>
+    {compact || items.length === 0 ? null : <ModelScaleLabels />}
     {items.length === 0 ? (
       <EmptyState
         density="compact"
