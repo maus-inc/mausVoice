@@ -3,7 +3,7 @@
 This is a reproducible **candidate list**, not a completed inventory or interaction audit.
 Run `node apps/desktop/scripts/overlay-discovery.mjs` from the repository root after
 installing the workspace dependencies. The command emits JSON; this snapshot records
-175 syntactic candidates across 85 files among 770 non-test TypeScript source files in the refreshed local scan.
+175 syntactic candidates across 85 files among 774 non-test TypeScript source files in the refreshed local scan.
 
 The scan recognizes selected component-name suffixes, named import aliases, MUI
 namespace imports, React createElement calls and literal dialog roles. It deliberately
@@ -62,7 +62,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/AIPostProcessingDialog.tsx` | `Dialog:134` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionConfiguration.tsx` | `Select:856` (jsx), `Select:906` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | `Dialog:29` (jsx) |
-| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1181` (jsx), `OpenRouterModelPicker:1213` (jsx), `OllamaModelPicker:1227` (jsx), `GenericModelPicker:1247` (jsx), `Autocomplete:1324` (jsx), `Tooltip:1407` (jsx), `Dialog:2346` (jsx) |
+| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1182` (jsx), `OpenRouterModelPicker:1214` (jsx), `OllamaModelPicker:1228` (jsx), `GenericModelPicker:1248` (jsx), `Autocomplete:1324` (jsx), `Tooltip:1405` (jsx), `Dialog:2346` (jsx) |
 | `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | `Dialog:121` (jsx), `Select:144` (jsx), `Select:208` (jsx), `Select:430` (jsx), `Select:473` (jsx) |
 | `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:74` (jsx) |
 | `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:49` (jsx) |

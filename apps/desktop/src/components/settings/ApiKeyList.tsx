@@ -61,6 +61,7 @@ import { EmptyStateArt } from "../common/empty-state-art";
 import { ProviderLogo } from "../common/provider-logos/ProviderLogo";
 import { getModelProviderRepo } from "../../repos";
 import type { FetchModelsOptions } from "../../repos/model-provider.repo";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import { selectedOutlineSx } from "../../styles/selection";
 import {
@@ -1269,7 +1270,6 @@ const GenericModelPicker = ({
 }) => {
   const intl = useIntl();
   const modelSetupLabelId = useId();
-  const modelLabel = modelSetupLabel(intl, context);
   const [models, setModels] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
@@ -1352,11 +1352,9 @@ const GenericModelPicker = ({
               ...params.slotProps,
               htmlInput: {
                 ...params.slotProps.htmlInput,
-                // The visible subtitle2 caption labels the field group; the
-                // input itself is announced with the same wording. Both read
-                // from modelSetupLabel so a rewording in one locale cannot
-                // leave the accessible name behind.
-                "aria-label": modelLabel,
+                // The visible caption is the input's name. `aria-labelledby`
+                // wins over `aria-label` when both are set, so a second label
+                // here would be dead weight that can drift from the caption.
                 "aria-labelledby": modelSetupLabelId,
               },
               input: {
@@ -1585,7 +1583,9 @@ const ApiKeyCard = ({
             // element looks like the meta region it replaces.
             appearance: "none",
             display: "block",
-            flex: "1 1 180px",
+            // The 180px basis is a width only in the row layout. In the xs
+            // column it would set a height instead.
+            flex: { xs: "0 0 auto", sm: "1 1 180px" },
             minWidth: 0,
             // The hover background is this box, so the box decides where the
             // highlight ends. It outdents into the card's own padding on the
@@ -1609,7 +1609,7 @@ const ApiKeyCard = ({
             ),
             "&:hover": { bgcolor: "action.hover" },
             "&:focus-visible": {
-              outline: `2px solid ${theme.vars?.palette.primary.main ?? theme.palette.primary.main}`,
+              outline: `${FOCUS_OUTLINE_WIDTH} solid ${theme.vars?.palette.primary.main ?? theme.palette.primary.main}`,
               outlineOffset: 2,
             },
             // Matched on the attribute rather than `:disabled`, since the

@@ -188,6 +188,13 @@ const metaButton = (name: string): HTMLElement => {
   return el;
 };
 
+const labelledModelInput = (label: string): HTMLInputElement | undefined =>
+  [...document.querySelectorAll<HTMLInputElement>("input")].find((input) => {
+    const id = input.getAttribute("aria-labelledby");
+    if (!id) return false;
+    return document.getElementById(id)?.textContent === label;
+  });
+
 const testButton = (): HTMLButtonElement => {
   const el = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (candidate) => candidate.textContent?.trim() === "Test",
@@ -1157,7 +1164,9 @@ describe("ApiKeyList", () => {
     expect(grid).toBeDefined();
     expect(getComputedStyle(grid!).display).toBe("grid");
     expect(getComputedStyle(grid!).gridTemplateColumns).toContain("auto-fit");
-    expect(getComputedStyle(region).flexBasis).toBe("180px");
+    // The 180px basis now lives in the row-layout media rule, which jsdom
+    // does not evaluate. The breakpoint split is asserted separately.
+    expect(getComputedStyle(region).flexBasis).toBe("auto");
     expect(getComputedStyle(region.parentElement!).flexWrap).toBe("wrap");
     const name = [...region.querySelectorAll<HTMLElement>("p")].find(
       (element) => element.textContent === longName,
@@ -1290,6 +1299,31 @@ describe("ApiKeyList", () => {
     expect(metaButton("Groq key").getAttribute("aria-disabled")).toBe("false");
   });
 
+  it("gives the selection region a width basis only in the row layout", async () => {
+    seedApiKeys([groqKey]);
+    await renderList("transcription", "key-groq");
+
+    // jsdom runs no layout, so the breakpoint split is read from the emitted
+    // sheet. A 180px basis inside the xs column would set a height instead of
+    // a width, so the base rule has to release it.
+    const generatedStyles = Array.from(
+      document.querySelectorAll("style[data-emotion]"),
+      (style) => style.textContent ?? "",
+    ).join("\n");
+    const buttonClass = [...metaButton("Groq key").classList].find((name) =>
+      name.startsWith("css-"),
+    );
+    expect(buttonClass).toBeDefined();
+
+    const rule = (query: string) =>
+      new RegExp(`@media \\(${query}\\)\\{\\.${buttonClass}\\{([^}]*)\\}`).exec(
+        generatedStyles,
+      )?.[1];
+
+    expect(rule("min-width:0px")).toMatch(/flex:\s*0 0 auto/);
+    expect(rule("min-width:600px")).toMatch(/flex:\s*1 1 180px/);
+  });
+
   it("captions the model section so the input has a real label", async () => {
     seedApiKeys([openRouterKey]);
     await renderList("post-processing", "key-openrouter");
@@ -1315,10 +1349,9 @@ describe("ApiKeyList", () => {
     );
     expect(caption).toBeDefined();
 
-    const input = document.querySelector<HTMLInputElement>(
-      'input[aria-label="Transcription model"]',
-    );
-    expect(input).not.toBeNull();
+    const input = labelledModelInput("Transcription model");
+    expect(input).toBeDefined();
+    expect(input?.getAttribute("aria-label")).toBeNull();
   });
 
   it.each([
@@ -1332,9 +1365,7 @@ describe("ApiKeyList", () => {
       seedApiKeys([groqKey]);
       await renderList(context, "key-groq");
 
-      const input = document.querySelector<HTMLInputElement>(
-        `input[aria-label="${label}"]`,
-      )!;
+      const input = labelledModelInput(label)!;
       act(() => {
         input.focus();
         input.dispatchEvent(
@@ -1361,11 +1392,9 @@ describe("ApiKeyList", () => {
       mocks.getTranscriptionModels.mockResolvedValue(["whisper-large-v3"]);
       seedApiKeys([groqKey]);
       await renderList("transcription", "key-groq");
-      expect(
-        document.querySelector<HTMLInputElement>(
-          'input[aria-label="Transcription model"]',
-        )?.placeholder,
-      ).toBe("Modell auswählen oder eingeben");
+      expect(labelledModelInput("Transcription model")?.placeholder).toBe(
+        "Modell auswählen oder eingeben",
+      );
     } finally {
       mocks.translatedModelPlaceholder = false;
     }
