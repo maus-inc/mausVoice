@@ -10,6 +10,9 @@ reviews:
   auto_review:
     enabled: true
     drafts: false
+    # Every base a pull request is stacked on needs an entry here, or the review
+    # is skipped for that base. `0.1.6` is the release branch stacked work lands
+    # on, so without it no stacked pull request can be reviewed.
     base_branches:
       - ^main$
       - ^0\.1\.6$
