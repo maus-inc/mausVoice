@@ -355,22 +355,6 @@ const failedSnapshot = (
   error: message,
 });
 
-const applySettledTransfer = async (
-  model: LocalWhisperModel,
-  settled: SettledTransfer,
-): Promise<void> => {
-  if (settled.outcome === "failed") {
-    recordDownloadFailure(model, settled.message);
-  } else {
-    produceAppState((draft) => {
-      delete draft.settings.aiTranscription.localModelManagement.modelDownloads[
-        model
-      ];
-    });
-  }
-  await refreshLocalTranscriptionModelStatuses({ showErrors: false });
-};
-
 const recordDownloadFailure = (
   model: LocalWhisperModel,
   message: string,
@@ -394,6 +378,22 @@ const recordDownloadFailure = (
     downloads[model] = failedSnapshot(model, message, latest);
   });
   return latestStatus === "completed";
+};
+
+const applySettledTransfer = async (
+  model: LocalWhisperModel,
+  settled: SettledTransfer,
+): Promise<void> => {
+  if (settled.outcome === "failed") {
+    recordDownloadFailure(model, settled.message);
+  } else {
+    produceAppState((draft) => {
+      delete draft.settings.aiTranscription.localModelManagement.modelDownloads[
+        model
+      ];
+    });
+  }
+  await refreshLocalTranscriptionModelStatuses({ showErrors: false });
 };
 
 export const downloadLocalTranscriptionModel = async (

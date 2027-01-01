@@ -108,8 +108,8 @@ const useValidModelFallback = (
 ): void => {
   const scanInFlight = useRef(false);
   const rescanPending = useRef(false);
-  const latest = useRef({ selectable, statusesLoaded, statuses });
-  latest.current = { selectable, statusesLoaded, statuses };
+  const latest = useRef({ selectable, statusesLoaded, statuses, defer });
+  latest.current = { selectable, statusesLoaded, statuses, defer };
 
   useEffect(() => {
     // A delete makes the active model unusable while the request is open. The
@@ -133,7 +133,14 @@ const useValidModelFallback = (
           } catch (error) {
             console.error("Local transcription model fallback failed", error);
           }
-          if (!rescanPending.current || latest.current.selectable) {
+          // A delete that started mid-scan defers the fallback too, so the
+          // loop cannot move the selection while its outcome is open. The
+          // effect re-enters when `defer` clears and starts a fresh scan.
+          if (
+            !rescanPending.current ||
+            latest.current.selectable ||
+            latest.current.defer
+          ) {
             return;
           }
           const next = fallbackScanSignature(latest.current.statuses);

@@ -773,9 +773,9 @@ describe("downloadLocalTranscriptionModel validation", () => {
     manager.listModelStatuses.mockResolvedValue(statusMap({}));
     manager.getModelStatus.mockResolvedValue(status("tiny", true, false));
     manager.downloadModel.mockImplementation(
-      async ({ onProgress }: { onProgress?: (s: unknown) => void }) => {
+      ({ onProgress }: { onProgress?: (s: unknown) => void }) => {
         onProgress?.(downloadSnapshot("completed"));
-        throw new Error("ggml_load_failed");
+        return Promise.reject(new Error("ggml_load_failed"));
       },
     );
 
@@ -869,7 +869,7 @@ describe("cancelLocalTranscriptionModelDownload", () => {
         }),
     );
 
-    const download = downloadLocalTranscriptionModel("tiny");
+    void downloadLocalTranscriptionModel("tiny");
     await vi.waitFor(() =>
       expect(manager.downloadModel).toHaveBeenCalledTimes(1),
     );
@@ -893,7 +893,6 @@ describe("cancelLocalTranscriptionModelDownload", () => {
     expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalledWith(
       expect.stringContaining("sidecar busy"),
     );
-    void download;
   });
 
   it("applies a transfer that ended while the cancel was in flight", async () => {
@@ -995,7 +994,7 @@ describe("cancelLocalTranscriptionModelDownload", () => {
         }),
     );
 
-    const download = downloadLocalTranscriptionModel("tiny");
+    void downloadLocalTranscriptionModel("tiny");
     await vi.waitFor(() =>
       expect(manager.downloadModel).toHaveBeenCalledTimes(1),
     );
@@ -1007,6 +1006,5 @@ describe("cancelLocalTranscriptionModelDownload", () => {
       getAppState().settings.aiTranscription.localModelManagement.modelDownloads
         .tiny,
     ).toBeUndefined();
-    void download;
   });
 });
