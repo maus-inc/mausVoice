@@ -93,7 +93,11 @@ import {
   applyFastStyle,
   canApplyFastStyle,
 } from "../utils/fast-style.utils";
-import { applyLocalStyleToToneAsync } from "../utils/local-style/engine.utils";
+import {
+  applyLocalStyleAsync,
+  applyLocalStyleToToneAsync,
+} from "../utils/local-style/engine.utils";
+import type { LocalStyleProfile } from "../utils/local-style/local-style.types";
 import { getPendingTranscriptionDeleteIds } from "../utils/pending-transcription-delete";
 import { applyTranscriptionRetention } from "../utils/transcription-retention";
 import { parseLocalProfileToneId } from "../utils/local-style/profiles.utils";
@@ -758,16 +762,49 @@ type LocalStyleAttempt = {
   rawTranscript: string;
   toneId: Nullable<string>;
   customProfileId: string | null;
+  /** The profile the take captured, when it captured one. */
+  capturedProfile: LocalStyleProfile | null;
   state: AppState;
   dictionaryTerms: readonly string[] | undefined;
   reason: string;
   language: string;
 };
 
+/**
+ * The profile this attempt runs. A capture answers for itself, so a profile
+ * edited or deleted while the take was in flight cannot restyle it. Without a
+ * capture the live settings answer, which is what a fresh selection wants.
+ */
+const applyProfile = async ({
+  rawTranscript,
+  toneId,
+  capturedProfile,
+  state,
+  usesSavedOverrides,
+  customProfileId,
+  dictionaryTerms,
+  language,
+}: LocalStyleAttempt & { usesSavedOverrides: boolean }) => {
+  if (capturedProfile !== null) {
+    return applyLocalStyleAsync(rawTranscript, capturedProfile, {
+      dictionaryTerms,
+      language,
+    });
+  }
+  return applyLocalStyleToToneAsync(
+    rawTranscript,
+    toneId,
+    usesSavedOverrides ? state.settings.localStyleProfiles : undefined,
+    { dictionaryTerms, language },
+    customProfileId,
+  );
+};
+
 const applyEngineStyle = async ({
   rawTranscript,
   toneId,
   customProfileId,
+  capturedProfile,
   state,
   dictionaryTerms,
   reason,
@@ -778,21 +815,22 @@ const applyEngineStyle = async ({
   // made for Local change what Off does. A custom profile is the tone itself,
   // so it still reads its definition in Off; a built-in tone keeps the fixed
   // base.
-  const profiles =
-    reason === "off" && !customProfileId
-      ? undefined
-      : state.settings.localStyleProfiles;
+  const usesSavedOverrides = reason !== "off" || customProfileId !== null;
   try {
     return {
       styled:
         (
-          await applyLocalStyleToToneAsync(
+          await applyProfile({
             rawTranscript,
             toneId,
-            profiles,
-            { dictionaryTerms, language },
             customProfileId,
-          )
+            capturedProfile,
+            state,
+            dictionaryTerms,
+            reason,
+            language,
+            usesSavedOverrides,
+          })
         )?.text ?? null,
       failed: false,
     };
@@ -965,6 +1003,7 @@ const buildFastLocalStyle = async ({
     rawTranscript,
     toneId: effectiveToneId,
     customProfileId,
+    capturedProfile: capturedTone?.localProfile ?? null,
     state,
     dictionaryTerms,
     reason,
@@ -1129,7 +1168,8 @@ const runPostProcessingRequest = async ({
   // contacted either.
   // The captured name is the one the speaker picked. Reading the live tone
   // would attribute the run to whatever holds the id now.
-  const toneName = capturedTone?.name ?? getToneById(state, toneId)?.name ?? null;
+  const toneName =
+    capturedTone?.name ?? getToneById(state, toneId)?.name ?? null;
   beginPostProcessingRequest({
     metadata,
     toneName,

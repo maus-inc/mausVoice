@@ -6,18 +6,22 @@ import { KEYBOARD_LAYOUT_LANGUAGE } from "../utils/language.utils";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import type { Tone } from "@maus-inc/types";
 import type { ToneConfig, ToneSnapshot } from "../utils/dictation-style.utils";
+import type { LocalStyleProfilesConfig } from "../utils/local-style/local-style.types";
+import { resolveLocalStyleProfileForTone } from "../utils/local-style/profiles.utils";
 
 /** The snapshot a take records at capture, with only the fields a test names. */
 const capture = (args: {
   id: string;
   kind: ToneSnapshot["kind"];
   localProfileId?: string | null;
+  localProfile?: ToneSnapshot["localProfile"];
   cloudConfig?: ToneConfig | null;
   name?: string | null;
 }): ToneSnapshot => ({
   id: args.id,
   kind: args.kind,
   localProfileId: args.localProfileId ?? null,
+  localProfile: args.localProfile ?? null,
   cloudConfig: args.cloudConfig ?? null,
   name: args.name ?? null,
 });
@@ -690,7 +694,59 @@ describe("local-only post-processing", () => {
     const result = await postProcessTranscript({
       rawTranscript: "we're shipping the release tomorrow",
       toneId: "local:p1",
-      capturedTone: capture({ id: "local:p1", kind: "local", localProfileId: "p1" }),
+      capturedTone: capture({
+        id: "local:p1",
+        kind: "local",
+        localProfileId: "p1",
+      }),
+      dictationLanguage: "en",
+    });
+
+    expect(result.transcript).toContain("We're shipping the release tomorrow");
+    expect(result.transcript).not.toContain("We are shipping");
+    expect(result.metadata.postProcessMode).toBe("local");
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
+  it("styles with the captured profile after it is deleted", async () => {
+    // The take captured profile p1, which keeps contractions. The person
+    // deleted p1 while the take was in flight. The capture carries the
+    // definition, so the words still come out the way they picked them.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "local";
+      draft.settings.localStyleProfiles = { builtIn: {}, custom: [] };
+      draft.toneById["local:p1"] = tone({
+        id: "local:p1",
+        promptTemplate: "",
+        localProfileId: "p1",
+      });
+    });
+    const capturedConfig: LocalStyleProfilesConfig = {
+      builtIn: {},
+      custom: [
+        {
+          id: "p1",
+          name: "Notes",
+          baseToneId: "notes",
+          overrides: { contractions: "keep" },
+        },
+      ],
+    };
+    const capturedProfile = resolveLocalStyleProfileForTone(
+      "local:p1",
+      capturedConfig,
+      "p1",
+    );
+
+    const result = await postProcessTranscript({
+      rawTranscript: "we're shipping the release tomorrow",
+      toneId: "local:p1",
+      capturedTone: capture({
+        id: "local:p1",
+        kind: "local",
+        localProfileId: "p1",
+        localProfile: capturedProfile,
+      }),
       dictationLanguage: "en",
     });
 

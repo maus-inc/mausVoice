@@ -10,6 +10,7 @@ export type {
 } from "./dictation-style.utils";
 import { AppState } from "../state/app.state";
 import { getEffectiveStylingMode } from "./feature.utils";
+import { resolveLocalStyleProfileForTone } from "./local-style/profiles.utils";
 import { getMyUser, getMyUserPreferences } from "./user.utils";
 
 import {
@@ -463,10 +464,19 @@ export const toneSnapshot = (
 ): ToneSnapshot => {
   const tone = getToneById(state, id);
   const kind = toneKind(tone);
+  const localProfileId = tone?.localProfileId ?? null;
   return {
     id: id ?? null,
     kind,
-    localProfileId: tone?.localProfileId ?? null,
+    localProfileId,
+    localProfile:
+      kind === "local" && tone
+        ? resolveLocalStyleProfileForTone(
+            tone.id,
+            state.settings.localStyleProfiles,
+            localProfileId,
+          )
+        : null,
     cloudConfig: kind === "cloud" && tone ? toneToConfig(tone) : null,
     name: kind === "cloud" ? (tone?.name ?? null) : null,
   };

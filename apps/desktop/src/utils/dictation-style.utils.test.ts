@@ -32,6 +32,7 @@ const snap = (
   id,
   kind,
   localProfileId: null,
+  localProfile: null,
   cloudConfig: null,
   name: null,
 });

@@ -1,4 +1,5 @@
 import type { StylingMode } from "@maus-inc/types";
+import type { LocalStyleProfile } from "./local-style/local-style.types";
 
 export type WritingStyleSwitchRequest =
   | { channel: "pill" | "arrows" | "cycle-hotkey"; direction: 1 | -1 }
@@ -98,6 +99,12 @@ export type ToneSnapshot = {
   kind: "local" | "cloud" | "missing";
   /** The local profile the style runs on, as captured. */
   localProfileId: string | null;
+  /**
+   * The profile's resolved definition, captured with its id. A profile edited
+   * or deleted while a take is in flight must not restyle words the speaker
+   * wrote under the version they chose.
+   */
+  localProfile: LocalStyleProfile | null;
   /** The cloud style's prompt configuration, as captured. */
   cloudConfig: ToneConfig | null;
   /** The cloud style's display name, captured for attribution. */
@@ -108,6 +115,7 @@ const NO_TONE: ToneSnapshot = {
   id: null,
   kind: "missing",
   localProfileId: null,
+  localProfile: null,
   cloudConfig: null,
   name: null,
 };

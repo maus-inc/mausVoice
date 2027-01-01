@@ -78,6 +78,7 @@ describe("toneSnapshot", () => {
       id: "gone",
       kind: "missing",
       localProfileId: null,
+      localProfile: null,
       cloudConfig: null,
       name: null,
     });
@@ -90,6 +91,9 @@ describe("toneSnapshot", () => {
       id: "profile",
       kind: "local",
       localProfileId: "profile-1",
+      // The test state carries no definition for this id, so the capture has
+      // nothing to record and the route reports the profile as gone.
+      localProfile: null,
       cloudConfig: null,
       name: null,
     });
@@ -102,6 +106,7 @@ describe("toneSnapshot", () => {
       id: "local-clean",
       kind: "local",
       localProfileId: null,
+      localProfile: null,
       cloudConfig: null,
       name: null,
     });
@@ -114,6 +119,7 @@ describe("toneSnapshot", () => {
       id: "mine",
       kind: "cloud",
       localProfileId: null,
+      localProfile: null,
       cloudConfig: { kind: "style", stylePrompt: "prompt" },
       name: "Tone",
     });

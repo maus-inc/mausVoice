@@ -3332,6 +3332,7 @@ export const DictationSideEffects = () => {
             id: null,
             kind: "missing" as const,
             localProfileId: null,
+            localProfile: null,
             cloudConfig: null,
             name: null,
           },
