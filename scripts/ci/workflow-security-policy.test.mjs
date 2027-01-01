@@ -415,16 +415,47 @@ const logicalLines = (source) => {
   return out;
 };
 
+// Splits a logical line into shell words, so a quoted sentence that happens to
+// mention a test path stays one word instead of becoming a command.
+const shellWords = (line) => {
+  const words = [];
+  let current = "";
+  let quote = null;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (quote) {
+      if (char === quote) quote = null;
+      else if (char === "\\" && quote === '"' && index + 1 < line.length) {
+        index += 1;
+        current += line[index];
+      } else current += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (/\s/.test(char)) {
+      if (current) words.push(current);
+      current = "";
+    } else if (";&|()".includes(char)) {
+      if (current) words.push(current);
+      current = "";
+      words.push(char);
+    } else {
+      current += char;
+    }
+  }
+  if (current) words.push(current);
+  return words;
+};
+
 const directCiTests = (source) => {
   const tests = new Set();
   for (const logical of logicalLines(source)) {
-    const code = stripShellComment(logical);
-    for (const command of code.matchAll(
-      /(?:^|[\s;&|(])node --test\s+([^;&|\n]+)/g,
-    )) {
-      for (const raw of command[1].trim().split(/\s+/)) {
-        const arg = raw.replace(/^["']|["']$/g, "");
-        if (/^scripts\/ci\/[\w.-]+\.test\.mjs$/.test(arg)) tests.add(arg);
+    const words = shellWords(stripShellComment(logical));
+    for (let index = 0; index < words.length - 1; index += 1) {
+      if (words[index] !== "node" || words[index + 1] !== "--test") continue;
+      for (let arg = index + 2; arg < words.length; arg += 1) {
+        const word = words[arg];
+        if (word.length === 1 && ";&|()".includes(word)) break;
+        if (/^scripts\/ci\/[\w.-]+\.test\.mjs$/.test(word)) tests.add(word);
       }
     }
   }
@@ -496,6 +527,18 @@ describe("path filters include the guards they run", () => {
       "scripts/ci/continued.test.mjs",
       "scripts/ci/quoted.test.mjs",
     ]);
+  });
+
+  it("does not read a test path out of a quoted sentence", () => {
+    // `echo "see node --test scripts/ci/ghost.test.mjs"` runs no test. Reading
+    // one out of the sentence would make the path-filter check demand a file
+    // that never runs, which fails a workflow for its wording.
+    const source = [
+      '        run: echo "see node --test scripts/ci/ghost.test.mjs"',
+      "        run: echo 'node --test scripts/ci/ghost-two.test.mjs'",
+      "        run: node --test scripts/ci/real.test.mjs",
+    ].join("\n");
+    assert.deepEqual([...directCiTests(source)], ["scripts/ci/real.test.mjs"]);
   });
 
   it("reads an escaped quote as literal, so a comment after it hides nothing real", () => {
