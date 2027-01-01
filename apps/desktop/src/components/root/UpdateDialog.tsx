@@ -427,8 +427,15 @@ const dialogTitles: Record<UpdaterStatus, ReactNode> = {
   error: <FormattedMessage defaultMessage="Update failed" />,
 };
 
+// `alignSelf` keeps the label at the dialog's left edge: as a direct child of
+// the column `Stack` the button would stretch to the full width and centre.
 const PastReleasesButton = ({ onClick }: { onClick: () => void }) => (
-  <Button size="small" variant="text" sx={{ px: 0 }} onClick={onClick}>
+  <Button
+    size="small"
+    variant="text"
+    sx={{ px: 0, alignSelf: "flex-start" }}
+    onClick={onClick}
+  >
     <FormattedMessage defaultMessage="View past releases" />
   </Button>
 );
