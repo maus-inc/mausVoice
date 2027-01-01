@@ -1143,7 +1143,7 @@ mod compositor_config_tests {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed),
             ));
-            fs::create_dir(&path).expect("create isolated COSMIC shortcut directory");
+            fs::create_dir_all(&path).expect("create isolated COSMIC shortcut directory");
             Self(path)
         }
 
@@ -1175,20 +1175,35 @@ mod compositor_config_tests {
         use std::os::unix::fs::PermissionsExt;
 
         let root = ScratchDir::new();
-        for mode in [0o600, 0o644] {
-            let target = root.path().join(format!("config-{mode:o}"));
-            fs::write(&target, "old").unwrap();
-            fs::set_permissions(&target, fs::Permissions::from_mode(mode)).unwrap();
+        assert_mode_preserved(
+            root.path(),
+            "private",
+            fs::Permissions::from_mode(0o600),
+            0o600,
+        );
+        assert_mode_preserved(
+            root.path(),
+            "shared",
+            fs::Permissions::from_mode(0o644),
+            0o644,
+        );
+    }
 
-            write_atomically(&target, b"new").unwrap();
+    fn assert_mode_preserved(dir: &Path, name: &str, permissions: fs::Permissions, expected: u32) {
+        use std::os::unix::fs::PermissionsExt;
 
-            assert_eq!(fs::read_to_string(&target).unwrap(), "new");
-            let installed = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
-            assert_eq!(
-                installed, mode,
-                "the replacement must keep mode {mode:o}, found {installed:o}"
-            );
-        }
+        let target = dir.join(name);
+        fs::write(&target, "old").unwrap();
+        fs::set_permissions(&target, permissions).unwrap();
+
+        write_atomically(&target, b"new").unwrap();
+
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        let installed = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            installed, expected,
+            "the replacement must keep mode {expected:o}, found {installed:o}"
+        );
     }
 
     /// A shortcut file symlinked into a dotfiles repository is replaced through
@@ -1408,7 +1423,7 @@ mod kde_sync_tests {
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed),
             ));
-            fs::create_dir(&path).expect("create isolated KDE applications directory");
+            fs::create_dir_all(&path).expect("create isolated KDE applications directory");
             Self(path)
         }
 
@@ -1435,11 +1450,11 @@ mod kde_sync_tests {
         let root = ScratchDir::new();
         let binding = binding("dictate");
         let name = kde_desktop_name(&binding.action_name);
-        let script = Path::new("/tmp/trigger-hotkey.sh");
+        let script = root.path().join("trigger-hotkey.sh");
 
-        let (_, first) = write_kde_desktop_file(root.path(), script, &binding, "Ctrl+A").unwrap();
+        let (_, first) = write_kde_desktop_file(root.path(), &script, &binding, "Ctrl+A").unwrap();
         assert!(first, "the first write creates the file");
-        let (_, second) = write_kde_desktop_file(root.path(), script, &binding, "Ctrl+A").unwrap();
+        let (_, second) = write_kde_desktop_file(root.path(), &script, &binding, "Ctrl+A").unwrap();
         assert!(!second, "identical content must not rewrite the file");
 
         let removed =

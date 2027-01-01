@@ -117,7 +117,7 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
     });
     expect(mocks.error).toHaveBeenCalledTimes(1);
     expect(hotkey.getAttribute("aria-disabled")).toBeNull();
-    await act(async () => {
+    await act(() => {
       button("Save").click();
     });
     expect(mocks.replace).toHaveBeenCalledTimes(2);
@@ -145,7 +145,7 @@ it("keeps the dialog open for a retry when the native sync fails after the save"
   mocks.sync
     .mockReset()
     .mockRejectedValueOnce(new Error("sync failed"))
-    .mockResolvedValue(undefined);
+    .mockImplementation(() => Promise.resolve());
   mocks.error.mockReset();
   setAppState(structuredClone(INITIAL_APP_STATE), true);
   produceAppState((draft) => {
@@ -189,7 +189,7 @@ it("keeps the dialog open for a retry when the native sync fails after the save"
         draft.keysHeld = ["MetaLeft", "KeyK"];
       });
     });
-    await act(async () => {
+    await act(() => {
       button("Save").click();
     });
     // The rows are committed in one transaction before the native sync runs,
@@ -199,7 +199,7 @@ it("keeps the dialog open for a retry when the native sync fails after the save"
     expect(mocks.error).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
     expect(button("Save").getAttribute("aria-busy")).not.toBe("true");
-    await act(async () => {
+    await act(() => {
       button("Save").click();
     });
     // The retry carries the committed rows, not the snapshot from before the
@@ -519,7 +519,7 @@ it("sends the style group it opened with, and resyncs when another window change
         ),
       ),
     );
-    await act(async () => {
+    await act(() => {
       button("Save").click();
     });
     // The group the dialog rendered with travels with the replacement, so
@@ -542,7 +542,7 @@ it("sends the style group it opened with, and resyncs when another window change
     );
     expect(mocks.error).not.toHaveBeenCalled();
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(true);
-    await act(async () => {
+    await act(() => {
       button("Save").click();
     });
     expect(mocks.replace).toHaveBeenLastCalledWith(

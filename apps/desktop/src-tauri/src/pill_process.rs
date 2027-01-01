@@ -4567,7 +4567,7 @@ mod pill_lifecycle_tests {
         stdin.write_all(b"{\"type\":\"ready\"}\n").unwrap();
         stdin.flush().unwrap();
         let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
+        let mut line = String::default();
         reader.read_line(&mut line).unwrap();
         assert_eq!(line, "{\"type\":\"ready\"}\n");
 

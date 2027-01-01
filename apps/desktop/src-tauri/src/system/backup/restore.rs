@@ -1972,7 +1972,7 @@ mod tests {
         // copy verified. The point is the failure path: the destination is
         // untouched and the temp copy is removed.
         let db_path = dir.path().join("profile.sqlite");
-        std::fs::create_dir(&db_path).unwrap();
+        std::fs::create_dir_all(&db_path).unwrap();
 
         let error = install_staged_database(&db_path, &staged)
             .await

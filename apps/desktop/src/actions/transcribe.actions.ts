@@ -919,6 +919,14 @@ type LocalStyleRequest = {
   reportUnsupported: boolean;
 };
 
+const resolveCapturedProfileId = (
+  tone: Nullable<Tone>,
+  capturedProfileId: Nullable<string> | undefined,
+  capturedLocalProfileId: Nullable<string>,
+): Nullable<string> =>
+  capturedProfileId ??
+  (tone === null ? capturedLocalProfileId : (tone.localProfileId ?? null));
+
 const buildFastLocalStyle = async ({
   rawTranscript,
   toneId,
@@ -944,9 +952,11 @@ const buildFastLocalStyle = async ({
   // The take's own capture wins. A style can be rebound to another profile
   // while the take is in flight, and the speaker chose the profile that was
   // selected, not the one the id points at now.
-  const customProfileId =
-    capturedProfileId ??
-    (tone === null ? capturedLocalProfileId : (tone.localProfileId ?? null));
+  const customProfileId = resolveCapturedProfileId(
+    tone,
+    capturedProfileId,
+    capturedLocalProfileId,
+  );
 
   const startedAt = performance.now();
   const { styled, failed } = await resolveStyledText({
@@ -1430,21 +1440,25 @@ const isLocalStyledTake = (
   }: Pick<RoutablePostProcessInput, "toneId" | "toneIsLocal" | "cloudConfig">,
   state: AppState,
 ): boolean => {
-  if (toneIsLocal === true) return true;
-  if (toneIsLocal === false) return false;
+  if (toneIsLocal !== undefined) return toneIsLocal;
   // A captured cloud configuration is the same proof as a captured cloud kind.
   // It matters when the style was deleted, because a cloud style can hold a
   // `local:` id and the prefix rule below would otherwise run it on device.
   if (cloudConfig) return false;
   if (state.settings.aiPostProcessing.mode === "local") return true;
-  if (isLocalStyleTone(tone)) return true;
-  // With no capture, a missing tone under a `local:` id is the proof, because
-  // only a deleted profile leaves that shape. A cloud tone holding the id is
-  // still a cloud style, so it keeps the provider route.
-  return (
-    tone === null && toneId !== null && parseLocalProfileToneId(toneId) !== null
-  );
+  return isLocalStyleTone(tone) || isDeletedLocalProfileTake(tone, toneId);
 };
+
+/**
+ * With no capture, a missing tone under a `local:` id is the proof, because only
+ * a deleted profile leaves that shape. A cloud tone holding the id is still a
+ * cloud style, so it keeps the provider route.
+ */
+const isDeletedLocalProfileTake = (
+  tone: Nullable<Tone>,
+  toneId: Nullable<string>,
+): boolean =>
+  tone === null && toneId !== null && parseLocalProfileToneId(toneId) !== null;
 
 const applyPreProviderRoute = async (
   tone: Nullable<Tone>,

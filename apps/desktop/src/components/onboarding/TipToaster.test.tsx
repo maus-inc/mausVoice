@@ -260,7 +260,7 @@ describe("TipToaster", () => {
     expect(noteCount()).toBe(0);
   });
 
-  it("reserves the stack's height for the page so content scrolls clear", async () => {
+  it("reserves the stack's height for the page so content scrolls clear", () => {
     // jsdom lays nothing out, so the stack reports a zero height and the
     // published inset is the corner offset plus the gap. The contract is that
     // the property carries a value while a tip is up and returns to zero when
@@ -330,7 +330,7 @@ describe("TipToaster", () => {
     // any resize or focus event, so the dock must recompute on scroll alone.
     input.getBoundingClientRect = () =>
       rectAt(window.innerWidth - 250, window.innerHeight - 150);
-    await act(async () => {
+    await act(() => {
       input.dispatchEvent(new Event("scroll"));
     });
 
