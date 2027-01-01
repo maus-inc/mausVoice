@@ -10,6 +10,7 @@ export default defineConfig({
       "src/**/*.test.ts",
       "src/**/*.test.tsx",
       "scripts/**/*.test.mjs",
+      "webdriver/**/*.test.mjs",
       "test/integration/**/*.test.ts",
       "test/evals/**/*.test.ts",
     ],

@@ -1,14 +1,18 @@
 version = 1
 
-# The repo's Node tooling (apps/desktop/scripts/*.mjs, scripts/*.mjs) is
-# written as ES modules, and this is the analyzer's own default value for the
-# option. It is declared because the intent should be visible, not because it
-# stops the ".mjs parsed as a classic script" parse error: the analyzer still
-# reports that error on every .mjs file with this setting in place, measured on
-# three consecutive runs of one branch. Those errors are answered on the pull
-# request and are not a defect in the files, which `node --test` and oxlint both
-# parse. Do not exempt .mjs paths to silence it, because that switches analysis
-# off for first-party code.
+# Read this before editing the file. DeepSource does not apply it to this
+# repository. Measured on pull request #595: the JavaScript run reported
+# `module_system: commonjs`, `style_guide: airbnb` and the default
+# `test_patterns`, and the string "es-modules" appeared nowhere in the run
+# configuration, so the settings below never reach the analyzer. A run with this
+# file unchanged, and a run with `exclude_patterns` and an override added,
+# produced the same five JS-0833 parse errors on `.mjs` files. The fix is a
+# dashboard change (Settings > Code Review, the JavaScript module system), not a
+# change here. `docs/decisions/deepsource-parses-mjs-as-script.md` records the
+# measurements.
+#
+# The repo's Node tooling is written as ES modules, so this is the setting the
+# repository wants once the dashboard reads it.
 [[analyzers]]
 name = "javascript"
 enabled = true

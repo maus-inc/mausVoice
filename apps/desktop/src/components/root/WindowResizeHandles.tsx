@@ -6,6 +6,7 @@ import {
 import { useCallback } from "react";
 import { hasNativeWindow } from "../../utils/env.utils";
 import { getPlatform } from "../../utils/platform.utils";
+import { LAYERS } from "../../styles/layers";
 import { CORNER, EDGE, titleBarChrome } from "./titleBarGeometry";
 
 /**
@@ -127,9 +128,9 @@ export const WindowResizeHandles = ({
             position: "fixed",
             ...grip.position,
             cursor: grip.cursor,
-            // Above the title bar (z 20) and any floating surface, but purely
-            // a hit target — nothing is painted here.
-            zIndex: 2000,
+            // Above the title bar and any floating surface, but purely a hit
+            // target: nothing is painted here.
+            zIndex: LAYERS.windowChrome,
             backgroundColor: "transparent",
           }}
         />
