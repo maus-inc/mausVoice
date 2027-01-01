@@ -347,12 +347,29 @@ pub fn write_message(msg: &OutMessage) -> bool {
 /// The desktop closes the pipe when it exits, so a pill reading stdin cannot
 /// outlive the session whose clear ids it holds (issue #490).
 fn pump_messages(reader: impl std::io::BufRead, sender: &std::sync::mpsc::Sender<InMessage>) {
-    for line in std::io::BufRead::lines(reader) {
-        let Ok(line) = line else { break };
+    let mut reader = reader;
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match std::io::BufRead::read_until(&mut reader, b'\n', &mut buf) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        // A bounded write that times out part way through a record leaves a
+        // fragment, and that fragment can split a multi-byte character. The
+        // writer re-frames the stream with a leading newline, so the reader sees
+        // one unreadable line. Ending the session on it would answer the loss of
+        // one record by ending the pill.
+        let Ok(line) = std::str::from_utf8(&buf) else {
+            eprintln!("[pill] bad message: not utf-8");
+            continue;
+        };
+        let line = line.trim_end_matches(['\n', '\r']);
         if line.is_empty() {
             continue;
         }
-        match serde_json::from_str::<InMessage>(&line) {
+        match serde_json::from_str::<InMessage>(line) {
             Ok(msg) => {
                 if sender.send(msg).is_err() {
                     break;
@@ -514,6 +531,27 @@ mod stdin_reader_tests {
         let messages: Vec<InMessage> = receiver.try_iter().collect();
         assert_eq!(messages.len(), 2, "the record and the quit");
         assert!(matches!(messages[0], InMessage::Quit));
+        assert!(matches!(messages[1], InMessage::Quit));
+    }
+
+    /// A bounded write that times out part way through a record leaves a
+    /// fragment, and that fragment can split a multi-byte character. The writer
+    /// re-frames the stream with a leading newline, so the reader sees one
+    /// unreadable line. Breaking on it would answer the loss of one record by
+    /// ending the pill for the session.
+    #[test]
+    fn a_torn_line_does_not_end_the_session() {
+        let (sender, receiver) = mpsc::channel();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"{\"type\":\"to");
+        bytes.extend_from_slice(&[0xE2, 0x82]);
+        bytes.extend_from_slice(b"\n");
+        bytes.extend_from_slice(b"{\"type\":\"locate\"}\n");
+        pump_messages(Cursor::new(bytes), &sender);
+        drop(sender);
+        let messages: Vec<InMessage> = receiver.try_iter().collect();
+        assert_eq!(messages.len(), 2, "the intact record and the quit");
+        assert!(matches!(messages[0], InMessage::Locate));
         assert!(matches!(messages[1], InMessage::Quit));
     }
 }
