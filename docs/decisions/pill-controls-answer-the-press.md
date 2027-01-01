@@ -73,3 +73,42 @@ pushes the pill from a disc gets a click, not a move.
 
 The clip and the scenario that produced it are
 `docs/visual-verification/pill-scenarios/pill-control-press.json`.
+
+## Correction, 2026-12-28: the release has an origin, and the press has no ramp
+
+Three gaps survived the first pass, each found by asking what the rule looks like
+from the other side of the gesture.
+
+Windows painted its controls with `pointer_down`, which a control press never
+sets, so its discs had no press feedback at all. The macOS paint read the right
+latch, which is why the same rule looked correct on two platforms and dead on the
+third. `control_paint` now takes `ControlInput`, a struct with named fields, so a
+renderer cannot pass the body latch again: a positional bool swapped places
+silently, and two adjacent bools invited it.
+
+The tones answered the pointer and the button but not where the press began. A
+press on Cancel, slid off and released over the body, hit-tested the release point
+and started dictation, so a cancelled gesture became a recording. `release_may_run`
+now drops a release that crossed between the body and a disc in either direction.
+A press on the body released over Pause no longer pauses either, because a button
+answers only the press that began on it.
+
+The press scale was a step with no clock behind it, and nothing said so. A
+control that eases in over 200 ms reads as a machine catching up, and at 24 logical
+pixels the 6% shrink is 1.4 pixels of travel, so the step is the right answer and
+the reason is now recorded in `control_press_scale`. Reduced motion keeps the tone
+and drops the shrink, which is the part of a press that moves. `control_alpha`
+applies its own `over` conjunction, since the doc claimed that rule while only
+`control_paint` implemented it.
+
+Measured from `pill-press-timing.json`, recorded at 60 fps and sampled on a 5x5
+patch inside the disc, clear of the glyph and the cursor: hover 184, pressed 88,
+rest 133, each held for dozens of frames with no intermediate value, and every
+change one frame wide. 184/255 is 0.72, 88/255 is 0.34 and 133/255 is 0.52, so the
+discs on screen carry exactly the shared constants.
+
+One finding from the same capture is not fixed here and belongs to the tone ladder
+rather than to the press. The hover fill, 184, is 1.98:1 against a white desktop
+and the white glyph on it is the same 1.98:1, so a hovered disc nearly vanishes on
+a light wallpaper. Rest 3.69:1 and pressed 7.11:1 both pass. Changing the ladder is
+a design decision for the human, not a defect to patch silently.
