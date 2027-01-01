@@ -35,7 +35,6 @@ import {
 } from "./model-row-labels";
 import { ModelMark } from "./ModelMarks";
 import { ModelFailureMessage, ModelFailureToggle } from "./model-failure-parts";
-import { rowFocusRingSx } from "./model-row-styles";
 import { useRowAnnouncement } from "./use-row-announcement";
 import { ModelProgressRing } from "./ModelProgressRing";
 import { ModelScale } from "./ModelScale";
@@ -49,6 +48,7 @@ import {
   ROW_MARK_SIZE,
   ROW_PADDING_LEFT,
   ROW_PADDING_RIGHT,
+  rowFocusRingSx,
   SCALE_GAP,
   SIZE_SLOT_WIDTH,
   STATE_SLOT_WIDTH,

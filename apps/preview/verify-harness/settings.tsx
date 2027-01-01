@@ -51,12 +51,7 @@ import {
 } from "@desktop/utils/keyboard.utils";
 import type { Hotkey } from "@maus-inc/types";
 import type { AppState } from "@desktop/state/app.state";
-import {
-  createEmptyLocalTranscriptionModelStatusMap,
-  type LocalTranscriptionModelStatusMap,
-  type SettingsApiKey,
-} from "@desktop/state/settings.state";
-import type { LocalWhisperModel } from "@desktop/utils/local-transcription.utils";
+import type { SettingsApiKey } from "@desktop/state/settings.state";
 import {
   HarnessGate,
   installSettingsBridge,
