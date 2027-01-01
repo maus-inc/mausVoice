@@ -121,7 +121,10 @@ const actionPillSx = {
   "& .MuiButton-startIcon": { mr: 0.75, ml: 0 },
 } as const;
 
-const RecoverableDownload = ({ entry, onDownload }: ActionContext) => (
+const RecoverableDownload = ({
+  entry,
+  onDownload,
+}: Pick<ActionContext, "entry" | "onDownload">) => (
   <Box>
     <Button
       size="small"
@@ -833,7 +836,10 @@ const ModelRowControls = ({
           justifyContent: "flex-end",
           width: "auto",
           minWidth: SIZE_SLOT_WIDTH,
-          maxWidth: 132,
+          // No ceiling: a translation longer than the English word widens the
+          // slot and the name column absorbs it. The ellipsis stays as the
+          // last resort for a row too narrow to hold the word at all.
+          maxWidth: "100%",
           flexShrink: 0,
           color: "text.primary",
           whiteSpace: "nowrap",

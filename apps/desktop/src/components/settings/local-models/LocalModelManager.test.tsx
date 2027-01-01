@@ -313,6 +313,24 @@ describe("LocalModelManager", () => {
     expect(document.activeElement).toBe(input);
   });
 
+  it("returns focus to the field when its own clear control is used", async () => {
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Search models..."]',
+    );
+    await typeInto(input as HTMLInputElement, "parakeet");
+
+    const clear = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear search"]',
+    );
+    expect(clear).not.toBeNull();
+    await act(async () => {
+      clear?.click();
+    });
+
+    expect(container.textContent).toContain("10 models");
+    expect(document.activeElement).toBe(input);
+  });
+
   it("announces the filter result rather than only redrawing it", async () => {
     const status = container.querySelector('[role="status"]');
     expect(status?.textContent).toBe("10 models");

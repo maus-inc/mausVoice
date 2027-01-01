@@ -56,6 +56,12 @@ describe("useRowAnnouncement", () => {
     expect(await show({ kind: "not-installed" })).toBe("Deleted");
   });
 
+  it("keeps the delete word until a failed status read is retried", async () => {
+    expect(await show({ kind: "deleting" })).toBe("Deleting...");
+    expect(await show({ kind: "unknown" })).toBe("Checking");
+    expect(await show({ kind: "not-installed" })).toBe("Deleted");
+  });
+
   it("stays silent when a transfer leaves the row without a delete", async () => {
     expect(
       await show({

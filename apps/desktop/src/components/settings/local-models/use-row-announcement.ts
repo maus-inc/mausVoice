@@ -73,14 +73,20 @@ export const useRowAnnouncement = (
       setAnnouncement(spokenWhileWorking(word, bucket, intl));
       return;
     }
-    if (!sawWork.current) {
+    // A delete whose status read failed lands on `unknown`, not on the state
+    // that proves the model is gone. The record survives so the word is spoken
+    // when the read is retried and the row settles.
+    const settlesDelete = workedAsDelete.current && kind === "not-installed";
+    if (!sawWork.current && !settlesDelete) {
       return;
     }
     setAnnouncement(
       spokenWhenWorkEnds(workedAsDelete.current, kind, word, intl),
     );
     sawWork.current = false;
-    workedAsDelete.current = false;
+    if (kind !== "unknown") {
+      workedAsDelete.current = false;
+    }
   }, [kind, bucket, word, intl]);
 
   return announcement;
