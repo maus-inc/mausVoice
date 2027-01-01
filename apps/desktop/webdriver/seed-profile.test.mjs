@@ -190,7 +190,15 @@ describe("assertMigrated", () => {
     let message = "";
     try {
       execFileSync(process.execPath, [link], {
-        env: { ...process.env, XDG_CONFIG_HOME: dir },
+        // Each platform reads a different variable, and the child resolves its
+        // own config directory, so all four point at the temp directory.
+        env: {
+          ...process.env,
+          XDG_CONFIG_HOME: dir,
+          APPDATA: dir,
+          HOME: dir,
+          USERPROFILE: dir,
+        },
         stdio: "pipe",
       });
     } catch (error) {
