@@ -2820,11 +2820,6 @@ export const DictationSideEffects = () => {
       // the worker waits out its start timeout, reports unavailable, and blocks
       // later hands-free starts.
       releaseWakeOnAbort(takeVoiceActivatedRef, declineWake);
-      // The counter this abort invalidated. A start admitted while the teardown
-      // below waits takes the next value, and the pill then belongs to that
-      // recording: publishing idle afterwards would paint a ready pill over a
-      // live microphone, and a press on it would be refused by the start guard.
-      const operationAtAbort = recordingOperationRef.current;
       audioIntakeSubscriptionFailedRef.current = false;
       liveProviderUnavailableRef.current = false;
       audioIntakeRef.current = null;
@@ -2895,14 +2890,9 @@ export const DictationSideEffects = () => {
         // Idle last: the pill may not advertise a press while the native stop
         // and the strategy cleanup are still running. Deferred while a stop
         // owns the gate, so an abort inside one cannot publish idle ahead of it
-        // either. Only while this abort still owns the operation: a recording
-        // admitted during the wait above owns the pill now.
-        if (
-          shouldAbortPublishIdle({
-            currentOperation: recordingOperationRef.current,
-            operationAtAbort,
-          })
-        ) {
+        // either. Only while this abort still owns the pill: a recording admitted
+        // during the wait above owns it now, and retiring the surface does not.
+        if (shouldAbortPublishIdle({ takeActive: hasActiveTakeRef.current })) {
           await publishIdle();
         }
       } finally {
@@ -3346,9 +3336,9 @@ export const DictationSideEffects = () => {
       // The style write starts here and is never awaited: transcript insertion
       // and the gate release must not wait on it, so a slow app-target write
       // cannot hold the pill or block the next recording. Starting it before
-      // delivery keeps the style saved even when delivery fails. The write is
-      // ordered by choiceVersion and never rejects, so a newer selection is not
-      // overwritten and a failure is logged inside saveManualStyleForApp.
+      // delivery keeps the style saved even when delivery fails. It never
+      // rejects, so a failure is logged inside saveManualStyleForApp, and a
+      // choice newer than the stop snapshot refuses the write there.
       logOnRejection(
         saveTakeStyleForApp(take, appTarget),
         "Saving the take style for the app",

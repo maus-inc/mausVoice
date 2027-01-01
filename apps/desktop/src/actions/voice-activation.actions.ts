@@ -128,22 +128,43 @@ const acquireActivationLease = async (): Promise<void> => {
   updateRuntimeState({ leaseRelease: release });
 };
 
-const releaseActivationLease = (): void => {
+/**
+ * Removes the lease from the slot and hands it to the caller. The slot is
+ * cleared first, so the handle never looks live after a release that throws, and
+ * a start that lands while an owner still holds this handle acquires a pin of
+ * its own instead of inheriting this one.
+ */
+const takeActivationLease = (): (() => void) | null => {
   const release = runtimeState().leaseRelease;
-  if (!release) return;
-  // Clear the slot before releasing, so the handle never looks live after a
-  // release that throws.
+  if (!release) return null;
   updateRuntimeState({ leaseRelease: null });
-  release();
+  return release;
+};
+
+const releaseActivationLease = (): void => {
+  takeActivationLease()?.();
 };
 
 export const stopVoiceActivation = async (): Promise<void> => {
-  // Keep the lease until native teardown is confirmed. A rejected stop can
-  // leave the worker armed, and releasing first would let the idle sweeper
-  // dispose the sidecar it is still posting to.
-  await getVoiceActivationRepo().stop();
+  // The lease is held until native teardown confirms, because a rejected stop
+  // can leave the worker armed and releasing first would let the idle sweeper
+  // dispose the sidecar it is still posting to. Taking it out of the slot is
+  // what keeps a start that lands during the stop from inheriting it.
+  const release = takeActivationLease();
+  try {
+    await getVoiceActivationRepo().stop();
+  } catch (error) {
+    // The pin outlives the failure. Hand it back when nothing replaced it, and
+    // release it when a start that landed during the failed stop holds a pin of
+    // its own, so neither path leaks a pin on a sidecar that is still running.
+    if (release) {
+      if (runtimeState().leaseRelease) release();
+      else updateRuntimeState({ leaseRelease: release });
+    }
+    throw error;
+  }
   updateRuntimeState({ sidecarUrl: null, disableFailure: null });
-  releaseActivationLease();
+  release?.();
 };
 
 type ActivationConfig = {

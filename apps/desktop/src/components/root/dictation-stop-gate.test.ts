@@ -158,17 +158,20 @@ describe("shouldAbortPublishIdle", () => {
   it("publishes while the teardown still owns the operation", () => {
     // The control: nothing happened during the teardown, so the idle it owes is
     // the one the pill is waiting for.
-    expect(
-      shouldAbortPublishIdle({ currentOperation: 7, operationAtAbort: 7 }),
-    ).toBe(true);
+    expect(shouldAbortPublishIdle({ takeActive: false })).toBe(true);
   });
 
   it("stands down when a newer recording took the pill", () => {
     // A start admitted during the teardown takes the next operation. Painting
     // idle then advertises a ready pill over a live microphone.
-    expect(
-      shouldAbortPublishIdle({ currentOperation: 8, operationAtAbort: 7 }),
-    ).toBe(false);
+    expect(shouldAbortPublishIdle({ takeActive: true })).toBe(false);
+  });
+
+  it("still publishes when only the retired surface moved the token", () => {
+    // Retiring the surface invalidates the operation without admitting a take.
+    // The stop that finished first left the idle to this teardown, so declining
+    // here would lose the phase and leave the pill showing a take that ended.
+    expect(shouldAbortPublishIdle({ takeActive: false })).toBe(true);
   });
 });
 

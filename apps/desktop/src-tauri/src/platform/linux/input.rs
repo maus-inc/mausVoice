@@ -30,13 +30,16 @@ pub(crate) fn paste_text_into_focused_field(
         target.chars().count()
     );
 
-    // Neither the Wayland nor the X11 path types the text here, so a failure
-    // always means the field received none of it and the caller may retry.
-    let result = if super::detect::is_wayland() {
+    // Each path classifies its own failure. On Wayland a keystroke tool that ran
+    // and failed may still have posted the chord, so that outcome travels as
+    // unconfirmed rather than as a safe retry. On X11 the fallback types the
+    // whole text through enigo and reports no per-character result, so its
+    // success is a delivery the app cannot confirm and its failure never
+    // surfaces here.
+    if super::detect::is_wayland() {
         log::info!("Wayland session detected");
         super::wl::input::paste_text(target, keybind, skip_clipboard_restore)
     } else {
         super::x11::input::paste_text(target, keybind, skip_clipboard_restore)
-    };
-    result.map_err(crate::platform::PasteTextError::NothingDelivered)
+    }
 }

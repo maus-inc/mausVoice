@@ -215,10 +215,11 @@ fn type_text_with_checks(
 }
 
 /// Falls back to a Unicode event when the physical key was not injected.
-/// Returns whether either path delivered the character, so a blocked
-/// `SendInput` cannot be reported as a successful insertion.
-fn inject_with_unicode_fallback(physical: bool, unicode: impl FnOnce() -> bool) -> bool {
-    physical || unicode()
+/// Returns whether either path put the character in the field, so a blocked
+/// `SendInput` cannot be reported as a successful insertion and a character
+/// whose release failed cannot be reported as a miss.
+fn inject_with_unicode_fallback(physical: bool, unicode: impl FnOnce() -> UnicodeInsert) -> bool {
+    physical || unicode().reached_the_field()
 }
 
 pub(crate) fn type_text_via_keystrokes(text: &str) -> Result<(), String> {
@@ -441,14 +442,54 @@ fn send_scancode_key(vk: VIRTUAL_KEY, extra_flags: KEYBD_EVENT_FLAGS) -> bool {
     unsafe { SendInput(&[input], mem::size_of::<INPUT>() as i32) == 1 }
 }
 
-fn send_unicode_char(c: char) -> bool {
-    let mut utf16 = [0u16; 2];
-    c.encode_utf16(&mut utf16)
-        .iter()
-        .all(|unit| send_unicode_unit(*unit))
+/// What the Unicode path did with one character.
+///
+/// The press and the release are separate injections so the outcome can tell a
+/// character that never started apart from one that was activated but could not
+/// be released. The second still reached the field, so calling it a miss would
+/// have the caller send the character again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UnicodeInsert {
+    /// The press and the release were both inserted.
+    Delivered,
+    /// The press was inserted and the release was not, so the character is in
+    /// the field and the key is logically still down.
+    ReleasedNotConfirmed,
+    /// The press was not inserted, so nothing reached the field.
+    NotDelivered,
 }
 
-fn send_unicode_unit(unit: u16) -> bool {
+impl UnicodeInsert {
+    /// Classifies one single-event injection. `SendInput` inserts in order, so
+    /// one inserted event out of one is the only way a press can land.
+    fn from_inserted(inserted: u32) -> Self {
+        if inserted == 1 {
+            Self::Delivered
+        } else {
+            Self::NotDelivered
+        }
+    }
+
+    fn reached_the_field(self) -> bool {
+        matches!(self, Self::Delivered | Self::ReleasedNotConfirmed)
+    }
+}
+
+fn send_unicode_char(c: char) -> UnicodeInsert {
+    let mut utf16 = [0u16; 2];
+    let units = c.encode_utf16(&mut utf16);
+    let mut outcome = UnicodeInsert::Delivered;
+    for unit in units.iter() {
+        match send_unicode_unit(*unit) {
+            UnicodeInsert::Delivered => {}
+            UnicodeInsert::ReleasedNotConfirmed => outcome = UnicodeInsert::ReleasedNotConfirmed,
+            UnicodeInsert::NotDelivered => return UnicodeInsert::NotDelivered,
+        }
+    }
+    outcome
+}
+
+fn send_unicode_unit(unit: u16) -> UnicodeInsert {
     let down = INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -473,7 +514,20 @@ fn send_unicode_unit(unit: u16) -> bool {
             },
         },
     };
-    unsafe { SendInput(&[down, up], mem::size_of::<INPUT>() as i32) == 2 }
+    let pressed = unsafe { SendInput(&[down], mem::size_of::<INPUT>() as i32) };
+    if UnicodeInsert::from_inserted(pressed) == UnicodeInsert::NotDelivered {
+        return UnicodeInsert::NotDelivered;
+    }
+    let released = unsafe { SendInput(&[up], mem::size_of::<INPUT>() as i32) };
+    match UnicodeInsert::from_inserted(released) {
+        UnicodeInsert::Delivered => UnicodeInsert::Delivered,
+        // Pressed but not released: the character is in the field and a missing
+        // key-up is a state problem, not a delivery problem.
+        UnicodeInsert::NotDelivered | UnicodeInsert::ReleasedNotConfirmed => {
+            log::warn!("Unicode key-up for unit {unit:#06x} was not inserted");
+            UnicodeInsert::ReleasedNotConfirmed
+        }
+    }
 }
 
 fn send_right_click() -> ComboOutcome {

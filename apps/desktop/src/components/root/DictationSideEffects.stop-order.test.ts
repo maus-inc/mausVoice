@@ -144,22 +144,19 @@ describe("idle phase publication", () => {
     expect(idle).toBeGreaterThan(strategyCleanup);
   });
 
-  it("publishes the abort's idle only while the abort still owns the operation", () => {
+  it("publishes the abort's idle only while no take owns the pill", () => {
     // The abort gives up its operation before it waits for `stop_recording`, so a
-    // start can be admitted during that wait -- the gate is not held and no take
-    // is active. Publishing idle afterwards would paint a ready pill over a live
-    // microphone, and the press it invites is refused by the start guard.
+    // start can be admitted during that wait -- the gate is not held. Publishing
+    // idle afterwards would paint a ready pill over a live microphone, and the
+    // press it invites is refused by the start guard. Retirement is not a
+    // hand-off, so the decision reads the active take, not the operation token.
     const body = abortRecordingBody();
-    const capture = body.indexOf(
-      "const operationAtAbort = recordingOperationRef.current;",
+    const guard = body.indexOf(
+      "shouldAbortPublishIdle({ takeActive: hasActiveTakeRef.current })",
     );
     const idle = body.indexOf("await publishIdle()");
-    expect(capture).toBeGreaterThanOrEqual(0);
-    expect(idle).toBeGreaterThan(capture);
-    // The decision itself is `shouldAbortPublishIdle`, whose "stands down when a
-    // newer recording took the pill" case drives it with a newer operation.
-    expect(body).toContain("shouldAbortPublishIdle({");
-    expect(body).toContain("operationAtAbort,");
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(idle).toBeGreaterThan(guard);
   });
 
   it("gives back an agent turn that produced nothing", () => {

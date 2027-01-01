@@ -51,3 +51,21 @@ This is applied where the dashboard reads the profile, in `user_get_one`, throug
   so the floor keeps holding.
 - If a future change makes one figure authoritative over the other, it replaces
   this rule rather than layering a second one on top.
+
+## Correction, 2026-12-29: empty backfill events are removed once
+
+A backfill run before the zero-word guard in `backfill_missing_transcriptions`
+recorded a `daily_word_activity_events` row for a transcript that was still
+empty. Such a row adds no words, but the backfill skips any transcription that
+already has an event, so a transcript filled in later never reached the ledger
+and its day stayed short.
+
+Migration `107_delete_zero_word_backfill_events` removes those rows
+(`source = 'backfill' AND word_count = 0`). Rows that carry words are untouched,
+so no day's count changes. The next backfill meters the transcripts that were
+empty, through the same path a live event uses.
+
+`the_zero_word_migration_unblocks_a_transcript_that_was_empty` in
+`db/daily_activity_queries.rs` seeds both a zero-word and a worded backfill row,
+runs the migration, and confirms the worded row survives and the filled
+transcript is metered afterwards.

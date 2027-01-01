@@ -642,8 +642,9 @@ mod tests {
         ledger_word_floor, local_date_from_timestamp, parse_local_date, record_usage_words,
         MAX_SAFE_JS_INTEGER,
     };
-    use crate::db::test_support::migrated_pool;
+    use crate::db::test_support::{in_memory_pool, migrated_pool};
     use crate::db::user_queries::{fetch_user, upsert_user};
+    use crate::db::DELETE_ZERO_WORD_BACKFILL_EVENTS_MIGRATION_SQL;
     use crate::domain::User;
     use chrono::{Local, TimeZone};
     use sqlx::SqlitePool;
@@ -888,6 +889,64 @@ mod tests {
         .await
         .expect("count backfill events");
         assert_eq!(event_count, 1);
+    }
+
+    #[tokio::test]
+    async fn the_zero_word_migration_unblocks_a_transcript_that_was_empty() {
+        // A backfill run before the zero-word guard wrote an event for a
+        // transcript that was still empty. That event has to go, or every later
+        // backfill skips the row and the day stays short by its words. An event
+        // that already carries words must survive.
+        let pool = in_memory_pool().await;
+        for migration in crate::db::migrations() {
+            if migration.description == "delete_zero_word_backfill_events" {
+                continue;
+            }
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("apply migration {}: {error}", migration.version));
+        }
+        let timestamp = january_local_noon(2);
+        insert_transcription(&pool, "filled-later", "", timestamp, None).await;
+        for (event_id, word_count) in [("filled-later", 0), ("kept", 3)] {
+            sqlx::query(
+                "INSERT INTO daily_word_activity_events
+                     (event_id, local_date, word_count, source)
+                 VALUES (?1, '2026-01-02', ?2, 'backfill')",
+            )
+            .bind(event_id)
+            .bind(word_count)
+            .execute(&pool)
+            .await
+            .expect("seed a pre-guard backfill event");
+        }
+
+        sqlx::raw_sql(DELETE_ZERO_WORD_BACKFILL_EVENTS_MIGRATION_SQL)
+            .execute(&pool)
+            .await
+            .expect("run the zero-word migration");
+
+        let remaining: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT event_id, word_count FROM daily_word_activity_events ORDER BY event_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("read the surviving events");
+        assert_eq!(remaining, vec![("kept".to_string(), 3)]);
+
+        sqlx::query(
+            "UPDATE transcriptions SET transcript = 'now it has words' WHERE id = 'filled-later'",
+        )
+        .execute(&pool)
+        .await
+        .expect("fill the transcript");
+
+        let activity = fetch_daily_activity(pool, "2026-01-02", "2026-01-02")
+            .await
+            .expect("backfill and read");
+        assert_eq!(activity.len(), 1);
+        assert_eq!(activity[0].word_count, 4);
     }
 
     #[tokio::test]

@@ -70,32 +70,37 @@ pub(crate) fn paste_text_into_focused_field(
         return Ok(());
     }
 
-    // Neither path here types the text, so a failure always means the field
-    // received none of it and the caller may retry.
+    // The accessibility insert writes the text itself, so its failure can be
+    // followed by a clipboard paste here. The clipboard path classifies its own
+    // failures: one before the chord is posted is a clean miss, and one after it
+    // is unconfirmed, because the field may already hold the text.
     match accessibility::insert_text_at_cursor(text) {
         Ok(()) => Ok(()),
         Err(err) => {
             log::warn!("Accessibility insert failed ({err}), falling back to clipboard paste");
             paste_via_clipboard(text, skip_clipboard_restore)
-                .map_err(PasteTextError::NothingDelivered)
         }
     }
 }
 
-fn paste_via_clipboard(text: &str, skip_clipboard_restore: bool) -> Result<(), String> {
+fn paste_via_clipboard(text: &str, skip_clipboard_restore: bool) -> Result<(), PasteTextError> {
     let trimmed_text = text.trim_end_matches(' ');
     let trailing_spaces = text.len() - trimmed_text.len();
 
     if !trimmed_text.is_empty() {
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|err| format!("clipboard unavailable: {err}"))?;
+        let mut clipboard = arboard::Clipboard::new().map_err(|err| {
+            PasteTextError::NothingDelivered(format!("clipboard unavailable: {err}"))
+        })?;
         let previous = crate::platform::SavedClipboard::save(&mut clipboard);
         clipboard
             .set_text(trimmed_text.to_string())
-            .map_err(|err| format!("failed to store clipboard text: {err}"))?;
+            .map_err(|err| {
+                PasteTextError::NothingDelivered(format!("failed to store clipboard text: {err}"))
+            })?;
 
         thread::sleep(Duration::from_millis(50));
-        simulate_cmd_v()?;
+        // Nothing has been posted yet, so a chord that cannot be built is a miss.
+        simulate_cmd_v().map_err(PasteTextError::NothingDelivered)?;
 
         if !skip_clipboard_restore {
             thread::spawn(move || {
@@ -107,7 +112,12 @@ fn paste_via_clipboard(text: &str, skip_clipboard_restore: bool) -> Result<(), S
 
     for _ in 0..trailing_spaces {
         thread::sleep(Duration::from_millis(10));
-        simulate_keypress(KEY_SPACE, CGEventFlags::empty())?;
+        // The text is already in the field here. A space that cannot be sent
+        // leaves an unconfirmed delivery, not a miss: sending the text again
+        // would paste it twice to recover one space.
+        simulate_keypress(KEY_SPACE, CGEventFlags::empty()).map_err(|err| {
+            PasteTextError::DeliveryUnknown(format!("trailing space not delivered: {err}"))
+        })?;
     }
 
     Ok(())
@@ -121,16 +131,16 @@ pub(crate) fn simulate_cmd_c() -> Result<(), String> {
 
     let flags = CGEventFlags::CGEventFlagCommand;
 
+    // Built before either is posted, for the same reason as the paste chord.
     let key_down = CGEvent::new_keyboard_event(source.clone(), KEY_C, true)
         .map_err(|_| "failed to create key-down event")?;
     key_down.set_flags(flags);
-    key_down.post(CGEventTapLocation::HID);
-
-    thread::sleep(Duration::from_millis(10));
-
     let key_up = CGEvent::new_keyboard_event(source, KEY_C, false)
         .map_err(|_| "failed to create key-up event")?;
     key_up.set_flags(flags);
+
+    key_down.post(CGEventTapLocation::HID);
+    thread::sleep(Duration::from_millis(10));
     key_up.post(CGEventTapLocation::HID);
 
     Ok(())
@@ -148,16 +158,18 @@ fn simulate_keypress(key_code: CGKeyCode, flags: CGEventFlags) -> Result<(), Str
     let source = CGEventSource::new(CGEventSourceStateID::CombinedSessionState)
         .map_err(|_| "failed to create event source")?;
 
+    // Both events are built before either is posted. A construction failure then
+    // cannot leave the key pressed with no release, and it cannot report as a
+    // failure after the press had already reached the field.
     let key_down = CGEvent::new_keyboard_event(source.clone(), key_code, true)
         .map_err(|_| "failed to create key-down event")?;
     key_down.set_flags(flags);
-    key_down.post(CGEventTapLocation::HID);
-
-    thread::sleep(Duration::from_millis(10));
-
     let key_up = CGEvent::new_keyboard_event(source, key_code, false)
         .map_err(|_| "failed to create key-up event")?;
     key_up.set_flags(flags);
+
+    key_down.post(CGEventTapLocation::HID);
+    thread::sleep(Duration::from_millis(10));
     key_up.post(CGEventTapLocation::HID);
 
     Ok(())

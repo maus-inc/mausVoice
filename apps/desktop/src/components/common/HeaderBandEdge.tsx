@@ -95,10 +95,10 @@ export const HeaderBandEdge = () => (
   </Box>
 );
 
-const matches = (query: string): boolean =>
+const queryList = (query: string): MediaQueryList | null =>
   typeof globalThis.matchMedia === "function"
-    ? globalThis.matchMedia(query).matches
-    : false;
+    ? globalThis.matchMedia(query)
+    : null;
 
 /**
  * Drives the edge for a band that the collapsing engine does not own.
@@ -117,30 +117,49 @@ export const useHeaderBandEdge = (bandRef: RefObject<HTMLElement | null>) => {
       return undefined;
     }
 
+    const reducedMotion = queryList(reducedMotionQuery);
+    const pinned = queryList(collapsingHeaderDisabledQuery);
+
     const paintEdge = () => {
       band.style.setProperty(
         HEADER_EDGE_VAR,
         String(
           headerEdgeVisibility(
             scroller.scrollTop,
-            matches(reducedMotionQuery),
-            matches(collapsingHeaderDisabledQuery),
+            reducedMotion?.matches ?? false,
+            pinned?.matches ?? false,
           ),
         ),
       );
     };
 
     const paintInset = () => {
-      scroller.style.scrollPaddingTop = `${
-        band.offsetHeight + HEADER_EDGE_HEIGHT
-      }px`;
+      // The band goes relative in a short window, so it scrolls away and the
+      // inset would only shrink the focus-scroll region for nothing.
+      scroller.style.scrollPaddingTop =
+        pinned?.matches === true
+          ? "0px"
+          : `${band.offsetHeight + HEADER_EDGE_HEIGHT}px`;
     };
 
-    const onScroll = paintEdge;
+    // A media query is not a scroll event. Reduced motion has to swap the ramp
+    // for a flat edge, and the short-window query has to drop the inset, the
+    // moment either one changes rather than at the next scroll.
+    const onQueryChange = () => {
+      paintEdge();
+      paintInset();
+    };
+
+    const queries = [reducedMotion, pinned].filter(
+      (query): query is MediaQueryList => query !== null,
+    );
 
     paintEdge();
     paintInset();
-    scroller.addEventListener("scroll", onScroll, { passive: true });
+    scroller.addEventListener("scroll", paintEdge, { passive: true });
+    for (const query of queries) {
+      query.addEventListener("change", onQueryChange);
+    }
 
     const resizeObserver =
       typeof ResizeObserver === "function"
@@ -149,7 +168,10 @@ export const useHeaderBandEdge = (bandRef: RefObject<HTMLElement | null>) => {
     resizeObserver?.observe(band);
 
     return () => {
-      scroller.removeEventListener("scroll", onScroll);
+      scroller.removeEventListener("scroll", paintEdge);
+      for (const query of queries) {
+        query.removeEventListener("change", onQueryChange);
+      }
       resizeObserver?.disconnect();
       scroller.style.removeProperty("scroll-padding-top");
       band.style.removeProperty(HEADER_EDGE_VAR);

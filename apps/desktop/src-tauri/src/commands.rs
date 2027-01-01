@@ -362,6 +362,7 @@ use crate::domain::{
     RecordingLevelPayload, TranscriptionAudioSnapshot, EVT_AUDIO_CHUNK, EVT_OVERLAY_PHASE,
     EVT_REC_LEVEL,
 };
+use crate::errors::PasteError;
 use crate::platform::{ChunkCallback, LevelCallback};
 
 #[path = "../../../../packages/rust_transcription/src/audio.rs"]
@@ -739,53 +740,6 @@ pub enum PasteTargetState {
 pub enum PasteOutcome {
     Pasted,
     CopiedToClipboard,
-}
-
-/// Why a paste did not deliver the text, in the shape the renderer routes on.
-///
-/// A partial delivery is not a failure the renderer may retry: the field holds
-/// a prefix, and sending the full text again types that prefix twice. The two
-/// kinds therefore cross the boundary instead of one string that reads the same
-/// for both.
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct PasteError {
-    pub kind: PasteErrorKind,
-    /// The reason, for a log or a tool error. Not shown in a notification.
-    pub detail: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum PasteErrorKind {
-    /// The field received none of the text, so the caller may try again.
-    NothingDelivered,
-    /// Simulated typing landed a prefix before it stopped.
-    PartialTyping,
-}
-
-impl PasteError {
-    fn nothing_delivered(detail: impl Into<String>) -> Self {
-        Self {
-            kind: PasteErrorKind::NothingDelivered,
-            detail: detail.into(),
-        }
-    }
-}
-
-impl From<crate::platform::PasteTextError> for PasteError {
-    fn from(error: crate::platform::PasteTextError) -> Self {
-        let kind = match error {
-            crate::platform::PasteTextError::NothingDelivered(_) => {
-                PasteErrorKind::NothingDelivered
-            }
-            crate::platform::PasteTextError::PartialTyping { .. } => PasteErrorKind::PartialTyping,
-        };
-        Self {
-            kind,
-            detail: error.detail().to_string(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]

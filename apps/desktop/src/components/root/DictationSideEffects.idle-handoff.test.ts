@@ -75,6 +75,8 @@ const createSurface = () => {
   let takeFailure: string | null = null;
   /** A History write that rejects after the transcript was inserted. */
   let persistFailure = false;
+  /** A History write the take starts after the gate opens, not before it. */
+  let deferredPersist: (() => Promise<void>) | null = null;
 
   const tellPill = (phase: string) => {
     phases.push(phase);
@@ -196,22 +198,26 @@ const createSurface = () => {
         }
         log.push("transcript-inserted");
         // The take still asks for idle when its delivery ends, exactly as the
-        // serial stop does; the gate defers it until release. A History write
-        // that fails comes after insertion and must not reach the gate.
+        // serial stop does; the gate defers it until release. The History write
+        // that follows is handed to the outcome, which runs after the gate
+        // opens, so this fixture cannot serialize the write in front of it.
         publishIdleForTake();
         if (persistFailure) {
-          await enqueueHistoryPersist(
-            () => Promise.reject(new Error("history write failed")),
-            "test history write",
-            { awaited: true },
-          ).catch((error: unknown) => {
-            log.push(`persist-failed:${String(error)}`);
-          });
+          deferredPersist = () =>
+            enqueueHistoryPersist(
+              () => Promise.reject(new Error("history write failed")),
+              "test history write",
+            ).catch((error: unknown) => {
+              log.push(`persist-failed:${String(error)}`);
+            });
         }
         return { shouldContinue: false };
       },
       reportOutcome: () => {
         log.push("take-reported");
+        const startPersist = deferredPersist;
+        deferredPersist = null;
+        if (startPersist) void startPersist();
       },
       onCaptureError: (error) => {
         log.push(`capture-failed:${String(error)}`);
@@ -632,17 +638,26 @@ describe("idle handoff between one dictation and the next", () => {
 
     surface.controller.toggle();
     await settle();
-    await flushHistoryPersist();
 
     const inserted = surface.log.indexOf("transcript-inserted");
     const idle = surface.log.indexOf("idle-published");
     expect(inserted).toBeGreaterThanOrEqual(0);
     expect(idle).toBeGreaterThan(inserted);
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.phases.at(-1)).toBe("idle");
+
+    await flushHistoryPersist();
+    const failed = surface.log.findIndex((step) =>
+      step.startsWith("persist-failed:"),
+    );
+    expect(failed).toBeGreaterThanOrEqual(0);
+    // The take handed the write to the outcome, which runs after the gate, so a
+    // rejecting write cannot sit in front of the idle phase or the next click.
+    expect(failed).toBeGreaterThan(surface.log.indexOf("idle-published"));
+    expect(failed).toBeGreaterThan(surface.log.indexOf("take-reported"));
     expect(
       surface.log.filter((step) => step.startsWith("persist-failed:")),
     ).toHaveLength(1);
-    expect(surface.gate.isHeld()).toBe(false);
-    expect(surface.phases.at(-1)).toBe("idle");
     expect(surface.recordings()).toBe(1);
   });
 

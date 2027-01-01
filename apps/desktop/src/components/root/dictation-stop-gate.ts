@@ -143,11 +143,16 @@ export const resolveHeartbeatPhase = (
  * pill then belongs to that recording: publishing idle afterwards would paint a
  * ready pill over a live microphone, and the press it invites is refused by the
  * start guard. The abort's own publication is the only one this decides.
+ *
+ * Ownership is read from the active take rather than from the operation token.
+ * The token also moves when the surface is retired, and retirement hands the pill
+ * to nobody: a stop that finished first left its idle to this teardown, so
+ * treating retirement as a hand-off would lose the phase and leave the pill
+ * showing work that has ended.
  */
 export const shouldAbortPublishIdle = (input: {
-  currentOperation: number;
-  operationAtAbort: number;
-}): boolean => input.currentOperation === input.operationAtAbort;
+  takeActive: boolean;
+}): boolean => !input.takeActive;
 
 /**
  * Whether the release of the stop gate may publish the idle it owes.

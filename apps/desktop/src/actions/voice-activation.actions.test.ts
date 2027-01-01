@@ -275,6 +275,117 @@ describe("restoreVoiceActivation", () => {
     expect(mocks.releaseLease).toHaveBeenCalled();
   });
 
+  it("keeps a second worker pinned when a stop is still closing", async () => {
+    // A stop releases only the lease it took. A start that lands while the stop
+    // awaits native teardown takes a pin of its own, so the stop finishing later
+    // must not unpin a sidecar the new worker is posting to.
+    const prefs = { ...enabledPrefs };
+    setPrefs(prefs);
+    const releaseFirst = vi.fn();
+    const releaseSecond = vi.fn();
+    mocks.acquireLease
+      .mockReturnValueOnce(releaseFirst)
+      .mockReturnValueOnce(releaseSecond);
+
+    await restoreVoiceActivation();
+    expect(mocks.acquireLease).toHaveBeenCalledTimes(1);
+
+    let finishStop: () => void = () => undefined;
+    mocks.invoke.mockImplementation((command: unknown) =>
+      command === "voice_activation_stop"
+        ? new Promise<void>((resolve) => {
+            finishStop = resolve;
+          })
+        : Promise.resolve(),
+    );
+
+    const stopping = stopVoiceActivation();
+    for (let turn = 0; turn < 50; turn += 1) {
+      if (
+        mocks.invoke.mock.calls.some(
+          (call) => call[0] === "voice_activation_stop",
+        )
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    await restoreVoiceActivation();
+    expect(mocks.acquireLease).toHaveBeenCalledTimes(2);
+
+    finishStop();
+    await stopping;
+
+    expect(releaseFirst).toHaveBeenCalledTimes(1);
+    expect(releaseSecond).not.toHaveBeenCalled();
+  });
+
+  it("keeps the pin when a stop fails, so the next stop releases it", async () => {
+    // A rejected stop can leave the worker armed, so its pin has to survive. The
+    // next stop finds it in the slot and releases it once the teardown confirms.
+    setPrefs(enabledPrefs);
+    await restoreVoiceActivation();
+    expect(mocks.acquireLease).toHaveBeenCalledTimes(1);
+
+    mocks.invoke.mockImplementation((command: unknown) =>
+      command === "voice_activation_stop"
+        ? Promise.reject(new Error("sidecar busy"))
+        : Promise.resolve(),
+    );
+
+    await expect(stopVoiceActivation()).rejects.toThrow("sidecar busy");
+    expect(mocks.releaseLease).not.toHaveBeenCalled();
+
+    mocks.invoke.mockImplementation(() => Promise.resolve());
+    await stopVoiceActivation();
+
+    expect(mocks.releaseLease).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases its own pin when a rejected stop is covered by a new worker", async () => {
+    // The failed stop cannot hand its pin to the slot, because a start that
+    // landed during the failure put a pin of its own there. Releasing the old pin
+    // is what keeps the refcount honest: the sidecar stays pinned by the new one.
+    setPrefs(enabledPrefs);
+    const releaseFirst = vi.fn();
+    const releaseSecond = vi.fn();
+    mocks.acquireLease
+      .mockReturnValueOnce(releaseFirst)
+      .mockReturnValueOnce(releaseSecond);
+
+    await restoreVoiceActivation();
+    expect(mocks.acquireLease).toHaveBeenCalledTimes(1);
+
+    let rejectStop: (error: Error) => void = () => undefined;
+    mocks.invoke.mockImplementation((command: unknown) =>
+      command === "voice_activation_stop"
+        ? new Promise<void>((_resolve, reject) => {
+            rejectStop = reject;
+          })
+        : Promise.resolve(),
+    );
+
+    const stopping = stopVoiceActivation().catch((error: unknown) => error);
+    for (let turn = 0; turn < 50; turn += 1) {
+      if (
+        mocks.invoke.mock.calls.some(
+          (call) => call[0] === "voice_activation_stop",
+        )
+      )
+        break;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    await restoreVoiceActivation();
+    expect(mocks.acquireLease).toHaveBeenCalledTimes(2);
+
+    rejectStop(new Error("sidecar busy"));
+    await expect(stopping).resolves.toBeInstanceOf(Error);
+
+    expect(releaseFirst).toHaveBeenCalledTimes(1);
+    expect(releaseSecond).not.toHaveBeenCalled();
+  });
+
   it("does not arm the worker when activation is turned off while the language loads", async () => {
     setPrefs(enabledPrefs);
     let resolveLanguage: (language: string) => void = () => undefined;

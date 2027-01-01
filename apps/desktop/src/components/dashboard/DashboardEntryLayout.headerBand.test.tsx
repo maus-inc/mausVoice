@@ -45,17 +45,37 @@ const bandOf = (container: HTMLElement) =>
 const edgeValue = (container: HTMLElement) =>
   bandOf(container).style.getPropertyValue(HEADER_EDGE_VAR);
 
+/**
+ * A matchMedia the test can flip. The hook caches the lists it subscribes to, so
+ * `matches` is read at paint time through a getter and the change handlers are
+ * kept per query.
+ */
 const stubMatchMedia = (matching: string[]) => {
-  vi.stubGlobal(
-    "matchMedia",
-    (query: string) =>
-      ({
-        matches: matching.includes(query),
-        media: query,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
-      }) as unknown as MediaQueryList,
-  );
+  const active = new Set(matching);
+  const listeners = new Map<string, Set<() => void>>();
+  vi.stubGlobal("matchMedia", (query: string) => {
+    const handlers = listeners.get(query) ?? new Set<() => void>();
+    listeners.set(query, handlers);
+    return {
+      get matches() {
+        return active.has(query);
+      },
+      media: query,
+      addEventListener: (_event: string, handler: () => void) => {
+        handlers.add(handler);
+      },
+      removeEventListener: (_event: string, handler: () => void) => {
+        handlers.delete(handler);
+      },
+    } as unknown as MediaQueryList;
+  });
+  return {
+    setMatching: (query: string, on: boolean) => {
+      if (on) active.add(query);
+      else active.delete(query);
+      for (const handler of listeners.get(query) ?? []) handler();
+    },
+  };
 };
 
 describe("the Home header band", () => {
@@ -145,6 +165,60 @@ describe("the Home header band", () => {
     });
 
     expect(edgeValue(container)).toBe("0");
+  });
+
+  it("repaints the edge when the user turns reduced motion on without scrolling", () => {
+    const media = stubMatchMedia([]);
+    renderBand();
+    const scroller = scrollerOf(container);
+
+    act(() => {
+      scroller.scrollTop = HEADER_EDGE_HEIGHT / 2;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(edgeValue(container)).toBe("0.5");
+
+    // A media query is not a scroll event, so the ramp has to give way to the
+    // flat edge the moment the preference changes.
+    act(() => media.setMatching(reducedMotionQuery, true));
+
+    expect(edgeValue(container)).toBe("1");
+  });
+
+  it("drops the focus inset while a short window lets the band scroll away", () => {
+    let measure: (() => void) | null = null;
+    vi.stubGlobal("ResizeObserver", function (callback: () => void) {
+      measure = callback;
+      return {
+        observe: () => undefined,
+        disconnect: () => {
+          measure = null;
+        },
+      };
+    });
+    const media = stubMatchMedia([]);
+    renderBand();
+    const scroller = scrollerOf(container);
+    const band = bandOf(container);
+    Object.defineProperty(band, "offsetHeight", {
+      configurable: true,
+      value: 119,
+    });
+    act(() => measure?.());
+
+    expect(scroller.style.scrollPaddingTop).toBe(
+      `${119 + HEADER_EDGE_HEIGHT}px`,
+    );
+
+    // A band that scrolls away is not under a focused row, so reserving its
+    // height only shrinks the region a focus scroll can use.
+    act(() => media.setMatching(collapsingHeaderDisabledQuery, true));
+    expect(scroller.style.scrollPaddingTop).toBe("0px");
+
+    act(() => media.setMatching(collapsingHeaderDisabledQuery, false));
+    expect(scroller.style.scrollPaddingTop).toBe(
+      `${119 + HEADER_EDGE_HEIGHT}px`,
+    );
   });
 
   it("stops a focused row below the band and the edge it dissolves into", () => {
