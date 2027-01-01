@@ -308,7 +308,6 @@ export const LocalModelCatalogueDemo = () => (
             devicesLoading={false}
             device="gpu:0"
             onDeviceChange={noop}
-            compact={false}
             matchCount={LOCAL_MODEL_CATALOGUE.length}
             totalCount={LOCAL_MODEL_CATALOGUE.length}
           />
