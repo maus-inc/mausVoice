@@ -1800,7 +1800,7 @@ fn restore_dir(source: &Path, destination: &Path) -> BackupResult<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        copy_archive_with_limit, ensure_archive_matches_inspection,
+        cleanup_stale_install_copies, copy_archive_with_limit, ensure_archive_matches_inspection,
         ensure_archive_outside_replaced_folders, install_staged_database,
         record_restore_rolled_back_at, recover_prepared_restore, relink_recordings, rollback_dir,
         take_restore_rolled_back_at, validate_archive_file, verify_recovery_snapshot,
