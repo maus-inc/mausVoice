@@ -1454,6 +1454,52 @@ async setMicrophoneLinger(lingerMs: number) : Promise<void> {
 async setMicrophonePreroll(prerollSeconds: number) : Promise<void> {
     await TAURI_INVOKE("set_microphone_preroll", { prerollSeconds });
 },
+/**
+ * Signals the transfer registered under `operation` to stop.
+ * 
+ * Returns whether a live transfer was signalled. The download call settles on
+ * its own; this only asks it to.
+ */
+async updaterCancelDownload(operation: number) : Promise<boolean> {
+    return await TAURI_INVOKE("updater_cancel_download", { operation });
+},
+/**
+ * Downloads the update retained under `rid` and verifies its signature.
+ * 
+ * The plugin's `download_and_install` cannot be abandoned: it streams the
+ * package, verifies it and immediately hands it to the platform installer in
+ * one call. This command runs the same `Update::download` — signature
+ * verification included — but selects against a cancel signal, so a person who
+ * changes their mind mid-transfer leaves no partial package and never reaches
+ * the installer. The verified bytes are registered as a resource instead of
+ * being installed, which is what lets the app wait for an idle moment.
+ * 
+ * `operation` is the renderer's id for this attempt. Progress events carry it
+ * so a late event from an abandoned attempt cannot move a retry's progress.
+ */
+async updaterDownload(rid: number, operation: number) : Promise<Result<UpdaterDownloadOutcome, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("updater_download", { rid, operation }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Installs a downloaded package.
+ * 
+ * Runs the plugin's own `Update::install`, so the platform handoff — bundle
+ * replacement on macOS and Windows, the package manager on Linux — is
+ * unchanged. The caller has already established that the app may quit.
+ */
+async updaterInstall(updateRid: number, bytesRid: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("updater_install", { updateRid, bytesRid }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async userGetOne() : Promise<Result<User | null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("user_get_one") };
@@ -1927,6 +1973,14 @@ export type TrayLanguageMenuItem = { code: string; label: string; checked: boole
  * verdict crosses IPC.
  */
 export type TypingTipTargetEligibility = "eligible" | "secure_input" | "private_context" | "not_editable" | "unknown"
+/**
+ * The outcome of one download attempt.
+ * 
+ * `bytes_rid` names the resource holding the verified package, or `None` when
+ * the transfer was cancelled. A cancelled attempt leaves no bytes resource and
+ * never reaches signature verification or installation.
+ */
+export type UpdaterDownloadOutcome = { bytesRid: number | null }
 export type User = { id: string; name: string; bio: string; company?: string | null; title?: string | null; onboarded: boolean; preferredMicrophone?: string | null; preferredLanguage?: string | null; wordsThisMonth?: number; wordsThisMonthMonth?: string | null; wordsTotal?: number; playInteractionChime?: boolean; interactionFeedbackVolume?: number | null; hasFinishedTutorial?: boolean; hasMigratedPreferredMicrophone?: boolean; cohort?: string | null; stylingMode?: string | null; selectedToneId?: string | null; activeToneIds?: string | null; streak?: number | null; streakRecordedAt?: string | null; referralSource?: string | null; 
 /**
  * When the profile row was first written. `None` for rows that predate
@@ -2069,10 +2123,58 @@ export type VoquillMigrationStatus = "not_needed" | "completed" | "partial" | "f
 
 import {
 	invoke as TAURI_INVOKE,
+	Channel as TAURI_CHANNEL,
 } from "@tauri-apps/api/core";
+import * as TAURI_API_EVENT from "@tauri-apps/api/event";
+import { type WebviewWindow as __WebviewWindow__ } from "@tauri-apps/api/webviewWindow";
 
+type __EventObj__<T> = {
+	listen: (
+		cb: TAURI_API_EVENT.EventCallback<T>,
+	) => ReturnType<typeof TAURI_API_EVENT.listen<T>>;
+	once: (
+		cb: TAURI_API_EVENT.EventCallback<T>,
+	) => ReturnType<typeof TAURI_API_EVENT.once<T>>;
+	emit: null extends T
+		? (payload?: T) => ReturnType<typeof TAURI_API_EVENT.emit>
+		: (payload: T) => ReturnType<typeof TAURI_API_EVENT.emit>;
+};
 
 export type Result<T, E> =
 	| { status: "ok"; data: T }
 	| { status: "error"; error: E };
 
+function __makeEvents__<T extends Record<string, any>>(
+	mappings: Record<keyof T, string>,
+) {
+	return new Proxy(
+		{} as unknown as {
+			[K in keyof T]: __EventObj__<T[K]> & {
+				(handle: __WebviewWindow__): __EventObj__<T[K]>;
+			};
+		},
+		{
+			get: (_, event) => {
+				const name = mappings[event as keyof T];
+
+				return new Proxy((() => {}) as any, {
+					apply: (_, __, [window]: [__WebviewWindow__]) => ({
+						listen: (arg: any) => window.listen(name, arg),
+						once: (arg: any) => window.once(name, arg),
+						emit: (arg: any) => window.emit(name, arg),
+					}),
+					get: (_, command: keyof __EventObj__<any>) => {
+						switch (command) {
+							case "listen":
+								return (arg: any) => TAURI_API_EVENT.listen(name, arg);
+							case "once":
+								return (arg: any) => TAURI_API_EVENT.once(name, arg);
+							case "emit":
+								return (arg: any) => TAURI_API_EVENT.emit(name, arg);
+						}
+					},
+				});
+			},
+		},
+	);
+}
