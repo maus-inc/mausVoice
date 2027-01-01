@@ -1,0 +1,164 @@
+name: Test Desktop WebDriver
+
+# Drives the built Windows app through tauri-driver and msedgedriver, so the
+# title bar, its three caption cells and the window commands are exercised on a
+# real window rather than in jsdom or the preview surface. The window-chrome
+# spec asserts the profile dialog stays open while the bar is clicked, which is
+# the behaviour #594 fixes, and it needs a profile that has finished onboarding:
+# a fresh install renders no bar at all, so the spec would skip.
+#
+# Runs when the window chrome or the suite that reads it changes, so a doubled
+# frame or a bar that swallows a dialog click fails here rather than on a user's
+# desktop. macOS needs tauri-plugin-wdio-webdriver, which is a separate
+# decision, so this covers Windows only.
+
+# The filter names every input the built binary depends on rather than the bar's
+# own files, because the bar is assembled from the theme, the shared components,
+# the platform helpers and the Rust window setup. A change to any of them can
+# move or break a caption cell, and a narrower filter skips the only real-window
+# check there is.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/test-desktop-webdriver.yml"
+      - "apps/desktop/webdriver/**"
+      - "apps/desktop/src/**"
+      - "apps/desktop/index.html"
+      - "apps/desktop/vite.config.ts"
+      - "apps/desktop/package.json"
+      - "apps/desktop/src-tauri/**"
+      - "packages/**"
+      - "patches/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+      - "rust-toolchain.toml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  windows:
+    name: Windows window chrome
+    runs-on: windows-2022
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a8198c4bff370c8506180b035930dea56dbd5288 # v5
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
+        with:
+          workspaces: |
+            apps/desktop/src-tauri -> target
+      - name: Install dependencies
+        # chromedriver's postinstall reaches googlechromelabs, which this job
+        # never uses: on Windows the suite talks to tauri-driver instead.
+        env:
+          CHROMEDRIVER_SKIP_DOWNLOAD: "true"
+        run: pnpm install --frozen-lockfile
+      - name: Provision the WebView2 runtime
+        shell: bash
+        run: |
+          key='HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          present=$(powershell -NoProfile -Command "(Get-ItemProperty '$key' -ErrorAction SilentlyContinue).pv")
+          if [ -n "$present" ]; then
+            echo "WebView2 runtime already present: $present"
+            exit 0
+          fi
+          curl -fsSL -o "$RUNNER_TEMP/webview2setup.exe" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+          MSYS_NO_PATHCONV=1 "$RUNNER_TEMP/webview2setup.exe" /silent /install
+          present=$(powershell -NoProfile -Command "(Get-ItemProperty '$key' -ErrorAction SilentlyContinue).pv")
+          test -n "$present" || {
+            echo "::error::the WebView2 runtime did not install, so the app cannot start"
+            exit 1
+          }
+          echo "WebView2 runtime installed: $present"
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+      - name: Install msedgedriver for the WebView2 runtime
+        # The app loads the WebView2 runtime, not the Edge browser, so the
+        # driver has to match the runtime. Reading msedge.exe picked a driver
+        # newer than the runtime and the session was refused.
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty $key -ErrorAction SilentlyContinue).pv
+          if (-not $version) { throw "The WebView2 runtime is not installed on this runner" }
+          $version = ($version -split '-')[0]
+          Write-Host "WebView2 runtime: $version"
+          $url = "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "edgedriver.zip"
+          $dest = Join-Path $env:RUNNER_TEMP "edgedriver"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $exe = Join-Path $dest "msedgedriver.exe"
+          if (-not (Test-Path $exe)) { throw "msedgedriver.exe is missing from $url" }
+          echo $dest | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & $exe --version
+      - name: Build the workspace packages
+        run: pnpm exec turbo run build --filter=desktop^...
+      - name: Build the desktop frontend
+        run: pnpm --filter desktop build
+      - name: Build the desktop binary
+        # Built through cargo rather than the tauri wrapper: the wrapper also
+        # builds the transcription sidecar, which this job never launches. A
+        # debug build follows `build.devUrl` when it is set, and this job runs
+        # no dev server, so the patch clears it and the binary loads the built
+        # frontend that the step above produced.
+        env:
+          TAURI_CONFIG: '{"build":{"devUrl":null},"bundle":{"externalBin":[]}}'
+        run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Launch once so the database and its migrations exist
+        shell: bash
+        run: |
+          ./apps/desktop/src-tauri/target/debug/mausVoice.exe > app-startup.log 2>&1 &
+          db="$APPDATA/com.mausinc.desktop/mausvoice.db"
+          for _ in $(seq 1 30); do
+            if [ -f "$db" ]; then echo "database created: $db"; break; fi
+            sleep 2
+          done
+          test -f "$db" || {
+            echo "::error::the app did not create its database, so the profile cannot be seeded"
+            exit 1
+          }
+          # The file exists before the migrations finish, so stopping the app as
+          # soon as it appears can leave the ledger half applied. The app logs
+          # `setup-complete` once it has opened, migrated and wired the window,
+          # so wait for that line, then stop it.
+          for _ in $(seq 1 60); do
+            if grep -q "startup stage=setup-complete" app-startup.log; then break; fi
+            sleep 2
+          done
+          grep -q "startup stage=setup-complete" app-startup.log || {
+            tail -40 app-startup.log
+            echo "::error::the app never logged setup-complete, so its migrations did not finish"
+            exit 1
+          }
+          taskkill //IM mausVoice.exe //F || true
+          node apps/desktop/webdriver/check-migrations.mjs
+      - name: Seed an onboarded profile
+        shell: bash
+        run: node apps/desktop/webdriver/seed-profile.mjs
+      - name: Window chrome with a dialog open
+        env:
+          TAURI_APPLICATION_PATH: src-tauri/target/debug/mausVoice.exe
+          WDIO_HEADLESS: "false"
+        run: pnpm --filter desktop exec wdio run webdriver/wdio.conf.js --spec webdriver/specs/window-chrome.spec.ts
