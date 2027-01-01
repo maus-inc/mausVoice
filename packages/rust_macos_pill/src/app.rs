@@ -823,12 +823,18 @@ unsafe fn set_drag_cursor(state: &PillState, x: f64, y: f64) {
         state.content_offset(),
     )
     .is_some();
-    let held = state.pointer_down.get();
-    let cursor: id = if held && held_can_drag {
-        msg_send![class!(NSCursor), closedHandCursor]
+    let pointing_hand: id = msg_send![class!(NSCursor), pointingHandCursor];
+    let cursor: id = if state.pointer_down.get() {
+        if held_can_drag {
+            msg_send![class!(NSCursor), closedHandCursor]
+        } else if on_control {
+            pointing_hand
+        } else {
+            msg_send![class!(NSCursor), arrowCursor]
+        }
     } else if on_control {
-        msg_send![class!(NSCursor), pointingHandCursor]
-    } else if !held && on_body && draggable {
+        pointing_hand
+    } else if on_body && draggable {
         msg_send![class!(NSCursor), openHandCursor]
     } else {
         msg_send![class!(NSCursor), arrowCursor]
