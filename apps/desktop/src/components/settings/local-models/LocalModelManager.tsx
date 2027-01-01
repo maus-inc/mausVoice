@@ -250,6 +250,7 @@ export const LocalModelManager = ({
   const { capabilities, loading: capabilitiesLoading } =
     useSystemCapabilities(true);
   const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const actions = useModelActions();
 
   const activeModel = normalizeLocalWhisperModel(transcription.modelSize);
@@ -279,6 +280,9 @@ export const LocalModelManager = ({
 
   const handleClearSearch = useCallback(() => {
     setSearch("");
+    // Both clear controls remove the element that held focus, so the field is
+    // where focus lands rather than the top of the dialog.
+    searchInputRef.current?.focus();
   }, []);
 
   const entries = useMemo(
@@ -294,6 +298,8 @@ export const LocalModelManager = ({
       <ModelCatalogueHeader
         search={search}
         onSearchChange={handleSearchChange}
+        onClearSearch={handleClearSearch}
+        inputRef={searchInputRef}
         summary={getHardwareSummary(capabilities)}
         summaryLoading={capabilitiesLoading}
         devices={transcription.availableDevices}

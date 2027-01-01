@@ -277,6 +277,76 @@ describe("LocalModelManager", () => {
     });
 
     expect(container.textContent).toContain("Whisper Large v3");
+    // The button unmounts with the empty state it was part of, so focus has to
+    // land in the field rather than fall back to the top of the dialog.
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("announces the filter result rather than only redrawing it", async () => {
+    const status = container.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("10 models");
+
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Search models..."]',
+    );
+    await typeInto(input as HTMLInputElement, "parakeet");
+
+    expect(status?.textContent).toBe("2 of 10 models");
+  });
+
+  it("announces a transfer as it moves and says how it ended", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({ downloads: { tiny: "running" }, progress: 0.5 });
+    ({ container, root } = await renderManager());
+
+    const row = container.querySelector('[data-model-row="tiny"]');
+    const live = row?.nextElementSibling;
+    expect(live?.getAttribute("aria-live")).toBe("polite");
+    expect(live?.textContent).toBe("Downloading... 50%");
+
+    // The job wrote every byte; the runtime has not confirmed the artifact.
+    await act(async () => {
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.localModelManagement.modelDownloads.tiny =
+          {
+            jobId: "job-tiny",
+            model: "tiny",
+            status: "completed",
+            bytesDownloaded: 200,
+            totalBytes: 200,
+            progress: 1,
+            error: null,
+          } as never;
+      });
+    });
+    expect(live?.textContent).toBe("Verifying");
+
+    await act(async () => {
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.localModelManagement.modelDownloads.tiny =
+          undefined;
+        draft.settings.aiTranscription.localModelManagement.modelStatuses.tiny =
+          status("tiny", { downloaded: true, valid: true, checked: true });
+      });
+    });
+    expect(live?.textContent).toBe("Downloaded");
+  });
+
+  it("stays silent when the first status read settles a row", async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    seed({
+      statuses: {
+        tiny: status("tiny", { downloaded: true, valid: true, checked: true }),
+      },
+    });
+    ({ container, root } = await renderManager());
+
+    const row = container.querySelector('[data-model-row="tiny"]');
+    expect(row?.nextElementSibling?.textContent).toBe("");
   });
 
   it("finds models by the runtime they run on, and ranks the two columns", async () => {

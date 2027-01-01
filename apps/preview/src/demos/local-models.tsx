@@ -225,6 +225,7 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
         <ModelCatalogueHeader
           search={search}
           onSearchChange={setSearch}
+          onClearSearch={() => setSearch("")}
           summary={CPU_ONLY_SUMMARY}
           summaryLoading={false}
           devices={CPU_ONLY_DEVICES}
@@ -290,6 +291,7 @@ export const LocalModelCatalogueDemo = () => (
           <ModelCatalogueHeader
             search=""
             onSearchChange={noop}
+            onClearSearch={noop}
             summary={SUMMARY}
             summaryLoading={false}
             devices={DEVICES}

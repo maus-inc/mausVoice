@@ -11,7 +11,7 @@ import {
   type Theme,
 } from "@mui/material";
 import { Check, Crown, Download, Trash2, TriangleAlert } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   defineMessage,
   FormattedMessage,
@@ -252,42 +252,55 @@ const ModelFailureArea = ({
 };
 
 /**
+ * The two labels the state table cannot hold, because which one applies depends
+ * on whether the runtime itself refused the model.
+ */
+const RUNTIME_UNAVAILABLE_LABEL = defineMessage({
+  defaultMessage: "Won't run",
+});
+const CHECK_FAILED_LABEL = defineMessage({ defaultMessage: "Check failed" });
+
+/**
  * The one line that stands where the file size stands: the transfer and install
  * state of a row. A row prints either its size or its state, never both, which
  * is what keeps the right column one width in every state.
+ *
+ * The words live in one table because two readers print them: the column a
+ * sighted user reads and the live region a screen reader hears when the state
+ * changes.
+ *
+ * `pending` has no word on purpose, because the pill beside it already says
+ * "Starting" until a fraction arrives.
  */
+const STATE_LABEL: Partial<
+  Record<LocalModelPresentation["kind"], MessageDescriptor>
+> = {
+  unknown: defineMessage({ defaultMessage: "Checking" }),
+  verifying: defineMessage({ defaultMessage: "Verifying" }),
+  downloading: defineMessage({ defaultMessage: "Downloading..." }),
+  paused: defineMessage({ defaultMessage: "Paused" }),
+  deleting: defineMessage({ defaultMessage: "Deleting..." }),
+  "download-failed": defineMessage({ defaultMessage: "Failed" }),
+  unchecked: defineMessage({ defaultMessage: "Unchecked" }),
+  ready: defineMessage({ defaultMessage: "Downloaded" }),
+};
+
+const stateLabel = (
+  presentation: LocalModelPresentation,
+): MessageDescriptor | null => {
+  if (presentation.kind === "validation-failed") {
+    return presentation.runtimeUnavailable
+      ? RUNTIME_UNAVAILABLE_LABEL
+      : CHECK_FAILED_LABEL;
+  }
+  return STATE_LABEL[presentation.kind] ?? null;
+};
+
 const rowStateText = (
   presentation: LocalModelPresentation,
 ): React.ReactNode | null => {
-  switch (presentation.kind) {
-    case "unknown":
-      return <FormattedMessage defaultMessage="Checking" />;
-    case "verifying":
-      return <FormattedMessage defaultMessage="Verifying" />;
-    // The pill already says "Starting" while no fraction has arrived.
-    case "pending":
-      return null;
-    case "downloading":
-      return <FormattedMessage defaultMessage="Downloading..." />;
-    case "paused":
-      return <FormattedMessage defaultMessage="Paused" />;
-    case "deleting":
-      return <FormattedMessage defaultMessage="Deleting..." />;
-    case "download-failed":
-      return <FormattedMessage defaultMessage="Failed" />;
-    case "unchecked":
-      return <FormattedMessage defaultMessage="Unchecked" />;
-    case "validation-failed":
-      return presentation.runtimeUnavailable ? (
-        <FormattedMessage defaultMessage="Won't run" />
-      ) : (
-        <FormattedMessage defaultMessage="Check failed" />
-      );
-    case "ready":
-      return <FormattedMessage defaultMessage="Downloaded" />;
-    default:
-      return null;
-  }
+  const label = stateLabel(presentation);
+  return label ? <FormattedMessage {...label} /> : null;
 };
 
 /**
@@ -1076,22 +1089,55 @@ const ModelRowContent = ({
 };
 
 /**
- * What a screen reader hears while a transfer runs, in ten percent steps so a
- * tick of progress does not become a stream of interruptions.
+ * What a screen reader hears while a row works and when the work lands.
+ *
+ * Progress is bucketed to ten percent steps so a tick does not become a stream
+ * of interruptions. A row that has not worked stays silent, because the first
+ * status read moves every row from Checking to its stored state at once, and
+ * ten announcements in one breath is noise rather than information.
  */
-const transferAnnouncement = (
+const useRowAnnouncement = (
   presentation: LocalModelPresentation,
   intl: ReturnType<typeof useIntl>,
 ): string | null => {
-  if (presentation.kind !== "downloading" && presentation.kind !== "paused") {
-    return null;
-  }
-  const percent = presentation.progress?.percent;
-  if (percent == null) {
-    return null;
-  }
-  const bucket = Math.round(percent / 10) * 10;
-  return intl.formatNumber(bucket / 100, { style: "percent" });
+  const [announcement, setAnnouncement] = useState<string | null>(null);
+  const sawWork = useRef(false);
+  const kind = presentation.kind;
+  const percent =
+    kind === "downloading" || kind === "paused"
+      ? (presentation.progress?.percent ?? null)
+      : null;
+  const bucket = percent == null ? null : Math.round(percent / 10) * 10;
+  const label = stateLabel(presentation);
+  const word = label ? intl.formatMessage(label) : null;
+
+  useEffect(() => {
+    // Verification belongs to the transfer that preceded it, and a delete is
+    // the same kind of short-lived work, so both speak and neither counts as
+    // the row's resting state.
+    const active =
+      kind === "pending" ||
+      kind === "downloading" ||
+      kind === "paused" ||
+      kind === "deleting" ||
+      kind === "verifying";
+    if (active) {
+      sawWork.current = true;
+      setAnnouncement(
+        word && bucket != null
+          ? `${word} ${intl.formatNumber(bucket / 100, { style: "percent" })}`
+          : word,
+      );
+      return;
+    }
+    if (!sawWork.current) {
+      return;
+    }
+    sawWork.current = false;
+    setAnnouncement(word);
+  }, [kind, bucket, word, intl]);
+
+  return announcement;
 };
 
 export const ModelRow = ({
@@ -1112,6 +1158,7 @@ export const ModelRow = ({
   const [failureOpen, setFailureOpen] = useState(false);
   const failure = failureDetail(presentation);
   const { emphasised, busy } = rowFlags(presentation);
+  const announcement = useRowAnnouncement(presentation, intl);
   const actionContext: ActionContext = {
     entry,
     presentation,
@@ -1154,7 +1201,7 @@ export const ModelRow = ({
       {/* aria-busy defers every change inside the row, so the announcement
           has to sit beside it rather than under it. */}
       <Box component="span" sx={visuallyHidden} aria-live="polite">
-        {transferAnnouncement(presentation, intl)}
+        {announcement}
       </Box>
     </>
   );

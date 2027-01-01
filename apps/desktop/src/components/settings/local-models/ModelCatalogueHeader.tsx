@@ -6,7 +6,6 @@ import {
   Typography,
 } from "@mui/material";
 import { PackageSearch, X } from "lucide-react";
-import { useRef } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { LocalSidecarDevice } from "../../../sidecars";
 import type { HardwareSummary } from "../../../utils/model-recommendation.utils";
@@ -15,6 +14,14 @@ import { HardwareSummary as HardwareSummaryLine } from "./HardwareSummary";
 export type ModelCatalogueHeaderProps = {
   search: string;
   onSearchChange: (value: string) => void;
+  /**
+   * Clears the query and puts focus back in the field. Owned by the caller,
+   * because the empty state clears the same query from outside this component
+   * and its button unmounts with the match it removed.
+   */
+  onClearSearch: () => void;
+  /** The field, so the caller can focus it after a clear. */
+  inputRef?: React.RefObject<HTMLInputElement | null>;
   summary: HardwareSummary | null;
   summaryLoading: boolean;
   devices: LocalSidecarDevice[];
@@ -37,6 +44,8 @@ export type ModelCatalogueHeaderProps = {
 export const ModelCatalogueHeader = ({
   search,
   onSearchChange,
+  onClearSearch,
+  inputRef,
   summary,
   summaryLoading,
   devices,
@@ -47,7 +56,6 @@ export const ModelCatalogueHeader = ({
   totalCount,
 }: ModelCatalogueHeaderProps) => {
   const intl = useIntl();
-  const inputRef = useRef<HTMLInputElement | null>(null);
 
   return (
     <Stack spacing={1.25} sx={{ width: "100%" }}>
@@ -73,12 +81,12 @@ export const ModelCatalogueHeader = ({
           })}
           slotProps={{
             htmlInput: {
+              ref: inputRef,
               "aria-label": intl.formatMessage({
                 defaultMessage: "Search models...",
               }),
             },
             input: {
-              ref: inputRef,
               startAdornment: (
                 <InputAdornment position="start">
                   <PackageSearch
@@ -99,12 +107,7 @@ export const ModelCatalogueHeader = ({
                     aria-label={intl.formatMessage({
                       defaultMessage: "Clear search",
                     })}
-                    onClick={() => {
-                      onSearchChange("");
-                      // The adornment unmounts with the query, so the focus
-                      // it held has to come back to the field.
-                      inputRef.current?.focus();
-                    }}
+                    onClick={onClearSearch}
                   >
                     <X size={14} strokeWidth={1.9} aria-hidden="true" />
                   </IconButton>
@@ -133,6 +136,9 @@ export const ModelCatalogueHeader = ({
         onDeviceChange={onDeviceChange}
         trailing={
           <Typography
+            // The result of a filter is the answer to what was just typed, so
+            // it is announced rather than only redrawn.
+            role="status"
             variant="bodySmall"
             sx={{
               color: "text.secondary",
