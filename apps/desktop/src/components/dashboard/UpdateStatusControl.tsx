@@ -3,7 +3,6 @@ import { useReducedMotion } from "framer-motion";
 import { ArrowUp, Check, CircleAlert, LoaderCircle } from "lucide-react";
 import { useIntl } from "react-intl";
 import { openUpdateDialog } from "../../actions/updater.actions";
-import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import type { UpdaterStatus } from "../../state/updater.state";
 import { useAppStore } from "../../store";
 import {
@@ -11,7 +10,7 @@ import {
   duration,
   tooltipOpenDelayMs,
 } from "../../styles/motion";
-import { accent } from "../../styles/palette";
+import { chromeInk } from "../../styles/chrome";
 
 /** 32 matches the footer row height, so the hit area fills the row. */
 const BUTTON_SIZE = 32;
@@ -54,7 +53,6 @@ const UpdateProgressRing = ({
   progress: number | null;
   indeterminate: boolean;
 }) => {
-  const dark = useIsDarkMode();
   const reduceMotion = useReducedMotion();
   const arc = indeterminate
     ? INDETERMINATE_ARC
@@ -93,7 +91,7 @@ const UpdateProgressRing = ({
         strokeDasharray={RING_CIRCUMFERENCE}
         strokeDashoffset={RING_CIRCUMFERENCE - arc}
         sx={{
-          stroke: dark ? accent.dark.main : accent.light.main,
+          stroke: chromeInk,
           transformOrigin: "50% 50%",
           transform: "rotate(-90deg)",
           transition: cssTransition("stroke-dashoffset", duration.instant),
@@ -176,8 +174,6 @@ const UpdateStatusGlyph = ({
  */
 export const UpdateStatusControl = () => {
   const intl = useIntl();
-  const dark = useIsDarkMode();
-  const accentColor = dark ? accent.dark.main : accent.light.main;
   const status = useAppStore((state) => state.updater.status);
   const progress = useAppStore((state) => state.updater.downloadProgress);
   const availableVersion = useAppStore(
@@ -244,7 +240,7 @@ export const UpdateStatusControl = () => {
           width: BUTTON_SIZE,
           height: BUTTON_SIZE,
           p: 0,
-          color: awaitingAction ? accentColor : "text.secondary",
+          color: awaitingAction ? chromeInk : "text.secondary",
           transition: cssTransition("color"),
           "&:hover": { color: "text.primary" },
         }}

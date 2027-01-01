@@ -21,12 +21,17 @@ const CheckFailedMessage = () => (
   <FormattedMessage defaultMessage="Could not check for updates. Check your connection and try again." />
 );
 
-const ProgressMessage = ({ status }: { status: string }) =>
-  status === "downloading" ? (
-    <FormattedMessage defaultMessage="Downloading update..." />
-  ) : (
-    <FormattedMessage defaultMessage="Installing update..." />
-  );
+const ProgressMessage = ({ status }: { status: string }) => {
+  if (status === "downloading") {
+    return <FormattedMessage defaultMessage="Downloading update..." />;
+  }
+  if (status === "awaitingInstall") {
+    return (
+      <FormattedMessage defaultMessage="Update downloaded. It installs once the app is idle." />
+    );
+  }
+  return <FormattedMessage defaultMessage="Installing update..." />;
+};
 
 const FailureMessage = ({
   errorMessage,

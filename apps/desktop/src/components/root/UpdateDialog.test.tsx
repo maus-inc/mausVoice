@@ -171,6 +171,10 @@ describe("update dialog lifecycle", () => {
     await openWith({ status: "installing" });
 
     expect(document.body.textContent).toContain("Installing update...");
+    expect(document.body.textContent).toContain(
+      "mausVoice 0.1.7 is installing.",
+    );
+    expect(document.body.textContent).not.toContain("is ready to install");
     expect(button("Cancel Download")).toBeNull();
     expect(button("Continue in Background")).toBeNull();
     expect(button("Close")).not.toBeNull();

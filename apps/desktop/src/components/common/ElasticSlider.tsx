@@ -8,6 +8,7 @@ import {
 } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
+import { chromeInk } from "../../styles/chrome";
 import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
 import {
   type SliderCommitQueue,
@@ -54,10 +55,7 @@ export const THUMB_CENTER_TRANSFORM = "translate(-50%, -50%)";
  * mode `primary.main` is white too, so a `primary.main` ring was white-on-white
  * and the slider lost the silver accent it is drawn with.
  */
-export const elasticSliderAccent = (theme: {
-  vars?: { palette?: { chrome?: string } };
-  palette: { chrome: string };
-}): string => theme.vars?.palette?.chrome ?? theme.palette.chrome;
+export const elasticSliderAccent = chromeInk;
 
 /** Builds the MUI Slider `sx` for the ElasticSlider look. */
 export const buildElasticSliderSx = (

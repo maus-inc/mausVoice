@@ -1,7 +1,6 @@
 import { ArrowUpwardOutlined } from "@mui/icons-material";
 import {
   Alert,
-  Box,
   Button,
   Chip,
   Dialog,
@@ -364,6 +363,66 @@ const UpdateDialogHeader = ({
   </Stack>
 );
 
+const ReleaseNotesSection = ({ notes }: { notes: string }) => (
+  <Stack spacing={1}>
+    <Typography variant="body1">
+      <FormattedMessage defaultMessage="What's new" />
+    </Typography>
+    <ReleaseNotesMarkdown>{notes}</ReleaseNotesMarkdown>
+  </Stack>
+);
+
+// The headline names what the dialog is about in this phase. A failed transfer
+// keeps the version it concerns but must not claim the package is ready: the
+// alert below carries the reason, and the retry is the next step. A running
+// install says so rather than claiming a package is still waiting to start.
+const dialogHeadline = (status: UpdaterStatus, versionLabel: string) => {
+  if (status === "awaitingInstall") {
+    return (
+      <FormattedMessage
+        defaultMessage="{label} is ready to install."
+        values={{ label: versionLabel }}
+      />
+    );
+  }
+  if (status === "installing") {
+    return (
+      <FormattedMessage
+        defaultMessage="{label} is installing."
+        values={{ label: versionLabel }}
+      />
+    );
+  }
+  if (status === "available" || status === "cancelled") {
+    return (
+      <FormattedMessage
+        defaultMessage="{label} is available."
+        values={{ label: versionLabel }}
+      />
+    );
+  }
+  return versionLabel;
+};
+
+const dialogTitle = (status: UpdaterStatus, requiresManualInstall: boolean) => {
+  switch (status) {
+    case "downloading":
+      return <FormattedMessage defaultMessage="Download in progress" />;
+    case "awaitingInstall":
+      return <FormattedMessage defaultMessage="Update ready to install" />;
+    case "installing":
+      return requiresManualInstall ? (
+        <FormattedMessage defaultMessage="Opening installer..." />
+      ) : (
+        <FormattedMessage defaultMessage="Install in progress" />
+      );
+    case "error":
+      return <FormattedMessage defaultMessage="Update failed" />;
+    default:
+      return <FormattedMessage defaultMessage="Update available" />;
+  }
+};
+
 export const UpdateDialog = () => {
   const intl = useIntl();
   const dialogOpen = useAppStore((state) => state.updater.dialogOpen);
@@ -408,47 +467,8 @@ export const UpdateDialog = () => {
         defaultMessage: "A mausVoice update",
       });
 
-  // The headline names what the dialog is about in this phase. A failed
-  // transfer keeps the version it concerns but must not claim the package is
-  // ready: the alert below carries the reason, and the retry is the next step.
-  const headline = (() => {
-    if (status === "awaitingInstall" || status === "installing") {
-      return (
-        <FormattedMessage
-          defaultMessage="{label} is ready to install."
-          values={{ label: versionLabel }}
-        />
-      );
-    }
-    if (status === "available" || status === "cancelled") {
-      return (
-        <FormattedMessage
-          defaultMessage="{label} is available."
-          values={{ label: versionLabel }}
-        />
-      );
-    }
-    return versionLabel;
-  })();
-
-  const title = (() => {
-    switch (status) {
-      case "downloading":
-        return <FormattedMessage defaultMessage="Download in progress" />;
-      case "awaitingInstall":
-        return <FormattedMessage defaultMessage="Update ready to install" />;
-      case "installing":
-        return requiresManualInstall ? (
-          <FormattedMessage defaultMessage="Opening installer..." />
-        ) : (
-          <FormattedMessage defaultMessage="Install in progress" />
-        );
-      case "error":
-        return <FormattedMessage defaultMessage="Update failed" />;
-      default:
-        return <FormattedMessage defaultMessage="Update available" />;
-    }
-  })();
+  const headline = dialogHeadline(status, versionLabel);
+  const title = dialogTitle(status, requiresManualInstall);
 
   const formattedDate = useMemo(
     () => formatMediumDateTime(releaseDate),
@@ -532,25 +552,16 @@ export const UpdateDialog = () => {
               formattedDate={formattedDate}
             />
 
-            {releaseNotes && (
-              <Stack spacing={1}>
-                <Typography variant="body1">
-                  <FormattedMessage defaultMessage="What's new" />
-                </Typography>
-                <ReleaseNotesMarkdown>{releaseNotes}</ReleaseNotesMarkdown>
-              </Stack>
-            )}
+            {releaseNotes ? <ReleaseNotesSection notes={releaseNotes} /> : null}
 
-            <Box>
-              <Button
-                size="small"
-                variant="text"
-                sx={{ px: 0 }}
-                onClick={() => setChangelogOpen(true)}
-              >
-                <FormattedMessage defaultMessage="View past releases" />
-              </Button>
-            </Box>
+            <Button
+              size="small"
+              variant="text"
+              sx={{ px: 0 }}
+              onClick={() => setChangelogOpen(true)}
+            >
+              <FormattedMessage defaultMessage="View past releases" />
+            </Button>
 
             {showProgress && (
               <UpdateProgress
