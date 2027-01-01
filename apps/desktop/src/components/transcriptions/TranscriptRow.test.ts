@@ -1183,6 +1183,37 @@ describe("TranscriptionRow card details surface", () => {
     }
   });
 
+  it("opens details from a click on the transcript text itself", async () => {
+    vi.useFakeTimers();
+    try {
+      root = await mountSingleRow();
+      const transcriptLayer = detailsRowCard("row-1")
+        .children[1] as HTMLElement;
+      const paragraph = requireElement<HTMLParagraphElement>(
+        transcriptLayer,
+        "p",
+      );
+      expect(paragraph.textContent).toBe(
+        sampleTranscription("row-1").transcript,
+      );
+
+      // The pointer lands on the text, not the layer's padding, so the forward
+      // has to read the layer through the bubble rather than the event target.
+      await act(() => {
+        paragraph.click();
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
+        "row-1",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits out a double-click before forwarding a transcript click", async () => {
     vi.useFakeTimers();
     try {
