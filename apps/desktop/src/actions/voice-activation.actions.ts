@@ -346,81 +346,78 @@ export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
   }
 };
 
+/**
+ * Drops this feature's interest in a transfer another consumer is waiting on,
+ * and cancels one it owns. Returns whether a cancel was rejected, which leaves
+ * the transfer running.
+ */
+const releaseVoiceActivationTransfer = async (): Promise<boolean> => {
+  const sidecar = getLocalTranscriptionSidecarManager();
+  // Cancelling stops the model job itself, so another feature waiting on the
+  // same transfer would lose its install.
+  if (sidecar.hasOtherDownloadConsumer(VOICE_ACTIVATION_MODEL)) {
+    supersedeModelTransfer();
+    updateRuntimeState({ modelPhase: "idle", modelDownload: null });
+    return false;
+  }
+  if (!TRANSFER_RUNNING_PHASES.has(runtimeState().modelPhase)) return false;
+  await cancelVoiceActivationModelDownload();
+  // A rejected cancel leaves the transfer running and records "cancel-failed".
+  // Keep that outcome so a disable does not hide a transfer that is still
+  // running and a cancellation the user was never told failed.
+  return runtimeState().modelPhase === "cancel-failed";
+};
+
+/** Stops the transfer and the worker, then writes the preference off. */
+const disableVoiceActivation = async (): Promise<boolean> => {
+  const cancelFailed = await releaseVoiceActivationTransfer();
+  // Stop the worker before writing the preference off. A failed stop then
+  // leaves the saved state on, so the switch matches a worker that is still
+  // listening instead of reporting off over a live microphone.
+  await stopVoiceActivation();
+  try {
+    await updateUserPreferences((preferences) => {
+      preferences.voiceActivationEnabled = false;
+    }, saveError());
+  } catch (cause) {
+    // A restart queued before the write can arm a worker between the stop above
+    // and this failure. The flag promises a closed microphone, so stop again
+    // and only claim it when this stop confirms.
+    const stopped = await stopVoiceActivation().then(
+      () => true,
+      () => false,
+    );
+    throw Object.assign(
+      new Error(saveError()),
+      stopped ? { [VOICE_ACTIVATION_STOPPED_FLAG]: true } : {},
+      { cause },
+    );
+  }
+  // A restart queued before the write can arm a worker between the stop above
+  // and this commit, and a start that re-reads the preference can do so before
+  // the write lands. Stopping twice is a no-op, and a second stop that does not
+  // confirm is reported to the caller: the switch reads off, so the person has
+  // to be told the microphone may still be listening.
+  try {
+    await stopVoiceActivation();
+  } catch (error) {
+    getLogger().warning(
+      `Voice activation is saved off but the second stop did not confirm: ${String(error)}`,
+    );
+    return false;
+  }
+  // A failed cancel keeps the transfer running, so leave its outcome for the
+  // next progress event to report.
+  if (!cancelFailed) {
+    updateRuntimeState({ modelPhase: "idle", modelError: null });
+  }
+  return true;
+};
+
 export const setVoiceActivationEnabled = async (
   enabled: boolean,
 ): Promise<boolean> => {
-  if (!enabled) {
-    // A transfer still running belongs to this feature. Stop it so a disable
-    // does not leave a hidden download behind.
-    let cancelFailed = false;
-    const sidecar = getLocalTranscriptionSidecarManager();
-    // Cancelling stops the model job itself, so another feature waiting on the
-    // same transfer would lose its install. Leave a shared transfer running and
-    // drop this feature's interest in it instead.
-    const sharedTransfer = sidecar.hasOtherDownloadConsumer(
-      VOICE_ACTIVATION_MODEL,
-    );
-    if (sharedTransfer) {
-      supersedeModelTransfer();
-      updateRuntimeState({ modelPhase: "idle", modelDownload: null });
-    }
-    if (
-      !sharedTransfer &&
-      TRANSFER_RUNNING_PHASES.has(runtimeState().modelPhase)
-    ) {
-      await cancelVoiceActivationModelDownload();
-      // A rejected cancel leaves the transfer running and records
-      // "cancel-failed". Keep that outcome so a disable does not hide a
-      // transfer that is still running and a cancellation the user was never
-      // told failed.
-      cancelFailed = runtimeState().modelPhase === "cancel-failed";
-    }
-    // Stop the worker before writing the preference off. A failed stop then
-    // leaves the saved state on, so the switch matches a worker that is still
-    // listening instead of reporting off over a live microphone.
-    await stopVoiceActivation();
-    try {
-      await updateUserPreferences((preferences) => {
-        preferences.voiceActivationEnabled = false;
-      }, saveError());
-    } catch (cause) {
-      // A restart queued before the write can arm a worker between the stop
-      // above and this failure. The flag promises a closed microphone, so stop
-      // again and only claim it when this stop confirms.
-      const stopped = await stopVoiceActivation().then(
-        () => true,
-        () => false,
-      );
-      throw Object.assign(
-        new Error(saveError()),
-        stopped ? { [VOICE_ACTIVATION_STOPPED_FLAG]: true } : {},
-        { cause },
-      );
-    }
-    // A restart queued before the write can arm a worker between the stop above
-    // and this commit, and a start that re-reads the preference can do so
-    // before the write lands. Stop again now that the preference is durable.
-    // Stopping twice is a no-op (the worker is taken out of the slot, so the
-    // second stop finds nothing), and a second stop that does not confirm is
-    // reported to the caller instead of logged: the switch reads off, so the
-    // person has to be told the microphone may still be listening.
-    try {
-      await stopVoiceActivation();
-    } catch (error) {
-      getLogger().warning(
-        `Voice activation is saved off but the second stop did not confirm: ${String(error)}`,
-      );
-      return false;
-    }
-    // The feature is off and the worker stopped, so any download outcome from
-    // this feature no longer applies. Clear it so a stale failure or cancel
-    // does not linger in the card. A failed cancel keeps the transfer running,
-    // so leave its outcome for the next progress event to report.
-    if (!cancelFailed) {
-      updateRuntimeState({ modelPhase: "idle", modelError: null });
-    }
-    return true;
-  }
+  if (!enabled) return disableVoiceActivation();
   await updateUserPreferences((preferences) => {
     preferences.voiceActivationEnabled = true;
     // Persist the defaults so the stored phrases match what the worker uses
