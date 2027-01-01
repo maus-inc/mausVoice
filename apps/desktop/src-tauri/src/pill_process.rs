@@ -4512,13 +4512,18 @@ mod pill_lifecycle_tests {
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         ));
-        let mut file = std::fs::File::create(&path).expect("create the pill stand-in script");
+        // `create_new` refuses a path that already exists, so a link planted at
+        // the predictable name is never followed and its target is never written.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .expect("create the pill stand-in script");
         file.write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
             .expect("write the pill stand-in script");
         file.sync_all().expect("flush the pill stand-in script");
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))
+            .expect("make the pill stand-in script executable");
         path
     }
 
@@ -4550,25 +4555,118 @@ mod pill_lifecycle_tests {
         super::spawn_pill_child(script, None)
     }
 
+    /// The stand-in pill, its script and its child, cleaned up on every path.
+    ///
+    /// A failing assertion unwinds, so a plain `remove_file` at the end of a
+    /// test never runs and the child outlives the test run. This guard kills and
+    /// reaps the child and removes the script from `Drop`.
+    #[cfg(unix)]
+    struct StandInPill {
+        script: std::path::PathBuf,
+        child: std::process::Child,
+        stdin: Option<std::process::ChildStdin>,
+        stdout: Option<std::process::ChildStdout>,
+    }
+
+    #[cfg(unix)]
+    impl StandInPill {
+        fn start(body: &str) -> Self {
+            let script = write_stand_in_pill(body);
+            let (child, stdin, stdout) =
+                spawn_stand_in_pill(&script).expect("spawn the stand-in pill");
+            Self {
+                script,
+                child,
+                stdin: Some(stdin),
+                stdout: Some(stdout),
+            }
+        }
+
+        fn stdin(&mut self) -> &mut std::process::ChildStdin {
+            self.stdin.as_mut().expect("the stand-in pill stdin")
+        }
+
+        fn take_stdout(&mut self) -> std::process::ChildStdout {
+            self.stdout.take().expect("the stand-in pill stdout")
+        }
+
+        fn pid(&self) -> u32 {
+            self.child.id()
+        }
+
+        /// Wait for the exit status, and kill the child when it outlives the
+        /// deadline instead of hanging the test job on a pipe that never closes.
+        fn wait_with_deadline(
+            &mut self,
+            timeout: std::time::Duration,
+        ) -> std::io::Result<std::process::ExitStatus> {
+            let deadline = std::time::Instant::now() + timeout;
+            loop {
+                if let Some(status) = self.child.try_wait()? {
+                    return Ok(status);
+                }
+                if std::time::Instant::now() >= deadline {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "the stand-in pill did not exit",
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for StandInPill {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_file(&self.script);
+        }
+    }
+
+    /// Read one line, and give up when the pipe stays silent. A regression that
+    /// stops the child from answering would otherwise block the read forever.
+    #[cfg(unix)]
+    fn read_line_with_deadline(
+        stdout: std::process::ChildStdout,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<String> {
+        use std::io::BufRead;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(stdout);
+            let mut line = String::default();
+            let result = reader.read_line(&mut line).map(|_| line);
+            let _ = sender.send(result);
+        });
+        receiver.recv_timeout(timeout).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "the stand-in pill did not answer",
+            )
+        })?
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_desktop_owns_both_pill_channels_and_closing_stdin_ends_the_child() {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::Write;
 
         // `cat` echoes each line it reads and exits when its stdin reaches EOF,
         // which is the same rule a pill follows on its line protocol.
-        let script = write_stand_in_pill("exec cat");
-        let (mut child, mut stdin, stdout) =
-            spawn_stand_in_pill(&script).expect("spawn the stand-in pill");
+        let mut pill = StandInPill::start("exec cat");
+        let stdout = pill.take_stdout();
 
         // Both directions travel the pipes this process holds. A frame written
         // on stdin is echoed on stdout, so neither channel is the terminal or
         // an inherited descriptor.
-        stdin.write_all(b"{\"type\":\"ready\"}\n").unwrap();
-        stdin.flush().unwrap();
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::default();
-        reader.read_line(&mut line).unwrap();
+        pill.stdin().write_all(b"{\"type\":\"ready\"}\n").unwrap();
+        pill.stdin().flush().unwrap();
+        let line = read_line_with_deadline(stdout, std::time::Duration::from_secs(10))
+            .expect("the stand-in pill answers on its stdout pipe");
         assert_eq!(line, "{\"type\":\"ready\"}\n");
 
         // Closing the desktop's write end is what parent termination does to
@@ -4576,11 +4674,11 @@ mod pill_lifecycle_tests {
         // A leaked duplicate handle or a detached process would keep it alive,
         // and that is the state in which a stale acknowledgement could outlive
         // the session that minted its ids.
-        drop(stdin);
-        let status = child.wait().expect("reap the stand-in pill");
-        let _ = std::fs::remove_file(&script);
+        drop(pill.stdin.take());
+        let status = pill
+            .wait_with_deadline(std::time::Duration::from_secs(10))
+            .expect("reap the stand-in pill");
         assert!(status.success(), "the child must end on EOF, got {status}");
-        drop(reader);
     }
 
     #[cfg(target_os = "linux")]
@@ -4590,12 +4688,9 @@ mod pill_lifecycle_tests {
         // outlive the desktop that launched it and answer a later session's
         // reports with a stale acknowledgement. The parent id is the
         // falsifiable proof that the launched process is owned by this one.
-        let script = write_stand_in_pill("exec cat");
-        let (mut child, stdin, stdout) =
-            spawn_stand_in_pill(&script).expect("spawn the stand-in pill");
+        let mut pill = StandInPill::start("exec cat");
 
-        let pid = child.id();
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", pill.pid()))
             .expect("read the child's process status");
         // Field 4 is the parent pid. The comm field (2) may contain spaces and
         // parentheses, so count the fields after the last ')'.
@@ -4612,9 +4707,9 @@ mod pill_lifecycle_tests {
             "the pill must be a direct child of the desktop that launched it"
         );
 
-        drop(stdin);
-        drop(stdout);
-        let _ = child.wait();
-        let _ = std::fs::remove_file(&script);
+        drop(pill.stdin.take());
+        drop(pill.stdout.take());
+        pill.wait_with_deadline(std::time::Duration::from_secs(10))
+            .expect("reap the stand-in pill");
     }
 }

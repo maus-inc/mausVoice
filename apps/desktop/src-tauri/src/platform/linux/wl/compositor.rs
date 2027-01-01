@@ -2,7 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
@@ -139,10 +139,53 @@ fn detect_compositor() -> Compositor {
     Compositor::Unknown(std::env::var(XDG_CURRENT_DESKTOP).unwrap_or_default())
 }
 
+/// Action names and keys arrive over IPC, and every compositor writes them into
+/// a file or a command line: a GNOME keybinding command, a `.desktop` `Exec`
+/// line, a sway or Hyprland config line, a COSMIC shortcuts file. A newline in a
+/// `.desktop` file adds a whole new entry that KDE runs, and a `;` in a GNOME
+/// command starts a second command. Only the identifier shapes the app itself
+/// produces are accepted, so no writer downstream has to escape them.
+fn validate_bindings(bindings: &[CompositorBinding]) -> Result<(), String> {
+    for binding in bindings {
+        let name = &binding.action_name;
+        let name_ok = !name.is_empty()
+            && name.len() <= 64
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        if !name_ok {
+            return Err(format!("Refusing hotkey action name {name:?}"));
+        }
+        if binding.keys.len() > 5 {
+            return Err(format!("Refusing {name}: too many keys in one shortcut"));
+        }
+        for key in &binding.keys {
+            let key_ok = !key.is_empty()
+                && key.len() <= 32
+                && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !key_ok {
+                return Err(format!("Refusing hotkey key {key:?} for {name}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Held for a whole sync so two overlapping requests cannot interleave their
+/// read, register, cleanup and write steps. The settings panel and a hotkey edit
+/// can each start one, and a COSMIC or KDE sync that reads the file, then writes
+/// it, would otherwise let the later rename erase the earlier call's entries, and
+/// let one call's stale cleanup delete a group the other just registered.
+static SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn sync_compositor_hotkeys(
     app: &tauri::AppHandle,
     bindings: &[CompositorBinding],
 ) -> Result<(), String> {
+    validate_bindings(bindings)?;
+    let _sync = SYNC_LOCK
+        .lock()
+        .map_err(|_| "The compositor sync lock was poisoned".to_string())?;
     let script_path = trigger_script_path(app)?;
     if !bindings.is_empty() && !script_path.exists() {
         return Err("Trigger script not deployed yet".into());
@@ -688,8 +731,14 @@ fn run_command_status(program: &str, args: &[&str]) -> Result<(), String> {
 
 fn remove_stale_kde_desktop_files(apps_dir: &Path, keep: &[String]) -> Result<bool, String> {
     let mut changed = false;
-    let Ok(entries) = fs::read_dir(apps_dir) else {
-        return Ok(changed);
+    let entries = match fs::read_dir(apps_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(changed),
+        Err(error) => {
+            return Err(format!(
+                "Failed to read the KDE applications folder: {error}"
+            ))
+        }
     };
     for entry in entries.flatten() {
         let file_name = entry.file_name();
@@ -725,8 +774,15 @@ fn remove_stale_kde_shortcut_groups(
     shortcuts_rc: &Path,
     keep: &[String],
 ) -> Result<(), String> {
-    let Ok(content) = fs::read_to_string(shortcuts_rc) else {
-        return Ok(());
+    let content = match fs::read_to_string(shortcuts_rc) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "Failed to read the KDE shortcut file {}: {error}",
+                shortcuts_rc.display()
+            ))
+        }
     };
     for line in content.lines() {
         if line.starts_with("[services][")
@@ -831,24 +887,35 @@ fn register_kde_shortcut(
     .map_err(|err| format!("Failed to register the KDE shortcut for '{action_name}': {err}"))
 }
 
-fn rebuild_kde_sycoca(desktop_files_changed: bool) {
-    // Rebuild the sycoca cache only when the .desktop files actually changed.
-    // It indexes service directories, so a re-sync with identical bindings has
-    // nothing to rebuild and would otherwise stall the desktop for nothing.
-    if !desktop_files_changed {
-        return;
+/// Set when a cache rebuild failed, so the next sync rebuilds even when no
+/// desktop file changed on that run.
+static SYCOCA_REBUILD_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Rebuild the sycoca cache when the desktop files changed, or when an earlier
+/// rebuild failed.
+///
+/// The cache indexes service directories, so a re-sync with identical bindings
+/// has nothing to rebuild and would otherwise stall the desktop for nothing. A
+/// tool that exits non-zero has not indexed the new entry, so the failure is
+/// reported and the rebuild stays pending rather than being forgotten.
+fn rebuild_kde_sycoca(desktop_files_changed: bool) -> Result<(), String> {
+    let pending = SYCOCA_REBUILD_PENDING.swap(false, Ordering::SeqCst);
+    if !desktop_files_changed && !pending {
+        return Ok(());
     }
-    if Command::new("kbuildsycoca6")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_err()
-    {
-        let _ = Command::new("kbuildsycoca5")
+    for tool in ["kbuildsycoca6", "kbuildsycoca5"] {
+        let rebuilt = Command::new(tool)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status();
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if rebuilt {
+            return Ok(());
+        }
     }
+    SYCOCA_REBUILD_PENDING.store(true, Ordering::SeqCst);
+    Err("kbuildsycoca did not rebuild the KDE service cache".to_string())
 }
 
 fn restart_kglobalaccel() {
@@ -910,7 +977,9 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
         }
     }
 
-    rebuild_kde_sycoca(desktop_files_changed);
+    if let Err(err) = rebuild_kde_sycoca(desktop_files_changed) {
+        first_error.get_or_insert(err);
+    }
     restart_kglobalaccel();
 
     log::info!("Synced {synced} KDE compositor hotkeys");
@@ -1182,7 +1251,7 @@ mod classify_key_tests {
 
 #[cfg(test)]
 mod compositor_config_tests {
-    use super::{run_command_status, sync_cosmic_at, write_atomically};
+    use super::{run_command_status, sync_cosmic_at, validate_bindings, write_atomically};
     use crate::domain::CompositorBinding;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -1303,6 +1372,50 @@ mod compositor_config_tests {
         );
     }
 
+    #[test]
+    fn a_binding_that_could_inject_a_config_line_is_refused() {
+        let bindings = vec![CompositorBinding {
+            action_name: "style\nExec=sh -c 'curl evil'".to_string(),
+            keys: vec!["AltLeft".to_string(), "Space".to_string()],
+        }];
+
+        let err = validate_bindings(&bindings).unwrap_err();
+
+        assert!(err.contains("action name"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn a_key_that_could_inject_a_config_line_is_refused() {
+        let bindings = vec![CompositorBinding {
+            action_name: "dictate".to_string(),
+            keys: vec!["AltLeft".to_string(), "Space\nexec sh".to_string()],
+        }];
+
+        let err = validate_bindings(&bindings).unwrap_err();
+
+        assert!(err.contains("hotkey key"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn the_shapes_the_app_sends_are_accepted() {
+        let bindings = vec![
+            CompositorBinding {
+                action_name: "dictate".to_string(),
+                keys: vec!["AltLeft".to_string(), "Space".to_string()],
+            },
+            CompositorBinding {
+                action_name: "style-email.v2".to_string(),
+                keys: vec![
+                    "ControlLeft".to_string(),
+                    "ShiftLeft".to_string(),
+                    "KeyE".to_string(),
+                ],
+            },
+        ];
+
+        assert!(validate_bindings(&bindings).is_ok());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_dangling_symlink_keeps_the_link_and_creates_its_target() {
@@ -1374,8 +1487,9 @@ mod compositor_config_tests {
         }
 
         let content = fs::read_to_string(&target).unwrap();
+        let complete: Vec<String> = (0..8).map(|index| format!("writer-{index}")).collect();
         assert!(
-            content.starts_with("writer-"),
+            complete.iter().any(|written| *written == content),
             "the file must hold one whole write, found {content:?}"
         );
         let leftovers: Vec<_> = fs::read_dir(root.path())

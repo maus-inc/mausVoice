@@ -1275,9 +1275,19 @@ async fn stage_and_swap_database(
     verification.close().await;
 
     remove_database_sidecars(db_path)?;
-    tokio::fs::rename(staged, db_path)
-        .await
-        .map_err(|error| io_context("Could not install the restored database", error))?;
+    let staged_owned = staged.to_path_buf();
+    let install_target = db_path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        super::replace_file(
+            &staged_owned,
+            &install_target,
+            "Could not install the restored database",
+        )
+    })
+    .await
+    .map_err(|error| {
+        BackupError::Io(format!("Could not install the restored database: {error}"))
+    })??;
     super::sync_parent_dir(db_path)?;
     Ok(())
 }
