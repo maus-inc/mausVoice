@@ -11,9 +11,9 @@ import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { StateMessage } from "../common/StateMessage";
 import { EmptyStateArt } from "../common/empty-state-art";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+import { ChatComposerBar } from "./ChatComposerBar";
 import { AgentLiveAnnouncer } from "./AgentLiveAnnouncer";
 import { ChatMessageBubble } from "./ChatMessageBubble";
-import { ChatPromptBox } from "./ChatPromptBox";
 import { ToolPermissionCard } from "./ToolPermissionCard";
 
 type ConversationLayoutProps = {
@@ -375,14 +375,11 @@ export const ConversationLayout = ({
         </Box>
       )}
 
-      <Box sx={{ px: 2, pb: 2 }}>
-        <ChatPromptBox
-          key={conversationId}
-          conversationId={conversationId}
-          running={agentRunning}
-          onSend={handleSent}
-        />
-      </Box>
+      <ChatComposerBar
+        conversationId={conversationId}
+        running={agentRunning}
+        onSend={handleSent}
+      />
     </Stack>
   );
 };

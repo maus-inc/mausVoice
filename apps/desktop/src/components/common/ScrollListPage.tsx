@@ -11,6 +11,7 @@ import {
 import type { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
 import { CollapsingHeaderPage } from "./CollapsingHeaderPage";
+import { tipStackInsetPadding } from "../../styles/tip-stack-inset";
 import { ScrollArea } from "./ScrollArea";
 
 export type ScrollListPageProps<Item> = {
@@ -137,7 +138,10 @@ const EmptyScrollListView = ({
           justifyContent: "center",
         }}
       >
-        <Container maxWidth={contentMaxWidth} sx={{ pt: 3, pb: 8 }}>
+        <Container
+          maxWidth={contentMaxWidth}
+          sx={{ pt: 3, ...tipStackInsetPadding(64) }}
+        >
           {body}
         </Container>
       </ScrollArea>

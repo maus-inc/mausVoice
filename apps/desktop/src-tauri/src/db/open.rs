@@ -2008,7 +2008,12 @@ mod tests {
                 .iter()
                 .filter(|column| {
                     // Consolidation intentionally removes enterprise state and
-                    // rewrites these three cloud modes. Assert those separately.
+                    // rewrites these three cloud modes. The OpenClaw removal
+                    // drops its two credential columns outright, so the query
+                    // must not name them: SQLite resolves a quoted unknown
+                    // identifier as a string literal, which would read as a
+                    // phantom change rather than a missing column. Assert all
+                    // of these separately.
                     table != "user_preferences"
                         || !matches!(
                             column.as_str(),
@@ -2016,6 +2021,8 @@ mod tests {
                                 | "transcription_mode"
                                 | "post_processing_mode"
                                 | "agent_mode"
+                                | "openclaw_gateway_url"
+                                | "openclaw_token"
                         )
                 })
                 .map(|column| {
@@ -2065,6 +2072,17 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(modes, ("local".into(), "none".into(), "none".into()));
+        let openclaw_columns: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('user_preferences')
+             WHERE name IN ('openclaw_gateway_url', 'openclaw_token')",
+        )
+        .fetch_one(&upgraded)
+        .await
+        .unwrap();
+        assert_eq!(
+            openclaw_columns, 0,
+            "the upgrade must drop the removed OpenClaw credential columns"
+        );
         let retired: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations WHERE version IN (75, 87)")
                 .fetch_one(&upgraded)
@@ -2133,6 +2151,25 @@ mod tests {
 
         let original = connect_pool(&temp.path).await.unwrap();
         assert_profile_snapshots(&original, &snapshots).await;
+        // The snapshots skip both credential columns because the upgrade drops
+        // them, so the failed attempt is checked for them here instead: a
+        // consolidation that rolled back a wipe of either value would otherwise
+        // pass.
+        let credentials: (Option<String>, Option<String>) = sqlx::query_as(
+            "SELECT openclaw_gateway_url, openclaw_token
+             FROM user_preferences WHERE user_id = 'intermediate-user'",
+        )
+        .fetch_one(&original)
+        .await
+        .unwrap();
+        assert_eq!(
+            credentials,
+            (
+                Some("https://gateway.example".to_string()),
+                Some("stored-credential".to_string())
+            ),
+            "a failed consolidation must leave both OpenClaw credential values intact"
+        );
         let versions: Vec<i64> = sqlx::query_scalar(
             "SELECT version FROM _sqlx_migrations WHERE version IN (69, 75, 87) ORDER BY version",
         )
