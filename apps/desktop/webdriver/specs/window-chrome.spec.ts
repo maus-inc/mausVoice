@@ -179,6 +179,9 @@ const dismissOpenDialog = async (): Promise<void> => {
     await next.click();
     await browser.pause(300);
   }
+  // A dialog with neither control is one this suite opened, and Escape is its
+  // dismissal path. Pressing it after the tour is gone costs nothing.
+  await browser.keys(["Escape"]);
   await browser.waitUntil(
     async () =>
       !(await browser.execute(
@@ -295,6 +298,10 @@ describe("native window chrome", () => {
         `${(error as Error).message}: url=${url} text=${JSON.stringify(text)}`,
       );
     }
+  });
+
+  afterEach(async () => {
+    await dismissOpenDialog();
   });
 
   it("draws one set of window controls, owned by the platform", async () => {
@@ -436,12 +443,10 @@ describe("native window chrome", () => {
    */
   it("closes on Escape and returns focus to the trigger", async function (this: Mocha.Context) {
     await dismissOpenDialog();
-    const trigger = await profileTrigger(this);
-    await trigger.click();
-    await browser.waitUntil(isDialogOpen, {
-      timeout: BAR_LOAD,
-      timeoutMsg: "the profile dialog did not open",
-    });
+    await openProfileDialog(this);
+    // The dialog registers its key handler in an effect, so give the mount a
+    // frame before the key arrives.
+    await browser.pause(300);
 
     await browser.keys(["Escape"]);
     await browser.waitUntil(async () => !(await isDialogOpen()), {
