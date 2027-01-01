@@ -15,7 +15,7 @@ import {
 import { openExternalUrl } from "../../utils/open-url.utils";
 import { LAYERS } from "../../styles/layers";
 import { isReadOnlyFilesystemInstallError } from "@maus-inc/desktop-utils";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import {
@@ -310,6 +310,60 @@ const UpdateDialogActions = ({
   );
 };
 
+const UpdateDialogHeader = ({
+  headline,
+  offeredChannel,
+  currentVersionDescription,
+  formattedDate,
+}: {
+  headline: ReactNode;
+  offeredChannel: string | null;
+  currentVersionDescription: string;
+  formattedDate: string | null;
+}) => (
+  <Stack spacing={0.5}>
+    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+      <Typography
+        variant="body1"
+        sx={{
+          fontWeight: 600,
+        }}
+      >
+        {headline}
+      </Typography>
+      {offeredChannel === "beta" && (
+        <Chip
+          size="small"
+          label={<FormattedMessage defaultMessage="Beta" />}
+          color="warning"
+          variant="outlined"
+        />
+      )}
+    </Stack>
+    <Typography
+      variant="body2"
+      sx={{
+        color: "text.secondary",
+      }}
+    >
+      {currentVersionDescription}
+    </Typography>
+    {formattedDate ? (
+      <Typography
+        variant="caption"
+        sx={{
+          color: "text.secondary",
+        }}
+      >
+        <FormattedMessage
+          defaultMessage="Released on {date}"
+          values={{ date: formattedDate }}
+        />
+      </Typography>
+    ) : null}
+  </Stack>
+);
+
 export const UpdateDialog = () => {
   const intl = useIntl();
   const dialogOpen = useAppStore((state) => state.updater.dialogOpen);
@@ -471,47 +525,12 @@ export const UpdateDialog = () => {
         <DialogTitle>{title}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <Stack spacing={0.5}>
-              <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
-                <Typography
-                  variant="body1"
-                  sx={{
-                    fontWeight: 600,
-                  }}
-                >
-                  {headline}
-                </Typography>
-                {offeredChannel === "beta" && (
-                  <Chip
-                    size="small"
-                    label={<FormattedMessage defaultMessage="Beta" />}
-                    color="warning"
-                    variant="outlined"
-                  />
-                )}
-              </Stack>
-              <Typography
-                variant="body2"
-                sx={{
-                  color: "text.secondary",
-                }}
-              >
-                {currentVersionDescription}
-              </Typography>
-              {formattedDate && (
-                <Typography
-                  variant="caption"
-                  sx={{
-                    color: "text.secondary",
-                  }}
-                >
-                  <FormattedMessage
-                    defaultMessage="Released on {date}"
-                    values={{ date: formattedDate }}
-                  />
-                </Typography>
-              )}
-            </Stack>
+            <UpdateDialogHeader
+              headline={headline}
+              offeredChannel={offeredChannel}
+              currentVersionDescription={currentVersionDescription}
+              formattedDate={formattedDate}
+            />
 
             {releaseNotes && (
               <Stack spacing={1}>

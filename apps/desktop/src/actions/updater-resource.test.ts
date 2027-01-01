@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
-  close: vi.fn((_rid: number): Promise<void> => Promise.resolve(undefined)),
+  close: vi.fn((_rid: number): Promise<void> => Promise.resolve()),
   listen: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({

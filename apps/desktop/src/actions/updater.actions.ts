@@ -530,7 +530,9 @@ export const installUpdateWhenSafe = async (): Promise<void> => {
  */
 export const installAvailableUpdate = async (): Promise<void> => {
   if (downloadPromise) {
-    return downloadPromise;
+    // Join the attempt already running; it owns the state transitions.
+    await downloadPromise;
+    return;
   }
 
   if (checkingPromise) {
