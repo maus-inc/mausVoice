@@ -1,5 +1,7 @@
 use std::{
-    env, mem, thread,
+    env, mem,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
     time::{Duration, Instant},
 };
 use windows::Win32::Foundation::HWND;
@@ -57,13 +59,12 @@ pub(crate) fn paste_text_into_focused_field(
             Err(message)
         }
         Err(PasteFailure::Clipboard(message)) => {
+            // The checked path reports a blocked injection, so text that never
+            // reached the field is retained instead of reported as inserted.
             log::warn!("Clipboard paste failed ({message}), falling back to simulated typing");
-            use enigo::{Enigo, KeyboardControllable};
-            let mut enigo = Enigo::new();
-            release_modifier_keys();
-            thread::sleep(Duration::from_millis(50));
-            enigo.key_sequence(target);
-            Ok(())
+            type_text_with_checks(target, 0, &AtomicBool::new(false)).map_err(|err| {
+                format!("clipboard paste failed ({message}) and typing it did not: {err}")
+            })
         }
     }
 }
@@ -140,7 +141,7 @@ pub(crate) fn select_all_keystroke() {
 pub(crate) fn type_text_into_focused_field(
     text: &str,
     delay_ms: u64,
-    cancel_flag: &std::sync::atomic::AtomicBool,
+    cancel_flag: &AtomicBool,
 ) -> Result<(), String> {
     if text.trim().is_empty() {
         return Ok(());
@@ -154,12 +155,23 @@ pub(crate) fn type_text_into_focused_field(
         delay_ms
     );
 
+    type_text_with_checks(target, delay_ms, cancel_flag)
+}
+
+/// Types each character through the physical key, then through a Unicode event
+/// when that was not injected, and names the first character that reached
+/// neither path. A blocked `SendInput` cannot read as a successful insertion.
+fn type_text_with_checks(
+    target: &str,
+    delay_ms: u64,
+    cancel_flag: &AtomicBool,
+) -> Result<(), String> {
     release_modifier_keys();
     thread::sleep(Duration::from_millis(50));
 
     let total = target.chars().count();
     for (index, c) in target.chars().enumerate() {
-        if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+        if cancel_flag.load(Ordering::SeqCst) {
             log::info!("Typing cancelled by user");
             return Err("Typing cancelled".into());
         }
@@ -192,12 +204,7 @@ pub(crate) fn type_text_via_keystrokes(text: &str) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
-    use enigo::{Enigo, KeyboardControllable};
-    let mut enigo = Enigo::new();
-    release_modifier_keys();
-    thread::sleep(Duration::from_millis(50));
-    enigo.key_sequence(text);
-    Ok(())
+    type_text_with_checks(text, 0, &AtomicBool::new(false))
 }
 
 pub(crate) fn shift_select_right(count: usize) {
@@ -290,7 +297,7 @@ fn key_input(vk: VIRTUAL_KEY, up: bool) -> INPUT {
                 dwFlags: if up {
                     KEYEVENTF_KEYUP
                 } else {
-                    Default::default()
+                    KEYBD_EVENT_FLAGS::default()
                 },
                 time: 0,
                 dwExtraInfo: 0,
@@ -373,15 +380,19 @@ fn send_scancode_tap(vk: VIRTUAL_KEY) -> bool {
     }
     thread::sleep(Duration::from_millis(2));
     if !send_scancode_key_up(vk) {
-        // The press already produced the character; replaying it through the
-        // Unicode route would type it twice. Report the press as delivered.
-        log::warn!("scancode release failed after a successful press");
+        // A key left down repeats until something else releases it, so retry
+        // the release once before giving up. The press already produced the
+        // character, and replaying it through the Unicode route would type it
+        // twice, so the tap still counts as delivered.
+        if !send_scancode_key_up(vk) {
+            log::warn!("scancode release failed after a successful press");
+        }
     }
     true
 }
 
 fn send_scancode_key_down(vk: VIRTUAL_KEY) -> bool {
-    send_scancode_key(vk, Default::default())
+    send_scancode_key(vk, KEYBD_EVENT_FLAGS::default())
 }
 
 fn send_scancode_key_up(vk: VIRTUAL_KEY) -> bool {
@@ -445,6 +456,14 @@ fn send_unicode_unit(unit: u16) -> bool {
 }
 
 fn send_right_click() -> ComboOutcome {
+    send_right_click_with(send_input)
+}
+
+/// Reports the button press and the button release separately. A console host
+/// pastes on the press, so a failed release must not read as a paste that never
+/// happened. `send` is injected so the accounting can be tested without
+/// touching the real input queue.
+fn send_right_click_with(mut send: impl FnMut(&INPUT) -> bool) -> ComboOutcome {
     let down = INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
@@ -471,16 +490,12 @@ fn send_right_click() -> ComboOutcome {
             },
         },
     };
-    unsafe {
-        let down_sent = SendInput(&[down], mem::size_of::<INPUT>() as i32) == 1;
-        thread::sleep(Duration::from_millis(10));
-        let up_sent = SendInput(&[up], mem::size_of::<INPUT>() as i32) == 1;
-        // A console host pastes on the button down, so a failed button up must
-        // not read as a paste that never happened.
-        ComboOutcome {
-            activated: down_sent,
-            released: up_sent,
-        }
+    let activated = send(&down);
+    thread::sleep(Duration::from_millis(10));
+    let released = send(&up);
+    ComboOutcome {
+        activated,
+        released,
     }
 }
 
@@ -567,16 +582,15 @@ fn send_paste_keys_with(
 }
 
 fn paste_outcome(label: &str, outcome: ComboOutcome) -> Result<(), PasteFailure> {
+    if !outcome.activated {
+        return Err(PasteFailure::Injection(format!(
+            "the {label} paste was not delivered to the focused window"
+        )));
+    }
     if !outcome.released {
         log::warn!("the {label} paste release was not delivered; the paste itself was");
     }
-    if outcome.activated {
-        Ok(())
-    } else {
-        Err(PasteFailure::Injection(format!(
-            "the {label} paste was not delivered to the focused window"
-        )))
-    }
+    Ok(())
 }
 
 fn paste_via_clipboard(
@@ -603,6 +617,11 @@ fn paste_via_clipboard(
                 Ok(ref read) if read == text => break,
                 _ => {
                     if Instant::now() >= deadline {
+                        // No paste was sent, so the previous clipboard can go
+                        // back at once rather than after the restore delay.
+                        if !skip_clipboard_restore {
+                            previous.restore();
+                        }
                         return Err(PasteFailure::Clipboard(
                             "clipboard verification timed out".into(),
                         ));
@@ -699,6 +718,41 @@ mod injection_tests {
         let outcome = ComboOutcome {
             activated: false,
             released: true,
+        };
+        assert!(matches!(
+            paste_outcome("Ctrl+V", outcome),
+            Err(PasteFailure::Injection(_))
+        ));
+    }
+
+    #[test]
+    fn a_console_right_click_reports_its_press_and_its_release() {
+        let mut sent = Vec::new();
+        let outcome = send_right_click_with(|input| {
+            let mi = unsafe { input.Anonymous.mi };
+            let up = mi.dwFlags.0 & MOUSEEVENTF_RIGHTUP.0 != 0;
+            sent.push(up);
+            !up
+        });
+        // The press reached the console, so the paste happened.
+        assert!(outcome.activated);
+        // The release did not, so the held button is reported.
+        assert!(!outcome.released);
+        assert_eq!(sent, vec![false, true]);
+    }
+
+    #[test]
+    fn a_console_right_click_that_never_pressed_is_not_activated() {
+        let outcome = send_right_click_with(|_| false);
+        assert!(!outcome.activated);
+        assert!(!outcome.released);
+    }
+
+    #[test]
+    fn a_paste_that_never_activated_does_not_claim_it_landed() {
+        let outcome = ComboOutcome {
+            activated: false,
+            released: false,
         };
         assert!(matches!(
             paste_outcome("Ctrl+V", outcome),

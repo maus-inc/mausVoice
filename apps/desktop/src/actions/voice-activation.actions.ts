@@ -13,6 +13,10 @@ import type {
 } from "../state/voice-activation.state";
 import { getAppState, setAppState } from "../store";
 import { getLocalTranscriptionSidecarManager } from "../sidecars";
+import type {
+  LocalSidecarDownloadSnapshot,
+  LocalSidecarModelStatus,
+} from "../sidecars/local-transcription.sidecar";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
 import {
@@ -68,6 +72,25 @@ const isVoiceActivationEnabled = (): boolean =>
  */
 const runtimeState = (): VoiceActivationRuntimeState =>
   getAppState().voiceActivationRuntime;
+
+/**
+ * Identifies the current model transfer. A transfer that was cancelled, or that
+ * a newer retry replaced, must not write its outcome over the state that
+ * superseded it.
+ */
+let modelTransferGeneration = 0;
+
+const beginModelTransfer = (): number => {
+  modelTransferGeneration += 1;
+  return modelTransferGeneration;
+};
+
+const supersedeModelTransfer = (): void => {
+  modelTransferGeneration += 1;
+};
+
+const modelTransferWrites = (generation: number): boolean =>
+  generation === modelTransferGeneration;
 
 const updateRuntimeState = (
   patch: Partial<VoiceActivationRuntimeState>,
@@ -285,6 +308,43 @@ export const recoverVoiceActivationSidecar = async (): Promise<void> => {
   await restartVoiceActivationIfEnabled(RECOVERY_RESTART);
 };
 
+/**
+ * Cancels an active activation model download. The in-flight
+ * `downloadVoiceActivationModel` resolves to null and records `cancelled`.
+ * A cancel the sidecar rejects records `cancel-failed` instead, because the
+ * transfer is still running: the failure belongs to the cancel, not to the
+ * download.
+ */
+export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
+  const sidecar = getLocalTranscriptionSidecarManager();
+  // The cancel owns the outcome from here, so the transfer it stops must not
+  // write its own.
+  supersedeModelTransfer();
+  try {
+    await sidecar.cancelModelDownload({
+      model: VOICE_ACTIVATION_MODEL,
+      preferGpu: false,
+    });
+    updateRuntimeState({ modelPhase: "cancelled", modelDownload: null });
+  } catch (error) {
+    getLogger().warning(
+      `Voice activation model download could not be cancelled: ${String(error)}`,
+    );
+    // The transfer is still running, so report the failed cancel rather than
+    // the cancellation the user asked for. A cancel that rejects after the
+    // transfer already finished must not reopen it as running, so write only
+    // while a transfer phase is current.
+    if (TRANSFER_RUNNING_PHASES.has(runtimeState().modelPhase)) {
+      updateRuntimeState({
+        modelPhase: "cancel-failed",
+        modelError: getIntl().formatMessage({
+          defaultMessage: "The speech model download could not be cancelled.",
+        }),
+      });
+    }
+  }
+};
+
 export const setVoiceActivationEnabled = async (
   enabled: boolean,
 ): Promise<boolean> => {
@@ -292,7 +352,21 @@ export const setVoiceActivationEnabled = async (
     // A transfer still running belongs to this feature. Stop it so a disable
     // does not leave a hidden download behind.
     let cancelFailed = false;
-    if (TRANSFER_RUNNING_PHASES.has(runtimeState().modelPhase)) {
+    const sidecar = getLocalTranscriptionSidecarManager();
+    // Cancelling stops the model job itself, so another feature waiting on the
+    // same transfer would lose its install. Leave a shared transfer running and
+    // drop this feature's interest in it instead.
+    const sharedTransfer = sidecar.hasOtherDownloadConsumer(
+      VOICE_ACTIVATION_MODEL,
+    );
+    if (sharedTransfer) {
+      supersedeModelTransfer();
+      updateRuntimeState({ modelPhase: "idle", modelDownload: null });
+    }
+    if (
+      !sharedTransfer &&
+      TRANSFER_RUNNING_PHASES.has(runtimeState().modelPhase)
+    ) {
       await cancelVoiceActivationModelDownload();
       // A rejected cancel leaves the transfer running and records
       // "cancel-failed". Keep that outcome so a disable does not hide a
@@ -452,107 +526,87 @@ export const setVoiceActivationAudibleFeedback = async (
  * the same sidecar download the transcription catalogue uses; this is the
  * feature's entry point into it, not a second download manager.
  */
-export const downloadVoiceActivationModel = async (): Promise<boolean> => {
-  // A second caller joins the sidecar's active job instead of being refused, so
-  // enabling voice activation while a recorder-started transfer is running waits
-  // for that transfer rather than rolling back.
-  const sidecar = getLocalTranscriptionSidecarManager();
+/** Reports one progress event. `completed` means the bytes arrived, so the
+ * phase is verification rather than readiness. */
+const reportVoiceActivationProgress = (
+  snapshot: LocalSidecarDownloadSnapshot,
+): void => {
+  if (snapshot.status === "completed") {
+    updateRuntimeState({ modelDownload: snapshot, modelPhase: "verifying" });
+    return;
+  }
   updateRuntimeState({
-    modelPhase: "downloading",
-    modelDownload: null,
-    modelError: null,
+    modelDownload: snapshot,
+    modelPhase: snapshot.status === "paused" ? "paused" : "downloading",
   });
+};
+
+const voiceActivationDownloadFailure = (
+  status: LocalSidecarModelStatus,
+): string =>
+  status.downloaded
+    ? getIntl().formatMessage({
+        defaultMessage: "The downloaded speech model failed validation.",
+      })
+    : getIntl().formatMessage({
+        defaultMessage: "The speech model could not be downloaded.",
+      });
+
+export const downloadVoiceActivationModel = async (): Promise<boolean> => {
+  const generation = beginModelTransfer();
+  // Every write is guarded, so a transfer that a cancel or a newer retry
+  // superseded cannot record its outcome over the state that replaced it.
+  const write = (patch: Partial<VoiceActivationRuntimeState>): void => {
+    if (modelTransferWrites(generation)) {
+      updateRuntimeState(patch);
+    }
+  };
+  const sidecar = getLocalTranscriptionSidecarManager();
+  let pausedByUser = false;
+  write({ modelPhase: "downloading", modelDownload: null, modelError: null });
   try {
     const status = await sidecar.downloadModel({
       model: VOICE_ACTIVATION_MODEL,
       preferGpu: false,
       onProgress: (snapshot) => {
-        // `completed` means the bytes arrived; validation is still running, so
-        // report verifying rather than claiming the model is ready.
-        if (snapshot.status === "completed") {
-          updateRuntimeState({
-            modelDownload: snapshot,
-            modelPhase: "verifying",
-          });
-          return;
-        }
-        updateRuntimeState({
-          modelDownload: snapshot,
-          modelPhase: snapshot.status === "paused" ? "paused" : "downloading",
-        });
+        if (!modelTransferWrites(generation)) return;
+        pausedByUser = snapshot.status === "paused";
+        reportVoiceActivationProgress(snapshot);
       },
     });
     if (!status) {
       // A paused or cancelled job returns null. Report the phase the user
       // actually produced, not a generic failure.
-      const paused = runtimeState().modelDownload?.status === "paused";
-      updateRuntimeState({
-        modelPhase: paused ? "paused" : "cancelled",
+      write({
+        modelPhase: pausedByUser ? "paused" : "cancelled",
         modelDownload: null,
       });
       return false;
     }
     if (status.downloaded && status.valid) {
-      updateRuntimeState({
-        modelPhase: "ready",
-        modelDownload: null,
-        modelError: null,
-      });
+      write({ modelPhase: "ready", modelDownload: null, modelError: null });
       return true;
     }
-    updateRuntimeState({
+    write({
       modelPhase: "failed",
       modelDownload: null,
-      modelError: status.downloaded
-        ? getIntl().formatMessage({
-            defaultMessage: "The downloaded speech model failed validation.",
-          })
-        : getIntl().formatMessage({
-            defaultMessage: "The speech model could not be downloaded.",
-          }),
+      modelError: voiceActivationDownloadFailure(status),
     });
     return false;
   } catch (error) {
-    updateRuntimeState({
-      modelPhase: "failed",
-      modelDownload: null,
-      modelError: error instanceof Error ? error.message : String(error),
-    });
     getLogger().warning(
       `Voice activation model download failed: ${String(error)}`,
     );
-    return false;
-  }
-};
-
-/**
- * Cancels an active activation model download. The in-flight
- * `downloadVoiceActivationModel` resolves to null and records `cancelled`.
- * A cancel the sidecar rejects records `cancel-failed` instead, because the
- * transfer is still running: the failure belongs to the cancel, not to the
- * download.
- */
-export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
-  const sidecar = getLocalTranscriptionSidecarManager();
-  try {
-    await sidecar.cancelModelDownload({
-      model: VOICE_ACTIVATION_MODEL,
-      preferGpu: false,
-    });
-    updateRuntimeState({ modelPhase: "cancelled", modelDownload: null });
-  } catch (error) {
-    getLogger().warning(
-      `Voice activation model download could not be cancelled: ${String(error)}`,
-    );
-    // The transfer is still running. Report the failed cancel rather than the
-    // cancellation the user asked for, and let the next progress event restore
-    // the live phase.
-    updateRuntimeState({
-      modelPhase: "cancel-failed",
+    // The sidecar text can carry a host, a path or a request detail, so the
+    // card shows a fixed message and the detail stays in the log.
+    write({
+      modelPhase: "failed",
+      modelDownload: null,
       modelError: getIntl().formatMessage({
-        defaultMessage: "The speech model download could not be cancelled.",
+        defaultMessage: "The speech model could not be downloaded.",
       }),
     });
+    return false;
   }
 };
 

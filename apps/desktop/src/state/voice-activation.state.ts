@@ -39,7 +39,7 @@ export const TRANSFER_RUNNING_PHASES: ReadonlySet<VoiceActivationModelPhase> =
   new Set(["downloading", "verifying", "cancel-failed"]);
 /** Phases where the transfer stopped and its Cancel button has unmounted. */
 export const TRANSFER_STOPPED_PHASES: ReadonlySet<VoiceActivationModelPhase> =
-  new Set(["paused", "failed", "cancelled"]);
+  new Set(["paused", "failed", "cancelled", "ready"]);
 
 export type VoiceActivationRuntimeState = {
   /** Releases the sidecar pin held while the worker runs. */
@@ -65,7 +65,11 @@ export type VoiceActivationRuntimeState = {
   modelPhase: VoiceActivationModelPhase;
   /** The live transfer snapshot while one is active, for real progress. */
   modelDownload: LocalSidecarDownloadSnapshot | null;
-  /** Why the last download failed, shown with the retry. */
+  /**
+   * Why the last download failed, as user-facing text. The action localises it
+   * and logs the raw sidecar detail, so this never carries a host, a path or a
+   * backend message the person cannot read.
+   */
   modelError: string | null;
 };
 

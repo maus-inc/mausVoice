@@ -805,6 +805,43 @@ describe("VoiceActivationSettingsSection", () => {
       expect(cancel).toBeTruthy();
     });
 
+    it("keeps verifying after a rejected cancel during validation", () => {
+      setRuntime({
+        modelPhase: "cancel-failed",
+        modelDownload: snapshot({ status: "completed", progress: 1 }),
+      });
+      openDialog();
+      const alert = document.querySelector(
+        '[data-voice-activation-model-phase="cancel-failed"]',
+      );
+      expect(alert?.textContent).toContain("could not be cancelled");
+      // The bytes already arrived, so the retained snapshot reads as
+      // verification rather than a download at 100%.
+      const progress = document.querySelector(
+        '[data-voice-activation-model-phase="verifying"]',
+      );
+      expect(progress?.textContent).toContain("Verifying the speech model");
+      expect(
+        document.querySelector(
+          '[data-voice-activation-model-phase="downloading"]',
+        ),
+      ).toBeNull();
+    });
+
+    it("moves focus to the switch when the download finishes", () => {
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
+      openDialog();
+      (document.activeElement as HTMLElement | null)?.blur();
+      act(() => setRuntime({ modelPhase: "ready", modelDownload: null }));
+      // The whole card unmounts on ready, so focus lands on the enable switch
+      // instead of the body.
+      const toggle = document.querySelector(
+        '[data-setting-key="voice_activation_enabled"] input',
+      );
+      expect(toggle).toBeTruthy();
+      expect(document.activeElement).toBe(toggle);
+    });
+
     it("recovers focus when a rejected cancel later fails", () => {
       setRuntime({ modelPhase: "cancel-failed", modelDownload: snapshot() });
       openDialog();

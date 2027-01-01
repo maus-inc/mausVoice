@@ -239,6 +239,32 @@ const downloadProgressLabel = (verifying: boolean, progress: number | null) => {
   return <FormattedMessage defaultMessage="Downloading the speech model..." />;
 };
 
+const CancelModelDownloadButton = () => (
+  <Button
+    size="small"
+    color="inherit"
+    onClick={() => void cancelVoiceActivationModelDownload()}
+  >
+    <FormattedMessage defaultMessage="Cancel" />
+  </Button>
+);
+
+const ModelDownloadBar = ({
+  verifying,
+  progress,
+  label,
+}: {
+  verifying: boolean;
+  progress: number | null;
+  label: string;
+}) => (
+  <LinearProgress
+    variant={progress !== null && !verifying ? "determinate" : "indeterminate"}
+    value={progress ?? undefined}
+    aria-label={label}
+  />
+);
+
 const DownloadProgressStatus = ({
   phase,
   progress,
@@ -267,24 +293,40 @@ const DownloadProgressStatus = ({
           {downloadProgressLabel(verifying, progress)}
         </Typography>
         <Box sx={{ flexGrow: 1 }} />
-        {verifying ? null : (
-          <Button
-            size="small"
-            color="inherit"
-            onClick={() => void cancelVoiceActivationModelDownload()}
-          >
-            <FormattedMessage defaultMessage="Cancel" />
-          </Button>
-        )}
+        {verifying ? null : <CancelModelDownloadButton />}
       </Stack>
-      <LinearProgress
-        variant={
-          progress !== null && !verifying ? "determinate" : "indeterminate"
-        }
-        value={progress ?? undefined}
-        aria-label={phaseAnnouncement}
+      <ModelDownloadBar
+        verifying={verifying}
+        progress={progress}
+        label={phaseAnnouncement}
       />
     </Box>
+  );
+};
+
+/**
+ * A failed cancel leaves the transfer running, so the card keeps showing its
+ * progress and Cancel button. The phase comes from the retained snapshot, so a
+ * transfer that had finished downloading still reads as verifying.
+ */
+const CancelFailedStatus = ({ progress }: { progress: number | null }) => {
+  const download = useAppStore(
+    (state) => state.voiceActivationRuntime.modelDownload,
+  );
+  return (
+    <>
+      <Alert
+        severity="warning"
+        sx={{ mx: 2, mb: 1 }}
+        data-voice-activation-model-phase="cancel-failed"
+      >
+        <FormattedMessage defaultMessage="The speech model download could not be cancelled. It is still running." />
+      </Alert>
+      <DownloadProgressStatus
+        phase={download?.status === "completed" ? "verifying" : "downloading"}
+        progress={progress}
+      />
+    </>
   );
 };
 
@@ -298,11 +340,10 @@ const downloadPhaseAction = (phase: DownloadPhase) => {
 
 const downloadPhaseMessage = (phase: DownloadPhase, error: string | null) => {
   if (phase === "failed") {
+    // The action writes user-facing, localised text into modelError and keeps
+    // the raw sidecar detail in the log, so the card shows it as it stands.
     return error ? (
-      <FormattedMessage
-        defaultMessage="The speech model could not be downloaded. {error}"
-        values={{ error }}
-      />
+      <>{error}</>
     ) : (
       <FormattedMessage defaultMessage="The speech model could not be downloaded." />
     );
@@ -357,9 +398,12 @@ const DownloadPhaseAlert = ({
 const ModelDownloadStatus = ({
   canEnable,
   onDownload,
+  stoppedFocusRef,
 }: {
   canEnable: boolean;
   onDownload: () => void;
+  /** The control focus moves to when the transfer stops and the card unmounts. */
+  stoppedFocusRef: RefObject<HTMLInputElement | null>;
 }) => {
   const phase = useAppStore((state) => state.voiceActivationRuntime.modelPhase);
   const download = useAppStore(
@@ -380,7 +424,9 @@ const ModelDownloadStatus = ({
       TRANSFER_STOPPED_PHASES.has(phase) &&
       document.activeElement === document.body
     ) {
-      actionRef.current?.focus();
+      // The card unmounts on `ready`, so the retry button may not exist; the
+      // enable switch is the next thing the person needs either way.
+      (actionRef.current ?? stoppedFocusRef.current)?.focus();
     }
   }, [phase]);
 
@@ -395,20 +441,7 @@ const ModelDownloadStatus = ({
     return <DownloadProgressStatus phase={phase} progress={progress} />;
   }
   if (phase === "cancel-failed") {
-    // The transfer is still running, so its progress and Cancel button stay
-    // available. The failure belongs to the cancel, not to the download.
-    return (
-      <>
-        <Alert
-          severity="warning"
-          sx={{ mx: 2, mb: 1 }}
-          data-voice-activation-model-phase={phase}
-        >
-          <FormattedMessage defaultMessage="The speech model download could not be cancelled. It is still running." />
-        </Alert>
-        <DownloadProgressStatus phase="downloading" progress={progress} />
-      </>
-    );
+    return <CancelFailedStatus progress={progress} />;
   }
   return (
     <DownloadPhaseAlert
@@ -2003,7 +2036,9 @@ const applyEnableChange = (
       // status block, so do not stack a generic "could not be enabled" warning
       // on top of the reason the user chose.
       const phase = useAppStore.getState().voiceActivationRuntime.modelPhase;
-      if (next && (phase === "cancelled" || phase === "paused")) return;
+      // Every stopped phase renders its own alert in the model status card, so
+      // a generic "could not be enabled" warning would stack a second one.
+      if (next && TRANSFER_STOPPED_PHASES.has(phase)) return;
       reportFailure();
     })
     .catch((cause) => {
@@ -2048,6 +2083,7 @@ const EnableCard = ({
   onEnableChange: (next: boolean) => void;
 }) => {
   const modelMissing = useVoiceActivationModelMissing(enabled, enabling);
+  const enableSwitchRef = useRef<HTMLInputElement>(null);
   let description = (
     <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
   );
@@ -2071,11 +2107,13 @@ const EnableCard = ({
         checked={enabled}
         disabled={busy || (!canEnable && !enabled)}
         icon={<Mic {...settingGlyphProps} />}
+        switchRef={enableSwitchRef}
         onChange={(event) => onEnableChange(event.target.checked)}
       />
       <ModelDownloadStatus
         canEnable={canEnable}
         onDownload={() => onEnableChange(true)}
+        stoppedFocusRef={enableSwitchRef}
       />
       <EnableAlerts
         enableError={enableError}

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => {
       }): Promise<unknown> => Promise.resolve(),
     ),
     cancelModelDownload: vi.fn(() => Promise.resolve({})),
+    hasOtherDownloadConsumer: vi.fn(() => false),
     prepareVoiceActivation: vi.fn(() => Promise.resolve()),
     loadLanguage: vi.fn((): Promise<string> => Promise.resolve("en")),
     warning: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock("../sidecars", () => ({
     getModelStatus: mocks.getModelStatus,
     downloadModel: mocks.downloadModel,
     cancelModelDownload: mocks.cancelModelDownload,
+    hasOtherDownloadConsumer: mocks.hasOtherDownloadConsumer,
     prepareVoiceActivation: mocks.prepareVoiceActivation,
   }),
 }));
@@ -1336,9 +1338,9 @@ describe("downloadVoiceActivationModel", () => {
     expect(runtime.modelDownload).toBeNull();
   });
 
-  it("records the failure reason when the transfer throws", async () => {
+  it("keeps the transfer detail in the log and a fixed message on the card", async () => {
     mocks.downloadModel.mockImplementationOnce(async () => {
-      throw new Error("disk full");
+      throw new Error("disk full at C:\\Users\\me\\models");
     });
 
     const ok = await downloadVoiceActivationModel();
@@ -1346,7 +1348,14 @@ describe("downloadVoiceActivationModel", () => {
     expect(ok).toBe(false);
     const runtime = getAppState().voiceActivationRuntime;
     expect(runtime.modelPhase).toBe("failed");
-    expect(runtime.modelError).toContain("disk full");
+    // The sidecar text can name a path, a host or a request detail, so the card
+    // shows a fixed message and the detail goes to the log.
+    expect(runtime.modelError).toBe(
+      "The speech model could not be downloaded.",
+    );
+    expect(mocks.warning).toHaveBeenCalledWith(
+      expect.stringContaining("disk full"),
+    );
   });
 
   it("names an incomplete download instead of a validation failure", async () => {
@@ -1411,6 +1420,74 @@ describe("downloadVoiceActivationModel", () => {
       "cancel-failed",
     );
     expect(getAppState().voiceActivationRuntime.modelError).toBeTruthy();
+  });
+
+  it("keeps the cancel outcome when the stopped transfer settles later", async () => {
+    let finish!: (value: unknown) => void;
+    mocks.downloadModel.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    const transfer = downloadVoiceActivationModel();
+    await Promise.resolve();
+    await cancelVoiceActivationModelDownload();
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("cancelled");
+
+    finish(null);
+    await expect(transfer).resolves.toBe(false);
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("cancelled");
+  });
+
+  it("does not let a superseded transfer write over the retry", async () => {
+    let finishFirst!: (value: unknown) => void;
+    let finishSecond!: (value: unknown) => void;
+    mocks.downloadModel
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishSecond = resolve;
+        }),
+      );
+
+    const first = downloadVoiceActivationModel();
+    await Promise.resolve();
+    const second = downloadVoiceActivationModel();
+    await Promise.resolve();
+
+    finishFirst({ downloaded: false, valid: false });
+    await expect(first).resolves.toBe(false);
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("downloading");
+
+    finishSecond({ downloaded: true, valid: true });
+    await expect(second).resolves.toBe(true);
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("ready");
+  });
+
+  it("leaves a transfer another consumer is waiting on running", async () => {
+    const prefs: Record<string, unknown> = { ...enabledPrefs };
+    setPrefs(prefs);
+    setAppState({
+      voiceActivationRuntime: {
+        ...INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
+        modelPhase: "downloading",
+      },
+    });
+    mocks.invoke.mockImplementation(() => Promise.resolve());
+    mocks.hasOtherDownloadConsumer.mockReturnValueOnce(true);
+    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+      update(prefs as never);
+    });
+
+    await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
+    // Cancelling would stop the model job the other feature is installing.
+    expect(mocks.cancelModelDownload).not.toHaveBeenCalled();
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("idle");
   });
 
   it("joins a transfer that is already running", async () => {

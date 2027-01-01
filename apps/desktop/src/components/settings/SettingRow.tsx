@@ -13,6 +13,7 @@ import {
   createContext,
   type ChangeEvent,
   type ReactNode,
+  type Ref,
   useContext,
 } from "react";
 import { Link as RouterLink } from "react-router-dom";
@@ -480,6 +481,11 @@ export type SettingToggleRowProps = {
   checked: boolean;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void | Promise<unknown>;
   disabled?: boolean;
+  /**
+   * The switch input, so a caller can move focus to it when a control that sat
+   * beside this row unmounts and focus would otherwise fall to the body.
+   */
+  switchRef?: Ref<HTMLInputElement>;
 };
 
 /**
@@ -500,6 +506,7 @@ export const SettingToggleRow = ({
   checked,
   onChange,
   disabled,
+  switchRef,
 }: SettingToggleRowProps) => {
   const highlight = useSettingHighlight(settingKey);
   const anchorId = useSettingAnchorId(settingKey);
@@ -539,6 +546,7 @@ export const SettingToggleRow = ({
           edge="end"
           slotProps={{
             input: {
+              ref: switchRef,
               // Announce as a switch, not a checkbox: these rows toggle a
               // setting that applies immediately (APG switch pattern).
               role: "switch",
