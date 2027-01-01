@@ -1487,12 +1487,18 @@ mod compositor_config_tests {
         let root = ScratchDir::new();
         let file = root.path().join("shortcuts.ron");
 
-        assert!(!set_announcement_pending(&file, true), "a fresh path has no debt");
+        assert!(
+            !set_announcement_pending(&file, true),
+            "a fresh path has no debt"
+        );
         assert!(
             set_announcement_pending(&file, false),
             "the retry must see the debt the failed announcement left"
         );
-        assert!(!set_announcement_pending(&file, false), "a cleared debt is not replayed");
+        assert!(
+            !set_announcement_pending(&file, false),
+            "a cleared debt is not replayed"
+        );
     }
 
     #[test]
