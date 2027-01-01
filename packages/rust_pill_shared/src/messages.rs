@@ -354,6 +354,9 @@ fn pump_messages(reader: impl std::io::BufRead, sender: &std::sync::mpsc::Sender
         match std::io::BufRead::read_until(&mut reader, b'\n', &mut buf) {
             Ok(0) => break,
             Ok(_) => {}
+            // A signal during the blocking read is not the desktop closing the
+            // pipe, and answering it with `Quit` would end the pill.
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
         }
         // A bounded write that times out part way through a record leaves a
@@ -531,6 +534,50 @@ mod stdin_reader_tests {
         let messages: Vec<InMessage> = receiver.try_iter().collect();
         assert_eq!(messages.len(), 2, "the record and the quit");
         assert!(matches!(messages[0], InMessage::Quit));
+        assert!(matches!(messages[1], InMessage::Quit));
+    }
+
+    /// A signal can land while the reader is blocked on the pipe, and the
+    /// interrupted read is not the desktop closing it. Ending the session there
+    /// would kill the pill on a signal it survives.
+    #[test]
+    fn a_signal_during_a_read_does_not_end_the_session() {
+        struct InterruptedOnce {
+            interrupted: bool,
+            data: Cursor<Vec<u8>>,
+        }
+        impl std::io::Read for InterruptedOnce {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.interrupted {
+                    self.interrupted = true;
+                    return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+                }
+                self.data.read(buf)
+            }
+        }
+        impl std::io::BufRead for InterruptedOnce {
+            fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+                if !self.interrupted {
+                    self.interrupted = true;
+                    return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+                }
+                self.data.fill_buf()
+            }
+            fn consume(&mut self, amount: usize) {
+                self.data.consume(amount);
+            }
+        }
+
+        let (sender, receiver) = mpsc::channel();
+        let reader = InterruptedOnce {
+            interrupted: false,
+            data: Cursor::new(b"{\"type\":\"locate\"}\n".to_vec()),
+        };
+        pump_messages(reader, &sender);
+        drop(sender);
+        let messages: Vec<InMessage> = receiver.try_iter().collect();
+        assert_eq!(messages.len(), 2, "the record and the quit");
+        assert!(matches!(messages[0], InMessage::Locate));
         assert!(matches!(messages[1], InMessage::Quit));
     }
 
