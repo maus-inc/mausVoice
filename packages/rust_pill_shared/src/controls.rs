@@ -59,7 +59,7 @@ const CONTROL_PRESSED: f64 = 0.24;
 /// The rim is the second thing the hand reads, beside the fill: the keyboard
 /// disc beside the pill already answers a hover this way, so the pair of side
 /// controls speaks the same language instead of relying on a tone shift alone.
-pub const CONTROL_BORDER_ACTIVE: f64 = 0.5;
+const CONTROL_BORDER_ACTIVE: f64 = 0.5;
 
 /// How far a held control shrinks, as a fraction of its painted size.
 ///
@@ -156,7 +156,7 @@ pub fn control_paint(
 }
 
 /// Rim alpha for a control the pointer is over, and for one it is not.
-pub fn control_border_alpha(over: bool) -> f64 {
+fn control_border_alpha(over: bool) -> f64 {
     if over {
         CONTROL_BORDER_ACTIVE
     } else {
