@@ -415,6 +415,24 @@ describe("LocalModelManager", () => {
     );
   });
 
+  it("draws each scale label once above the list and keeps it in every bar's name", async () => {
+    await retire();
+    ({ container } = await renderManager());
+    const labels = container.querySelector("[data-scale-column-labels]");
+    expect(labels?.textContent).toBe("SpeedAccuracy");
+    expect(labels?.getAttribute("aria-hidden")).toBe("true");
+    // The label sits outside every row, so a row's text never repeats it.
+    for (const row of container.querySelectorAll("[data-model-row]")) {
+      expect(row.textContent).not.toContain("Speed");
+      expect(row.textContent).not.toContain("Accuracy");
+    }
+    const bars = container.querySelectorAll(
+      '[data-model-row] [role="img"][aria-label^="Speed:"], [data-model-row] [role="img"][aria-label^="Accuracy:"]',
+    );
+    // Ten models, two columns each, and the words still reach assistive tech.
+    expect(bars).toHaveLength(20);
+  });
+
   it("makes an installed, validated model selectable by a labelled button", async () => {
     await retire();
     seed({

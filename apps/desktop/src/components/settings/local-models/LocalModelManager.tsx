@@ -343,6 +343,7 @@ export const LocalModelManager = ({
         devicesLoading={transcription.availableDevicesLoading}
         device={deviceValue}
         onDeviceChange={handleDeviceChange}
+        compact={compact}
         matchCount={entries.length}
         totalCount={LOCAL_MODEL_CATALOGUE.length}
       />

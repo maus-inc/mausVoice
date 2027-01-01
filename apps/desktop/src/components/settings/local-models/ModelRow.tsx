@@ -27,13 +27,32 @@ import {
   formatModelSize,
   type LocalModelCatalogueEntry,
 } from "./model-catalogue";
-import { failureDetail, fitNote, stateLabel } from "./model-row-labels";
+import {
+  failureDetail,
+  fitNote,
+  SCALE_LABELS,
+  stateLabel,
+} from "./model-row-labels";
 import { ModelMark } from "./ModelMarks";
 import { ModelFailureMessage, ModelFailureToggle } from "./model-failure-parts";
 import { rowFocusRingSx } from "./model-row-styles";
 import { useRowAnnouncement } from "./use-row-announcement";
 import { ModelProgressRing } from "./ModelProgressRing";
-import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
+import { ModelScale } from "./ModelScale";
+import {
+  ACTION_PILL_MIN_WIDTH,
+  ACTION_SLOT_WIDTH,
+  catalogueGridTemplate,
+  COMPARISON_BREAKPOINT,
+  CONTROLS_GAP,
+  ROW_COLUMN_GAP,
+  ROW_MARK_SIZE,
+  ROW_PADDING_LEFT,
+  ROW_PADDING_RIGHT,
+  SCALE_GAP,
+  SIZE_SLOT_WIDTH,
+  STATE_SLOT_WIDTH,
+} from "./model-row-styles";
 
 /**
  * The row draws two facts around the name and one control column: a card tall
@@ -43,7 +62,6 @@ import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
  * 713 px row with a 28 x 28 mark inset 15, a name at 58, a 30 px action pill
  * inset 16, and a corner curve of 21.
  */
-const ROW_MARK_SIZE = 28;
 const ROW_HEIGHT = 62;
 const ROW_RADIUS = 21;
 /** The board's 13 px name cap height, which is 18 px of type. */
@@ -55,58 +73,6 @@ const ACTION_HEIGHT = 30;
  * The state or size column. It holds the longest state the row prints,
  * "Downloading...", so no state word is cut short and the size keeps the same
  * x on every row.
- */
-const SIZE_SLOT_WIDTH = 85;
-const STATE_SLOT_WIDTH = 140;
-const CONTROLS_GAP = 9;
-/** A pill's floor, and the width a row reserves while it has no action. */
-const ACTION_PILL_MIN_WIDTH = 75;
-const ACTION_SLOT_WIDTH = 75;
-/** The state slot, its gap and the action, so one right edge runs down the list. */
-const CONTROLS_COLUMN_WIDTH =
-  SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_SLOT_WIDTH;
-/** The same column with room to spare, so a longer state word is not cut. */
-const CONTROLS_COLUMN_TRACK = `minmax(${CONTROLS_COLUMN_WIDTH}px, auto)`;
-/**
- * The two scales. Each label is sized to its own word at the caption size and
- * sits 8 px from its bar; the 12 px between the two columns is wider than that,
- * so the pairs stay legible as pairs.
- */
-const SPEED_LABEL_WIDTH = 37;
-const ACCURACY_LABEL_WIDTH = 54;
-const SCALES_GAP = 12;
-const COMPARISON_COLUMN_WIDTH =
-  SPEED_LABEL_WIDTH +
-  SCALE_LABEL_GAP +
-  SCALE_BAR_WIDTH +
-  SCALES_GAP +
-  ACCURACY_LABEL_WIDTH +
-  SCALE_LABEL_GAP +
-  SCALE_BAR_WIDTH;
-/**
- * Every anchor below is a distance from the row's right padding: the action
- * slot, its gap to the state slot, and the 9 px grid gap before the scales.
- */
-const COMPARISON_TRAILING_GAP = 0;
-const ROW_COLUMN_GAP = "9px";
-/**
- * The board insets the mark and the pill 15 px from the row edge. The border
- * carries one of those pixels, so the padding is the remainder.
- */
-const ROW_PADDING_LEFT = "14px";
-const ROW_PADDING_RIGHT = "15px";
-/**
- * The board leaves 15 px between the mark and the name, 6 more than the grid
- * gap, so the mark's track carries the difference.
- */
-const MARK_TRACK_WIDTH = ROW_MARK_SIZE + 6;
-
-/**
- * The keyboard ring for the row's controls, drawn by the select button on the
- * identity block and by each action pill beside it. It keys on the native
- * pseudo-class so a plain button and an MUI Button draw the same ring, and it
- * draws in the chrome accent because the ring sits outside the control, where
- * a filled pill's `currentColor` would be the ink of its own fill.
  */
 /** The pill every row action uses, so the four states cannot drift apart. */
 const actionPillSx = {
@@ -772,25 +738,22 @@ const ModelRowScales = ({ entry }: { entry: LocalModelCatalogueEntry }) => {
   return (
     <Stack
       direction="row"
-      spacing={`${SCALES_GAP}px`}
+      spacing={`${SCALE_GAP}px`}
       sx={{
         alignItems: "center",
         flexShrink: 0,
-        pr: `${COMPARISON_TRAILING_GAP}px`,
         display: "none",
-        "@container (min-width: 660px)": { display: "flex" },
+        [COMPARISON_BREAKPOINT]: { display: "flex" },
       }}
     >
       <ModelScale
-        label={intl.formatMessage({ defaultMessage: "Speed" })}
+        label={intl.formatMessage(SCALE_LABELS.speed)}
         value={entry.speed}
-        labelWidth={SPEED_LABEL_WIDTH}
         description={description}
       />
       <ModelScale
-        label={intl.formatMessage({ defaultMessage: "Accuracy" })}
+        label={intl.formatMessage(SCALE_LABELS.accuracy)}
         value={entry.accuracy}
-        labelWidth={ACCURACY_LABEL_WIDTH}
         description={description}
       />
     </Stack>
@@ -928,12 +891,12 @@ const ModelRowContent = ({
         display: "grid",
         alignItems: "center",
         columnGap: ROW_COLUMN_GAP,
-        gridTemplateColumns: `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${CONTROLS_COLUMN_TRACK}`,
+        gridTemplateColumns: catalogueGridTemplate(compact),
         ...(compact
           ? null
           : {
-              "@container (min-width: 660px)": {
-                gridTemplateColumns: `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH + COMPARISON_TRAILING_GAP}px ${CONTROLS_COLUMN_TRACK}`,
+              [COMPARISON_BREAKPOINT]: {
+                gridTemplateColumns: catalogueGridTemplate(false),
               },
             }),
       }}

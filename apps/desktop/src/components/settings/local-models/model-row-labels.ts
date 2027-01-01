@@ -3,6 +3,16 @@ import type { LocalModelPresentation } from "../../../utils/local-model-presenta
 import type { ModelFit } from "../../../utils/model-recommendation.utils";
 
 /**
+ * The two comparative columns. The header draws these words once; each row
+ * speaks its own value with the same word, so the visible label and the
+ * accessible name cannot disagree.
+ */
+export const SCALE_LABELS = {
+  speed: defineMessage({ defaultMessage: "Speed" }),
+  accuracy: defineMessage({ defaultMessage: "Accuracy" }),
+} as const;
+
+/**
  * The two labels the state table cannot hold, because which one applies depends
  * on whether the runtime itself refused the model.
  */

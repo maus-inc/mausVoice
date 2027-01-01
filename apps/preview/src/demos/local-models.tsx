@@ -242,6 +242,7 @@ const CatalogueSurface = ({ compact = false }: { compact?: boolean }) => {
           devicesLoading={false}
           device="cpu"
           onDeviceChange={noop}
+          compact={false}
           matchCount={entries.length}
           totalCount={LOCAL_MODEL_CATALOGUE.length}
         />
@@ -308,6 +309,7 @@ export const LocalModelCatalogueDemo = () => (
             devicesLoading={false}
             device="gpu:0"
             onDeviceChange={noop}
+            compact={false}
             matchCount={LOCAL_MODEL_CATALOGUE.length}
             totalCount={LOCAL_MODEL_CATALOGUE.length}
           />
