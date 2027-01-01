@@ -14,6 +14,7 @@ import {
   Typography,
 } from "@mui/material";
 import { openExternalUrl } from "../../utils/open-url.utils";
+import { LAYERS } from "../../styles/layers";
 import { isReadOnlyFilesystemInstallError } from "@maus-inc/desktop-utils";
 import { useCallback, useId, useMemo, useState } from "react";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
@@ -354,7 +355,7 @@ export const UpdateDialog = () => {
         maxWidth="sm"
         aria-labelledby={titleId}
         sx={{
-          zIndex: 9999,
+          zIndex: LAYERS.dialogRaised,
           [compactDialogOrShortQuery]: {
             "& .MuiDialog-paper": {
               margin: 1.5,

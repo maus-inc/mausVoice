@@ -17,6 +17,11 @@ import {
   surfaces,
 } from "./styles/palette";
 import { schemePaintVariables } from "./styles/scheme-paint";
+import { LAYERS } from "./styles/layers";
+import {
+  TITLE_BAR_INSET_VAR,
+  titleBarInsetCss,
+} from "./components/root/titleBarGeometry";
 import { premiumSurface } from "./styles/shadows";
 import {
   THEME_ANIMATE_ATTRIBUTE,
@@ -544,5 +549,85 @@ describe("palette variable consumers", () => {
     )) {
       expect(styles, variable).toContain(`"${variable}":`);
     }
+  });
+});
+
+describe("overlay layering", () => {
+  const ladder = [
+    LAYERS.tipToaster,
+    LAYERS.modal,
+    LAYERS.dialogRaised,
+    LAYERS.popover,
+    LAYERS.windowChrome,
+  ];
+
+  it("orders the ladder so a raised dialog sits under every transient surface", () => {
+    expect(ladder).toEqual([...ladder].sort((a, b) => a - b));
+    expect(new Set(ladder).size).toBe(ladder.length);
+    // The bar is not on the ladder. It keeps its own low layer and the dialog
+    // surface is inset below it, so a menu opened from the bar paints over the
+    // bar the way it always has.
+    expect(theme.zIndex.snackbar).toBeGreaterThan(LAYERS.popover);
+    expect(theme.zIndex.tooltip).toBeGreaterThan(LAYERS.popover);
+    expect(theme.zIndex.modal).toBe(LAYERS.modal);
+  });
+
+  it("carries every rung into the theme", () => {
+    for (const [name, value] of Object.entries(LAYERS)) {
+      expect(theme.zIndex[name as keyof typeof LAYERS], name).toBe(value);
+    }
+  });
+
+  it("starts the dialog backdrop under the title bar and keeps its clicks", () => {
+    expect(titleBarInsetCss).toBe(`var(${TITLE_BAR_INSET_VAR}, 0px)`);
+    expect(theme.components?.MuiDialog?.styleOverrides?.backdrop).toEqual({
+      top: titleBarInsetCss,
+      pointerEvents: "auto",
+    });
+  });
+
+  it("stops the modal surface taking the bar's clicks", () => {
+    const overrides = theme.components?.MuiDialog?.styleOverrides;
+    expect(overrides?.root).toEqual({ pointerEvents: "none" });
+    const container = overrides?.container as { pointerEvents?: string };
+    expect(container.pointerEvents).toBe("none");
+    const paper = overrides?.paper as (args: {
+      theme: typeof theme;
+    }) => Record<string, unknown>;
+    expect(paper({ theme }).pointerEvents).toBe("auto");
+  });
+
+  it("keeps a fullScreen dialog out of the chrome band", () => {
+    const container = theme.components?.MuiDialog?.styleOverrides
+      ?.container as {
+      variants?: {
+        props?: { fullScreen?: boolean };
+        style?: Record<string, unknown>;
+      }[];
+    };
+    expect(container.variants).toEqual([
+      { props: { fullScreen: true }, style: { paddingTop: titleBarInsetCss } },
+    ]);
+  });
+
+  it("caps a centred paper under the bar and lets a fullScreen one fill the container", () => {
+    const paper = theme.components?.MuiDialog?.styleOverrides?.paper as (args: {
+      theme: typeof theme;
+    }) => Record<string, unknown>;
+    const style = paper({ theme });
+    expect(style.maxHeight).toBe(`calc(100% - 64px - ${titleBarInsetCss})`);
+    expect(style["&.MuiDialog-paperFullScreen"]).toEqual({ maxHeight: "none" });
+  });
+
+  it("lifts popovers above the bar so a menu opened from it is never clipped", () => {
+    expect(theme.components?.MuiPopover?.styleOverrides?.root).toEqual({
+      zIndex: LAYERS.popover,
+    });
+  });
+
+  it("lifts an autocomplete popper above the bar, where MUI pins it to the modal rung", () => {
+    expect(theme.components?.MuiAutocomplete?.styleOverrides?.popper).toEqual({
+      zIndex: LAYERS.popover,
+    });
   });
 });

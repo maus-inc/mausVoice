@@ -16,6 +16,7 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { openExternalUrl } from "../../utils/open-url.utils";
 import { formatMediumDate } from "../../utils/format.utils";
+import { LAYERS } from "../../styles/layers";
 import { GITHUB_RELEASES_PAGE_URL } from "@maus-inc/desktop-utils";
 import { useCallback, useEffect, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
@@ -300,7 +301,7 @@ export const ChangelogDialog = ({
       maxWidth="sm"
       fullWidth
       fullScreen={fullScreen}
-      sx={{ zIndex: 10000 }}
+      sx={{ zIndex: LAYERS.dialogRaised }}
     >
       <DialogTitle>
         <FormattedMessage defaultMessage="What's new" />

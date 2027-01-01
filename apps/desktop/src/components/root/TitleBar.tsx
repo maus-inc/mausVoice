@@ -28,6 +28,7 @@ import {
   MAC_TRAFFIC_LIGHT_INSET,
   MIN_DRAG_REGION_WIDTH,
   TITLE_BAR_HEIGHT,
+  TITLE_BAR_INSET_VAR,
   titleBarChrome,
   type TitleBarChrome,
 } from "./titleBarGeometry";
@@ -36,7 +37,7 @@ import {
   useMaximizeHitRect,
   useNativeMaximizeButton,
 } from "./useNativeCaptionButton";
-import { useWindowDrag } from "./useWindowDrag";
+import { type TitleBarDragHandlers, useWindowDrag } from "./useWindowDrag";
 import { WindowResizeHandles } from "./WindowResizeHandles";
 
 type WindowSize = { width: number; height: number };
@@ -109,8 +110,19 @@ const shouldIgnoreMeasuredMaximized = (
 const toLogicalWidth = (physicalWidth: number, scale: number): number =>
   physicalWidth / (scale || 1);
 
-const resolveTitleBarPlatform = (): Platform =>
-  isTauriRuntime() ? getPlatform() : "unknown";
+/**
+ * The plugin reports the platform from a compile-time constant that a browser
+ * does not have, so the read is guarded rather than gated on the Tauri runtime
+ * probe. The preview substitutes the plugin, which lets it render any
+ * platform's chrome instead of falling back to the default one.
+ */
+const resolveTitleBarPlatform = (): Platform => {
+  try {
+    return getPlatform();
+  } catch {
+    return "unknown";
+  }
+};
 
 /**
  * Releases a Tauri event listener whether cleanup ran before or after the
@@ -735,9 +747,82 @@ const leftClusterSx = (
     pointerEvents: "none",
   }) as const;
 
+/**
+ * Publishes the bar's height to overlays that live in a portal under
+ * `document.body`, where the React tree cannot reach them.
+ *
+ * The dialog backdrop reads the property through `titleBarInsetCss`, so it
+ * starts under the bar instead of dimming it. Cleanup runs on unmount so a
+ * route without a bar leaves the overlay covering the whole window.
+ */
+const usePublishTitleBarInset = () => {
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(TITLE_BAR_INSET_VAR, `${TITLE_BAR_HEIGHT}px`);
+    return () => {
+      root.style.removeProperty(TITLE_BAR_INSET_VAR);
+    };
+  }, []);
+};
+
+/**
+ * The two layers the OS draws into the bar: the full-bleed drag region and the
+ * space reserved for the macOS traffic lights. Both must paint under the
+ * clusters so the controls stay clickable, which is why they share a component
+ * rather than sitting inline in the bar.
+ */
+const NativeChromeLayers = ({
+  chrome,
+  drag,
+}: {
+  chrome: TitleBarChrome;
+  drag: TitleBarDragHandlers;
+}) => (
+  <>
+    {chrome.dragRegion ? (
+      /*
+        Full-bleed drag region. Mouse events are stopped from bubbling to
+        Tauri's document-level `drag.js` listener so stationary clicks do not
+        unmaximize the window and double-clicks do not fire both
+        `internal_toggle_maximize` and `toggleMax`.
+      */
+      <Box
+        data-tauri-drag-region
+        onMouseDown={drag.onMouseDown}
+        onMouseUp={drag.onMouseUp}
+        onDoubleClick={drag.onDoubleClick}
+        sx={{
+          position: "absolute",
+          inset: 0,
+          zIndex: 0,
+        }}
+      />
+    ) : null}
+
+    {chrome.reserveTrafficLights ? (
+      /*
+        The traffic lights are the OS's own: macOS draws them over this band of
+        the bar, so the renderer reserves the space and starts its own controls
+        after it. A spacer rather than bar padding keeps the inset in one place,
+        next to the `trafficLightPosition` it mirrors.
+      */
+      <Box
+        aria-hidden="true"
+        sx={{
+          width: `${MAC_TRAFFIC_LIGHT_INSET}px`,
+          flexShrink: 0,
+          position: "relative",
+          zIndex: 1,
+        }}
+      />
+    ) : null}
+  </>
+);
+
 export const TitleBar = () => {
   const dark = useIsDarkMode();
   const intl = useIntl();
+  usePublishTitleBarInset();
   const platform = resolveTitleBarPlatform();
   // One answer for every piece of window chrome, so the bar, the resize grips
   // and the density thresholds can never disagree about who owns the frame.
@@ -796,43 +881,14 @@ export const TitleBar = () => {
         ref={containerRef}
         sx={titleBarSx(dark, chrome, compact)}
       >
-        {chrome.dragRegion ? (
-          /*
-            Full-bleed drag region. Mouse events are stopped from bubbling to
-            Tauri's document-level `drag.js` listener so stationary clicks do not
-            unmaximize the window and double-clicks do not fire both
-            `internal_toggle_maximize` and `toggleMax`.
-          */
-          <Box
-            data-tauri-drag-region
-            onMouseDown={onDragRegionMouseDown}
-            onMouseUp={onDragRegionMouseUp}
-            onDoubleClick={onDragRegionDoubleClick}
-            sx={{
-              position: "absolute",
-              inset: 0,
-              zIndex: 0,
-            }}
-          />
-        ) : null}
-
-        {chrome.reserveTrafficLights ? (
-          /*
-            The traffic lights are the OS's own: macOS draws them over this band
-            of the bar, so the renderer reserves the space and starts its own
-            controls after it. A spacer rather than bar padding keeps the inset
-            in one place, next to the `trafficLightPosition` it mirrors.
-          */
-          <Box
-            aria-hidden="true"
-            sx={{
-              width: `${MAC_TRAFFIC_LIGHT_INSET}px`,
-              flexShrink: 0,
-              position: "relative",
-              zIndex: 1,
-            }}
-          />
-        ) : null}
+        <NativeChromeLayers
+          chrome={chrome}
+          drag={{
+            onMouseDown: onDragRegionMouseDown,
+            onMouseUp: onDragRegionMouseUp,
+            onDoubleClick: onDragRegionDoubleClick,
+          }}
+        />
 
         <Stack
           direction="row"

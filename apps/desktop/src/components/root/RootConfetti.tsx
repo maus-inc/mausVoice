@@ -2,6 +2,7 @@ import { useReducedMotion } from "framer-motion";
 import Confetti from "react-confetti";
 import { useEffectDebounced, useWindowSize } from "../../hooks/helper.hooks";
 import { produceAppState, useAppStore } from "../../store";
+import { LAYERS } from "../../styles/layers";
 
 export const RootConfetti = () => {
   const { width, height } = useWindowSize();
@@ -32,7 +33,7 @@ export const RootConfetti = () => {
         left: 0,
         width: "100%",
         height: "100%",
-        zIndex: 9999,
+        zIndex: LAYERS.celebration,
         pointerEvents: "none",
       }}
     >

@@ -7,7 +7,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { CHROME_MENU_Z_INDEX } from "./chromeMenu";
+import { LAYERS } from "../../styles/layers";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenuSurface";
 import {
   DEFAULT_CONTEXT_MENU_LABEL,
@@ -382,7 +382,7 @@ export const useContextMenu = (): UseContextMenuReturn => {
           position: "fixed",
           left: state.position.left,
           top: state.position.top,
-          zIndex: CHROME_MENU_Z_INDEX,
+          zIndex: LAYERS.popover,
         }}
       >
         <ContextMenu items={wrappedItems} ariaLabel={state.ariaLabel} />

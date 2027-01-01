@@ -3,12 +3,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
-import { ContextMenu, buildContextMenuPaperSx } from "./ContextMenuSurface";
-import {
-  CHROME_MENU_FOCUS_RING,
-  CHROME_MENU_RADIUS,
-  CHROME_MENU_Z_INDEX,
-} from "./chromeMenu";
+import { ContextMenu } from "./ContextMenuSurface";
+import { CHROME_MENU_RADIUS } from "./chromeMenu";
+import { LAYERS } from "../../styles/layers";
 import { theme } from "../../theme";
 
 import { emittedBorderRadius } from "../../../test/helpers/css-cascade";
@@ -149,25 +146,24 @@ it("takes its corner from the shared menu radius, not the shape scale", () => {
   }
 });
 
-it("stacks the menu in the modal band and rings its focus on the paper", () => {
-  // The wrapper that positions the menu is a different component from this one
-  // and used to repeat the number, so the two could disagree and the paper
-  // would paint behind its own anchor. Asserting the built rule against the
-  // shared constant is what keeps them together.
-  const built = buildContextMenuPaperSx() as unknown as (
-    t: typeof theme,
-  ) => Record<string, unknown>;
-  const paper = built(theme) as {
-    zIndex?: unknown;
-    "&:focus-visible"?: { outline?: unknown; outlineColor?: unknown };
-  };
-  expect(paper.zIndex).toBe(CHROME_MENU_Z_INDEX);
-  expect(CHROME_MENU_Z_INDEX).toBeGreaterThan(theme.zIndex.modal);
-  expect(CHROME_MENU_Z_INDEX).toBeLessThan(theme.zIndex.snackbar);
-  expect(paper["&:focus-visible"]?.outline).toBe(
-    `${CHROME_MENU_FOCUS_RING} solid`,
-  );
-  // A focus ring on a menu paper is an outline rather than a shadow because the
-  // paper clips its children; a shadow ring would be cut off by that clip.
-  expect(paper["&:focus-visible"]?.outlineColor).toBe("primary.main");
+it("stacks the rendered menu in the popover band, above modals and below toasts", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <ContextMenu items={[{ label: "Delete", onClick: vi.fn() }]} />,
+      ),
+    );
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    // Read the band from the rendered menu: asserting the token against itself
+    // would still pass if the component stopped using it.
+    expect(getComputedStyle(menu).zIndex).toBe(String(LAYERS.popover));
+    expect(LAYERS.popover).toBeGreaterThan(theme.zIndex.modal);
+    expect(LAYERS.popover).toBeLessThan(theme.zIndex.snackbar);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
 });

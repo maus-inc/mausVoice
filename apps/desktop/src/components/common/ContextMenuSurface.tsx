@@ -9,12 +9,10 @@ import {
   type Theme,
 } from "@mui/material";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
+import { LAYERS } from "../../styles/layers";
 import { hairline, premiumSurface } from "../../styles/shadows";
-import {
-  CHROME_MENU_FOCUS_RING,
-  CHROME_MENU_RADIUS,
-  CHROME_MENU_Z_INDEX,
-} from "./chromeMenu";
+import { CHROME_MENU_RADIUS } from "./chromeMenu";
 import {
   DEFAULT_CONTEXT_MENU_LABEL,
   ITEM_HEIGHT,
@@ -121,41 +119,6 @@ const resolveMenuKeyNavigation = (
   }
 };
 
-/**
- * The context menu's paper.
- *
- * The corner comes from `CHROME_MENU_RADIUS`, the same rung the other menus use,
- * so the paper agrees with the rows inside it. A bare number here is read as a
- * multiple of the shape token, which is how `borderRadius: 1.5` produced a 21px
- * paper around 14px rows.
- */
-export const buildContextMenuPaperSx = (): SxProps<Theme> => (theme) => ({
-  position: "fixed",
-  zIndex: CHROME_MENU_Z_INDEX,
-  minWidth: `min(${MENU_MIN_WIDTH}px, calc(100vw - 24px))`,
-  maxWidth: "calc(100vw - 24px)",
-  maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100dvh - 24px))`,
-  overflowY: "auto",
-  py: 0.5,
-  borderRadius: CHROME_MENU_RADIUS,
-  boxShadow: premiumSurface.light.hover,
-  border: hairline.light(),
-  backgroundColor: "background.paper",
-  outline: "none",
-  '&[data-keyboard-navigation="true"] [role="menuitem"]:hover:not(.Mui-selected)':
-    {
-      backgroundColor: "transparent",
-    },
-  "&:focus-visible": {
-    outline: `${CHROME_MENU_FOCUS_RING} solid`,
-    outlineColor: "primary.main",
-  },
-  ...theme.applyStyles("dark", {
-    boxShadow: premiumSurface.dark.hover,
-    border: hairline.dark(),
-  }),
-});
-
 export const ContextMenu = ({
   items,
   ariaLabel = DEFAULT_CONTEXT_MENU_LABEL,
@@ -236,7 +199,35 @@ export const ContextMenu = ({
         activeIndex >= 0 ? `context-menu-item-${activeIndex}` : undefined
       }
       onKeyDown={handleKeyDown}
-      sx={[buildContextMenuPaperSx(), ...(Array.isArray(sx) ? sx : [sx])]}
+      sx={[
+        (theme) => ({
+          position: "fixed",
+          zIndex: LAYERS.popover,
+          minWidth: `min(${MENU_MIN_WIDTH}px, calc(100vw - 24px))`,
+          maxWidth: "calc(100vw - 24px)",
+          maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100dvh - 24px))`,
+          overflowY: "auto",
+          py: 0.5,
+          borderRadius: CHROME_MENU_RADIUS,
+          boxShadow: premiumSurface.light.hover,
+          border: hairline.light(),
+          backgroundColor: "background.paper",
+          outline: "none",
+          '&[data-keyboard-navigation="true"] [role="menuitem"]:hover:not(.Mui-selected)':
+            {
+              backgroundColor: "transparent",
+            },
+          "&:focus-visible": {
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+            outlineColor: "primary.main",
+          },
+          ...theme.applyStyles("dark", {
+            boxShadow: premiumSurface.dark.hover,
+            border: hairline.dark(),
+          }),
+        }),
+        ...(Array.isArray(sx) ? sx : [sx]),
+      ]}
     >
       {items.map((item, index) => {
         if (item.kind === "divider") {
