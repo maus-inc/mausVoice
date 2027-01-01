@@ -642,14 +642,29 @@ fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 }
 
 /// The entry a write replaces. A symlink is followed to the file it names so the
-/// link survives the rename, and a dangling link or a missing path is written
-/// where the caller asked.
+/// link survives the rename, and a missing path is written where the caller
+/// asked.
+///
+/// A dangling link has no canonical path, so the link itself is read and a
+/// relative target is resolved against the link's directory. Writing to the link
+/// path instead would replace the link with a regular file, which is how a
+/// dotfiles checkout loses the link it manages.
 fn resolve_write_target(path: &Path) -> PathBuf {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-        }
+        Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(path)
+            .or_else(|_| fs::read_link(path).map(|target| resolve_link_target(path, &target)))
+            .unwrap_or_else(|_| path.to_path_buf()),
         _ => path.to_path_buf(),
+    }
+}
+
+fn resolve_link_target(link: &Path, target: &Path) -> PathBuf {
+    if target.is_absolute() {
+        return target.to_path_buf();
+    }
+    match link.parent() {
+        Some(parent) => parent.join(target),
+        None => target.to_path_buf(),
     }
 }
 
@@ -1286,6 +1301,26 @@ mod compositor_config_tests {
             leftovers.is_empty(),
             "a temp file was left behind: {leftovers:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_keeps_the_link_and_creates_its_target() {
+        let root = ScratchDir::new();
+        let real = root.path().join("real-config");
+        let link = root.path().join("linked-config");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        write_atomically(&link, b"new").unwrap();
+
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "a managed link must survive the write"
+        );
+        assert_eq!(fs::read(&real).unwrap(), b"new");
     }
 
     #[cfg(unix)]
