@@ -36,6 +36,19 @@ const STATE_LABEL: Partial<
   ready: defineMessage({ defaultMessage: "Downloaded" }),
 };
 
+/**
+ * The word a live region speaks. A pending row prints no label, because the
+ * pill beside it already says Starting, but a region has no pill, so it needs
+ * the word.
+ */
+const PENDING_ANNOUNCEMENT = defineMessage({ defaultMessage: "Starting" });
+
+export const announcementLabel = (
+  presentation: LocalModelPresentation,
+): MessageDescriptor | null =>
+  stateLabel(presentation) ??
+  (presentation.kind === "pending" ? PENDING_ANNOUNCEMENT : null);
+
 export const stateLabel = (
   presentation: LocalModelPresentation,
 ): MessageDescriptor | null => {

@@ -698,7 +698,7 @@ const rowFrameSx = (emphasised: boolean, compact: boolean) => (t: Theme) => ({
 });
 
 /**
- * The two comparative columns. They drop out under a 700 px container, because
+ * The two comparative columns. They drop out under a 660 px container, because
  * a squeezed scale reads as a shorter bar rather than a smaller row.
  */
 const ModelRowScales = ({ entry }: { entry: LocalModelCatalogueEntry }) => {

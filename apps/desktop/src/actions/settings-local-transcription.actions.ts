@@ -422,6 +422,11 @@ export const downloadLocalTranscriptionModel = async (
   settledWhileCancelling.delete(model);
   const ownsAttempt = (): boolean =>
     activeDownloadAttempts.get(model) === attempt;
+  // A cancel ended this attempt's ownership, so its outcome waits for the
+  // cancel to decide whether to apply it.
+  const parkSettled = (settled: SettledTransfer): void => {
+    settledWhileCancelling.set(model, { attempt, settled });
+  };
 
   try {
     const finalStatus = await sidecarManager.downloadModel({
@@ -438,10 +443,7 @@ export const downloadLocalTranscriptionModel = async (
     });
 
     if (!ownsAttempt()) {
-      settledWhileCancelling.set(model, {
-        attempt,
-        settled: settledTransfer(finalStatus),
-      });
+      parkSettled(settledTransfer(finalStatus));
       return;
     }
 
@@ -454,10 +456,7 @@ export const downloadLocalTranscriptionModel = async (
     }
   } catch (error) {
     if (!ownsAttempt()) {
-      settledWhileCancelling.set(model, {
-        attempt,
-        settled: { outcome: "failed", message: toErrorMessage(error) },
-      });
+      parkSettled({ outcome: "failed", message: toErrorMessage(error) });
       return;
     }
     const current =

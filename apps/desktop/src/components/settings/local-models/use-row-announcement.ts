@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { IntlShape } from "react-intl";
 import type { LocalModelPresentation } from "../../../utils/local-model-presentation";
-import { stateLabel } from "./model-row-labels";
+import { announcementLabel } from "./model-row-labels";
 
 /**
  * What a screen reader hears while a row works and when the work lands.
@@ -23,7 +23,7 @@ export const useRowAnnouncement = (
       ? (presentation.progress?.percent ?? null)
       : null;
   const bucket = percent == null ? null : Math.round(percent / 10) * 10;
-  const label = stateLabel(presentation);
+  const label = announcementLabel(presentation);
   const word = label ? intl.formatMessage(label) : null;
 
   useEffect(() => {

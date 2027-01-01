@@ -61,6 +61,7 @@ export const ModelFailureMessage = ({
           id={id}
           component="pre"
           variant="caption"
+          tabIndex={0}
           sx={{
             m: 0,
             maxHeight: 120,
@@ -68,6 +69,11 @@ export const ModelFailureMessage = ({
             whiteSpace: "pre-wrap",
             overflowWrap: "anywhere",
             color: "text.secondary",
+            "&:focus-visible": {
+              outline: "2px solid",
+              outlineColor: "primary.main",
+              outlineOffset: 2,
+            },
           }}
         >
           {message}

@@ -24,7 +24,7 @@ One searchable list of every local transcription model. Each row states what the
 | Control column      | 169 px minimum: 85 px size slot, 9 px gap, 75 px action slot holding a 75 x 30 pill, the last pill ending 16 px from the row edge. The column grows with a longer state word, up to a 132 px slot, and the name column gives up the difference |
 | Pill actions        | `borderRadius: 999`, 12.5 px 600 label, 30 px tall, filled for the state's one action                                                                                                                                                          |
 
-The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. The control column is a minimum rather than a maximum: a translated state word longer than the 85 px slot, German's "Wird heruntergeladen..." at 129 px being the longest, widens the column so the pill keeps its 75 px, and the name column gives up that width instead. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 700 px, which is what keeps a narrow onboarding card readable.
+The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. The control column is a minimum rather than a maximum: a translated state word longer than the 85 px slot, German's "Wird heruntergeladen..." at 129 px being the longest, widens the column so the pill keeps its 75 px, and the name column gives up that width instead. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 660 px, which is what keeps a narrow onboarding card readable.
 
 ## Motion
 
@@ -49,7 +49,7 @@ A row is a button only when the model can become active. Its download, pause, re
 
 ## Accessibility
 
-The select control is a native `button` labelled "Use {model}". Icon-only marks are `aria-hidden`. Each comparative column is `role="img"` labelled "{label}: {value} of 6. {description}", and the description says the ranking is not a benchmark. The progress ring is decoration and `aria-hidden`. The transfer pill around it carries `role="progressbar"` with `aria-valuenow` and `aria-valuetext`, and its label names the model and the state. Every row action carries an accessible name that includes the model. Failure detail opens from a button with `aria-expanded` and `aria-controls`.
+The select control is a native `button` labelled "Use {model}". Icon-only marks are `aria-hidden`. Each comparative column is `role="img"` labelled "{label}: {value} of 6. {description}", and the description says the ranking is not a benchmark. The progress ring is decoration and `aria-hidden`. The transfer pill around it is a `button` whose accessible name carries the model, the state and the reported percentage, so a screen reader reads the same number the ring draws, and the row's live region announces each change. Every row action carries an accessible name that includes the model. Failure detail opens from a button with `aria-expanded` and `aria-controls`.
 
 ## Live-spec mapping
 
