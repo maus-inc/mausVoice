@@ -66,6 +66,25 @@ shell props that existed only for Home, `titleSx` and `subtitleMeasure`, are
 removed with it. The Home-only consequences are kept, struck through, because
 they explain the rules that were built for it and that other callers inherit.
 
+### Correction, 2026-12-29: Home's header is pinned by a band of its own
+
+Issue #590 reported Home's header treatment as clipped. Home still does not
+adopt this pane, and the withdrawal above still holds: its greeting does not
+shrink. What changed is that Home no longer scrolls its header away either.
+`DashboardEntryLayout` takes an optional `header` and pins it as a full-height
+sticky band inside the scroller the layout already owns, with the grained edge
+under it. `HeaderBandEdge` owns that treatment for both callers, so there is
+one surface, one ramp and one grain tile rather than a Home copy.
+`docs/decisions/home-header-band-shares-the-grain-edge.md` carries the
+decision, the rejected alternative of moving Home onto this pane, and the two
+values `useHeaderBandEdge` writes where the collapsing engine otherwise would.
+
+Two statements above are revised here. "Home no longer has the band, so that
+case cannot arise" described the pane's collapsed line height, and it still
+holds, because the Home band does not shrink. The claim that Home's header
+scrolls in `main` by the owner's choice no longer holds, because the band pins
+it inside the entry layout's scroller.
+
 ## Context
 
 The Dictionary, History, Styles and Apps pages have a caption title that
@@ -188,15 +207,16 @@ would have to reproduce.
   truncated: headings wrap everywhere else in the app, and a page name that
   fills the 800px minimum window is the only case. The review finding that
   first named this limit was about the Home greeting with a long first name,
-  and Home no longer has the band, so that case cannot arise.
+  and Home's band does not shrink, so that case cannot arise.
 - Help is the last page that scrolled in `main`, and it adopts the shell
   too. Its heading and description move into the band, the tip cards run
   under it in the same `sm` column, and the pane is the page's one scroller,
   which is what `DESIGN.md` asks of a route. The page's test used to pin
   "no nested scroll wrapper"; what it guarded against is a second scrollbar,
   and it now pins that instead: the pane is the only scroll container and
-  `main` has nothing left to scroll. Home is the one dashboard route with a
-  page header that still scrolls in `main`, by the owner's choice. Chats has
+  `main` has nothing left to scroll. Home is the one dashboard route whose
+  header is pinned by a band of its own inside the entry layout's scroller
+  rather than by this pane, as the correction below records. Chats has
   no caption header to collapse: it is a conversation list beside a
   conversation, and its only headings are a small label and the empty
   state's greeting.
