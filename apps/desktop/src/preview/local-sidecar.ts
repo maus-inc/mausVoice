@@ -44,6 +44,15 @@ const status = (
   validationError: null,
 });
 
+const SNAPSHOT_STATUS: Record<
+  SeededState["kind"],
+  LocalSidecarDownloadSnapshot["status"]
+> = {
+  installed: "completed",
+  downloading: "running",
+  paused: "paused",
+};
+
 const snapshot = (
   model: LocalWhisperModel,
   state: SeededState,
@@ -52,12 +61,7 @@ const snapshot = (
   return {
     jobId: `preview-${model}`,
     model,
-    status:
-      state.kind === "paused"
-        ? "paused"
-        : state.kind === "installed"
-          ? "completed"
-          : "running",
+    status: SNAPSHOT_STATUS[state.kind],
     bytesDownloaded: Math.round(localModelFileBytes(model) * progress),
     totalBytes: localModelFileBytes(model),
     progress,
