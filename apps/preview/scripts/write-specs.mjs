@@ -120,7 +120,7 @@ const SPECS = [
     "local-model-catalogue",
     `# Local model catalogue (\`local-model-catalogue\`)
 
-- Status: **recreated**. The real \`LocalModelManager\`, header, row, scale and progress ring, bound to a preview store.
+- Status: **recreated**. The real header, row, scale and progress ring driven by fixtures. \`LocalModelManager\` reads the store and the sidecar, so it cannot mount in the preview, and the pieces it composes are the pieces a reviewer needs.
 - Source of truth: \`${D}/components/settings/local-models/LocalModelManager.tsx\`, \`ModelCatalogueHeader.tsx\`, \`ModelRow.tsx\`, \`ModelScale.tsx\`, \`ModelProgressRing.tsx\`, \`ModelMarks.tsx\`, \`model-catalogue.ts\`.
 - Used in: \`${D}/components/settings/AITranscriptionConfiguration.tsx\` (settings and onboarding), \`${D}/components/onboarding/ChooseTranscriptionForm.tsx\`.
 
@@ -142,10 +142,10 @@ One searchable list of every local transcription model. Each row states what the
 | Control column | 169 px minimum: 85 px size slot, 9 px gap, 75 px action slot holding a 75 x 30 pill, the last pill ending 16 px from the row edge. The column grows with a longer state word, up to a 132 px slot, and the name column gives up the difference |
 | Pill actions | \`borderRadius: 999\`, 12.5 px 600 label, 30 px tall, filled for the state's one action |
 
-The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. The control column is a minimum rather than a maximum: a translated state word longer than the 85 px slot, German's "Wird heruntergeladen..." at 129 px being the longest, widens the column so the pill keeps its 75 px, and the name column gives up that width instead. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 660 px, which is what keeps a narrow onboarding card readable.
+The identity, comparative and control columns keep fixed widths so a size, a bar and a button sit at the same x on every row, and a row with no action yet reserves the pill's 75 px so the columns do not shift while the sidecar reports. The control column is a minimum rather than a maximum: a translated state word longer than the 85 px slot, German's "Wird heruntergeladen..." at 129 px being the longest, widens the column so the pill keeps its 75 px, and the name column gives up that width instead. Labels are right-aligned inside their slots, so a longer translation grows leftwards and the bars stay put. The comparative columns are hidden by a container query below 700 px, which is what keeps a narrow onboarding card readable.
 
 ## Motion
-Rows crossfade their border on selection through \`cssTransition\`. The progress ring draws its arc from \`strokeDasharray\` and spins only while the backend has not reported a fraction; the global reduced-motion rule freezes that spin and the percentage text carries the reading.
+Rows fade their fill on hover through \`cssTransition("background-color")\`, and the selected outline snaps rather than animating. The progress ring draws its arc from \`strokeDasharray\` and never moves: an unreported fraction draws an empty track, and the pill beside it writes the reading.
 
 ## States
 | State | Identity | Control |
@@ -153,18 +153,18 @@ Rows crossfade their border on selection through \`cssTransition\`. The progress
 | not installed | name, description, acceleration · runtime · languages | size, Download |
 | downloading | status "Downloading...", bytes in place of the facts | ring with percent, Pause, Cancel |
 | paused | status "Paused" in warning ink, bytes | ring in warning ink, Resume, Cancel |
-| verifying | status "Checking the download...", facts | indeterminate ring |
+| verifying | status "Verifying", facts | empty ring until a fraction arrives |
 | ready, selected | check after the name, outline on the row | size, Delete |
 | ready, installed | status "Downloaded" | size, Delete |
-| unchecked | status "Not checked yet." | size, Delete |
-| download failed | status "Download failed" in error ink, inline Details | size, Retry |
+| unchecked | status "Unchecked" | size, Delete |
+| download failed | status "Failed" in error ink, inline Details | size, Retry |
 | check failed | fit warning after the name, failure sentence, inline Details | size, Delete, or Download again when the runtime is present |
 | empty search | "No models match" with a Clear search action | None |
 
 A row is a button only when the model can become active. Its download, pause, resume, cancel and delete actions are siblings of that button, so using them never selects the model.
 
 ## Accessibility
-The select control is a native \`button\` labelled "Use {model}". Icon-only marks are \`aria-hidden\`. Each comparative column is \`role="img"\` labelled "{label}: {value} of 6. {description}", and the description says the ranking is not a benchmark. The progress ring is \`role="progressbar"\` with \`aria-valuenow\` and an \`aria-valuetext\` of the percentage. Every row action carries an accessible name that includes the model. Failure detail opens from a button with \`aria-expanded\` and \`aria-controls\`.
+The select control is a native \`button\` labelled "Use {model}". Icon-only marks are \`aria-hidden\`. Each comparative column is \`role="img"\` labelled "{label}: {value} of 6. {description}", and the description says the ranking is not a benchmark. The progress ring is decoration and \`aria-hidden\`. The transfer pill around it carries \`role="progressbar"\` with \`aria-valuenow\` and \`aria-valuetext\`, and its label names the model and the state. Every row action carries an accessible name that includes the model. Failure detail opens from a button with \`aria-expanded\` and \`aria-controls\`.
 
 ## Live-spec mapping
 Row radius is a local constant because it is the board's 21, wider than the shared theme's 14, and the row gap is patch-only because it comes from the list's stack. The dialog width and every column width are local to this surface, so the row lands on the board's own measurements. The six scale steps are patch-only by design: the ranking comes from each model's documented strengths, so the scale is documentation rather than a measurement.

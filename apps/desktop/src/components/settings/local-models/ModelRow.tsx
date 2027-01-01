@@ -2,7 +2,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Collapse,
   Menu,
   MenuItem,
   Stack,
@@ -11,14 +10,8 @@ import {
   type Theme,
 } from "@mui/material";
 import { Check, Crown, Download, Trash2, TriangleAlert } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
-import {
-  defineMessage,
-  FormattedMessage,
-  useIntl,
-  type IntlShape,
-  type MessageDescriptor,
-} from "react-intl";
+import { useId, useState } from "react";
+import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import {
   isLocalModelActionable,
   type LocalModelPresentation,
@@ -34,7 +27,11 @@ import {
   formatModelSize,
   type LocalModelCatalogueEntry,
 } from "./model-catalogue";
+import { failureDetail, fitNote, stateLabel } from "./model-row-labels";
 import { ModelMark } from "./ModelMarks";
+import { ModelFailureMessage, ModelFailureToggle } from "./model-failure-parts";
+import { rowFocusRingSx } from "./model-row-styles";
+import { useRowAnnouncement } from "./use-row-announcement";
 import { ModelProgressRing } from "./ModelProgressRing";
 import { ModelScale, SCALE_BAR_WIDTH, SCALE_LABEL_GAP } from "./ModelScale";
 
@@ -110,14 +107,6 @@ const MARK_TRACK_WIDTH = ROW_MARK_SIZE + 6;
  * draws in the chrome accent because the ring sits outside the control, where
  * a filled pill's `currentColor` would be the ink of its own fill.
  */
-const rowFocusRingSx = {
-  "&:focus-visible": {
-    outline: "2px solid",
-    outlineColor: "var(--app-focus-ring)",
-    outlineOffset: 2,
-  },
-} as const;
-
 /** The pill every row action uses, so the four states cannot drift apart. */
 const actionPillSx = {
   ...rowFocusRingSx,
@@ -131,85 +120,6 @@ const actionPillSx = {
   boxShadow: "none",
   "& .MuiButton-startIcon": { mr: 0.75, ml: 0 },
 } as const;
-
-const ModelFailureToggle = ({
-  open,
-  onToggle,
-  id,
-}: {
-  open: boolean;
-  onToggle: () => void;
-  id: string;
-}) => (
-  <Button
-    size="small"
-    variant="text"
-    color="inherit"
-    aria-expanded={open}
-    aria-controls={id}
-    onClick={onToggle}
-    sx={{
-      minWidth: 0,
-      p: 0,
-      ml: 0.5,
-      typography: "caption",
-      // Caption line height is 23.25 px, and a button keeps it, so the
-      // disclosure would stand a third taller than the 13 px text beside it and
-      // grow the 62 px row. Matches the note line's own 1.3.
-      lineHeight: 1.3,
-      minHeight: 0,
-      color: "text.secondary",
-      textDecoration: "underline",
-      textUnderlineOffset: "2px",
-      "&:hover": { bgcolor: "transparent", color: "text.primary" },
-      ...rowFocusRingSx,
-    }}
-  >
-    {open ? (
-      <FormattedMessage defaultMessage="Hide details" />
-    ) : (
-      <FormattedMessage defaultMessage="Details" />
-    )}
-  </Button>
-);
-
-const ModelFailureMessage = ({
-  message,
-  id,
-  open,
-  recovery,
-}: {
-  message: string | null;
-  id: string;
-  open: boolean;
-  recovery: React.ReactNode;
-}) =>
-  message ? (
-    <Collapse in={open}>
-      <Box>
-        <Typography
-          id={id}
-          component="pre"
-          variant="caption"
-          sx={{
-            m: 0,
-            maxHeight: 120,
-            overflow: "auto",
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            color: "text.secondary",
-          }}
-        >
-          {message}
-        </Typography>
-        {recovery}
-      </Box>
-    </Collapse>
-  ) : (
-    // Nothing to disclose, so the recovery stands on its own rather than
-    // waiting behind a Details toggle that has no text to open.
-    <Box>{recovery}</Box>
-  );
 
 /**
  * The failure area under the row. It renders nothing when the failure has no
@@ -251,78 +161,11 @@ const ModelFailureArea = ({
   );
 };
 
-/**
- * The two labels the state table cannot hold, because which one applies depends
- * on whether the runtime itself refused the model.
- */
-const RUNTIME_UNAVAILABLE_LABEL = defineMessage({
-  defaultMessage: "Won't run",
-});
-const CHECK_FAILED_LABEL = defineMessage({ defaultMessage: "Check failed" });
-
-/**
- * The one line that stands where the file size stands: the transfer and install
- * state of a row. A row prints either its size or its state, never both, which
- * is what keeps the right column one width in every state.
- *
- * The words live in one table because two readers print them: the column a
- * sighted user reads and the live region a screen reader hears when the state
- * changes.
- *
- * `pending` has no word on purpose, because the pill beside it already says
- * "Starting" until a fraction arrives.
- */
-const STATE_LABEL: Partial<
-  Record<LocalModelPresentation["kind"], MessageDescriptor>
-> = {
-  unknown: defineMessage({ defaultMessage: "Checking" }),
-  verifying: defineMessage({ defaultMessage: "Verifying" }),
-  downloading: defineMessage({ defaultMessage: "Downloading..." }),
-  paused: defineMessage({ defaultMessage: "Paused" }),
-  deleting: defineMessage({ defaultMessage: "Deleting..." }),
-  "download-failed": defineMessage({ defaultMessage: "Failed" }),
-  unchecked: defineMessage({ defaultMessage: "Unchecked" }),
-  ready: defineMessage({ defaultMessage: "Downloaded" }),
-};
-
-const stateLabel = (
-  presentation: LocalModelPresentation,
-): MessageDescriptor | null => {
-  if (presentation.kind === "validation-failed") {
-    return presentation.runtimeUnavailable
-      ? RUNTIME_UNAVAILABLE_LABEL
-      : CHECK_FAILED_LABEL;
-  }
-  return STATE_LABEL[presentation.kind] ?? null;
-};
-
 const rowStateText = (
   presentation: LocalModelPresentation,
 ): React.ReactNode | null => {
   const label = stateLabel(presentation);
   return label ? <FormattedMessage {...label} /> : null;
-};
-
-/**
- * The sentence a row prints when this machine is a poor fit for the model. It
- * replaces the catalogue blurb in the same line rather than sitting behind a
- * glyph, because it is the one fact that differs between two people reading the
- * same list.
- */
-const FIT_NOTE: Record<"caution" | "discouraged", MessageDescriptor> = {
-  caution: defineMessage({
-    defaultMessage: "May be slow on this device",
-  }),
-  discouraged: defineMessage({
-    defaultMessage: "Too heavy for this device",
-  }),
-};
-
-const fitNote = (fit: ModelFit | null): MessageDescriptor | null => {
-  if (fit?.level === "caution" || fit?.level === "discouraged") {
-    return FIT_NOTE[fit.level];
-  }
-  return null;
 };
 
 const renderDownloadLabel = (
@@ -332,23 +175,6 @@ const renderDownloadLabel = (
     return <FormattedMessage defaultMessage="Retry" />;
   }
   return <FormattedMessage defaultMessage="Download" />;
-};
-
-/**
- * The failure a row carries, whether or not the backend recorded a reason. The
- * recovery lives with it, so a model that will not load with no error text
- * still offers the re-download that can replace it.
- */
-const failureDetail = (
-  presentation: LocalModelPresentation,
-): { message: string | null } | null => {
-  if (presentation.kind === "download-failed") {
-    return { message: presentation.message };
-  }
-  if (presentation.kind === "validation-failed") {
-    return { message: presentation.message };
-  }
-  return null;
 };
 
 export type ModelRowProps = {
@@ -1086,58 +912,6 @@ const ModelRowContent = ({
       />
     </Box>
   );
-};
-
-/**
- * What a screen reader hears while a row works and when the work lands.
- *
- * Progress is bucketed to ten percent steps so a tick does not become a stream
- * of interruptions. A row that has not worked stays silent, because the first
- * status read moves every row from Checking to its stored state at once, and
- * ten announcements in one breath is noise rather than information.
- */
-const useRowAnnouncement = (
-  presentation: LocalModelPresentation,
-  intl: ReturnType<typeof useIntl>,
-): string | null => {
-  const [announcement, setAnnouncement] = useState<string | null>(null);
-  const sawWork = useRef(false);
-  const kind = presentation.kind;
-  const percent =
-    kind === "downloading" || kind === "paused"
-      ? (presentation.progress?.percent ?? null)
-      : null;
-  const bucket = percent == null ? null : Math.round(percent / 10) * 10;
-  const label = stateLabel(presentation);
-  const word = label ? intl.formatMessage(label) : null;
-
-  useEffect(() => {
-    // Verification belongs to the transfer that preceded it, and a delete is
-    // the same kind of short-lived work, so both speak and neither counts as
-    // the row's resting state.
-    const active =
-      kind === "pending" ||
-      kind === "downloading" ||
-      kind === "paused" ||
-      kind === "deleting" ||
-      kind === "verifying";
-    if (active) {
-      sawWork.current = true;
-      setAnnouncement(
-        word && bucket != null
-          ? `${word} ${intl.formatNumber(bucket / 100, { style: "percent" })}`
-          : word,
-      );
-      return;
-    }
-    if (!sawWork.current) {
-      return;
-    }
-    sawWork.current = false;
-    setAnnouncement(word);
-  }, [kind, bucket, word, intl]);
-
-  return announcement;
 };
 
 export const ModelRow = ({

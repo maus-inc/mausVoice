@@ -137,6 +137,8 @@ const seed = ({
   });
 };
 
+let mounted: { container: HTMLDivElement; root: Root } | null = null;
+
 const renderManager = async (): Promise<{
   container: HTMLDivElement;
   root: Root;
@@ -157,7 +159,29 @@ const renderManager = async (): Promise<{
       ),
     );
   });
-  return { container, root };
+  mounted = { container, root };
+  return mounted;
+};
+
+const retire = async (): Promise<void> => {
+  if (!mounted) {
+    return;
+  }
+  const retired = mounted;
+  mounted = null;
+  await act(async () => {
+    retired.root.unmount();
+  });
+  retired.container.remove();
+};
+
+/** Retires the mounted tree, seeds a new state and renders it again. */
+const rerender = async (
+  options: Parameters<typeof seed>[0] = {},
+): Promise<{ container: HTMLDivElement; root: Root }> => {
+  await retire();
+  seed(options);
+  return renderManager();
 };
 
 const buttonWithText = (
@@ -207,7 +231,6 @@ const typeInto = async (input: HTMLInputElement, value: string) => {
 
 describe("LocalModelManager", () => {
   let container: HTMLDivElement;
-  let root: Root;
 
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -215,13 +238,11 @@ describe("LocalModelManager", () => {
       mock.mockResolvedValue(undefined);
     }
     capabilities = { ramGb: 8, cpuCores: 4, gpus: [] };
-    seed();
-    ({ container, root } = await renderManager());
+    ({ container } = await rerender());
   });
 
-  afterEach(() => {
-    act(() => root.unmount());
-    container.remove();
+  afterEach(async () => {
+    await retire();
     setAppState(structuredClone(INITIAL_APP_STATE), true);
   });
 
@@ -295,11 +316,11 @@ describe("LocalModelManager", () => {
   });
 
   it("announces a transfer as it moves and says how it ended", async () => {
-    await act(async () => {
-      root.unmount();
-    });
-    seed({ downloads: { tiny: "running" }, progress: 0.5 });
-    ({ container, root } = await renderManager());
+    await retire();
+    ({ container } = await rerender({
+      downloads: { tiny: "running" },
+      progress: 0.5,
+    }));
 
     const row = container.querySelector('[data-model-row="tiny"]');
     const live = row?.nextElementSibling;
@@ -335,15 +356,13 @@ describe("LocalModelManager", () => {
   });
 
   it("stays silent when the first status read settles a row", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         tiny: status("tiny", { downloaded: true, valid: true, checked: true }),
       },
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     const row = container.querySelector('[data-model-row="tiny"]');
     expect(row?.nextElementSibling?.textContent).toBe("");
@@ -369,16 +388,14 @@ describe("LocalModelManager", () => {
   });
 
   it("makes an installed, validated model selectable by a labelled button", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         tiny: status("tiny", { downloaded: true, checked: true, valid: true }),
         base: status("base", { downloaded: true, checked: true, valid: true }),
       },
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     const useBase = buttonLabelled(container, "Use Whisper Base");
     expect(useBase).toBeDefined();
@@ -405,9 +422,7 @@ describe("LocalModelManager", () => {
   });
 
   it("offers validation for a downloaded model that was never checked", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         base: status("base", {
@@ -417,7 +432,7 @@ describe("LocalModelManager", () => {
         }),
       },
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     expect(container.textContent).toContain("Unchecked");
     expect(buttonLabelled(container, "Use Whisper Base")).toBeDefined();
@@ -426,11 +441,8 @@ describe("LocalModelManager", () => {
   });
 
   it("reports a running transfer through one menu pill, not a download button", async () => {
-    await act(async () => {
-      root.unmount();
-    });
-    seed({ downloads: { tiny: "running" } });
-    ({ container, root } = await renderManager());
+    await retire();
+    ({ container } = await rerender({ downloads: { tiny: "running" } }));
 
     expect(container.textContent).toContain("Downloading...");
     expect(container.textContent).toContain("50%");
@@ -455,11 +467,11 @@ describe("LocalModelManager", () => {
   });
 
   it("draws an empty ring and says Starting before a fraction arrives", async () => {
-    await act(async () => {
-      root.unmount();
-    });
-    seed({ downloads: { tiny: "running" }, progress: null });
-    ({ container, root } = await renderManager());
+    await retire();
+    ({ container } = await rerender({
+      downloads: { tiny: "running" },
+      progress: null,
+    }));
 
     const pill = transferPill(container, "Whisper Tiny", "starting");
     expect(pill).toBeDefined();
@@ -469,11 +481,11 @@ describe("LocalModelManager", () => {
     expect(pill?.querySelectorAll("circle")).toHaveLength(1);
 
     // A real fraction draws the arc on the same track.
-    await act(async () => {
-      root.unmount();
-    });
-    seed({ downloads: { tiny: "running" }, progress: 0.42 });
-    ({ container, root } = await renderManager());
+    await retire();
+    ({ container } = await rerender({
+      downloads: { tiny: "running" },
+      progress: 0.42,
+    }));
     const running = transferPill(container, "Whisper Tiny", "42% done");
     const arcs = Array.from(running?.querySelectorAll("circle") ?? []).filter(
       (circle) => circle.getAttribute("stroke-dasharray") !== null,
@@ -483,11 +495,8 @@ describe("LocalModelManager", () => {
   });
 
   it("resumes a paused transfer", async () => {
-    await act(async () => {
-      root.unmount();
-    });
-    seed({ downloads: { tiny: "paused" } });
-    ({ container, root } = await renderManager());
+    await retire();
+    ({ container } = await rerender({ downloads: { tiny: "paused" } }));
 
     expect(container.textContent).toContain("Paused");
     const pill = transferPill(container, "Whisper Tiny", "50% done");
@@ -505,11 +514,8 @@ describe("LocalModelManager", () => {
   });
 
   it("keeps a failed download visible with retry and its details", async () => {
-    await act(async () => {
-      root.unmount();
-    });
-    seed({ downloads: { tiny: "failed" } });
-    ({ container, root } = await renderManager());
+    await retire();
+    ({ container } = await rerender({ downloads: { tiny: "failed" } }));
 
     expect(container.textContent).toContain("Failed");
     const retry = buttonWithText(container, "Retry");
@@ -539,9 +545,7 @@ describe("LocalModelManager", () => {
   });
 
   it("never nests the details toggle inside the row's select button", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         tiny: status("tiny", {
@@ -552,7 +556,7 @@ describe("LocalModelManager", () => {
         base: status("base", { downloaded: true, checked: true, valid: true }),
       },
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     // Base is selectable, so its identity is a button; a failing row is not,
     // so the two can never put a button inside a button.
@@ -561,9 +565,7 @@ describe("LocalModelManager", () => {
   });
 
   it("does not offer a re-download when the runtime itself is missing", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         "canary-1b": status("canary-1b", {
@@ -575,7 +577,7 @@ describe("LocalModelManager", () => {
         }),
       },
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     expect(container.textContent).toContain("Won't run");
     expect(
@@ -585,11 +587,9 @@ describe("LocalModelManager", () => {
   });
 
   it("prints a machine-fit warning as the row's own line", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     capabilities = { ramGb: 8, cpuCores: 4, gpus: [] };
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     const lines = Array.from(container.querySelectorAll("p")).map(
       (line) => line.textContent,
@@ -603,9 +603,7 @@ describe("LocalModelManager", () => {
   });
 
   it("keeps one pill on a model that will not load and offers the retry beside the error", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         tiny: status("tiny", {
@@ -616,7 +614,7 @@ describe("LocalModelManager", () => {
         }),
       },
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     expect(container.textContent).toContain("Check failed");
     expect(buttonLabelled(container, "Delete Whisper Tiny")).toBeDefined();
@@ -640,9 +638,7 @@ describe("LocalModelManager", () => {
   });
 
   it("scans again when a status map lands while the first scan is running", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         tiny: status("tiny", {
@@ -669,7 +665,7 @@ describe("LocalModelManager", () => {
         }) as never;
       });
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     // A read that lands during the second scan still buys a third, which the
     // fixed two-pass loop dropped.
@@ -681,9 +677,7 @@ describe("LocalModelManager", () => {
   });
 
   it("offers the retry on a model that will not load with no error text", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         tiny: status("tiny", {
@@ -694,7 +688,7 @@ describe("LocalModelManager", () => {
         }),
       },
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     expect(buttonLabelled(container, "Delete Whisper Tiny")).toBeDefined();
     const retry = buttonWithText(container, "Download again");
@@ -710,15 +704,13 @@ describe("LocalModelManager", () => {
   });
 
   it("deletes an installed model from its own row", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     seed({
       statuses: {
         base: status("base", { downloaded: true, checked: true, valid: true }),
       },
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     const row = Array.from(container.querySelectorAll("div")).find((element) =>
       element.textContent?.startsWith("Whisper Base"),
@@ -735,11 +727,8 @@ describe("LocalModelManager", () => {
   });
 
   it("says the device is still being read rather than guessing", async () => {
-    await act(async () => {
-      root.unmount();
-    });
-    seed({ statusesLoaded: false });
-    ({ container, root } = await renderManager());
+    await retire();
+    ({ container } = await rerender({ statusesLoaded: false }));
 
     expect(container.textContent).toContain("Checking");
     expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
@@ -771,9 +760,7 @@ describe("LocalModelManager", () => {
   });
 
   it("keeps the device picker when the capability read fails", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     // The picker reads the device list, not the capability summary, so a
     // failed capability read must not take the choice away.
     capabilities = null;
@@ -783,7 +770,7 @@ describe("LocalModelManager", () => {
         { id: "gpu:0", name: "NVIDIA GeForce RTX 4060", mode: "gpu" },
       ],
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     expect(container.textContent).toContain("Device details unavailable");
     expect(
@@ -793,9 +780,7 @@ describe("LocalModelManager", () => {
   });
 
   it("names the GPU and the families it does not accelerate", async () => {
-    await act(async () => {
-      root.unmount();
-    });
+    await retire();
     capabilities = {
       ramGb: 16,
       cpuCores: 8,
@@ -815,7 +800,7 @@ describe("LocalModelManager", () => {
         { id: "gpu:0", name: "NVIDIA GeForce RTX 4060", mode: "gpu" },
       ],
     });
-    ({ container, root } = await renderManager());
+    ({ container } = await renderManager());
 
     expect(container.textContent).toContain("NVIDIA GeForce RTX 4060");
     expect(container.textContent).toContain(
@@ -835,9 +820,8 @@ describe("LocalModelManager", () => {
   });
 
   it("restores an in-flight download after the surface remounts", async () => {
-    act(() => root.unmount());
-    seed({ downloads: { tiny: "running" } });
-    ({ container, root } = await renderManager());
+    await retire();
+    ({ container } = await rerender({ downloads: { tiny: "running" } }));
     const pill = transferPill(container, "Whisper Tiny", "50% done");
     expect(pill).toBeDefined();
     const items = await openTransferMenu(pill);
@@ -880,10 +864,10 @@ describe("LocalModelManager", () => {
   });
 
   it("explains blank rows when the status read fails and retries on demand", async () => {
-    act(() => root.unmount());
-    container.remove();
-    seed({ statusesLoaded: false, statusesError: "sidecar did not start" });
-    ({ container, root } = await renderManager());
+    ({ container } = await rerender({
+      statusesLoaded: false,
+      statusesError: "sidecar did not start",
+    }));
 
     expect(container.textContent).toContain("Could not read the local models.");
     expect(container.textContent).not.toContain("sidecar did not start");
