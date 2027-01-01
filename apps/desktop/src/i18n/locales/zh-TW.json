@@ -1579,7 +1579,6 @@
   "the_server_doesn_t_support_model_listing_please_enter_the_mo": "伺服器不支援模型列表。請手動輸入模型名稱。",
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "你最常用的快速鍵，以及此刻正在處理工作的模型。",
   "the_speech_model_could_not_be_downloaded": "無法下載語音模型。",
-  "the_speech_model_could_not_be_downloaded_error": "無法下載語音模型。{error}",
   "the_speech_model_download_could_not_be_cancelled": "無法取消語音模型下載。",
   "the_speech_model_download_could_not_be_cancelled_it_is_still": "無法取消語音模型下載。下載仍在進行中。",
   "the_speech_model_download_is_paused": "語音模型下載已暫停。",

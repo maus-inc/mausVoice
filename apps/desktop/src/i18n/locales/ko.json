@@ -1579,7 +1579,6 @@
   "the_server_doesn_t_support_model_listing_please_enter_the_mo": "서버가 모델 목록을 지원하지 않습니다. 모델 이름을 직접 입력하십시오.",
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "가장 자주 쓰는 단축키와 지금 작업을 처리하는 모델입니다.",
   "the_speech_model_could_not_be_downloaded": "음성 모델을 다운로드할 수 없습니다.",
-  "the_speech_model_could_not_be_downloaded_error": "음성 모델을 다운로드할 수 없습니다. {error}",
   "the_speech_model_download_could_not_be_cancelled": "음성 모델 다운로드를 취소할 수 없습니다.",
   "the_speech_model_download_could_not_be_cancelled_it_is_still": "음성 모델 다운로드를 취소할 수 없습니다. 다운로드가 계속 진행 중입니다.",
   "the_speech_model_download_is_paused": "음성 모델 다운로드가 일시 중지되었습니다.",

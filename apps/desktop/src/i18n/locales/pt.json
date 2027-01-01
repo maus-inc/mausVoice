@@ -1579,7 +1579,6 @@
   "the_server_doesn_t_support_model_listing_please_enter_the_mo": "O servidor não suporta a listagem de modelos. Por favor, introduza o nome do modelo manualmente.",
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "Os atalhos que mais usa e os modelos que estão a fazer o trabalho neste momento.",
   "the_speech_model_could_not_be_downloaded": "Não foi possível transferir o modelo de voz.",
-  "the_speech_model_could_not_be_downloaded_error": "Não foi possível transferir o modelo de voz. {error}",
   "the_speech_model_download_could_not_be_cancelled": "Não foi possível cancelar a transferência do modelo de voz.",
   "the_speech_model_download_could_not_be_cancelled_it_is_still": "Não foi possível cancelar a transferência do modelo de voz. Continua em curso.",
   "the_speech_model_download_is_paused": "A transferência do modelo de voz está em pausa.",

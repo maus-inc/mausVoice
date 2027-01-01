@@ -1579,7 +1579,6 @@
   "the_server_doesn_t_support_model_listing_please_enter_the_mo": "服务器不支持模型列表。请手动输入模型名称。",
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "你最常用的快捷键，以及此刻正在处理工作的模型。",
   "the_speech_model_could_not_be_downloaded": "无法下载语音模型。",
-  "the_speech_model_could_not_be_downloaded_error": "无法下载语音模型。{error}",
   "the_speech_model_download_could_not_be_cancelled": "无法取消语音模型下载。",
   "the_speech_model_download_could_not_be_cancelled_it_is_still": "无法取消语音模型下载。下载仍在进行中。",
   "the_speech_model_download_is_paused": "语音模型下载已暂停。",

@@ -1579,7 +1579,6 @@
   "the_server_doesn_t_support_model_listing_please_enter_the_mo": "Der Server unterstützt das Auflisten von Modellen nicht. Bitte geben Sie den Modellnamen manuell ein.",
   "the_shortcuts_you_use_most_and_the_models_doing_the_work_rig": "Die Tastenkürzel, die du am häufigsten nutzt, und die Modelle, die gerade die Arbeit machen.",
   "the_speech_model_could_not_be_downloaded": "Das Sprachmodell konnte nicht heruntergeladen werden.",
-  "the_speech_model_could_not_be_downloaded_error": "Das Sprachmodell konnte nicht heruntergeladen werden. {error}",
   "the_speech_model_download_could_not_be_cancelled": "Der Download des Sprachmodells konnte nicht abgebrochen werden.",
   "the_speech_model_download_could_not_be_cancelled_it_is_still": "Der Download des Sprachmodells konnte nicht abgebrochen werden. Er läuft weiter.",
   "the_speech_model_download_is_paused": "Der Download des Sprachmodells ist pausiert.",
