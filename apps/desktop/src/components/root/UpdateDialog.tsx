@@ -404,24 +404,39 @@ const dialogHeadline = (status: UpdaterStatus, versionLabel: string) => {
   return versionLabel;
 };
 
-const dialogTitle = (status: UpdaterStatus, requiresManualInstall: boolean) => {
-  switch (status) {
-    case "downloading":
-      return <FormattedMessage defaultMessage="Download in progress" />;
-    case "awaitingInstall":
-      return <FormattedMessage defaultMessage="Update ready to install" />;
-    case "installing":
-      return requiresManualInstall ? (
-        <FormattedMessage defaultMessage="Opening installer..." />
-      ) : (
-        <FormattedMessage defaultMessage="Install in progress" />
-      );
-    case "error":
-      return <FormattedMessage defaultMessage="Update failed" />;
-    default:
-      return <FormattedMessage defaultMessage="Update available" />;
-  }
+const updateAvailableTitle = (
+  <FormattedMessage defaultMessage="Update available" />
+);
+const manualInstallerTitle = (
+  <FormattedMessage defaultMessage="Opening installer..." />
+);
+
+// One entry per phase, so the title is a lookup rather than a branch of its
+// own. `installing` is the only phase with two titles: the manual macOS
+// installer opens outside the app, everything else installs in place.
+const dialogTitles: Record<UpdaterStatus, ReactNode> = {
+  idle: updateAvailableTitle,
+  checking: updateAvailableTitle,
+  available: updateAvailableTitle,
+  cancelled: updateAvailableTitle,
+  downloading: <FormattedMessage defaultMessage="Download in progress" />,
+  awaitingInstall: (
+    <FormattedMessage defaultMessage="Update ready to install" />
+  ),
+  installing: <FormattedMessage defaultMessage="Install in progress" />,
+  error: <FormattedMessage defaultMessage="Update failed" />,
 };
+
+const PastReleasesButton = ({ onClick }: { onClick: () => void }) => (
+  <Button size="small" variant="text" sx={{ px: 0 }} onClick={onClick}>
+    <FormattedMessage defaultMessage="View past releases" />
+  </Button>
+);
+
+const dialogTitle = (status: UpdaterStatus, requiresManualInstall: boolean) =>
+  status === "installing" && requiresManualInstall
+    ? manualInstallerTitle
+    : dialogTitles[status];
 
 export const UpdateDialog = () => {
   const intl = useIntl();
@@ -534,69 +549,60 @@ export const UpdateDialog = () => {
   }, [manualInstallerUrl]);
 
   return (
-    <>
-      <Dialog
-        open={dialogOpen}
-        onClose={handleClose}
-        fullWidth
-        maxWidth="sm"
-        sx={{ zIndex: LAYERS.dialogRaised }}
-      >
-        <DialogTitle>{title}</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
-            <UpdateDialogHeader
-              headline={headline}
-              offeredChannel={offeredChannel}
-              currentVersionDescription={currentVersionDescription}
-              formattedDate={formattedDate}
-            />
+    <Dialog
+      open={dialogOpen}
+      onClose={handleClose}
+      fullWidth
+      maxWidth="sm"
+      sx={{ zIndex: LAYERS.dialogRaised }}
+    >
+      <DialogTitle>{title}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          <UpdateDialogHeader
+            headline={headline}
+            offeredChannel={offeredChannel}
+            currentVersionDescription={currentVersionDescription}
+            formattedDate={formattedDate}
+          />
 
-            {releaseNotes ? <ReleaseNotesSection notes={releaseNotes} /> : null}
+          {releaseNotes ? <ReleaseNotesSection notes={releaseNotes} /> : null}
 
-            <Button
-              size="small"
-              variant="text"
-              sx={{ px: 0 }}
-              onClick={() => setChangelogOpen(true)}
-            >
-              <FormattedMessage defaultMessage="View past releases" />
-            </Button>
+          <PastReleasesButton onClick={() => setChangelogOpen(true)} />
 
-            {showProgress && (
-              <UpdateProgress
-                status={status}
-                requiresManualInstall={requiresManualInstall}
-                percent={percent}
-                progressLabel={progressLabel}
-              />
-            )}
-
-            <UpdateStatusAlerts
+          {showProgress && (
+            <UpdateProgress
               status={status}
               requiresManualInstall={requiresManualInstall}
-              errorMessage={errorMessage}
-              showManualInstallerAction={showManualInstallerAction}
-              onOpenManualInstaller={handleOpenManualInstaller}
+              percent={percent}
+              progressLabel={progressLabel}
             />
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <UpdateDialogActions
+          )}
+
+          <UpdateStatusAlerts
             status={status}
             requiresManualInstall={requiresManualInstall}
-            onClose={handleClose}
-            onDismiss={handleDismiss}
-            onInstall={handleInstall}
-            onCancelDownload={handleCancelDownload}
-            onRetry={handleRetry}
+            errorMessage={errorMessage}
+            showManualInstallerAction={showManualInstallerAction}
+            onOpenManualInstaller={handleOpenManualInstaller}
           />
-        </DialogActions>
-      </Dialog>
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <UpdateDialogActions
+          status={status}
+          requiresManualInstall={requiresManualInstall}
+          onClose={handleClose}
+          onDismiss={handleDismiss}
+          onInstall={handleInstall}
+          onCancelDownload={handleCancelDownload}
+          onRetry={handleRetry}
+        />
+      </DialogActions>
       <ChangelogDialog
         open={changelogOpen}
         onClose={() => setChangelogOpen(false)}
       />
-    </>
+    </Dialog>
   );
 };

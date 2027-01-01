@@ -59,7 +59,7 @@ describe("UpdateSettingSection status line", () => {
 
   const renderRow = async (updater: Partial<UpdaterState>) => {
     seedUpdater({ availableVersion: "0.1.7", ...updater });
-    await act(async () => {
+    await act(() => {
       root.render(
         createElement(
           ThemeProvider,
