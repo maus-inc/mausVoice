@@ -1414,6 +1414,30 @@ describe("downloadVoiceActivationModel", () => {
     expect(getAppState().voiceActivationRuntime.modelPhase).toBe("cancelled");
   });
 
+  it("settles an in-flight transfer once when the cancel stops it", async () => {
+    let finishTransfer: (status: null) => void = () => {};
+    mocks.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise<null>((resolve) => {
+          finishTransfer = resolve;
+        }),
+    );
+    mocks.cancelModelDownload.mockImplementationOnce(async () => {
+      finishTransfer(null);
+      return {};
+    });
+
+    const downloading = downloadVoiceActivationModel();
+    await Promise.resolve();
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("downloading");
+
+    await cancelVoiceActivationModelDownload();
+
+    await expect(downloading).resolves.toBe(false);
+    expect(getAppState().voiceActivationRuntime.modelPhase).toBe("cancelled");
+    expect(getAppState().voiceActivationRuntime.modelDownload).toBeNull();
+  });
+
   it("reports a failed cancel instead of claiming the transfer stopped", async () => {
     setAppState({
       voiceActivationRuntime: {

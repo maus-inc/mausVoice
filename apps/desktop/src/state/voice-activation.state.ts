@@ -58,9 +58,10 @@ export type VoiceActivationRuntimeState = {
    */
   disableFailure: DisableFailure | null;
   /**
-   * The activation model download state. Kept in the store, not the settings
-   * panel, so navigating away and back shows the same transfer instead of
-   * losing it. It is a plain snapshot, never a live handle, so it clones.
+   * Where the activation model transfer stands. Kept in the store, not the
+   * settings panel, so navigating away and back shows the same transfer
+   * instead of losing it. Unlike the worker handles above, these download
+   * fields are plain snapshots that clone, and the sidecar owns the live job.
    */
   modelPhase: VoiceActivationModelPhase;
   /** The live transfer snapshot while one is active, for real progress. */

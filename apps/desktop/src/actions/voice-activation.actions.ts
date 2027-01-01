@@ -9,6 +9,7 @@ import type {
 import { TRANSFER_RUNNING_PHASES } from "../state/voice-activation.state";
 import type {
   DisableFailure,
+  VoiceActivationModelPhase,
   VoiceActivationRuntimeState,
 } from "../state/voice-activation.state";
 import { getAppState, setAppState } from "../store";
@@ -552,6 +553,20 @@ const voiceActivationDownloadFailure = (
         defaultMessage: "The speech model could not be downloaded.",
       });
 
+/** The phase and message a finished transfer settles on. */
+const voiceActivationTransferOutcome = (
+  status: LocalSidecarModelStatus | null,
+  pausedByUser: boolean,
+): { phase: VoiceActivationModelPhase; error: string | null } => {
+  if (!status) {
+    return { phase: pausedByUser ? "paused" : "cancelled", error: null };
+  }
+  if (status.downloaded && status.valid) {
+    return { phase: "ready", error: null };
+  }
+  return { phase: "failed", error: voiceActivationDownloadFailure(status) };
+};
+
 export const downloadVoiceActivationModel = async (): Promise<boolean> => {
   const generation = beginModelTransfer();
   // Every write is guarded, so a transfer that a cancel or a newer retry
@@ -574,25 +589,15 @@ export const downloadVoiceActivationModel = async (): Promise<boolean> => {
         reportVoiceActivationProgress(snapshot);
       },
     });
-    if (!status) {
-      // A paused or cancelled job returns null. Report the phase the user
-      // actually produced, not a generic failure.
-      write({
-        modelPhase: pausedByUser ? "paused" : "cancelled",
-        modelDownload: null,
-      });
-      return false;
-    }
-    if (status.downloaded && status.valid) {
-      write({ modelPhase: "ready", modelDownload: null, modelError: null });
-      return true;
-    }
+    // A paused or cancelled job returns null, so the outcome reports the phase
+    // the user actually produced rather than a generic failure.
+    const outcome = voiceActivationTransferOutcome(status, pausedByUser);
     write({
-      modelPhase: "failed",
+      modelPhase: outcome.phase,
       modelDownload: null,
-      modelError: voiceActivationDownloadFailure(status),
+      modelError: outcome.error,
     });
-    return false;
+    return outcome.phase === "ready";
   } catch (error) {
     getLogger().warning(
       `Voice activation model download failed: ${String(error)}`,
