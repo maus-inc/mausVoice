@@ -9,6 +9,37 @@ import { getLogger } from "./log.utils";
 export const DESKTOP_RESUME_EVENT = "desktop_resume";
 
 /**
+ * Matches Rust `domain::lifecycle::EVT_DESKTOP_RECOVERY`, emitted once per
+ * recovery episode after the native steps have run.
+ */
+export const DESKTOP_RECOVERY_EVENT = "desktop_recovery";
+
+export type DesktopRecoveryStatus = "recovered" | "degraded";
+
+export type DesktopRecoveryOutcome = "ok" | "skipped" | "failed";
+
+export interface DesktopRecoveryStep {
+  subsystem: string;
+  outcome: DesktopRecoveryOutcome;
+  detail: string;
+  duration_ms: number;
+}
+
+/**
+ * What one resume episode did to the subsystems a suspend can break.
+ *
+ * `skipped` is not a failure: that subsystem had nothing to recover on this
+ * machine, for example a held capture stream when none was open.
+ */
+export interface DesktopRecoveryPayload {
+  episode: number;
+  status: DesktopRecoveryStatus;
+  signals: string[];
+  steps: DesktopRecoveryStep[];
+  duration_ms: number;
+}
+
+/**
  * Interval for the lightweight suspend-gap watchdog. Fifteen seconds keeps timer
  * overhead negligible while bounding wake detection latency on macOS and Linux
  * where native `desktop_resume` IPC events are not yet emitted.

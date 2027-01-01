@@ -2,35 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import type { PillLoadingIndicator, PillPlacement } from "@maus-inc/types";
 
 /**
- * Re-registers the global keyboard hook after a Windows sleep/wake or
- * session-unlock transition.
- *
- * `rdev::grab` installs a low-level hook that the OS tears down across those
- * boundaries. The Rust lifecycle watcher emits `desktop_resume`; this action
- * is the frontend half of that handshake: it only restarts when the listener
- * strategy is active, the caller is the main window (which owns the grab),
- * and the accessibility permission is still authorized.
- *
- * Returns true when a restart was issued, false when the gating conditions
- * were not met so the caller can distinguish "handled" from "nothing to do".
- */
-export const restartKeyboardListenerOnResume = async (args: {
-  hotkeyStrategy: "listener" | "bridge" | null;
-  isMainWindow: boolean;
-  keyPermAuthorized: boolean;
-}): Promise<boolean> => {
-  if (
-    args.hotkeyStrategy !== "listener" ||
-    !args.isMainWindow ||
-    !args.keyPermAuthorized
-  ) {
-    return false;
-  }
-  await invoke("restart_key_listener");
-  return true;
-};
-
-/**
  * Push the persisted loading indicator style (`verbatim`, `circular`,
  * `circular-only`, `text-only`, or `line-only`) to the native pill on all three
  * platforms. The pill applies it on its next frame, so a change needs no
