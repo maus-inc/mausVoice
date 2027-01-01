@@ -171,6 +171,18 @@ describe("CollapsingHeaderPage", () => {
     expect(page.contains(scroller())).toBe(true);
   });
 
+  it("pads the scroller by the floating tip stack's published inset", () => {
+    render();
+
+    // The padding must sit on the scroller itself: any descendant rule with
+    // the same declaration would leave the pane's own end unpadded.
+    expect(
+      scrollerRules().some((rule) =>
+        /padding-bottom:var\(--tip-stack-inset,\s*0px\)/.test(rule),
+      ),
+    ).toBe(true);
+  });
+
   it("drives the band, the spacer and the scroll inset from the measured clones", () => {
     stubHeaderGeometry();
     render();

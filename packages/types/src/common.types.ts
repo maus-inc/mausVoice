@@ -42,7 +42,7 @@ export type PostProcessingMode = "none" | "api" | "local";
  */
 export type PostProcessingRunMode = PostProcessingMode | "fast";
 
-export type AgentMode = "none" | "api" | "openclaw";
+export type AgentMode = "none" | "api";
 
 export type DictationPillVisibility = "hidden" | "while_active" | "persistent";
 

@@ -190,8 +190,6 @@ export const createDefaultPreferences = (): UserPreferences => ({
   gpuEnumerationEnabled: false,
   agentMode: null,
   agentModeApiKeyId: null,
-  openclawGatewayUrl: null,
-  openclawToken: null,
   lastSeenFeature: null,
   activeDictationLanguage: PRIMARY_LANGUAGE_SENTINEL,
   preferredMicrophone: null,

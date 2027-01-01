@@ -10,6 +10,10 @@ import {
 } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
 import { collapsingHeaderDisabledQuery } from "../../styles/motion";
+import {
+  tipStackInset,
+  tipStackInsetPadding,
+} from "../../styles/tip-stack-inset";
 import { HeaderBandEdge, headerBandSurface } from "./HeaderBandEdge";
 import { ScrollArea } from "./ScrollArea";
 import { SCROLLBAR_LANE_WIDTH } from "./overlayScrollbar";
@@ -318,6 +322,7 @@ export function CollapsingHeaderPage({
         viewportSx={{
           "--p": 0,
           [HEADER_EDGE_VAR]: 0,
+          ...tipStackInsetPadding(),
           // A tall expanded header can cover every focused row in a short
           // window. In that case, let it scroll away instead of shrinking
           // and sticking over the page.
@@ -325,7 +330,7 @@ export function CollapsingHeaderPage({
             "--p": "0 !important",
             scrollPaddingTop: 0,
             // A fixed inset can exceed the scrollport when a tip is shown.
-            scrollPaddingBottom: "min(80px, 50%)",
+            scrollPaddingBottom: `calc(min(80px, 50%) + ${tipStackInset})`,
           },
           flex: 1,
           overflowY: "auto",

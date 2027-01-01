@@ -11971,6 +11971,7 @@ mod tests {
                     .by_index(index)
                     .expect("entry must be readable")
                     .name()
+                    .expect("entry name must be readable")
                     .to_string()
             })
             .collect()

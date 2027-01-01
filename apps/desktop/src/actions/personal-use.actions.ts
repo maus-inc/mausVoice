@@ -101,9 +101,9 @@ const upsertPersonalDeepgramApiKey = async (
 // Post-processing + agent default to the personal Groq key. Only an unset
 // mode, or API mode already pointing at an owned Groq key (or no key), is
 // changed; an unrelated user-selected key is preserved. An explicit non-API
-// mode is a choice the person made — Local or Off post-processing, Off or
-// OpenClaw agent — so it is never read as "unset" merely because the key it
-// still names from API days is the personal one, or because no key is named.
+// mode is a choice the person made, Local or Off post-processing or Off
+// agent, so it is never read as "unset" merely because the key it still names
+// from API days is the personal one, or because no key is named.
 const applyPersonalGenerationDefaults = async (
   groqApiKey: ApiKey,
 ): Promise<void> => {

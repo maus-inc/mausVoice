@@ -34,8 +34,13 @@ can still differ in wording; the resolver's doc comment names the card instead
 of claiming the card reads the resolver.
 
 `AgentMode` still reaches the card through a boolean (`agentMode === "none"`), so
-`openclaw` and any mode added later take the provider branch there and report an
-API key the assistant does not use. `getAgentRepo` throws for `openclaw` because
-the gateway runs its own processor, so that row needs a word for the gateway
-before it can switch exhaustively, and that copy is a product decision. The gap
-stays open until someone makes the call.
+any mode added later takes the provider branch there and reports an API key the
+assistant does not use. That row still needs a word for each new mode before it
+can switch exhaustively, and that copy is a product decision. The gap stays open
+until someone makes the call.
+
+Correction, 2026-12-29. `openclaw` is no longer an `AgentMode`. Migrations 107
+and 108 remove the mode and its two stored credential columns, so the union, the
+stored-preference mapping and `getAgentRepo` no longer carry a gateway branch,
+and nothing throws for it. The exhaustive-switch rule above still stands for
+whatever mode comes next.

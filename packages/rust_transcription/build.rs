@@ -259,7 +259,8 @@ fn extract_from_zip(archive_path: &Path, target: &str, destination: &Path) -> io
     let mut archive = zip::ZipArchive::new(file).map_err(io::Error::other)?;
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(io::Error::other)?;
-        let Some(name) = Path::new(entry.name())
+        let entry_name = entry.name().map_err(io::Error::other)?;
+        let Some(name) = Path::new(entry_name.as_ref())
             .file_name()
             .and_then(|name| name.to_str())
         else {

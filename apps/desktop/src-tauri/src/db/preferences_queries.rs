@@ -23,8 +23,6 @@ const USER_PREFERENCES_COLUMNS: &[&str] = &[
     "post_processing_ollama_model",
     "agent_mode",
     "agent_mode_api_key_id",
-    "openclaw_gateway_url",
-    "openclaw_token",
     "active_tone_id",
     "got_started_at",
     "gpu_enumeration_enabled",
@@ -177,8 +175,6 @@ pub async fn upsert_user_preferences(
     .bind(&preferences.post_processing_ollama_model)
     .bind(&preferences.agent_mode)
     .bind(&preferences.agent_mode_api_key_id)
-    .bind(&preferences.openclaw_gateway_url)
-    .bind(&preferences.openclaw_token)
     .bind(&preferences.active_tone_id)
     .bind(preferences.got_started_at)
     .bind(preferences.gpu_enumeration_enabled)
@@ -301,12 +297,6 @@ fn user_preferences_from_row(row: SqliteRow) -> UserPreferences {
             .unwrap_or(None),
         agent_mode_api_key_id: row
             .try_get::<Option<String>, _>("agent_mode_api_key_id")
-            .unwrap_or(None),
-        openclaw_gateway_url: row
-            .try_get::<Option<String>, _>("openclaw_gateway_url")
-            .unwrap_or(None),
-        openclaw_token: row
-            .try_get::<Option<String>, _>("openclaw_token")
             .unwrap_or(None),
         active_tone_id: row
             .try_get::<Option<String>, _>("active_tone_id")
@@ -929,8 +919,6 @@ mod tests {
                 "postProcessingOllamaModel": "v8",
                 "agentMode": "v9",
                 "agentModeApiKeyId": "v10",
-                "openclawGatewayUrl": "v11",
-                "openclawToken": "v12",
                 "activeToneId": "v13",
                 "gotStartedAt": 1014,
                 "gpuEnumerationEnabled": true,

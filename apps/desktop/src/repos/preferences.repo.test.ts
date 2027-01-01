@@ -35,16 +35,26 @@ describe("legacy AI mode normalization", () => {
     expect(loaded.postProcessingMode).toBe("none");
   });
 
+  it("maps the removed openclaw agent mode to none", () => {
+    // A row written by a build that still stored the unfinished OpenClaw mode
+    // must load as Off, never as a mode the runtime cannot run.
+    const loaded = fromLocalPreferences({
+      ...toLocalPreferences(createDefaultPreferences()),
+      agentMode: "openclaw",
+    });
+    expect(loaded.agentMode).toBe("none");
+  });
+
   it("keeps valid modes and unset modes untouched", () => {
     const loaded = fromLocalPreferences({
       ...toLocalPreferences(createDefaultPreferences()),
       transcriptionMode: "api",
       postProcessingMode: null,
-      agentMode: "openclaw",
+      agentMode: "api",
     });
     expect(loaded.transcriptionMode).toBe("api");
     expect(loaded.postProcessingMode).toBeNull();
-    expect(loaded.agentMode).toBe("openclaw");
+    expect(loaded.agentMode).toBe("api");
   });
 });
 
@@ -90,8 +100,6 @@ describe("preferences round-trip", () => {
       gpuEnumerationEnabled: true,
       agentMode: "api" as const,
       agentModeApiKeyId: "agent-key",
-      openclawGatewayUrl: "https://gateway.example.com",
-      openclawToken: "openclaw-token",
       lastSeenFeature: "feature-x",
       activeDictationLanguage: "fr",
       preferredMicrophone: "Yeti X",
