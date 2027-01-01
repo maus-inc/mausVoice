@@ -1548,7 +1548,7 @@ mod compositor_config_tests {
         let content = fs::read_to_string(&target).unwrap();
         let complete: Vec<String> = (0..8).map(|index| format!("writer-{index}")).collect();
         assert!(
-            complete.iter().any(|written| *written == content),
+            complete.contains(&content),
             "the file must hold one whole write, found {content:?}"
         );
         let leftovers: Vec<_> = fs::read_dir(root.path())
