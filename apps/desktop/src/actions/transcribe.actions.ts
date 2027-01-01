@@ -960,12 +960,11 @@ const resolveCapturedProfileId = (
   tone: Nullable<Tone>,
   capturedTone: ToneSnapshot | undefined,
   capturedLocalProfileId: Nullable<string>,
-): Nullable<string> =>
-  capturedTone
-    ? capturedTone.localProfileId
-    : tone === null
-      ? capturedLocalProfileId
-      : (tone.localProfileId ?? null);
+): Nullable<string> => {
+  if (capturedTone) return capturedTone.localProfileId;
+  if (tone !== null) return tone.localProfileId ?? null;
+  return capturedLocalProfileId;
+};
 
 const buildFastLocalStyle = async ({
   rawTranscript,

@@ -644,15 +644,26 @@ fn kwriteconfig_cmd() -> &'static str {
 /// owner-only for the same reason, because the umask decides the default mode
 /// and it is wider than a private destination.
 fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let target = resolve_write_target(path);
+    let temp = sibling_temp_path(&target)?;
+    let existing_mode = fs::metadata(&target).ok().map(|meta| meta.permissions());
+    let result = write_then_rename(&temp, &target, contents, existing_mode);
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// A temporary name beside the destination, unique per process, sequence and
+/// clock so two concurrent writers never share one.
+fn sibling_temp_path(target: &Path) -> std::io::Result<PathBuf> {
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let parent = target.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
     })?;
     let file_name = target.file_name().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
     })?;
-    let existing_mode = fs::metadata(&target).ok().map(|meta| meta.permissions());
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -661,27 +672,31 @@ fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     let mut temp_name = std::ffi::OsString::from(".");
     temp_name.push(file_name);
     temp_name.push(format!(".tmp-{}-{sequence}-{nanos}", std::process::id()));
-    let temp = parent.join(temp_name);
-    let result = (|| {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp)?;
-        file.write_all(contents)?;
-        file.sync_all()?;
-        if let Some(permissions) = existing_mode {
-            file.set_permissions(permissions)?;
-        }
-        fs::rename(&temp, &target)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
+    Ok(parent.join(temp_name))
+}
+
+/// Write the bytes, match the destination's mode, and install the file with a
+/// same-directory rename.
+fn write_then_rename(
+    temp: &Path,
+    target: &Path,
+    contents: &[u8],
+    existing_mode: Option<fs::Permissions>,
+) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    result
+    let mut file = options.open(temp)?;
+    file.write_all(contents)?;
+    file.sync_all()?;
+    if let Some(permissions) = existing_mode {
+        file.set_permissions(permissions)?;
+    }
+    fs::rename(temp, target)
 }
 
 /// The entry a write replaces. A symlink is followed to the file it names so the
