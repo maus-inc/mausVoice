@@ -852,13 +852,17 @@ describe("TitleBar on Windows and Linux", () => {
     // A real modal marks the app root `aria-hidden` and paints a backdrop over
     // it, which is the state issue 594 reports. The caption cells must still
     // reach the native window from there.
-    await act(async () => {
+    await act(() => {
       root.render(
         createElement(
           ThemeProvider,
           { theme },
           createElement(TitleBar),
-          createElement(Dialog, { open: true, onClose: () => {} }, "Body"),
+          createElement(
+            Dialog,
+            { open: true, onClose: () => undefined },
+            "Body",
+          ),
         ),
       );
     });

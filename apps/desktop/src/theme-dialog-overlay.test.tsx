@@ -29,7 +29,7 @@ const renderDialog = (fullScreen = false) => {
   act(() =>
     root?.render(
       <ThemeProvider theme={theme}>
-        <Dialog open fullScreen={fullScreen} onClose={() => {}}>
+        <Dialog open fullScreen={fullScreen} onClose={() => undefined}>
           <DialogContent>Body</DialogContent>
         </Dialog>
       </ThemeProvider>,

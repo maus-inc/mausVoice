@@ -148,6 +148,49 @@ const profileTrigger = async (context: Mocha.Context) => {
   );
 };
 
+/**
+ * Walks an already-open modal to its last page and dismisses it.
+ *
+ * A fresh profile opens a feature tour on first launch. That modal has no
+ * backdrop close and its backdrop swallows the trigger click the dialog tests
+ * need, so a run starting there would fail for the wrong reason. The text goes
+ * to the log, because an unexpected modal is worth naming rather than stepping
+ * around silently.
+ */
+const dismissOpenDialog = async (): Promise<void> => {
+  const text = await browser.execute(
+    () =>
+      document.querySelector('[role="dialog"]')?.textContent?.slice(0, 120) ??
+      null,
+  );
+  if (text === null) return;
+  console.log(
+    `dismissing a dialog that was already open: ${JSON.stringify(text)}`,
+  );
+  const dialog = await browser.$('[role="dialog"]');
+  for (let page = 0; page < 6; page += 1) {
+    const dismiss = await dialog.$("button*=Got it");
+    if (await dismiss.isExisting()) {
+      await dismiss.click();
+      break;
+    }
+    const next = await dialog.$("button*=Next");
+    if (!(await next.isExisting())) break;
+    await next.click();
+    await browser.pause(300);
+  }
+  await browser.waitUntil(
+    async () =>
+      !(await browser.execute(
+        () => document.querySelector('[role="dialog"]') !== null,
+      )),
+    {
+      timeout: 5_000,
+      timeoutMsg: "the dialog that was already open did not close",
+    },
+  );
+};
+
 describe("native window chrome", () => {
   before(async () => {
     try {
@@ -204,47 +247,12 @@ describe("native window chrome", () => {
    * Run it on a profile that has completed onboarding.
    */
   it("keeps the bar above an open dialog and takes its clicks", async function (this: Mocha.Context) {
-    // The first launch shows a feature tour, which is a modal with no backdrop
-    // close, and its backdrop swallows the trigger click below. Walk it to its
-    // last page and dismiss it. Its text goes to the log, because an
-    // unexpected modal is worth naming rather than stepping around silently.
-    const alreadyOpen = await browser.execute(
-      () =>
-        document.querySelector('[role="dialog"]')?.textContent?.slice(0, 120) ??
-        null,
-    );
-    if (alreadyOpen !== null) {
-      console.log(
-        `dismissing a dialog that was already open: ${JSON.stringify(alreadyOpen)}`,
-      );
-      const dialog = await browser.$('[role="dialog"]');
-      for (let page = 0; page < 6; page += 1) {
-        const dismiss = await dialog.$("button*=Got it");
-        if (await dismiss.isExisting()) {
-          await dismiss.click();
-          break;
-        }
-        const next = await dialog.$("button*=Next");
-        if (!(await next.isExisting())) break;
-        await next.click();
-        await browser.pause(300);
-      }
-      await browser.waitUntil(
-        async () =>
-          !(await browser.execute(
-            () => document.querySelector('[role="dialog"]') !== null,
-          )),
-        {
-          timeout: 5_000,
-          timeoutMsg: "the dialog that was already open did not close",
-        },
-      );
-    }
+    await dismissOpenDialog();
 
     const trigger = await profileTrigger(this);
     await trigger.click();
     await browser.waitUntil(
-      async () =>
+      () =>
         browser.execute(
           () => document.querySelector('[role="dialog"]') !== null,
         ),
@@ -363,7 +371,7 @@ describe("native window chrome", () => {
     if (!(await isDialogOpen())) {
       const trigger = await profileTrigger(this);
       await trigger.click();
-      await browser.waitUntil(async () => isDialogOpen(), {
+      await browser.waitUntil(() => isDialogOpen(), {
         timeout: BAR_LOAD,
         timeoutMsg: "the profile dialog did not open",
       });
