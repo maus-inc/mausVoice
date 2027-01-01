@@ -216,29 +216,7 @@ pub async fn fetch_user(pool: SqlitePool) -> Result<Option<User>, sqlx::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::sqlite::SqlitePoolOptions;
-
-    async fn migrated_pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("connect to in-memory database");
-
-        for migration in crate::db::migrations() {
-            sqlx::raw_sql(migration.sql)
-                .execute(&pool)
-                .await
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "apply migration {} ({}): {error}",
-                        migration.version, migration.description
-                    )
-                });
-        }
-
-        pool
-    }
+    use crate::db::test_support::migrated_pool;
 
     fn user(volume: Option<f64>) -> User {
         serde_json::from_value(serde_json::json!({

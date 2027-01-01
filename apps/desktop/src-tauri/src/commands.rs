@@ -2490,7 +2490,21 @@ pub async fn user_get_one(
     let Some(user) = user else {
         return Ok(None);
     };
-    Ok(Some(floor_user_totals(&pool, user).await?))
+    Ok(Some(floor_profile_read(&pool, user).await?))
+}
+
+/// Which ledger a profile floor reads.
+enum LedgerSource {
+    /// The ledger as it stands. A write path has just kept it current.
+    AsIs,
+    /// The ledger after repairing every stored transcription.
+    ///
+    /// A profile total is a lifetime figure and the floor is only as complete as
+    /// the ledger. The chart read repairs the window it displays, so a read that
+    /// floored an unrepaired ledger could report a total below a heatmap the
+    /// user can scroll to, whenever history reached storage without a live usage
+    /// event.
+    Repaired,
 }
 
 /// Floor a profile's displayed totals at the local ledger.
@@ -2501,8 +2515,29 @@ pub async fn user_get_one(
 /// the same shape.
 async fn floor_user_totals(
     pool: &sqlx::SqlitePool,
-    mut user: crate::domain::User,
+    user: crate::domain::User,
 ) -> Result<crate::domain::User, String> {
+    floor_user_totals_from(pool, user, LedgerSource::AsIs).await
+}
+
+/// The floor a profile read displays, computed on a repaired ledger.
+async fn floor_profile_read(
+    pool: &sqlx::SqlitePool,
+    user: crate::domain::User,
+) -> Result<crate::domain::User, String> {
+    floor_user_totals_from(pool, user, LedgerSource::Repaired).await
+}
+
+async fn floor_user_totals_from(
+    pool: &sqlx::SqlitePool,
+    mut user: crate::domain::User,
+    source: LedgerSource,
+) -> Result<crate::domain::User, String> {
+    if matches!(source, LedgerSource::Repaired) {
+        crate::db::daily_activity_queries::backfill_all_transcriptions(pool)
+            .await
+            .map_err(|err| err.to_string())?;
+    }
     let current_month = chrono::Local::now().format("%Y-%m").to_string();
     let (ledger_total, ledger_month) =
         crate::db::daily_activity_queries::ledger_word_floor(pool, &current_month)
@@ -8591,6 +8626,7 @@ pub async fn floating_window_list(app: AppHandle) -> Result<Vec<FloatingWindowIn
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::test_support::migrated_pool;
     use chrono::TimeZone;
 
     static PRIVATE_HTTP_CANCELLATION_TEST_LOCK: once_cell::sync::Lazy<tokio::sync::Mutex<()>> =
@@ -10368,6 +10404,47 @@ mod tests {
             }
         }
         tables
+    }
+
+    /// A profile read floors at the ledger, and a lifetime total is only as
+    /// correct as the ledger is complete. A stored transcription with no live
+    /// usage event is exactly the case that used to leave the profile card below
+    /// a heatmap the user could scroll to.
+    #[tokio::test]
+    async fn profile_read_floors_at_a_repaired_ledger() {
+        let pool = migrated_pool().await;
+        let profile: crate::domain::User = serde_json::from_value(serde_json::json!({
+            "id": "local-user-id",
+            "name": "Test",
+            "bio": "",
+            "onboarded": true,
+            "wordsThisMonth": 0,
+            "wordsThisMonthMonth": null,
+            "wordsTotal": 0,
+        }))
+        .expect("deserialize test user");
+        crate::db::user_queries::upsert_user(pool.clone(), &profile)
+            .await
+            .expect("insert profile");
+        sqlx::query("INSERT INTO transcriptions (id, transcript, timestamp) VALUES (?1, ?2, ?3)")
+            .bind("unmetered")
+            .bind("one two three")
+            .bind(chrono::Local::now().timestamp_millis())
+            .execute(&pool)
+            .await
+            .expect("insert unmetered transcription");
+
+        // The number the profile card shows before the read repairs anything.
+        let stored: crate::domain::User = crate::db::user_queries::fetch_user(pool.clone())
+            .await
+            .expect("read profile")
+            .expect("seeded profile");
+        assert_eq!(stored.words_total, 0);
+
+        let displayed = floor_profile_read(&pool, stored)
+            .await
+            .expect("floor the profile read");
+        assert_eq!(displayed.words_total, 3);
     }
 
     #[test]

@@ -22,3 +22,23 @@ pub(crate) async fn in_memory_pool() -> SqlitePool {
         .await
         .expect("connect")
 }
+
+/// [`in_memory_pool`] with every migration applied.
+///
+/// Every query module used to carry its own copy of this, so a change to how the
+/// schema is applied had to be repeated in six places.
+pub(crate) async fn migrated_pool() -> SqlitePool {
+    let pool = in_memory_pool().await;
+    for migration in crate::db::migrations() {
+        sqlx::raw_sql(migration.sql)
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|error| {
+                panic!(
+                    "apply migration {} ({}): {error}",
+                    migration.version, migration.description
+                )
+            });
+    }
+    pool
+}
