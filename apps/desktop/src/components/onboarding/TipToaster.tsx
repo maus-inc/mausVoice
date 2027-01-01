@@ -1,6 +1,6 @@
 import { stripTrailingCharacters } from "@maus-inc/utilities";
 import { Box, Portal } from "@mui/material";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FormattedMessage,
   defineMessage,
@@ -183,11 +183,16 @@ export const TipToaster = () => {
   // arrives in a second render. Holding it in state is what lets the inset
   // effect run once it exists instead of finding a null ref on mount.
   const [stack, setStack] = useState<HTMLDivElement | null>(null);
+  // The voice card docks to the other corner when it would cover the focused
+  // field, and the two docks never share a container, so both are measured and
+  // the taller one is the reservation.
+  const [leftDock, setLeftDock] = useState<HTMLDivElement | null>(null);
+  const docks = useMemo(() => [stack, leftDock], [stack, leftDock]);
   const liveTipCount = tips.length;
 
   usePublishedCssLength(
     TIP_STACK_INSET_VAR,
-    stack,
+    docks,
     rightStackBottom + TIP_STACK_INSET_GAP,
     liveTipCount > 0 || Boolean(voiceTypingTipPrompt),
   );
@@ -237,6 +242,7 @@ export const TipToaster = () => {
       </Box>
       {dockBottomLeft && (
         <Box
+          ref={setLeftDock}
           data-voice-typing-tip-dock="bottom-left"
           sx={{
             position: "fixed",

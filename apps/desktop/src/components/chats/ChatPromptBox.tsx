@@ -4,11 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { abortAgent, sendChatMessage } from "../../actions/chat.actions";
-import {
-  TIP_STACK_INSET_GAP,
-  TIP_STACK_LIFT_VAR,
-} from "../../styles/tip-stack-inset";
-import { usePublishedCssLength } from "../../styles/use-published-css-length";
 import { getLogger } from "../../utils/log.utils";
 
 type ChatPromptBoxProps = {
@@ -26,11 +21,6 @@ export const ChatPromptBox = ({
   const inputLabel = intl.formatMessage({ defaultMessage: "Type a message…" });
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [box, setBox] = useState<HTMLDivElement | null>(null);
-  // The composer is the bottom edge of this route, so it cannot pad its end to
-  // clear a floating tip. It publishes its height instead, and the tip stack
-  // lifts above it.
-  usePublishedCssLength(TIP_STACK_LIFT_VAR, box, TIP_STACK_INSET_GAP, true);
   const sendingRef = useRef(false);
   const editRevision = useRef(0);
   const mounted = useRef(true);
@@ -76,7 +66,6 @@ export const ChatPromptBox = ({
 
   return (
     <Box
-      ref={setBox}
       sx={{
         display: "flex",
         alignItems: "center",

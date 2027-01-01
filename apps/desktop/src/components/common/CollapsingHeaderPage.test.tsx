@@ -174,9 +174,10 @@ describe("CollapsingHeaderPage", () => {
   it("pads the scroller by the floating tip stack's published inset", () => {
     render();
 
-    const rules = emittedRules(container);
+    // The padding must sit on the scroller itself: any descendant rule with
+    // the same declaration would leave the pane's own end unpadded.
     expect(
-      rules.some((rule) =>
+      scrollerRules().some((rule) =>
         /padding-bottom:var\(--tip-stack-inset,\s*0px\)/.test(rule),
       ),
     ).toBe(true);

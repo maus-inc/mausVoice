@@ -11,6 +11,11 @@ import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { StateMessage } from "../common/StateMessage";
 import { EmptyStateArt } from "../common/empty-state-art";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+import {
+  TIP_STACK_INSET_GAP,
+  TIP_STACK_LIFT_VAR,
+} from "../../styles/tip-stack-inset";
+import { usePublishedCssLength } from "../../styles/use-published-css-length";
 import { AgentLiveAnnouncer } from "./AgentLiveAnnouncer";
 import { ChatMessageBubble } from "./ChatMessageBubble";
 import { ChatPromptBox } from "./ChatPromptBox";
@@ -286,6 +291,16 @@ export const ConversationLayout = ({
     [toolPermissions, conversationId],
   );
   const [sending, setSending] = useState(false);
+  // The bar that owns the composer's bottom padding publishes its height, and
+  // the tip stack lifts above it. Measuring the composer alone missed that
+  // padding, so a tip still covered the composer's lower edge.
+  const [composerBar, setComposerBar] = useState<HTMLDivElement | null>(null);
+  const composerBarElements = useMemo(() => [composerBar], [composerBar]);
+  usePublishedCssLength(
+    TIP_STACK_LIFT_VAR,
+    composerBarElements,
+    TIP_STACK_INSET_GAP,
+  );
   const {
     stuck,
     scrollViewportRef,
@@ -375,7 +390,7 @@ export const ConversationLayout = ({
         </Box>
       )}
 
-      <Box sx={{ px: 2, pb: 2 }}>
+      <Box ref={setComposerBar} sx={{ px: 2, pb: 2 }}>
         <ChatPromptBox
           key={conversationId}
           conversationId={conversationId}

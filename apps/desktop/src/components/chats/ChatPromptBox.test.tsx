@@ -217,22 +217,14 @@ describe("ChatPromptBox", () => {
 });
 
 describe("ChatPromptBox and the floating tip stack", () => {
-  it("publishes its own height so the stack lifts above it", async () => {
-    // jsdom lays nothing out, so the composer reports a zero height and the
-    // published lift is the gap alone. The contract is that the property is
-    // set while the composer is mounted and cleared when it unmounts, because
-    // a stale lift would leave the stack floating over an empty corner.
+  it("leaves the lift to the bar that owns the composer's bottom padding", async () => {
+    // The composer's own box ends above the route's padding, so measuring it
+    // here would leave the stack over that padding. The route publishes the
+    // lift instead, and the composer must not publish one of its own.
     await render(false);
 
     expect(
       document.documentElement.style.getPropertyValue(TIP_STACK_LIFT_VAR),
-    ).toBe("8px");
-
-    act(() => root.unmount());
-    root = createRoot(container);
-
-    expect(
-      document.documentElement.style.getPropertyValue(TIP_STACK_LIFT_VAR),
-    ).toBe("0px");
+    ).toBe("");
   });
 });

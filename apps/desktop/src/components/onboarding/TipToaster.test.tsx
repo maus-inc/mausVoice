@@ -261,21 +261,27 @@ describe("TipToaster", () => {
   });
 
   it("reserves the stack's height for the page so content scrolls clear", () => {
-    // jsdom lays nothing out, so the stack reports a zero height and the
-    // published inset is the corner offset plus the gap. The contract is that
-    // the property carries a value while a tip is up and returns to zero when
-    // the route has none, which is what lets a pane pad its own end.
-    const navigate = renderNavigable("/dashboard/styling");
+    // jsdom lays nothing out, so the height is stubbed. The inset must carry
+    // the measured height plus the corner offset and the gap, or a pane that
+    // pads its own end would still end under the card.
+    const height = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(120);
+    try {
+      const navigate = renderNavigable("/dashboard/styling");
 
-    expect(
-      document.documentElement.style.getPropertyValue(TIP_STACK_INSET_VAR),
-    ).toBe("24px");
+      expect(
+        document.documentElement.style.getPropertyValue(TIP_STACK_INSET_VAR),
+      ).toBe("144px");
 
-    navigate("/dashboard/help");
+      navigate("/dashboard/help");
 
-    expect(
-      document.documentElement.style.getPropertyValue(TIP_STACK_INSET_VAR),
-    ).toBe("0px");
+      expect(
+        document.documentElement.style.getPropertyValue(TIP_STACK_INSET_VAR),
+      ).toBe("0px");
+    } finally {
+      height.mockRestore();
+    }
   });
 
   it("anchors the stack to the bottom-right corner, under overlays", async () => {

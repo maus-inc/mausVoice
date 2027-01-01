@@ -36,6 +36,7 @@ vi.mock("react-intl", async (importOriginal) => {
     await import("../../../test/helpers/react-intl-mock");
   return reactIntlWithIdsModule(importOriginal);
 });
+import { TIP_STACK_LIFT_VAR } from "../../styles/tip-stack-inset";
 import { ConversationLayout } from "./ConversationLayout";
 import { ToolResultPart, ToolStepPart } from "./ChatMessageParts";
 ensureUiHarness();
@@ -145,4 +146,28 @@ it("renders a message skeleton while loading and a retryable error state when lo
     retryButton?.click();
   });
   expect(mocks.loadMessages).toHaveBeenCalledWith("chat");
+});
+
+it("publishes the composer bar's height so the tip stack lifts above it", async () => {
+  // The bar owns the composer's bottom padding, so its height plus the gap is
+  // what the stack must clear. jsdom lays nothing out, so the height is stubbed.
+  const height = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockReturnValue(120);
+  try {
+    await render(<ConversationLayout conversationId="chat" />);
+
+    expect(
+      document.documentElement.style.getPropertyValue(TIP_STACK_LIFT_VAR),
+    ).toBe("128px");
+  } finally {
+    height.mockRestore();
+  }
+
+  act(() => root.unmount());
+  root = createRoot(container);
+
+  expect(
+    document.documentElement.style.getPropertyValue(TIP_STACK_LIFT_VAR),
+  ).toBe("0px");
 });
