@@ -184,7 +184,7 @@ describe("idle phase publication", () => {
     // still route through it before it builds anything.
     const allow = bodyBetween(
       "const startupCancelledTake = async (",
-      "const readTakeShape = (",
+      "const readOpeningTakeState = (",
     );
     const wait = allow.indexOf("await pending?.promise");
     const recheck = allow.indexOf("if (isStillLive()) return false;");

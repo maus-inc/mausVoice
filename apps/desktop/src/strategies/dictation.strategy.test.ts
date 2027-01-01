@@ -1613,41 +1613,6 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
   });
 
-  it("draws no label when the take outlived its own recording", async () => {
-    const { postProcessTranscript } =
-      await import("../actions/transcribe.actions");
-    const { sendPillStageText } = await import("../utils/overlay.utils");
-    vi.mocked(sendPillStageText).mockClear();
-    vi.mocked(postProcessTranscript).mockImplementationOnce((input) => {
-      input.onPolishStart?.();
-      return Promise.resolve({
-        transcript: "polished output",
-        warnings: [],
-        metadata: { postProcessMode: "api" },
-      });
-    });
-
-    const strategy = new DictationStrategy();
-    // The surface marks a take detached when it releases the pill at stop; a
-    // recording may already own the pill by the time the label is drawn.
-    strategy.markDetached();
-    await strategy.handleTranscript({
-      rawTranscript: "um uh er spoken words",
-      toneId: "default",
-      a11yInfo: null,
-      currentApp: null,
-      loadingToken: null,
-      audio: { samples: [], sampleRate: 16_000 },
-      transcriptionMetadata: {},
-      transcriptionWarnings: [],
-    });
-
-    // The pill renders stage text inside its loading presentation, which this
-    // take gave up at stop: a label would be invisible, or worse, land on the
-    // recording that took the pill over.
-    expect(sendPillStageText).not.toHaveBeenCalled();
-  });
-
   it("does not claim the backlog when the take was cancelled before the drain", async () => {
     // The slot is released at cancel time, so the next take can own the buffer
     // while this finalize is still queued. Claiming here would clear that
@@ -1684,8 +1649,8 @@ describe("DictationStrategy backlog lifecycle", () => {
   });
 
   it("stops an interim paste cancelled while the target probe is pending", async () => {
-    // A detached take's generation is frozen until its finalization ends, so a
-    // cancel that lands during the probe cannot be seen by the generation check.
+    // The generation only moves when the take cleans up, so a cancel that lands
+    // during the probe cannot be seen by the generation check.
     const probeStarted = deferred<true>();
     const probeGate = deferred<"editable">();
     invokeMock.mockImplementation((command: string) => {
@@ -1699,7 +1664,6 @@ describe("DictationStrategy backlog lifecycle", () => {
     const strategy = new DictationStrategy();
     let cancelled = false;
     strategy.setCancellationCheck(() => cancelled);
-    strategy.markDetached();
 
     strategy.handleInterimSegment("words the user withdrew");
     await probeStarted.promise;
@@ -1712,9 +1676,9 @@ describe("DictationStrategy backlog lifecycle", () => {
   });
 
   it("does not drain the backlog for a poll cancelled while the probe was pending", async () => {
-    // A detached take keeps its backlog lease and its generation until its
-    // finalize ends, so neither check above can see a cancel that lands during
-    // the probe. Draining then pastes the text the user withdrew.
+    // The take keeps its backlog lease and its generation until its finalize
+    // ends, so neither check above can see a cancel that lands during the probe.
+    // Draining then pastes the text the user withdrew.
     const probeStarted = deferred<true>();
     const probeGate = deferred<"editable">();
     invokeMock.mockImplementation((command: string) => {
@@ -1729,7 +1693,6 @@ describe("DictationStrategy backlog lifecycle", () => {
     const strategy = new DictationStrategy();
     let cancelled = false;
     strategy.setCancellationCheck(() => cancelled);
-    strategy.markDetached();
 
     const polled = strategy.checkAndDrainBacklog();
     await probeStarted.promise;
@@ -1752,22 +1715,20 @@ describe("DictationStrategy backlog lifecycle", () => {
       ),
     );
     const strategy = new DictationStrategy();
-    strategy.markDetached();
 
     await strategy.checkAndDrainBacklog();
 
     expect(drainDictationBacklogMock).toHaveBeenCalledTimes(1);
   });
 
-  it("hands the router the take's cancellation and label rules", async () => {
+  it("hands the router the take's cancellation rule", async () => {
     // The router waits (review, hands-free delay) after the checks this class
-    // makes and writes the Inserting label itself, so both rules have to travel
-    // with the request rather than being re-derived there.
+    // makes, so the rule has to travel with the request rather than being
+    // re-derived there.
     routeTranscriptOutputMock.mockClear();
     const strategy = new DictationStrategy();
     let cancelled = false;
     strategy.setCancellationCheck(() => cancelled);
-    strategy.markDetached();
 
     await strategy.handleTranscript(
       createHandleTranscriptParams({
@@ -1777,9 +1738,7 @@ describe("DictationStrategy backlog lifecycle", () => {
 
     const args = routeTranscriptOutputMock.mock.calls[0]?.[0] as {
       isCancelled?: () => boolean;
-      suppressProgressLabel?: boolean;
     };
-    expect(args.suppressProgressLabel).toBe(true);
     expect(args.isCancelled?.()).toBe(false);
     cancelled = true;
     expect(args.isCancelled?.()).toBe(true);
@@ -1874,9 +1833,9 @@ describe("DictationStrategy backlog lifecycle", () => {
   it("sanitizes the final transcript in the language the take recorded", async () => {
     // Spoken commands are English-only today, so the same words in the same
     // transcript sanitize differently depending on the language. The live
-    // preference is English here and the take recorded Spanish: a detached take
-    // can finish after the user picked the next recording's language, and the
-    // words it holds were transcribed in the one it captured.
+    // preference is English here and the take recorded Spanish: the take can
+    // finish after the user picked the next recording's language, and the words
+    // it holds were transcribed in the one it captured.
     seedState();
     setTargetState("editable");
 

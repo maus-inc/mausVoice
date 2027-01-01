@@ -132,8 +132,8 @@ export class DictationStrategy extends BaseStrategy {
   /**
    * The language this take was transcribed in, handed over with the transcript.
    *
-   * Sanitization used to read the live preference. A detached take can finish
-   * after the next recording has already changed the language, and the spoken
+   * Sanitization used to read the live preference. The take can finish after
+   * the next recording has already changed the language, and the spoken
    * commands and replacement rules are language-specific: the words in hand
    * were transcribed in the language the take captured.
    */
@@ -150,9 +150,6 @@ export class DictationStrategy extends BaseStrategy {
   private inheritedDelivery: Promise<void> = Promise.resolve();
   /** Live cancellation of the take that owns this strategy. */
   private cancellationCheck?: () => boolean;
-  /** True once the surface released the pill before this take finalized. */
-  private detached = false;
-
   /**
    * What every delivery from this take carries besides its text.
    *
@@ -164,12 +161,9 @@ export class DictationStrategy extends BaseStrategy {
    */
   private get takeRoutingGates(): Pick<
     RouteTranscriptOutputArgs,
-    "isCancelled" | "suppressProgressLabel"
+    "isCancelled"
   > {
-    return {
-      isCancelled: () => this.deliveryCancelled,
-      suppressProgressLabel: this.detached,
-    };
+    return { isCancelled: () => this.deliveryCancelled };
   }
 
   private get routeOutputHooks(): RouteTranscriptOutputHooks {
@@ -207,10 +201,6 @@ export class DictationStrategy extends BaseStrategy {
     this.cancellationCheck = isCancelled;
   }
 
-  markDetached(): void {
-    this.detached = true;
-  }
-
   /** True once the user cancelled the take this strategy belongs to. */
   private get deliveryCancelled(): boolean {
     return this.cancellationCheck?.() === true;
@@ -219,15 +209,11 @@ export class DictationStrategy extends BaseStrategy {
   /**
    * Progress label for the pill.
    *
-   * A detached take draws no label. The pill renders stage text only inside its
-   * loading presentation, and a detached take by definition does not own that
-   * phase: the label would either be invisible or, if the next recording turned
-   * the pill loading, appear on that recording instead. A serial take owns the
-   * pill until it finishes, which is why review-before-insert must keep its
-   * "Polishing" note even though a recording mode is still set.
+   * The take owns the pill from the end of capture until its transcript has
+   * been inserted, which is why review-before-insert keeps its "Polishing" note
+   * even though a recording mode is still set.
    */
   private sendStageLabel(text: string | null): void {
-    if (this.detached) return;
     sendPillStageText(text);
   }
 
@@ -269,11 +255,10 @@ export class DictationStrategy extends BaseStrategy {
   }> {
     if (!ownsDictationBacklog(this.takeId))
       return { delivered: false, typingFailed: false, pasteFailed: false };
-    // Ownership survives a cancellation of a detached take -- the generation and
-    // the backlog lease are not touched until finalization ends -- so the
-    // cancelled poll below would otherwise paste text the user cancelled. The
-    // check is here, at the drain itself, because this is the one path both
-    // callers reach.
+    // Ownership survives a cancellation -- the generation and the backlog lease
+    // are not touched until finalization ends -- so the cancelled poll below
+    // would otherwise paste text the user cancelled. The check is here, at the
+    // drain itself, because this is the one path both callers reach.
     if (this.deliveryCancelled)
       return { delivered: false, typingFailed: false, pasteFailed: false };
     try {
@@ -460,7 +445,7 @@ export class DictationStrategy extends BaseStrategy {
       return;
     }
     // A cancel that landed while the probe was pending has no new session to
-    // change the generation: for a detached take the generation is frozen until
+    // change the generation: it only moves when the take cleans up, after
     // finalization ends, so the check above cannot see it. Typing here would
     // deliver text the user cancelled.
     if (this.deliveryCancelled) return;
@@ -521,8 +506,8 @@ export class DictationStrategy extends BaseStrategy {
           skipReview: true,
           // A segment can still arrive after the take was cancelled, and the
           // router waits inside the clipboard queue after the checks above. The
-          // generation check cannot see that cancel for a detached take, whose
-          // generation is frozen until its finalize ends.
+          // generation check cannot see that cancel, because the generation only
+          // moves when the take cleans up after its finalize ends.
           ...this.takeRoutingGates,
         },
         null,
@@ -1000,12 +985,9 @@ export class DictationStrategy extends BaseStrategy {
         text: textToPaste,
         mode: "dictation",
         currentAppId: args.currentApp?.id ?? null,
-        // Two reasons to pin the review off. The concurrent row already stores
-        // this exact text, so a review would offer to save a second row. And a
-        // detached take left the stop with review off: reading the live
-        // preference here would open a card for an utterance that is finishing
-        // behind a recording the user has already started.
-        skipReview: concurrentPersistence || this.detached || undefined,
+        // The concurrent row already stores this exact text, so a review would
+        // offer to save a second row.
+        skipReview: concurrentPersistence || undefined,
         ...this.takeRoutingGates,
       },
       args.trace ?? null,

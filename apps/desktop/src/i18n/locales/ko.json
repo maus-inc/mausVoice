@@ -1420,7 +1420,7 @@
   "software_update": "소프트웨어 업데이트",
   "some_app_icon_assets_could_not_be_copied": "일부 앱 아이콘 리소스를 복사할 수 없었습니다.",
   "some_dictated_text_did_not_reach_the_focused_field_because_t": "붙여넣기가 차단되어 일부 받아쓰기 텍스트가 활성 필드에 도달하지 못했습니다.",
-  "some_dictated_text_did_not_reach_the_paired_device_check_the": "Some dictated text did not reach the paired device. Check the receiving device for missing text.",
+  "some_dictated_text_did_not_reach_the_paired_device_check_the": "받아쓰기한 텍스트 일부가 페어링된 기기에 도달하지 않았습니다. 수신 기기에서 누락된 텍스트를 확인하세요.",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "입력이 중간에 중단되어 일부 받아쓰기 텍스트가 활성 필드에 입력되지 않았을 수 있습니다. 필드에서 빠진 텍스트가 있는지 확인하세요.",
   "some_items_need_attention": "일부 항목을 확인해야 합니다",
   "some_local_transcription_model_files_could_not_be_copied": "일부 로컬 음성 인식 모델 파일을 복사할 수 없었습니다.",

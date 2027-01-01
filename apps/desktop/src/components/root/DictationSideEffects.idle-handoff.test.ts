@@ -92,16 +92,12 @@ const createSurface = () => {
   };
 
   /**
-   * `publishIdleForTake`: a take that no longer owns the pill may not repaint a
-   * newer recording as ready.
+   * `publishIdleForTake`: the idle a finished take owes the pill, unless an
+   * abort in progress still owns it.
    */
-  const publishIdleForTake = (detached: boolean) => {
-    // The production rule, not a copy of it: a take that does not own the pill
-    // may not repaint it as ready.
-    const mayPublish = shouldPublishTakeIdle(detached, {
-      hasActiveTake,
-      activeRecordingMode: hasActiveTake ? "dictate" : null,
-    });
+  const publishIdleForTake = (teardownOwnsIdle = false) => {
+    // The production rule, not a copy of it.
+    const mayPublish = shouldPublishTakeIdle({ teardownOwnsIdle });
     if (!mayPublish) {
       log.push("take-idle-skipped");
       return;
@@ -137,10 +133,7 @@ const createSurface = () => {
    * earlier hand-rolled copy of the sequence could not promise.
    */
   const stop = () =>
-    runDictationStop<
-      { detached: boolean; retiresSurface: boolean },
-      StopResult
-    >({
+    runDictationStop<{ retiresSurface: boolean }, StopResult>({
       holdGate: () => {
         gate.hold();
         log.push("stop-requested");
@@ -156,7 +149,7 @@ const createSurface = () => {
         log.push("recorder-free");
         return {
           status: "captured" as const,
-          take: { detached: false, retiresSurface: true },
+          take: { retiresSurface: true },
         };
       },
       abortFailedStart: async () => {
@@ -180,17 +173,11 @@ const createSurface = () => {
         }
         // The take still asks for idle at the end of its delivery, exactly as
         // the serial stop does; the gate defers it until release.
-        publishIdleForTake(false);
+        publishIdleForTake();
         return { shouldContinue: false };
       },
       reportOutcome: () => {
         log.push("take-reported");
-      },
-      onDetachedHandoff: () => {
-        log.push("finalize-detached");
-      },
-      onDetachedError: (error) => {
-        log.push(`finalize-failed:${String(error)}`);
       },
       onCaptureError: (error) => {
         log.push(`capture-failed:${String(error)}`);

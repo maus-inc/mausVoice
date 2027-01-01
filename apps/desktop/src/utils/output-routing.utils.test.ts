@@ -210,23 +210,6 @@ describe("routeTranscriptOutput hands-free delay", () => {
     expect(invokeMock).toHaveBeenCalledTimes(1);
   });
 
-  it("draws no Inserting label for a take that must not label the pill", async () => {
-    const { sendPillStageText } = await import("./overlay.utils");
-    vi.mocked(sendPillStageText).mockClear();
-
-    const routing = routeTranscriptOutput({
-      text: "final words",
-      mode: "dictation",
-      currentAppId: null,
-      suppressProgressLabel: true,
-    });
-    await vi.advanceTimersByTimeAsync(3000);
-    await routing;
-
-    expect(sendPillStageText).not.toHaveBeenCalled();
-    expect(invokeMock).toHaveBeenCalledTimes(1);
-  });
-
   it("delivers nothing when the review is cancelled", async () => {
     getPrefsMock.mockReturnValue({
       insertionMethod: "paste",

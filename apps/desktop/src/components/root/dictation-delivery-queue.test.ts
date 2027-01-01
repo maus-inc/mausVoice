@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   createDictationDeliveryQueue,
   settleBeforeRelease,
-  shouldDetachFinalize,
   shouldPublishTakeIdle,
 } from "./dictation-delivery-queue";
 
@@ -188,65 +187,17 @@ describe("settleBeforeRelease", () => {
 });
 
 describe("shouldPublishTakeIdle", () => {
-  it("lets a serial take keep drawing on the pill it owns", () => {
+  it("lets a take publish its idle once delivery finished", () => {
     // Review-before-insert leaves `activeRecordingMode` set while the take is
     // post-processing, and that take still owns the surface.
-    expect(
-      shouldPublishTakeIdle(false, {
-        hasActiveTake: true,
-        activeRecordingMode: "dictate",
-      }),
-    ).toBe(true);
-  });
-
-  it("keeps a detached take off a pill a recording holds", () => {
-    expect(
-      shouldPublishTakeIdle(true, {
-        hasActiveTake: true,
-        activeRecordingMode: null,
-      }),
-    ).toBe(false);
-    expect(
-      shouldPublishTakeIdle(true, {
-        hasActiveTake: false,
-        activeRecordingMode: "dictate",
-      }),
-    ).toBe(false);
+    expect(shouldPublishTakeIdle({})).toBe(true);
   });
 
   it("keeps every take off the pill while an abort still holds it", () => {
     // The abort's native stop and cleanup have not finished, so the microphone
     // is still held. The abort publishes the idle itself afterwards, which is
     // why standing down here does not leave the pill stuck on loading.
-    const pill = { hasActiveTake: false, activeRecordingMode: null };
-    expect(
-      shouldPublishTakeIdle(true, { ...pill, teardownOwnsIdle: true }),
-    ).toBe(false);
-    expect(
-      shouldPublishTakeIdle(false, { ...pill, teardownOwnsIdle: true }),
-    ).toBe(false);
-    expect(
-      shouldPublishTakeIdle(true, { ...pill, teardownOwnsIdle: false }),
-    ).toBe(true);
-  });
-
-  it("lets a detached take fill an idle pill", () => {
-    expect(
-      shouldPublishTakeIdle(true, {
-        hasActiveTake: false,
-        activeRecordingMode: null,
-      }),
-    ).toBe(true);
-  });
-});
-
-describe("shouldDetachFinalize", () => {
-  it("never detaches, so the take stays queued until finalization settles it", () => {
-    // The flag only says the queue does not detach the finalize step. The slot
-    // itself is released by finalization, after a delivery that succeeded,
-    // delivered nothing, or failed. Detaching here would let a second
-    // recording overlap the first take's transcription, in agent mode or with
-    // review-before-insert.
-    expect(shouldDetachFinalize()).toBe(false);
+    expect(shouldPublishTakeIdle({ teardownOwnsIdle: true })).toBe(false);
+    expect(shouldPublishTakeIdle({ teardownOwnsIdle: false })).toBe(true);
   });
 });

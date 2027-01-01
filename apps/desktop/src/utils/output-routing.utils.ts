@@ -312,12 +312,8 @@ const deliverWithInsertionStage = async (
   isInterim: boolean | undefined,
   trace: PipelineTrace | null,
   deliver: () => Promise<RouteTranscriptOutputResult>,
-  suppressProgressLabel?: boolean,
 ): Promise<RouteTranscriptOutputResult> => {
-  // The caller decides whether this utterance may draw on the pill. The
-  // strategy's own label writer already refuses for a take that no longer owns
-  // it; this label is written here, so it needs the same answer.
-  if (!isInterim && !suppressProgressLabel) {
+  if (!isInterim) {
     sendPillStageText(getIntl().formatMessage({ defaultMessage: "Inserting" }));
   }
   const result = await deliver();
@@ -393,14 +389,10 @@ export const routeTranscriptOutput = async (
     };
   }
   if (remotePrefs) {
-    const result = await deliverWithInsertionStage(
-      args.isInterim,
-      trace,
-      () =>
-        withLocalDataWrite(() =>
-          deliverRemoteOutput({ ...args, text: outputText }, remotePrefs),
-        ),
-      args.suppressProgressLabel,
+    const result = await deliverWithInsertionStage(args.isInterim, trace, () =>
+      withLocalDataWrite(() =>
+        deliverRemoteOutput({ ...args, text: outputText }, remotePrefs),
+      ),
     );
     if (result.delivered && outputGeneration !== null) {
       completeClipboardFallbackOutput(outputGeneration);
@@ -408,40 +400,36 @@ export const routeTranscriptOutput = async (
     return result;
   }
 
-  const result = await deliverWithInsertionStage(
-    args.isInterim,
-    trace,
-    () =>
-      runWithSimulatedTypingHooks(context, hooks, async () => {
-        const canProceed = await waitForHandsFreeDelay(
-          prefs,
-          sessionId,
-          args.isInterim,
-        );
-        if (!canProceed) {
-          return { delivered: false, remote: false, deliveredText: null };
-        }
+  const result = await deliverWithInsertionStage(args.isInterim, trace, () =>
+    runWithSimulatedTypingHooks(context, hooks, async () => {
+      const canProceed = await waitForHandsFreeDelay(
+        prefs,
+        sessionId,
+        args.isInterim,
+      );
+      if (!canProceed) {
+        return { delivered: false, remote: false, deliveredText: null };
+      }
 
-        // The delay is the widest window this side of the caller's check: a
-        // cancel that lands inside it has already asked the native side to stop
-        // typing, and typing now would ignore that. Asked again immediately
-        // before the insert for the same reason.
-        if (args.isCancelled?.()) {
-          getLogger().info("Output routing dropped a cancelled delivery");
-          return { delivered: false, remote: false, deliveredText: null };
-        }
+      // The delay is the widest window this side of the caller's check: a
+      // cancel that lands inside it has already asked the native side to stop
+      // typing, and typing now would ignore that. Asked again immediately
+      // before the insert for the same reason.
+      if (args.isCancelled?.()) {
+        getLogger().info("Output routing dropped a cancelled delivery");
+        return { delivered: false, remote: false, deliveredText: null };
+      }
 
-        const outcome = await insertLocalOutput(
-          context,
-          outputText,
-          args.isInterim,
-          outputGeneration ?? undefined,
-          args.isCancelled,
-        );
+      const outcome = await insertLocalOutput(
+        context,
+        outputText,
+        args.isInterim,
+        outputGeneration ?? undefined,
+        args.isCancelled,
+      );
 
-        return resolveLocalInsertResult(args, outputText, outcome);
-      }),
-    args.suppressProgressLabel,
+      return resolveLocalInsertResult(args, outputText, outcome);
+    }),
   );
   if (result.delivered && outputGeneration !== null) {
     completeClipboardFallbackOutput(outputGeneration);

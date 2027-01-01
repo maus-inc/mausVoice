@@ -76,12 +76,6 @@ export type RouteTranscriptOutputArgs = {
    */
   isCancelled?: () => boolean;
   /**
-   * True when the caller's utterance must not draw a progress label: the
-   * router publishes "Inserting" itself, and a take that no longer owns the
-   * pill would put that text on whichever recording does.
-   */
-  suppressProgressLabel?: boolean;
-  /**
    * Called only for the review pill's Open action. It must return true only
    * after the edited text is durable, so the pill can safely settle and route
    * the user to History without losing an edit.

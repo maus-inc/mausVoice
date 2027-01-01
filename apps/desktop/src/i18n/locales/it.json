@@ -1420,7 +1420,7 @@
   "software_update": "Aggiornamento software",
   "some_app_icon_assets_could_not_be_copied": "Impossibile copiare alcune risorse delle icone delle app.",
   "some_dictated_text_did_not_reach_the_focused_field_because_t": "Parte del testo dettato non è arrivata al campo attivo perché l'incolla è stato bloccato.",
-  "some_dictated_text_did_not_reach_the_paired_device_check_the": "Some dictated text did not reach the paired device. Check the receiving device for missing text.",
+  "some_dictated_text_did_not_reach_the_paired_device_check_the": "Parte del testo dettato non ha raggiunto il dispositivo abbinato. Controlla il dispositivo ricevente per il testo mancante.",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "Parte del testo dettato potrebbe non essere arrivata al campo attivo perché la digitazione si è interrotta a metà. Controlla se nel campo manca del testo.",
   "some_items_need_attention": "Alcuni elementi richiedono attenzione",
   "some_local_transcription_model_files_could_not_be_copied": "Impossibile copiare alcuni file dei modelli di trascrizione locali.",

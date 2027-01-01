@@ -116,41 +116,19 @@ export const settleBeforeRelease = async (
 };
 
 /**
- * Whether a finished take may still publish an idle to the pill.
+ * Whether a finished take may publish an idle to the pill.
  *
- * A take that keeps its place on the pill (a serial one: review-before-insert,
- * agent mode) always may -- it owns the surface it is drawing on. A detached
- * take may only fill a pill no recording holds: publishing during a newer
- * recording would repaint a live take as ready, which reads to the user as a
- * click that was taken and thrown away.
+ * The take owns the pill from the end of capture until its transcript has been
+ * inserted, so its idle is the one that returns the surface to the user. The
+ * one exception is an abort: its native stop and cleanup have not finished, so
+ * the microphone is still held and an idle published now would paint a pill a
+ * press cannot use yet.
  */
-export const shouldPublishTakeIdle = (
-  detached: boolean,
-  pill: {
-    hasActiveTake: boolean;
-    activeRecordingMode: string | null;
-    /**
-     * A standalone abort still owns the idle: its native stop and cleanup have
-     * not finished, so the microphone is still held. An idle from a take that
-     * finished meanwhile would paint a pill a press cannot use yet.
-     */
-    teardownOwnsIdle?: boolean;
-  },
-): boolean => {
-  if (pill.teardownOwnsIdle === true) return false;
-  return (
-    !detached || (!pill.hasActiveTake && pill.activeRecordingMode === null)
-  );
-};
-
-/**
- * Whether a finished take may finalize without the pill still waiting on it.
- *
- * Never. The pill is held from the end of capture until the transcript has been
- * inserted, so a second recording cannot overlap the previous take's
- * transcription. The gate opens and the idle publishes only after delivery
- * succeeds; persistence and History continue independently behind it. The
- * delivery queue still orders insertions, but it never opens the gate before
- * delivery completes.
- */
-export const shouldDetachFinalize = (): boolean => false;
+export const shouldPublishTakeIdle = (pill: {
+  /**
+   * A standalone abort still owns the idle: its native stop and cleanup have
+   * not finished, so the microphone is still held. An idle from a take that
+   * finished meanwhile would paint a pill a press cannot use yet.
+   */
+  teardownOwnsIdle?: boolean;
+}): boolean => pill.teardownOwnsIdle !== true;
