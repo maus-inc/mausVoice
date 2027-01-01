@@ -33,17 +33,17 @@ vi.mock("../../actions/voice-activation.actions", () => ({
       valid: true,
     }),
   ),
-  getVoiceActivationStatus: vi.fn(async () => "Armed"),
-  loadVoiceActivationSampleAudio: vi.fn(async () => ""),
+  getVoiceActivationStatus: vi.fn(() => Promise.resolve("Armed")),
+  loadVoiceActivationSampleAudio: vi.fn(() => Promise.resolve("")),
   stageVoiceActivationSample: vi.fn(() =>
     Promise.resolve({
       recorded: { id: null, heard: "" },
       phrase: "",
     }),
   ),
-  commitVoiceActivationSample: vi.fn(async () => true),
+  commitVoiceActivationSample: vi.fn(() => Promise.resolve(true)),
   discardVoiceActivationSample: vi.fn(() => Promise.resolve()),
-  downloadVoiceActivationModel: vi.fn(async () => true),
+  downloadVoiceActivationModel: vi.fn(() => Promise.resolve(true)),
   cancelVoiceActivationModelDownload: vi.fn(() => Promise.resolve()),
   replaceVoiceActivationSample: vi.fn(() => Promise.resolve()),
   resetVoiceActivationPhrases: vi.fn(() => Promise.resolve()),
@@ -59,7 +59,7 @@ vi.mock("../../actions/voice-activation.actions", () => ({
       }),
     );
   }),
-  setVoiceActivationEnabled: vi.fn(async () => true),
+  setVoiceActivationEnabled: vi.fn(() => Promise.resolve(true)),
   setVoiceActivationPhrases: vi.fn(() => Promise.resolve()),
   setVoiceActivationRetainSamples: vi.fn(() => Promise.resolve()),
   setVoiceActivationSensitivity: vi.fn(() => Promise.resolve()),
@@ -72,7 +72,7 @@ vi.mock("../../actions/voice-activation.actions", () => ({
       heard: "hey maus",
     }),
   ),
-  undoVoiceActivationSampleDeletes: vi.fn(async () => true),
+  undoVoiceActivationSampleDeletes: vi.fn(() => Promise.resolve(true)),
 }));
 
 import { showSnackbar } from "../../actions/app.actions";
@@ -890,6 +890,41 @@ describe("VoiceActivationSettingsSection", () => {
         '[data-setting-key="voice_activation_enabled"] input',
       );
       expect(toggle).toBeTruthy();
+      expect(document.activeElement).toBe(toggle);
+    });
+
+    it("waits for a disabled switch before paying the focus it owes", async () => {
+      // `ready` arrives before the detector and worker start, so the switch is
+      // still disabled when the card unmounts and a focus attempt there does
+      // nothing. The recovery must land once the enable finishes.
+      let finishEnable!: (value: boolean) => void;
+      vi.mocked(setVoiceActivationEnabled).mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishEnable = resolve;
+          }),
+      );
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
+      openDialog();
+      const toggle = document.querySelector<HTMLInputElement>(
+        '[data-setting-key="voice_activation_enabled"] input',
+      );
+      await act(async () => {
+        toggle?.click();
+        await Promise.resolve();
+      });
+      expect(toggle?.disabled).toBe(true);
+
+      (document.activeElement as HTMLElement | null)?.blur();
+      act(() => setRuntime({ modelPhase: "ready", modelDownload: null }));
+      expect(toggle?.disabled).toBe(true);
+      expect(document.activeElement).not.toBe(toggle);
+
+      await act(async () => {
+        finishEnable(true);
+        await Promise.resolve();
+      });
+      expect(toggle?.disabled).toBe(false);
       expect(document.activeElement).toBe(toggle);
     });
 

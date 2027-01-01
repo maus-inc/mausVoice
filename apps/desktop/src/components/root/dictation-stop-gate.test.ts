@@ -3,6 +3,7 @@ import {
   createDictationStopGate,
   resolveHeartbeatPhase,
   shouldAbortPublishIdle,
+  shouldReleasePublishIdle,
 } from "./dictation-stop-gate";
 
 /**
@@ -31,7 +32,10 @@ describe("dictation stop gate", () => {
 
     expect(gate.release()).toBe(true);
     expect(gate.isHeld()).toBe(false);
-    // The debt is paid once: nothing is still owed after the release.
+    // The debt is paid when the idle is sent, not when the gate opens: a
+    // release that hands it to a teardown must not forget it.
+    expect(gate.release()).toBe(true);
+    expect(gate.requestIdle()).toBe("publish");
     expect(gate.release()).toBe(false);
   });
 
@@ -58,6 +62,10 @@ describe("dictation stop gate", () => {
 
     expect(gate.isHeld()).toBe(true);
     expect(gate.release()).toBe(true);
+    // Still owed until an idle is sent, so the teardown that publishes last can
+    // pay a debt this release declined to send.
+    expect(gate.release()).toBe(true);
+    expect(gate.requestIdle()).toBe("publish");
     expect(gate.release()).toBe(false);
   });
 
@@ -160,6 +168,28 @@ describe("shouldAbortPublishIdle", () => {
     // idle then advertises a ready pill over a live microphone.
     expect(
       shouldAbortPublishIdle({ currentOperation: 8, operationAtAbort: 7 }),
+    ).toBe(false);
+  });
+});
+
+describe("shouldReleasePublishIdle", () => {
+  it("publishes the idle a stop owes when no teardown is closing", () => {
+    expect(
+      shouldReleasePublishIdle({ idleWasHeld: true, teardownOwnsIdle: false }),
+    ).toBe(true);
+  });
+
+  it("leaves the idle to a teardown that is still closing the microphone", () => {
+    // The pill must not advertise a press while the previous capture is still
+    // stopping, and that teardown publishes its own idle last.
+    expect(
+      shouldReleasePublishIdle({ idleWasHeld: true, teardownOwnsIdle: true }),
+    ).toBe(false);
+  });
+
+  it("sends nothing when no path asked for idle", () => {
+    expect(
+      shouldReleasePublishIdle({ idleWasHeld: false, teardownOwnsIdle: false }),
     ).toBe(false);
   });
 });

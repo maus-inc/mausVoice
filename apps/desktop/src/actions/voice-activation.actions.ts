@@ -74,24 +74,23 @@ const isVoiceActivationEnabled = (): boolean =>
 const runtimeState = (): VoiceActivationRuntimeState =>
   getAppState().voiceActivationRuntime;
 
-/**
- * Identifies the current model transfer. A transfer that was cancelled, or that
- * a newer retry replaced, must not write its outcome over the state that
- * superseded it.
- */
-let modelTransferGeneration = 0;
+const nextModelTransferGeneration = (): number =>
+  runtimeState().modelTransferGeneration + 1;
 
 const beginModelTransfer = (): number => {
-  modelTransferGeneration += 1;
-  return modelTransferGeneration;
+  const generation = nextModelTransferGeneration();
+  updateRuntimeState({ modelTransferGeneration: generation });
+  return generation;
 };
 
 const supersedeModelTransfer = (): void => {
-  modelTransferGeneration += 1;
+  updateRuntimeState({
+    modelTransferGeneration: nextModelTransferGeneration(),
+  });
 };
 
 const modelTransferWrites = (generation: number): boolean =>
-  generation === modelTransferGeneration;
+  generation === runtimeState().modelTransferGeneration;
 
 const updateRuntimeState = (
   patch: Partial<VoiceActivationRuntimeState>,
@@ -136,6 +135,15 @@ const releaseActivationLease = (): void => {
   // release that throws.
   updateRuntimeState({ leaseRelease: null });
   release();
+};
+
+export const stopVoiceActivation = async (): Promise<void> => {
+  // Keep the lease until native teardown is confirmed. A rejected stop can
+  // leave the worker armed, and releasing first would let the idle sweeper
+  // dispose the sidecar it is still posting to.
+  await getVoiceActivationRepo().stop();
+  updateRuntimeState({ sidecarUrl: null, disableFailure: null });
+  releaseActivationLease();
 };
 
 type ActivationConfig = {
@@ -434,14 +442,13 @@ export const setVoiceActivationEnabled = async (
     preferences.voiceActivationEnabled = true;
     // Persist the defaults so the stored phrases match what the worker uses
     // when the user enables the feature without editing the fields.
-    if (!preferences.voiceActivationStartPhrase?.trim()) {
-      preferences.voiceActivationStartPhrase =
-        DEFAULT_VOICE_ACTIVATION_START_PHRASE;
-    }
-    if (!preferences.voiceActivationStopPhrase?.trim()) {
-      preferences.voiceActivationStopPhrase =
-        DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
-    }
+    preferences.voiceActivationStartPhrase =
+      effectiveVoiceActivationStartPhrase(
+        preferences.voiceActivationStartPhrase,
+      );
+    preferences.voiceActivationStopPhrase = effectiveVoiceActivationStopPhrase(
+      preferences.voiceActivationStopPhrase,
+    );
   }, saveError());
   const started = await startVoiceActivation(true);
   if (!started) {
@@ -1265,15 +1272,6 @@ export const loadVoiceActivationSampleAudio = async (
 ): Promise<Blob> => {
   const bytes = await getVoiceActivationRepo().sampleAudio(id);
   return new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
-};
-
-export const stopVoiceActivation = async (): Promise<void> => {
-  // Keep the lease until native teardown is confirmed. A rejected stop can
-  // leave the worker armed, and releasing first would let the idle sweeper
-  // dispose the sidecar it is still posting to.
-  await getVoiceActivationRepo().stop();
-  updateRuntimeState({ sidecarUrl: null, disableFailure: null });
-  releaseActivationLease();
 };
 
 /**

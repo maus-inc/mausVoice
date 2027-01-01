@@ -479,7 +479,11 @@ export type SettingToggleRowProps = {
   /** `danger` tints the glyph for a destructive row. Defaults to `secondary`. */
   iconTone?: SettingIconTone;
   checked: boolean;
-  onChange: (event: ChangeEvent<HTMLInputElement>) => void | Promise<unknown>;
+  /**
+   * Sync or async: a promise-returning handler is assignable to a `void`
+   * return, and the row settles whatever comes back in one place.
+   */
+  onChange: (event: ChangeEvent<HTMLInputElement>) => void;
   disabled?: boolean;
   /**
    * The switch input, so a caller can move focus to it when a control that sat

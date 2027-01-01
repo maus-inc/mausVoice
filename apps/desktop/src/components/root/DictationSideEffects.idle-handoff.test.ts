@@ -26,7 +26,10 @@ import {
   createDictationDeliveryQueue,
   shouldPublishTakeIdle,
 } from "./dictation-delivery-queue";
-import { createDictationStopGate } from "./dictation-stop-gate";
+import {
+  createDictationStopGate,
+  shouldReleasePublishIdle,
+} from "./dictation-stop-gate";
 import { assertDictationStartAvailable } from "./recording-start-gate";
 import { runDictationStop } from "./dictation-stop-runner";
 
@@ -105,10 +108,22 @@ const createSurface = () => {
     publishIdle();
   };
 
+  /** Teardowns closing a capture; the pill's idle belongs to them until done. */
+  let teardownsInFlight = 0;
+
   const releaseStopGate = () => {
     const idleWasHeld = gate.release();
     log.push("stop-gate-released");
-    if (idleWasHeld) publishIdle();
+    // The production rule, not a copy of it.
+    const shouldPublish = shouldReleasePublishIdle({
+      idleWasHeld,
+      teardownOwnsIdle: teardownsInFlight > 0,
+    });
+    if (!shouldPublish) {
+      log.push("idle-left-to-teardown");
+      return;
+    }
+    publishIdle();
   };
 
   // The capture step resets the controller, and the controller is built from
@@ -233,6 +248,21 @@ const createSurface = () => {
     sendIdleWithoutGate: () => {
       tellPill("idle");
       log.push("idle-published");
+    },
+    /** Opens a teardown that owns the pill's idle, as a cancel does. */
+    beginTeardown: () => {
+      teardownsInFlight += 1;
+      log.push("teardown-started");
+    },
+    /**
+     * Ends that teardown, publishing the idle it owns unless a newer recording
+     * took the pill.
+     */
+    finishTeardown: (newerRecordingTookThePill = false) => {
+      teardownsInFlight -= 1;
+      log.push("teardown-finished");
+      if (newerRecordingTookThePill) return;
+      publishIdle();
     },
     recordings: () => recordings,
     hasActiveTake: () => hasActiveTake,
@@ -504,6 +534,34 @@ describe("idle handoff between one dictation and the next", () => {
     expect(surface.gate.isHeld()).toBe(true);
     expect(surface.click()).toBe("ignore");
     expect(surface.recordings()).toBe(0);
+  });
+
+  it("keeps the pill busy when a stop finishes while a teardown is closing", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+
+    const finishFinalization = surface.holdFinalization();
+    // A cancel closes the microphone at the same time as the stop, so the
+    // teardown publishes the idle last and a stop that finishes first must not
+    // paint a ready pill over a capture that has not stopped.
+    surface.beginTeardown();
+    surface.controller.toggle();
+    await settle();
+    expect(surface.phases).toEqual(["recording", "loading"]);
+
+    finishFinalization();
+    await settle();
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.log).toContain("idle-left-to-teardown");
+    expect(surface.phases).toEqual(["recording", "loading"]);
+
+    surface.finishTeardown();
+    await settle();
+
+    // The pill was owed exactly one idle, and the teardown that ended last paid
+    // it.
+    expect(surface.phases.filter((phase) => phase === "idle")).toHaveLength(1);
+    expect(surface.phases.at(-1)).toBe("idle");
   });
 });
 

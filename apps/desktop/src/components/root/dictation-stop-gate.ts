@@ -18,6 +18,11 @@
  * recorded and published at release, never before it. Every path that ends a
  * recording asks through `requestIdle`, so a new finalization path cannot
  * reintroduce the gap by calling the phase send directly.
+ *
+ * The debt is cleared when the idle is actually sent, not when the gate opens.
+ * A release can hand the idle to a teardown that is still closing the
+ * microphone, and that teardown pays it last; clearing at release would forget a
+ * phase the pill is still owed.
  */
 import type { OverlayPhase } from "../../types/overlay.types";
 
@@ -34,17 +39,20 @@ export type DictationStopGate = {
   /**
    * Open the gate.
    *
-   * Returns true when an idle request arrived while the gate was held, which
-   * tells the caller it still owes the pill an idle phase now that it is open.
+   * Returns true when an idle request arrived while the gate was held and has
+   * not been sent yet, which tells the caller it still owes the pill an idle
+   * phase now that it is open. The debt survives this call until an idle is
+   * actually published, so a caller that hands it to another owner can leave it
+   * standing.
    */
   release: () => boolean;
   isHeld: () => boolean;
   /**
    * Decide whether an idle phase may be sent now.
    *
-   * `publish` means the gate is open and the caller may send it. `defer` means
-   * the request was recorded and the caller must not send anything; `release`
-   * reports the debt.
+   * `publish` means the gate is open and the caller may send it, and it clears
+   * the debt. `defer` means the request was recorded and the caller must not
+   * send anything; `release` reports the debt.
    */
   requestIdle: () => StopGateIdleDecision;
 };
@@ -66,15 +74,16 @@ export const createDictationStopGate = (): DictationStopGate => {
     },
     release: () => {
       held = false;
-      const owed = pendingIdle;
-      pendingIdle = false;
-      return owed;
+      return pendingIdle;
     },
     isHeld: () => held,
     requestIdle: () => {
-      if (!held) return "publish";
-      pendingIdle = true;
-      return "defer";
+      if (held) {
+        pendingIdle = true;
+        return "defer";
+      }
+      pendingIdle = false;
+      return "publish";
     },
   };
 };
@@ -139,3 +148,16 @@ export const shouldAbortPublishIdle = (input: {
   currentOperation: number;
   operationAtAbort: number;
 }): boolean => input.currentOperation === input.operationAtAbort;
+
+/**
+ * Whether the release of the stop gate may publish the idle it owes.
+ *
+ * A teardown that is still closing the microphone owns the pill's idle and
+ * publishes it last, so a stop that finished first must leave that phase to the
+ * teardown. The debt stays standing in the gate until one of them sends it, and
+ * a recording admitted during the teardown takes the pill and owes its own idle.
+ */
+export const shouldReleasePublishIdle = (input: {
+  idleWasHeld: boolean;
+  teardownOwnsIdle: boolean;
+}): boolean => input.idleWasHeld && !input.teardownOwnsIdle;

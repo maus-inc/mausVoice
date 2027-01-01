@@ -1170,7 +1170,7 @@ describe("TranscriptionRow card details surface", () => {
       });
       // Forwarding waits out the double-click window first.
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
@@ -1202,7 +1202,7 @@ describe("TranscriptionRow card details surface", () => {
       await act(() => {
         paragraph.click();
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
@@ -1233,7 +1233,7 @@ describe("TranscriptionRow card details surface", () => {
           new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
         );
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
@@ -1242,7 +1242,7 @@ describe("TranscriptionRow card details surface", () => {
       await act(() => {
         transcriptLayer.click();
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
@@ -1298,7 +1298,7 @@ describe("TranscriptionRow card details surface", () => {
           new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
         );
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
@@ -1311,7 +1311,7 @@ describe("TranscriptionRow card details surface", () => {
           new KeyboardEvent("keydown", { bubbles: true, cancelable: true }),
         );
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
@@ -1357,7 +1357,7 @@ describe("TranscriptionRow card details surface", () => {
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
         "row-2",
       );
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);

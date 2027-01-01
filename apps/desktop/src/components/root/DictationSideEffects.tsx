@@ -120,6 +120,7 @@ import {
   createDictationStopGate,
   resolveHeartbeatPhase,
   shouldAbortPublishIdle,
+  shouldReleasePublishIdle,
 } from "./dictation-stop-gate";
 import {
   createDictationTakeRegistry,
@@ -2719,12 +2720,24 @@ export const DictationSideEffects = () => {
    */
   const releaseStopGate = useCallback(() => {
     const idleWasHeld = stopGateRef.current.release();
+    // A teardown that is still closing the microphone publishes its own idle
+    // last, so a stop that finished first hands the phase over instead of
+    // painting a ready pill over a capture that has not stopped.
+    const teardownOwnsIdle = idleTeardownRef.current > 0;
+    const shouldPublish = shouldReleasePublishIdle({
+      idleWasHeld,
+      teardownOwnsIdle,
+    });
     lifecycleLogRef.current.record(
       "stop-gate-released",
-      idleWasHeld ? "idle-follows" : "no-idle-pending",
+      !idleWasHeld
+        ? "no-idle-pending"
+        : shouldPublish
+          ? "idle-follows"
+          : "idle-follows-teardown",
     );
     setIsStopping(false);
-    if (idleWasHeld) void publishIdle();
+    if (shouldPublish) void publishIdle();
   }, [publishIdle]);
 
   /**

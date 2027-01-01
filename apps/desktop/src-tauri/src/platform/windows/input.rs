@@ -260,7 +260,7 @@ fn cancel_pending_start_menu() {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(0xFF),
                 wScan: 0,
-                dwFlags: Default::default(),
+                dwFlags: KEYBD_EVENT_FLAGS::default(),
                 time: 0,
                 dwExtraInfo: 0,
             },

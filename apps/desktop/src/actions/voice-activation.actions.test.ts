@@ -1329,12 +1329,12 @@ describe("downloadVoiceActivationModel", () => {
   it("reports downloading, then verifying, then ready", async () => {
     const phases: string[] = [];
     mocks.downloadModel.mockImplementationOnce(
-      async (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
+      (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
         args.onProgress?.(snapshot());
         phases.push(getAppState().voiceActivationRuntime.modelPhase);
         args.onProgress?.(snapshot({ status: "completed", progress: 1 }));
         phases.push(getAppState().voiceActivationRuntime.modelPhase);
-        return { downloaded: true, valid: true };
+        return Promise.resolve({ downloaded: true, valid: true });
       },
     );
 
@@ -1348,9 +1348,9 @@ describe("downloadVoiceActivationModel", () => {
   });
 
   it("keeps the transfer detail in the log and a fixed message on the card", async () => {
-    mocks.downloadModel.mockImplementationOnce(async () => {
-      throw new Error("disk full at C:\\Users\\me\\models");
-    });
+    mocks.downloadModel.mockImplementationOnce(() =>
+      Promise.reject(new Error("disk full at C:\\Users\\me\\models")),
+    );
 
     const ok = await downloadVoiceActivationModel();
 
@@ -1369,9 +1369,9 @@ describe("downloadVoiceActivationModel", () => {
 
   it("names an incomplete download instead of a validation failure", async () => {
     mocks.downloadModel.mockImplementationOnce(
-      async (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
+      (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
         args.onProgress?.(snapshot());
-        return { downloaded: false, valid: false };
+        return Promise.resolve({ downloaded: false, valid: false });
       },
     );
 
@@ -1387,9 +1387,9 @@ describe("downloadVoiceActivationModel", () => {
 
   it("reports cancelled when the transfer returns null", async () => {
     mocks.downloadModel.mockImplementationOnce(
-      async (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
+      (args: { onProgress?: (s: Record<string, unknown>) => void }) => {
         args.onProgress?.(snapshot());
-        return null;
+        return Promise.resolve(null);
       },
     );
 
@@ -1443,9 +1443,9 @@ describe("downloadVoiceActivationModel", () => {
           finishTransfer = resolve;
         }),
     );
-    mocks.cancelModelDownload.mockImplementationOnce(async () => {
+    mocks.cancelModelDownload.mockImplementationOnce(() => {
       finishTransfer(null);
-      return {};
+      return Promise.resolve({});
     });
 
     const downloading = downloadVoiceActivationModel();

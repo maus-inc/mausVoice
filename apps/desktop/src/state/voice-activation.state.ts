@@ -79,6 +79,13 @@ export type VoiceActivationRuntimeState = {
    * backend message the person cannot read.
    */
   modelError: string | null;
+  /**
+   * Identifies the current model transfer. A transfer that was cancelled, or
+   * that a newer retry replaced, must not write its outcome over the state that
+   * superseded it. Kept here with the rest of the transfer state so the
+   * ownership token has one owner.
+   */
+  modelTransferGeneration: number;
 };
 
 export const INITIAL_VOICE_ACTIVATION_RUNTIME_STATE: VoiceActivationRuntimeState =
@@ -91,4 +98,5 @@ export const INITIAL_VOICE_ACTIVATION_RUNTIME_STATE: VoiceActivationRuntimeState
     modelPhase: "idle",
     modelDownload: null,
     modelError: null,
+    modelTransferGeneration: 0,
   };

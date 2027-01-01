@@ -93,7 +93,9 @@ disabled, and loading where relevant.
   content passing beneath it, and never tint the edge with a raw colour: it
   takes the band's own surface, which is what makes it invisible against the
   band in both themes. The edge is decoration, so `forced-colors: active` hides
-  it and leaves the platform's own boundary.
+  it and leaves the platform's own boundary. The rule binds every sticky band,
+  including Home's greeting, which owns no pane: a band that content passes
+  under is the thing that needs the edge, not the pane that holds it.
 - **Settings layout responds to its own content width.** At a 680px
   container width, use a 208px side rail and a 32px gap, leaving 416px for the
   reading column after the 24px outer inset. Below that threshold, wrap the

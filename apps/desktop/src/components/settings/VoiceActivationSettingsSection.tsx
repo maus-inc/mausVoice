@@ -82,6 +82,7 @@ import {
 import type {
   DisableFailure,
   VoiceActivationModelPhase,
+  VoiceActivationRuntimeState,
 } from "../../state/voice-activation.state";
 import { togglePageSetting } from "./toggle-page-setting";
 import {
@@ -326,6 +327,11 @@ const CancelFailedStatus = ({ progress }: { progress: number | null }) => {
 
 type DownloadPhase = "paused" | "failed" | "cancelled";
 
+const isDownloadPhase = (
+  phase: VoiceActivationModelPhase,
+): phase is DownloadPhase =>
+  phase === "paused" || phase === "failed" || phase === "cancelled";
+
 const downloadPhaseAction = (phase: DownloadPhase) => {
   if (phase === "failed") return <FormattedMessage defaultMessage="Retry" />;
   if (phase === "paused") return <FormattedMessage defaultMessage="Resume" />;
@@ -426,50 +432,59 @@ const TransferAnnouncement = ({
 };
 
 /**
- * The activation model transfer, driven by the store so it survives leaving
- * Settings. Progress is determinate only when the sidecar reports a real
- * fraction; a null progress is shown indeterminate rather than invented.
+ * Whether a transfer that stopped under an open card owes focus a landing
+ * place. A card that mounts already stopped, or a dialog opened with a stale
+ * phase, keeps the focus it has.
  */
-const ModelDownloadStatus = ({
-  canEnable,
-  onDownload,
-  stoppedFocusRef,
+const stoppedTransferOwesFocus = ({
+  previous,
+  next,
 }: {
-  canEnable: boolean;
+  previous: VoiceActivationModelPhase;
+  next: VoiceActivationModelPhase;
+}): boolean =>
+  TRANSFER_RUNNING_PHASES.has(previous) &&
+  TRANSFER_STOPPED_PHASES.has(next) &&
+  document.activeElement === document.body;
+
+/**
+ * The control that takes the focus a stopped transfer owes, or null when
+ * neither can. The card unmounts on `ready`, so the retry button may not exist;
+ * the enable switch is the next thing the person needs either way. A switch
+ * that is mid-enable is disabled, and focusing it does nothing, so the caller
+ * keeps the debt and settles it when the switch becomes focusable.
+ */
+const stoppedTransferFocusTarget = ({
+  action,
+  fallback,
+}: {
+  action: HTMLButtonElement | null;
+  fallback: HTMLInputElement | null;
+}): HTMLElement | null => {
+  const target = action ?? fallback;
+  return target !== null && !target.disabled ? target : null;
+};
+
+/**
+ * The transfer's visible state: the announcement a screen reader hears and the
+ * card that reports it. Separated from the focus recovery above so each half
+ * reads as one decision.
+ */
+const ModelTransferStatus = ({
+  phase,
+  download,
+  error,
+  canDownload,
+  actionRef,
+  onDownload,
+}: {
+  phase: VoiceActivationModelPhase;
+  download: VoiceActivationRuntimeState["modelDownload"];
+  error: string | null;
+  canDownload: boolean;
+  actionRef: RefObject<HTMLButtonElement | null>;
   onDownload: () => void;
-  /** The control focus moves to when the transfer stops and the card unmounts. */
-  stoppedFocusRef: RefObject<HTMLInputElement | null>;
 }) => {
-  const phase = useAppStore((state) => state.voiceActivationRuntime.modelPhase);
-  const download = useAppStore(
-    (state) => state.voiceActivationRuntime.modelDownload,
-  );
-  const error = useAppStore((state) => state.voiceActivationRuntime.modelError);
-  const previousPhaseRef = useRef(phase);
-  const actionRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const previous = previousPhaseRef.current;
-    previousPhaseRef.current = phase;
-    // Cancelling or a failed transfer unmounts the Cancel button, so focus
-    // would fall to the body. Only recover it when the transfer stopped while
-    // this card was open: a card that mounts already stopped, or a dialog
-    // opened with a stale phase, must keep the focus it already has.
-    if (
-      TRANSFER_RUNNING_PHASES.has(previous) &&
-      TRANSFER_STOPPED_PHASES.has(phase) &&
-      document.activeElement === document.body
-    ) {
-      // The card unmounts on `ready`, so the retry button may not exist; the
-      // enable switch is the next thing the person needs either way. A switch
-      // that is mid-enable is disabled, and focusing it does nothing, so the
-      // recovery is skipped rather than silently lost.
-      const target = actionRef.current ?? stoppedFocusRef.current;
-      if (target !== null && !target.disabled) target.focus();
-    }
-  }, [phase]);
-
-  if (phase === "idle" || phase === "ready") return null;
-
   const progress = modelProgressPercent(download);
   // A cancel the sidecar rejected after the bytes arrived still reads as
   // verification, so the announcement follows the snapshot rather than the
@@ -478,17 +493,17 @@ const ModelDownloadStatus = ({
     phase === "verifying" ||
     (phase === "cancel-failed" && download?.status === "completed");
 
-  let body: ReactNode;
+  let body: ReactNode = null;
   if (phase === "downloading" || phase === "verifying") {
     body = <DownloadProgressStatus phase={phase} progress={progress} />;
   } else if (phase === "cancel-failed") {
     body = <CancelFailedStatus progress={progress} />;
-  } else {
+  } else if (isDownloadPhase(phase)) {
     body = (
       <DownloadPhaseAlert
         phase={phase}
         error={error}
-        canDownload={canEnable}
+        canDownload={canDownload}
         actionRef={actionRef}
         onDownload={onDownload}
       />
@@ -499,6 +514,71 @@ const ModelDownloadStatus = ({
       <TransferAnnouncement phase={phase} verifying={verifying} />
       {body}
     </>
+  );
+};
+
+/**
+ * The activation model transfer, driven by the store so it survives leaving
+ * Settings. Progress is determinate only when the sidecar reports a real
+ * fraction; a null progress is shown indeterminate rather than invented.
+ */
+const ModelDownloadStatus = ({
+  canEnable,
+  onDownload,
+  stoppedFocusRef,
+  switchDisabled,
+}: {
+  canEnable: boolean;
+  onDownload: () => void;
+  /** The control focus moves to when the transfer stops and the card unmounts. */
+  stoppedFocusRef: RefObject<HTMLInputElement | null>;
+  /** The switch cannot take focus yet, so a recovery waits instead of dropping. */
+  switchDisabled: boolean;
+}) => {
+  const phase = useAppStore((state) => state.voiceActivationRuntime.modelPhase);
+  const download = useAppStore(
+    (state) => state.voiceActivationRuntime.modelDownload,
+  );
+  const error = useAppStore((state) => state.voiceActivationRuntime.modelError);
+  const previousPhaseRef = useRef(phase);
+  const actionRef = useRef<HTMLButtonElement>(null);
+  const owesFocusRef = useRef(false);
+  useEffect(() => {
+    const previous = previousPhaseRef.current;
+    previousPhaseRef.current = phase;
+    // Cancelling or a failed transfer unmounts the Cancel button, so focus
+    // would fall to the body. Recorded rather than settled here, because the
+    // enable switch is still disabled while the enable that follows `ready`
+    // finishes, and a phase change alone would never retry it.
+    owesFocusRef.current = stoppedTransferOwesFocus({ previous, next: phase });
+  }, [phase]);
+  useEffect(() => {
+    if (!owesFocusRef.current) return;
+    if (document.activeElement !== document.body) {
+      // Something else took the focus on purpose; the debt is not ours to pay.
+      owesFocusRef.current = false;
+      return;
+    }
+    const target = stoppedTransferFocusTarget({
+      action: actionRef.current,
+      fallback: stoppedFocusRef.current,
+    });
+    if (target === null) return;
+    owesFocusRef.current = false;
+    target.focus();
+  }, [phase, switchDisabled]);
+
+  if (phase === "idle" || phase === "ready") return null;
+
+  return (
+    <ModelTransferStatus
+      phase={phase}
+      download={download}
+      error={error}
+      canDownload={canEnable}
+      actionRef={actionRef}
+      onDownload={onDownload}
+    />
   );
 };
 
@@ -2136,6 +2216,7 @@ const EnableCard = ({
 }) => {
   const modelMissing = useVoiceActivationModelMissing(enabled, enabling);
   const enableSwitchRef = useRef<HTMLInputElement>(null);
+  const switchDisabled = busy || (!canEnable && !enabled);
   let description = (
     <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
   );
@@ -2157,7 +2238,7 @@ const EnableCard = ({
         }
         description={description}
         checked={enabled}
-        disabled={busy || (!canEnable && !enabled)}
+        disabled={switchDisabled}
         icon={<Mic {...settingGlyphProps} />}
         switchRef={enableSwitchRef}
         onChange={(event) => onEnableChange(event.target.checked)}
@@ -2166,6 +2247,7 @@ const EnableCard = ({
         canEnable={canEnable}
         onDownload={() => onEnableChange(true)}
         stoppedFocusRef={enableSwitchRef}
+        switchDisabled={switchDisabled}
       />
       <EnableAlerts
         enableError={enableError}
