@@ -25,7 +25,48 @@ export type {
   LocalSidecarModelStatus,
 } from "./local-transcription.sidecar";
 
-class LocalTranscriptionSidecarFacade {
+/** What the renderer asks of the transcription sidecar, whoever implements it. */
+export type LocalTranscriptionSidecarManager = {
+  listAvailableDevices(): Promise<LocalSidecarDevice[]>;
+  getBaseUrl(): Promise<string>;
+  acquireActivationLease(): Promise<() => void>;
+  prepareVoiceActivation(): Promise<void>;
+  listModelStatuses(options: {
+    preferGpu: boolean;
+    validate?: boolean;
+    models?: LocalWhisperModel[];
+  }): Promise<Record<LocalWhisperModel, LocalSidecarModelStatus>>;
+  getModelStatus(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+    validate?: boolean;
+  }): Promise<LocalSidecarModelStatus>;
+  downloadModel(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+    onProgress?: (snapshot: LocalSidecarDownloadSnapshot) => void;
+  }): Promise<LocalSidecarModelStatus | null>;
+  pauseModelDownload(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+  }): Promise<LocalSidecarDownloadSnapshot>;
+  cancelModelDownload(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+  }): Promise<LocalSidecarDownloadSnapshot>;
+  deleteModel(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+  }): Promise<LocalSidecarModelStatus>;
+  transcribe(
+    input: LocalSidecarTranscribeInput,
+  ): Promise<LocalSidecarTranscribeOutput>;
+  createStreamingSession(
+    input: LocalSidecarStreamingSessionInput,
+  ): Promise<LocalSidecarStreamingSession>;
+};
+
+class LocalTranscriptionSidecarFacade implements LocalTranscriptionSidecarManager {
   private cpuSidecar = new LocalTranscriptionSidecar("cpu");
   private gpuSidecar = new LocalTranscriptionSidecar("gpu");
   private gpuUnavailable = false;
@@ -281,10 +322,25 @@ class LocalTranscriptionSidecarFacade {
   }
 }
 
-let localTranscriptionFacade: LocalTranscriptionSidecarFacade | null = null;
+let localTranscriptionFacade: LocalTranscriptionSidecarManager | null = null;
+let localTranscriptionOverride: LocalTranscriptionSidecarManager | null = null;
+
+/**
+ * Replaces the sidecar manager. Only the simulated desktop calls this, because
+ * it has no sidecar process to spawn and its catalogue rows read their state
+ * from `listModelStatuses`. A real build never sets it.
+ */
+export const setLocalTranscriptionSidecarManager = (
+  manager: LocalTranscriptionSidecarManager | null,
+): void => {
+  localTranscriptionOverride = manager;
+};
 
 export const getLocalTranscriptionSidecarManager =
-  (): LocalTranscriptionSidecarFacade => {
+  (): LocalTranscriptionSidecarManager => {
+    if (localTranscriptionOverride) {
+      return localTranscriptionOverride;
+    }
     localTranscriptionFacade ??= new LocalTranscriptionSidecarFacade();
     return localTranscriptionFacade;
   };

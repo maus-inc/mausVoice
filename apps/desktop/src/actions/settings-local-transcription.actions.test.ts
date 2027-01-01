@@ -1,14 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import {
   createEmptyLocalTranscriptionModelStatusMap,
   type LocalTranscriptionModelStatusMap,
 } from "../state/settings.state";
 import { getAppState, produceAppState, setAppState } from "../store";
-import type { LocalWhisperModel } from "../utils/local-transcription.utils";
+import {
+  type LocalWhisperModel,
+  LOCAL_WHISPER_MODELS,
+} from "../utils/local-transcription.utils";
 import type { LocalSidecarDownloadSnapshot } from "../sidecars/local-transcription.sidecar";
 import { resolveLocalModelPresentation } from "../utils/local-model-presentation";
-import { showErrorSnackbar } from "./app.actions";
+import { showErrorSnackbar, showSnackbar } from "./app.actions";
 import {
   cancelLocalTranscriptionModelDownload,
   deleteLocalTranscriptionModel,
@@ -17,6 +20,9 @@ import {
   resumeLocalTranscriptionModelDownload,
   selectLocalTranscriptionModel,
   selectValidLocalTranscriptionFallbackModel,
+  MODEL_DELETE_UNDO_MS,
+  requestLocalTranscriptionModelDelete,
+  undoLocalTranscriptionModelDelete,
 } from "./settings-local-transcription.actions";
 
 const { manager, setPreferredModel } = vi.hoisted(() => ({
@@ -37,7 +43,10 @@ vi.mock("./user.actions", () => ({
   setPreferredTranscriptionDevice: vi.fn(),
   setPreferredTranscriptionModelSize: setPreferredModel,
 }));
-vi.mock("./app.actions", () => ({ showErrorSnackbar: vi.fn() }));
+vi.mock("./app.actions", () => ({
+  showErrorSnackbar: vi.fn(),
+  showSnackbar: vi.fn(),
+}));
 
 const status = (
   model: LocalWhisperModel,
@@ -1120,5 +1129,148 @@ describe("cancelLocalTranscriptionModelDownload", () => {
       getAppState().settings.aiTranscription.localModelManagement.modelDownloads
         .tiny,
     ).toBeUndefined();
+  });
+});
+
+/**
+ * A model is a multi-gigabyte download, so a misclick has to be reversible. The
+ * timer lives in the actions module because the row, the dialog and the page
+ * can all unmount before it fires.
+ */
+describe("requestLocalTranscriptionModelDelete", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    // A test that leaves a window open would otherwise keep the model pending
+    // for every test after it, because the map outlives the fake clock.
+    for (const model of LOCAL_WHISPER_MODELS) {
+      undoLocalTranscriptionModelDelete(model);
+    }
+    vi.useRealTimers();
+  });
+
+  const seedInstalled = (modelSize = "base") =>
+    seedState({
+      modelSize,
+      statuses: statusMap({
+        tiny: status("tiny", true, true),
+        base: status("base", true, true),
+      }),
+    });
+
+  it("waits out the window before the files go", async () => {
+    seedInstalled();
+    manager.deleteModel.mockResolvedValue(status("tiny", false, false));
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({
+        tiny: status("tiny", false, false),
+        base: status("base", true, true),
+      }),
+    );
+    manager.getModelStatus.mockImplementation(
+      ({ model }: { model: LocalWhisperModel }) =>
+        Promise.resolve(status(model, model === "base", true)),
+    );
+
+    expect(requestLocalTranscriptionModelDelete("tiny")).toBe(true);
+    expect(manager.deleteModel).not.toHaveBeenCalled();
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDeletes
+        .tiny,
+    ).toBe(true);
+    expect(vi.mocked(showSnackbar)).toHaveBeenCalledWith(
+      expect.stringContaining("Whisper Tiny"),
+      expect.objectContaining({
+        action: expect.objectContaining({
+          label: "Undo",
+          expiresAt: expect.any(Number),
+        }),
+      }),
+    );
+
+    await vi.advanceTimersByTimeAsync(MODEL_DELETE_UNDO_MS);
+
+    expect(manager.deleteModel).toHaveBeenCalledWith({
+      model: "tiny",
+      preferGpu: false,
+    });
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses
+        .tiny,
+    ).toMatchObject({ downloaded: false });
+  });
+
+  it("keeps the model when Undo is taken inside the window", async () => {
+    seedInstalled();
+
+    requestLocalTranscriptionModelDelete("tiny");
+    expect(undoLocalTranscriptionModelDelete("tiny")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(MODEL_DELETE_UNDO_MS * 2);
+
+    expect(manager.deleteModel).not.toHaveBeenCalled();
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDeletes
+        .tiny,
+    ).toBe(false);
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelStatuses
+        .tiny,
+    ).toMatchObject({ downloaded: true });
+  });
+
+  it("refuses a second request for the same model", () => {
+    seedInstalled();
+
+    expect(requestLocalTranscriptionModelDelete("tiny")).toBe(true);
+    expect(requestLocalTranscriptionModelDelete("tiny")).toBe(false);
+    expect(vi.mocked(showSnackbar)).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a request outside local mode", () => {
+    seedInstalled();
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.mode = "api";
+    });
+
+    expect(requestLocalTranscriptionModelDelete("tiny")).toBe(false);
+    expect(vi.mocked(showSnackbar)).not.toHaveBeenCalled();
+  });
+
+  it("refuses to remove a model while its transfer owns the files", () => {
+    seedInstalled();
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.localModelManagement.modelDownloads.tiny =
+        downloadSnapshot("running");
+    });
+
+    expect(requestLocalTranscriptionModelDelete("tiny")).toBe(false);
+    expect(vi.mocked(showSnackbar)).not.toHaveBeenCalled();
+  });
+
+  it("keeps a download off a model that is being removed", async () => {
+    seedInstalled();
+
+    requestLocalTranscriptionModelDelete("tiny");
+    await downloadLocalTranscriptionModel("tiny");
+
+    expect(manager.downloadModel).not.toHaveBeenCalled();
+  });
+
+  it("reports Undo as unavailable once the window has closed", async () => {
+    seedInstalled();
+    manager.deleteModel.mockResolvedValue(status("tiny", false, false));
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({ tiny: status("tiny", false, false) }),
+    );
+    manager.getModelStatus.mockResolvedValue(status("base", true, true));
+
+    requestLocalTranscriptionModelDelete("tiny");
+    await vi.advanceTimersByTimeAsync(MODEL_DELETE_UNDO_MS);
+
+    expect(undoLocalTranscriptionModelDelete("tiny")).toBe(false);
   });
 });

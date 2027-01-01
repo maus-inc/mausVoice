@@ -4,6 +4,7 @@ import type { LocalModelPresentation } from "../../../utils/local-model-presenta
 import type { ModelFit } from "../../../utils/model-recommendation.utils";
 import { EmptyState } from "../../common/EmptyState";
 import type { LocalModelCatalogueEntry } from "./model-catalogue";
+import { catalogueColumnSx } from "./model-row-styles";
 import { ModelRow, type ModelRowProps } from "./ModelRow";
 import { ModelScaleLabels } from "./ModelScaleLabels";
 
@@ -43,7 +44,10 @@ export const ModelCatalogueList = ({
   search,
   onClearSearch,
 }: ModelCatalogueListProps) => (
-  <Stack spacing="8px" sx={{ width: "100%", minWidth: 0 }}>
+  <Stack
+    spacing="8px"
+    sx={{ width: "100%", minWidth: 0, ...catalogueColumnSx }}
+  >
     {compact || items.length === 0 ? null : <ModelScaleLabels />}
     {items.length === 0 ? (
       <EmptyState

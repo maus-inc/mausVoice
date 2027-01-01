@@ -41,7 +41,15 @@ const CONTROLS_COLUMN_WIDTH =
 /** The same column with room to spare, so a longer state word is not cut. */
 const CONTROLS_COLUMN_TRACK = `minmax(${CONTROLS_COLUMN_WIDTH}px, auto)`;
 
-/** The row and the header collapse the comparison columns below this width. */
+/**
+ * The catalogue column owns the one inline-size container every row and the
+ * legend query. A container per row and a second one on the legend measured
+ * separate boxes, so a scrollbar between them drew the legend words over rows
+ * that had already dropped their bars.
+ */
+export const catalogueColumnSx = { containerType: "inline-size" } as const;
+
+/** The rows and the legend collapse the comparison columns below this width. */
 export const COMPARISON_BREAKPOINT = "@container (min-width: 660px)";
 /**
  * The same boundary from the other side, where the name has no comparison
@@ -77,6 +85,20 @@ export const rowGridSx = (compact: boolean) => ({
         },
       }),
 });
+
+/**
+ * The legend's own line. It shares the row grid, so a bar sits under its own
+ * word down the whole catalogue, and it disappears with the bars it names.
+ */
+export const legendGridSx = {
+  display: "none",
+  [COMPARISON_BREAKPOINT]: { display: "grid" },
+  gridTemplateColumns: catalogueGridTemplate(true),
+  columnGap: ROW_COLUMN_GAP,
+  alignItems: "center",
+  pl: ROW_PADDING_LEFT,
+  pr: ROW_PADDING_RIGHT,
+};
 
 /** The keyboard ring for a catalogue row's controls. */
 export const rowFocusRingSx = {

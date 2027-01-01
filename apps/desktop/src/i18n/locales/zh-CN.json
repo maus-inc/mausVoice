@@ -1264,6 +1264,7 @@
   "remove_stutters": "去除重复",
   "removed": "Removed:",
   "removes_stored_history_audio_snapshots_your_photo_and_settin": "从此电脑移除已存储的历史记录、音频快照、你的照片和设置。此操作无法撤销。",
+  "removing_model": "Removing {model}.",
   "removing_the_key_signs_you_out_of_that_provider_on_this_devi": "移除密钥后，将在本设备退出该平台的登录。",
   "removing_your_data": "正在删除您的数据",
   "repeated_words_and_abandoned_phrases": "重复的词语和中断的短语。",

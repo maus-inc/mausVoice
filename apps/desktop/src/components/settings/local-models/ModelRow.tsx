@@ -743,7 +743,6 @@ const rowFrameSx = (emphasised: boolean, compact: boolean) => (t: Theme) => ({
   borderColor: "divider",
   borderRadius: `${ROW_RADIUS}px`,
   minHeight: compact ? 0 : ROW_HEIGHT,
-  containerType: "inline-size" as const,
   pl: ROW_PADDING_LEFT,
   pr: ROW_PADDING_RIGHT,
   py: "8px",

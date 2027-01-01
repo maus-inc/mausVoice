@@ -215,6 +215,15 @@ const MODEL_SIZE: Record<LocalWhisperModel, LocalModelSize> = {
   large: { value: 3.1, unit: "GB" },
 };
 
+/**
+ * The published download size in bytes, so a surface that shows a byte count
+ * and the size line cannot disagree about how big a model is.
+ */
+export const localModelFileBytes = (model: LocalWhisperModel): number => {
+  const { value, unit } = MODEL_SIZE[model];
+  return Math.round(value * (unit === "GB" ? 1_000_000_000 : 1_000_000));
+};
+
 export type LocalModelMeta = ModelMeta & {
   family: LocalModelFamily;
   /** Vendor or project name for the family, as published. */

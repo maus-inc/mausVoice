@@ -36,7 +36,7 @@ vi.mock("../../../actions/settings-local-transcription.actions", () => ({
   pauseLocalTranscriptionModelDownload: mocks.pause,
   resumeLocalTranscriptionModelDownload: mocks.resume,
   cancelLocalTranscriptionModelDownload: mocks.cancel,
-  deleteLocalTranscriptionModel: mocks.delete,
+  requestLocalTranscriptionModelDelete: mocks.delete,
 }));
 
 vi.mock("../../../actions/user.actions", () => ({
@@ -832,7 +832,7 @@ describe("LocalModelManager", () => {
     expect(mocks.download).toHaveBeenCalledWith("tiny");
   });
 
-  it("deletes an installed model from its own row", async () => {
+  it("asks for an installed model to be deleted from its own row", async () => {
     await retire();
     seed({
       statuses: {

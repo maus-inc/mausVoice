@@ -4,7 +4,7 @@ import { defineMessage, FormattedMessage, useIntl } from "react-intl";
 import { visuallyHidden } from "../../../styles/a11y";
 import {
   cancelLocalTranscriptionModelDownload,
-  deleteLocalTranscriptionModel,
+  requestLocalTranscriptionModelDelete,
   downloadLocalTranscriptionModel,
   pauseLocalTranscriptionModelDownload,
   refreshLocalTranscriptionDevices,
@@ -182,7 +182,7 @@ const useModelActions = (): ModelActions => {
     void cancelLocalTranscriptionModelDownload(model);
   }, []);
   const onDelete = useCallback((model: LocalWhisperModel) => {
-    void deleteLocalTranscriptionModel(model);
+    requestLocalTranscriptionModelDelete(model);
   }, []);
   return { onSelect, onDownload, onPause, onResume, onCancel, onDelete };
 };

@@ -21,6 +21,7 @@ import {
 } from "@desktop/components/settings/local-models/model-catalogue";
 import { ModelCatalogueHeader } from "@desktop/components/settings/local-models/ModelCatalogueHeader";
 import { ModelRow } from "@desktop/components/settings/local-models/ModelRow";
+import { catalogueColumnSx } from "@desktop/components/settings/local-models/model-row-styles";
 import type { LocalModelPresentation } from "@desktop/utils/local-model-presentation";
 import type { SystemCapabilities } from "@desktop/types/system-capabilities.types";
 import {
@@ -322,7 +323,7 @@ export const LocalModelCatalogueDemo = () => (
       <Stack spacing={1.25} sx={{ width: "100%", maxWidth: 795 }}>
         {PRESENTATIONS.map((item) => (
           <State key={item.label} label={item.label} wide>
-            <Box sx={{ width: "100%" }}>
+            <Box sx={{ width: "100%", ...catalogueColumnSx }}>
               <RowFixture item={item} />
             </Box>
           </State>
