@@ -467,9 +467,11 @@ describe("native window chrome", () => {
    * back instead of trusting the renderer's own state.
    *
    * Minimize and close are not driven here. A minimized window has no rect to
-   * read back, and closing ends the session the assertions live in. Both call
-   * the same window commands as the cells, and the Rust tests in
-   * `src-tauri/src/platform` cover those handlers directly.
+   * read back, and closing ends the session the assertions live in, so neither
+   * has an observable postcondition in this run. `TitleBar.test.tsx` asserts
+   * that both cells call the window API with a dialog open. This case proves
+   * the pointer path a modal could block, on the one cell whose effect the
+   * driver can read back.
    */
   it("maximizes and restores from the bar while a dialog is open", async function (this: Mocha.Context) {
     if (process.platform !== "win32") {
