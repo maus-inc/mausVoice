@@ -5,15 +5,22 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from queue import Empty, Queue
+from queue import Empty
 from tempfile import TemporaryDirectory
-from threading import Thread
 from time import monotonic, sleep
 
 # python-xlib is an operator prerequisite named in the module
 # docstring, so an analyzer image without it cannot resolve these.
 from Xlib import X, display  # pylint: disable=import-error
 from Xlib.ext import shape, xtest  # pylint: disable=import-error
+
+from pill_session import (
+    await_message,
+    find_window,
+    geometry,
+    send_message,
+    stdout_events,
+)
 
 
 def run(binary, saved_position=True, reserved_left=0, reserved_right=0,
@@ -28,10 +35,6 @@ def run(binary, saved_position=True, reserved_left=0, reserved_right=0,
         xtest.fake_input(connection, kind, button, **position)
         connection.sync()
 
-    def geometry(window):
-        result = window.get_geometry()
-        return result.x, result.y, result.width, result.height
-
     def verify_restored(report, config):
         rect = report["rect"]
         record = {"version": 2, **rect, "display": report["monitor"]}
@@ -44,46 +47,17 @@ def run(binary, saved_position=True, reserved_left=0, reserved_right=0,
                  "XDG_CONFIG_HOME": config},
         )
         try:
-            messages = Queue()
-
-            def read_messages():
-                for line in child.stdout:
-                    messages.put(json.loads(line))
-                messages.put(None)
-
-            Thread(target=read_messages, daemon=True).start()
+            messages = stdout_events(child.stdout)
 
             def receive(kind):
-                deadline = monotonic() + 6
-                while monotonic() < deadline:
-                    try:
-                        message = messages.get(timeout=max(0.01, deadline - monotonic()))
-                    except Empty:
-                        break
-                    if message is None:
-                        raise RuntimeError(f"restarted pill exited before {kind}")
-                    if message["type"] == kind:
-                        return message
-                raise AssertionError(f"restarted pill did not report {kind}")
+                return await_message(messages, kind)
 
             def send(kind, **fields):
                 print(json.dumps({"type": kind, **fields}), file=child.stdin, flush=True)
 
             receive("ready")
             send("visibility", visibility="persistent")
-            pid_atom = connection.intern_atom("_NET_WM_PID")
-            deadline = monotonic() + 5
-            window = None
-            while monotonic() < deadline:
-                for candidate in root.query_tree().children:
-                    pid = candidate.get_full_property(pid_atom, X.AnyPropertyType)
-                    if (pid is not None and pid.value[0] == child.pid
-                            and candidate.get_attributes().map_state == X.IsViewable):
-                        window = candidate
-                        break
-                if window is not None:
-                    break
-                sleep(0.02)
+            window = find_window(connection, root, child.pid)
             assert window is not None, "restarted pill did not become visible"
             sleep(0.5)
             actual = geometry(window)
@@ -132,46 +106,17 @@ def run(binary, saved_position=True, reserved_left=0, reserved_right=0,
                      "XDG_CONFIG_HOME": config},
             )
             try:
-                messages = Queue()
-
-                def read_messages():
-                    for line in child.stdout:
-                        messages.put(json.loads(line))
-                    messages.put(None)
-
-                Thread(target=read_messages, daemon=True).start()
+                messages = stdout_events(child.stdout)
 
                 def receive(kind):
-                    deadline = monotonic() + 6
-                    while monotonic() < deadline:
-                        try:
-                            message = messages.get(timeout=max(0.01, deadline - monotonic()))
-                        except Empty:
-                            break
-                        if message is None:
-                            raise RuntimeError(f"pill exited before {kind}")
-                        if message["type"] == kind:
-                            return message
-                    raise AssertionError(f"pill did not report {kind}")
+                    return await_message(messages, kind)
 
                 def send(kind, **fields):
-                    print(json.dumps({"type": kind, **fields}), file=child.stdin, flush=True)
+                    send_message(child, kind, **fields)
 
                 receive("ready")
                 send("visibility", visibility="persistent")
-                pid_atom = connection.intern_atom("_NET_WM_PID")
-                window = None
-                deadline = monotonic() + 5
-                while monotonic() < deadline:
-                    for candidate in root.query_tree().children:
-                        pid = candidate.get_full_property(pid_atom, X.AnyPropertyType)
-                        if (pid is not None and pid.value[0] == child.pid
-                                and candidate.get_attributes().map_state == X.IsViewable):
-                            window = candidate
-                            break
-                    if window is not None:
-                        break
-                    sleep(0.02)
+                window = find_window(connection, root, child.pid)
                 assert window is not None, "pill did not become visible"
                 sleep(0.5)
                 initial = geometry(window)

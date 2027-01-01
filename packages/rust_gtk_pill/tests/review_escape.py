@@ -5,9 +5,8 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from queue import Empty, Queue
+from queue import Empty
 from tempfile import TemporaryDirectory
-from threading import Thread
 from time import monotonic, sleep
 
 # python-xlib is an operator prerequisite named in the module
@@ -16,44 +15,20 @@ from Xlib import X, XK, display  # pylint: disable=import-error
 from Xlib.ext import damage, shape, xtest  # pylint: disable=import-error
 from Xlib.protocol import event as xevent  # pylint: disable=import-error
 
-
-def stdout_events(pill):
-    """The pill's stdout as a queue, so a read always has a deadline.
-
-    A blocking `readline()` cannot be interrupted, so a pill that stalls before
-    its first line would hang the harness instead of failing it.
-    """
-    events = Queue()
-
-    def read_stdout():
-        for line in pill.stdout:
-            events.put(json.loads(line))
-        events.put(None)
-
-    Thread(target=read_stdout, daemon=True).start()
-    return events
+from pill_session import await_message, send_message, stdout_events
 
 
 def check(pill, screen, restored_origin):
-    events = stdout_events(pill)
+    events = stdout_events(pill.stdout)
 
     def send(kind, **fields):
         print(json.dumps({"type": kind, **fields}), file=pill.stdin, flush=True)
 
     def receive(kind):
-        deadline = monotonic() + 6
-        while monotonic() < deadline:
-            try:
-                msg = events.get(timeout=max(0, deadline - monotonic()))
-            except Empty:
-                break
-            if msg is None:
-                raise RuntimeError(f"pill exited before {kind}")
-            if msg["type"] == kind:
-                return msg
-            if msg["type"] in ("review_decision", "typed_message", "assistant_close"):
-                raise AssertionError(f"unexpected IPC while waiting for {kind}: {msg}")
-        raise AssertionError(f"timed out waiting for {kind}")
+        return await_message(
+            events, kind,
+            unexpected=("review_decision", "typed_message", "assistant_close"),
+        )
 
     def set_review(review):
         send("assistant_state", active=True, input_mode="type", compact=False,
@@ -404,28 +379,9 @@ def check_boundary_preference(binary, connection, config, managed=False):
             stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env,
         ) as pill:
             try:
-                events = Queue()
-
-                def read_stdout():
-                    for line in pill.stdout:
-                        events.put(json.loads(line))
-                    events.put(None)
-
-                Thread(target=read_stdout, daemon=True).start()
-                deadline = monotonic() + 6
-                while monotonic() < deadline:
-                    try:
-                        event = events.get(timeout=max(0.01, deadline - monotonic()))
-                    except Empty as error:
-                        raise AssertionError("pill did not report ready") from error
-                    if event is None:
-                        raise RuntimeError("pill exited before ready")
-                    if event["type"] == "ready":
-                        break
-                else:
-                    raise AssertionError("pill did not report ready")
-                print(json.dumps({"type": "visibility", "visibility": "persistent"}),
-                      file=pill.stdin, flush=True)
+                events = stdout_events(pill.stdout)
+                await_message(events, "ready")
+                send_message(pill, "visibility", visibility="persistent")
                 deadline = monotonic() + 5
                 window = None
                 while monotonic() < deadline:
@@ -731,7 +687,7 @@ def check_exits_when_stdin_closes(binary, config):
     ) as child:
         try:
             try:
-                first = stdout_events(child).get(timeout=6)
+                first = stdout_events(child.stdout).get(timeout=6)
             except Empty:
                 raise AssertionError(
                     "the pill must report on stdout before stdin closes"

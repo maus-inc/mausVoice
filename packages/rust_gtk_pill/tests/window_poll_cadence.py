@@ -6,7 +6,6 @@ import struct
 import subprocess
 import sys
 from math import ceil
-from queue import Empty, Queue
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 from time import monotonic, sleep
@@ -15,6 +14,8 @@ from time import monotonic, sleep
 # docstring, so an analyzer image without it cannot resolve these.
 from Xlib import X, display  # pylint: disable=import-error
 from Xlib.ext import record, xtest  # pylint: disable=import-error
+
+from pill_session import await_message, find_window, send_message, stdout_events
 
 
 def run(binary):
@@ -45,42 +46,11 @@ def run(binary):
             context = None
             worker = None
             try:
-                messages = Queue()
+                messages = stdout_events(child.stdout)
+                await_message(messages, "ready")
+                send_message(child, "visibility", visibility="persistent")
 
-                def read_messages():
-                    for line in child.stdout:
-                        messages.put(json.loads(line))
-                    messages.put(None)
-
-                Thread(target=read_messages, daemon=True).start()
-                deadline = monotonic() + 6
-                while monotonic() < deadline:
-                    try:
-                        message = messages.get(timeout=max(0.01, deadline - monotonic()))
-                    except Empty as error:
-                        raise AssertionError("pill did not report ready") from error
-                    if message is None:
-                        raise RuntimeError("pill exited before ready")
-                    if message["type"] == "ready":
-                        break
-                else:
-                    raise AssertionError("pill did not report ready")
-                print(json.dumps({"type": "visibility", "visibility": "persistent"}),
-                      file=child.stdin, flush=True)
-
-                pid_atom = connection.intern_atom("_NET_WM_PID")
-                window = None
-                deadline = monotonic() + 5
-                while monotonic() < deadline:
-                    for candidate in root.query_tree().children:
-                        pid = candidate.get_full_property(pid_atom, X.AnyPropertyType)
-                        if (pid is not None and pid.value[0] == child.pid
-                                and candidate.get_attributes().map_state == X.IsViewable):
-                            window = candidate
-                            break
-                    if window is not None:
-                        break
-                    sleep(0.02)
+                window = find_window(connection, root, child.pid)
                 assert window is not None, "pill did not become visible"
                 sleep(2)  # Let launch animations and initial discovery settle.
 
