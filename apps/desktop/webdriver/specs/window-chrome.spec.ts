@@ -160,6 +160,9 @@ const profileTrigger = async (context: Mocha.Context) => {
  * to the log, because an unexpected modal is worth naming rather than stepping
  * around silently.
  */
+const isDialogOpen = (): Promise<boolean> =>
+  browser.execute(() => document.querySelector('[role="dialog"]') !== null);
+
 const dialogText = (): Promise<string | null> =>
   browser.execute(
     () =>
@@ -203,9 +206,6 @@ const dismissOpenDialog = async (): Promise<void> => {
   await browser.keys(["Escape"]);
   await waitForNoDialog("the dialog that was already open did not close");
 };
-
-const isDialogOpen = (): Promise<boolean> =>
-  browser.execute(() => document.querySelector('[role="dialog"]') !== null);
 
 /**
  * Opens the profile dialog from the bar unless one is already up. The dialog

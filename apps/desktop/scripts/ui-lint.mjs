@@ -220,7 +220,6 @@ function scanLegacyBlues(rel, text) {
 // `content: "/*"` cannot blank the rest of the file.
 
 const LAYER_TEXT = /\bz-?index\s*[:=]/i;
-const Z_INDEX_KEY = /^["']?z-?index["']?$/i;
 const CSS_TEXT_KEY = /^["']?css-?text["']?$/i;
 const CSS_TEXT_IDENT = /^css-?text$/i;
 const STRING_NODE_KINDS = new Set([
@@ -300,7 +299,25 @@ function maskScriptComments(rel, text, mask) {
 
 // A string handed to `cssText`, or to `setAttribute` for the style attribute,
 // lands in the DOM as the style itself, so the scan reads it like a style
-// block. A string anywhere else is documentation and stays inert.
+// block. A string anywhere else is documentation and stays inert. Parentheses,
+// assertions and non-null markers change nothing about where a string lands, so
+// the check reads through them. The check is lexical: a literal held in a
+// variable and assigned to a style later is read as prose, which
+// `docs/decisions/title-bar-overlay-layering.md` records as a known limit.
+const isTransparentWrapper = (node) =>
+  node.kind === ts.SyntaxKind.ParenthesizedExpression ||
+  node.kind === ts.SyntaxKind.AsExpression ||
+  node.kind === ts.SyntaxKind.NonNullExpression ||
+  node.kind === ts.SyntaxKind.SatisfiesExpression;
+
+function effectiveParent(node) {
+  let parent = node.parent;
+  while (parent !== undefined && isTransparentWrapper(parent)) {
+    parent = parent.parent;
+  }
+  return parent;
+}
+
 function stringReachesDom(node, parent) {
   if (parent?.kind === ts.SyntaxKind.PropertyAssignment) {
     return CSS_TEXT_KEY.test(parent.name.getText());
@@ -329,10 +346,6 @@ function assignmentTargetReachesDom(left) {
   return CSS_TEXT_KEY.test(left.argumentExpression?.getText() ?? "");
 }
 
-const isLayerValue = (parent) =>
-  parent?.kind === ts.SyntaxKind.PropertyAssignment &&
-  Z_INDEX_KEY.test(parent.name.getText());
-
 // Only the literal chunks of a template are inert. A substitution is code, so a
 // layer written inside `${...}` stays visible to the scan.
 function maskString(node, mask) {
@@ -346,17 +359,25 @@ function maskString(node, mask) {
   }
 }
 
+const isStringLike = (node) => STRING_NODE_KINDS.has(node.kind);
+
+const isInertLayerString = (node) =>
+  isStringLike(node) && LAYER_TEXT.test(node.getText());
+
 function maskInertLayerExamples(sourceFile, mask) {
-  const visit = (node) => {
-    const inert =
-      STRING_NODE_KINDS.has(node.kind) &&
-      LAYER_TEXT.test(node.getText(sourceFile)) &&
-      !isLayerValue(node.parent) &&
-      !stringReachesDom(node, node.parent);
-    if (inert) maskString(node, mask);
-    ts.forEachChild(node, visit);
+  // Once a string lands in the DOM as the style, everything inside it is style
+  // text, including a string in one of its substitutions, so the context
+  // follows the walk down and nothing below it is masked.
+  const visit = (node, inStyleText) => {
+    const styleText =
+      inStyleText ||
+      (isStringLike(node) && stringReachesDom(node, effectiveParent(node)));
+    if (!styleText && isInertLayerString(node)) {
+      maskString(node, mask);
+    }
+    ts.forEachChild(node, (child) => visit(child, styleText));
   };
-  visit(sourceFile);
+  visit(sourceFile, false);
 }
 
 function maskComments(rel, text) {

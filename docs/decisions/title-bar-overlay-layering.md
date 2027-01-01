@@ -138,3 +138,20 @@ The fix is to own the content region in the shell rather than in each page, so a
 route crash cannot take the portal target with it. That is a layout refactor
 beyond issue #594 and is not part of this change. A window that renders no bar is
 unaffected, because its dialogs portal to the body.
+
+## Known limit, the layer guard is lexical
+
+`apps/desktop/scripts/ui-lint.mjs` reads a layer written in a string only when
+that string sits in a style position, which is a property named `cssText`, a
+`zIndex` property, or the second argument of `setAttribute` for `style`. The
+check reads through parentheses, assertions and non-null markers, and it reads
+the whole of a template that lands in one of those positions, so a layer in a
+`${...}` substitution is found.
+
+It does not follow a value through a variable. `const style = "z-index: 1400";
+el.style.cssText = style;` keeps the literal in a position the guard treats as
+prose, so the guard stays quiet. Closing that needs use-def data flow, which
+turns a lexical guard into a small analyser and changes what the script is. The
+guard exists to catch a raw layer written where it lands, and every such literal
+in this repository is inline. A reviewer who wants indirection covered should ask
+for the data-flow pass rather than expect it from this rule.

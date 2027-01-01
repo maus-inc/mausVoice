@@ -266,6 +266,33 @@ describe("ui-lint overlay layer guardrails", () => {
     ).toEqual([
       "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
     ]);
+    // Parentheses and assertions do not change where the string lands.
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        'el.style.cssText = ("z-index: 1400");',
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        'el.style.cssText = ("z-index: 1400" as string);',
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    // A template handed to the DOM is all style text, so a layer inside one of
+    // its substitutions is read too.
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        'el.style.cssText = `${"z-index: 1400"}`;',
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
     // A string that is not handed to the DOM stays inert.
     expect(
       scanSourceText(
