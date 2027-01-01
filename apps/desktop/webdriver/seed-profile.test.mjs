@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -172,5 +174,29 @@ describe("assertMigrated", () => {
     expect(() =>
       assertMigrated({ dbPath: tempDb({ profiles: false }) }),
     ).toThrow(/only partly migrated/);
+  });
+
+  it("runs the script when it is started through a symlink", () => {
+    // `process.argv[1]` keeps the symlink path while `import.meta.url` resolves
+    // the real file, so the entry guard has to compare resolved paths or the
+    // command exits zero without doing anything.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mausvoice-link-"));
+    created.push(dir);
+    const link = path.join(dir, "seed-profile.mjs");
+    fs.symlinkSync(
+      fileURLToPath(new URL("./seed-profile.mjs", import.meta.url)),
+      link,
+    );
+    let message = "";
+    try {
+      execFileSync(process.execPath, [link], {
+        env: { ...process.env, XDG_CONFIG_HOME: dir },
+        stdio: "pipe",
+      });
+    } catch (error) {
+      message = String(error.stderr);
+    }
+    // The seeded run finds no database and says so, which only `main` does.
+    expect(message).toMatch(/No database at/);
   });
 });
