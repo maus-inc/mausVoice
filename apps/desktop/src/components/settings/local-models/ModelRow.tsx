@@ -337,6 +337,14 @@ const TransferControl = ({
         anchorEl={anchor}
         open={Boolean(anchor)}
         onClose={close}
+        slotProps={{
+          list: {
+            "aria-label": intl.formatMessage(
+              { defaultMessage: "Download options for {model}" },
+              { model },
+            ),
+          },
+        }}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >

@@ -96,6 +96,8 @@ const seed = ({
   downloads = {},
   progress = 0.5,
   devices = [{ id: "cpu", name: "CPU", mode: "cpu" }],
+  device = devices[0]?.id ?? "cpu",
+  deletes = [],
   statusesLoaded = true,
   statusesError = null,
 }: {
@@ -104,6 +106,8 @@ const seed = ({
   downloads?: Partial<Record<LocalWhisperModel, DownloadState>>;
   progress?: number | null;
   devices?: Array<{ id: string; name: string; mode: "cpu" | "gpu" }>;
+  device?: string;
+  deletes?: LocalWhisperModel[];
   statusesLoaded?: boolean;
   statusesError?: string | null;
 } = {}) => {
@@ -111,7 +115,7 @@ const seed = ({
   produceAppState((draft) => {
     draft.settings.aiTranscription.mode = "local";
     draft.settings.aiTranscription.modelSize = modelSize;
-    draft.settings.aiTranscription.device = devices[0]?.id ?? "cpu";
+    draft.settings.aiTranscription.device = device;
     draft.settings.aiTranscription.availableDevices = devices as never;
     const management = draft.settings.aiTranscription.localModelManagement;
     management.modelStatusesLoaded = statusesLoaded;
@@ -120,6 +124,9 @@ const seed = ({
       if (entry) {
         management.modelStatuses[model as LocalWhisperModel] = entry;
       }
+    }
+    for (const model of deletes) {
+      management.modelDeletes[model] = true;
     }
     for (const [model, state] of Object.entries(downloads)) {
       if (state) {
@@ -460,6 +467,9 @@ describe("LocalModelManager", () => {
     ]);
     // The byte line reports the transfer, so it must not read as an action.
     expect(items[0]?.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      document.querySelector('[role="menu"]')?.getAttribute("aria-label"),
+    ).toBe("Download options for Whisper Tiny");
     await act(async () => {
       items[1]?.click();
     });
@@ -674,6 +684,63 @@ describe("LocalModelManager", () => {
       await Promise.resolve();
     });
     expect(mocks.fallback).toHaveBeenCalledTimes(3);
+  });
+
+  it("holds the fallback while the active model is being deleted", async () => {
+    await retire();
+    const before = mocks.fallback.mock.calls.length;
+    seed({
+      modelSize: "tiny",
+      statuses: {
+        tiny: status("tiny", { downloaded: true, checked: true, valid: true }),
+      },
+      deletes: ["tiny"],
+    });
+    ({ container } = await renderManager());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // A delete that fails leaves the model installed, so the selection must
+    // not move until the outcome is known.
+    expect(mocks.fallback.mock.calls.length).toBe(before);
+  });
+
+  it("speaks for the catalogue while the first status read is open", async () => {
+    await retire();
+    seed({ statusesLoaded: false });
+    ({ container } = await renderManager());
+
+    const regions = () =>
+      Array.from(container.querySelectorAll('[role="status"]'));
+    expect(regions().map((node) => node.textContent)).toContain(
+      "Checking the local models.",
+    );
+
+    await act(async () => {
+      produceAppState((draft) => {
+        draft.settings.aiTranscription.localModelManagement.modelStatusesLoaded = true;
+      });
+    });
+    expect(regions().map((node) => node.textContent)).not.toContain(
+      "Checking the local models.",
+    );
+  });
+
+  it("names the chosen GPU when the machine has more than one", async () => {
+    await retire();
+    seed({
+      device: "gpu:1",
+      devices: [
+        { id: "cpu", name: "CPU", mode: "cpu" },
+        { id: "gpu:0", name: "NVIDIA GeForce RTX 4060", mode: "gpu" },
+        { id: "gpu:1", name: "NVIDIA GeForce RTX 3060", mode: "gpu" },
+      ],
+    });
+    ({ container } = await renderManager());
+
+    const select = container.querySelector(".MuiSelect-select");
+    expect(select?.textContent).toBe("NVIDIA GeForce RTX 3060");
   });
 
   it("offers the retry on a model that will not load with no error text", async () => {

@@ -129,9 +129,19 @@ const PRESENTATIONS: Array<{
     presentation: { kind: "downloading", progress: progress(80, 639_000_000) },
   },
   {
+    label: "starting",
+    entry: entry("small"),
+    presentation: { kind: "pending" },
+  },
+  {
     label: "paused",
     entry: entry("small"),
     presentation: { kind: "paused", progress: progress(42, 639_000_000) },
+  },
+  {
+    label: "deleting",
+    entry: entry("base"),
+    presentation: { kind: "deleting" },
   },
   {
     label: "verifying",

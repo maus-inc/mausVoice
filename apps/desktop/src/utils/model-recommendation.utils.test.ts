@@ -74,6 +74,7 @@ describe("getModelFit", () => {
     // which the sidecar runs on the CPU. A GPU must not make them look lighter.
     for (const model of [
       "canary-1b",
+      "parakeet-ctc-0.6b",
       "parakeet-tdt-0.6b",
       "sense-voice",
     ] as const) {

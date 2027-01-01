@@ -189,7 +189,17 @@ export const HardwareSummary = ({
               disabled={devicesLoading}
               renderValue={(selected) => {
                 const chosen = devices.find((item) => item.id === selected);
-                return chosen ? deviceModeLabel(chosen) : "";
+                if (!chosen) {
+                  return "";
+                }
+                // "GPU" cannot tell two GPUs apart, so the chip names the
+                // device whenever the mode alone would be ambiguous.
+                const sameMode = devices.filter(
+                  (item) => item.mode === chosen.mode,
+                );
+                return sameMode.length > 1
+                  ? chosen.name
+                  : deviceModeLabel(chosen);
               }}
               inputProps={{
                 "aria-label": intl.formatMessage({

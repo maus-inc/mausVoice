@@ -831,8 +831,23 @@ describe("cancelLocalTranscriptionModelDownload", () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
     manager.listModelStatuses.mockResolvedValue(statusMap({}));
     manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
-    manager.downloadModel.mockRejectedValue(new Error("network down"));
 
+    let rejectFirst: ((error: Error) => void) | undefined;
+    manager.downloadModel.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+    const first = downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(1),
+    );
+    await cancelLocalTranscriptionModelDownload("tiny");
+    rejectFirst?.(new Error("aborted"));
+    await first;
+
+    manager.downloadModel.mockRejectedValue(new Error("network down"));
     await downloadLocalTranscriptionModel("tiny");
 
     expect(

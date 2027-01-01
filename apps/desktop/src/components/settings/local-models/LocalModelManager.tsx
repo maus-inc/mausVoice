@@ -1,6 +1,7 @@
-import { Alert, Button, Stack } from "@mui/material";
+import { Alert, Box, Button, Stack } from "@mui/material";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { defineMessage, FormattedMessage, useIntl } from "react-intl";
+import { visuallyHidden } from "../../../styles/a11y";
 import {
   cancelLocalTranscriptionModelDownload,
   deleteLocalTranscriptionModel,
@@ -82,6 +83,12 @@ const resolveDeviceSelectValue = (
  * not the object, because a refresh that changes nothing would otherwise keep
  * the loop going.
  */
+const COPY = {
+  checking: defineMessage({
+    defaultMessage: "Checking the local models.",
+  }),
+};
+
 const fallbackScanSignature = (
   statuses: LocalTranscriptionModelStatusMap,
 ): string =>
@@ -97,6 +104,7 @@ const useValidModelFallback = (
   selectable: boolean,
   statusesLoaded: boolean,
   statuses: LocalTranscriptionModelStatusMap,
+  defer: boolean,
 ): void => {
   const scanInFlight = useRef(false);
   const rescanPending = useRef(false);
@@ -104,7 +112,10 @@ const useValidModelFallback = (
   latest.current = { selectable, statusesLoaded, statuses };
 
   useEffect(() => {
-    if (!statusesLoaded || selectable) {
+    // A delete makes the active model unusable while the request is open. The
+    // fallback waits for the outcome: a delete that fails leaves the model
+    // installed, and the selection must not have moved behind the user.
+    if (!statusesLoaded || selectable || defer) {
       return;
     }
     if (scanInFlight.current) {
@@ -135,7 +146,7 @@ const useValidModelFallback = (
         scanInFlight.current = false;
       }
     })();
-  }, [selectable, statusesLoaded, statuses]);
+  }, [selectable, statusesLoaded, statuses, defer]);
 };
 
 type ModelActions = {
@@ -268,6 +279,7 @@ export const LocalModelManager = ({
     isLocalTranscriptionModelSelectable(transcription, activeModel),
     management.modelStatusesLoaded,
     management.modelStatuses,
+    Boolean(management.modelDeletes[activeModel]),
   );
 
   const handleDeviceChange = useCallback((device: string) => {
@@ -309,6 +321,15 @@ export const LocalModelManager = ({
         matchCount={entries.length}
         totalCount={LOCAL_MODEL_CATALOGUE.length}
       />
+
+      {/* Rows stay silent until the first read settles, so one region speaks
+          for the whole catalogue while that read is open. It stays mounted and
+          empties on settle, which is what makes the change announce. */}
+      <Box component="span" role="status" sx={visuallyHidden}>
+        {management.modelStatusesLoaded
+          ? ""
+          : intl.formatMessage(COPY.checking)}
+      </Box>
 
       <StatusUnavailableNotice
         error={management.modelStatusesError}
