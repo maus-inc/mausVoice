@@ -230,7 +230,7 @@ describe("UpdateStatusControl", () => {
     // Progress is not spoken: it would announce on every percent.
     expect(status()?.textContent).toBe("");
 
-    await act(async () => {
+    act(() => {
       seedUpdater({ status: "awaitingInstall", downloadProgress: 1 });
     });
 

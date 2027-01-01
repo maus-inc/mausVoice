@@ -701,8 +701,9 @@ describe("persistent update lifecycle", () => {
       bytesRid: 12,
     });
     // The installer runs for long enough for a take to start under it.
-    updaterMock.installDownloadedUpdate.mockImplementationOnce(async () => {
+    updaterMock.installDownloadedUpdate.mockImplementationOnce(() => {
       setAppState((state) => ({ ...state, activeRecordingMode: "dictate" }));
+      return Promise.resolve();
     });
 
     await installAvailableUpdate();
