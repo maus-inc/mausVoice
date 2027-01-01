@@ -152,7 +152,7 @@ mod tests {
         let dir = TempDir(
             std::env::temp_dir().join(format!("maus-term-{label}-{}-{unique}", std::process::id())),
         );
-        std::fs::create_dir(&dir.0).unwrap();
+        std::fs::create_dir_all(&dir.0).unwrap();
         let options = SqliteConnectOptions::new()
             .filename(dir.0.join("terms.db"))
             .create_if_missing(true)

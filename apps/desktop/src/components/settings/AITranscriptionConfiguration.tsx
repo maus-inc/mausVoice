@@ -491,8 +491,11 @@ const ModelDownloadActionButtons = ({
 
 export const AITranscriptionConfiguration = ({
   compactCards = false,
+  sectionHeading = "h3",
 }: {
   compactCards?: boolean;
+  /** The onboarding form titles the page at h1, so its sections sit at h2. */
+  sectionHeading?: "h2" | "h3";
 }) => {
   const intl = useIntl();
   const transcription = useAppStore((state) => state.settings.aiTranscription);
@@ -886,7 +889,11 @@ export const AITranscriptionConfiguration = ({
                           spacing={0.5}
                           sx={{ width: "100%", minWidth: 0 }}
                         >
-                          <Typography noWrap sx={{ minWidth: 0 }}>
+                          <Typography
+                            noWrap
+                            title={device.name}
+                            sx={{ minWidth: 0 }}
+                          >
                             {device.name}
                           </Typography>{" "}
                           <Typography component="span">
@@ -957,7 +964,7 @@ export const AITranscriptionConfiguration = ({
             </FormControl>
 
             <Stack spacing={1.25} sx={{ width: "100%" }}>
-              <Typography component="h3" variant="subtitle2">
+              <Typography component={sectionHeading} variant="subtitle2">
                 <FormattedMessage defaultMessage="Model downloads" />
               </Typography>
               {LOCAL_MODEL_OPTIONS.map(renderModelDownloadRow)}

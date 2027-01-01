@@ -202,16 +202,23 @@ const getDualPaneSx = (stackAtNarrow: boolean): SxProps =>
 const getLeftPaneSx = (
   stackAtNarrow: boolean,
   flex: DualPaneLayoutProps["flex"],
-): SxProps => ({
-  flex: stackAtNarrow
-    ? { xs: "0 0 auto", sm: flex?.[0] ?? 1 }
-    : (flex?.[0] ?? 1),
-  display: "flex",
-  flexDirection: "column",
-  minHeight: stackAtNarrow ? { xs: "auto", sm: 0 } : 0,
-  minWidth: 0,
-  ...(stackAtNarrow && { "& > *": { flex: { xs: "none", sm: 1 } } }),
-});
+): SxProps => {
+  const leftFlex = flex?.[0] ?? 1;
+  return {
+    // A caller can pass a responsive value, and nesting it under `sm` would hand
+    // MUI an object where it expects a length, so only a scalar defers past `xs`.
+    flex: stackAtNarrow
+      ? typeof leftFlex === "number"
+        ? { xs: "0 0 auto", sm: leftFlex }
+        : leftFlex
+      : leftFlex,
+    display: "flex",
+    flexDirection: "column",
+    minHeight: stackAtNarrow ? { xs: "auto", sm: 0 } : 0,
+    minWidth: 0,
+    ...(stackAtNarrow && { "& > *": { flex: { xs: "none", sm: 1 } } }),
+  };
+};
 
 const standardRightPaneSx: SxProps = {
   display: "flex",

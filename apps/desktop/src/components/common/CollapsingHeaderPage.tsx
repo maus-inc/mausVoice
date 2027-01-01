@@ -479,7 +479,7 @@ export function CollapsingHeaderPage({
             // that inset only for controls in the band itself: restoring
             // focus there must not scroll the page back to its beginning.
             "& :is(button, input, select, textarea, a[href], [tabindex])": {
-              scrollMarginTop: headerHeight ? `calc(0px - ${headerHeight})` : 0,
+              scrollMarginTop: `calc(0px - ${scrollInset})`,
               [`@media ${collapsingHeaderDisabledQuery}`]: {
                 scrollMarginTop: 0,
               },

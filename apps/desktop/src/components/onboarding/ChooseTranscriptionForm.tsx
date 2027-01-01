@@ -42,7 +42,7 @@ export const ChooseTranscriptionForm = () => {
           }
         />
 
-        <AITranscriptionConfiguration compactCards />
+        <AITranscriptionConfiguration compactCards sectionHeading="h2" />
 
         <AudioTransmissionDisclosure />
       </Stack>

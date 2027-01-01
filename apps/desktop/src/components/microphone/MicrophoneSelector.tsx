@@ -26,6 +26,12 @@ import { FormattedMessage } from "react-intl";
 import { commands } from "@maus-inc/desktop-native-apis";
 import { subscribeDeviceChange } from "../../utils/device-change.utils";
 import { revealAdjacentFeedback } from "../common/reveal-adjacent-feedback";
+import { containerQuery } from "../../styles/viewport";
+
+/** The menu is portaled and sized on its own, so its paper is the container
+ * these rules measure. A viewport query missed a narrow dialog in a wide
+ * window and left long device names clipped. */
+const narrowMenuQuery = containerQuery(240);
 
 const AUTO_OPTION_VALUE = "__microphone_auto__";
 
@@ -209,7 +215,8 @@ export const MicrophoneSelector = ({
             slotProps: {
               paper: {
                 sx: {
-                  "@media (max-width: 240px)": {
+                  containerType: "inline-size",
+                  [narrowMenuQuery]: {
                     maxHeight: "calc(100dvh - 16px)",
                     overflowY: "auto",
                     "& .MuiMenuItem-root": {
@@ -229,7 +236,7 @@ export const MicrophoneSelector = ({
               sx={{
                 justifyContent: "space-between",
                 alignItems: "center",
-                "@media (max-width: 240px)": {
+                [narrowMenuQuery]: {
                   flexDirection: "column",
                   alignItems: "flex-start",
                   gap: 0.5,
@@ -262,7 +269,7 @@ export const MicrophoneSelector = ({
                   justifyContent: "space-between",
                   width: "100%",
                   minWidth: 0,
-                  "@media (max-width: 240px)": {
+                  [narrowMenuQuery]: {
                     flexDirection: "column",
                     alignItems: "flex-start",
                     gap: 0.5,
@@ -279,7 +286,7 @@ export const MicrophoneSelector = ({
                   <Typography
                     noWrap
                     sx={{
-                      "@media (max-width: 240px)": {
+                      [narrowMenuQuery]: {
                         whiteSpace: "normal",
                         overflow: "visible",
                         overflowWrap: "anywhere",
