@@ -3993,13 +3993,9 @@ mod pill_publish_tests {
 
         process.0.send("next").unwrap();
 
-        let mut reader = BufReader::new(stdout);
-        let mut first = String::new();
-        reader.read_line(&mut first).unwrap();
-        let mut second = String::new();
-        reader.read_line(&mut second).unwrap();
-        assert_eq!(first, "queued\n");
-        assert_eq!(second, "next\n");
+        let mut lines = BufReader::new(stdout).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "queued");
+        assert_eq!(lines.next().unwrap().unwrap(), "next");
         assert!(
             retained_message(&process.0, "phase").is_none(),
             "a delivered frame must leave the retry slot"
@@ -4036,12 +4032,11 @@ mod pill_publish_tests {
         // No send follows. The reader must still see the phase once the child
         // drains, which every line it wrote is padding except the last.
         let handle = std::thread::spawn(move || {
-            let mut last = String::new();
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                last = line;
-            }
-            last
+            BufReader::new(stdout)
+                .lines()
+                .map_while(Result::ok)
+                .last()
+                .unwrap_or_default()
         });
         std::thread::sleep(Duration::from_secs(4));
         assert!(
@@ -4283,8 +4278,7 @@ mod pill_publish_tests {
         assert!(notify_pill_loading_indicator(handle, "text-only").is_ok());
         let (tx, rx) = std::sync::mpsc::channel();
         let reader = std::thread::spawn(move || {
-            let mut line = String::new();
-            BufReader::new(stdout).read_line(&mut line).unwrap();
+            let line = BufReader::new(stdout).lines().next().unwrap().unwrap();
             tx.send(line).unwrap();
         });
         let line = rx.recv_timeout(Duration::from_secs(2)).expect("no frame");
