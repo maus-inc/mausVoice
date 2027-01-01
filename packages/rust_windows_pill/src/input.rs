@@ -23,7 +23,7 @@ pub(crate) fn submit_entry(state: &PillState) -> bool {
     )
 }
 
-pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
+pub(crate) fn handle_click(state: &PillState, x: f64, y: f64, began_on_body: bool) {
     // An old frame's buttons cannot act on a replacement panel or review.
     if !state.presented_owner.borrow().is_current() {
         return;
@@ -35,7 +35,13 @@ pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
     // still left the user looking at the selector above it, and a click on the arrow they
     // could see missed because the regions had been replaced with the rejected layout.
     let (ox, oy) = state.hit_content_offset();
-    rust_pill_shared::interaction::click_at(state, &state.click_regions.borrow(), x - ox, y - oy);
+    rust_pill_shared::interaction::click_at(
+        state,
+        &state.click_regions.borrow(),
+        x - ox,
+        y - oy,
+        began_on_body,
+    );
 }
 
 fn entry_text(state: &PillState) -> String {

@@ -343,6 +343,7 @@ const PATHS = [
   ["gtkX11", "packages/rust_gtk_pill/src/x11.rs"],
   ["windowsPill", "packages/rust_windows_pill/src/pill.rs"],
   ["rustPillShared", "packages/rust_pill_shared/src/surface.rs"],
+  ["sharedInteraction", "packages/rust_pill_shared/src/interaction.rs"],
   ["macApp", "packages/rust_macos_pill/src/app.rs"],
   ["pillProcess", "apps/desktop/src-tauri/src/pill_process.rs"],
   ["pillPosition", "apps/desktop/src-tauri/src/pill_position.rs"],
@@ -1087,9 +1088,15 @@ describe("PR28 ring-alpha render-loop policy", () => {
     assert.match(source.macApp, /pressedMouseButtons/);
     assert.match(source.gtkPill, /BUTTON1_MASK/);
     assert.match(source.windowsPill, /fn tick_drag_release_fallback/);
-    assert.match(
-      source.windowsPill,
-      /!state\.dragging\.get\(\)\s*&&\s*!state\.long_press_active\.get\(\)\s*&&\s*!state\.pointer_down\.get\(\)/,
+    // The gate is the raw press latch. `dragging`, `long_press_active` and
+    // `pointer_down` are body flags, so gating on them skipped the backstop for a
+    // press that began on Pause or Cancel and left the disc painted as held.
+    const fallback = codeOf("windowsPill", "fn tick_drag_release_fallback(");
+    assert.match(fallback, /if !state\.button_held\.get\(\) \{\s*return;/);
+    assert.doesNotMatch(
+      fallback,
+      /!state\.dragging\.get\(\)\s*&&\s*!state\.long_press_active\.get\(\)/,
+      "a body-only gate skips the backstop for a control press",
     );
   });
 
@@ -7012,6 +7019,80 @@ describe("native gesture adapter contracts", () => {
       codeOf("windowsPill", "fn cursor_at("),
       /return if rust_pill_shared::held_drag_cursor\(/,
     );
+  });
+
+  // A control press sets the raw latch and never `pointer_down`, because every
+  // rule that reads that flag is about dragging the body. All three missed-release
+  // backstops once gated on it, so a lost release left a disc painted as held.
+  it("takes a missed release from the press latch on every platform", () => {
+    for (const [name, marker] of [
+      ["gtkPill", "fn clear_pin_if_released("],
+      ["gtkPill", "fn release_pointer_if_button_up("],
+      ["macApp", "fn release_pointer_if_button_up("],
+      ["windowsPill", "fn tick_drag_release_fallback("],
+    ]) {
+      const body = codeOf(name, marker);
+      assert.match(
+        body,
+        /take_missed_release\(|!state\.button_held\.get\(\)/,
+        `${name}: the backstop must answer the press latch`,
+      );
+      assert.doesNotMatch(
+        body,
+        /take_missed_release\(\s*&state\.pointer_down,/,
+        `${name}: a body flag here leaves a control press painted as held`,
+      );
+    }
+  });
+
+  // A control's pressed tone comes from the raw press latch and its shrink drops
+  // under reduced motion. Windows passed the body latch, which a control press
+  // never sets, so its controls painted no press feedback at all.
+  it("paints a control press from the press latch on every renderer", () => {
+    for (const name of ["gtkDraw", "macDraw", "windowsDraw"]) {
+      const body = source[name];
+      assert.match(body, /controls::ControlInput\s*\{/);
+      assert.match(body, /button_held:\s*state\.button_held\.get\(\)/);
+      assert.match(body, /reduced_motion:\s*crate::(?:pill|app)::reduced_motion\(\)/);
+      assert.doesNotMatch(
+        body,
+        /pointer_down/,
+        `${name}: a renderer must not read the body latch for a control`,
+      );
+    }
+  });
+
+  // The body and the discs are separate targets, so a release that crossed from
+  // one to the other fires neither. Every backend has to hand the press origin to
+  // the shared walk for that rule to run at all.
+  it("hands the press origin to the shared release walk", () => {
+    assert.match(
+      source.sharedInteraction,
+      /pub fn release_may_run\(began_on_body: bool, action: &ClickAction\) -> bool/,
+    );
+    for (const name of ["gtkInput", "macInput", "windowsInput"]) {
+      assert.match(
+        source[name],
+        /fn handle_click\(\s*state: &PillState,\s*x: f64,\s*y: f64,\s*began_on_body: bool,?\s*\)/,
+        `${name}: the walk needs the press origin`,
+      );
+      assert.match(
+        source[name],
+        /click_at\(\s*state,\s*&state\.click_regions\.borrow\(\),\s*[^)]*began_on_body,\s*\)/,
+        `${name}: the press origin must reach click_at`,
+      );
+    }
+    for (const [name, marker] of [
+      ["gtkPill", "fn finish_release("],
+      ["macApp", 'extern "C" fn mouse_up('],
+      ["windowsPill", "unsafe fn on_wm_lbuttonup("],
+    ]) {
+      assert.match(
+        codeOf(name, marker),
+        /handle_click\([^)]*began_on_body\)/,
+        `${name}: the release path must pass its own press origin`,
+      );
+    }
   });
 
   it("arms Windows and macOS with the displayed origin and the press offset", () => {

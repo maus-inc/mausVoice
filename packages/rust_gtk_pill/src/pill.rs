@@ -942,9 +942,10 @@ fn wire_entry_and_keys(wiring: Wiring) {
 /// here. The frame tick runs the same check against the pointer device, which
 /// covers a missed release with no subsequent motion.
 fn clear_pin_if_released(state: &Rc<PillState>, window: &gtk::Window, mask: gdk::ModifierType) {
-    // The raw latch, not `pointer_down`: a press on a side control never sets that,
-    // so a guard on it would leave the control painted as held after a lost release.
-    if state.button_held.get() && !mask.contains(gdk::ModifierType::BUTTON1_MASK) {
+    // The shared rule answers the raw press latch, so a press on a side control is
+    // torn down here too. `clear_pointer_pin` finishes the gesture either way.
+    let button_down = mask.contains(gdk::ModifierType::BUTTON1_MASK);
+    if rust_pill_shared::interaction::take_missed_release(&state.button_held, button_down) {
         clear_pointer_pin(state, window);
     }
 }
@@ -1212,7 +1213,7 @@ fn finish_release(state: &Rc<PillState>, window: &gtk::Window, x: f64, y: f64) {
         ),
         (x, y),
     ) {
-        input::handle_click(state, x, y);
+        input::handle_click(state, x, y, began_on_body);
     }
     // Hover was pinned for the duration of the gesture; re-probe against the
     // cursor's real position now that the pointer is free. The frame tick
@@ -3199,8 +3200,8 @@ fn tick_hover_frame(state: &PillState) {
 /// means a stationary missed release still self-heals; relying on the motion
 /// handler alone would leave the pill pinned open until the pointer moved.
 fn release_pointer_if_button_up(window: &gtk::Window, state: &PillState) {
-    // Same reason as `clear_pin_if_released`: the raw latch is what says a button
-    // is down, and a side-control press has no body latch to be checked against.
+    // The latch is read before the device query so an idle pill costs one Cell
+    // read per frame, not a round trip to the X server.
     if !state.button_held.get() {
         return;
     }
@@ -3214,7 +3215,10 @@ fn release_pointer_if_button_up(window: &gtk::Window, state: &PillState) {
         return;
     };
     let (.., mask) = gdk_window.device_position(&pointer);
-    if !mask.contains(gdk::ModifierType::BUTTON1_MASK) {
+    if rust_pill_shared::interaction::take_missed_release(
+        &state.button_held,
+        mask.contains(gdk::ModifierType::BUTTON1_MASK),
+    ) {
         clear_pointer_pin(state, window);
         // Teardown can flush a final drag move. Query again afterwards so the
         // coordinates belong to the new window origin, not the previous frame.

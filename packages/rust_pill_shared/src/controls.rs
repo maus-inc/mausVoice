@@ -59,7 +59,10 @@ const CONTROL_PRESS_SCALE: f64 = 0.94;
 /// the hover it starts from, and a press that has slid off the control paints
 /// as rest again: the gesture is no longer a press on this control.
 pub fn control_alpha(over: bool, pressed: bool) -> f64 {
-    if pressed {
+    // The `over` conjunction is part of the rule, not of one caller's arithmetic:
+    // a press that has slid off the control is a gesture somewhere else, and it
+    // painted as pressed for as long as only `control_paint` applied this.
+    if over && pressed {
         CONTROL_PRESSED
     } else if over {
         CONTROL_HOVER
@@ -68,9 +71,33 @@ pub fn control_alpha(over: bool, pressed: bool) -> f64 {
     }
 }
 
+/// The live state a control answers.
+///
+/// Named fields rather than two more positional bools, because the backend that
+/// passed its body latch here instead of the press latch painted a control with
+/// no press feedback at all, and an argument list cannot stop that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlInput {
+    /// The raw press latch. A press on a control sets this and never the body's
+    /// `pointer_down`, so that flag here reads as "never pressed".
+    pub button_held: bool,
+    /// The desktop asked for reduced motion, so the press keeps its tone and
+    /// drops the shrink that gives it away as movement.
+    pub reduced_motion: bool,
+}
+
 /// The scale a control paints at, given whether the button is down on it.
-pub fn control_press_scale(pressed: bool) -> f64 {
-    if pressed {
+///
+/// A step, not a ramp: no curve, no duration. At 24 logical pixels the 6%
+/// shrink is 1.4 pixels, so an eased version would be travel nobody can see,
+/// paid for with a press clock per control and a redraw on every frame the
+/// button is held. A control that snaps answers the hand on the frame the event
+/// paints, and one that eases in over 200 ms reads as a machine catching up.
+///
+/// Reduced motion keeps the tone and drops this scale, which is the only part of
+/// the press that moves.
+pub fn control_press_scale(pressed: bool, reduced_motion: bool) -> f64 {
+    if pressed && !reduced_motion {
         CONTROL_PRESS_SCALE
     } else {
         1.0
@@ -95,13 +122,13 @@ pub fn control_paint(
     x: f64,
     y: f64,
     size: f64,
-    pointer_down: bool,
+    input: ControlInput,
 ) -> ControlPaint {
     let over = pointer_over_control(pointer, offset, x, y, size);
-    let pressed = over && pointer_down;
+    let pressed = over && input.button_held;
     ControlPaint {
         alpha: control_alpha(over, pressed),
-        scale: control_press_scale(pressed),
+        scale: control_press_scale(pressed, input.reduced_motion),
     }
 }
 
@@ -182,8 +209,27 @@ mod control_alpha_tests {
 
     #[test]
     fn only_a_held_control_shrinks() {
-        assert_eq!(control_press_scale(false), 1.0);
-        assert!(control_press_scale(true) < 1.0);
+        assert_eq!(control_press_scale(false, false), 1.0);
+        assert!(control_press_scale(true, false) < 1.0);
+    }
+
+    /// The three tones are ordered and none of them is another's value.
+    ///
+    /// Pressed darker than rest darker than hover is the whole legibility rule: a
+    /// press has to read as pushed in on a pale wallpaper and a dark one, and two
+    /// states that paint the same value leave one of them unreadable. The ordering
+    /// was checked by hand once, which is how pause and cancel ended up 0.06 apart.
+    #[test]
+    fn the_three_tones_are_strictly_ordered() {
+        let rest = control_alpha(false, false);
+        let hover = control_alpha(true, false);
+        let pressed = control_alpha(true, true);
+        assert!(pressed < rest, "a press must darken past rest");
+        assert!(rest < hover, "hover must brighten past rest");
+        assert!(pressed < hover);
+        // A press outranks the hover it starts from, and a press that slid off the
+        // control falls back to rest rather than to the hover it no longer has.
+        assert_eq!(control_alpha(false, true), rest);
     }
 }
 
@@ -193,14 +239,17 @@ mod control_paint_tests {
 
     const CONTROL: (f64, f64) = (10.0, 52.0);
 
-    fn paint(pointer: Option<(f64, f64)>, pointer_down: bool) -> ControlPaint {
+    fn paint(pointer: Option<(f64, f64)>, button_held: bool) -> ControlPaint {
         control_paint(
             pointer,
             (0.0, 0.0),
             CONTROL.0,
             CONTROL.1,
             CONTROL_SIZE,
-            pointer_down,
+            ControlInput {
+                button_held,
+                reduced_motion: false,
+            },
         )
     }
 
@@ -235,6 +284,43 @@ mod control_paint_tests {
     #[test]
     fn no_pointer_sample_paints_rest() {
         assert_eq!(paint(None, false).alpha, CONTROL_REST);
+    }
+
+    /// The press answers on the frame the event paints: there is no clock in the
+    /// call, so nothing can hold the tone back for a frame of ramp.
+    ///
+    /// The control's paint is a function of the live pointer and the press latch
+    /// alone. An eased press would have to read a start time, which is the shape
+    /// this test forbids: the same input has to answer the same tone however many
+    /// times it is asked, with no time between.
+    #[test]
+    fn a_press_paints_pressed_from_its_first_frame() {
+        let first = paint(centre(), true);
+        assert_eq!(first.alpha, CONTROL_PRESSED);
+        assert_eq!(first, paint(centre(), true));
+        assert_eq!(
+            first.scale, CONTROL_PRESS_SCALE,
+            "the shrink is a step, not the start of a ramp"
+        );
+    }
+
+    /// Reduced motion keeps the tone and drops the shrink, which is the only part
+    /// of a press that moves.
+    #[test]
+    fn reduced_motion_paints_the_pressed_tone_without_the_shrink() {
+        let still = control_paint(
+            centre(),
+            (0.0, 0.0),
+            CONTROL.0,
+            CONTROL.1,
+            CONTROL_SIZE,
+            ControlInput {
+                button_held: true,
+                reduced_motion: true,
+            },
+        );
+        assert_eq!(still.alpha, CONTROL_PRESSED);
+        assert_eq!(still.scale, 1.0);
     }
 }
 

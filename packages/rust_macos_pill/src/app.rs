@@ -1006,7 +1006,7 @@ extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
             unsafe {
                 let loc: NSPoint = msg_send![event, locationInWindow];
                 let view_loc = convert_point_to_view((_this as *const Object).cast_mut(), loc);
-                input::handle_click(&ctx.state, view_loc.x, view_loc.y);
+                input::handle_click(&ctx.state, view_loc.x, view_loc.y, began_on_body);
             }
         }
 
@@ -1997,19 +1997,14 @@ pub(crate) fn reduced_motion() -> bool {
 /// event, or the session can lock mid-gesture. Without this backstop a lost
 /// release would pin hover open until the next click.
 fn release_pointer_if_button_up(state: &PillState, window: id) {
-    // The raw latch, not `pointer_down`: `mouse_down` sets that only inside its
-    // body branch, so a press on Pause or Cancel would never be checked here and
-    // its disc would stay painted as held after a release that was lost.
-    if !state.button_held.get() {
-        return;
-    }
     // Bit 0 is the primary button; NSEvent reports the physical state, so this
     // is independent of any left/right swap.
     let buttons: u64 = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
-    if buttons & 1 != 0 {
+    // The shared rule answers the raw press latch, so a press on Pause or Cancel
+    // -- which never sets `pointer_down` -- is torn down like any other.
+    if !rust_pill_shared::interaction::take_missed_release(&state.button_held, buttons & 1 != 0) {
         return;
     }
-    state.button_held.set(false);
     let now = drag_now();
     end_drag(state, window, now);
     // Nothing has named the cursor since the press, and the release that would
@@ -4517,6 +4512,66 @@ pub fn run(receiver: Receiver<InMessage>, saved_position: Option<ParkedWindow>) 
 pub(crate) fn run_embedded(receiver: Receiver<InMessage>, saved_position: Option<ParkedWindow>) {
     unsafe {
         setup(receiver, true, saved_position);
+    }
+}
+
+#[cfg(test)]
+mod missed_release_tests {
+    use super::*;
+
+    /// The backstop's state rule, driven through the crate that uses it.
+    ///
+    /// A press on Pause or Cancel sets `button_held` and never `pointer_down`,
+    /// because `mouse_down` writes that only inside its body branch. The rule is
+    /// asked with both flags armed differently to prove which one it reads.
+    #[test]
+    fn a_control_press_whose_release_was_lost_is_taken_by_the_latch() {
+        let button_held = Cell::new(true);
+        let pointer_down = Cell::new(false);
+        assert!(
+            !pointer_down.get(),
+            "fixture must model a control press, not a body press"
+        );
+        assert!(rust_pill_shared::interaction::take_missed_release(
+            &button_held,
+            false
+        ));
+        assert!(!button_held.get(), "the latch must be clear after the call");
+        assert!(
+            !pointer_down.get(),
+            "the body flag is not the rule's business"
+        );
+    }
+
+    /// A live drag is not a missed release, so the latch survives while the
+    /// button is still down.
+    #[test]
+    fn a_button_still_down_keeps_its_latch() {
+        let button_held = Cell::new(true);
+        assert!(!rust_pill_shared::interaction::take_missed_release(
+            &button_held,
+            true
+        ));
+        assert!(button_held.get());
+    }
+
+    /// The call site passes the raw latch. This is the assertion a `PillState`
+    /// fixture cannot make on a runner without a window server, and it is the
+    /// exact regression that made two of the three backstops useless for a
+    /// control press.
+    #[test]
+    fn the_backstop_reads_the_raw_latch_not_the_body_flag() {
+        let source = include_str!("app.rs");
+        let raw = format!("take_missed_release(&state.{},", "button_held");
+        let body_flag = format!("take_missed_release(&state.{},", "pointer_down");
+        assert!(
+            source.contains(&raw),
+            "the backstop must pass the raw latch"
+        );
+        assert!(
+            !source.contains(&body_flag),
+            "a body flag here leaves a control press painted as held"
+        );
     }
 }
 

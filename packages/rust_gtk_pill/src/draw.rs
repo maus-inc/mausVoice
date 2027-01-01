@@ -2655,7 +2655,10 @@ fn control_paint(state: &PillState, x: f64, y: f64) -> rust_pill_shared::control
         x,
         y,
         CONTROL_SIZE,
-        state.button_held.get(),
+        rust_pill_shared::controls::ControlInput {
+            button_held: state.button_held.get(),
+            reduced_motion: crate::pill::reduced_motion(),
+        },
     )
 }
 

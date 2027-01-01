@@ -158,7 +158,7 @@ pub(crate) fn submit_entry(state: &PillState) -> bool {
     )
 }
 
-pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
+pub(crate) fn handle_click(state: &PillState, x: f64, y: f64, began_on_body: bool) {
     // The drawn controls belong to an older review/session until the new draw.
     if !state.presented_owner.borrow().is_current() {
         return;
@@ -167,7 +167,13 @@ pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
         return;
     };
     let (x, y) = geometry.local_point(x, y);
-    rust_pill_shared::interaction::click_at(state, &state.click_regions.borrow(), x, y);
+    rust_pill_shared::interaction::click_at(
+        state,
+        &state.click_regions.borrow(),
+        x,
+        y,
+        began_on_body,
+    );
 }
 
 fn entry_text(state: &PillState) -> String {

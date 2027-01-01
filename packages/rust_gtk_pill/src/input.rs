@@ -382,14 +382,20 @@ pub(crate) fn entry_should_be_cleared(state_text: &str, widget_text: &str) -> bo
     state_text.is_empty() && !widget_text.is_empty()
 }
 
-pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
+pub(crate) fn handle_click(state: &PillState, x: f64, y: f64, began_on_body: bool) {
     // The presented regions may belong to a panel owner that has since changed. Such
     // a button was drawn for something no longer on screen, so it acts on nothing.
     if !state.presented_owner.borrow().is_current() {
         return;
     }
     let (ox, oy) = state.presented_content_offset.get();
-    rust_pill_shared::interaction::click_at(state, &state.click_regions.borrow(), x - ox, y - oy);
+    rust_pill_shared::interaction::click_at(
+        state,
+        &state.click_regions.borrow(),
+        x - ox,
+        y - oy,
+        began_on_body,
+    );
 }
 
 rust_pill_shared::impl_click_host!(PillState, Phase);

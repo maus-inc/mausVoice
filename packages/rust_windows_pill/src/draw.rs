@@ -2357,7 +2357,10 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         pause_x,
         pause_y,
         CONTROL_SIZE,
-        state.pointer_down.get(),
+        rust_pill_shared::controls::ControlInput {
+            button_held: state.button_held.get(),
+            reduced_motion: crate::pill::reduced_motion(),
+        },
     );
     let pause_r = r * pause_paint.scale;
     gfx.fill_circle(
@@ -2431,7 +2434,10 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         btn_x,
         btn_y,
         CONTROL_SIZE,
-        state.pointer_down.get(),
+        rust_pill_shared::controls::ControlInput {
+            button_held: state.button_held.get(),
+            reduced_motion: crate::pill::reduced_motion(),
+        },
     );
     gfx.fill_circle(
         cx,

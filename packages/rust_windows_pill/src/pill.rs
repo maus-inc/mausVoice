@@ -842,7 +842,7 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             );
             if is_click {
                 let (x, y) = state.hit_pointer_to_canvas(x, y);
-                input::handle_click(state, x, y);
+                input::handle_click(state, x, y, began_on_body);
             }
             // Hover was pinned for the duration of the gesture; settle
             // it now that the pointer is free rather than waiting for
@@ -4746,7 +4746,10 @@ fn write_drag_position_unchecked(hwnd: HWND, state: &PillState) {
 /// state each tick guarantees a released button can never leave the pill stuck
 /// to the cursor — the exact "pill keeps moving after I let go" failure.
 fn tick_drag_release_fallback(hwnd: HWND, state: &PillState) {
-    if !state.dragging.get() && !state.long_press_active.get() && !state.pointer_down.get() {
+    // Gate on the raw press latch. `dragging`, `long_press_active` and
+    // `pointer_down` are all body flags, so a press that began on Pause or Cancel
+    // used to skip this backstop entirely and stay painted as held.
+    if !state.button_held.get() {
         return;
     }
 

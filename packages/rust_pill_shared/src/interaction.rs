@@ -5,6 +5,8 @@
 //! do with an action; this module only names it, records the identity it was
 //! drawn for and answers whether a point is inside a region.
 
+use std::cell::Cell;
+
 use crate::messages::OutMessage;
 use crate::review_actions::{
     close_assistant_with, insert_review_with, open_in_new_with, resolve_permission_with,
@@ -92,6 +94,24 @@ pub fn control_under_pointer(
         .filter(|action| action.is_side_control())
 }
 
+/// The state half of a missed-release backstop, shared by the three renderers.
+///
+/// Answers the raw press latch, not `pointer_down`. A press that began on a side
+/// control never sets that flag, because every rule that reads `pointer_down` is
+/// about dragging the body, so a guard on it leaves the control painted as held
+/// after a release event that never arrived.
+///
+/// Returns true when a latch was open and the physical button now reads up,
+/// having cleared it, so the caller runs its own drag teardown and cursor probe.
+/// A still-held button and an idle pill are both no-ops, which makes this safe to
+/// call every frame.
+pub fn take_missed_release(button_held: &Cell<bool>, primary_button_down: bool) -> bool {
+    if primary_button_down || !button_held.replace(false) {
+        return false;
+    }
+    true
+}
+
 /// One rectangular control, in window pixels.
 #[derive(Debug, Clone)]
 pub struct ClickRegion {
@@ -144,15 +164,48 @@ pub fn drawn_for_pending(pending: Option<&str>, drawn_for: Option<&str>) -> bool
     pending == drawn_for
 }
 
+/// Whether a release may run `action`, given where its press began.
+///
+/// The pill body and its side controls are separate targets, and a release that
+/// crossed from one to the other must not fire the other. The case this stops is
+/// the expensive one: a press on Cancel, slid off and released over the body, used
+/// to start dictation, so a cancelled gesture became a recording. The reverse is
+/// the same rule, which is why a press on the body no longer pauses or cancels on
+/// release over a control: a button answers only the press that began on it.
+///
+/// Regions that are neither the body nor a side control keep the release point's
+/// own answer, because their press origin is not classified here.
+pub fn release_may_run(began_on_body: bool, action: &ClickAction) -> bool {
+    if action.is_side_control() {
+        return !began_on_body;
+    }
+    if matches!(action, ClickAction::Pill) {
+        return began_on_body;
+    }
+    true
+}
+
 /// Dispatch the click that landed at `(x, y)` in the region space.
 ///
 /// The backends differ only in how they reach the local point, so the walk from
 /// the topmost drawn region down to the first that contains it lives here. The
 /// regions are the ones the last painted frame published, newest last, which is
 /// why the walk runs in reverse.
-pub fn click_at<H: ClickHost + ?Sized>(host: &H, regions: &[ClickRegion], x: f64, y: f64) {
+///
+/// `began_on_body` is where the press that this release ends started. A release
+/// that crosses between the body and a side control is dropped rather than run.
+pub fn click_at<H: ClickHost + ?Sized>(
+    host: &H,
+    regions: &[ClickRegion],
+    x: f64,
+    y: f64,
+    began_on_body: bool,
+) {
     for region in regions.iter().rev() {
         if region.contains(x, y) {
+            if !release_may_run(began_on_body, &region.action) {
+                return;
+            }
             dispatch_click(host, &region.action);
             return;
         }
@@ -337,6 +390,90 @@ mod tests {
     use super::*;
 
     use std::cell::{Cell, RefCell};
+
+    /// The four crossings between the pill body and a side control, through the
+    /// same walk the three renderers call.
+    ///
+    /// The body and the discs are separate targets. A release that crossed from
+    /// one to the other must fire neither: a press on Cancel slid off and released
+    /// over the body used to start dictation, so a cancelled gesture became a
+    /// recording, and a press on the body released over Pause used to pause.
+    #[test]
+    fn a_release_fires_only_the_target_its_press_began_on() {
+        let body = ClickRegion::rect(0.0, 0.0, 200.0, 80.0, ClickAction::Pill);
+        let pause = ClickRegion::rect(210.0, 28.0, 24.0, 24.0, ClickAction::PauseDictation);
+        let regions = vec![body, pause];
+        let on_body = (100.0, 40.0);
+        let on_pause = (222.0, 40.0);
+
+        // Body press, body release.
+        let host = FakeHost::default();
+        click_at(&host, &regions, on_body.0, on_body.1, true);
+        assert!(
+            matches!(host.sent.borrow().as_slice(), [OutMessage::Click]),
+            "a body press released on the body is the body's click"
+        );
+
+        // Body press, control release.
+        let host = FakeHost::default();
+        click_at(&host, &regions, on_pause.0, on_pause.1, true);
+        assert!(
+            host.sent.borrow().is_empty(),
+            "a press on the body must not pause or cancel on release over a disc"
+        );
+
+        // Control press, control release.
+        let host = FakeHost::default();
+        click_at(&host, &regions, on_pause.0, on_pause.1, false);
+        assert!(
+            matches!(host.sent.borrow().as_slice(), [OutMessage::PauseDictation]),
+            "a disc press released on its disc fires that disc"
+        );
+
+        // Control press, body release.
+        let host = FakeHost::default();
+        click_at(&host, &regions, on_body.0, on_body.1, false);
+        assert!(
+            host.sent.borrow().is_empty(),
+            "a cancelled disc gesture must not become a recording"
+        );
+    }
+
+    /// A missed release clears a control press without touching a live drag, and
+    /// the four arms are the whole rule.
+    ///
+    /// The regression this pins is the reason the function exists: all three
+    /// backstops once gated on `pointer_down`, which a control press never sets,
+    /// so a lost release left a disc painted as held on every platform.
+    #[test]
+    fn a_missed_release_answers_the_press_latch_and_not_the_body_flag() {
+        let held = Cell::new(true);
+        assert!(take_missed_release(&held, false));
+        assert!(
+            !held.get(),
+            "the latch must be cleared by the call that took it"
+        );
+
+        let idle = Cell::new(false);
+        assert!(
+            !take_missed_release(&idle, false),
+            "an idle pill owes no teardown"
+        );
+        assert!(!idle.get());
+
+        let dragging = Cell::new(true);
+        assert!(
+            !take_missed_release(&dragging, true),
+            "a button still down is a live gesture, not a missed release"
+        );
+        assert!(dragging.get(), "a live press must keep its latch");
+
+        let cleared = Cell::new(false);
+        assert!(
+            !take_missed_release(&cleared, false),
+            "a second tick after the teardown is a no-op"
+        );
+    }
 
     #[derive(Default)]
     struct FakeHost {
