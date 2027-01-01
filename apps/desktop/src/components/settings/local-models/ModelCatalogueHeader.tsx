@@ -127,40 +127,46 @@ export const ModelCatalogueHeader = ({
         />
       </Stack>
 
-      <HardwareSummaryLine
-        summary={summary}
-        loading={summaryLoading}
-        devices={devices}
-        devicesLoading={devicesLoading}
-        device={device}
-        onDeviceChange={onDeviceChange}
-        trailing={
-          <Typography
-            // The result of a filter is the answer to what was just typed, so
-            // it is announced rather than only redrawn.
-            role="status"
-            variant="bodySmall"
-            sx={{
-              color: "text.secondary",
-              ml: "auto",
-              pl: 1.5,
-              whiteSpace: "nowrap",
-            }}
-          >
-            {matchCount === totalCount ? (
-              <FormattedMessage
-                defaultMessage="{count, plural, one {# model} other {# models}}"
-                values={{ count: totalCount }}
-              />
-            ) : (
-              <FormattedMessage
-                defaultMessage="{matchCount} of {totalCount} models"
-                values={{ matchCount, totalCount }}
-              />
-            )}
-          </Typography>
-        }
-      />
+      <Stack
+        direction="row"
+        useFlexGap
+        sx={{ alignItems: "center", gap: 1.5, minWidth: 0 }}
+      >
+        <HardwareSummaryLine
+          summary={summary}
+          loading={summaryLoading}
+          devices={devices}
+          devicesLoading={devicesLoading}
+          device={device}
+          onDeviceChange={onDeviceChange}
+        />
+        <Typography
+          // The result of a filter is the answer to what was just typed, so it
+          // is announced rather than only redrawn. It sits beside the device
+          // line rather than inside it, because that line is its own live
+          // region and would otherwise re-read the whole machine on each key.
+          role="status"
+          variant="bodySmall"
+          sx={{
+            color: "text.secondary",
+            ml: "auto",
+            pl: 1.5,
+            whiteSpace: "nowrap",
+          }}
+        >
+          {matchCount === totalCount ? (
+            <FormattedMessage
+              defaultMessage="{count, plural, one {# model} other {# models}}"
+              values={{ count: totalCount }}
+            />
+          ) : (
+            <FormattedMessage
+              defaultMessage="{matchCount} of {totalCount} models"
+              values={{ matchCount, totalCount }}
+            />
+          )}
+        </Typography>
+      </Stack>
     </Stack>
   );
 };

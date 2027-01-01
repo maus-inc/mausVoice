@@ -60,7 +60,6 @@ export type HardwareSummaryProps = {
   device: string;
   onDeviceChange: (device: string) => void;
   /** Rendered at the end of the facts line, where a row count or a link goes. */
-  trailing?: React.ReactNode;
 };
 
 /**
@@ -80,7 +79,6 @@ export const HardwareSummary = ({
   devicesLoading,
   device,
   onDeviceChange,
-  trailing,
 }: HardwareSummaryProps) => {
   const intl = useIntl();
 
@@ -236,7 +234,6 @@ export const HardwareSummary = ({
             <FormattedMessage defaultMessage="Device list unavailable" />
           </Typography>
         )}
-        {trailing}
       </Stack>
     </Stack>
   );
