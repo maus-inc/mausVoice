@@ -303,7 +303,7 @@ describe("LocalModelManager", () => {
 
     const clear = buttonWithText(container, "Clear search");
     expect(clear).toBeDefined();
-    await act(async () => {
+    act(() => {
       clear?.click();
     });
 
@@ -323,7 +323,7 @@ describe("LocalModelManager", () => {
       'button[aria-label="Clear search"]',
     );
     expect(clear).not.toBeNull();
-    await act(async () => {
+    act(() => {
       clear?.click();
     });
 

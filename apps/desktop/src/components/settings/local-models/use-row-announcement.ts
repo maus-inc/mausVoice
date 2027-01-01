@@ -50,6 +50,49 @@ const spokenWhenWorkEnds = (
  * status read moves every row from Checking to its stored state at once, and
  * ten announcements in one breath is noise rather than information.
  */
+type AnnouncementStep = {
+  /** `undefined` means nothing to say, so the live text is left alone. */
+  words: string | null | undefined;
+  seenWork: boolean;
+  seenDelete: boolean;
+};
+
+/**
+ * What the row says next, and what it remembers for the following step.
+ *
+ * A delete whose status read failed lands on `unknown`, not on the state that
+ * proves the model is gone. The record survives so the word is spoken when the
+ * read is retried and the row settles.
+ */
+const nextAnnouncement = (
+  prev: { seenWork: boolean; seenDelete: boolean },
+  kind: LocalModelPresentation["kind"],
+  word: string | null,
+  bucket: number | null,
+  intl: IntlShape,
+): AnnouncementStep => {
+  if (isWorking(kind)) {
+    return {
+      words: spokenWhileWorking(word, bucket, intl),
+      seenWork: true,
+      seenDelete: kind === "deleting",
+    };
+  }
+  const settlesDelete = prev.seenDelete && kind === "not-installed";
+  if (!prev.seenWork && !settlesDelete) {
+    return {
+      words: undefined,
+      seenWork: prev.seenWork,
+      seenDelete: prev.seenDelete,
+    };
+  }
+  return {
+    words: spokenWhenWorkEnds(prev.seenDelete, kind, word, intl),
+    seenWork: false,
+    seenDelete: kind === "unknown" ? prev.seenDelete : false,
+  };
+};
+
 export const useRowAnnouncement = (
   presentation: LocalModelPresentation,
   modelName: string,
@@ -67,33 +110,23 @@ export const useRowAnnouncement = (
   const label = announcementLabel(presentation);
   const word = label ? intl.formatMessage(label) : null;
 
-  // Two transfers can report at once, so the row says which model changed. A
-  // separator rather than a sentence keeps ten catalogs free of a new string.
-  const spoken = (words: string | null): string | null =>
-    words ? `${modelName}, ${words}` : null;
-
   useEffect(() => {
-    if (isWorking(kind)) {
-      sawWork.current = true;
-      workedAsDelete.current = kind === "deleting";
-      setAnnouncement(spoken(spokenWhileWorking(word, bucket, intl)));
-      return;
-    }
-    // A delete whose status read failed lands on `unknown`, not on the state
-    // that proves the model is gone. The record survives so the word is spoken
-    // when the read is retried and the row settles.
-    const settlesDelete = workedAsDelete.current && kind === "not-installed";
-    if (!sawWork.current && !settlesDelete) {
-      return;
-    }
-    setAnnouncement(
-      spoken(spokenWhenWorkEnds(workedAsDelete.current, kind, word, intl)),
+    const step = nextAnnouncement(
+      { seenWork: sawWork.current, seenDelete: workedAsDelete.current },
+      kind,
+      word,
+      bucket,
+      intl,
     );
-    sawWork.current = false;
-    if (kind !== "unknown") {
-      workedAsDelete.current = false;
+    const { words, seenWork, seenDelete } = step;
+    sawWork.current = seenWork;
+    workedAsDelete.current = seenDelete;
+    // Two transfers can report at once, so the row says which model changed. A
+    // separator rather than a sentence keeps ten catalogs free of a new string.
+    if (words !== undefined) {
+      setAnnouncement(words === null ? null : `${modelName}, ${words}`);
     }
-  }, [kind, bucket, word, intl, spoken]);
+  }, [kind, bucket, word, intl, modelName]);
 
   return announcement;
 };
