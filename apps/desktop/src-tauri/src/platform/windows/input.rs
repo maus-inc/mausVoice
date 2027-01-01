@@ -708,10 +708,12 @@ mod injection_tests {
 
     #[test]
     fn a_console_paste_survives_a_failed_button_release() {
-        // The console host pastes on the button down, so a failed button up
-        // must not make the paste eligible for replay.
+        // The console swap only replaces Ctrl+V, so the keybind names it. A
+        // default binding would take the Shift+Insert path instead. The console
+        // host pastes on the button down, so a failed button up must not make
+        // the paste eligible for replay.
         let result = send_paste_keys_with(
-            None,
+            Some("ctrl+v"),
             true,
             || ComboOutcome {
                 activated: true,
@@ -725,7 +727,7 @@ mod injection_tests {
     #[test]
     fn a_console_paste_that_never_pressed_is_an_injection_failure() {
         let result = send_paste_keys_with(
-            None,
+            Some("ctrl+v"),
             true,
             || ComboOutcome {
                 activated: false,
