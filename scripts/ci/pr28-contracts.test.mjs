@@ -4697,13 +4697,17 @@ describe("native gesture adapter contracts", () => {
   });
 
   it("recovers invalid spring state without propagating it through integration", () => {
-    // The guard lives in the pure step that every cell-based spring delegates to.
-    const pure = scope("sharedSpring", "pub fn spring_integrate(");
+    // The guard lives in the damped step that every cell-based spring delegates
+    // to, and the undamped entry point has to reach it rather than integrating
+    // on its own.
+    const pure = scope("sharedSpring", "pub fn spring_integrate_damped(");
     assert.match(
       pure,
       /if !value\.is_finite\(\) \{\s*return \(target, 0\.0\);/,
     );
     assert.match(pure, /velocity\.is_finite\(\)/);
+    const undamped = scope("sharedSpring", "pub fn spring_integrate(");
+    assert.match(undamped, /spring_integrate_damped\(/);
   });
   for (const [platform, context] of [
     ["windows", "gfx"],
