@@ -1479,13 +1479,17 @@ mod kde_sync_tests {
     #[test]
     fn only_a_binding_with_a_real_key_takes_part_in_the_sync() {
         assert_eq!(
-            kde_shortcut_for(&binding("dictate")).as_deref(),
+            kde_shortcut_for(&CompositorBinding {
+                action_name: "dictate".to_string(),
+                keys: vec!["ControlLeft".to_string(), "KeyA".to_string()],
+            })
+            .as_deref(),
             Some("Ctrl+A")
         );
         assert_eq!(
             kde_shortcut_for(&CompositorBinding {
                 action_name: "hold-to-talk".to_string(),
-                keys: vec!["ctrl".to_string()],
+                keys: vec!["ControlLeft".to_string()],
             }),
             None,
             "a modifier-only combo has no KDE equivalent"
