@@ -12,10 +12,14 @@ export const PasswordVisibilityButton = ({
   onToggle: () => void;
 }) => {
   const intl = useIntl();
-  const label = confirmation
-    ? intl.formatMessage({ defaultMessage: "Show confirmation password" })
-    : intl.formatMessage({ defaultMessage: "Show password" });
-  const Icon = visible ? Eye : EyeOff;
+  const label = visible
+    ? confirmation
+      ? intl.formatMessage({ defaultMessage: "Hide confirmation password" })
+      : intl.formatMessage({ defaultMessage: "Hide password" })
+    : confirmation
+      ? intl.formatMessage({ defaultMessage: "Show confirmation password" })
+      : intl.formatMessage({ defaultMessage: "Show password" });
+  const Icon = visible ? EyeOff : Eye;
   return (
     <IconButton
       aria-label={label}

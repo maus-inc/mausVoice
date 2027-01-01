@@ -142,6 +142,7 @@ export const AIAgentModeDialog = () => {
         maxWidth="xs"
         fullWidth
         aria-labelledby={warningTitleId}
+        aria-describedby={warningDescriptionId}
         slotProps={{
           transition: {
             onEntered: () => {

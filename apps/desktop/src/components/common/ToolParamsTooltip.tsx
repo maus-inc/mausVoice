@@ -69,6 +69,7 @@ export const ToolParamsTooltip = ({
           paper: {
             id,
             role: "dialog",
+            "aria-modal": "true",
             "aria-labelledby": `${id}-title`,
             tabIndex: 0,
             sx: chromeMenuPaperSx,

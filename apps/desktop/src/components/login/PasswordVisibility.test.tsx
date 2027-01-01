@@ -53,6 +53,7 @@ describe("password visibility controls", () => {
         act(() => toggle!.click());
         expect(inputs[0]!.type).toBe("text");
         expect(toggle!.getAttribute("aria-pressed")).toBe("true");
+        expect(toggle!.getAttribute("aria-label")).toBe("Hide password");
         if (confirm) {
           const confirmation = host.querySelector<HTMLButtonElement>(
             'button[aria-label="Show confirmation password"]',
@@ -63,10 +64,14 @@ describe("password visibility controls", () => {
           act(() => confirmation!.click());
           expect(inputs[1]!.type).toBe("text");
           expect(confirmation!.getAttribute("aria-pressed")).toBe("true");
+          expect(confirmation!.getAttribute("aria-label")).toBe(
+            "Hide confirmation password",
+          );
         }
         act(() => toggle!.click());
         expect(inputs[0]!.type).toBe("password");
         expect(toggle!.getAttribute("aria-pressed")).toBe("false");
+        expect(toggle!.getAttribute("aria-label")).toBe("Show password");
       } finally {
         act(() => root.unmount());
         host.remove();

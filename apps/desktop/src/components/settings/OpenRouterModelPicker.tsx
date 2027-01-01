@@ -205,7 +205,12 @@ export const OpenRouterModelPicker = ({
           >
             <FormattedMessage defaultMessage="Model" />
           </Typography>
-          <Typography component="span" variant="body2" noWrap>
+          <Typography
+            component="span"
+            variant="body2"
+            noWrap
+            sx={{ display: "block" }}
+          >
             {selectedModelData?.name ?? selectedModel ?? (
               <FormattedMessage defaultMessage="Select a model" />
             )}

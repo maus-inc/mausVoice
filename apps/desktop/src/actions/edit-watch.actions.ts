@@ -287,9 +287,10 @@ const captureBaseline = async (
   snapshot: WatchSnapshot,
   attemptsLeft = BASELINE_CAPTURE_ATTEMPTS,
 ): Promise<void> => {
-  if (!watchIsInactive(snapshot)) {
-    await captureOnce(snapshot);
+  if (watchIsInactive(snapshot)) {
+    return;
   }
+  await captureOnce(snapshot);
 
   await delayed(BASELINE_CAPTURE_INTERVAL_MS);
   if (attemptsLeft > 1) {
