@@ -34,8 +34,13 @@ describe("validateConfirmPassword", () => {
     expect(validateConfirmPassword(state)).toBe("Password does not match");
   });
 
-  it("returns null when the confirmation is empty", () => {
+  it("requires a confirmation once the password is set", () => {
     const state = makeState({ password: "secret", confirmPassword: "" });
+    expect(validateConfirmPassword(state)).toBe("Confirm your password");
+  });
+
+  it("says nothing about an empty confirmation while the password is empty too", () => {
+    const state = makeState({ password: "", confirmPassword: "" });
     expect(validateConfirmPassword(state)).toBeNull();
   });
 });
@@ -80,13 +85,15 @@ describe("getSignUpConfirmPasswordValidation", () => {
     );
   });
 
-  it("does not surface the error after submit when only the password is typed", () => {
+  it("requires the confirmation after submit when only the password is typed", () => {
     const state = makeState({
       password: "secret",
       confirmPassword: "",
       hasSubmittedRegistration: true,
     });
-    expect(getSignUpConfirmPasswordValidation(state)).toBeNull();
+    expect(getSignUpConfirmPasswordValidation(state)).toBe(
+      "Confirm your password",
+    );
   });
 });
 

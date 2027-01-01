@@ -137,11 +137,24 @@ it("keeps the submit control focused while a reset request is pending and allows
     });
     expect(mocks.send).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.changePasswordDialogOpen).toBe(true);
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => {});
     await act(async () => reject(new Error("fixture failure")));
     expect(mocks.error).not.toHaveBeenCalled();
+    // The user reads a sentence they can act on; the provider text stays in the
+    // log for a support bundle.
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
-      "Error sending password reset email: Error: fixture failure",
+      "Could not send the password reset email. Try again.",
     );
+    expect(dialog.querySelector('[role="alert"]')?.textContent).not.toContain(
+      "fixture failure",
+    );
+    expect(consoleError).toHaveBeenCalledWith(
+      "Password reset request failed",
+      expect.any(Error),
+    );
+    consoleError.mockRestore();
     expect(document.activeElement).toBe(submit);
     expect(submit.getAttribute("aria-disabled")).toBeNull();
     await act(async () => submit.click());
@@ -215,7 +228,7 @@ it.each(["success", "failure"] as const)(
       ).not.toContain("old failure");
       if (outcome === "failure")
         expect(mocks.error).toHaveBeenCalledWith(
-          expect.stringContaining("old failure"),
+          "Could not send the password reset email. Try again.",
         );
     } finally {
       act(() => root.unmount());

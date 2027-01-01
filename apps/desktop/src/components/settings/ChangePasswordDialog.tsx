@@ -8,7 +8,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FormattedMessage } from "react-intl";
+import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { getAuthRepo } from "../../repos";
 import { getAppState, produceAppState, useAppStore } from "../../store";
@@ -16,6 +16,7 @@ import { BusyButtonLabel } from "../common/BusyButtonLabel";
 import { revealFeedback } from "./reveal-feedback";
 
 const usePasswordResetRequest = (open: boolean) => {
+  const intl = useIntl();
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
@@ -45,7 +46,11 @@ const usePasswordResetRequest = (open: boolean) => {
     const state = getAppState();
     const currentEmail = state.auth?.email;
     if (!currentEmail) {
-      setSendError("No user email found");
+      setSendError(
+        intl.formatMessage({
+          defaultMessage: "No email address is available for this account.",
+        }),
+      );
       return;
     }
 
@@ -61,7 +66,10 @@ const usePasswordResetRequest = (open: boolean) => {
         });
       }
     } catch (error) {
-      const message = `Error sending password reset email: ${error}`;
+      console.error("Password reset request failed", error);
+      const message = intl.formatMessage({
+        defaultMessage: "Could not send the password reset email. Try again.",
+      });
       if (
         session.current === requestSession &&
         getAppState().settings.changePasswordDialogOpen

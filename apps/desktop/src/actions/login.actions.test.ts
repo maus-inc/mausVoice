@@ -33,6 +33,7 @@ describe("submitSignUp validation", () => {
   it.each([
     ["short password", "bad", "bad"],
     ["mismatched confirmation", "long-password", "different-password"],
+    ["omitted confirmation", "long-password", ""],
   ])(
     "does not call the auth repo for a valid email with %s",
     async (_, password, confirmation) => {

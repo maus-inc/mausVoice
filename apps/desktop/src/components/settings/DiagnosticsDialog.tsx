@@ -202,7 +202,12 @@ export const DiagnosticsDialog = () => {
         );
       }
     } catch (error) {
-      showErrorSnackbar(error);
+      console.error("Diagnostics export failed", error);
+      showErrorSnackbar(
+        intl.formatMessage({
+          defaultMessage: "Could not export the diagnostics bundle. Try again.",
+        }),
+      );
     } finally {
       exportingRef.current = false;
       setExporting(false);
