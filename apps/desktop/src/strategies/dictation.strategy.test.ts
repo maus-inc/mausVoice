@@ -320,6 +320,39 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
 
+  it("warns when a remote interim segment never reaches the device", async () => {
+    seedState();
+    const state = getAppState();
+    state.userPrefs = {
+      ...createDefaultPreferences(),
+      userId: LOCAL_USER_ID,
+      realtimeOutputEnabled: true,
+      spokenCommandsEnabled: true,
+      hallucinationFilterEnabled: false,
+      remoteOutputEnabled: true,
+      remoteTargetDeviceId: "device-1",
+    };
+    setAppState(state, true);
+    routeTranscriptOutputMock.mockRejectedValueOnce(
+      new OutputDeliveryError("receiver unreachable"),
+    );
+    const strategy = new DictationStrategy();
+
+    strategy.handleInterimSegment("remote interim");
+    await strategy.whenIdle();
+
+    const result = await strategy.handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "remote interim" }),
+    );
+
+    // The remote branch bypasses the backlog, so nothing retries the segment
+    // and the final result is the only place the person can learn it is gone.
+    expect(result.deliveryWarnings).toContain(
+      "Some dictated text did not reach the paired device. Check the receiving device for missing text.",
+    );
+    expect(result.postProcessWarnings).toEqual(result.deliveryWarnings);
+  });
+
   it("gives a local interim segment the take's live cancellation answer", async () => {
     seedState();
     setTargetState("editable");

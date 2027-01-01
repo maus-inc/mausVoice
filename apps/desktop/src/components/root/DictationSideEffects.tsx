@@ -1323,12 +1323,6 @@ type StopPathHistoryContext = {
   input: PostTranscriptInput;
   owner: NonNullable<HandleTranscriptResult["historyOwner"]>;
   postProcessMetadata: HandleTranscriptResult["postProcessMetadata"];
-  /**
-   * Text the field never took. The person hears about it whether or not the
-   * row reaches History, because a missed warning leaves them with a field
-   * missing their words and no idea why.
-   */
-  deliveryWarnings: HandleTranscriptResult["postProcessWarnings"];
 };
 
 /** The pill toast shape the post-processing feedback is surfaced with. */
@@ -1471,16 +1465,13 @@ const notifyHistoryOutcome = (
   historyEntryAvailable: boolean,
 ): void => {
   const toast = combinePostProcessToasts(
-    buildDeliveryWarningToast(ctx.deliveryWarnings),
-    combinePostProcessToasts(
-      buildPartialEditFailureToast(
-        ctx.postProcessMetadata ?? {},
-        historyEntryAvailable,
-      ),
-      buildOutcomeFeedbackToast(
-        ctx.postProcessMetadata ?? {},
-        historyEntryAvailable,
-      ),
+    buildPartialEditFailureToast(
+      ctx.postProcessMetadata ?? {},
+      historyEntryAvailable,
+    ),
+    buildOutcomeFeedbackToast(
+      ctx.postProcessMetadata ?? {},
+      historyEntryAvailable,
     ),
   );
   if (toast) {
@@ -1566,12 +1557,10 @@ const makeStopPathHistoryContext = (
   input: PostTranscriptInput,
   historyOwner: HandleTranscriptResult["historyOwner"],
   postProcessMetadata: HandleTranscriptResult["postProcessMetadata"],
-  deliveryWarnings: HandleTranscriptResult["postProcessWarnings"],
 ): StopPathHistoryContext => ({
   input,
   owner: historyOwner ?? "stop-path",
   postProcessMetadata,
-  deliveryWarnings,
 });
 
 const shouldStoreOnStopPath = (
@@ -1656,7 +1645,6 @@ const scheduleStopPathHistory = ({
     input,
     historyOwner,
     postProcessMetadata,
-    postProcessWarnings,
   );
   const concurrent = followConcurrentWrite(ctx, pendingPersistence);
   if (concurrent) {
@@ -1687,6 +1675,17 @@ const createPostProcessStopResponse = async (
     `Post-processing complete: transcript=${transcript ? `${transcript.length} chars` : "empty"}, warnings=${postProcessWarnings.length}`,
   );
   recordDictationLifecycle(input.lifecycle, "finalization-completed");
+  // The result is the first moment the warning can be shown, and it must not
+  // wait for the History write: a slow or never-settling write would otherwise
+  // delay the only notice that the field is missing words.
+  const deliveryToast = buildDeliveryWarningToast(result.deliveryWarnings);
+  if (deliveryToast) {
+    fireAndForgetToast(
+      input.showToast,
+      deliveryToast,
+      "delivery warning toast",
+    );
+  }
   if (shouldSendIdle) {
     // Bounded, because this wait is the last thing between a finished take and
     // the slot the next one is queued behind: `sendIdle` dispatches `set_phase`

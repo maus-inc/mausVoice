@@ -1420,6 +1420,7 @@
   "software_update": "Atualização de software",
   "some_app_icon_assets_could_not_be_copied": "Não foi possível copiar alguns ícones de aplicativos.",
   "some_dictated_text_did_not_reach_the_focused_field_because_t": "Parte do texto ditado não chegou ao campo em foco porque a colagem foi bloqueada.",
+  "some_dictated_text_did_not_reach_the_paired_device_check_the": "Some dictated text did not reach the paired device. Check the receiving device for missing text.",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "Parte do texto ditado pode não ter chegado ao campo em foco porque a digitação parou no meio. Verifique se falta texto no campo.",
   "some_items_need_attention": "Alguns itens precisam de atenção",
   "some_local_transcription_model_files_could_not_be_copied": "Não foi possível copiar alguns arquivos de modelos locais de transcrição.",

@@ -1420,6 +1420,7 @@
   "software_update": "軟體更新",
   "some_app_icon_assets_could_not_be_copied": "無法複製部分應用程式圖示資源。",
   "some_dictated_text_did_not_reach_the_focused_field_because_t": "由於貼上遭到封鎖，部分聽寫文字未送達目前的輸入框。",
+  "some_dictated_text_did_not_reach_the_paired_device_check_the": "Some dictated text did not reach the paired device. Check the receiving device for missing text.",
   "some_dictated_text_may_not_have_reached_the_focused_field_be": "由於輸入中途停止，部分聽寫文字可能未送達目前的輸入框。請檢查輸入框是否缺少文字。",
   "some_items_need_attention": "部分項目需要處理",
   "some_local_transcription_model_files_could_not_be_copied": "無法複製部分本機轉錄模型檔案。",

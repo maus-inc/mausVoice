@@ -87,6 +87,7 @@ type BulkTranscriptState = {
   sanitizedTranscript: string | null;
   postProcessMetadata: PostProcessMetadata;
   postProcessWarnings: string[];
+  deliveryWarnings: string[];
   remoteStatus: "sent" | null;
   remoteDeviceId: string | null;
   historyOwner: HistoryOwner;
@@ -108,6 +109,11 @@ export class DictationStrategy extends BaseStrategy {
    * warns that the text is missing rather than that it may be partial.
    */
   private streamedPasteFailed = false;
+  /**
+   * Set when the paired device rejected a streamed segment. Nothing queues the
+   * segment for retry, so the final result warns that the text never arrived.
+   */
+  private streamedRemoteFailed = false;
   private pasteQueue: Promise<void> = Promise.resolve();
   private currentAppId: string | null = null;
   /** True when the last known paste target was NOT editable, meaning
@@ -421,6 +427,10 @@ export class DictationStrategy extends BaseStrategy {
           getLogger().error(
             `Failed to remote-deliver interim segment: ${error}`,
           );
+          // The paired device did not take this segment and nothing queues it
+          // for a later attempt, so the final result has to say the text is
+          // missing rather than let the failure end in the log.
+          this.streamedRemoteFailed = true;
         }
         return;
       }
@@ -632,6 +642,14 @@ export class DictationStrategy extends BaseStrategy {
         }),
       );
     }
+    if (this.streamedRemoteFailed) {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Some dictated text did not reach the paired device. Check the receiving device for missing text.",
+        }),
+      );
+    }
     return warnings;
   }
 
@@ -667,12 +685,16 @@ export class DictationStrategy extends BaseStrategy {
       `Streaming dictation complete (${this.streamedSegmentCount} segments)`,
     );
 
+    const deliveryWarnings = this.deliveryWarnings();
     return {
       shouldContinue: false,
       transcript: transcript,
       sanitizedTranscript,
       postProcessMetadata: {},
-      postProcessWarnings: this.deliveryWarnings(),
+      // A streamed take has no post-processing step, so every warning it can
+      // raise is about text that never arrived.
+      postProcessWarnings: deliveryWarnings,
+      deliveryWarnings,
       remoteStatus: null,
       remoteDeviceId: null,
     };
@@ -686,6 +708,7 @@ export class DictationStrategy extends BaseStrategy {
       sanitizedTranscript: null,
       postProcessMetadata: {},
       postProcessWarnings: [],
+      deliveryWarnings: [],
       remoteStatus: null,
       remoteDeviceId: null,
       historyOwner: "stop-path",
@@ -728,6 +751,7 @@ export class DictationStrategy extends BaseStrategy {
       sanitizedTranscript: state.sanitizedTranscript,
       postProcessMetadata: state.postProcessMetadata,
       postProcessWarnings: state.postProcessWarnings,
+      deliveryWarnings: state.deliveryWarnings,
       remoteStatus: state.remoteStatus,
       remoteDeviceId: state.remoteStatus ? state.remoteDeviceId : null,
       historyOwner: state.historyOwner,
@@ -833,6 +857,7 @@ export class DictationStrategy extends BaseStrategy {
     errorMessage: string,
   ): void {
     state.postProcessWarnings.push(errorMessage);
+    state.deliveryWarnings.push(errorMessage);
     if (state.pendingPersistence) {
       void state.pendingPersistence.then(({ transcription }) => {
         if (transcription) {
