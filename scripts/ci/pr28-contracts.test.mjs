@@ -3245,7 +3245,7 @@ describe("the window-boundary feature is switchable", () => {
     );
     assert.match(
       read(
-        "apps/desktop/src-tauri/src/db/migrations/107_pill_boundary_deformation.sql",
+        "apps/desktop/src-tauri/src/db/migrations/109_pill_boundary_deformation.sql",
       ),
       /DEFAULT TRUE/,
       "the column would not default on",
@@ -7053,7 +7053,10 @@ describe("native gesture adapter contracts", () => {
       const body = source[name];
       assert.match(body, /controls::ControlInput\s*\{/);
       assert.match(body, /button_held:\s*state\.button_held\.get\(\)/);
-      assert.match(body, /reduced_motion:\s*crate::(?:pill|app)::reduced_motion\(\)/);
+      assert.match(
+        body,
+        /reduced_motion:\s*crate::(?:pill|app)::reduced_motion\(\)/,
+      );
       assert.doesNotMatch(
         body,
         /pointer_down/,
