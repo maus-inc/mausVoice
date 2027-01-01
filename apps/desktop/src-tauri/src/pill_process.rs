@@ -341,8 +341,7 @@ impl PillPipe {
     fn retained_is_empty(&self) -> bool {
         self.retained
             .lock()
-            .map(|retained| retained.is_empty())
-            .unwrap_or(true)
+            .map_or(true, |retained| retained.is_empty())
     }
 }
 
