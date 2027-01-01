@@ -9,6 +9,10 @@ import { produceAppState, setAppState } from "../../../store";
 import { ensureUiHarness } from "../../../../test/helpers/jsdom-ui-harness";
 import type { SystemCapabilities } from "../../../types/system-capabilities.types";
 import type { LocalWhisperModel } from "../../../utils/local-transcription.utils";
+import type {
+  LocalSidecarDevice,
+  LocalSidecarDownloadSnapshot,
+} from "../../../sidecars/local-transcription.sidecar";
 
 const mocks = vi.hoisted(() => ({
   refreshDevices: vi.fn(),
@@ -106,7 +110,7 @@ const seed = ({
   statuses?: Partial<Record<LocalWhisperModel, ReturnType<typeof status>>>;
   downloads?: Partial<Record<LocalWhisperModel, DownloadState>>;
   progress?: number | null;
-  devices?: Array<{ id: string; name: string; mode: "cpu" | "gpu" }>;
+  devices?: LocalSidecarDevice[];
   device?: string;
   deletes?: LocalWhisperModel[];
   statusesLoaded?: boolean;
@@ -118,7 +122,7 @@ const seed = ({
     draft.settings.aiTranscription.mode = "local";
     draft.settings.aiTranscription.modelSize = modelSize;
     draft.settings.aiTranscription.device = device;
-    draft.settings.aiTranscription.availableDevices = devices as never;
+    draft.settings.aiTranscription.availableDevices = devices;
     const management = draft.settings.aiTranscription.localModelManagement;
     management.modelStatusesLoaded = statusesLoaded;
     management.modelStatusesLoading = statusesLoading;
@@ -141,7 +145,7 @@ const seed = ({
           totalBytes: 200,
           progress,
           error: state === "failed" ? "network down" : null,
-        } as never;
+        } satisfies LocalSidecarDownloadSnapshot;
       }
     }
   });
@@ -367,7 +371,7 @@ describe("LocalModelManager", () => {
             totalBytes: 200,
             progress: 1,
             error: null,
-          } as never;
+          } satisfies LocalSidecarDownloadSnapshot;
       });
     });
     expect(live?.textContent).toBe("Whisper Tiny, Verifying");
@@ -711,7 +715,7 @@ describe("LocalModelManager", () => {
           downloaded: false,
           checked: false,
           valid: false,
-        }) as never;
+        });
       });
     });
     ({ container } = await renderManager());
@@ -946,7 +950,14 @@ describe("LocalModelManager", () => {
 
   it("restores an in-flight download after the surface remounts", async () => {
     await retire();
-    ({ container } = await rerender({ downloads: { tiny: "running" } }));
+    seed({ downloads: { tiny: "running" } });
+    ({ container } = await renderManager());
+    expect(transferPill(container, "Whisper Tiny", "50% done")).toBeDefined();
+
+    // The second mount seeds nothing, so only a store that kept the transfer
+    // while the surface was gone can draw it again.
+    await retire();
+    ({ container } = await renderManager());
     const pill = transferPill(container, "Whisper Tiny", "50% done");
     expect(pill).toBeDefined();
     const items = await openTransferMenu(pill);
