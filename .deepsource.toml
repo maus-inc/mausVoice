@@ -1,30 +1,18 @@
 version = 1
 
-# The JavaScript analyzer parses `.mjs` as a classic script and raises JS-0833,
-# "'import' and 'export' may appear only with 'sourceType: module'", on every
-# `.mjs` file that imports anything. Nothing configures that away. Measured on
-# pull request #595: `module_system = "es-modules"` leaves the error in place,
-# listing the scripts in `apps/desktop/webdriver/tsconfig.json` with `allowJs`
-# leaves it in place, and an override that disables the JavaScript analyzer for
-# `**/*.mjs` leaves it in place, because a parse error is raised before path
-# overrides apply. The ESM `.js` files in the same directories
-# (`apps/desktop/webdriver/wdio.conf.js`, `driver-paths.js`) parse clean, so the
-# extension decides and not the code.
+# Read this before editing the file. DeepSource does not apply it to this
+# repository. Measured on pull request #595: the JavaScript run reported
+# `module_system: commonjs`, `style_guide: airbnb` and the default
+# `test_patterns`, and the string "es-modules" appeared nowhere in the run
+# configuration, so the settings below never reach the analyzer. A run with this
+# file unchanged, and a run with `exclude_patterns` and an override added,
+# produced the same five JS-0833 parse errors on `.mjs` files. The fix is a
+# dashboard change (Settings > Code Review, the JavaScript module system), not a
+# change here. `docs/decisions/deepsource-parses-mjs-as-script.md` records the
+# measurements.
 #
-# Excluding the extension is the only lever left. A parse error produces no
-# findings, so DeepSource contributes nothing for these files today. The CI
-# `Secret Scan` job runs gitleaks over the whole tree, `.mjs` included, so the
-# Secrets analyzer losing sight of them removes a duplicate and not the only
-# check.
-#
-# Renaming is not the way out. The root `package.json` declares no `type`, so
-# `.mjs` is how a root-level script is ESM, and the tree uses that convention
-# throughout.
-exclude_patterns = ["**/*.mjs"]
-
-# The repo's Node tooling is written as ES modules. `module_system` makes the
-# analyzer parse `.js` as a module, which the harness needs because
-# `apps/desktop/package.json` sets `"type": "module"`.
+# The repo's Node tooling is written as ES modules, so this is the setting the
+# repository wants once the dashboard reads it.
 [[analyzers]]
 name = "javascript"
 enabled = true

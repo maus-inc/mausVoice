@@ -1,4 +1,4 @@
-# The DeepSource JavaScript analyzer cannot read `.mjs`, so the gate exempts the extension
+# The DeepSource JavaScript analyzer cannot read `.mjs`, and the repository config does not reach it
 
 Date: 2027-01-01
 Status: accepted
@@ -6,43 +6,45 @@ Status: accepted
 ## Context
 
 DeepSource raises JS-0833, "Parsing error: 'import' and 'export' may appear only
-with 'sourceType: module'", on every `.mjs` file that imports anything. The
-`.deepsource.toml` analyzer entry already sets `module_system = "es-modules"`,
-which the DeepSource documentation describes as the option that selects the
-module system, and the errors persist. The setting does work for `.js`.
+with 'sourceType: module'", on every `.mjs` file that imports anything, and the
+check fails on every pull request that touches one. Five experiments on pull
+request #595 established where the failure lives.
 
-Four measurements separate the extension from the code. On pull request #595
-every `.mjs` file in the diff raised JS-0833, five of five, across two
-directories. The ESM `.js` files in those same directories
-(`apps/desktop/webdriver/wdio.conf.js`, `driver-paths.js`) parsed without an
-error. Listing the scripts in `apps/desktop/webdriver/tsconfig.json` with
-`allowJs` changed nothing, so project membership is not the cause. An
-`[[overrides]]` entry that disables the JavaScript analyzer for `**/*.mjs`
-changed nothing either, which places the failure before path overrides apply.
+1. `.deepsource.toml` sets `module_system = "es-modules"`, the option the
+   DeepSource documentation names for this. The errors persisted.
+2. The ESM `.js` files in the same directories
+   (`apps/desktop/webdriver/wdio.conf.js`, `driver-paths.js`) parsed clean, so
+   the extension decides and not the code.
+3. Listing the scripts in `apps/desktop/webdriver/tsconfig.json` with `allowJs`
+   changed nothing, so project membership is not the cause.
+4. An `[[overrides]]` entry that disables the JavaScript analyzer for `**/*.mjs`
+   changed nothing, so the parse error is raised before path overrides apply.
+5. A top-level `exclude_patterns = ["**/*.mjs"]` changed nothing, which rules out
+   every setting the file offers.
 
-Renaming to `.js` is not available repo wide. The root `package.json` declares no
-`type`, so a root-level script is only ESM with the `.mjs` extension, and the
-tree follows that convention everywhere. Renaming the five files in one directory
-would leave every other `.mjs` file to raise the same error in the next pull
-request that touches one.
+The run configuration explains the fifth result. The JavaScript run for
+`c1c198d6` reported `module_system: commonjs`, `style_guide: airbnb` and the
+default `test_patterns`, and the string "es-modules" appeared nowhere in it.
+None of those values come from this repository's `.deepsource.toml`. DeepSource
+is analysing the repository with its own dashboard configuration, so edits to the
+file have no effect on the result.
 
 ## Decision
 
-`.deepsource.toml` lists `**/*.mjs` in `exclude_patterns`, and keeps
-`module_system = "es-modules"` for `.js`. Exclusion is the only lever that runs
-before parsing. A parse error yields no findings, so the analyzer contributes
-nothing for those files today.
+The repository keeps `.deepsource.toml` with the setting it wants,
+`module_system = "es-modules"`, and states at the top of the file that DeepSource
+does not apply it. The real fix is a dashboard change in Settings > Code Review
+for the JavaScript analyzer, which needs an account with access to
+app.deepsource.com, or marking the five JS-0833 issues ignored there.
 
-The rejected options were a repo-wide rename to `.js`, which the root package
-type forbids, and leaving the check red with the finding documented only in the
-pull request. Excluding the extension also takes `.mjs` out of the Secrets
-analyzer, which is a duplicate of the CI `Secret Scan` job that runs gitleaks
-over the whole tree.
+The rejected options were a repo-wide rename of `.mjs` to `.js`, which the root
+package type forbids because `package.json` declares no `type`, and further
+config edits, which the fifth experiment rules out.
 
 ## Consequences
 
-`.mjs` files are analysed by oxlint, prettier, vitest, `node --test` and `tsc`
-wherever a tsconfig includes them, and by gitleaks in CI, and not by DeepSource. A future DeepSource
-release that parses `.mjs` as a module makes the override unnecessary, and
-removing it is the whole change. The override matches the extension, not the
-code, so it does not exempt any `.js` or `.ts` file from review.
+`DeepSource: JavaScript` stays red on a pull request that touches a `.mjs` file
+until somebody changes the dashboard. The failure is five parse errors and no
+findings, so the check blocks nothing real. Do not spend a push on
+`.deepsource.toml` again: measure the run configuration first and check whether
+the values in it come from this repository.
