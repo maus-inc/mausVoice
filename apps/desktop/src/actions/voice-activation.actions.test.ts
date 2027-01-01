@@ -1524,7 +1524,7 @@ describe("downloadVoiceActivationModel", () => {
     expect(getAppState().voiceActivationRuntime.modelPhase).toBe("idle");
   });
 
-  it("joins a transfer that is already running", async () => {
+  it("settles two callers from the transfer the sidecar runs once", async () => {
     let finish!: (value: unknown) => void;
     const pending = new Promise((resolve) => {
       finish = resolve;
@@ -1539,6 +1539,9 @@ describe("downloadVoiceActivationModel", () => {
 
     await expect(first).resolves.toBe(true);
     await expect(second).resolves.toBe(true);
+    // The action asks the sidecar twice; joining the two requests into one job
+    // is the facade's contract, and `LocalTranscriptionSidecarFacade` has no
+    // unit harness in this tree, so this case does not prove the join.
     expect(mocks.downloadModel).toHaveBeenCalledTimes(2);
   });
 });

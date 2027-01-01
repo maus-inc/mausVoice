@@ -337,10 +337,10 @@ const downloadPhaseMessage = (phase: DownloadPhase, error: string | null) => {
   if (phase === "failed") {
     // The action writes user-facing, localised text into modelError and keeps
     // the raw sidecar detail in the log, so the card shows it as it stands.
-    return error ? (
-      <>{error}</>
-    ) : (
-      <FormattedMessage defaultMessage="The speech model could not be downloaded." />
+    return (
+      error ?? (
+        <FormattedMessage defaultMessage="The speech model could not be downloaded." />
+      )
     );
   }
   if (phase === "paused")
