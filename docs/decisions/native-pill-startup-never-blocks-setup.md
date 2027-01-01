@@ -60,6 +60,17 @@ Rejected: retrying the pill later in the session. The surface answer is cached f
 the session, so a retry would need to invalidate that cache and the renderer's
 copy of it. A restart picks up a repaired sidecar, and the docs say so.
 
+Amendment 2026-12-26: the rejection above covers a launch whose pill settled
+`Unavailable`, and that arm is unchanged. A pill that reported `Ready` and then
+lost its child is a different case, and `456-windows-resume-recovery` replaces that
+child in place. The cached answer needs no invalidation there, because it was
+`native` and becomes true again once the replacement reports ready. The cache and
+the renderer's copy are still what a failed replacement has to fix, and #456 does
+that: the episode reports `pill=failed`, the renderer clears its cached answer, and
+the next review opens in the composer. The managed `PillProcess` is reused rather
+than re-published, so the "second startup attempt is rejected" rule below still
+holds, and the phase returns to `Starting` only for the length of the handshake.
+
 ## Consequences
 
 `setup_app` no longer knows whether the pill started. Anything that assumed the
