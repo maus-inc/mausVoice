@@ -181,9 +181,9 @@ fn paste_via_clipboard(
 
     simulate_paste_keystroke(style).map_err(KeystrokeFailure::into_paste_error)?;
 
-    if skip_clipboard_restore {
-        drop(previous);
-    } else {
+    // On the skip path the caller restores the clipboard itself once the
+    // application it pasted into has read it, so this saved copy is dropped.
+    if !skip_clipboard_restore {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(800));
             let mut hold = CLIPBOARD_HOLD.lock().unwrap_or_else(|p| p.into_inner());
