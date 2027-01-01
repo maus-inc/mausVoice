@@ -597,7 +597,9 @@ fn kwriteconfig_cmd() -> &'static str {
 /// resolved first. A shortcut file symlinked into a dotfiles repository keeps
 /// its link and the linked file receives the new bytes, and the replacement
 /// carries the mode the destination already had, so a private file does not
-/// become readable by the temp file's default mode.
+/// become readable by the temp file's default mode. The temp file is created
+/// owner-only for the same reason, because the umask decides the default mode
+/// and it is wider than a private destination.
 fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
     let target = resolve_write_target(path);
@@ -618,10 +620,14 @@ fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     temp_name.push(format!(".tmp-{}-{sequence}-{nanos}", std::process::id()));
     let temp = parent.join(temp_name);
     let result = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp)?;
         file.write_all(contents)?;
         file.sync_all()?;
         if let Some(permissions) = existing_mode {
@@ -866,6 +872,9 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
             Ok((_, changed)) => desktop_files_changed |= changed,
             Err(err) => {
                 first_error.get_or_insert(err);
+                // Registering a shortcut whose desktop file is missing leaves KDE
+                // pointing at an entry that does not exist.
+                continue;
             }
         }
         match register_kde_shortcut(kwriteconfig, &desktop_name, &shortcut, &binding.action_name) {
@@ -1277,6 +1286,36 @@ mod compositor_config_tests {
             leftovers.is_empty(),
             "a temp file was left behind: {leftovers:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_destination_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = ScratchDir::new();
+        let target = root.path().join("shortcuts");
+        fs::write(&target, "old").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+
+        write_atomically(&target, b"new").unwrap();
+
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "a private config must stay private");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = ScratchDir::new();
+        let target = root.path().join("fresh");
+
+        write_atomically(&target, b"new").unwrap();
+
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the umask must not widen a new config");
     }
 
     /// Two syncs can run at once against the same config file. A temporary name
