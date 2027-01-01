@@ -358,9 +358,6 @@ const FIRST_GENERATION: u64 = 1;
 /// reader stop and the child exit.
 const NO_GENERATION_RECORDED: u64 = 0;
 
-/// A failed `write_all` can have written a prefix. Closing the channel on
-/// failure prevents either a retry or another sender from appending to it.
-
 /// How long one control record may wait for a pill that is not reading its pipe.
 ///
 /// Sends run under the delivery lock, so an unbounded wait would stop every other
