@@ -762,6 +762,37 @@ export const resumeLocalTranscriptionModelDownload = async (
   await downloadLocalTranscriptionModel(model);
 };
 
+/**
+ * Picks the first downloaded model that validates, after the active model is
+ * deleted. The status list leaves every non-selected model unchecked, so a
+ * damaged file reports `valid` until it is loaded. Validating here keeps a
+ * damaged model from becoming the selected one.
+ */
+const findFirstValidLocalModel = async ({
+  statuses,
+  sidecarManager,
+  preferGpu,
+}: {
+  statuses: LocalTranscriptionModelStatusMap;
+  sidecarManager: ReturnType<typeof getLocalTranscriptionSidecarManager>;
+  preferGpu: boolean;
+}): Promise<LocalWhisperModel | null> => {
+  for (const model of LOCAL_WHISPER_MODELS) {
+    if (!statuses[model]?.downloaded) {
+      continue;
+    }
+    const status = await sidecarManager.getModelStatus({
+      model,
+      preferGpu,
+      validate: true,
+    });
+    if (status.downloaded && status.valid) {
+      return model;
+    }
+  }
+  return null;
+};
+
 export const selectValidLocalTranscriptionFallbackModel =
   async (): Promise<void> => {
     const state = getAppState();
@@ -849,35 +880,4 @@ export const deleteLocalTranscriptionModel = async (
         false;
     });
   }
-};
-
-/**
- * Picks the first downloaded model that validates, after the active model is
- * deleted. The status list leaves every non-selected model unchecked, so a
- * damaged file reports `valid` until it is loaded. Validating here keeps a
- * damaged model from becoming the selected one.
- */
-const findFirstValidLocalModel = async ({
-  statuses,
-  sidecarManager,
-  preferGpu,
-}: {
-  statuses: LocalTranscriptionModelStatusMap;
-  sidecarManager: ReturnType<typeof getLocalTranscriptionSidecarManager>;
-  preferGpu: boolean;
-}): Promise<LocalWhisperModel | null> => {
-  for (const model of LOCAL_WHISPER_MODELS) {
-    if (!statuses[model]?.downloaded) {
-      continue;
-    }
-    const status = await sidecarManager.getModelStatus({
-      model,
-      preferGpu,
-      validate: true,
-    });
-    if (status.downloaded && status.valid) {
-      return model;
-    }
-  }
-  return null;
 };
