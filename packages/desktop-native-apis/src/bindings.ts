@@ -1788,7 +1788,8 @@ export type PasteErrorKind =
  */
 "nothing_delivered" | 
 /**
- * Simulated typing landed a prefix before it stopped.
+ * Text may have landed: simulated typing typed a prefix, or a posted
+ * keystroke went unconfirmed. Re-sending would duplicate what arrived.
  */
 "partial_typing"
 export type PasteKeybindSupport = "disabled" | "per-app" | "global"
