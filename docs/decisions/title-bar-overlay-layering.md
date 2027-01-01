@@ -123,3 +123,18 @@ closes the layering and assistive-technology part of issue #597. The keyboard
 limit above remains open, and it belongs to modal dialogs rather than to the
 layering: MUI's focus trap keeps Tab inside the dialog, so the bar's controls
 are reachable by pointer but not by keyboard while a dialog is open.
+
+## Known limit, 2027-01-01
+
+The portal target is the content region, and the content region belongs to the
+page layout. A route that throws is replaced by the root error boundary in
+`apps/desktop/src/components/root/Root.tsx`, which unmounts `PageLayout` and its
+`#app-content` node while `RootDialogs` stays mounted. MUI's `Portal` resolves
+the container once, in an effect keyed on the container prop, so the open dialog
+keeps rendering into the detached node and is invisible until it is closed and
+reopened, which mounts a fresh portal against the new content region.
+
+The fix is to own the content region in the shell rather than in each page, so a
+route crash cannot take the portal target with it. That is a layout refactor
+beyond issue #594 and is not part of this change. A window that renders no bar is
+unaffected, because its dialogs portal to the body.
