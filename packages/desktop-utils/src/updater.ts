@@ -393,9 +393,7 @@ export const downloadAvailableUpdate = async (
  * or resolves to `cancelled` on its own; this only asks the native side to
  * abandon it.
  */
-export const cancelUpdateDownload = async (
-  operation: number,
-): Promise<boolean> =>
+export const cancelUpdateDownload = (operation: number): Promise<boolean> =>
   invoke<boolean>("updater_cancel_download", { operation });
 
 /**
