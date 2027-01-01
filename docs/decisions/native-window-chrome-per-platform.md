@@ -95,7 +95,7 @@ cell's hover glyph is white.
 
 ## Close glyph optical review under #590
 
-Date: 2026-12-30, updated 2026-12-31
+Date: 2026-12-29
 
 Issue #590 reports the Close cross as too small and heavy, and the red as not
 native enough. The geometry matched the #451 reference, but the packaged render

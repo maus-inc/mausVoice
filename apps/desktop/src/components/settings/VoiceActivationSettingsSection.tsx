@@ -219,11 +219,6 @@ const useVoiceActivationModelMissing = (
   return missing;
 };
 
-/**
- * The activation model transfer, driven by the store so it survives leaving
- * Settings. Progress is determinate only when the sidecar reports a real
- * fraction; a null progress is shown indeterminate rather than invented.
- */
 const downloadProgressLabel = (verifying: boolean, progress: number | null) => {
   if (verifying) {
     return <FormattedMessage defaultMessage="Verifying the speech model..." />;
@@ -390,11 +385,6 @@ const DownloadPhaseAlert = ({
   </Alert>
 );
 
-/**
- * The activation model transfer, driven by the store so it survives leaving
- * Settings. Progress is determinate only when the sidecar reports a real
- * fraction; a null progress is shown indeterminate rather than invented.
- */
 /** The bar's percentage, clamped to the fraction the sidecar reported. */
 const modelProgressPercent = (
   download: { progress: number | null } | null,
@@ -403,6 +393,11 @@ const modelProgressPercent = (
     ? Math.round(Math.min(1, Math.max(0, download.progress)) * 100)
     : null;
 
+/**
+ * The activation model transfer, driven by the store so it survives leaving
+ * Settings. Progress is determinate only when the sidecar reports a real
+ * fraction; a null progress is shown indeterminate rather than invented.
+ */
 const ModelDownloadStatus = ({
   canEnable,
   onDownload,

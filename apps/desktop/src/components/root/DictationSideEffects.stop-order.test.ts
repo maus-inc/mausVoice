@@ -602,7 +602,7 @@ describe("detached finalize", () => {
   });
 
   it("stops delivery when local data is cleared after the take was captured", () => {
-    // A detached take is not aborted by the clear, and the local insert path
+    // A take is not aborted by the clear, and the local insert path
     // types into the focused field without consulting the write gate the remote
     // branch uses. Without this the words the user just erased still land.
     const begin = beginDictationTakeBody();
@@ -706,7 +706,7 @@ describe("detached finalize", () => {
 
   it("keeps the cancel prompt's identity across the stop and not across a start", () => {
     // The prompt is opened before the recording ends and confirmed after it, so
-    // its identity has to survive the stop. Retiring a detached take bumps the
+    // its identity has to survive the stop. Retiring the take bumps the
     // operation token, which is exactly why the prompt does not use it.
     const retire = retireRecordingSurfaceBody();
     expect(retire).not.toContain("utteranceRef");

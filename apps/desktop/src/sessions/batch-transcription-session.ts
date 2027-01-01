@@ -73,8 +73,8 @@ export const createActionPretranscriber = (
         samples,
         sampleRate: rate,
         hallucinationFilterEnabled,
-        // A detached take's spans are still being produced after the pill was
-        // freed, so the language is the recording's, captured at its start.
+        // The language is the recording's, captured at its start, because a
+        // take outlives the settings change that follows it.
         dictationLanguage: concreteLanguageOrUndefined(dictationLanguage),
         transcriptionPrefsSnapshot,
         signal,
@@ -219,8 +219,8 @@ export class BatchTranscriptionSession implements TranscriptionSession {
       samples,
       sampleRate,
       toneId: options?.toneId ?? null,
-      // Use the take's captured language and provider even if a detached take
-      // finishes after the user has changed settings.
+      // Use the take's captured language and provider even if the user changes
+      // settings while it finishes.
       dictationLanguage: concreteLanguageOrUndefined(
         options?.dictationLanguage,
       ),

@@ -517,15 +517,9 @@ export const setVoiceActivationAudibleFeedback = async (
 };
 
 /**
- * Downloads the activation model, reporting real progress to the store.
- *
- * The transfer is observable and cancellable, and the snapshot lives in the
- * app store so leaving Settings and returning shows the same transfer. It uses
- * the same sidecar download the transcription catalogue uses; this is the
- * feature's entry point into it, not a second download manager.
+ * Reports one progress event. `completed` means the bytes arrived, so the phase
+ * is verification rather than readiness.
  */
-/** Reports one progress event. `completed` means the bytes arrived, so the
- * phase is verification rather than readiness. */
 const reportVoiceActivationProgress = (
   snapshot: LocalSidecarDownloadSnapshot,
 ): void => {
@@ -564,6 +558,14 @@ const voiceActivationTransferOutcome = (
   return { phase: "failed", error: voiceActivationDownloadFailure(status) };
 };
 
+/**
+ * Downloads the activation model, reporting real progress to the store.
+ *
+ * The transfer is observable and cancellable, and the snapshot lives in the app
+ * store so leaving Settings and returning shows the same transfer. It uses the
+ * same sidecar download the transcription catalogue uses; this is the feature's
+ * entry point into it, not a second download manager.
+ */
 export const downloadVoiceActivationModel = async (): Promise<boolean> => {
   const generation = beginModelTransfer();
   // Every write is guarded, so a transfer that a cancel or a newer retry
