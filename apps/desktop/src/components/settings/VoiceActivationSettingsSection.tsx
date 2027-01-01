@@ -243,7 +243,9 @@ const CancelModelDownloadButton = () => (
   <Button
     size="small"
     color="inherit"
-    onClick={() => void cancelVoiceActivationModelDownload()}
+    onClick={() => {
+      cancelVoiceActivationModelDownload();
+    }}
   >
     <FormattedMessage defaultMessage="Cancel" />
   </Button>
@@ -786,27 +788,23 @@ const RecordedSamples = ({
   recordings: { id: string | null; transcript: string }[];
 }) => {
   const intl = useIntl();
-  return (
-    <>
-      {recordings.map((entry, index) => (
-        <Typography
-          key={`${entry.id ?? "transient"}-${index}`}
-          variant="caption"
-          color="text.secondary"
-        >
-          <FormattedMessage
-            defaultMessage="Sample {index}: {text}"
-            values={{
-              index: index + 1,
-              text:
-                entry.transcript ||
-                intl.formatMessage({ defaultMessage: "Nothing heard" }),
-            }}
-          />
-        </Typography>
-      ))}
-    </>
-  );
+  return recordings.map((entry, index) => (
+    <Typography
+      key={`${entry.id ?? "transient"}-${index}`}
+      variant="caption"
+      color="text.secondary"
+    >
+      <FormattedMessage
+        defaultMessage="Sample {index}: {text}"
+        values={{
+          index: index + 1,
+          text:
+            entry.transcript ||
+            intl.formatMessage({ defaultMessage: "Nothing heard" }),
+        }}
+      />
+    </Typography>
+  ));
 };
 
 const DerivedPhraseField = ({

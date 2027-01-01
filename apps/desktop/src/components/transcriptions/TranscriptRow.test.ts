@@ -1271,7 +1271,7 @@ describe("TranscriptionRow card details surface", () => {
         selectionSpy.mockReturnValue({
           isCollapsed: false,
         } as unknown as Selection);
-        await act(async () => {
+        await act(() => {
           vi.advanceTimersByTime(300);
         });
         expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
@@ -1391,7 +1391,7 @@ describe("TranscriptionRow card details surface", () => {
         await act(() => {
           transcriptLayer.click();
         });
-        await act(async () => {
+        await act(() => {
           vi.advanceTimersByTime(300);
         });
         expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);

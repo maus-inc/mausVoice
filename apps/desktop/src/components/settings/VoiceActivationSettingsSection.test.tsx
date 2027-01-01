@@ -598,7 +598,7 @@ describe("VoiceActivationSettingsSection", () => {
       'button[aria-label="Delete start recording"]',
     );
     expect(remove).not.toBeNull();
-    await act(async () => {
+    await act(() => {
       remove?.click();
     });
     const snackbar = lastSnackbar();
@@ -642,7 +642,7 @@ describe("VoiceActivationSettingsSection", () => {
       document.querySelectorAll<HTMLButtonElement>("button"),
     ).find((node) => node.textContent?.includes("Delete all"));
     expect(deleteAll).toBeDefined();
-    await act(async () => {
+    await act(() => {
       deleteAll?.click();
     });
     const confirm = Array.from(

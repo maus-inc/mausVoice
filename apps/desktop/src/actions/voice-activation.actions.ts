@@ -77,6 +77,14 @@ const runtimeState = (): VoiceActivationRuntimeState =>
 const nextModelTransferGeneration = (): number =>
   runtimeState().modelTransferGeneration + 1;
 
+const updateRuntimeState = (
+  patch: Partial<VoiceActivationRuntimeState>,
+): void => {
+  setAppState((state) => ({
+    voiceActivationRuntime: { ...state.voiceActivationRuntime, ...patch },
+  }));
+};
+
 const beginModelTransfer = (): number => {
   const generation = nextModelTransferGeneration();
   updateRuntimeState({ modelTransferGeneration: generation });
@@ -91,14 +99,6 @@ const supersedeModelTransfer = (): void => {
 
 const modelTransferWrites = (generation: number): boolean =>
   generation === runtimeState().modelTransferGeneration;
-
-const updateRuntimeState = (
-  patch: Partial<VoiceActivationRuntimeState>,
-): void => {
-  setAppState((state) => ({
-    voiceActivationRuntime: { ...state.voiceActivationRuntime, ...patch },
-  }));
-};
 
 /**
  * Clears a terminal phase left by an earlier attempt, so the next attempt's

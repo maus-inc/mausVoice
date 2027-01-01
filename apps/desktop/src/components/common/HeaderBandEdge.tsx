@@ -114,7 +114,7 @@ export const useHeaderBandEdge = (bandRef: RefObject<HTMLElement | null>) => {
     const band = bandRef.current;
     const scroller = band?.closest<HTMLElement>("[data-maus-scroll-viewport]");
     if (!band || !scroller) {
-      return;
+      return undefined;
     }
 
     const paintEdge = () => {

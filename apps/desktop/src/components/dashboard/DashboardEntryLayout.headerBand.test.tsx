@@ -151,16 +151,14 @@ describe("the Home header band", () => {
     let measure: (() => void) | null = null;
     vi.stubGlobal(
       "ResizeObserver",
-      class {
-        constructor(callback: () => void) {
-          measure = callback;
-        }
-        observe() {
-          return undefined;
-        }
-        disconnect() {
-          measure = null;
-        }
+      function (this: void, callback: () => void) {
+        measure = callback;
+        return {
+          observe: () => undefined,
+          disconnect: () => {
+            measure = null;
+          },
+        };
       },
     );
     renderBand();

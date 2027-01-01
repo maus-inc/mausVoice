@@ -2737,7 +2737,7 @@ export const DictationSideEffects = () => {
           : "idle-follows-teardown",
     );
     setIsStopping(false);
-    if (shouldPublish) void publishIdle();
+    if (shouldPublish) publishIdle();
   }, [publishIdle]);
 
   /**
@@ -3349,7 +3349,7 @@ export const DictationSideEffects = () => {
       // delivery keeps the style saved even when delivery fails. The write is
       // ordered by choiceVersion and never rejects, so a newer selection is not
       // overwritten and a failure is logged inside saveManualStyleForApp.
-      void saveTakeStyleForApp(take, appTarget);
+      saveTakeStyleForApp(take, appTarget);
 
       // Manual mode: ONE style applies to the whole utterance and the LATEST
       // selection while recording wins. The stop snapshot (captured before the

@@ -1438,7 +1438,7 @@ describe("downloadVoiceActivationModel", () => {
   });
 
   it("settles an in-flight transfer once when the cancel stops it", async () => {
-    let finishTransfer: (status: null) => void = () => {};
+    let finishTransfer: (status: null) => void = () => undefined;
     mocks.downloadModel.mockImplementationOnce(
       () =>
         new Promise<null>((resolve) => {
