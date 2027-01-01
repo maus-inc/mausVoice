@@ -136,7 +136,7 @@ pub(crate) enum HealthState {
 
 impl HealthState {
     /// Stable snake-case identifier sent to the frontend.
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             HealthState::Starting => "starting",
             HealthState::Connected => "connected",
@@ -199,6 +199,31 @@ fn connection_generation() -> &'static AtomicU64 {
     GENERATION.get_or_init(|| AtomicU64::new(0))
 }
 
+/// Claims the id of the next child connection.
+///
+/// The id claimed is the id stored, so a grace timer armed for this connection
+/// still matches the counter. `fetch_add` on its own returns the value before
+/// the increment, which no timer armed for the connection can ever match, so
+/// the promotion to a proven hook would never happen.
+fn claim_connection_generation() -> u64 {
+    claim_generation(connection_generation())
+}
+
+fn claim_generation(counter: &AtomicU64) -> u64 {
+    counter.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Retires the generation of a connection that ended before it could prove a
+/// path, so the grace timer armed for it cannot publish a health it never
+/// earned. A connection that did prove its path keeps its id, because that timer
+/// already promoted it.
+fn retire_unproven_generation(counter: &AtomicU64, proved_alive: bool) {
+    if proved_alive {
+        return;
+    }
+    claim_generation(counter);
+}
+
 fn set_health(state: HealthState) {
     let changed = {
         let mut guard = lock(health_state());
@@ -222,6 +247,43 @@ fn get_health() -> HealthState {
 /// Current listener health as a snake-case string, for the `get_key_listener_health` command.
 pub fn current_listener_health() -> String {
     get_health().as_str().to_string()
+}
+
+/// Whether the listener proved it installed a working hook.
+///
+/// `connected` only says the child speaks the wire protocol, and `grab_failed`
+/// says the opposite. `healthy_grab` is the grab path surviving [`HEALTHY_GRAB_GRACE`]
+/// without a failure, and `degraded_listen_fallback` is the listen fallback
+/// surviving the same window without disconnecting. An event that cannot be
+/// suppressed still fires, so the fallback counts.
+pub(crate) fn health_proves_hook(state: HealthState) -> bool {
+    matches!(
+        state,
+        HealthState::HealthyGrab | HealthState::DegradedListenFallback
+    )
+}
+
+/// How often [`await_proven_health`] re-reads the health state.
+const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+/// Waits up to `timeout` for the listener to prove a working hook.
+///
+/// Returns the last state it saw, which is the state the caller has to interpret:
+/// a timeout has to report the listener as unproven, not as failed to start. The
+/// only early exit is [`HealthState::Failed`], which says the listener has
+/// already given up rather than that it is still proving itself.
+pub(crate) fn await_proven_health(timeout: Duration) -> HealthState {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let state = get_health();
+        if health_proves_hook(state) || state == HealthState::Failed {
+            return state;
+        }
+        if Instant::now() >= deadline {
+            return state;
+        }
+        thread::sleep(HEALTH_POLL_INTERVAL);
+    }
 }
 
 /// Per-connection facts recorded by `pump_stream` while the connection is open. Used to
@@ -404,11 +466,27 @@ pub fn start_key_listener(app: &AppHandle) -> Result<(), String> {
             *app_guard = Some(app.clone());
         }
 
+        // Publish the new state before the child is spawned, not from the thread
+        // it spawns. Without this, `get_key_listener_health` still reports the
+        // previous listener's `stopped` (or a failure it ended on) for as long as
+        // the spawn and the first connection take, and anything that waited for
+        // proof would read a stale failure as this attempt's answer.
+        set_health(HealthState::Starting);
+
         let mut state = lock(listener_state());
 
         log::info!("Starting keyboard listener");
         let emitter = Arc::new(KeyEventEmitter::new(app));
-        let (join_handle, running) = start_external_listener(emitter.clone())?;
+        let (join_handle, running) = match start_external_listener(emitter.clone()) {
+            Ok(started) => started,
+            Err(error) => {
+                // This attempt published `Starting`, so leaving it there on a failed
+                // start would read as an attempt still in progress for the rest of
+                // the launch, and a later resume would wait on health that never comes.
+                set_health(HealthState::Failed);
+                return Err(error);
+            }
+        };
         *state = Some(ListenerHandle {
             join_handle,
             running,
@@ -722,15 +800,16 @@ fn run_listener_thread(
                 // Issue #12: Relaxed is sufficient — generation is a monotonic ID, not a
                 // synchronisation primitive. The grace timer reads it via SeqCst-compare only
                 // to ensure its view is fresh, which is the right place for ordering.
-                let generation = connection_generation().fetch_add(1, Ordering::Relaxed);
+                let generation = claim_connection_generation();
 
                 let outcome = pump_stream(stream, emitter.clone(), generation);
                 emitter.reset();
 
                 // Reap the now-disconnected child so the next iteration always respawns fresh.
-                // Don't increment generation here — the grace timer needs to be able to fire
-                // successfully if no new connection has started yet. The next connection's
-                // fetch_add will invalidate any pending timers.
+                // A connection that survived its grace window keeps its id, because that timer
+                // is what promoted it. One that ended early retires its id, so its pending
+                // timer cannot publish `healthy_grab` for a listener that is already gone.
+                retire_unproven_generation(connection_generation(), outcome.proved_alive());
                 stop_listener_child();
 
                 if !running.load(Ordering::SeqCst) {
@@ -1341,12 +1420,14 @@ pub(crate) fn run_listen_loop(
 #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
 mod tests {
     use super::{
-        connection_proved_alive, failure_capped, matches_any_combo, retry_backoff, should_promote,
-        update_grab_hotkey_state, ControlState, GrabDecision, GrabHotkeyState, HealthState,
-        KeyboardEventPayload, WireEventKind, WireMessage, BACKOFF_CEILING, FAILURE_CAP,
-        HEALTHY_GRAB_GRACE, SLOW_RETRY_INTERVAL,
+        claim_generation, connection_proved_alive, failure_capped, matches_any_combo,
+        retire_unproven_generation, retry_backoff, should_promote, update_grab_hotkey_state,
+        ControlState, GrabDecision, GrabHotkeyState, HealthState, KeyboardEventPayload,
+        WireEventKind, WireMessage, BACKOFF_CEILING, FAILURE_CAP, HEALTHY_GRAB_GRACE,
+        SLOW_RETRY_INTERVAL,
     };
     use std::collections::HashSet;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     fn set(keys: &[&str]) -> HashSet<String> {
@@ -1539,6 +1620,50 @@ mod tests {
         assert!(connection_proved_alive(Some(over), true, Some(over)));
         // Fallback entered but EOF before fallback grace -> not alive.
         assert!(!connection_proved_alive(Some(over), true, Some(under)));
+    }
+
+    #[test]
+    fn a_connection_that_ends_before_the_grace_window_retires_its_timer() {
+        let counter = AtomicU64::new(0);
+        let proven = claim_generation(&counter);
+        retire_unproven_generation(&counter, true);
+        assert!(
+            should_promote(
+                counter.load(Ordering::SeqCst) == proven,
+                HealthState::Connected,
+                HealthState::Connected
+            ),
+            "a connection that survived the grace window keeps the promotion it earned"
+        );
+
+        let unproven = claim_generation(&counter);
+        retire_unproven_generation(&counter, false);
+        assert!(
+            !should_promote(
+                counter.load(Ordering::SeqCst) == unproven,
+                HealthState::Connected,
+                HealthState::Connected
+            ),
+            "a connection that ended early must not publish healthy_grab from its own timer"
+        );
+    }
+
+    #[test]
+    fn a_connection_claims_the_generation_it_stores() {
+        let counter = AtomicU64::new(0);
+        let first = claim_generation(&counter);
+        assert_eq!(counter.load(Ordering::SeqCst), first);
+        let second = claim_generation(&counter);
+        assert_eq!(counter.load(Ordering::SeqCst), second);
+        assert_ne!(first, second);
+        // The timer armed for the latest connection promotes: the claimed id and
+        // the stored id are the same, which is what the previous `fetch_add` got
+        // wrong by claiming the id before the increment.
+        assert!(should_promote(
+            counter.load(Ordering::SeqCst) == second,
+            HealthState::Connected,
+            HealthState::Connected
+        ));
     }
 
     #[test]
@@ -1810,12 +1935,11 @@ mod lifecycle_tests {
         );
     }
 
-    /// Regression test for issue #488: the Windows resume path calls
-    /// `restart_key_listener` (which is `start_key_listener` under the
-    /// hood) after sleep/wake or session unlock, and may receive a second
-    /// `desktop_resume` event while the first restart is still in flight.
-    /// The platform-agnostic entry point must therefore be safe to call
-    /// twice in quick succession.
+    /// Regression test for issue #488: the Windows resume path restarts the
+    /// listener (`start_key_listener`) after sleep/wake or session unlock, and
+    /// may be asked to do so twice in quick succession by two wake
+    /// notifications. The platform-agnostic entry point must therefore be safe
+    /// to call twice in a row.
     ///
     /// The start half needs an `AppHandle` and spawns a child process, so
     /// what is under test here is the serialization both halves run inside:

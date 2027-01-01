@@ -1,4 +1,5 @@
 import { getNativeRepo } from "../repos/native.repo";
+import type { DesktopRecoveryStep } from "./desktop-lifecycle";
 
 /**
  * Ask the native pill to publish its current geometry on
@@ -24,6 +25,41 @@ export const requestPillPosition = async (): Promise<void> => {
  * costs nothing once the pill has settled as unavailable.
  */
 let availability: Promise<boolean> | null = null;
+
+/**
+ * Drop the cached answer so the next caller asks again.
+ *
+ * A native answer is final for the session because the desktop settles the
+ * surface once per launch, and a resume episode is the one thing that can change
+ * that: it replaces a pill process that died, and reports a failed replacement.
+ * Clearing on that failure is what sends the next review to the composer instead
+ * of a window that is gone.
+ */
+export const forgetNativePillAvailability = (): void => {
+  availability = null;
+};
+
+/**
+ * Whether a recovery episode replaced the pill process.
+ *
+ * `ok` on the pill step means the adapter started a new child, so the surface
+ * the renderer had been talking to is gone and the replacement holds none of its
+ * state. `skipped` covers a platform where the pill runs inside this process or
+ * was never running, and `failed` means there is no surface to send to.
+ */
+export const pillRecoveryReplacedProcess = (
+  steps: DesktopRecoveryStep[],
+): boolean =>
+  steps.some((step) => step.subsystem === "pill" && step.outcome === "ok");
+
+/**
+ * Whether a recovery episode left the pill surface unrecoverable, which is what
+ * sends the next review to the composer.
+ */
+export const pillRecoveryLostSurface = (
+  steps: DesktopRecoveryStep[],
+): boolean =>
+  steps.some((step) => step.subsystem === "pill" && step.outcome === "failed");
 
 export const isNativePillAvailable = (): Promise<boolean> => {
   availability ??= getNativeRepo()

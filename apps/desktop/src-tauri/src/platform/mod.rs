@@ -41,6 +41,17 @@ pub enum OverlayStart {
     Unavailable(crate::pill_process::PillFailure),
 }
 
+/// What a resume's attempt to restart the native pill did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PillRestart {
+    /// A new pill process reported ready and owns the surface the launch chose.
+    Restarted,
+    /// Nothing to restart, with the reason the step could be skipped.
+    Skipped(&'static str),
+    /// The attempt ran and the pill is not usable, with the reason.
+    Failed(String),
+}
+
 /// Which surface renders the recording and assistant pill on this launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "kebab-case")]
@@ -71,6 +82,11 @@ pub mod recording_ownership;
 // from a `PBT_POWERSETTINGCHANGE` payload is pure data, and no CI job runs
 // `cargo test` on Windows, so it lives where it is tested on every platform.
 pub mod power_broadcast;
+
+// The recovery episode coordinator. Its coalescing rule, its step sequence and
+// its status aggregation are platform-independent and unit-tested everywhere;
+// only the effects it drives touch a real listener or device.
+pub mod resume;
 
 // HRESULT classification for optional Windows UIA text metadata is pure data,
 // so its expected-result tests run on every platform.
@@ -319,6 +335,37 @@ pub struct AudioTapBlock<'a> {
 
 pub type AudioTap = Arc<dyn Fn(&AudioTapBlock<'_>) + Send + Sync>;
 
+/// What a resume had to do to the held capture stream.
+///
+/// A resume is not the same question as "is the microphone ready". The stream
+/// may be perfectly healthy (a display-only wake, or a machine whose audio
+/// endpoint survived), and tearing it down would be the failure this enum
+/// exists to avoid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AudioRecovery {
+    /// A stream is held and its device is still valid. Nothing was done.
+    Healthy,
+    /// A stream was held, its device had been invalidated, and it was rebuilt on
+    /// the same preferred device.
+    Reopened { reason: &'static str },
+    /// A stream was held and had to be retired, and no replacement is held now.
+    /// Either the current hold policy does not ask for one, or another owner
+    /// retired it first. The next press opens a device.
+    Released { reason: &'static str },
+    /// A replacement stream was opened and then stayed silent, so it was closed
+    /// again. Nothing is held and the microphone never proved itself, which is a
+    /// failure rather than a release.
+    Silent { reason: &'static str },
+    /// No stream is held, so there is nothing to recover.
+    Idle,
+    /// A recording owns the device. Its own finalization decides what happens
+    /// next, so a resume must not touch it.
+    Recording,
+    /// The held stream had to be rebuilt and could not be. The microphone is not
+    /// usable and the caller must not report it as ready.
+    Unavailable { reason: String },
+}
+
 /// The pre-warm surface: holding a capture device open between dictations.
 ///
 /// Separate from [`Recorder`] rather than folded into it, because recording and
@@ -364,6 +411,17 @@ pub trait WarmCapture: Send + Sync {
     /// headset being plugged in; the only way to use the new device is to close
     /// and reopen.
     fn refresh_device(&self) {}
+
+    /// Puts the held stream back after the machine resumed from sleep.
+    ///
+    /// A Windows audio endpoint that was invalidated across a suspend reports
+    /// `AUDCLNT_E_DEVICE_INVALIDATED` on the stream the app already holds, and
+    /// the stream cannot be repaired: the endpoint has to be released and
+    /// reopened. Unlike [`Self::refresh_device`] this keeps the device the user
+    /// chose; it reopens what was held, it does not look for a better one.
+    fn recover_after_resume(&self) -> AudioRecovery {
+        AudioRecovery::Idle
+    }
 
     /// Keeps the stream that is already open until it is closed.
     ///
@@ -592,6 +650,16 @@ pub trait Recorder: Send + Sync {
     /// microphone that went away.
     fn capture_health(&self) -> CaptureHealth {
         CaptureHealth::Unknown
+    }
+    /// How many times resume recovery has proven the microphone works again.
+    ///
+    /// The voice worker reports the microphone unavailable when a quiet stream
+    /// stops delivering, and nothing in that verdict distinguishes a device that
+    /// went away from one the machine lost across a suspend. A resume that
+    /// reopens or confirms the held stream is the evidence that voids it, so the
+    /// worker re-arms on a change instead of waiting for the user.
+    fn capture_recovery_generation(&self) -> u64 {
+        0
     }
     /// Drop a wake seed that will never be used.
     fn clear_wake_seed(&self) {}
