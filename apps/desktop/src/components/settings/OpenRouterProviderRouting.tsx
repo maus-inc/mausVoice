@@ -230,6 +230,12 @@ export const OpenRouterProviderRouting = ({
     return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
   }, [providerOrder, getProviderName]);
 
+  // A disabled row cannot save, so leaving its panel open would offer
+  // controls that look actionable and silently drop every edit.
+  useEffect(() => {
+    if (disabled) setExpanded(false);
+  }, [disabled]);
+
   const handleToggleExpand = useCallback(() => {
     if (!disabled) {
       setExpanded((prev) => !prev);
