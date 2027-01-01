@@ -168,9 +168,9 @@ describe("saveCorrectedTranscript persistence gate", () => {
     seed();
     const persisted: Transcription[] = [];
     const lost = new Error("response lost after commit");
-    updateTranscription.mockImplementation(async (row: Transcription) => {
+    updateTranscription.mockImplementation((row: Transcription) => {
       persisted.push(row);
-      throw lost;
+      return Promise.reject(lost);
     });
     const error = await rejectionOf(
       saveCorrectedTranscript({
@@ -257,15 +257,19 @@ describe("saveCorrectedTranscript glossary gate", () => {
       // recalled, but the later dictionary write has not started yet.
       const state = structuredClone(getAppState());
       if (mode === "incognito") {
+        const userPrefs = state.userPrefs;
+        if (!userPrefs) throw new Error("expected user preferences");
         state.userPrefs = {
-          ...state.userPrefs!,
+          ...userPrefs,
           incognitoModeEnabled: true,
         };
       } else {
         state.local.ephemeralSessionActive = true;
       }
       setAppState(state, true);
-      resolveTranscriptWrite(updateTranscription.mock.calls[0]![0]);
+      const [transcriptWrite] = updateTranscription.mock.calls;
+      if (!transcriptWrite) throw new Error("expected a transcript write");
+      resolveTranscriptWrite(transcriptWrite[0]);
 
       const result = await save;
       expect(createGlossaryTerms).not.toHaveBeenCalled();

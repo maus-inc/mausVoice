@@ -34,17 +34,19 @@ const fixtureModels = [
   "fixture/small-fast-model",
 ];
 for (const repo of [OllamaRepo, OpenAICompatibleRepo]) {
-  repo.prototype.checkAvailability = async () => true;
-  repo.prototype.getAvailableModels = async () => fixtureModels;
+  repo.prototype.checkAvailability = () => Promise.resolve(true);
+  repo.prototype.getAvailableModels = () => Promise.resolve(fixtureModels);
 }
 // The browser harness has no Tauri invoke bridge. Keep model selection useful
 // for focus/layout audits without suggesting this fixture is persisted.
-LocalApiKeyRepo.prototype.updateApiKey = async function (payload) {
+LocalApiKeyRepo.prototype.updateApiKey = function (payload) {
   const current = getAppState().settings.apiKeys.find(
     (apiKey) => apiKey.id === payload.id,
   );
-  if (!current) throw new Error("Audit fixture API key not found");
-  return { ...current, ...payload };
+  if (!current) {
+    return Promise.reject(new Error("Audit fixture API key not found"));
+  }
+  return Promise.resolve({ ...current, ...payload });
 };
 state.settings.apiKeys = [fixtureKey];
 state.settings.apiKeysStatus = "success";

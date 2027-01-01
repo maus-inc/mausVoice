@@ -150,10 +150,12 @@ describe("createGlossaryTerms", () => {
 
   it("exposes the current limitation when a per-term response is lost after commit", async () => {
     const written: Term[] = [];
-    termMocks.createTerm.mockImplementation(async (term: Term) => {
+    termMocks.createTerm.mockImplementation((term: Term) => {
       written.push(term);
-      if (term.sourceValue === "second") throw new Error("response lost");
-      return term;
+      if (term.sourceValue === "second") {
+        return Promise.reject(new Error("response lost"));
+      }
+      return Promise.resolve(term);
     });
     const result = await createGlossaryTerms(["first", "second", "third"]);
     expect(written.map((term) => term.sourceValue)).toEqual([
