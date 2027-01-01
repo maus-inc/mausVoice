@@ -350,6 +350,16 @@ const downloadProgressRatio = (
     ? Math.max(0, Math.min(1, downloadedBytes / totalBytes))
     : null;
 
+const markDownloadCancelled = (): void => {
+  produceAppState((draft) => {
+    draft.updater.status = "cancelled";
+    draft.updater.bytesRid = null;
+    draft.updater.downloadedBytes = null;
+    draft.updater.totalBytes = null;
+    draft.updater.downloadProgress = null;
+  });
+};
+
 const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
   const operation = ++downloadOperation;
   activeOperation = operation;
@@ -404,13 +414,7 @@ const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
     }
 
     if (cancelled) {
-      produceAppState((draft) => {
-        draft.updater.status = "cancelled";
-        draft.updater.bytesRid = null;
-        draft.updater.downloadedBytes = null;
-        draft.updater.totalBytes = null;
-        draft.updater.downloadProgress = null;
-      });
+      markDownloadCancelled();
       return false;
     }
 
@@ -424,13 +428,7 @@ const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
     return true;
   } catch (error) {
     if (cancelRequested) {
-      produceAppState((draft) => {
-        draft.updater.status = "cancelled";
-        draft.updater.bytesRid = null;
-        draft.updater.downloadedBytes = null;
-        draft.updater.totalBytes = null;
-        draft.updater.downloadProgress = null;
-      });
+      markDownloadCancelled();
       return false;
     }
 

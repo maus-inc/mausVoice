@@ -70,6 +70,47 @@ const getProgressLabel = (
   );
 };
 
+const PhaseLabel = ({
+  installing,
+  requiresManualInstall,
+}: {
+  installing: boolean;
+  requiresManualInstall: boolean;
+}) => {
+  if (!installing) {
+    return <FormattedMessage defaultMessage="Downloading update..." />;
+  }
+  return requiresManualInstall ? (
+    <FormattedMessage defaultMessage="Opening installer..." />
+  ) : (
+    <FormattedMessage defaultMessage="Installing update..." />
+  );
+};
+
+const ByteCountLabel = ({
+  progressLabel,
+  percent,
+}: {
+  progressLabel: string | null;
+  percent: number | null;
+}) => {
+  if (!progressLabel) {
+    return null;
+  }
+  return (
+    <Typography
+      variant="caption"
+      sx={{
+        color: "text.secondary",
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      {progressLabel}
+      {percent != null ? ` (${percent}%)` : ""}
+    </Typography>
+  );
+};
+
 const UpdateProgress = ({
   status,
   requiresManualInstall,
@@ -82,15 +123,6 @@ const UpdateProgress = ({
   progressLabel: string | null;
 }) => {
   const installing = status === "installing";
-  const statusLabel = installing ? (
-    requiresManualInstall ? (
-      <FormattedMessage defaultMessage="Opening installer..." />
-    ) : (
-      <FormattedMessage defaultMessage="Installing update..." />
-    )
-  ) : (
-    <FormattedMessage defaultMessage="Downloading update..." />
-  );
 
   return (
     <Stack spacing={1}>
@@ -120,19 +152,13 @@ const UpdateProgress = ({
             color: "text.secondary",
           }}
         >
-          {statusLabel}
+          <PhaseLabel
+            installing={installing}
+            requiresManualInstall={requiresManualInstall}
+          />
         </Typography>
-        {!installing && progressLabel && (
-          <Typography
-            variant="caption"
-            sx={{
-              color: "text.secondary",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {progressLabel}
-            {percent != null ? ` (${percent}%)` : ""}
-          </Typography>
+        {installing ? null : (
+          <ByteCountLabel progressLabel={progressLabel} percent={percent} />
         )}
       </Stack>
     </Stack>
