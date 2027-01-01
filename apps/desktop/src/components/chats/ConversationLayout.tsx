@@ -11,10 +11,9 @@ import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { StateMessage } from "../common/StateMessage";
 import { EmptyStateArt } from "../common/empty-state-art";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
-import { useComposerBarLift } from "../../styles/use-composer-bar-lift";
+import { ChatComposerBar } from "./ChatComposerBar";
 import { AgentLiveAnnouncer } from "./AgentLiveAnnouncer";
 import { ChatMessageBubble } from "./ChatMessageBubble";
-import { ChatPromptBox } from "./ChatPromptBox";
 import { ToolPermissionCard } from "./ToolPermissionCard";
 
 type ConversationLayoutProps = {
@@ -287,7 +286,6 @@ export const ConversationLayout = ({
     [toolPermissions, conversationId],
   );
   const [sending, setSending] = useState(false);
-  const setComposerBar = useComposerBarLift();
   const {
     stuck,
     scrollViewportRef,
@@ -377,14 +375,11 @@ export const ConversationLayout = ({
         </Box>
       )}
 
-      <Box ref={setComposerBar} sx={{ px: 2, pb: 2 }}>
-        <ChatPromptBox
-          key={conversationId}
-          conversationId={conversationId}
-          running={agentRunning}
-          onSend={handleSent}
-        />
-      </Box>
+      <ChatComposerBar
+        conversationId={conversationId}
+        running={agentRunning}
+        onSend={handleSent}
+      />
     </Stack>
   );
 };

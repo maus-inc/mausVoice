@@ -1125,6 +1125,96 @@ export const applyFastLocalStyle = async (
   return result;
 };
 
+/**
+ * The recovery path after the provider call fails. A take the local rules
+ * cannot style has no fallback to run, and failing it would cost the speaker
+ * text the ASR already produced, so that case is delivered raw with the failure
+ * recorded.
+ */
+const recoverFromPostProcessFailure = async (
+  error: unknown,
+  {
+    state,
+    rawTranscript,
+    toneId,
+    capturedTone,
+    dictationLanguage,
+    metadata,
+    warnings,
+    postprocessStart,
+  }: {
+    state: AppState;
+    rawTranscript: string;
+    toneId: Nullable<string>;
+    capturedTone?: ToneSnapshot;
+    dictationLanguage: string;
+    metadata: PostProcessMetadata;
+    warnings: string[];
+    postprocessStart: number;
+  },
+): Promise<string> => {
+  // Terminal provider failure (e.g. Cerebras 402) or network error. Degrade
+  // to the deterministic local style so the user still gets styled output,
+  // then record the failure. The LLM call really did fail, so
+  // postProcessFailed stays true and the error category is kept; only the
+  // returned text comes from the local path.
+  //
+  // A take the local rules cannot style has no fallback to run, and failing
+  // it would cost the speaker text the ASR already produced, so that case is
+  // delivered raw with the failure recorded.
+  if (!isLocalLanguageSupported(dictationLanguage, metadata, false)) {
+    return deliverUnstyledAfterProviderFailure(
+      error,
+      metadata,
+      warnings,
+      postprocessStart,
+      rawTranscript,
+    );
+  }
+  const fast = await applyFastLocalStyle({
+    rawTranscript,
+    toneId,
+    capturedTone,
+    metadata,
+    warnings,
+    reason: "llm-failed",
+    dictionaryTerms: collectStyleDictionaryTerms(state),
+    language: dictationLanguage,
+    reportUnsupported: false,
+  });
+  if (fast !== null) {
+    recordPostProcessFailure(
+      error,
+      metadata,
+      warnings,
+      postprocessStart,
+      rawTranscript,
+    );
+    // The local transform produced usable output, so the transcript must
+    // still be delivered. postProcessFailed gates insertion in the dictation
+    // strategy, so leaving it true would send the styled text nowhere and
+    // tell the user styling failed. The provider error is still recorded and
+    // postProcessFallback marks the row as degraded.
+    metadata.postProcessFailed = false;
+    metadata.postProcessFallback = true;
+    metadata.postprocessDurationMs = fast.fastDurationMs;
+    warnings.push(
+      "Fast local style applied instead of the LLM post-processor.",
+    );
+    return fast.styled;
+  }
+
+  // No fast fallback: return raw with failure metadata (dead-letter path)
+  recordPostProcessFailure(
+    error,
+    metadata,
+    warnings,
+    postprocessStart,
+    rawTranscript,
+  );
+  return rawTranscript;
+};
+
 const runPostProcessingRequest = async ({
   state,
   rawTranscript,
@@ -1225,66 +1315,16 @@ const runPostProcessingRequest = async ({
       previousEditFailureCount,
     );
   } catch (error) {
-    // Terminal provider failure (e.g. Cerebras 402) or network error. Degrade
-    // to the deterministic local style so the user still gets styled output,
-    // then record the failure. The LLM call really did fail, so
-    // postProcessFailed stays true and the error category is kept; only the
-    // returned text comes from the local path.
-    //
-    // A take the local rules cannot style has no fallback to run, and failing
-    // it would cost the speaker text the ASR already produced, so that case is
-    // delivered raw with the failure recorded.
-    if (!isLocalLanguageSupported(dictationLanguage, metadata, false)) {
-      return deliverUnstyledAfterProviderFailure(
-        error,
-        metadata,
-        warnings,
-        postprocessStart,
-        rawTranscript,
-      );
-    }
-    const fast = await applyFastLocalStyle({
+    return recoverFromPostProcessFailure(error, {
+      state,
       rawTranscript,
       toneId,
       capturedTone,
-      metadata,
-      warnings,
-      reason: "llm-failed",
-      dictionaryTerms: collectStyleDictionaryTerms(state),
-      language: dictationLanguage,
-      reportUnsupported: false,
-    });
-    if (fast !== null) {
-      recordPostProcessFailure(
-        error,
-        metadata,
-        warnings,
-        postprocessStart,
-        rawTranscript,
-      );
-      // The local transform produced usable output, so the transcript must
-      // still be delivered. postProcessFailed gates insertion in the dictation
-      // strategy, so leaving it true would send the styled text nowhere and
-      // tell the user styling failed. The provider error is still recorded and
-      // postProcessFallback marks the row as degraded.
-      metadata.postProcessFailed = false;
-      metadata.postProcessFallback = true;
-      metadata.postprocessDurationMs = fast.fastDurationMs;
-      warnings.push(
-        "Fast local style applied instead of the LLM post-processor.",
-      );
-      return fast.styled;
-    }
-
-    // No fast fallback: return raw with failure metadata (dead-letter path)
-    recordPostProcessFailure(
-      error,
+      dictationLanguage,
       metadata,
       warnings,
       postprocessStart,
-      rawTranscript,
-    );
-    return rawTranscript;
+    });
   } finally {
     // `withTimeout` aborts a hung request, but a provider can also reject
     // before its network work has fully unwound. Always signal completion so
