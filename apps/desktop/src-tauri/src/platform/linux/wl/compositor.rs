@@ -928,6 +928,39 @@ fn restart_kglobalaccel() {
         .status();
 }
 
+/// A KDE shortcut entry, as the sync writes and registers it.
+type KdeEntry<'a> = (String, String, &'a CompositorBinding);
+
+struct KdeWriteReport {
+    changed: bool,
+    failed: bool,
+    first_error: Option<String>,
+}
+
+/// Writes every desktop file, continuing past a failure so the refresh sees the
+/// whole desired set. `failed` reports whether any entry is missing.
+fn write_all_kde_desktop_files(
+    apps_dir: &Path,
+    script_path: &Path,
+    entries: &[KdeEntry<'_>],
+) -> KdeWriteReport {
+    let mut report = KdeWriteReport {
+        changed: false,
+        failed: false,
+        first_error: None,
+    };
+    for (_, shortcut, binding) in entries {
+        match write_kde_desktop_file(apps_dir, script_path, binding, shortcut) {
+            Ok((_, changed)) => report.changed |= changed,
+            Err(err) => {
+                report.first_error.get_or_insert(err);
+                report.failed = true;
+            }
+        }
+    }
+    report
+}
+
 fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), String> {
     let apps_dir = data_home().join("applications");
     fs::create_dir_all(&apps_dir)
@@ -944,25 +977,31 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
     // shrink the desired set, because the cleanup deletes every file the set does
     // not name.
     let mut first_error: Option<String> = None;
+    let mut entries: Vec<KdeEntry<'_>> = Vec::new();
     for binding in bindings {
         let Some(shortcut) = kde_shortcut_for(binding) else {
             continue;
         };
         let desktop_name = kde_desktop_name(&binding.action_name);
         desired_names.push(desktop_name.clone());
-        match write_kde_desktop_file(&apps_dir, script_path, binding, &shortcut) {
-            Ok((_, changed)) => desktop_files_changed |= changed,
-            Err(err) => {
-                first_error.get_or_insert(err);
-                // Registering a shortcut whose desktop file is missing leaves KDE
-                // pointing at an entry that does not exist.
-                continue;
-            }
-        }
-        match register_kde_shortcut(kwriteconfig, &desktop_name, &shortcut, &binding.action_name) {
-            Ok(()) => synced += 1,
-            Err(err) => {
-                first_error.get_or_insert(err);
+        entries.push((desktop_name, shortcut, binding));
+    }
+    // Every file lands before any group is registered, so KDE never points at a
+    // shortcut whose entry is missing, and a failed write leaves the previous
+    // set registered rather than half of the new one.
+    let written = write_all_kde_desktop_files(&apps_dir, script_path, &entries);
+    desktop_files_changed |= written.changed;
+    if let Some(err) = written.first_error {
+        first_error.get_or_insert(err);
+    }
+    if !written.failed {
+        for (desktop_name, shortcut, binding) in &entries {
+            match register_kde_shortcut(kwriteconfig, desktop_name, shortcut, &binding.action_name)
+            {
+                Ok(()) => synced += 1,
+                Err(err) => {
+                    first_error.get_or_insert(err);
+                }
             }
         }
     }
@@ -1707,6 +1746,41 @@ mod kde_sync_tests {
             remove_stale_kde_desktop_files(root.path(), std::slice::from_ref(&name)).unwrap();
         assert!(!removed, "a desired file is not stale");
         assert!(root.path().join(&name).exists());
+    }
+
+    #[test]
+    fn every_entry_is_written_before_any_is_registered() {
+        // The registration phase runs only when the write phase reported no
+        // failure, so a directory that cannot take a file leaves the previous
+        // shortcut set registered rather than half of the new one.
+        let root = ScratchDir::new();
+        let first = binding("dictate");
+        let second = binding("cancel");
+        let entries: Vec<KdeEntry<'_>> = [&first, &second]
+            .into_iter()
+            .filter_map(|binding| {
+                let shortcut = kde_shortcut_for(binding)?;
+                Some((kde_desktop_name(&binding.action_name), shortcut, binding))
+            })
+            .collect();
+        assert_eq!(entries.len(), 2);
+
+        let report = write_all_kde_desktop_files(root.path(), Path::new("/bin/true"), &entries);
+        assert!(!report.failed, "{:?}", report.first_error);
+        assert!(report.changed);
+        for (desktop_name, _, _) in &entries {
+            assert!(root.path().join(desktop_name).exists());
+        }
+
+        let unreadable = root.path().join("closed");
+        fs::create_dir_all(&unreadable).unwrap();
+        let mut permissions = fs::metadata(&unreadable).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o500);
+        fs::set_permissions(&unreadable, permissions).unwrap();
+
+        let blocked = write_all_kde_desktop_files(&unreadable, Path::new("/bin/true"), &entries);
+        assert!(blocked.failed);
+        assert!(blocked.first_error.is_some());
     }
 
     #[test]
