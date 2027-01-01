@@ -635,10 +635,10 @@ Patch-only (constants + handlers in source). Changes apply to all call sites.
 Hover hints; conditional passthrough; JSON param inspector; onboarding attention bubble.
 
 ## Visual tokens
-Themed tooltip: 13px/550, radius 10, padding 8/12, premiumSurface.rest. ToolParams: InfoOutlined 16 secondary, cursor help, arrow top, pre-wrapped JSON (reason key stripped), renders null when empty. Bouncy: absolute bottom strip, 8px arrow, primary.main fill + contrast text, px2 py1, radius 8, drop-shadow(0 4px 8px rgba(0,0,0,.2)).
+Themed tooltip: 13px/550, OVERLAY_RADIUS.tooltip (10px), padding 8/12, the tooltipBg/tooltipFg paint with the tooltipSurface.light lift in both schemes. ToolParams: InfoOutlined 16 secondary, cursor help, arrow top, pre-wrapped JSON (reason key stripped), renders null when empty. Bouncy: absolute bottom strip, 8px arrow in tooltipBg with the tooltip arrow shadow, tooltipBg fill and tooltipFg text, px2 py1, radius 1 (theme shape), tooltipSurface.light lift.
 
 ## Motion
-MUI tooltip fades. Bouncy: bounce 1s ease-in-out infinite + fadeIn 0.2s ease-out both (bounce dropped under reduced motion); exit fadeOutDown 0.2s forwards; pointer-events only while visible.
+MUI tooltip fades. Bouncy: 0.25s fadeInUp entrance after its delay, then two 1.6s nudges of 3px on cubic-bezier(0.34, 1.4, 0.64, 1) starting at delay + 0.4s, and they stop there; entrance only under reduced motion; exit fadeOutDown 0.2s forwards; pointer-events only while visible.
 
 ## States
 hover / placement variants / conditional on-off / empty params null / bouncy show-hide-delay-align.
