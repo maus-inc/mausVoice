@@ -40,6 +40,13 @@ export const TRANSFER_RUNNING_PHASES: ReadonlySet<VoiceActivationModelPhase> =
 /** Phases where the transfer stopped and its Cancel button has unmounted. */
 export const TRANSFER_STOPPED_PHASES: ReadonlySet<VoiceActivationModelPhase> =
   new Set(["paused", "failed", "cancelled", "ready"]);
+/**
+ * Phases whose card already tells the person why the transfer stopped or why a
+ * cancel did not take. `ready` is absent on purpose: the card closes on it, so
+ * a failure that lands after the bytes arrived has no message of its own.
+ */
+export const TRANSFER_REPORTED_PHASES: ReadonlySet<VoiceActivationModelPhase> =
+  new Set(["paused", "failed", "cancelled", "cancel-failed"]);
 
 export type VoiceActivationRuntimeState = {
   /** Releases the sidecar pin held while the worker runs. */

@@ -75,10 +75,14 @@ import { getLogger } from "../../utils/log.utils";
 import { logOnRejection } from "../../utils/promise.utils";
 import type { AppState } from "../../state/app.state";
 import {
+  TRANSFER_REPORTED_PHASES,
   TRANSFER_RUNNING_PHASES,
   TRANSFER_STOPPED_PHASES,
 } from "../../state/voice-activation.state";
-import type { DisableFailure } from "../../state/voice-activation.state";
+import type {
+  DisableFailure,
+  VoiceActivationModelPhase,
+} from "../../state/voice-activation.state";
 import { togglePageSetting } from "./toggle-page-setting";
 import {
   DEFAULT_VOICE_ACTIVATION_START_PHRASE,
@@ -275,14 +279,9 @@ const DownloadProgressStatus = ({
       : { defaultMessage: "Downloading the speech model..." },
   );
   return (
-    // The determinate progressbar exposes aria-valuenow; a live region on the
-    // percentage would announce every step. The phase region stays mounted for
-    // the whole transfer and carries the phase alone, so the move to verifying
-    // is announced once.
+    // The determinate progressbar exposes aria-valuenow, and the phase itself is
+    // announced by the region `ModelDownloadStatus` keeps mounted above.
     <Box data-voice-activation-model-phase={phase} sx={{ px: 2, pb: 1.5 }}>
-      <Box role="status" sx={visuallyHidden}>
-        {phaseAnnouncement}
-      </Box>
       <Stack direction="row" spacing={1} sx={{ alignItems: "center", mb: 0.5 }}>
         <Typography variant="caption" color="text.secondary">
           {downloadProgressLabel(verifying, progress)}
@@ -394,6 +393,39 @@ const modelProgressPercent = (
     : null;
 
 /**
+ * The transfer phase, announced once per phase change.
+ *
+ * The region stays mounted for the whole transfer, so the move from
+ * downloading to verifying is a text change rather than a new node a screen
+ * reader may not pick up. The percentage stays outside it, and the phase is
+ * announced while a transfer is running only: a stopped phase renders an alert,
+ * which announces itself.
+ */
+const TransferAnnouncement = ({
+  phase,
+  verifying,
+}: {
+  phase: VoiceActivationModelPhase;
+  verifying: boolean;
+}) => {
+  const intl = useIntl();
+  const running = TRANSFER_RUNNING_PHASES.has(phase);
+  return (
+    <Box data-voice-activation-transfer-status>
+      <Box role="status" sx={visuallyHidden}>
+        {running
+          ? intl.formatMessage(
+              verifying
+                ? { defaultMessage: "Verifying the speech model..." }
+                : { defaultMessage: "Downloading the speech model..." },
+            )
+          : ""}
+      </Box>
+    </Box>
+  );
+};
+
+/**
  * The activation model transfer, driven by the store so it survives leaving
  * Settings. Progress is determinate only when the sidecar reports a real
  * fraction; a null progress is shown indeterminate rather than invented.
@@ -428,29 +460,45 @@ const ModelDownloadStatus = ({
       document.activeElement === document.body
     ) {
       // The card unmounts on `ready`, so the retry button may not exist; the
-      // enable switch is the next thing the person needs either way.
-      (actionRef.current ?? stoppedFocusRef.current)?.focus();
+      // enable switch is the next thing the person needs either way. A switch
+      // that is mid-enable is disabled, and focusing it does nothing, so the
+      // recovery is skipped rather than silently lost.
+      const target = actionRef.current ?? stoppedFocusRef.current;
+      if (target !== null && !target.disabled) target.focus();
     }
   }, [phase]);
 
   if (phase === "idle" || phase === "ready") return null;
 
   const progress = modelProgressPercent(download);
+  // A cancel the sidecar rejected after the bytes arrived still reads as
+  // verification, so the announcement follows the snapshot rather than the
+  // phase name.
+  const verifying =
+    phase === "verifying" ||
+    (phase === "cancel-failed" && download?.status === "completed");
 
+  let body: ReactNode;
   if (phase === "downloading" || phase === "verifying") {
-    return <DownloadProgressStatus phase={phase} progress={progress} />;
-  }
-  if (phase === "cancel-failed") {
-    return <CancelFailedStatus progress={progress} />;
+    body = <DownloadProgressStatus phase={phase} progress={progress} />;
+  } else if (phase === "cancel-failed") {
+    body = <CancelFailedStatus progress={progress} />;
+  } else {
+    body = (
+      <DownloadPhaseAlert
+        phase={phase}
+        error={error}
+        canDownload={canEnable}
+        actionRef={actionRef}
+        onDownload={onDownload}
+      />
+    );
   }
   return (
-    <DownloadPhaseAlert
-      phase={phase}
-      error={error}
-      canDownload={canEnable}
-      actionRef={actionRef}
-      onDownload={onDownload}
-    />
+    <>
+      <TransferAnnouncement phase={phase} verifying={verifying} />
+      {body}
+    </>
   );
 };
 
@@ -2039,9 +2087,10 @@ const applyEnableChange = (
       // status block, so do not stack a generic "could not be enabled" warning
       // on top of the reason the user chose.
       const phase = useAppStore.getState().voiceActivationRuntime.modelPhase;
-      // Every stopped phase renders its own alert in the model status card, so
-      // a generic "could not be enabled" warning would stack a second one.
-      if (next && TRANSFER_STOPPED_PHASES.has(phase)) return;
+      // A phase that renders its own alert in the model status card already
+      // says why, so a generic "could not be enabled" warning would stack a
+      // second one. `ready` renders nothing, so a failure after it is reported.
+      if (next && TRANSFER_REPORTED_PHASES.has(phase)) return;
       reportFailure();
     })
     .catch((cause) => {

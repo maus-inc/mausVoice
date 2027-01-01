@@ -716,7 +716,7 @@ describe("VoiceActivationSettingsSection", () => {
       openDialog();
       const region = () =>
         document.querySelector(
-          '[data-voice-activation-model-phase] [role="status"]',
+          '[data-voice-activation-transfer-status] [role="status"]',
         );
       expect(region()?.textContent).toBe("Downloading the speech model...");
       act(() =>
@@ -725,6 +725,51 @@ describe("VoiceActivationSettingsSection", () => {
       expect(region()?.textContent).toBe("Verifying the speech model...");
       // The percentage stays outside the region, so each step is silent.
       expect(region()?.textContent).not.toContain("%");
+    });
+
+    it("keeps one status node through a rejected cancel", () => {
+      setRuntime({ modelPhase: "downloading", modelDownload: snapshot() });
+      openDialog();
+      const region = () =>
+        document.querySelector(
+          '[data-voice-activation-transfer-status] [role="status"]',
+        );
+      const first = region();
+      expect(first).not.toBeNull();
+
+      act(() => setRuntime({ modelPhase: "cancel-failed" }));
+      expect(region()).toBe(first);
+      expect(region()?.textContent).toBe("Downloading the speech model...");
+
+      // The retained snapshot says the bytes arrived, so the same node now
+      // carries the verifying text instead of a remounted node with new text.
+      act(() =>
+        setRuntime({
+          modelPhase: "cancel-failed",
+          modelDownload: snapshot({ status: "completed", progress: 1 }),
+        }),
+      );
+      expect(region()).toBe(first);
+      expect(region()?.textContent).toBe("Verifying the speech model...");
+    });
+
+    it("reports a failed enable that lands after the model is ready", async () => {
+      // The card renders nothing for `ready`, so a detector or worker failure
+      // after a successful download has no message of its own. Suppressing the
+      // generic warning there left the switch off with no explanation.
+      vi.mocked(setVoiceActivationEnabled).mockResolvedValueOnce(false);
+      setRuntime({ modelPhase: "ready", modelDownload: null });
+      openDialog();
+      const toggle = document
+        .querySelector('[role="dialog"]')
+        ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      await act(async () => {
+        toggle?.click();
+        await Promise.resolve();
+      });
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+        "Voice activation could not be enabled",
+      );
     });
 
     it("shows an indeterminate bar when no real progress is reported", () => {

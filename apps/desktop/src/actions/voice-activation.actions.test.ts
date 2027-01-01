@@ -150,6 +150,8 @@ beforeEach(() => {
   mocks.downloadModel.mockImplementation(() => Promise.resolve());
   mocks.cancelModelDownload.mockReset();
   mocks.cancelModelDownload.mockImplementation(() => Promise.resolve({}));
+  mocks.hasOtherDownloadConsumer.mockReset();
+  mocks.hasOtherDownloadConsumer.mockImplementation(() => false);
   mocks.loadLanguage.mockReset();
   mocks.loadLanguage.mockImplementation(() => Promise.resolve("en"));
   mocks.warning.mockClear();
@@ -1412,6 +1414,25 @@ describe("downloadVoiceActivationModel", () => {
       preferGpu: false,
     });
     expect(getAppState().voiceActivationRuntime.modelPhase).toBe("cancelled");
+  });
+
+  it("leaves a transfer another feature is waiting on running", async () => {
+    setAppState({
+      voiceActivationRuntime: {
+        ...INITIAL_VOICE_ACTIVATION_RUNTIME_STATE,
+        modelPhase: "downloading",
+      },
+    });
+    mocks.hasOtherDownloadConsumer.mockImplementation(() => true);
+
+    await cancelVoiceActivationModelDownload();
+
+    // The sidecar runs one job per model, so a cancel here would uninstall the
+    // copy local dictation is waiting on.
+    expect(mocks.cancelModelDownload).not.toHaveBeenCalled();
+    const runtime = getAppState().voiceActivationRuntime;
+    expect(runtime.modelPhase).toBe("cancel-failed");
+    expect(runtime.modelError).toContain("could not be cancelled");
   });
 
   it("settles an in-flight transfer once when the cancel stops it", async () => {

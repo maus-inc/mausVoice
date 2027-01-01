@@ -318,6 +318,18 @@ export const recoverVoiceActivationSidecar = async (): Promise<void> => {
  */
 export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
   const sidecar = getLocalTranscriptionSidecarManager();
+  // The sidecar runs one job per model, so a cancel stops an install another
+  // feature is waiting on. Report the cancel as not taken and keep following
+  // the transfer, because it is still running and its progress is still real.
+  if (sidecar.hasOtherDownloadConsumer(VOICE_ACTIVATION_MODEL)) {
+    updateRuntimeState({
+      modelPhase: "cancel-failed",
+      modelError: getIntl().formatMessage({
+        defaultMessage: "The speech model download could not be cancelled.",
+      }),
+    });
+    return;
+  }
   // The cancel owns the outcome from here, so the transfer it stops must not
   // write its own.
   supersedeModelTransfer();
