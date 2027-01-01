@@ -23,6 +23,7 @@ import { getAppState, produceAppState } from "../store";
 import { getEffectiveHandsFreeDelayMs } from "./hands-free-delay.utils";
 import { reviewTranscriptBeforeInsert } from "../actions/pill-review.actions";
 import { getLogger } from "./log.utils";
+import { isPartialTypingPaste, pasteFailureMessage } from "./paste-error.utils";
 import { sendPillStageText } from "./overlay.utils";
 import { markPipeline, type PipelineTrace } from "./pipeline-trace";
 import {
@@ -135,6 +136,14 @@ export const insertLocalTranscriptOutputViaPaste = async (
     const outcome = await invoke<PasteOutcome>("paste", {
       text: sanitized,
       keybind,
+    }).catch((error: unknown) => {
+      // The command types the text itself when the clipboard step fails, so it
+      // can stop with a prefix already in the field. That case must reach the
+      // callers as a typed delivery, because re-sending the text duplicates it.
+      if (isPartialTypingPaste(error)) {
+        throw new TypingDeliveryError(pasteFailureMessage(error));
+      }
+      throw error;
     });
 
     if (fallbackGeneration !== null) {

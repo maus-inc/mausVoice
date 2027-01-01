@@ -627,6 +627,44 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
   });
 });
 
+describe("paste failures that a retry would duplicate", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("reports a partial typing paste as a typed delivery error", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "paste") {
+        return Promise.reject({
+          kind: "partial_typing",
+          detail: "clipboard paste failed (denied) and typing it did not",
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    // The command typed a prefix before it stopped, so the caller must treat
+    // the segment as partly delivered and not send it again.
+    await expect(
+      insertLocalTranscriptOutputViaPaste("AB", null),
+    ).rejects.toBeInstanceOf(TypingDeliveryError);
+  });
+
+  it("leaves a paste that delivered nothing as a retryable failure", async () => {
+    const refusal = { kind: "nothing_delivered", detail: "paste blocked" };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "paste") return Promise.reject(refusal);
+      return Promise.resolve(undefined);
+    });
+
+    // Nothing reached the field, so the text stays in the backlog for the next
+    // drain and the error must not look like a partial delivery.
+    await expect(insertLocalTranscriptOutputViaPaste("AB", null)).rejects.toBe(
+      refusal,
+    );
+  });
+});
+
 describe("simulated typing route hooks", () => {
   beforeEach(() => {
     vi.useFakeTimers();

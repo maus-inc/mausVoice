@@ -1,3 +1,4 @@
+use crate::platform::PasteTextError;
 use std::{
     env, mem,
     sync::atomic::{AtomicBool, Ordering},
@@ -37,7 +38,7 @@ pub(crate) fn paste_text_into_focused_field(
     text: &str,
     keybind: Option<&str>,
     skip_clipboard_restore: bool,
-) -> Result<(), String> {
+) -> Result<(), PasteTextError> {
     if text.trim().is_empty() {
         return Ok(());
     }
@@ -54,16 +55,26 @@ pub(crate) fn paste_text_into_focused_field(
         Err(PasteFailure::Injection(message)) => {
             // Simulated typing sends through the same `SendInput` path, so a
             // blocked injection would be retried into the same block and then
-            // reported as success. Return the reason instead.
+            // reported as success. Nothing reached the field, so the text stays
+            // retryable.
             log::warn!("Paste keystroke was not delivered: {message}");
-            Err(message)
+            Err(PasteTextError::NothingDelivered(message))
         }
         Err(PasteFailure::Clipboard(message)) => {
             // The checked path reports a blocked injection, so text that never
             // reached the field is retained instead of reported as inserted.
             log::warn!("Clipboard paste failed ({message}), falling back to simulated typing");
-            type_text_with_checks(target, 0, &AtomicBool::new(false)).map_err(|err| {
-                format!("clipboard paste failed ({message}) and typing it did not: {err}")
+            type_text_with_checks(target, 0, &AtomicBool::new(false)).map_err(|failure| {
+                // Typing can land a prefix before a character fails. Saying
+                // nothing arrived would type that prefix again on the retry,
+                // so the count travels with the error.
+                PasteTextError::from_typing_attempt(
+                    failure.typed,
+                    format!(
+                        "clipboard paste failed ({message}) and typing it did not: {}",
+                        failure.detail
+                    ),
+                )
             })
         }
     }
@@ -155,7 +166,15 @@ pub(crate) fn type_text_into_focused_field(
         delay_ms
     );
 
-    type_text_with_checks(target, delay_ms, cancel_flag)
+    type_text_with_checks(target, delay_ms, cancel_flag).map_err(|failure| failure.detail)
+}
+
+/// What a typing run left behind when it stopped.
+struct TypingFailure {
+    /// Characters that were injected before the run stopped.
+    typed: usize,
+    /// The character that failed, or the cancel, for the log.
+    detail: String,
 }
 
 /// Types each character through the physical key, then through a Unicode event
@@ -165,7 +184,7 @@ fn type_text_with_checks(
     target: &str,
     delay_ms: u64,
     cancel_flag: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), TypingFailure> {
     release_modifier_keys();
     thread::sleep(Duration::from_millis(50));
 
@@ -173,16 +192,18 @@ fn type_text_with_checks(
     for (index, c) in target.chars().enumerate() {
         if cancel_flag.load(Ordering::SeqCst) {
             log::info!("Typing cancelled by user");
-            return Err("Typing cancelled".into());
+            return Err(TypingFailure {
+                typed: index,
+                detail: "Typing cancelled".into(),
+            });
         }
 
         let physical = type_char_as_physical_key(c);
         if !inject_with_unicode_fallback(physical, || send_unicode_char(c)) {
-            return Err(format!(
-                "could not inject character {} of {}",
-                index + 1,
-                total
-            ));
+            return Err(TypingFailure {
+                typed: index,
+                detail: format!("could not inject character {} of {}", index + 1, total),
+            });
         }
 
         if delay_ms > 0 {
@@ -204,7 +225,7 @@ pub(crate) fn type_text_via_keystrokes(text: &str) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
-    type_text_with_checks(text, 0, &AtomicBool::new(false))
+    type_text_with_checks(text, 0, &AtomicBool::new(false)).map_err(|failure| failure.detail)
 }
 
 pub(crate) fn shift_select_right(count: usize) {

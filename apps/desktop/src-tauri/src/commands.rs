@@ -741,6 +741,53 @@ pub enum PasteOutcome {
     CopiedToClipboard,
 }
 
+/// Why a paste did not deliver the text, in the shape the renderer routes on.
+///
+/// A partial delivery is not a failure the renderer may retry: the field holds
+/// a prefix, and sending the full text again types that prefix twice. The two
+/// kinds therefore cross the boundary instead of one string that reads the same
+/// for both.
+#[derive(Debug, Clone, serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PasteError {
+    pub kind: PasteErrorKind,
+    /// The reason, for a log or a tool error. Not shown in a notification.
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PasteErrorKind {
+    /// The field received none of the text, so the caller may try again.
+    NothingDelivered,
+    /// Simulated typing landed a prefix before it stopped.
+    PartialTyping,
+}
+
+impl PasteError {
+    fn nothing_delivered(detail: impl Into<String>) -> Self {
+        Self {
+            kind: PasteErrorKind::NothingDelivered,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl From<crate::platform::PasteTextError> for PasteError {
+    fn from(error: crate::platform::PasteTextError) -> Self {
+        let kind = match error {
+            crate::platform::PasteTextError::NothingDelivered(_) => {
+                PasteErrorKind::NothingDelivered
+            }
+            crate::platform::PasteTextError::PartialTyping { .. } => PasteErrorKind::PartialTyping,
+        };
+        Self {
+            kind,
+            detail: error.detail().to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum SimulatedTypingOutcome {
@@ -6027,12 +6074,12 @@ pub async fn paste(
     text: String,
     keybind: Option<String>,
     skip_clipboard_restore: Option<bool>,
-) -> Result<PasteOutcome, String> {
+) -> Result<PasteOutcome, PasteError> {
     // Re-entry guard: a paste in progress owns the clipboard and the
     // synthetic keystroke pipeline. Racing a second paste interleaves both
     // clipboard swaps and keystrokes and produces garbled output.
     let _paste_guard = ReentryGuard::acquire(&PASTE_IN_PROGRESS)
-        .map_err(|_| "Paste is already in progress".to_string())?;
+        .map_err(|_| PasteError::nothing_delivered("Paste is already in progress"))?;
 
     // Probe the focused target first. If it clearly can't accept text, write
     // the transcript to the clipboard and skip the paste keystroke entirely —
@@ -6064,12 +6111,12 @@ pub async fn paste(
             Ok(Ok(())) => Ok(PasteOutcome::CopiedToClipboard),
             Ok(Err(err)) => {
                 log::error!("Copy-to-clipboard fallback failed: {err}");
-                Err(err)
+                Err(PasteError::nothing_delivered(err))
             }
             Err(err) => {
                 let message = format!("Paste task join error: {err}");
                 log::error!("{message}");
-                Err(message)
+                Err(PasteError::nothing_delivered(message))
             }
         };
     }
@@ -6086,12 +6133,14 @@ pub async fn paste(
                 log::error!("Paste failed: {err}");
             }
 
-            result.map(|()| PasteOutcome::Pasted)
+            result
+                .map(|()| PasteOutcome::Pasted)
+                .map_err(PasteError::from)
         }
         Err(err) => {
             let message = format!("Paste task join error: {err}");
             log::error!("{message}");
-            Err(message)
+            Err(PasteError::nothing_delivered(message))
         }
     }
 }

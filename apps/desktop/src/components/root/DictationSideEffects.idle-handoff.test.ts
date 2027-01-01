@@ -71,6 +71,10 @@ const createSurface = () => {
   let finalization: Promise<void> | null = null;
   /** Finalizations that have not finished yet. */
   let finalizationsInFlight = 0;
+  /** A take that fails instead of holding, to model a failed delivery. */
+  let takeFailure: string | null = null;
+  /** A History write that rejects after the transcript was inserted. */
+  let persistFailure = false;
 
   const tellPill = (phase: string) => {
     phases.push(phase);
@@ -183,12 +187,29 @@ const createSurface = () => {
         finalizationsInFlight += 1;
         try {
           await (finalization ?? Promise.resolve());
+          if (takeFailure !== null) {
+            log.push(`insert-failed:${takeFailure}`);
+            throw new Error(takeFailure);
+          }
         } finally {
           finalizationsInFlight -= 1;
         }
-        // The take still asks for idle at the end of its delivery, exactly as
-        // the serial stop does; the gate defers it until release.
+        log.push("transcript-inserted");
+        // The take still asks for idle when its delivery ends, exactly as the
+        // serial stop does; the gate defers it until release. A History write
+        // that fails comes after insertion and must not reach the gate.
         publishIdleForTake();
+        if (persistFailure) {
+          await enqueueHistoryPersist(
+            async () => {
+              throw new Error("history write failed");
+            },
+            "test history write",
+            { awaited: true },
+          ).catch((error: unknown) => {
+            log.push(`persist-failed:${String(error)}`);
+          });
+        }
         return { shouldContinue: false };
       },
       reportOutcome: () => {
@@ -266,6 +287,19 @@ const createSurface = () => {
     },
     recordings: () => recordings,
     hasActiveTake: () => hasActiveTake,
+    /**
+     * Runs one stop directly, so a take that throws reaches the caller the way
+     * the component's awaited stop does.
+     */
+    runStop: stop,
+    /** Makes the next take fail its insertion instead of delivering. */
+    failInsertion: (message = "could not insert the transcript") => {
+      takeFailure = message;
+    },
+    /** Makes the History write after insertion reject. */
+    failHistoryWrite: () => {
+      persistFailure = true;
+    },
     finalizationsInFlight: () => finalizationsInFlight,
     /** Reacts on the frame the idle phase reaches the pill. */
     idleShown: (react: () => void) => {
@@ -562,6 +596,82 @@ describe("idle handoff between one dictation and the next", () => {
     // it.
     expect(surface.phases.filter((phase) => phase === "idle")).toHaveLength(1);
     expect(surface.phases.at(-1)).toBe("idle");
+  });
+
+  it("releases the pill when the insertion fails", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+    surface.failInsertion();
+
+    // The take throws out of `runTake`, which is the path a delivery failure
+    // takes. The stop still owes the pill the idle it asked for and still owes
+    // the gate, so a failed insert cannot leave a pill that shows a stop in
+    // progress forever.
+    await expect(surface.runStop()).rejects.toThrow(
+      "could not insert the transcript",
+    );
+    await settle();
+
+    expect(surface.log).toContain(
+      "insert-failed:could not insert the transcript",
+    );
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.finalizationsInFlight()).toBe(0);
+    expect(
+      surface.log.filter((step) => step === "idle-published"),
+    ).toHaveLength(1);
+    expect(surface.phases.at(-1)).toBe("idle");
+    // The next recording is admitted, so the failed take did not wedge the pill.
+    surface.controller.toggle();
+    await settle();
+    expect(surface.recordings()).toBe(2);
+  });
+
+  it("keeps the pill free when the History write fails after insertion", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+    surface.failHistoryWrite();
+
+    surface.controller.toggle();
+    await settle();
+    await flushHistoryPersist();
+
+    const inserted = surface.log.indexOf("transcript-inserted");
+    const idle = surface.log.indexOf("idle-published");
+    expect(inserted).toBeGreaterThanOrEqual(0);
+    expect(idle).toBeGreaterThan(inserted);
+    expect(
+      surface.log.filter((step) => step.startsWith("persist-failed:")),
+    ).toHaveLength(1);
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.phases.at(-1)).toBe("idle");
+    expect(surface.recordings()).toBe(1);
+  });
+
+  it("does not paint idle over a recording that started after the stop", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+
+    // A cancel and a stop overlap. The stop finishes first and leaves the idle
+    // to the teardown; a new recording then takes the pill before the teardown
+    // ends, so the teardown's late idle belongs to nobody and must be dropped.
+    const finishFinalization = surface.holdFinalization();
+    surface.beginTeardown();
+    surface.controller.toggle();
+    await settle();
+    finishFinalization();
+    await settle();
+    expect(surface.log).toContain("idle-left-to-teardown");
+
+    surface.controller.toggle();
+    await settle();
+    expect(surface.phases.at(-1)).toBe("recording");
+
+    surface.finishTeardown(true);
+    await settle();
+
+    expect(surface.phases.at(-1)).toBe("recording");
+    expect(surface.phases.filter((phase) => phase === "idle")).toHaveLength(0);
   });
 });
 

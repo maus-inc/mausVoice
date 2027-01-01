@@ -71,6 +71,78 @@ pub struct PillSurfaceStatus {
     pub reason: Option<String>,
 }
 
+/// Why a platform paste did not deliver the text.
+///
+/// Simulated typing can stop after it has already injected a prefix, so a
+/// caller that re-sends the whole text after that kind of failure types the
+/// prefix twice. The two kinds therefore take different recovery paths, and the
+/// number of characters that landed travels with the error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasteTextError {
+    /// The field received none of the text, so a retry is safe.
+    NothingDelivered(String),
+    /// Typing landed this many characters before it stopped.
+    PartialTyping { typed: usize, detail: String },
+}
+
+impl PasteTextError {
+    /// Classifies a failed typing attempt. A run that typed nothing leaves the
+    /// text retryable; a run that typed a prefix does not.
+    pub fn from_typing_attempt(typed: usize, detail: String) -> Self {
+        if typed == 0 {
+            Self::NothingDelivered(detail)
+        } else {
+            Self::PartialTyping { typed, detail }
+        }
+    }
+
+    /// The diagnostic detail, for a log or a log-bound error message.
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::NothingDelivered(detail) | Self::PartialTyping { detail, .. } => detail,
+        }
+    }
+}
+
+impl std::fmt::Display for PasteTextError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NothingDelivered(detail) => formatter.write_str(detail),
+            Self::PartialTyping { typed, detail } => {
+                write!(formatter, "{detail} (after {typed} characters)")
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod paste_text_error_tests {
+    use super::PasteTextError;
+
+    #[test]
+    fn a_typing_attempt_that_typed_nothing_stays_retryable() {
+        assert_eq!(
+            PasteTextError::from_typing_attempt(0, "blocked".to_string()),
+            PasteTextError::NothingDelivered("blocked".to_string())
+        );
+    }
+
+    #[test]
+    fn a_typing_attempt_that_landed_a_prefix_reports_partial_typing() {
+        let error = PasteTextError::from_typing_attempt(2, "stopped".to_string());
+
+        assert_eq!(
+            error,
+            PasteTextError::PartialTyping {
+                typed: 2,
+                detail: "stopped".to_string()
+            }
+        );
+        assert!(error.to_string().contains("after 2 characters"));
+        assert_eq!(error.detail(), "stopped");
+    }
+}
+
 pub mod common;
 pub mod event_dispatch;
 pub mod latest_dispatch;

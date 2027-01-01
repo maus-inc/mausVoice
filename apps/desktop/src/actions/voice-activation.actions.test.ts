@@ -1562,9 +1562,11 @@ describe("downloadVoiceActivationModel", () => {
 
     await expect(first).resolves.toBe(true);
     await expect(second).resolves.toBe(true);
-    // The action asks the sidecar twice; joining the two requests into one job
-    // is the facade's contract, and `LocalTranscriptionSidecarFacade` has no
-    // unit harness in this tree, so this case does not prove the join.
+    // Both callers asked the sidecar and both settle, which is what the action
+    // owns. The join itself is the transport's: one job per model, proven
+    // against the sidecar's own request path in
+    // `src/sidecars/local-transcription.sidecar.test.ts`, under "joins the
+    // running job for a model instead of starting a second one".
     expect(mocks.downloadModel).toHaveBeenCalledTimes(2);
   });
 });

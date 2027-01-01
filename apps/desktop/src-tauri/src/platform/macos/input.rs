@@ -3,6 +3,7 @@ use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use std::{thread, time::Duration};
 
 use super::accessibility;
+use crate::platform::PasteTextError;
 
 const KEY_A: CGKeyCode = 0;
 const KEY_C: CGKeyCode = 8;
@@ -64,16 +65,19 @@ pub(crate) fn paste_text_into_focused_field(
     text: &str,
     _keybind: Option<&str>,
     skip_clipboard_restore: bool,
-) -> Result<(), String> {
+) -> Result<(), PasteTextError> {
     if text.trim().is_empty() {
         return Ok(());
     }
 
+    // Neither path here types the text, so a failure always means the field
+    // received none of it and the caller may retry.
     match accessibility::insert_text_at_cursor(text) {
         Ok(()) => Ok(()),
         Err(err) => {
             log::warn!("Accessibility insert failed ({err}), falling back to clipboard paste");
             paste_via_clipboard(text, skip_clipboard_restore)
+                .map_err(PasteTextError::NothingDelivered)
         }
     }
 }

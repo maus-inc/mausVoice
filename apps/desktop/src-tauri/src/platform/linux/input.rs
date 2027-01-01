@@ -18,7 +18,7 @@ pub(crate) fn paste_text_into_focused_field(
     text: &str,
     keybind: Option<&str>,
     skip_clipboard_restore: bool,
-) -> Result<(), String> {
+) -> Result<(), crate::platform::PasteTextError> {
     if text.trim().is_empty() {
         return Ok(());
     }
@@ -30,10 +30,13 @@ pub(crate) fn paste_text_into_focused_field(
         target.chars().count()
     );
 
-    if super::detect::is_wayland() {
+    // Neither the Wayland nor the X11 path types the text here, so a failure
+    // always means the field received none of it and the caller may retry.
+    let result = if super::detect::is_wayland() {
         log::info!("Wayland session detected");
         super::wl::input::paste_text(target, keybind, skip_clipboard_restore)
     } else {
         super::x11::input::paste_text(target, keybind, skip_clipboard_restore)
-    }
+    };
+    result.map_err(crate::platform::PasteTextError::NothingDelivered)
 }
