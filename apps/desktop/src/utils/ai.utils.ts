@@ -615,14 +615,6 @@ const applyGenerativePreferences = (
     preferences.agentModeApiKeyId,
     null,
   );
-  draft.settings.agentMode.openclawGatewayUrl = preferenceOr(
-    preferences.openclawGatewayUrl,
-    null,
-  );
-  draft.settings.agentMode.openclawToken = preferenceOr(
-    preferences.openclawToken,
-    null,
-  );
 };
 
 const applyFeaturePreferences = (

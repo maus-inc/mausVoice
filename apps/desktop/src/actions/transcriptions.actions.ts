@@ -53,7 +53,8 @@ import {
   toSelectableDictationLanguage,
   type DictationLanguageCode,
 } from "../utils/language.utils";
-import { getSortedToneIds } from "../utils/tone.utils";
+import type { ToneSnapshot } from "../utils/dictation-style.utils";
+import { getSortedToneIds, toneSnapshot } from "../utils/tone.utils";
 import {
   getMyDictationLanguage,
   getMyEffectiveUserId,
@@ -166,7 +167,8 @@ type ProcessAudioParams = {
   samples: number[] | Float32Array;
   sampleRate: number;
   toneId?: string | null;
-  toneIsLocal?: boolean;
+  /** The style this run captured, when the stored row pinned one. */
+  capturedTone?: ToneSnapshot;
   languageCode?: string | null;
   postProcessEditFailureCount?: number | null;
 };
@@ -200,7 +202,7 @@ const processAudio = async ({
   samples,
   sampleRate,
   toneId,
-  toneIsLocal,
+  capturedTone,
   languageCode,
   postProcessEditFailureCount,
 }: ProcessAudioParams) => {
@@ -226,7 +228,7 @@ const processAudio = async ({
   const postProcessResult = await postProcessTranscript({
     rawTranscript: sanitizedTranscript,
     toneId: toneId ?? null,
-    toneIsLocal,
+    capturedTone,
     dictationLanguage,
     postProcessEditFailureCount,
   });
@@ -985,7 +987,10 @@ const performRetranscribe = async (
     // A retranscription applies the tone the person selects now, so a local
     // style must run on device even when the row was captured in API mode. A
     // local capture stays local, so a reused cloud id cannot reroute it.
-    toneIsLocal: transcription.postProcessMode === "local" ? true : undefined,
+    capturedTone:
+      transcription.postProcessMode === "local"
+        ? { ...toneSnapshot(getAppState(), toneId ?? null), kind: "local" }
+        : undefined,
     languageCode,
     postProcessEditFailureCount:
       transcription.postProcessEditFailureCount ?? null,

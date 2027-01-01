@@ -71,7 +71,12 @@ it("emits the short-window scroll and header rules", () => {
       innerRules.some(
         (rule) =>
           /--p:\s*0\s*!important/.test(rule) &&
-          /scroll-padding-bottom:\s*min\(80px,\s*50%\)/.test(rule),
+          // The inset keeps its 80px ceiling and gains the floating tip
+          // stack's published height, so a focused row also parks above a
+          // live tip card.
+          /scroll-padding-bottom:\s*calc\(min\(80px,\s*50%\)\s*\+\s*var\(--tip-stack-inset,\s*0px\)\)/.test(
+            rule,
+          ),
       ),
     ).toBe(true);
     expect(innerRules.some((rule) => /position:\s*relative/.test(rule))).toBe(

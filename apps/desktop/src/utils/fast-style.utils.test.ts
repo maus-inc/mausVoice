@@ -14,6 +14,7 @@ import {
   splitIntoChunks,
   stripEdgePunctuation,
 } from "./fast-style.utils";
+import { findProtectedSpans } from "./local-style/protected-spans.utils";
 
 /**
  * A high surrogate not followed by a low one, or a low one not preceded by a
@@ -2447,6 +2448,44 @@ describe("fast style review findings", () => {
         { start: 4, end: text.length },
       ]),
     ).toBe("- Use Acme Inc.");
+  });
+
+  it("keeps a protected term's own final stop in a note", () => {
+    // The notes renderer drops a sentence-final stop, and this one belongs to
+    // the term, so dropping it rewrote what the speaker said.
+    const text = "Use Acme Inc.";
+
+    expect(
+      applyFastStyleFormatting(text, "notes", [
+        { start: 4, end: text.length, kinds: ["dictionary"] },
+      ]),
+    ).toBe("- Use Acme Inc.");
+  });
+
+  it("keeps a protected term's own final stop in an action line", () => {
+    const text = "Ship Acme Inc.";
+
+    expect(
+      applyFastStyleFormatting(text, "notes", [
+        { start: 5, end: text.length, kinds: ["dictionary"] },
+      ]),
+    ).toBe("- [ ] Ship Acme Inc.");
+  });
+
+  it("reads an overlapping run as the quotation it contains", () => {
+    // The quoted phrase holds a file path, so the two spans overlap and merge
+    // into one run. The split decides from the kinds whether a mark ends the
+    // sentence, so a run that dropped `quoted` split inside the speaker's
+    // words.
+    const text = 'She said "fix file-7.config now." Then we ship.';
+    const out = applyFastStyleFormatting(
+      text,
+      "notes",
+      findProtectedSpans(text),
+    );
+
+    expect(out).toContain('- She said "fix file-7.config now."');
+    expect(out).toContain("- Then we ship");
   });
 
   it("keeps a protected phrase's spacing in Chat", () => {

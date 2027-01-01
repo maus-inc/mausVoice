@@ -9,11 +9,10 @@ name = "mausvoice-gtk-pill"
 path = "src/main.rs"
 
 [dependencies]
-gtk = "0.18"
-gtk-layer-shell = { version = "0.8", features = ["v0_5", "v0_6"] }
+gtk = "0.19"
 rust_pill_shared = { path = "../rust_pill_shared" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-pango = "0.18"
-pangocairo = "0.18"
+pango = "0.22"
+pangocairo = "0.22"
 
