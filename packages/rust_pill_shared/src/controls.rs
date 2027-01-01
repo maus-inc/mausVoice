@@ -30,24 +30,78 @@ const _: () = assert!(
     "CONTROL_SIZE is below the WCAG 2.5.8 target size minimum"
 );
 
-/// Fill brightness of a control at rest, and while the pointer is over it.
+/// Fill brightness of a control at rest, under the pointer, and under a press.
 ///
-/// One pair of values for both controls: they are the same class of control, so
+/// One set of values for both controls: they are the same class of control, so
 /// the pause button and the cancel button used to differ (0.52 against 0.46)
 /// for no reason a person could read. Only the glyph tells them apart.
+///
+/// Pressed is darker than rest rather than brighter than hover, because the
+/// press is the one moment the control has to look pushed in. The pair also
+/// survives a pale wallpaper, where a white wash would read as nothing.
 const CONTROL_REST: f64 = 0.52;
 const CONTROL_HOVER: f64 = 0.72;
+const CONTROL_PRESSED: f64 = 0.36;
 
-/// Fill alpha for a control, given whether the pointer is over it.
+/// How far a held control shrinks, as a fraction of its painted size.
+///
+/// The pill's own press dip gives 3% before the drag inflation takes over. The
+/// controls take twice that and no inflation follows, so the whole of the
+/// movement reads as the control giving way under a finger.
+const CONTROL_PRESS_SCALE: f64 = 0.94;
+
+/// Fill alpha for a control, given whether the pointer is over it and whether
+/// the button is down on it.
 ///
 /// Hover is feedback the control owes on every platform. Windows tracked the
 /// pointer already; Linux and macOS brightened nothing, so the same control
-/// answered the hand differently depending on the desktop.
-pub fn control_alpha(over: bool) -> f64 {
-    if over {
+/// answered the hand differently depending on the desktop. A press outranks
+/// the hover it starts from, and a press that has slid off the control paints
+/// as rest again: the gesture is no longer a press on this control.
+pub fn control_alpha(over: bool, pressed: bool) -> f64 {
+    if pressed {
+        CONTROL_PRESSED
+    } else if over {
         CONTROL_HOVER
     } else {
         CONTROL_REST
+    }
+}
+
+/// The scale a control paints at, given whether the button is down on it.
+pub fn control_press_scale(pressed: bool) -> f64 {
+    if pressed {
+        CONTROL_PRESS_SCALE
+    } else {
+        1.0
+    }
+}
+
+/// What one control paints with: its fill brightness and its scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlPaint {
+    pub alpha: f64,
+    pub scale: f64,
+}
+
+/// The paint for a control at `(x, y)`, from the pointer sample and its button.
+///
+/// The three renderers ask this one question rather than each deciding hover and
+/// press for themselves, because a control that answers the hand differently on
+/// two desktops is the defect this module exists to stop.
+pub fn control_paint(
+    pointer: Option<(f64, f64)>,
+    offset: (f64, f64),
+    x: f64,
+    y: f64,
+    size: f64,
+    pointer_down: bool,
+) -> ControlPaint {
+    let over = pointer_over_control(pointer, offset, x, y, size);
+    let pressed = over && pointer_down;
+    ControlPaint {
+        alpha: control_alpha(over, pressed),
+        scale: control_press_scale(pressed),
     }
 }
 
@@ -115,11 +169,72 @@ mod control_alpha_tests {
 
     #[test]
     fn hover_is_brighter_than_rest() {
-        let rest = control_alpha(false);
-        let hover = control_alpha(true);
-        assert_eq!(rest, CONTROL_REST);
-        assert_eq!(hover, CONTROL_HOVER);
-        assert!(hover > rest);
+        assert_eq!(control_alpha(false, false), CONTROL_REST);
+        assert_eq!(control_alpha(true, false), CONTROL_HOVER);
+        assert!(control_alpha(true, false) > control_alpha(false, false));
+    }
+
+    #[test]
+    fn a_press_darkens_past_rest_and_outranks_hover() {
+        assert_eq!(control_alpha(true, true), CONTROL_PRESSED);
+        assert!(control_alpha(true, true) < control_alpha(false, false));
+    }
+
+    #[test]
+    fn only_a_held_control_shrinks() {
+        assert_eq!(control_press_scale(false), 1.0);
+        assert!(control_press_scale(true) < 1.0);
+    }
+}
+
+#[cfg(test)]
+mod control_paint_tests {
+    use super::*;
+
+    const CONTROL: (f64, f64) = (10.0, 52.0);
+
+    fn paint(pointer: Option<(f64, f64)>, pointer_down: bool) -> ControlPaint {
+        control_paint(
+            pointer,
+            (0.0, 0.0),
+            CONTROL.0,
+            CONTROL.1,
+            CONTROL_SIZE,
+            pointer_down,
+        )
+    }
+
+    fn centre() -> Option<(f64, f64)> {
+        Some((
+            CONTROL.0 + CONTROL_SIZE / 2.0,
+            CONTROL.1 + CONTROL_SIZE / 2.0,
+        ))
+    }
+
+    #[test]
+    fn a_held_pointer_over_the_control_paints_pressed() {
+        let held = paint(centre(), true);
+        assert_eq!(held.alpha, CONTROL_PRESSED);
+        assert!(held.scale < 1.0);
+    }
+
+    #[test]
+    fn the_button_held_elsewhere_leaves_the_control_at_rest() {
+        let elsewhere = paint(Some((200.0, 10.0)), true);
+        assert_eq!(elsewhere.alpha, CONTROL_REST);
+        assert_eq!(elsewhere.scale, 1.0);
+    }
+
+    #[test]
+    fn a_pointer_over_the_control_without_the_button_paints_hover() {
+        let hovering = paint(centre(), false);
+        assert_eq!(hovering.alpha, CONTROL_HOVER);
+        assert_eq!(hovering.scale, 1.0);
+    }
+
+    #[test]
+    fn no_pointer_sample_paints_rest() {
+        assert_eq!(paint(None, false).alpha, CONTROL_REST);
     }
 }
 

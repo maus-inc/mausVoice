@@ -2156,16 +2156,16 @@ fn draw_paused(
     ctx.restore();
 }
 
-/// Fill brightness for a side control, from whether the pointer is over it.
-fn control_fill(state: &PillState, x: f64, y: f64) -> f64 {
-    let over = rust_pill_shared::controls::pointer_over_control(
+/// Fill and press scale for a side control, from the live pointer sample.
+fn control_paint(state: &PillState, x: f64, y: f64) -> rust_pill_shared::controls::ControlPaint {
+    rust_pill_shared::controls::control_paint(
         state.hover_intent.borrow().pointer(),
         state.content_offset(),
         x,
         y,
         CONTROL_SIZE,
-    );
-    rust_pill_shared::controls::control_alpha(over)
+        state.button_held.get(),
+    )
 }
 
 fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
@@ -2183,12 +2183,13 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CONTROL_SIZE);
     let pause_cx = pause_x + CONTROL_SIZE / 2.0;
     let pause_cy = pause_y + CONTROL_SIZE / 2.0;
+    let pause_paint = control_paint(state, pause_x, pause_y);
+    let pause_scale = scale * pause_paint.scale;
     ctx.save();
     ctx.translate(pause_cx, pause_cy);
-    ctx.scale(scale, scale);
+    ctx.scale(pause_scale, pause_scale);
     ctx.translate(-pause_cx, -pause_cy);
-    let pause_alpha = control_fill(state, pause_x, pause_y);
-    ctx.set_source_rgba(pause_alpha, pause_alpha, pause_alpha, t);
+    ctx.set_source_rgba(pause_paint.alpha, pause_paint.alpha, pause_paint.alpha, t);
     let pause_symbol = if phase == Phase::Paused {
         "play.circle.fill"
     } else {
@@ -2202,12 +2203,18 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         rust_pill_shared::controls::cancel_origin(pill_x, pill_y, pill_w, pill_h, CONTROL_SIZE);
     let cx = btn_x + CONTROL_SIZE / 2.0;
     let cy = btn_y + CONTROL_SIZE / 2.0;
+    let cancel_paint = control_paint(state, btn_x, btn_y);
+    let cancel_scale = scale * cancel_paint.scale;
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.scale(scale, scale);
+    ctx.scale(cancel_scale, cancel_scale);
     ctx.translate(-cx, -cy);
-    let cancel_alpha = control_fill(state, btn_x, btn_y);
-    ctx.set_source_rgba(cancel_alpha, cancel_alpha, cancel_alpha, t);
+    ctx.set_source_rgba(
+        cancel_paint.alpha,
+        cancel_paint.alpha,
+        cancel_paint.alpha,
+        t,
+    );
     ctx.draw_symbol("xmark.circle.fill", cx, cy, CONTROL_SIZE - 2.0);
     ctx.restore();
 

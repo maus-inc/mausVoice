@@ -108,6 +108,9 @@ enum DragCursorKind {
     Grab,
     /// The closed hand: the body is held, wherever the pointer happens to be.
     Grabbing,
+    /// The pointing hand: a side control is under the pointer. A button is not a
+    /// drag handle, so the body's grab hand would promise the wrong gesture.
+    Pointer,
 }
 
 impl DragCursorKind {
@@ -117,24 +120,29 @@ impl DragCursorKind {
             DragCursorKind::None => None,
             DragCursorKind::Grab => Some("grab"),
             DragCursorKind::Grabbing => Some("grabbing"),
+            DragCursorKind::Pointer => Some("pointer"),
         }
     }
 }
 
 /// Select a cursor from the unheld body offer or the held gesture's ownership.
+///
+/// A side control outranks the body: the control sits outside the pill body, and
+/// the hand that says "press me" is the pointing hand, not the grab hand. Windows
+/// has answered this from its drawn regions all along, so this keeps Linux from
+/// being the platform where a button looks like dead chrome.
 fn drag_cursor_for(
     on_body: bool,
+    on_control: bool,
     held: bool,
     held_can_drag: bool,
     draggable: bool,
 ) -> DragCursorKind {
-    if held {
-        if held_can_drag {
-            DragCursorKind::Grabbing
-        } else {
-            DragCursorKind::None
-        }
-    } else if on_body && draggable {
+    if held && held_can_drag {
+        DragCursorKind::Grabbing
+    } else if on_control {
+        DragCursorKind::Pointer
+    } else if !held && on_body && draggable {
         DragCursorKind::Grab
     } else {
         DragCursorKind::None
@@ -158,11 +166,12 @@ pub(crate) fn forget_drag_cursor() {
 fn set_drag_cursor(
     gdk_window: &gdk::Window,
     on_body: bool,
+    on_control: bool,
     held: bool,
     held_can_drag: bool,
     draggable: bool,
 ) {
-    let wanted = drag_cursor_for(on_body, held, held_can_drag, draggable);
+    let wanted = drag_cursor_for(on_body, on_control, held, held_can_drag, draggable);
     DRAG_CURSOR.with(|cache| {
         update_drag_cursor(
             cache,
@@ -217,6 +226,12 @@ pub(crate) fn refresh_drag_cursor(gdk_window: &gdk::Window, state: &PillState, m
     set_drag_cursor(
         gdk_window,
         is_on_pill_at(state, mx, my),
+        rust_pill_shared::interaction::control_under_pointer(
+            &state.click_regions.borrow(),
+            (mx, my),
+            state.content_offset(),
+        )
+        .is_some(),
         state.pointer_down.get(),
         rust_pill_shared::held_drag_cursor(
             state.dragging.get(),
@@ -234,35 +249,47 @@ mod cursor_tests {
 
     #[test]
     fn cursor_tracks_the_gesture_not_just_the_pointer_location() {
-        for on_body in [false, true] {
+        for (on_body, on_control) in [(false, false), (true, false), (false, true)] {
             assert_eq!(
-                drag_cursor_for(on_body, true, true, true),
+                drag_cursor_for(on_body, on_control, true, true, true),
                 DragCursorKind::Grabbing
             );
             assert_eq!(
-                drag_cursor_for(on_body, true, true, false),
+                drag_cursor_for(on_body, on_control, true, true, false),
                 DragCursorKind::Grabbing
-            );
-            assert_eq!(
-                drag_cursor_for(on_body, true, false, true),
-                DragCursorKind::None
-            );
-            assert_eq!(
-                drag_cursor_for(on_body, true, false, false),
-                DragCursorKind::None
             );
         }
         assert_eq!(
-            drag_cursor_for(true, false, false, true),
+            drag_cursor_for(true, false, false, false, true),
             DragCursorKind::Grab
         );
         assert_eq!(
-            drag_cursor_for(false, false, false, true),
+            drag_cursor_for(false, false, false, false, true),
             DragCursorKind::None
         );
         assert_eq!(
-            drag_cursor_for(true, false, false, false),
+            drag_cursor_for(true, false, false, false, false),
             DragCursorKind::None
+        );
+    }
+
+    #[test]
+    fn a_button_gets_the_pointing_hand_whether_or_not_it_can_drag() {
+        for held in [false, true] {
+            for draggable in [false, true] {
+                assert_eq!(
+                    drag_cursor_for(false, true, held, false, draggable),
+                    DragCursorKind::Pointer
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_drag_still_owns_the_cursor_over_a_control() {
+        assert_eq!(
+            drag_cursor_for(true, true, true, true, true),
+            DragCursorKind::Grabbing
         );
     }
 

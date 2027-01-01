@@ -56,6 +56,42 @@ pub enum ClickAction {
     },
 }
 
+/// Whether a region carries one of the two side controls.
+///
+/// The cursor asks this to put a hand over a button. Windows already answered it
+/// from the drawn regions; Linux and macOS offered the body's cursor rule only,
+/// so the same button showed the desktop's default arrow on two of the three.
+impl ClickAction {
+    pub fn is_side_control(&self) -> bool {
+        matches!(
+            self,
+            ClickAction::PauseDictation
+                | ClickAction::ResumeDictation
+                | ClickAction::CancelDictation
+        )
+    }
+}
+
+/// The topmost control under a pointer sample, if any.
+///
+/// The drawn regions are the authority: they are the rectangles the paint used,
+/// so a control that moved with the pill or grew on entrance answers from where
+/// it actually is. The point arrives in the window's space and the regions are
+/// stored in the canvas's, so the offset is applied here once.
+pub fn control_under_pointer(
+    regions: &[ClickRegion],
+    pointer: (f64, f64),
+    offset: (f64, f64),
+) -> Option<&ClickAction> {
+    let (px, py) = (pointer.0 - offset.0, pointer.1 - offset.1);
+    regions
+        .iter()
+        .rev()
+        .find(|region| region.contains(px, py))
+        .map(|region| &region.action)
+        .filter(|action| action.is_side_control())
+}
+
 /// One rectangular control, in window pixels.
 #[derive(Debug, Clone)]
 pub struct ClickRegion {

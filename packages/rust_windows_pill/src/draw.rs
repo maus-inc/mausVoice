@@ -2351,13 +2351,20 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CONTROL_SIZE);
     let pause_cx = pause_x + CONTROL_SIZE / 2.0;
     let pause_cy = pause_y + CONTROL_SIZE / 2.0;
-    let pause_hovered = is_mouse_over(state, pause_x, pause_y, CONTROL_SIZE, CONTROL_SIZE);
-    let pause_brightness = rust_pill_shared::controls::control_alpha(pause_hovered);
+    let pause_paint = rust_pill_shared::controls::control_paint(
+        Some((state.mouse_x.get(), state.mouse_y.get())),
+        (0.0, 0.0),
+        pause_x,
+        pause_y,
+        CONTROL_SIZE,
+        state.pointer_down.get(),
+    );
+    let pause_r = r * pause_paint.scale;
     gfx.fill_circle(
         pause_cx,
         pause_cy,
-        r,
-        [pause_brightness, pause_brightness, pause_brightness, t],
+        pause_r,
+        [pause_paint.alpha, pause_paint.alpha, pause_paint.alpha, t],
     );
 
     if phase == Phase::Paused {
@@ -2418,13 +2425,24 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
         rust_pill_shared::controls::cancel_origin(pill_x, pill_y, pill_w, pill_h, CONTROL_SIZE);
     let cx = btn_x + CONTROL_SIZE / 2.0;
     let cy = btn_y + CONTROL_SIZE / 2.0;
-    let cancel_hovered = is_mouse_over(state, btn_x, btn_y, CONTROL_SIZE, CONTROL_SIZE);
-    let cancel_brightness = rust_pill_shared::controls::control_alpha(cancel_hovered);
+    let cancel_paint = rust_pill_shared::controls::control_paint(
+        Some((state.mouse_x.get(), state.mouse_y.get())),
+        (0.0, 0.0),
+        btn_x,
+        btn_y,
+        CONTROL_SIZE,
+        state.pointer_down.get(),
+    );
     gfx.fill_circle(
         cx,
         cy,
-        r,
-        [cancel_brightness, cancel_brightness, cancel_brightness, t],
+        r * cancel_paint.scale,
+        [
+            cancel_paint.alpha,
+            cancel_paint.alpha,
+            cancel_paint.alpha,
+            t,
+        ],
     );
     let s = 3.0 * scale;
     gfx.draw_line(cx - s, cy - s, cx + s, cy + s, [1.0, 1.0, 1.0, t], 1.8);

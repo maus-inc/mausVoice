@@ -698,6 +698,8 @@ unsafe fn on_wm_lbuttondown(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             state.drag_cancelled.set(false);
             state.press_began_on_body.set(false);
             state.press_arm.set(rust_pill_shared::PressArm::NotOnBody);
+            // Before the body test, so a press on a side control reaches the paint.
+            state.button_held.set(true);
             // A fresh press supersedes a release decision left by a gesture whose
             // button-up was lost. Controls need this reset as much as the body.
             state.release_decided.set(false);
@@ -790,6 +792,7 @@ unsafe fn on_wm_lbuttonup(hwnd: HWND, lparam: LPARAM) -> LRESULT {
             // polls `GetAsyncKeyState`, so it can clear that flag after the button
             // came up but before this message is dispatched -- and a release that
             // reads as "not a body press" skips the slop test.
+            state.button_held.set(false);
             let began_on_body = state.press_began_on_body.get();
             state.press_began_on_body.set(false);
             // Both ends of the gesture in *screen* space. `lparam` is client space,
@@ -2985,6 +2988,7 @@ fn initial_state(
         drag_label_t: Cell::new(0.0),
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
+        button_held: Cell::new(false),
         press_began_on_body: Cell::new(false),
         release_was_dragging: Cell::new(false),
         release_decided: Cell::new(false),
@@ -4422,6 +4426,7 @@ fn cancel_drag_gesture(hwnd: HWND, state: &PillState) {
     state.long_press_active.set(false);
     state.long_press_elapsed.set(0.0);
     state.pointer_down.set(false);
+    state.button_held.set(false);
     // Consume a later button-up from the cancelled press without clicking.
     state.drag_cancelled.set(true);
     let _ = end_drag(hwnd, state, false);
@@ -4772,6 +4777,7 @@ fn tick_drag_release_fallback(hwnd: HWND, state: &PillState) {
     state.long_press_elapsed.set(0.0);
     refuse_lost_drag_offer(state);
     state.pointer_down.set(false);
+    state.button_held.set(false);
     let _ = end_drag(hwnd, state, true);
     // Recompute hover against the real cursor position, so a gesture that ended
     // without a release event does not leave the pill pinned expanded.

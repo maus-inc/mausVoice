@@ -2647,16 +2647,16 @@ fn painted_hit_rect(x: f64, y: f64, size: f64, scale: f64) -> (f64, f64, f64, f6
     (x + inset, y + inset, side, side)
 }
 
-/// Fill brightness for a side control, from whether the pointer is over it.
-fn control_fill(state: &PillState, x: f64, y: f64) -> f64 {
-    let over = rust_pill_shared::controls::pointer_over_control(
+/// Fill and press scale for a side control, from the live pointer sample.
+fn control_paint(state: &PillState, x: f64, y: f64) -> rust_pill_shared::controls::ControlPaint {
+    rust_pill_shared::controls::control_paint(
         state.hover_intent.borrow().pointer(),
         state.content_offset(),
         x,
         y,
         CONTROL_SIZE,
-    );
-    rust_pill_shared::controls::control_alpha(over)
+        state.button_held.get(),
+    )
 }
 
 fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) {
@@ -2672,7 +2672,8 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     let cx = btn_x + CONTROL_SIZE / 2.0;
     let cy = btn_y + CONTROL_SIZE / 2.0;
 
-    let scale = 0.5 + 0.5 * t;
+    let paint = control_paint(state, btn_x, btn_y);
+    let scale = (0.5 + 0.5 * t) * paint.scale;
     cr.save().ok();
     cr.translate(cx, cy);
     cr.scale(scale, scale);
@@ -2682,8 +2683,7 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
     // The controls sit outside the capsule, so their backdrop is the desktop,
     // which can be light. A grey fill keeps the disc and its white glyph apart
     // on any wallpaper; white at an alpha would vanish on a pale one.
-    let fill = control_fill(state, btn_x, btn_y);
-    cr.set_source_rgba(fill, fill, fill, t);
+    cr.set_source_rgba(paint.alpha, paint.alpha, paint.alpha, t);
     let _ = cr.fill();
 
     let s = 3.5;
@@ -2720,8 +2720,8 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
     let pause_cx = pause_x + CONTROL_SIZE / 2.0;
     let pause_cy = pause_y + CONTROL_SIZE / 2.0;
 
-    let scale = 0.5 + 0.5 * t;
-    let r = (CONTROL_SIZE / 2.0) * scale;
+    let paint = control_paint(state, pause_x, pause_y);
+    let scale = (0.5 + 0.5 * t) * paint.scale;
     let paused = state.phase.get() == Phase::Paused;
 
     cr.save().ok();
@@ -2729,9 +2729,8 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
     cr.scale(scale, scale);
     cr.translate(-pause_cx, -pause_cy);
 
-    cr.arc(pause_cx, pause_cy, r, 0.0, TAU);
-    let fill = control_fill(state, pause_x, pause_y);
-    cr.set_source_rgba(fill, fill, fill, t);
+    cr.arc(pause_cx, pause_cy, CONTROL_SIZE / 2.0, 0.0, TAU);
+    cr.set_source_rgba(paint.alpha, paint.alpha, paint.alpha, t);
     let _ = cr.fill();
 
     cr.set_source_rgba(1.0, 1.0, 1.0, t);

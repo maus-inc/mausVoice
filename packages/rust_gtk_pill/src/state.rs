@@ -154,6 +154,13 @@ pub(crate) struct PillState {
     // `dragging` arms, so neither flag alone can answer "is the button still
     // down?" — which is what hover needs to stay pinned.
     pub(crate) pointer_down: Cell<bool>,
+    /// True while any button is held, on the body or on a side control.
+    ///
+    /// `pointer_down` is a body-press latch: `begin_press` sets it only after the
+    /// body hit test passes, so a press on Pause or Cancel leaves it false and
+    /// the paint cannot tell a held control from a resting one. This is the raw
+    /// answer the control paint reads.
+    pub(crate) button_held: Cell<bool>,
     /// Whether the press that is ending began on the pill body.
     ///
     /// `pointer_down` cannot answer this at release time. The missed-release backstop

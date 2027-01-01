@@ -1138,6 +1138,10 @@ fn begin_press(
     // discarded. Windows and macOS clear theirs in `on_wm_lbuttondown` and `mouse_down`
     // for the same reason; this is the third platform of that fix, not a new one.
     clear_press_latches(state);
+    // Set before the body test, so a press on a side control reaches the paint.
+    // `pointer_down` below is a body-press latch and stays false for a control,
+    // which is why the controls could never show a pressed state.
+    state.button_held.set(true);
     if state.is_typing() {
         if backend == Backend::X11 {
             x11::force_keyboard_focus(window);
@@ -1473,6 +1477,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
         drag_label_t: Cell::new(0.0),
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
+        button_held: Cell::new(false),
         press_began_on_body: Cell::new(false),
         release_began_on_body: Cell::new(false),
         release_was_dragging: Cell::new(false),
@@ -2202,6 +2207,9 @@ fn snapshot_release_gesture(state: &PillState) -> ReleaseGesture {
 /// missed release caught by the frame-tick backstop does not strand the pill
 /// at its old position.
 fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
+    // Every release path runs through here, including the missed-release
+    // backstop, so the controls drop their pressed state with the gesture.
+    state.button_held.set(false);
     // Snapshot the gesture before anything clears it. The backstop can reach this
     // between the X server handling the release and GDK dispatching it, so the
     // latch has to be read here, at the top, and not after the reset block below

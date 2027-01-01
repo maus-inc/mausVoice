@@ -626,6 +626,8 @@ extern "C" fn mouse_down(_this: &Object, _sel: Sel, event: id) {
             let loc: NSPoint = msg_send![event, locationInWindow];
             let view_loc = convert_point_to_view(_this as *const _ as *mut _, loc);
             ctx.state.drag_cancelled.set(false);
+            // Before the body test, so a press on a side control reaches the paint.
+            ctx.state.button_held.set(true);
             // Every per-gesture latch is reset here, not just the ones this branch
             // sets. A body press whose `mouseUp:` never arrived leaves
             // `press_began_on_body` standing, and the next press on a control would
@@ -812,13 +814,21 @@ unsafe fn set_drag_cursor(state: &PillState, x: f64, y: f64) {
         state.press_arm.get(),
         drag_available(state),
     );
-    let cursor: id = if state.pointer_down.get() {
-        if held_can_drag {
-            msg_send![class!(NSCursor), closedHandCursor]
-        } else {
-            msg_send![class!(NSCursor), arrowCursor]
-        }
-    } else if on_body && draggable {
+    // A side control outranks the body, and a held control keeps the pointing
+    // hand: the press is a button press whether or not the drag can arm. GTK
+    // applies the same order, and Windows reaches it through its drawn regions.
+    let on_control = rust_pill_shared::interaction::control_under_pointer(
+        &state.click_regions.borrow(),
+        (x, y),
+        state.content_offset(),
+    )
+    .is_some();
+    let held = state.pointer_down.get();
+    let cursor: id = if held && held_can_drag {
+        msg_send![class!(NSCursor), closedHandCursor]
+    } else if on_control {
+        msg_send![class!(NSCursor), pointingHandCursor]
+    } else if !held && on_body && draggable {
         msg_send![class!(NSCursor), openHandCursor]
     } else {
         msg_send![class!(NSCursor), arrowCursor]
@@ -935,6 +945,7 @@ extern "C" fn mouse_exited(_this: &Object, _sel: Sel, _event: id) {
 
 extern "C" fn mouse_up(_this: &Object, _sel: Sel, event: id) {
     with_ctx(|ctx| {
+        ctx.state.button_held.set(false);
         // Whether we were dragging. The backstop can end the gesture before this event
         // is dispatched, and then the live flag is already false -- a hold that armed a
         // drag and released without travelling would read as a stationary click and
@@ -4413,6 +4424,7 @@ unsafe fn setup(
         drag_label_t: Cell::new(0.0),
         drag_label_velocity: Cell::new(0.0),
         pointer_down: Cell::new(false),
+        button_held: Cell::new(false),
         press_began_on_body: Cell::new(false),
         release_was_dragging: Cell::new(false),
         release_decided: Cell::new(false),
