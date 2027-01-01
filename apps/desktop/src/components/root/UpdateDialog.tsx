@@ -31,17 +31,15 @@ import { formatMediumDateTime, formatSize } from "../../utils/format.utils";
 import { ChangelogDialog } from "./ChangelogDialog";
 
 /**
- * An offer the person has not answered yet.
+ * Whether the app will restart on its own once the transfer lands.
  *
- * `error` only counts while a version is still held: a failed check leaves
- * nothing to install, and the headline must not claim otherwise.
+ * A failure or an unaccepted offer restarts nothing, so the sentence that
+ * promises a restart is tied to the phases where one is actually coming.
  */
-const isOfferUnanswered = (
-  status: UpdaterStatus,
-  hasOfferedVersion: boolean,
-): boolean =>
-  status === "available" ||
-  ((status === "cancelled" || status === "error") && hasOfferedVersion);
+const restartsWhenFinished = (status: UpdaterStatus): boolean =>
+  status === "downloading" ||
+  status === "awaitingInstall" ||
+  status === "installing";
 
 const getDownloadPercent = (
   downloadProgress: number | null | undefined,
@@ -330,14 +328,28 @@ export const UpdateDialog = () => {
         defaultMessage: "A mausVoice update",
       });
 
-  const headline = isOfferUnanswered(status, availableVersion !== null) ? (
-    <FormattedMessage
-      defaultMessage="{label} is ready to install."
-      values={{ label: versionLabel }}
-    />
-  ) : (
-    versionLabel
-  );
+  // The headline names what the dialog is about in this phase. A failed
+  // transfer keeps the version it concerns but must not claim the package is
+  // ready: the alert below carries the reason, and the retry is the next step.
+  const headline = (() => {
+    if (status === "awaitingInstall" || status === "installing") {
+      return (
+        <FormattedMessage
+          defaultMessage="{label} is ready to install."
+          values={{ label: versionLabel }}
+        />
+      );
+    }
+    if (status === "available" || status === "cancelled") {
+      return (
+        <FormattedMessage
+          defaultMessage="{label} is available."
+          values={{ label: versionLabel }}
+        />
+      );
+    }
+    return versionLabel;
+  })();
 
   const title = (() => {
     switch (status) {
@@ -351,6 +363,8 @@ export const UpdateDialog = () => {
         ) : (
           <FormattedMessage defaultMessage="Install in progress" />
         );
+      case "error":
+        return <FormattedMessage defaultMessage="Update failed" />;
       default:
         return <FormattedMessage defaultMessage="Update available" />;
     }
@@ -376,13 +390,21 @@ export const UpdateDialog = () => {
       defaultMessage: "Unknown",
     });
 
-  const currentVersionDescription = intl.formatMessage(
-    {
-      defaultMessage:
-        "You're currently on version {version}. The app will restart after the update finishes.",
-    },
-    { version: currentVersionLabel },
-  );
+  // Both sentences are written as separate literal calls so the extractor can
+  // see each one; a defaultMessage chosen inside a ternary never reaches the
+  // catalogs and ships as a missing message.
+  const currentVersionDescription = restartsWhenFinished(status)
+    ? intl.formatMessage(
+        {
+          defaultMessage:
+            "You're currently on version {version}. The app will restart after the update finishes.",
+        },
+        { version: currentVersionLabel },
+      )
+    : intl.formatMessage(
+        { defaultMessage: "You're currently on version {version}." },
+        { version: currentVersionLabel },
+      );
 
   const handleClose = useCallback(() => {
     closeUpdateDialog();

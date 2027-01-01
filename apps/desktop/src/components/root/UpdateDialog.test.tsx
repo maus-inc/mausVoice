@@ -190,6 +190,27 @@ describe("update dialog lifecycle", () => {
     expect(button("Later")).not.toBeNull();
   });
 
+  it("does not claim a failed transfer is ready or will restart the app", async () => {
+    await openWith({
+      status: "error",
+      errorMessage: "signature verification failed",
+    });
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Update failed");
+    expect(text).not.toContain("ready to install");
+    expect(text).not.toContain("will restart");
+    expect(text).toContain("You're currently on version 0.1.6.");
+  });
+
+  it("names an untouched offer as available rather than ready", async () => {
+    await openWith({ status: "available" });
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("mausVoice 0.1.7 is available.");
+    expect(text).not.toContain("will restart");
+  });
+
   it("offers Download & Install for an untouched offer and Later to snooze it", async () => {
     await openWith({ status: "available" });
 
