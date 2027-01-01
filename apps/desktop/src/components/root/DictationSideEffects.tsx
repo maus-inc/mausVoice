@@ -2728,16 +2728,16 @@ export const DictationSideEffects = () => {
       idleWasHeld,
       teardownOwnsIdle,
     });
+    const idleOutcome = shouldPublish
+      ? "idle-follows"
+      : "idle-follows-teardown";
     lifecycleLogRef.current.record(
       "stop-gate-released",
-      !idleWasHeld
-        ? "no-idle-pending"
-        : shouldPublish
-          ? "idle-follows"
-          : "idle-follows-teardown",
+      idleWasHeld ? idleOutcome : "no-idle-pending",
     );
     setIsStopping(false);
-    if (shouldPublish) publishIdle();
+    if (shouldPublish)
+      logOnRejection(publishIdle(), "Publishing idle after a stop");
   }, [publishIdle]);
 
   /**
@@ -3349,7 +3349,10 @@ export const DictationSideEffects = () => {
       // delivery keeps the style saved even when delivery fails. The write is
       // ordered by choiceVersion and never rejects, so a newer selection is not
       // overwritten and a failure is logged inside saveManualStyleForApp.
-      saveTakeStyleForApp(take, appTarget);
+      logOnRejection(
+        saveTakeStyleForApp(take, appTarget),
+        "Saving the take style for the app",
+      );
 
       // Manual mode: ONE style applies to the whole utterance and the LATEST
       // selection while recording wins. The stop snapshot (captured before the

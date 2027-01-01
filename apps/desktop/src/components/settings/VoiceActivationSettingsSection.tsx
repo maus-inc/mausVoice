@@ -244,7 +244,10 @@ const CancelModelDownloadButton = () => (
     size="small"
     color="inherit"
     onClick={() => {
-      cancelVoiceActivationModelDownload();
+      logOnRejection(
+        cancelVoiceActivationModelDownload(),
+        "Cancelling the model download",
+      );
     }}
   >
     <FormattedMessage defaultMessage="Cancel" />
@@ -418,16 +421,13 @@ const TransferAnnouncement = ({
 }) => {
   const intl = useIntl();
   const running = TRANSFER_RUNNING_PHASES.has(phase);
+  const runningLabel = verifying
+    ? { defaultMessage: "Verifying the speech model..." }
+    : { defaultMessage: "Downloading the speech model..." };
   return (
     <Box data-voice-activation-transfer-status>
       <Box role="status" sx={visuallyHidden}>
-        {running
-          ? intl.formatMessage(
-              verifying
-                ? { defaultMessage: "Verifying the speech model..." }
-                : { defaultMessage: "Downloading the speech model..." },
-            )
-          : ""}
+        {running ? intl.formatMessage(runningLabel) : ""}
       </Box>
     </Box>
   );
