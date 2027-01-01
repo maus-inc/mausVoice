@@ -1081,8 +1081,9 @@ describe("setVoiceActivationPhrases", () => {
     // The updater receives the live preferences; a rejected edit returns false
     // from it and must leave them untouched.
     const prefs: Record<string, unknown> = { ...enabledPrefs };
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await setVoiceActivationPhrases("computer", "computer please");
@@ -1138,8 +1139,9 @@ describe("setVoiceActivationEnabled turning off", () => {
         ? Promise.resolve()
         : Promise.reject(new Error("the worker did not confirm the stop"));
     });
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await expect(setVoiceActivationEnabled(false)).resolves.toBe(false);
@@ -1156,8 +1158,9 @@ describe("setVoiceActivationEnabled turning off", () => {
     const prefs: Record<string, unknown> = { ...enabledPrefs };
     setPrefs(prefs);
     mocks.invoke.mockImplementation(() => Promise.resolve());
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
@@ -1179,8 +1182,9 @@ describe("setVoiceActivationEnabled turning off", () => {
         ? Promise.reject(new Error("the microphone is busy"))
         : Promise.resolve(),
     );
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await expect(setVoiceActivationEnabled(false)).rejects.toThrow(
@@ -1204,8 +1208,9 @@ describe("setVoiceActivationEnabled turning off", () => {
     });
     mocks.invoke.mockImplementation(() => Promise.resolve());
     mocks.cancelModelDownload.mockRejectedValueOnce(new Error("ipc down"));
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
@@ -1227,8 +1232,9 @@ describe("setVoiceActivationEnabled turning off", () => {
       },
     });
     mocks.invoke.mockImplementation(() => Promise.resolve());
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
@@ -1246,8 +1252,9 @@ describe("setVoiceActivationEnabled turning off", () => {
       },
     });
     mocks.invoke.mockImplementation(() => Promise.resolve());
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);
@@ -1371,7 +1378,9 @@ describe("downloadVoiceActivationModel", () => {
     expect(ok).toBe(false);
     const runtime = getAppState().voiceActivationRuntime;
     expect(runtime.modelPhase).toBe("failed");
-    expect(runtime.modelError).toContain("could not be downloaded");
+    expect(runtime.modelError).toBe(
+      "The speech model could not be downloaded.",
+    );
   });
 
   it("reports cancelled when the transfer returns null", async () => {
@@ -1480,8 +1489,9 @@ describe("downloadVoiceActivationModel", () => {
     });
     mocks.invoke.mockImplementation(() => Promise.resolve());
     mocks.hasOtherDownloadConsumer.mockReturnValueOnce(true);
-    vi.mocked(updateUserPreferences).mockImplementation(async (update) => {
+    vi.mocked(updateUserPreferences).mockImplementation((update) => {
       update(prefs as never);
+      return Promise.resolve();
     });
 
     await expect(setVoiceActivationEnabled(false)).resolves.toBe(true);

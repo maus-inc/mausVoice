@@ -109,7 +109,8 @@ headless Chromium render at 1x and 2x, with the 40px cell and the `#C42B1C`
 light and `#A20905` dark hover fills, shows the cross painting 11.4px, which is
 0.285 of the 40px cell and inside the approved 0.21 to 0.38 band recorded
 above. The 2px stroke paints 0.05 of the bar height, also inside the band, and
-stays sharp at 2x because every edge is a whole CSS pixel. `CaptionGlyphs.test`
+uses whole-pixel path endpoints, so the straight runs stay sharp at 2x; the
+diagonal stroke boundaries are fractional and the renderer antialiases them. `CaptionGlyphs.test`
 still asserts the whole-pixel edges, the centred cluster, and that the cross
 stays inside the maximize outline.
 

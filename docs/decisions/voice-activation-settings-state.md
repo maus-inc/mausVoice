@@ -43,8 +43,10 @@ then had to ask whether focus had already been lost, so two components owned one
 transition.
 
 The card now holds an `actionRef` and runs the recovery inside the transition
-effect it already had, before it renders the alert. That removes the extra state
-and the extra render, and the recovery condition reads from the transition
-instead of a copied flag. `useVoiceActivationModelMissing` reads `modelPhase`
+effect it already had. That effect runs after the alert has rendered and
+committed, so the button it focuses exists. It removes the extra state and the
+extra render, and the recovery condition reads from the transition instead of a
+copied flag. When the transfer succeeds the whole card unmounts, so the
+recovery falls back to the enable switch. `useVoiceActivationModelMissing` reads `modelPhase`
 from the store for the same reason: `enabling` is per mount, so a remount during
 a download would otherwise prompt for a model that is already arriving.

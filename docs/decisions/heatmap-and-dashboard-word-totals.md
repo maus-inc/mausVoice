@@ -39,8 +39,11 @@ This is applied where the dashboard reads the profile, in `user_get_one`, throug
 
 ## Consequences
 
-- A day's heatmap count can no longer exceed the lifetime or month total. The
-  reported 114 against 128 becomes 128 against 128.
+- A heatmap day can no longer exceed the lifetime total, and a day in the
+  current month can no longer exceed the current-month total. A day from an
+  earlier month is bounded by the lifetime total alone, because the
+  current-month total does not cover it. The reported 114 against 128 becomes
+  128 against 128.
 - Pre-ledger history already in the profile counter is preserved, because the
   rule takes the maximum rather than summing.
 - The stored counters are unchanged; the floor is a read-time display rule. A

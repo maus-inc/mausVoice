@@ -794,6 +794,9 @@ mod injection_tests {
             Err(PasteFailure::Clipboard(_)) => panic!("expected an injection failure"),
             Ok(()) => panic!("expected an injection failure"),
         };
-        assert!(message.contains("right-click"), "{message}");
+        assert_eq!(
+            message, "the right-click paste was not delivered to the focused window",
+            "the failure names the gesture the console branch actually sent"
+        );
     }
 }

@@ -13,8 +13,22 @@ The feature is off by default. Turn it on in **Settings → Dictation → Voice 
 
 - The microphone stays active while voice activation is on. The Voice activation card shows whether it is listening.
 - Recognition runs through a local speech model in the transcription sidecar. It does not use an API provider.
-- The first enable downloads the SenseVoice model, about 226 MB, plus a small voice activity model. While it downloads, the toggle row reads "Preparing the local speech model. The first run downloads about 226 MB." There is no percentage.
+- The first enable downloads the SenseVoice model, about 226 MB, plus a small voice activity model. While it downloads, the toggle row reads "Preparing the local speech model. The first run downloads about 226 MB." The download card below it shows the transfer. See [The model download](#the-model-download).
 - The phrases are personal. Choose phrases you do not say in normal speech.
+
+## The model download
+
+The download card under the toggle reports each transfer.
+
+- A running transfer shows a percentage when the sidecar reports one, and an indeterminate bar when it does not. When the bytes arrive, the card reads **Verifying the speech model...** while it checks the file.
+- **Cancel** stops the transfer and leaves the card reading that it was cancelled, with a **Download** button to start again.
+- The card offers no **Pause** action. When the sidecar reports the transfer paused, which happens when another feature pauses the shared job, the card says so and offers **Resume**.
+- A transfer that fails, including a file that fails validation, shows the reason with a **Retry** button.
+- If the app cannot stop a transfer, the card says the download could not be cancelled and keeps showing its progress and **Cancel** button. The transfer is still running at that point.
+- The card follows the transfer when you leave Settings and come back, because the state lives outside the dialog.
+- Another feature can need the same model. If local dictation is installing it when you turn voice activation off, the transfer keeps running and the card closes, because cancelling would stop that install too.
+
+Keyboard focus moves to the next control when the transfer stops: **Retry** or **Download** on a stopped transfer, and the **Hands-free voice activation** switch when the download succeeds and the card closes.
 
 ## Set the phrases
 

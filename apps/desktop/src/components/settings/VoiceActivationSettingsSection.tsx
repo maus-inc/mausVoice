@@ -395,6 +395,14 @@ const DownloadPhaseAlert = ({
  * Settings. Progress is determinate only when the sidecar reports a real
  * fraction; a null progress is shown indeterminate rather than invented.
  */
+/** The bar's percentage, clamped to the fraction the sidecar reported. */
+const modelProgressPercent = (
+  download: { progress: number | null } | null,
+): number | null =>
+  typeof download?.progress === "number"
+    ? Math.round(Math.min(1, Math.max(0, download.progress)) * 100)
+    : null;
+
 const ModelDownloadStatus = ({
   canEnable,
   onDownload,
@@ -432,10 +440,7 @@ const ModelDownloadStatus = ({
 
   if (phase === "idle" || phase === "ready") return null;
 
-  const progress =
-    typeof download?.progress === "number"
-      ? Math.round(Math.min(1, Math.max(0, download.progress)) * 100)
-      : null;
+  const progress = modelProgressPercent(download);
 
   if (phase === "downloading" || phase === "verifying") {
     return <DownloadProgressStatus phase={phase} progress={progress} />;
@@ -2025,8 +2030,11 @@ const applyEnableChange = (
   // Clear a terminal phase from an earlier attempt so a failure of this attempt
   // is reported instead of being hidden behind the old cancellation message.
   if (next) clearVoiceActivationModelOutcome();
-  const reportFailure = (cause?: unknown) => {
-    if (next) return setEnableError(true);
+  const reportFailure = (cause?: unknown): void => {
+    if (next) {
+      setEnableError(true);
+      return;
+    }
     setDisableError(isStoppedNotSaved(cause) ? "save-failed" : "stop-failed");
   };
   return setVoiceActivationEnabled(next)

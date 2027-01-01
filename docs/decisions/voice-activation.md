@@ -526,10 +526,13 @@ lost the progress and the ability to retry the cancel while the transfer kept
 writing to disk.
 
 The phase is now `cancel-failed`. `TRANSFER_RUNNING_PHASES` in
-`VoiceActivationSettingsSection.tsx` includes it, so the progress bar and the
-Cancel button stay mounted, the warning says the cancel failed and the transfer
-is still running, and `useVoiceActivationModelMissing` stays suppressed. The
-next progress event returns the phase to `downloading`.
+`apps/desktop/src/state/voice-activation.state.ts` includes it, so the progress
+bar and the Cancel button stay mounted, the warning says the cancel failed and
+the transfer is still running, and `useVoiceActivationModelMissing` stays
+suppressed. The next ordinary progress event returns the phase to `downloading`,
+and a completed event advances it to `verifying`. The card derives which of the
+two to show from the retained snapshot, so a transfer whose bytes already
+arrived keeps reading as verification.
 `clearVoiceActivationModelOutcome` leaves the phase alone on purpose, because
 clearing it would hide a running transfer.
 

@@ -25,26 +25,30 @@ const storeBridge = vi.hoisted(() => ({
 
 vi.mock("../../actions/voice-activation.actions", () => ({
   clearVoiceActivationModelOutcome: vi.fn(),
-  clearVoiceActivationSamples: vi.fn(async () => {}),
-  deleteVoiceActivationSample: vi.fn(async () => {}),
-  getVoiceActivationModelStatus: vi.fn(async () => ({
-    downloaded: true,
-    valid: true,
-  })),
+  clearVoiceActivationSamples: vi.fn(() => Promise.resolve()),
+  deleteVoiceActivationSample: vi.fn(() => Promise.resolve()),
+  getVoiceActivationModelStatus: vi.fn(() =>
+    Promise.resolve({
+      downloaded: true,
+      valid: true,
+    }),
+  ),
   getVoiceActivationStatus: vi.fn(async () => "Armed"),
   loadVoiceActivationSampleAudio: vi.fn(async () => ""),
-  stageVoiceActivationSample: vi.fn(async () => ({
-    recorded: { id: null, heard: "" },
-    phrase: "",
-  })),
+  stageVoiceActivationSample: vi.fn(() =>
+    Promise.resolve({
+      recorded: { id: null, heard: "" },
+      phrase: "",
+    }),
+  ),
   commitVoiceActivationSample: vi.fn(async () => true),
-  discardVoiceActivationSample: vi.fn(async () => {}),
+  discardVoiceActivationSample: vi.fn(() => Promise.resolve()),
   downloadVoiceActivationModel: vi.fn(async () => true),
-  cancelVoiceActivationModelDownload: vi.fn(async () => {}),
-  replaceVoiceActivationSample: vi.fn(async () => {}),
-  resetVoiceActivationPhrases: vi.fn(async () => {}),
-  retagVoiceActivationSamples: vi.fn(async () => {}),
-  setVoiceActivationAudibleFeedback: vi.fn(async () => {}),
+  cancelVoiceActivationModelDownload: vi.fn(() => Promise.resolve()),
+  replaceVoiceActivationSample: vi.fn(() => Promise.resolve()),
+  resetVoiceActivationPhrases: vi.fn(() => Promise.resolve()),
+  retagVoiceActivationSamples: vi.fn(() => Promise.resolve()),
+  setVoiceActivationAudibleFeedback: vi.fn(() => Promise.resolve()),
   setVoiceActivationDisableFailure: vi.fn((failure: string | null) => {
     storeBridge.setAppState?.(
       (state: { voiceActivationRuntime: Record<string, unknown> }) => ({
@@ -56,16 +60,18 @@ vi.mock("../../actions/voice-activation.actions", () => ({
     );
   }),
   setVoiceActivationEnabled: vi.fn(async () => true),
-  setVoiceActivationPhrases: vi.fn(async () => {}),
-  setVoiceActivationRetainSamples: vi.fn(async () => {}),
-  setVoiceActivationSensitivity: vi.fn(async () => {}),
-  setVoiceActivationVisualFeedback: vi.fn(async () => {}),
+  setVoiceActivationPhrases: vi.fn(() => Promise.resolve()),
+  setVoiceActivationRetainSamples: vi.fn(() => Promise.resolve()),
+  setVoiceActivationSensitivity: vi.fn(() => Promise.resolve()),
+  setVoiceActivationVisualFeedback: vi.fn(() => Promise.resolve()),
   RESTART_FAILED_FLAG: "voiceActivationRestartFailed",
   VOICE_ACTIVATION_STOPPED_FLAG: "voiceActivationStoppedNotSaved",
-  testVoiceActivationPhrase: vi.fn(async () => ({
-    detected: true,
-    heard: "hey maus",
-  })),
+  testVoiceActivationPhrase: vi.fn(() =>
+    Promise.resolve({
+      detected: true,
+      heard: "hey maus",
+    }),
+  ),
   undoVoiceActivationSampleDeletes: vi.fn(async () => true),
 }));
 
