@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use gtk::gdk;
 use gtk::glib::{self, ControlFlow};
 use gtk::prelude::*;
-use gtk_layer_shell::LayerShell;
 pub(crate) use rust_pill_shared::clock::monotonic_now as drag_clock_now;
 use rust_pill_shared::flash_banner::CelebrationHost;
 use rust_pill_shared::flash_banner::FlashHost;
@@ -16,7 +15,7 @@ use rust_pill_shared::restore::ParkedWindow;
 use crate::constants::*;
 use crate::ipc::{self, InMessage, OutMessage, Phase, Rect, ResetStrategy, Visibility};
 use crate::state::{PillState, WindowMode};
-use crate::{draw, input, x11};
+use crate::{draw, input, layer_shell, x11};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Backend {
@@ -578,7 +577,7 @@ fn frame_tick(
         entry_tick.show();
         match backend_tick {
             Backend::LayerShell => {
-                win_tick.set_keyboard_mode(gtk_layer_shell::KeyboardMode::OnDemand);
+                layer_shell::set_keyboard_mode(win_tick, layer_shell::KeyboardMode::OnDemand);
                 glib::idle_add_local_once({
                     let e = entry_tick.clone();
                     move || {
@@ -614,7 +613,7 @@ fn frame_tick(
         entry_tick.hide();
         match backend_tick {
             Backend::LayerShell => {
-                win_tick.set_keyboard_mode(gtk_layer_shell::KeyboardMode::None);
+                layer_shell::set_keyboard_mode(win_tick, layer_shell::KeyboardMode::None);
             }
             _ => {
                 win_tick.set_accept_focus(false);
@@ -1136,7 +1135,7 @@ fn initial_state(backend: Backend, restored_position: Option<ParkedWindow>) -> R
 
 /// Which windowing protocol the pill has to speak.
 fn detect_backend() -> Backend {
-    if gtk_layer_shell::is_supported() {
+    if layer_shell::is_supported() {
         return Backend::LayerShell;
     }
     let display = gdk::Display::default().expect("display");
@@ -1182,13 +1181,13 @@ fn build_pill_window(
 
     match backend {
         Backend::LayerShell => {
-            window.init_layer_shell();
-            window.set_layer(gtk_layer_shell::Layer::Overlay);
-            window.set_anchor(gtk_layer_shell::Edge::Bottom, true);
-            window.set_layer_shell_margin(gtk_layer_shell::Edge::Bottom, MARGIN_BOTTOM);
-            window.set_keyboard_mode(gtk_layer_shell::KeyboardMode::None);
-            window.set_exclusive_zone(0);
-            window.set_namespace("mausvoice-pill");
+            layer_shell::init_layer_shell(&window);
+            layer_shell::set_layer(&window, layer_shell::Layer::Overlay);
+            layer_shell::set_anchor(&window, layer_shell::Edge::Bottom, true);
+            layer_shell::set_margin(&window, layer_shell::Edge::Bottom, MARGIN_BOTTOM);
+            layer_shell::set_keyboard_mode(&window, layer_shell::KeyboardMode::None);
+            layer_shell::set_exclusive_zone(&window, 0);
+            layer_shell::set_namespace(&window, c"mausvoice-pill");
         }
         Backend::X11 => {}
         Backend::PlainWayland => {
@@ -1289,7 +1288,7 @@ fn start_display_poll(window: &gtk::Window, state: &Rc<PillState>, quit_flag: &R
             };
             if let Some((monitor, geom)) = resized {
                 homed.borrow_mut().replace((monitor.clone(), geom));
-                window_ref.set_monitor(&monitor);
+                layer_shell::set_monitor(&window_ref, &monitor);
             }
             return ControlFlow::Continue;
         }
@@ -1317,7 +1316,7 @@ fn start_display_poll(window: &gtk::Window, state: &Rc<PillState>, quit_flag: &R
                 .is_some_and(|(stored, geom)| *stored == monitor && *geom == new_geom);
             if !unchanged {
                 homed.borrow_mut().replace((monitor.clone(), new_geom));
-                window_ref.set_monitor(&monitor);
+                layer_shell::set_monitor(&window_ref, &monitor);
             }
             if reset_to_cursor {
                 // Consumed once applied, so the pill is homed once rather than

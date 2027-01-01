@@ -24,14 +24,27 @@ type FinalizeIds = {
   appTargetToneId: string | null;
 };
 
+/** A snapshot of `id` whose capture the id-only assertions below ignore. */
+const snap = (
+  id: string | null,
+  kind: ToneSnapshot["kind"] = "missing",
+): ToneSnapshot => ({
+  id,
+  kind,
+  localProfileId: null,
+  localProfile: null,
+  cloudConfig: null,
+  name: null,
+});
+
 const finalizeId = (args: FinalizeIds): string | null =>
   getEffectiveToneAtFinalize({
     stylingMode: args.stylingMode,
-    toneAtStart: { id: args.toneIdAtStart, kind: "missing" },
-    toneAtStop: { id: args.toneIdAtStop, kind: "missing" },
-    liveTone: { id: args.liveSelectedToneId, kind: "missing" },
-    liveSelectionTone: { id: args.liveSelectedToneId, kind: "missing" },
-    appTargetTone: { id: args.appTargetToneId, kind: "missing" },
+    toneAtStart: snap(args.toneIdAtStart),
+    toneAtStop: snap(args.toneIdAtStop),
+    liveTone: snap(args.liveSelectedToneId),
+    liveSelectionTone: snap(args.liveSelectedToneId),
+    appTargetTone: snap(args.appTargetToneId),
   }).id;
 
 const manual = (overrides: Partial<FinalizeIds> = {}): FinalizeIds => ({
@@ -239,8 +252,8 @@ describe("resolveInDictationArrowStyleSwitch", () => {
 });
 
 describe("createUtteranceToneSnapshots", () => {
-  const cloudStart: ToneSnapshot = { id: START, kind: "cloud" };
-  const localStop: ToneSnapshot = { id: SWITCHED, kind: "local" };
+  const cloudStart: ToneSnapshot = snap(START, "cloud");
+  const localStop: ToneSnapshot = snap(SWITCHED, "local");
 
   it("seeds start and stop together, then overwrites only stop", () => {
     const store = createUtteranceToneSnapshots();
@@ -255,10 +268,7 @@ describe("createUtteranceToneSnapshots", () => {
     store.seed(cloudStart);
     store.snapshotAtStop(localStop);
     store.clear();
-    expect(store.read()).toEqual({
-      start: { id: null, kind: "missing" },
-      stop: { id: null, kind: "missing" },
-    });
+    expect(store.read()).toEqual({ start: snap(null), stop: snap(null) });
   });
 
   it("carries a mid-dictation switch through finalize", () => {
@@ -281,7 +291,7 @@ describe("getEffectiveToneAtFinalize", () => {
   const snapshot = (
     id: string | null,
     kind: ToneSnapshot["kind"],
-  ): ToneSnapshot => ({ id, kind });
+  ): ToneSnapshot => snap(id, kind);
   const pick = (
     overrides: Partial<Parameters<typeof getEffectiveToneAtFinalize>[0]>,
   ) =>
@@ -304,7 +314,19 @@ describe("getEffectiveToneAtFinalize", () => {
         toneAtStop: snapshot("local:p1", "local"),
         liveTone: snapshot("polished", "cloud"),
       }),
-    ).toEqual({ id: "local:p1", kind: "local" });
+    ).toEqual(snap("local:p1", "local"));
+  });
+
+  it("hands back the captured snapshot itself rather than a rebuild", () => {
+    // A rebuild would silently drop the profile definition or the cloud
+    // configuration the take captured, which is the whole point of the
+    // snapshot. Identity is the strongest form of that assertion.
+    const stop: ToneSnapshot = {
+      ...snapshot("email", "cloud"),
+      localProfileId: "profile-1",
+      name: "Email",
+    };
+    expect(pick({ toneAtStop: stop })).toBe(stop);
   });
 
   it("prefers the stop snapshot over the live selection", () => {
@@ -313,7 +335,7 @@ describe("getEffectiveToneAtFinalize", () => {
         toneAtStop: snapshot("email", "cloud"),
         liveTone: snapshot("local:p2", "local"),
       }),
-    ).toEqual({ id: "email", kind: "cloud" });
+    ).toEqual(snap("email", "cloud"));
   });
 
   it("falls back to the start snapshot when stop never ran", () => {
@@ -322,7 +344,7 @@ describe("getEffectiveToneAtFinalize", () => {
         toneAtStart: snapshot("local:p3", "local"),
         liveTone: snapshot(null, "missing"),
       }),
-    ).toEqual({ id: "local:p3", kind: "local" });
+    ).toEqual(snap("local:p3", "local"));
   });
 
   it("reads the app target in automatic mode and never the start snapshot", () => {
@@ -333,7 +355,7 @@ describe("getEffectiveToneAtFinalize", () => {
         appTargetTone: snapshot("formal", "cloud"),
         liveTone: snapshot("local:p5", "local"),
       }),
-    ).toEqual({ id: "formal", kind: "cloud" });
+    ).toEqual(snap("formal", "cloud"));
   });
 
   it("keeps the selection locality captured at stop in automatic mode", () => {
@@ -347,11 +369,11 @@ describe("getEffectiveToneAtFinalize", () => {
         liveSelectionTone: snapshot("local:p6", "local"),
         liveTone: snapshot("polished", "cloud"),
       }),
-    ).toEqual({ id: "local:p6", kind: "local" });
+    ).toEqual(snap("local:p6", "local"));
   });
 
   it("reports no tone when nothing was captured", () => {
-    expect(pick({})).toEqual({ id: null, kind: "missing" });
+    expect(pick({})).toEqual(snap(null));
   });
 });
 

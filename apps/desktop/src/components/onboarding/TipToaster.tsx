@@ -1,6 +1,6 @@
 import { stripTrailingCharacters } from "@maus-inc/utilities";
 import { Box, Portal } from "@mui/material";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FormattedMessage,
   defineMessage,
@@ -11,6 +11,12 @@ import { useLocation } from "react-router-dom";
 import { formatVoiceTypingTipBody } from "../../actions/voice-typing-tip.actions";
 import { useAppStore } from "../../store";
 import { visuallyHidden } from "../../styles/a11y";
+import {
+  TIP_STACK_INSET_GAP,
+  TIP_STACK_INSET_VAR,
+  tipStackLift,
+} from "../../styles/tip-stack-inset";
+import { usePublishedCssLength } from "../../styles/use-published-css-length";
 import {
   ONBOARDING_TIPS,
   type OnboardingTip,
@@ -173,6 +179,28 @@ export const TipToaster = () => {
   const announcement = useTipLiveAnnouncement(tips, voiceTypingTipPrompt, intl);
   const dockBottomLeft = useVoiceTypingTipDockLeft(voiceTypingTipPrompt);
   const rightStackBottom = import.meta.env.MODE === "preview" ? 68 : 16;
+  // A portal mounts its children after the first commit, so the stack element
+  // arrives in a second render. Holding it in state is what lets the inset
+  // effect run once it exists instead of finding a null ref on mount.
+  /** Whether any tip occupies the stack, which is what the reservation is for. */
+  const isAnyTipUp = (
+    tips: readonly OnboardingTip[],
+    voicePrompt: VoiceTypingTipPromptState | null,
+  ): boolean => tips.length > 0 || Boolean(voicePrompt);
+
+  const [stack, setStack] = useState<HTMLDivElement | null>(null);
+  // The voice card docks to the other corner when it would cover the focused
+  // field, and the two docks never share a container, so both are measured and
+  // the taller one is the reservation.
+  const [leftDock, setLeftDock] = useState<HTMLDivElement | null>(null);
+  const docks = useMemo(() => [stack, leftDock], [stack, leftDock]);
+
+  usePublishedCssLength(
+    TIP_STACK_INSET_VAR,
+    docks,
+    rightStackBottom + TIP_STACK_INSET_GAP,
+    isAnyTipUp(tips, voiceTypingTipPrompt),
+  );
 
   return (
     <Portal>
@@ -190,10 +218,11 @@ export const TipToaster = () => {
         )}
       </Box>
       <Box
+        ref={setStack}
         sx={{
           position: "fixed",
           right: 16,
-          bottom: rightStackBottom,
+          bottom: `calc(${rightStackBottom}px + ${tipStackLift})`,
           zIndex: (stackTheme) => stackTheme.zIndex.tipToaster,
           display: "flex",
           flexDirection: "column",
@@ -218,6 +247,7 @@ export const TipToaster = () => {
       </Box>
       {dockBottomLeft && (
         <Box
+          ref={setLeftDock}
           data-voice-typing-tip-dock="bottom-left"
           sx={{
             position: "fixed",

@@ -1280,10 +1280,12 @@ export type PostTranscriptInput = {
   appTarget: AppTarget | null;
   toneId: string | null;
   /**
-   * Whether the captured style ran on this machine, read with `toneId`.
-   * Undefined when the id answered for nothing at capture.
+   * The style this take captured, read at the same instant as `toneId`, so a
+   * style rebound or replaced while the take was in flight cannot change what
+   * runs. A named style that is gone travels as a `missing` capture, and a
+   * take that named none travels as no capture at all.
    */
-  toneIsLocal?: boolean;
+  capturedTone?: ToneSnapshot;
   /** Language captured for this recording, so delayed recovery uses the same language. */
   languageCode?: string | null;
   rawTranscript: string;
@@ -1716,7 +1718,7 @@ const startTranscriptHandling = (
     processedTranscript: input.transcribeResult.processedTranscript,
     serverPostProcessMetadata: input.transcribeResult.postProcessMetadata,
     toneId: input.toneId,
-    toneIsLocal: input.toneIsLocal,
+    capturedTone: input.capturedTone,
     a11yInfo: input.a11yInfo,
     currentApp: input.appTarget,
     loadingToken: null,
@@ -2138,8 +2140,8 @@ type FinalizedRecording = DictationTake & {
   a11yInfo: TextFieldInfo | null;
   appTarget: AppTarget | null;
   toneId: string | null;
-  /** Whether the captured style ran on this machine, read with `toneId`. */
-  toneIsLocal?: boolean;
+  /** The style this take captured, read with `toneId` at capture. */
+  capturedTone?: ToneSnapshot;
   rawTranscript: string;
   transcribeResult: TranscriptionSessionResult;
   /**
@@ -2464,9 +2466,11 @@ export const DictationSideEffects = () => {
           );
           return;
         }
+        // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
         await startDictationRecording(claim);
       },
       () => recordingOperationRef.current,
+      // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
       () => stopDictationRecording(),
       () => dictationControllerRef.current?.isStopping ?? false,
     );
@@ -2485,9 +2489,11 @@ export const DictationSideEffects = () => {
       async (claim, isStillWanted) => {
         await revealPillForActivityIfHidden();
         if (!isStillWanted()) return;
+        // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
         await startAgentRecording(claim);
       },
       () => recordingOperationRef.current,
+      // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
       () => stopAgentRecording(),
     );
     return new ActivationController(activation.start, activation.stop);
@@ -2500,12 +2506,14 @@ export const DictationSideEffects = () => {
           async (claim, isStillWanted) => {
             await revealPillForActivityIfHidden();
             if (!isStillWanted()) return;
+            // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
             await startRecording(
               { mode: "dictate", language: entry.language },
               claim,
             );
           },
           () => recordingOperationRef.current,
+          // skipcq: JS-0357 -- the controller invokes this closure after mount, so the binding below is assigned by then.
           () => stopRecording(),
         );
         return {
@@ -3076,7 +3084,7 @@ export const DictationSideEffects = () => {
       a11yInfo,
       appTarget,
       toneId,
-      toneIsLocal,
+      capturedTone,
       languageCode,
       rawTranscript,
       transcribeResult,
@@ -3200,7 +3208,7 @@ export const DictationSideEffects = () => {
         a11yInfo,
         appTarget,
         toneId,
-        toneIsLocal,
+        capturedTone,
         languageCode,
         rawTranscript,
         transcribeResult,
@@ -3329,6 +3337,10 @@ export const DictationSideEffects = () => {
           appTargetTone: appTargetToneRef.value ?? {
             id: null,
             kind: "missing" as const,
+            localProfileId: null,
+            localProfile: null,
+            cloudConfig: null,
+            name: null,
           },
         };
       });
@@ -3357,10 +3369,11 @@ export const DictationSideEffects = () => {
         appTargetTone,
       });
       const toneId = finalizeTone.id;
-      const toneIsLocal =
-        finalizeTone.kind === "missing"
-          ? undefined
-          : finalizeTone.kind === "local";
+      // A take that named no style has no capture, so the live registry and the
+      // default style answer for it. A take that named one keeps its snapshot
+      // even when the style is gone, so a replacement holding the id cannot
+      // style words the speaker wrote under the old one.
+      const capturedTone = finalizeTone.id === null ? undefined : finalizeTone;
       const transcribeResult = await transcription;
       if (take.cancelled) {
         getLogger().info("dictation take cancelled before delivery");
@@ -3390,7 +3403,7 @@ export const DictationSideEffects = () => {
         a11yInfo,
         appTarget,
         toneId,
-        toneIsLocal,
+        capturedTone,
         rawTranscript,
         transcribeResult: trimmedResult,
         isCancelled: () => take.cancelled,
