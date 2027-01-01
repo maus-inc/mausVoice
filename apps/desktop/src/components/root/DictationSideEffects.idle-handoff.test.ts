@@ -35,11 +35,11 @@ import { runDictationStop } from "./dictation-stop-runner";
  * on the ready-looking pill arrived while the recording-start guard still
  * refused it, and the click was dropped without a trace.
  *
- * That is fixed by the stop gate, and this file now pins the second half of the
- * same rule: the pill must be released as soon as the microphone is free, not
- * when the transcript lands. A stop is two things -- capture, which the user
- * waits for, and finalization, which the user should not -- and only the second
- * one is allowed to outlive the gate.
+ * That is fixed by the stop gate, and this file pins the rule that replaced the
+ * early release: the pill stays busy until the transcript has been inserted. A
+ * stop is two things -- capture and finalization -- and the gate stays held
+ * across both, so no second recording can overlap the previous take's
+ * transcription, polishing or delivery.
  *
  * The sequence below is the one `DictationSideEffects` runs, built from the same
  * helpers it uses: the stop gate, the delivery queue,
@@ -125,12 +125,12 @@ const createSurface = () => {
   /**
    * One stop, run by the production orchestration.
    *
-   * The order -- gate held, capture, retire, idle, release, finalize -- is
+   * The order -- gate held, capture, finalize, retire, idle, release -- is
    * `runDictationStop`'s, not this file's: the fixture only supplies the pieces
    * the component supplies in the app (the gate, the phase pipe, the take and
-   * its finalization). A stop that started waiting for the transcript before
-   * releasing the gate would therefore fail these cases, which is what the
-   * earlier hand-rolled copy of the sequence could not promise.
+   * its finalization). A stop that released the gate before finalizing would
+   * therefore fail these cases, which is what the earlier hand-rolled copy of
+   * the sequence could not promise.
    */
   const stop = () =>
     runDictationStop<{ retiresSurface: boolean }, StopResult>({
