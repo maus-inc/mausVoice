@@ -140,7 +140,7 @@ const EmptyScrollListView = ({
       >
         <Container
           maxWidth={contentMaxWidth}
-          sx={{ pt: 3, pb: 8, ...tipStackInsetPadding }}
+          sx={{ pt: 3, ...tipStackInsetPadding(64) }}
         >
           {body}
         </Container>

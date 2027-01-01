@@ -774,6 +774,10 @@ type LocalStyleAttempt = {
  * The profile this attempt runs. A capture answers for itself, so a profile
  * edited or deleted while the take was in flight cannot restyle it. Without a
  * capture the live settings answer, which is what a fresh selection wants.
+ *
+ * Off keeps the fixed built-in transforms, and a capture of a built-in already
+ * carries the overrides saved for Local, so the captured profile is read only
+ * when this attempt is allowed to use those overrides.
  */
 const applyProfile = ({
   rawTranscript,
@@ -785,7 +789,7 @@ const applyProfile = ({
   dictionaryTerms,
   language,
 }: LocalStyleAttempt & { usesSavedOverrides: boolean }) => {
-  if (capturedProfile !== null) {
+  if (capturedProfile !== null && usesSavedOverrides) {
     return applyLocalStyleAsync(rawTranscript, capturedProfile, {
       dictionaryTerms,
       language,

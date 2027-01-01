@@ -756,6 +756,38 @@ describe("local-only post-processing", () => {
     expect(generateTextMock).not.toHaveBeenCalled();
   });
 
+  it("keeps the fixed built-in base in Off mode despite a captured profile", async () => {
+    // Off keeps the fixed built-in transforms. The take captured the resolved
+    // profile of a built-in style, and that profile carries the overrides saved
+    // for Local, so reading the capture here would let an edit made for Local
+    // restyle an Off take.
+    seed((draft) => {
+      draft.settings.aiPostProcessing.mode = "none";
+      draft.settings.localStyleProfiles = {
+        builtIn: { default: { contractions: "expand" } },
+        custom: [],
+      };
+    });
+    const capturedProfile = resolveLocalStyleProfileForTone(
+      "default",
+      { builtIn: { default: { contractions: "expand" } }, custom: [] },
+      null,
+    );
+
+    const result = await postProcessTranscript({
+      rawTranscript: "we're shipping the release tomorrow",
+      toneId: "default",
+      capturedTone: capture({
+        id: "default",
+        kind: "local",
+        localProfile: capturedProfile,
+      }),
+      dictationLanguage: "en",
+    });
+
+    expect(result.transcript).toBe("We're shipping the release tomorrow.");
+  });
+
   it("sends the captured cloud prompt after another style takes the id", async () => {
     // The take captured the style's prompt. A different style now holds the
     // same id with a different prompt, so resolving the id again would style

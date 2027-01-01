@@ -23,6 +23,12 @@ export const tipStackInset = `var(${TIP_STACK_INSET_VAR}, 0px)`;
 
 export const tipStackLift = `var(${TIP_STACK_LIFT_VAR}, 0px)`;
 
-export const tipStackInsetPadding: SxProps<Theme> = {
-  paddingBottom: tipStackInset,
-};
+/**
+ * The end padding a scrolling pane reserves for the floating stack. `floorPx`
+ * keeps the pane's own bottom padding when no tip is visible, because the
+ * variable falls back to zero and would otherwise erase it.
+ */
+export const tipStackInsetPadding = (floorPx = 0): SxProps<Theme> => ({
+  paddingBottom:
+    floorPx > 0 ? `max(${floorPx}px, ${tipStackInset})` : tipStackInset,
+});

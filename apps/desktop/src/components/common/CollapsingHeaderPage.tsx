@@ -396,7 +396,7 @@ export function CollapsingHeaderPage({
         viewportSx={{
           "--p": 0,
           [HEADER_EDGE_VAR]: 0,
-          ...tipStackInsetPadding,
+          ...tipStackInsetPadding(),
           // A tall expanded header can cover every focused row in a short
           // window. In that case, let it scroll away instead of shrinking
           // and sticking over the page.

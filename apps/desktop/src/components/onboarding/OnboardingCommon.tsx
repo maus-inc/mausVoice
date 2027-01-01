@@ -136,10 +136,11 @@ export const OnboardingFormLayout = ({
         viewportSx={{
           display: "flex",
           flexDirection: "column",
-          py: 2,
+          pt: 2,
           // Onboarding pages scroll their own content, so the end padding is
-          // what keeps the last block clear of a floating tip.
-          ...tipStackInsetPadding,
+          // what keeps the last block clear of a floating tip. The floor keeps
+          // the page's own 16px clear of the footer fade when no tip is up.
+          ...tipStackInsetPadding(16),
         }}
       >
         <Box sx={{ my: "auto" }}>{children}</Box>

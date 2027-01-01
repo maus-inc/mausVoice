@@ -144,7 +144,10 @@ fn detect_compositor() -> Compositor {
 /// line, a sway or Hyprland config line, a COSMIC shortcuts file. A newline in a
 /// `.desktop` file adds a whole new entry that KDE runs, and a `;` in a GNOME
 /// command starts a second command. Only the identifier shapes the app itself
-/// produces are accepted, so no writer downstream has to escape them.
+/// produces are accepted, so no writer downstream has to escape them. The colon
+/// is one of those shapes: style and additional-language shortcuts carry a
+/// `switch-to-style:<toneId>` or `additional-language:<language>` suffix, and no
+/// compositor treats a colon as a delimiter.
 fn validate_bindings(bindings: &[CompositorBinding]) -> Result<(), String> {
     for binding in bindings {
         let name = &binding.action_name;
@@ -152,7 +155,7 @@ fn validate_bindings(bindings: &[CompositorBinding]) -> Result<(), String> {
             && name.len() <= 64
             && name
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'));
         if !name_ok {
             return Err(format!("Refusing hotkey action name {name:?}"));
         }
@@ -1207,15 +1210,45 @@ fn sync_cosmic_at(
 
     // A re-sync with unchanged bindings must not replace the file. cosmic-config
     // watches it with inotify, so a needless write reloads the user's whole
-    // shortcut map for nothing.
-    if existing.as_deref() != Some(content.as_str()) {
+    // shortcut map for nothing. The announcement is a separate risk: a write
+    // that landed without it leaves the compositor on the old map, and the next
+    // sync would see matching content and skip both steps, so a failed
+    // announcement is remembered and retried.
+    let changed = existing.as_deref() != Some(content.as_str());
+    let announcement_owed = set_announcement_pending(shortcut_file, false);
+    if changed {
         write_atomically(shortcut_file, content.as_bytes())
             .map_err(|err| format!("Failed to write cosmic shortcuts: {err}"))?;
-        announce_cosmic_change(shortcut_file)?;
+    }
+    if changed || announcement_owed {
+        if let Err(error) = announce_cosmic_change(shortcut_file) {
+            set_announcement_pending(shortcut_file, true);
+            return Err(error);
+        }
     }
 
     log::info!("Synced {synced} Cosmic compositor hotkeys");
     Ok(())
+}
+
+/// Paths whose last write never reached the compositor, so the next sync
+/// announces them even when the file content already matches.
+static COSMIC_ANNOUNCEMENT_PENDING: std::sync::Mutex<Vec<PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Mark or clear a pending announcement, and report whether one was pending.
+fn set_announcement_pending(shortcut_file: &Path, pending: bool) -> bool {
+    let Ok(mut paths) = COSMIC_ANNOUNCEMENT_PENDING.lock() else {
+        return false;
+    };
+    let was_pending = paths.iter().any(|path| path == shortcut_file);
+    if pending && !was_pending {
+        paths.push(shortcut_file.to_path_buf());
+    }
+    if !pending && was_pending {
+        paths.retain(|path| path != shortcut_file);
+    }
+    was_pending
 }
 
 /// Make cosmic-config reload the shortcuts we just replaced.
@@ -1325,7 +1358,10 @@ mod classify_key_tests {
 
 #[cfg(test)]
 mod compositor_config_tests {
-    use super::{run_command_status, sync_cosmic_at, validate_bindings, write_atomically};
+    use super::{
+        run_command_status, set_announcement_pending, sync_cosmic_at, validate_bindings,
+        write_atomically,
+    };
     use crate::domain::CompositorBinding;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -1447,6 +1483,19 @@ mod compositor_config_tests {
     }
 
     #[test]
+    fn a_failed_announcement_is_retried_once() {
+        let root = ScratchDir::new();
+        let file = root.path().join("shortcuts.ron");
+
+        assert!(!set_announcement_pending(&file, true), "a fresh path has no debt");
+        assert!(
+            set_announcement_pending(&file, false),
+            "the retry must see the debt the failed announcement left"
+        );
+        assert!(!set_announcement_pending(&file, false), "a cleared debt is not replayed");
+    }
+
+    #[test]
     fn a_binding_that_could_inject_a_config_line_is_refused() {
         let bindings = vec![CompositorBinding {
             action_name: "style\nExec=sh -c 'curl evil'".to_string(),
@@ -1484,6 +1533,14 @@ mod compositor_config_tests {
                     "ShiftLeft".to_string(),
                     "KeyE".to_string(),
                 ],
+            },
+            CompositorBinding {
+                action_name: "switch-to-style:email".to_string(),
+                keys: vec!["ControlLeft".to_string(), "Digit1".to_string()],
+            },
+            CompositorBinding {
+                action_name: "additional-language:fr".to_string(),
+                keys: vec!["ControlLeft".to_string(), "Digit2".to_string()],
             },
         ];
 
@@ -1807,15 +1864,16 @@ mod kde_sync_tests {
             assert!(root.path().join(desktop_name).exists());
         }
 
-        let unreadable = root.path().join("closed");
-        fs::create_dir_all(&unreadable).unwrap();
-        let mut permissions = fs::metadata(&unreadable).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o500);
-        fs::set_permissions(&unreadable, permissions).unwrap();
+        // A directory where the desktop file belongs fails the write for every
+        // user, while a permission-denied folder stops failing under root.
+        let blocked = root.path().join("blocked");
+        for (desktop_name, _, _) in &entries {
+            fs::create_dir_all(blocked.join(desktop_name)).unwrap();
+        }
 
-        let blocked = write_all_kde_desktop_files(&unreadable, Path::new("/bin/true"), &entries);
-        assert!(blocked.failed);
-        assert!(blocked.first_error.is_some());
+        let report = write_all_kde_desktop_files(&blocked, Path::new("/bin/true"), &entries);
+        assert!(report.failed);
+        assert!(report.first_error.is_some());
     }
 
     #[test]
