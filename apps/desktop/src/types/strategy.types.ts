@@ -7,7 +7,7 @@ import type {
 import type { TextFieldInfo } from "./accessibility.types";
 import type { ToastAction } from "./toast.types";
 import type { StopRecordingResponse } from "./transcription-session.types";
-import type { ToneConfig } from "../utils/dictation-style.utils";
+import type { ToneSnapshot } from "../utils/dictation-style.utils";
 import type { PipelineTrace } from "../utils/pipeline-trace";
 
 export type StrategyValidationError = {
@@ -37,22 +37,15 @@ export type HandleTranscriptParams = {
   serverPostProcessMetadata?: PostProcessMetadata;
   toneId: string | null;
   /**
-   * Whether the style captured for this take ran on this machine, read at the
-   * same instant as `toneId`. Finalization routes on this rather than resolving
-   * the id again, because a profile can be deleted while the take is in flight
-   * and a cloud style can later hold the same id.
+   * The style this take captured, read at the same instant as `toneId`. The
+   * snapshot carries its kind, its local profile, its cloud configuration and
+   * its name, so finalization never resolves the id again: a profile can be
+   * deleted, a style rebound, or another style can take the id while the take
+   * is in flight, and none of those may change what this take runs.
+   *
+   * Absent only when the take has no capture, which is a fresh selection.
    */
-  toneIsLocal?: boolean;
-  /**
-   * The local profile the captured style runs on, and the cloud configuration
-   * it promised, both read with `toneId`. A style rebound to another profile,
-   * or replaced by another style holding the same id, must not change what a
-   * take in flight runs, so finalization reads these instead of resolving the
-   * id again.
-   */
-  localProfileId?: string | null;
-  cloudConfig?: ToneConfig | null;
-  toneName?: string | null;
+  capturedTone?: ToneSnapshot;
   a11yInfo: TextFieldInfo | null;
   currentApp: AppTarget | null;
   loadingToken: symbol | null;

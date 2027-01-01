@@ -5,6 +5,22 @@ import { getDefaultSystemTones, VERBATIM_TONE_ID } from "../utils/tone.utils";
 import { KEYBOARD_LAYOUT_LANGUAGE } from "../utils/language.utils";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import type { Tone } from "@maus-inc/types";
+import type { ToneConfig, ToneSnapshot } from "../utils/dictation-style.utils";
+
+/** The snapshot a take records at capture, with only the fields a test names. */
+const capture = (args: {
+  id: string;
+  kind: ToneSnapshot["kind"];
+  localProfileId?: string | null;
+  cloudConfig?: ToneConfig | null;
+  name?: string | null;
+}): ToneSnapshot => ({
+  id: args.id,
+  kind: args.kind,
+  localProfileId: args.localProfileId ?? null,
+  cloudConfig: args.cloudConfig ?? null,
+  name: args.name ?? null,
+});
 
 const { generateTextMock, getGenerateTextRepoMock, invokeMock } = vi.hoisted(
   () => ({
@@ -457,7 +473,7 @@ describe("local-only post-processing", () => {
     const result = await postProcessTranscript({
       rawTranscript: "I can't go today.",
       toneId: "local:p1",
-      toneIsLocal: true,
+      capturedTone: capture({ id: "local:p1", kind: "local" }),
       dictationLanguage: "en",
     });
 
@@ -480,7 +496,11 @@ describe("local-only post-processing", () => {
     const result = await postProcessTranscript({
       rawTranscript: LONG_DICTATION,
       toneId: "local:mine",
-      toneIsLocal: false,
+      capturedTone: capture({
+        id: "local:mine",
+        kind: "cloud",
+        cloudConfig: { kind: "style", stylePrompt: "Rewrite this." },
+      }),
       dictationLanguage: "en",
     });
 
@@ -506,7 +526,11 @@ describe("local-only post-processing", () => {
     const result = await postProcessTranscript({
       rawTranscript: LONG_DICTATION,
       toneId: "cloud-1",
-      toneIsLocal: false,
+      capturedTone: capture({
+        id: "cloud-1",
+        kind: "cloud",
+        cloudConfig: { kind: "style", stylePrompt: "Rewrite this." },
+      }),
       dictationLanguage: "en",
     });
 
@@ -532,7 +556,11 @@ describe("local-only post-processing", () => {
     const result = await postProcessTranscript({
       rawTranscript: LONG_DICTATION,
       toneId: "local:p1",
-      toneIsLocal: false,
+      capturedTone: capture({
+        id: "local:p1",
+        kind: "cloud",
+        cloudConfig: { kind: "style", stylePrompt: "Rewrite this." },
+      }),
       dictationLanguage: "en",
     });
 
@@ -556,7 +584,6 @@ describe("local-only post-processing", () => {
     const result = await postProcessTranscript({
       rawTranscript: LONG_DICTATION,
       toneId: "local:p1",
-      toneIsLocal: undefined,
       dictationLanguage: "en",
     });
 
@@ -663,8 +690,7 @@ describe("local-only post-processing", () => {
     const result = await postProcessTranscript({
       rawTranscript: "we're shipping the release tomorrow",
       toneId: "local:p1",
-      toneIsLocal: true,
-      localProfileId: "p1",
+      capturedTone: capture({ id: "local:p1", kind: "local", localProfileId: "p1" }),
       dictationLanguage: "en",
     });
 
@@ -693,12 +719,15 @@ describe("local-only post-processing", () => {
     const result = await postProcessTranscript({
       rawTranscript: LONG_DICTATION,
       toneId: "reused",
-      toneIsLocal: false,
-      cloudConfig: {
-        kind: "template",
-        promptTemplate: "CAPTURED PROMPT THE SPEAKER PICKED",
-      },
-      toneName: "Captured style",
+      capturedTone: capture({
+        id: "reused",
+        kind: "cloud",
+        cloudConfig: {
+          kind: "template",
+          promptTemplate: "CAPTURED PROMPT THE SPEAKER PICKED",
+        },
+        name: "Captured style",
+      }),
       dictationLanguage: "en",
     });
 
