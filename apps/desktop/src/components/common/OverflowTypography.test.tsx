@@ -161,3 +161,65 @@ it("makes clipped standalone text focusable without nesting a tab stop in a row"
     host.remove();
   }
 });
+
+it("does not reopen the tooltip when overflow returns without a new hover", async () => {
+  const observers: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        observers.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const measure = async (width: number) => {
+    // jsdom reports every offset as 0, so the container needs a width of its
+    // own before text narrower than it reads as not overflowing.
+    for (const box of host.querySelectorAll("div"))
+      Object.defineProperty(box, "offsetWidth", {
+        configurable: true,
+        value: 200,
+      });
+    for (const paragraph of host.querySelectorAll("p"))
+      Object.defineProperty(paragraph, "offsetWidth", {
+        configurable: true,
+        value: width,
+      });
+    await act(async () => {
+      for (const observer of observers) observer([], {} as ResizeObserver);
+    });
+  };
+  try {
+    await act(async () => {
+      root.render(
+        <ThemeProvider theme={theme}>
+          <OverflowTypography>Long standalone text</OverflowTypography>
+        </ThemeProvider>,
+      );
+    });
+    await measure(300);
+    const trigger = host.querySelector<HTMLElement>('[tabindex="0"]')!;
+    vi.useFakeTimers();
+    act(() => {
+      trigger.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+
+    // The text stops overflowing, then overflows again with no new hover.
+    await measure(10);
+    await measure(300);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    act(() => root.unmount());
+    host.remove();
+  }
+});

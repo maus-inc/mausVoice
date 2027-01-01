@@ -32,6 +32,12 @@ export const OverflowTypography = forwardRef<
     if (parentFocus !== undefined) setOpen(parentFocus && isOverflow);
   }, [parentFocus, isOverflow]);
 
+  // Overflow ending closes the tooltip. Without this the stale open state
+  // reopens it on the next layout change, with no hover to explain it.
+  useEffect(() => {
+    if (!isOverflow) setOpen(false);
+  }, [isOverflow]);
+
   const getOverflow = () => {
     if (!containerRef.current || !textRef.current) return false;
 
