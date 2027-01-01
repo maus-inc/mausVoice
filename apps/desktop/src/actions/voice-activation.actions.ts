@@ -686,9 +686,9 @@ const prepareLocalModel = async (
   return { sidecarUrl, model: VOICE_ACTIVATION_MODEL };
 };
 
-const startVoiceActivationInner = async (
+async function startVoiceActivationInner(
   allowDownload: boolean,
-): Promise<boolean> => {
+): Promise<boolean> {
   try {
     const config = resolveActivationConfig();
     if (!config) return false;
@@ -745,14 +745,14 @@ const startVoiceActivationInner = async (
     getLogger().error(`Voice activation could not be enabled: ${error}`);
     return false;
   }
-};
+}
 
 /**
  * Coalesces concurrent starts. Two callers that both saw no lease could each
  * acquire one and overwrite the slot, leaking the first, so a start already in
  * flight is shared instead of duplicated.
  */
-const startVoiceActivation = (allowDownload: boolean): Promise<boolean> => {
+function startVoiceActivation(allowDownload: boolean): Promise<boolean> {
   const inFlight = runtimeState().startInFlight;
   if (inFlight) return inFlight;
   const start = startVoiceActivationInner(allowDownload).finally(() => {
@@ -760,7 +760,7 @@ const startVoiceActivation = (allowDownload: boolean): Promise<boolean> => {
   });
   updateRuntimeState({ startInFlight: start });
   return start;
-};
+}
 
 /**
  * Re-arms the worker after a restart.
