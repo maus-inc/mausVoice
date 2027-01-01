@@ -54,7 +54,9 @@ mod integration_tests {
         let versions: Vec<_> = migrations.iter().map(|m| m.version).collect();
         assert!(versions.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(versions.contains(&103));
-        assert_eq!(versions.last(), Some(&105));
+        // Tracks the production list. A new migration fails this on purpose so
+        // the prototype is re-run against the current schema.
+        assert_eq!(versions.last(), Some(&106));
         for migration in migrations.iter().filter(|m| m.version < 103) {
             sqlx::raw_sql(migration.sql)
                 .execute(&pool)

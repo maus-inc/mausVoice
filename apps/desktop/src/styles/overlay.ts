@@ -22,4 +22,6 @@ export const OVERLAY_RADIUS = {
   tooltip: "10px",
   /** Menu papers, tighter than a card so a dense list does not read as floating. */
   menu: "12px",
+  /** Pills: a radius past half the height, so any height stays a capsule. */
+  pill: "999px",
 } as const;

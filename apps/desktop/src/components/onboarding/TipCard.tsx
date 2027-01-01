@@ -32,6 +32,7 @@ import { hairline, premiumSurface } from "../../styles/shadows";
 import type { OnboardingTipId } from "../../utils/tips";
 import tipToastPattern from "../../assets/tip-toast-pattern.png";
 import { getTipAction } from "./tip-actions";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 /**
  * One tip's copy. `setupAction` is the label its action carries while the
@@ -205,7 +206,7 @@ const collectSx = (
  */
 export const tipActionButtonSx = (theme: Theme): SystemStyleObject<Theme> => ({
   textTransform: "none",
-  borderRadius: 999,
+  borderRadius: OVERLAY_RADIUS.pill,
   fontSize: theme.typography.labelMedium.fontSize,
   lineHeight: theme.typography.labelMedium.lineHeight,
   px: 1.75,

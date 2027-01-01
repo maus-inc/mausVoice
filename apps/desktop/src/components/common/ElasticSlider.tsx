@@ -9,12 +9,12 @@ import {
 import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { cssTransition, duration, easeOutQuint } from "../../styles/motion";
-import { OVERLAY_RADIUS } from "../../styles/overlay";
 import { sliderThumb } from "../../styles/shadows";
 import {
   type SliderCommitQueue,
   createSliderCommitQueue,
 } from "./slider-commit-queue";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 export type ElasticSliderProps = {
   /**

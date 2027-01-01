@@ -156,3 +156,48 @@ it("dismisses path help before the containing dialog on Escape", async () => {
     host.remove();
   }
 });
+
+it("does not reopen the path help after the switch leaves and returns", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const withSwitch = {
+    displayName: "Compatible",
+    fields: [],
+    showIncludeV1Path: true,
+    testIntegration: async () => true,
+  };
+  const render = (showIncludeV1Path: boolean) =>
+    act(() =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <ProviderFormFields
+            config={{ ...withSwitch, showIncludeV1Path }}
+            values={{}}
+            onChange={() => {}}
+            disabled={false}
+            onIncludeV1PathChange={() => {}}
+          />
+        </IntlProvider>,
+      ),
+    );
+  try {
+    render(true);
+    const help = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="About the /v1 path setting"]',
+    )!;
+    vi.useFakeTimers();
+    act(() => help.click());
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+
+    render(false);
+    render(true);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    act(() => root.unmount());
+    host.remove();
+  }
+});

@@ -7,7 +7,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { ProviderFormConfig } from "./api-key-provider-config";
 import { CustomStreamingConfigEditor } from "./CustomStreamingConfigEditor";
@@ -125,6 +125,12 @@ export const ProviderFormFields = ({
   const pathLabelId = useId();
   const helpRef = useRef<HTMLButtonElement>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+
+  // A provider without the /v1 switch unmounts the help button, and a stale
+  // open flag would show the tooltip with no activation when it returns.
+  useEffect(() => {
+    if (!config.showIncludeV1Path) setHelpOpen(false);
+  }, [config.showIncludeV1Path]);
   return (
     <>
       {config.fields.map((field) => (

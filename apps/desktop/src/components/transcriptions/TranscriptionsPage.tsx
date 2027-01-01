@@ -56,6 +56,7 @@ import {
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
 import { compactDialogQuery, containerQuery } from "../../styles/viewport";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 const languageOptions = (
   [
@@ -495,7 +496,7 @@ export default function TranscriptionsPage() {
               startIcon={<FileUp size={14} strokeWidth={2} />}
               onClick={() => setImportDialogOpen(true)}
               disabled={isImporting}
-              sx={{ textTransform: "none", borderRadius: 999 }}
+              sx={{ textTransform: "none", borderRadius: OVERLAY_RADIUS.pill }}
             >
               <FormattedMessage defaultMessage="Import audio" />
             </Button>

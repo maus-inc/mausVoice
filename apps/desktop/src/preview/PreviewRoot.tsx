@@ -202,7 +202,7 @@ const PreviewToolbar = () => {
  */
 const CAPTURE_PERMISSION: ToolPermission = {
   id: "capture",
-  toolId: "run_terminal",
+  toolId: "run_terminal_command",
   params: { command: "ls -la" },
   status: "pending",
   conversationId: "capture",

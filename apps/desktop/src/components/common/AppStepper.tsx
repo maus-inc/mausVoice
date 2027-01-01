@@ -8,6 +8,7 @@ import {
 } from "@mui/material";
 import { isDefined } from "@maus-inc/utilities";
 import { cssTransition, duration } from "../../styles/motion";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 export type AppStepperStep = {
   label: string;
@@ -63,7 +64,7 @@ export const AppStepper = ({
             <StepLabel
               icon={icon}
               sx={{
-                borderRadius: 999,
+                borderRadius: OVERLAY_RADIUS.pill,
                 display: "flex",
                 alignItems: "center",
                 opacity: clickable ? 1 : 0.5,

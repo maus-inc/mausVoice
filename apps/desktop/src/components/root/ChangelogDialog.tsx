@@ -28,6 +28,7 @@ import {
   ChangelogFetchError,
   fetchChangelog,
 } from "../../actions/changelog.actions";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 const ChangelogErrorMessage = ({ error }: { error: unknown }) => {
   if (error instanceof ChangelogFetchError) {
@@ -153,7 +154,7 @@ const ChangelogDialogSkeleton = () => {
                 ...barSx,
                 width: 48,
                 height: 22,
-                borderRadius: 999,
+                borderRadius: OVERLAY_RADIUS.pill,
               }}
             />
             <Box sx={{ ...barSx, width: 76, height: 12, ml: "auto" }} />

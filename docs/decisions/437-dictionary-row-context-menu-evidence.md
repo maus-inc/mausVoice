@@ -2,6 +2,10 @@
 
 This records one `DictionaryRow` instance in the broader overlay audit, not a completed audit of all context menus or dictionary interactions.
 
+Correction (2026-12-26): `DictionaryRow` no longer renders a row context menu,
+so the observation below describes the tree as it stood on 2026-12-05 and not
+current behaviour. It stays as the record of that capture.
+
 ## Preview-route observations (2026-12-05)
 
 On the actual `/dashboard/dictionary` production route in the desktop browser preview, used a seeded preview term and did not activate Delete or alter the dictionary. A row right-click at 800×600 and 360×380 opened the row's one-item Delete context menu. In a separate keyboard path, focused the actual row's Delete button and pressed Shift+F10; Chromium generated the contextmenu event and the same menu opened. At both sizes and in light and dark mode, the 180×65 menu remained inside the viewport. ArrowDown set `aria-activedescendant` to the Delete item; Escape closed the menu and restored focus to the Delete button that invoked it. No menu action was activated. Captures: [light](../assets/437-dictionary-context-menu-current-chromium/light-keyboard-360x380.png) and [dark](../assets/437-dictionary-context-menu-current-chromium/dark-keyboard-360x380.png).

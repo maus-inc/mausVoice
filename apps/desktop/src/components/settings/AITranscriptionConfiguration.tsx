@@ -59,6 +59,7 @@ import { cssTransition, duration } from "../../styles/motion";
 import { AnimateSwitch } from "../common/AnimateIn";
 import { SegmentedControl } from "../common/SegmentedControl";
 import { ApiKeyList } from "./ApiKeyList";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 const buttonTransition = [
   cssTransition("color"),
@@ -344,7 +345,7 @@ const BusyDownloadButtons = ({
           minWidth: 0,
           minHeight: 24,
           px: 1,
-          borderRadius: 999,
+          borderRadius: OVERLAY_RADIUS.pill,
           textTransform: "none",
           fontSize: 12,
           lineHeight: 1.2,
@@ -371,7 +372,7 @@ const BusyDownloadButtons = ({
           minWidth: 0,
           minHeight: 24,
           px: 1,
-          borderRadius: 999,
+          borderRadius: OVERLAY_RADIUS.pill,
           textTransform: "none",
           fontSize: 12,
           lineHeight: 1.2,
@@ -416,7 +417,7 @@ const IdleDownloadButton = ({
         minWidth: 0,
         minHeight: 24,
         px: 1.25,
-        borderRadius: 999,
+        borderRadius: OVERLAY_RADIUS.pill,
         boxShadow: "none",
         textTransform: "none",
         fontSize: 12,
@@ -803,7 +804,7 @@ export const AITranscriptionConfiguration = ({
                 progressPercent != null ? "determinate" : "indeterminate"
               }
               value={progressPercent ?? undefined}
-              sx={{ borderRadius: 999, height: 4 }}
+              sx={{ borderRadius: OVERLAY_RADIUS.pill, height: 4 }}
             />
           )}
           {(downloading || paused) && progressLabel && (

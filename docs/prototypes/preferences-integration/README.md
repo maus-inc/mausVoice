@@ -17,8 +17,8 @@ version 103 onward in order, and checks that an existing microphone value
 survives, the voice-activation default remains off, and a local-profile JSON
 value can be saved and reloaded with the actual queries. It also checks strictly
 increasing migration versions through the current final migration. With the
-migration-105-aware harness, `cargo test --locked --offline -- --test-threads=1`
-passes 21 tests, and `cargo clippy --locked --offline --all-targets -- -D warnings`
+migration-106-aware harness, `cargo test --locked --offline -- --test-threads=1`
+passes 22 tests, and `cargo clippy --locked --offline --all-targets -- -D warnings`
 and `cargo fmt --all -- --check` pass. A previous run caught the stale version-104
 expectation before it was corrected. A prior temporary mutation replacing the
 `local_style_profiles` bind with another field made the imported local-profile

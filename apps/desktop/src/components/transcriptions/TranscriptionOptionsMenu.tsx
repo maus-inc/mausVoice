@@ -50,6 +50,7 @@ import {
   selectIsRetranscribing,
   selectTranscription,
 } from "./transcription-selectors";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 export type TranscriptionQuickActions = {
   copyTextLabel: string;
@@ -554,7 +555,7 @@ const pillActionButtonSx = (theme: Theme) => ({
   width: 24,
   height: 24,
   p: 0,
-  borderRadius: 999,
+  borderRadius: OVERLAY_RADIUS.pill,
   color: inkVar(0.76),
   transition: `${cssTransition("background-color")}, ${cssTransition("color")}, ${cssTransition("transform", duration.instant)}`,
   "&:hover": {
@@ -800,7 +801,7 @@ export const TranscriptionOptionsMenu = ({
         height: 26,
         pl: "1px",
         pr: 0,
-        borderRadius: 999,
+        borderRadius: OVERLAY_RADIUS.pill,
         backgroundColor: theme.vars?.palette.level2,
       })}
     >

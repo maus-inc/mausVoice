@@ -19,8 +19,8 @@ import { useCallback, useId, useMemo, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { changeThemeScheme } from "../../utils/theme-transition.utils";
 import { cssTransition } from "../../styles/motion";
-import { OVERLAY_RADIUS } from "../../styles/overlay";
 import { crampedPopoverContainerQuery } from "../../styles/viewport";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 type ThemeChoice = "light" | "dark" | "system";
 

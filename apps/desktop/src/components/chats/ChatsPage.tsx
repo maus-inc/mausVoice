@@ -26,6 +26,7 @@ import { ChatsSideEffects } from "./ChatsSideEffects";
 import { ConversationLayout } from "./ConversationLayout";
 import { ConversationListLayout } from "./ConversationListLayout";
 import { prepareChatDeleteFocus } from "./chat-delete-focus";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 const usePaneFocus = ({
   compact,
@@ -522,7 +523,7 @@ const ChatDetailPane = ({
           label={<FormattedMessage defaultMessage="Create new chat" />}
           variant="outlined"
           onClick={onNewChat}
-          sx={{ mt: 1, borderRadius: 999 }}
+          sx={{ mt: 1, borderRadius: OVERLAY_RADIUS.pill }}
         />
       </Stack>
     )}

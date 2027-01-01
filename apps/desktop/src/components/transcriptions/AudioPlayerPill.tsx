@@ -18,6 +18,7 @@ import {
   useAudioPillDrag,
 } from "./audio-pill-scrub";
 import { useAudioPillPlayback } from "./use-audio-pill-playback";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 export type AudioPlayerPillProps = {
   transcriptionId: string;
@@ -79,7 +80,7 @@ export const AudioPlayerPill = ({
       sx={(theme) => ({
         display: "flex",
         alignItems: "center",
-        borderRadius: 999,
+        borderRadius: OVERLAY_RADIUS.pill,
         backgroundColor: theme.vars?.palette.level2,
         height: 26,
         pl: 0.5,

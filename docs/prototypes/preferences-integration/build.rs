@@ -12,7 +12,10 @@ fn main() {
     let start = contents
         .find("pub const RECORDING_DURATION_MIGRATION_SQL")
         .unwrap();
-    let prefix = format!("include_str!(\"{}/migrations/", db.display());
+    // include_str! parses backslashes as escapes, so a Windows path has to be
+    // written with forward slashes.
+    let db_literal = db.display().to_string().replace('\\', "/");
+    let prefix = format!("include_str!(\"{db_literal}/migrations/");
     let body = contents[start..].replace("include_str!(\"migrations/", &prefix);
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("migrations.rs"),

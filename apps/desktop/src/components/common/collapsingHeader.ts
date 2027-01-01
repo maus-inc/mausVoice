@@ -440,10 +440,9 @@ export function attachCollapsingHeader({
     progress.set(next);
     edge.set(headerEdgeVisibility(scroller.scrollTop, reducedMotion, disabled));
     collapsing.set(next > 0 && next < 1);
-    // Keep the subtitle at full opacity until it is removed at the midpoint;
-    // a translucent state can make text fail contrast while the reader pauses
-    // partway through scrolling. The same threshold that hides it takes it out
-    // of reach, so nothing invisible is ever a tab stop.
+    // The shell fades the subtitle across the first half of the collapse and
+    // this attribute removes it at the midpoint. Removal also sets it inert and
+    // takes it out of the pointer, so nothing invisible is ever a tab stop.
     subtitleHidden.set(next >= SUBTITLE_HIDDEN_AT);
     syncSubtitle();
   };
