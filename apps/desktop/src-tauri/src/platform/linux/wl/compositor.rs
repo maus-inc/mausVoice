@@ -1196,10 +1196,31 @@ fn sync_cosmic_at(
     if existing.as_deref() != Some(content.as_str()) {
         write_atomically(shortcut_file, content.as_bytes())
             .map_err(|err| format!("Failed to write cosmic shortcuts: {err}"))?;
+        announce_cosmic_change(shortcut_file)?;
     }
 
     log::info!("Synced {synced} Cosmic compositor hotkeys");
     Ok(())
+}
+
+/// Make cosmic-config reload the shortcuts we just replaced.
+///
+/// It watches the config directory recursively and ignores
+/// `ModifyKind::Name(RenameMode::Both)`, which is the event an atomic replace
+/// produces, so the new shortcuts would wait for a compositor restart. A
+/// truncate that keeps the length writes no byte and still emits
+/// `Modify(Data)` for the watched path, which is the event that reloads.
+fn announce_cosmic_change(shortcut_file: &Path) -> Result<(), String> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(shortcut_file)
+        .map_err(|err| format!("Failed to open cosmic shortcuts: {err}"))?;
+    let length = file
+        .metadata()
+        .map_err(|err| format!("Failed to measure cosmic shortcuts: {err}"))?
+        .len();
+    file.set_len(length)
+        .map_err(|err| format!("Failed to announce the cosmic shortcuts write: {err}"))
 }
 
 static XDG_DATA_HOME: &str = "XDG_DATA_HOME";

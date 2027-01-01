@@ -317,6 +317,18 @@ describe("getEffectiveToneAtFinalize", () => {
     ).toEqual(snap("local:p1", "local"));
   });
 
+  it("hands back the captured snapshot itself rather than a rebuild", () => {
+    // A rebuild would silently drop the profile definition or the cloud
+    // configuration the take captured, which is the whole point of the
+    // snapshot. Identity is the strongest form of that assertion.
+    const stop: ToneSnapshot = {
+      ...snapshot("email", "cloud"),
+      localProfileId: "profile-1",
+      name: "Email",
+    };
+    expect(pick({ toneAtStop: stop })).toBe(stop);
+  });
+
   it("prefers the stop snapshot over the live selection", () => {
     expect(
       pick({

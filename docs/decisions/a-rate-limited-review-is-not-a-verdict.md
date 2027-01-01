@@ -48,8 +48,10 @@ that do run.
 ## Consequences
 
 A pull request can reach the merge gate with one reviewer silent for an
-allowance reason, provided the human is told which reviewer, why, and when, and
-the remaining reviewers and gates report no unresolved findings on that head.
+allowance reason only when the human records an explicit waiver of that
+reviewer for that head. Silence plus clean gates is not a waiver: the human is
+told which reviewer, why, and when, and the remaining reviewers and gates report
+no unresolved findings on that head, and the merge then waits for the waiver.
 
 The condition is reviewed when CodeRabbit next reviews a head, when the
 allowance is restored or raised, or at the next release cut, whichever comes
