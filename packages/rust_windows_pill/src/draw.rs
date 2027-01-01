@@ -2344,7 +2344,8 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
     let (pill_x, pill_y, pill_w, pill_h) = pill_position(state, ww, wh);
     let phase = state.phase.get();
     let scale = 0.5 + 0.5 * t;
-    let r = ((CONTROL_SIZE - 2.0) / 2.0) * scale;
+    let glyph = rust_pill_shared::controls::control_glyph(CONTROL_SIZE);
+    let radius = rust_pill_shared::controls::disc_radius(CONTROL_SIZE) * scale;
 
     // Pause / resume on the LEFT side, fully clear of the pill body.
     let (pause_x, pause_y) =
@@ -2362,49 +2363,60 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
             reduced_motion: crate::pill::reduced_motion(),
         },
     );
-    let pause_r = r * pause_paint.scale;
+    let pause_r = radius * pause_paint.scale;
     gfx.fill_circle(
         pause_cx,
         pause_cy,
         pause_r,
         [pause_paint.alpha, pause_paint.alpha, pause_paint.alpha, t],
     );
+    gfx.stroke_circle(
+        pause_cx,
+        pause_cy,
+        pause_r - 0.5,
+        [1.0, 1.0, 1.0, pause_paint.border * t],
+        1.0,
+    );
 
+    // The marks scale with the disc, including the press shrink, so a held
+    // control gives way as one piece rather than leaving its glyph at full size.
+    let g = scale * pause_paint.scale;
     if phase == Phase::Paused {
         // Resume: small play triangle via lines
-        let s = 4.0 * scale;
+        let s = glyph.play_half_height * g;
         let col = [1.0, 1.0, 1.0, t];
+        let back = pause_cx + glyph.play_back_x * g;
+        let tip = pause_cx + glyph.play_tip_x * g;
         gfx.draw_line(
-            pause_cx - s * 0.35,
+            back,
             pause_cy - s,
-            pause_cx + s * 0.75,
+            tip,
             pause_cy,
             col,
-            1.8,
+            glyph.play_stroke * g,
         );
         gfx.draw_line(
-            pause_cx + s * 0.75,
+            tip,
             pause_cy,
-            pause_cx - s * 0.35,
+            back,
             pause_cy + s,
             col,
-            1.8,
+            glyph.play_stroke * g,
         );
         gfx.draw_line(
-            pause_cx - s * 0.35,
+            back,
             pause_cy - s,
-            pause_cx - s * 0.35,
+            back,
             pause_cy + s,
             col,
-            1.8,
+            glyph.play_stroke * g,
         );
     } else {
         // Pause: two bars, sized as a proportion of the control so the glyph
         // stays balanced (previously the bars read as a thin, wide-set pair).
-        let bw = CONTROL_SIZE * 0.13 * scale;
-        let bh = CONTROL_SIZE * 0.42 * scale;
-        // Centre-to-centre distance; keeps a bar-width gutter between the bars.
-        let offset = bw;
+        let bw = glyph.bar_half_width * 2.0 * g;
+        let bh = glyph.bar_half_height * 2.0 * g;
+        let offset = glyph.bar_offset * g;
         gfx.fill_rounded_rect(
             pause_cx - offset - bw / 2.0,
             pause_cy - bh / 2.0,
@@ -2439,10 +2451,11 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
             reduced_motion: crate::pill::reduced_motion(),
         },
     );
+    let cancel_r = radius * cancel_paint.scale;
     gfx.fill_circle(
         cx,
         cy,
-        r * cancel_paint.scale,
+        cancel_r,
         [
             cancel_paint.alpha,
             cancel_paint.alpha,
@@ -2450,9 +2463,31 @@ fn draw_cancel_button(gfx: &Gfx, state: &PillState, ww: f64, wh: f64) {
             t,
         ],
     );
-    let s = 3.0 * scale;
-    gfx.draw_line(cx - s, cy - s, cx + s, cy + s, [1.0, 1.0, 1.0, t], 1.8);
-    gfx.draw_line(cx + s, cy - s, cx - s, cy + s, [1.0, 1.0, 1.0, t], 1.8);
+    gfx.stroke_circle(
+        cx,
+        cy,
+        cancel_r - 0.5,
+        [1.0, 1.0, 1.0, cancel_paint.border * t],
+        1.0,
+    );
+    let cg = scale * cancel_paint.scale;
+    let s = glyph.cross_arm * cg;
+    gfx.draw_line(
+        cx - s,
+        cy - s,
+        cx + s,
+        cy + s,
+        [1.0, 1.0, 1.0, t],
+        glyph.cross_stroke * cg,
+    );
+    gfx.draw_line(
+        cx + s,
+        cy - s,
+        cx - s,
+        cy + s,
+        [1.0, 1.0, 1.0, t],
+        glyph.cross_stroke * cg,
+    );
 
     if t > 0.5 {
         let pause_action = if phase == Phase::Paused {

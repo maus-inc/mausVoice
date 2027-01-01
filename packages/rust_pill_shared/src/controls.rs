@@ -3,12 +3,15 @@
 //! Each pill crate paints the same two side controls at the same offsets, so
 //! the arithmetic lives here once. The crates keep their own painting and input
 //! code -- cairo on Linux, `CGContext` on macOS, Direct2D on Windows -- and all
-//! three read the size, the offsets and the fill from this module, so they
-//! cannot drift apart on where a control lands or how bright it is.
+//! three read the size, the offsets, the tones and the glyph from this module,
+//! so they cannot drift apart on where a control lands, how bright it is, or
+//! which way its marks point.
 //!
 //! The controls must sit fully outside the pill body: any overlap would let a
 //! control's click region swallow presses meant for the pill itself, which is
 //! what starts and stops dictation.
+
+use crate::metrics::BORDER_ALPHA;
 
 /// The empty ring of pill body a control must leave free on its inner edge.
 ///
@@ -37,11 +40,26 @@ const _: () = assert!(
 /// for no reason a person could read. Only the glyph tells them apart.
 ///
 /// Pressed is darker than rest rather than brighter than hover, because the
-/// press is the one moment the control has to look pushed in. The pair also
-/// survives a pale wallpaper, where a white wash would read as nothing.
-const CONTROL_REST: f64 = 0.52;
-const CONTROL_HOVER: f64 = 0.72;
-const CONTROL_PRESSED: f64 = 0.36;
+/// press is the one moment the control has to look pushed in.
+///
+/// The whole ladder sits dark because the discs float outside the capsule, over
+/// whatever desktop is behind them, and a white glyph only reads on a fill it
+/// is dark enough against. The bright pair this replaced (0.52 and 0.72) failed
+/// that: at 0.72 the fill is 184 on screen, 1.98:1 against a white desktop, so a
+/// hovered disc nearly vanished on a pale wallpaper and took its glyph with it.
+/// Hover is the ceiling, not a taste call: 0.46 paints 117 and leaves the glyph
+/// 4.61:1, and anything brighter drops under the 4.5:1 a thin white stroke
+/// needs. `a_white_glyph_keeps_its_contrast_in_every_state` holds the number.
+const CONTROL_REST: f64 = 0.36;
+const CONTROL_HOVER: f64 = 0.46;
+const CONTROL_PRESSED: f64 = 0.24;
+
+/// Rim alpha for a control under the pointer, against [`BORDER_ALPHA`] at rest.
+///
+/// The rim is the second thing the hand reads, beside the fill: the keyboard
+/// disc beside the pill already answers a hover this way, so the pair of side
+/// controls speaks the same language instead of relying on a tone shift alone.
+pub const CONTROL_BORDER_ACTIVE: f64 = 0.5;
 
 /// How far a held control shrinks, as a fraction of its painted size.
 ///
@@ -104,10 +122,14 @@ pub fn control_press_scale(pressed: bool, reduced_motion: bool) -> f64 {
     }
 }
 
-/// What one control paints with: its fill brightness and its scale.
+/// What one control paints with: its fill brightness, its rim and its scale.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ControlPaint {
     pub alpha: f64,
+    /// Rim alpha. The rim is what keeps the disc's own edge visible where the
+    /// fill and the desktop are close in tone, which a floating control cannot
+    /// rule out and a white glyph cannot fix.
+    pub border: f64,
     pub scale: f64,
 }
 
@@ -128,7 +150,73 @@ pub fn control_paint(
     let pressed = over && input.button_held;
     ControlPaint {
         alpha: control_alpha(over, pressed),
+        border: control_border_alpha(over),
         scale: control_press_scale(pressed, input.reduced_motion),
+    }
+}
+
+/// Rim alpha for a control the pointer is over, and for one it is not.
+pub fn control_border_alpha(over: bool) -> f64 {
+    if over {
+        CONTROL_BORDER_ACTIVE
+    } else {
+        BORDER_ALPHA
+    }
+}
+
+/// Radius of a control's disc, in logical pixels.
+///
+/// One pixel inside the target box, so the rim has a pixel to sit in and the
+/// antialiased edge never falls outside the region that answers a click. The
+/// three crates used to disagree here: two painted an 11 pixel radius and GTK
+/// painted 12, which filled the box edge to edge.
+pub fn disc_radius(size: f64) -> f64 {
+    size / 2.0 - 1.0
+}
+
+/// The marks inside a control, in logical pixels from the disc's centre.
+///
+/// Widths and offsets rather than shapes, because each crate strokes with its
+/// own API. The proportions are the ones the pill has always painted: a pause
+/// pair 13% wide and 42% tall, a cancel cross reaching 3.5 at a 24 pixel
+/// control, and a resume triangle 4 tall with its tip 3 forward of the centre
+/// and its back edge 1.4 behind. Windows carried its own copies of three of
+/// these and had drifted a half pixel short on the cross, so the marks now come
+/// from here as well.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ControlGlyph {
+    /// Half the width of one pause bar.
+    pub bar_half_width: f64,
+    /// Half the height of one pause bar.
+    pub bar_half_height: f64,
+    /// Centre of a pause bar, left and right of the disc's centre.
+    pub bar_offset: f64,
+    /// Reach of a cancel arm, measured on each axis from the centre.
+    pub cross_arm: f64,
+    /// Half the height of the resume triangle.
+    pub play_half_height: f64,
+    /// X offset of the triangle's back edge. Negative, left of the centre.
+    pub play_back_x: f64,
+    /// X offset of the triangle's tip. Positive, right of the centre.
+    pub play_tip_x: f64,
+    /// Stroke width for the cross.
+    pub cross_stroke: f64,
+    /// Stroke width for the triangle.
+    pub play_stroke: f64,
+}
+
+/// The marks for a control `size` logical pixels across.
+pub fn control_glyph(size: f64) -> ControlGlyph {
+    ControlGlyph {
+        bar_half_width: size * 0.065,
+        bar_half_height: size * 0.21,
+        bar_offset: size * 0.13,
+        cross_arm: size * 0.1458,
+        play_half_height: size * 0.1667,
+        play_back_x: -size * 0.0583,
+        play_tip_x: size * 0.125,
+        cross_stroke: size * 0.0625,
+        play_stroke: size * 0.075,
     }
 }
 
@@ -187,6 +275,148 @@ mod tests {
         assert_eq!(py, cy, "both controls share a baseline");
         let pill_centre = PILL.1 + PILL.3 / 2.0;
         assert!((py + SIZE / 2.0 - pill_centre).abs() < f64::EPSILON);
+    }
+}
+
+#[cfg(test)]
+mod control_contrast_tests {
+    use super::*;
+
+    /// WCAG relative luminance of an 8-bit grey level.
+    fn luminance(level: f64) -> f64 {
+        let c = level.clamp(0.0, 1.0);
+        if c <= 0.03928 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn contrast(a: f64, b: f64) -> f64 {
+        let (first, second) = (luminance(a), luminance(b));
+        let (high, low) = if first > second {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        (high + 0.05) / (low + 0.05)
+    }
+
+    /// White paint over a grey fill, as a renderer composites it.
+    fn rim_over(fill: f64, alpha: f64) -> f64 {
+        alpha + (1.0 - alpha) * fill
+    }
+
+    fn tones() -> [(&'static str, f64, bool); 3] {
+        [
+            ("rest", CONTROL_REST, false),
+            ("hover", CONTROL_HOVER, true),
+            ("pressed", CONTROL_PRESSED, true),
+        ]
+    }
+
+    /// Every tone leaves the white glyph readable.
+    ///
+    /// The glyph is a 1.5 pixel white stroke, so it is read like small text and
+    /// takes the 4.5:1 floor rather than the 3:1 one for a solid graphic. The
+    /// same number is the fill's contrast against a white desktop, which is the
+    /// backdrop that broke the previous ladder: hover painted 184 and measured
+    /// 1.98:1 there, so the disc and its glyph both nearly vanished.
+    #[test]
+    fn a_white_glyph_keeps_its_contrast_in_every_state() {
+        for (name, tone, _) in tones() {
+            let ratio = contrast(1.0, tone);
+            assert!(
+                ratio >= 4.5,
+                "{name} fill {tone} leaves the white glyph at {ratio:.2}:1"
+            );
+        }
+    }
+
+    /// The rim keeps the disc's edge visible where the fill cannot.
+    ///
+    /// Read as a stack: white at the rim's alpha over the fill, against black.
+    /// Pressed is the case that needs it, since a 0.24 fill on a black desktop is
+    /// 1.93:1 on its own. The rim also has to stay clear of the fill it edges,
+    /// or it is a second tone rather than an edge.
+    #[test]
+    fn the_rim_carries_the_edge_on_a_black_desktop() {
+        for (name, tone, over) in tones() {
+            let rim = rim_over(tone, control_border_alpha(over));
+            let against_black = contrast(rim, 0.0);
+            assert!(
+                against_black >= 3.0,
+                "{name} rim reads {against_black:.2}:1 against black"
+            );
+            assert!(
+                contrast(rim, tone) > 1.5,
+                "{name} rim does not separate from its own fill"
+            );
+        }
+    }
+
+    /// A control under the pointer brightens its rim, as the keyboard disc does.
+    #[test]
+    fn a_hovered_control_shows_a_stronger_rim() {
+        assert_eq!(control_border_alpha(false), BORDER_ALPHA);
+        assert_eq!(control_border_alpha(true), CONTROL_BORDER_ACTIVE);
+        assert!(control_border_alpha(true) > control_border_alpha(false));
+    }
+
+    /// The marks fit inside the disc with room for their stroke.
+    ///
+    /// A bar or a triangle that reached the rim would read as a notch in the
+    /// disc rather than as a mark, and the three crates would each clip it
+    /// differently.
+    #[test]
+    fn the_marks_stay_inside_the_disc() {
+        let radius = disc_radius(CONTROL_SIZE);
+        let glyph = control_glyph(CONTROL_SIZE);
+
+        let bar_reach = glyph.bar_offset + glyph.bar_half_width;
+        let bar_rise = glyph.bar_half_height;
+        let cross_corner = glyph.cross_arm + glyph.cross_stroke / 2.0;
+        let play_reach = glyph.play_tip_x.max(glyph.play_back_x.abs()) + glyph.play_stroke / 2.0;
+
+        for (name, across, up) in [
+            ("bar", bar_reach, bar_rise),
+            ("cross", cross_corner, cross_corner),
+            (
+                "play",
+                play_reach,
+                glyph.play_half_height + glyph.play_stroke / 2.0,
+            ),
+        ] {
+            let distance = (across * across + up * up).sqrt();
+            assert!(
+                distance < radius,
+                "the {name} mark reaches {distance:.2} of a {radius:.2} radius"
+            );
+        }
+    }
+
+    /// A control at another size still gets proportional marks, so a scale
+    /// change cannot turn the three platforms into three different shapes.
+    #[test]
+    fn the_glyph_scales_with_the_control() {
+        let small = control_glyph(CONTROL_SIZE);
+        let large = control_glyph(CONTROL_SIZE * 2.0);
+        assert!((large.bar_half_height - small.bar_half_height * 2.0).abs() < 1e-9);
+        assert!((large.cross_arm - small.cross_arm * 2.0).abs() < 1e-9);
+    }
+
+    /// The resume mark points right, and every painter adds the offsets as given.
+    ///
+    /// The first version of this struct stored two positive magnitudes and two of
+    /// the three crates subtracted them, so the triangle sat 2.8 pixels right of
+    /// the disc's centre and overhung its rim. A signed pair removes the choice.
+    #[test]
+    fn the_play_mark_points_right() {
+        let glyph = control_glyph(CONTROL_SIZE);
+        assert!(glyph.play_back_x < 0.0, "the back edge sits left of centre");
+        assert!(glyph.play_tip_x > 0.0, "the tip sits right of centre");
+        assert!(glyph.play_tip_x - glyph.play_back_x > glyph.play_stroke);
+        assert!(glyph.play_half_height > 0.0);
     }
 }
 

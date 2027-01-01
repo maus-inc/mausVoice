@@ -112,3 +112,45 @@ rather than to the press. The hover fill, 184, is 1.98:1 against a white desktop
 and the white glyph on it is the same 1.98:1, so a hovered disc nearly vanishes on
 a light wallpaper. Rest 3.69:1 and pressed 7.11:1 both pass. Changing the ladder is
 a design decision for the human, not a defect to patch silently.
+
+## Correction, 2026-12-28: the pressed reading was 92, and the ladder is now fixed
+
+The pressed figure above, 88, was read from the MP4 the encoder writes beside the
+frames. The lossless still in `screenshots/` reads 92, which is 0.36 of 255, so the
+discs carried the shared constant exactly and the earlier note was measuring the
+encoder. Every tone on this page now comes from a still.
+
+The hover finding was raised on issue #428 and is fixed. The ladder is one set of
+tones for all three renderers, and it sits dark:
+
+| state | before | after | white glyph on the fill, before | after |
+| --- | --- | --- | --- | --- |
+| rest | 133 (0.52) | 92 (0.36) | 3.69:1 | 6.69:1 |
+| hover | 184 (0.72) | 117 (0.46) | 1.98:1 | 4.61:1 |
+| pressed | 92 (0.36) | 61 (0.24) | 6.69:1 | 10.86:1 |
+
+Three things forced that shape rather than a preference. The discs float outside
+the capsule, so their backdrop is the desktop, and the glyph is a 1.5 pixel white
+stroke, which takes the 4.5:1 floor that text takes. A fill of 117, which is 0.46,
+is the brightest that keeps the glyph there, so hover is a ceiling. Rest then had
+to move down with it, or the hover step would be invisible. Pressed moved down
+again to stay under rest.
+
+A rim carries the edge the fill cannot. On a black desktop a 61 fill is 1.93:1 on
+its own, so the disc would dissolve into a terminal window. The rim is white at
+`BORDER_ALPHA` at rest and 0.5 under the pointer, the same pair the keyboard disc
+beside the pill already uses, and measured on the still its peak is 137, 154 and
+114, which is 6.00:1, 7.46:1 and 4.37:1 against black. The rim also gives hover a
+second channel besides the tone, which matters because 25 levels of grey is a
+quieter step than 51 was.
+
+macOS painted its discs as SF Symbols, `pause.circle.fill` and its siblings, whose
+marks are holes rather than paint. A hole takes the desktop's colour, so the bars
+inverted with the wallpaper and a pressed control on a black desktop lost its mark
+entirely. All three crates now draw the disc, the rim and the mark from
+`rust_pill_shared::controls`, and the marks no longer disagree either. Windows had
+dropped its cross arm to 3.0 where GTK used 3.5, and its glyph ignored the press
+shrink. The disc radius was 12 on GTK and 11 on the other two, so the GTK disc
+filled its target box edge to edge.
+
+Nothing on macOS was watched running. CI compiles it and a person has to look.

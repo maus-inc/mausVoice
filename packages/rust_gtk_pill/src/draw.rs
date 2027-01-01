@@ -2677,21 +2677,31 @@ fn draw_cancel_button(cr: &cairo::Context, state: &PillState, ww: f64, wh: f64) 
 
     let paint = control_paint(state, btn_x, btn_y);
     let scale = (0.5 + 0.5 * t) * paint.scale;
+    let glyph = rust_pill_shared::controls::control_glyph(CONTROL_SIZE);
     cr.save().ok();
     cr.translate(cx, cy);
     cr.scale(scale, scale);
     cr.translate(-cx, -cy);
 
-    cr.arc(cx, cy, CONTROL_SIZE / 2.0, 0.0, TAU);
+    let radius = rust_pill_shared::controls::disc_radius(CONTROL_SIZE);
+    cr.arc(cx, cy, radius, 0.0, TAU);
     // The controls sit outside the capsule, so their backdrop is the desktop,
     // which can be light. A grey fill keeps the disc and its white glyph apart
     // on any wallpaper; white at an alpha would vanish on a pale one.
     cr.set_source_rgba(paint.alpha, paint.alpha, paint.alpha, t);
     let _ = cr.fill();
 
-    let s = 3.5;
+    // The rim is the disc's own edge, drawn the way the keyboard disc beside the
+    // pill draws it: a hairline a half pixel inside the fill, brightening under
+    // the pointer.
+    cr.arc(cx, cy, radius - 0.5, 0.0, TAU);
+    cr.set_source_rgba(1.0, 1.0, 1.0, paint.border * t);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+
+    let s = glyph.cross_arm;
     cr.set_source_rgba(1.0, 1.0, 1.0, t);
-    cr.set_line_width(1.5);
+    cr.set_line_width(glyph.cross_stroke);
     cr.set_line_cap(cairo::LineCap::Round);
     cr.move_to(cx - s, cy - s);
     cr.line_to(cx + s, cy + s);
@@ -2726,37 +2736,53 @@ fn draw_pause_resume_button(cr: &cairo::Context, state: &PillState, ww: f64, wh:
     let paint = control_paint(state, pause_x, pause_y);
     let scale = (0.5 + 0.5 * t) * paint.scale;
     let paused = state.phase.get() == Phase::Paused;
+    let glyph = rust_pill_shared::controls::control_glyph(CONTROL_SIZE);
 
     cr.save().ok();
     cr.translate(pause_cx, pause_cy);
     cr.scale(scale, scale);
     cr.translate(-pause_cx, -pause_cy);
 
-    cr.arc(pause_cx, pause_cy, CONTROL_SIZE / 2.0, 0.0, TAU);
+    let radius = rust_pill_shared::controls::disc_radius(CONTROL_SIZE);
+    cr.arc(pause_cx, pause_cy, radius, 0.0, TAU);
     cr.set_source_rgba(paint.alpha, paint.alpha, paint.alpha, t);
     let _ = cr.fill();
 
+    cr.arc(pause_cx, pause_cy, radius - 0.5, 0.0, TAU);
+    cr.set_source_rgba(1.0, 1.0, 1.0, paint.border * t);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
+
     cr.set_source_rgba(1.0, 1.0, 1.0, t);
-    cr.set_line_width(1.8);
     cr.set_line_cap(cairo::LineCap::Round);
     if paused {
         // Resume: a closed play triangle, the same shape Windows draws. An open
         // chevron read as "next" rather than "play" at this size.
-        let s = 4.0 * scale;
-        cr.move_to(pause_cx - s * 0.35, pause_cy - s);
-        cr.line_to(pause_cx + s * 0.75, pause_cy);
-        cr.line_to(pause_cx - s * 0.35, pause_cy + s);
+        cr.set_line_width(glyph.play_stroke);
+        let s = glyph.play_half_height;
+        cr.move_to(pause_cx + glyph.play_back_x, pause_cy - s);
+        cr.line_to(pause_cx + glyph.play_tip_x, pause_cy);
+        cr.line_to(pause_cx + glyph.play_back_x, pause_cy + s);
         cr.close_path();
         let _ = cr.stroke();
     } else {
         // Pause: two bars proportional to the control, matching the other
         // platforms so the glyph reads the same everywhere. The context is
         // already scaled above, so the bars use unscaled proportions.
-        let bw = CONTROL_SIZE * 0.13;
-        let bh = CONTROL_SIZE * 0.42;
-        let offset = bw;
-        cr.rectangle(pause_cx - offset - bw / 2.0, pause_cy - bh / 2.0, bw, bh);
-        cr.rectangle(pause_cx + offset - bw / 2.0, pause_cy - bh / 2.0, bw, bh);
+        let bw = glyph.bar_half_width * 2.0;
+        let bh = glyph.bar_half_height * 2.0;
+        cr.rectangle(
+            pause_cx - glyph.bar_offset - bw / 2.0,
+            pause_cy - bh / 2.0,
+            bw,
+            bh,
+        );
+        cr.rectangle(
+            pause_cx + glyph.bar_offset - bw / 2.0,
+            pause_cy - bh / 2.0,
+            bw,
+            bh,
+        );
         let _ = cr.fill();
     }
 

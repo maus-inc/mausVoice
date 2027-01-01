@@ -2171,6 +2171,78 @@ fn control_paint(state: &PillState, x: f64, y: f64) -> rust_pill_shared::control
     )
 }
 
+/// Which mark sits inside a side control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ControlMark {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+/// One side control: its disc, its rim and its mark.
+///
+/// Drawn from `rust_pill_shared::controls` with the same calls GTK makes, because
+/// the disc used to be an SF Symbol whose mark was a hole. A hole takes the
+/// desktop's colour, so the pause bars inverted with the wallpaper and a pressed
+/// control on a black desktop lost its mark entirely. A painted white mark on a
+/// dark fill reads the same on every platform and on every desktop.
+fn draw_control(
+    ctx: &Ctx,
+    cx: f64,
+    cy: f64,
+    paint: rust_pill_shared::controls::ControlPaint,
+    t: f64,
+    mark: ControlMark,
+) {
+    let radius = rust_pill_shared::controls::disc_radius(CONTROL_SIZE);
+    let glyph = rust_pill_shared::controls::control_glyph(CONTROL_SIZE);
+
+    ctx.new_sub_path();
+    ctx.arc(cx, cy, radius, 0.0, TAU);
+    ctx.set_source_rgba(paint.alpha, paint.alpha, paint.alpha, t);
+    ctx.fill();
+
+    ctx.new_sub_path();
+    ctx.arc(cx, cy, radius - 0.5, 0.0, TAU);
+    ctx.set_source_rgba(1.0, 1.0, 1.0, paint.border * t);
+    ctx.set_line_width(1.0);
+    ctx.stroke();
+
+    ctx.set_source_rgba(1.0, 1.0, 1.0, t);
+    ctx.set_line_cap_round();
+    match mark {
+        ControlMark::Pause => {
+            let bw = glyph.bar_half_width * 2.0;
+            let bh = glyph.bar_half_height * 2.0;
+            ctx.new_sub_path();
+            ctx.rectangle(cx - glyph.bar_offset - bw / 2.0, cy - bh / 2.0, bw, bh);
+            ctx.rectangle(cx + glyph.bar_offset - bw / 2.0, cy - bh / 2.0, bw, bh);
+            ctx.fill();
+        }
+        ControlMark::Resume => {
+            ctx.set_line_width(glyph.play_stroke);
+            let s = glyph.play_half_height;
+            ctx.new_sub_path();
+            ctx.move_to(cx + glyph.play_back_x, cy - s);
+            ctx.line_to(cx + glyph.play_tip_x, cy);
+            ctx.line_to(cx + glyph.play_back_x, cy + s);
+            ctx.close_path();
+            ctx.stroke();
+        }
+        ControlMark::Cancel => {
+            ctx.set_line_width(glyph.cross_stroke);
+            let s = glyph.cross_arm;
+            ctx.new_sub_path();
+            ctx.move_to(cx - s, cy - s);
+            ctx.line_to(cx + s, cy + s);
+            ctx.stroke();
+            ctx.move_to(cx + s, cy - s);
+            ctx.line_to(cx - s, cy + s);
+            ctx.stroke();
+        }
+    }
+}
+
 fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let t = state.cancel_t.get();
     if t < 0.01 {
@@ -2187,18 +2259,16 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let pause_cx = pause_x + CONTROL_SIZE / 2.0;
     let pause_cy = pause_y + CONTROL_SIZE / 2.0;
     let pause_paint = control_paint(state, pause_x, pause_y);
-    let pause_scale = scale * pause_paint.scale;
+    let pause_mark = if phase == Phase::Paused {
+        ControlMark::Resume
+    } else {
+        ControlMark::Pause
+    };
     ctx.save();
     ctx.translate(pause_cx, pause_cy);
-    ctx.scale(pause_scale, pause_scale);
+    ctx.scale(scale * pause_paint.scale, scale * pause_paint.scale);
     ctx.translate(-pause_cx, -pause_cy);
-    ctx.set_source_rgba(pause_paint.alpha, pause_paint.alpha, pause_paint.alpha, t);
-    let pause_symbol = if phase == Phase::Paused {
-        "play.circle.fill"
-    } else {
-        "pause.circle.fill"
-    };
-    ctx.draw_symbol(pause_symbol, pause_cx, pause_cy, CONTROL_SIZE - 2.0);
+    draw_control(ctx, pause_cx, pause_cy, pause_paint, t, pause_mark);
     ctx.restore();
 
     // Cancel on the RIGHT side, fully clear of the pill body.
@@ -2207,18 +2277,11 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let cx = btn_x + CONTROL_SIZE / 2.0;
     let cy = btn_y + CONTROL_SIZE / 2.0;
     let cancel_paint = control_paint(state, btn_x, btn_y);
-    let cancel_scale = scale * cancel_paint.scale;
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.scale(cancel_scale, cancel_scale);
+    ctx.scale(scale * cancel_paint.scale, scale * cancel_paint.scale);
     ctx.translate(-cx, -cy);
-    ctx.set_source_rgba(
-        cancel_paint.alpha,
-        cancel_paint.alpha,
-        cancel_paint.alpha,
-        t,
-    );
-    ctx.draw_symbol("xmark.circle.fill", cx, cy, CONTROL_SIZE - 2.0);
+    draw_control(ctx, cx, cy, cancel_paint, t, ControlMark::Cancel);
     ctx.restore();
 
     if t > 0.5 {
