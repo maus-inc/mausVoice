@@ -3477,12 +3477,12 @@ mod pill_publish_tests {
         let _ = child.kill();
         let _ = child.wait();
         ReapOnDrop(Arc::new(PillProcess {
-            _child: Mutex::new(child),
-            stdin: Mutex::new(Some(stdin)),
+            _child: std::sync::Mutex::new(child),
             generation: std::sync::atomic::AtomicU64::new(1),
             stopped_generation: std::sync::atomic::AtomicU64::new(1),
             exited_generation: std::sync::atomic::AtomicU64::new(0),
-            dispatch_gate: Mutex::new(()),
+            dispatch_gate: std::sync::Mutex::new(()),
+            pipe: super::PillPipe::start(Some(stdin)),
         }))
     }
 
@@ -4391,7 +4391,6 @@ mod pill_startup_tests {
     use super::{PillFailure, PillMessageKind, PillPhase, PillProcess, PillStartup, Routed};
     use std::io::BufRead;
     use std::process::{Command, Stdio};
-    use std::sync::atomic::AtomicU64;
     use std::sync::Arc;
     use tauri::Manager;
 
