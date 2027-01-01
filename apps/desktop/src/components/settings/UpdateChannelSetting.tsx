@@ -2,6 +2,7 @@ import type { UpdateChannel } from "@maus-inc/types";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useRef, useState } from "react";
 import { setUpdateChannel } from "../../actions/user.actions";
+import { isUpdateOperationActive } from "../../state/updater.state";
 import { useAppStore } from "../../store";
 import { getMyUserPreferences } from "../../utils/user.utils";
 import { ConfirmDialog } from "../common/ConfirmDialog";
@@ -19,10 +20,8 @@ export const UpdateChannelSetting = () => {
 
   const [changing, setChanging] = useState(false);
   const changingRef = useRef(false);
-  const installing = useAppStore(
-    (state) =>
-      state.updater.status === "downloading" ||
-      state.updater.status === "installing",
+  const installing = useAppStore((state) =>
+    isUpdateOperationActive(state.updater.status),
   );
   const disabled = changing || installing;
   const applyChannel = async (next: UpdateChannel) => {

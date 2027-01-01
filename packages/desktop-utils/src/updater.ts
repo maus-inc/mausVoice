@@ -1,4 +1,5 @@
-import { Channel, invoke, Resource } from "@tauri-apps/api/core";
+import { invoke, Resource } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { GITHUB_RELEASE_DOWNLOAD_BASE } from "./github-releases";
 import type { DesktopPlatform } from "./platform";
 
@@ -6,6 +7,16 @@ import type { DesktopPlatform } from "./platform";
 // `@tauri-apps/plugin-process` we need. Those plugins are thin JS wrappers
 // over the same `invoke` commands, so we inline their surface here rather
 // than taking a direct dependency on the plugin packages.
+//
+// Download and install are separate operations because the app has to show
+// progress from the sidebar after the dialog closes, and because the plugin's
+// combined `download_and_install` gives no point at which the package is
+// verified but not yet installed. The plugin's own two commands cannot be
+// cancelled, so the app drives `updater_download`, `updater_cancel_download`
+// and `updater_install` (see `apps/desktop/src-tauri/src/commands.rs`), which
+// call the same `Update::download` and `Update::install` methods. Signature
+// verification and the platform installer handoff therefore stay on the
+// plugin's path; only the ability to abandon a transfer is new.
 
 type UpdateMetadata = {
   rid: number;
@@ -15,11 +26,6 @@ type UpdateMetadata = {
   body?: string;
   rawJson: Record<string, unknown>;
 };
-
-type DownloadEvent =
-  | { event: "Started"; data: { contentLength?: number } }
-  | { event: "Progress"; data: { chunkLength: number } }
-  | { event: "Finished" };
 
 class Update extends Resource {
   readonly currentVersion: string;
@@ -35,17 +41,6 @@ class Update extends Resource {
     this.date = metadata.date;
     this.body = metadata.body;
     this.rawJson = metadata.rawJson;
-  }
-
-  async downloadAndInstall(onEvent?: (event: DownloadEvent) => void) {
-    const channel = new Channel<DownloadEvent>();
-    if (onEvent) {
-      channel.onmessage = onEvent;
-    }
-    await invoke("plugin:updater|download_and_install", {
-      onEvent: channel,
-      rid: this.rid,
-    });
   }
 }
 
@@ -71,12 +66,21 @@ export type AvailableUpdateInfo = {
 };
 
 export type UpdateDownloadCallbacks = {
-  onDownloadStarted?: (totalBytes: number | null) => void;
-  onDownloadProgress?: (
-    downloadedBytes: number,
-    totalBytes: number | null,
-  ) => void;
-  onInstalling?: () => void;
+  onProgress?: (downloadedBytes: number, totalBytes: number | null) => void;
+};
+
+/** Event the download command emits progress on. Matches `EVT_UPDATER_DOWNLOAD`. */
+export const UPDATER_DOWNLOAD_EVENT = "updater_download";
+
+type UpdaterDownloadProgressWire = {
+  operation: number;
+  downloadedBytes: number;
+  totalBytes: number | null;
+};
+
+type UpdaterDownloadOutcomeWire = {
+  /** The verified package's resource id, or null when the transfer was cancelled. */
+  bytesRid: number | null;
 };
 
 let availableUpdate: Update | null = null;
@@ -263,8 +267,8 @@ export const closeAvailableUpdate = async (): Promise<void> => {
 
 /**
  * Checks for an update. On success the underlying `Update` handle is
- * retained internally so a follow-up `installAvailableUpdate()` call can
- * drive the install; returns `null` when the app is already current. Throws
+ * retained internally so a follow-up `downloadAvailableUpdate()` call can
+ * drive the download; returns `null` when the app is already current. Throws
  * on network / plugin failures — callers should catch to surface.
  */
 export const checkForUpdate = async (
@@ -334,42 +338,95 @@ export const checkForChannelUpdate = async (
 export const hasAvailableUpdate = (): boolean => availableUpdate !== null;
 
 /**
- * Downloads and installs using the `Update` handle retained from the last
- * `checkForUpdate()`. Callbacks drive the caller's own progress UI. Throws
- * when no handle is available or the install fails — on macOS, callers
- * should catch `isReadOnlyFilesystemInstallError(err)` and fall back to
- * `downloadAndOpenMacInstaller`.
+ * Downloads the retained update package and verifies its signature.
+ *
+ * Progress arrives on `UPDATER_DOWNLOAD_EVENT` while this runs. The listener is
+ * attached before the command is invoked so no early chunk is lost, and
+ * detached afterwards so a late event cannot move a retry's progress bar.
+ *
+ * Resolves to the verified package's resource id, or `cancelled` when the
+ * transfer was stopped. A cancelled transfer leaves no bytes behind and never
+ * reaches signature verification or installation. Throws when no update is
+ * retained or the transfer failed for a reason other than cancellation.
  */
-export const installAvailableUpdate = async (
+export const downloadAvailableUpdate = async (
+  operation: number,
   callbacks?: UpdateDownloadCallbacks,
+): Promise<
+  { status: "completed"; bytesRid: number } | { status: "cancelled" }
+> => {
+  const update = availableUpdate;
+  if (!update) {
+    throw new Error("No available update to download");
+  }
+
+  const unlisten = await listen<UpdaterDownloadProgressWire>(
+    UPDATER_DOWNLOAD_EVENT,
+    (event) => {
+      if (event.payload.operation !== operation) {
+        return;
+      }
+      callbacks?.onProgress?.(
+        event.payload.downloadedBytes,
+        event.payload.totalBytes,
+      );
+    },
+  );
+
+  try {
+    const outcome = await invoke<UpdaterDownloadOutcomeWire>(
+      "updater_download",
+      { rid: update.rid, operation },
+    );
+    return outcome.bytesRid === null
+      ? { status: "cancelled" }
+      : { status: "completed", bytesRid: outcome.bytesRid };
+  } finally {
+    unlisten();
+  }
+};
+
+/**
+ * Stops the transfer registered under `operation`.
+ *
+ * Resolves to whether a live transfer was signalled. The download call rejects
+ * or resolves to `cancelled` on its own; this only asks the native side to
+ * abandon it.
+ */
+export const cancelUpdateDownload = async (
+  operation: number,
+): Promise<boolean> =>
+  invoke<boolean>("updater_cancel_download", { operation });
+
+/**
+ * Hands the downloaded, verified package to the platform installer.
+ *
+ * On Windows and macOS this replaces the running bundle, so the caller must
+ * have decided the app may quit. The bytes resource is released by the native
+ * side once the handoff succeeds.
+ */
+export const installDownloadedUpdate = async (
+  bytesRid: number,
 ): Promise<void> => {
   const update = availableUpdate;
   if (!update) {
     throw new Error("No available update to install");
   }
+  await invoke("updater_install", { updateRid: update.rid, bytesRid });
+};
 
-  let downloadedBytes = 0;
-  let totalBytes: number | null = null;
-
-  const handleEvent = (event: DownloadEvent) => {
-    switch (event.event) {
-      case "Started":
-        totalBytes = event.data.contentLength ?? null;
-        callbacks?.onDownloadStarted?.(totalBytes);
-        break;
-      case "Progress":
-        downloadedBytes += event.data.chunkLength;
-        callbacks?.onDownloadProgress?.(downloadedBytes, totalBytes);
-        break;
-      case "Finished":
-        callbacks?.onInstalling?.();
-        break;
-      default:
-        break;
-    }
-  };
-
-  await update.downloadAndInstall(handleEvent);
+/**
+ * Releases a verified package the app has decided not to install, for example
+ * when a cancel lands after the transfer already completed.
+ */
+export const closeDownloadedUpdate = async (
+  bytesRid: number,
+): Promise<void> => {
+  try {
+    await invoke("plugin:resources|close", { rid: bytesRid });
+  } catch (error) {
+    console.error("Failed to close the downloaded update package", error);
+  }
 };
 
 /**

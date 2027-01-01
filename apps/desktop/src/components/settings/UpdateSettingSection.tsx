@@ -2,8 +2,15 @@ import { Box, Button, CircularProgress } from "@mui/material";
 import { getVersion } from "@tauri-apps/api/app";
 import { useCallback } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
-import { checkForAppUpdates } from "../../actions/updater.actions";
+import {
+  checkForAppUpdates,
+  openUpdateDialog,
+} from "../../actions/updater.actions";
 import { useAsyncData } from "../../hooks/async.hooks";
+import {
+  hasPendingUpdate,
+  isUpdateOperationActive,
+} from "../../state/updater.state";
 import { useAppStore } from "../../store";
 import { formatMediumDateTime } from "../../utils/format.utils";
 import { CircleArrowUp } from "lucide-react";
@@ -21,19 +28,23 @@ export const UpdateSettingSection = () => {
     (state) => state.updater.upToDateConfirmed,
   );
   const errorMessage = useAppStore((state) => state.updater.errorMessage);
+  const hasUpdate = useAppStore((state) => hasPendingUpdate(state.updater));
+  const operationActive = useAppStore((state) =>
+    isUpdateOperationActive(state.updater.status),
+  );
   const versionData = useAsyncData(getVersion, []);
   const installedVersion =
     versionData.state === "success" ? versionData.data : null;
 
   const isChecking = status === "checking";
-  // The dialog owns the download/install flow; the button must not start a
-  // second one underneath it.
-  const isBusy =
-    isChecking || status === "downloading" || status === "installing";
 
-  const handleCheck = useCallback(() => {
+  const handleAction = useCallback(() => {
+    if (hasUpdate) {
+      void openUpdateDialog();
+      return;
+    }
     void checkForAppUpdates({ userInitiated: true });
-  }, []);
+  }, [hasUpdate]);
 
   const versionLabel = installedVersion
     ? intl.formatMessage(
@@ -48,8 +59,18 @@ export const UpdateSettingSection = () => {
     if (isChecking) {
       return <FormattedMessage defaultMessage="Checking for updates…" />;
     }
+    if (status === "downloading") {
+      return <FormattedMessage defaultMessage="Downloading update..." />;
+    }
+    if (status === "awaitingInstall" || status === "installing") {
+      return <FormattedMessage defaultMessage="Installing update..." />;
+    }
     if (status === "error" && errorMessage) {
-      return (
+      // A failed check leaves no version to act on; a failed download or
+      // install keeps the offer, so the row reports what actually went wrong.
+      return availableVersion ? (
+        <Box component="span">{errorMessage}</Box>
+      ) : (
         <FormattedMessage defaultMessage="Could not check for updates. Check your connection and try again." />
       );
     }
@@ -75,6 +96,16 @@ export const UpdateSettingSection = () => {
     return <FormattedMessage defaultMessage="Not checked yet." />;
   })();
 
+  const actionLabel = hasUpdate ? (
+    operationActive ? (
+      <FormattedMessage defaultMessage="View progress" />
+    ) : (
+      <FormattedMessage defaultMessage="View update" />
+    )
+  ) : (
+    <FormattedMessage defaultMessage="Check now" />
+  );
+
   return (
     <SettingRow
       settingKey="software_update"
@@ -86,7 +117,12 @@ export const UpdateSettingSection = () => {
           <Box
             component="span"
             role="status"
-            sx={{ color: status === "error" ? "error.main" : "inherit" }}
+            sx={{
+              color:
+                status === "error" && !availableVersion
+                  ? "error.main"
+                  : "inherit",
+            }}
           >
             {statusMessage}
           </Box>
@@ -96,8 +132,11 @@ export const UpdateSettingSection = () => {
         <Button
           size="small"
           variant="outlined"
-          onClick={handleCheck}
-          disabled={isBusy}
+          onClick={handleAction}
+          // A check already running is the only state that makes the control
+          // inert. An update in progress switches it to "View progress", which
+          // must stay clickable: it is the way back to the dialog.
+          disabled={isChecking}
           aria-busy={isChecking}
           startIcon={
             isChecking ? (
@@ -105,7 +144,7 @@ export const UpdateSettingSection = () => {
             ) : null
           }
         >
-          <FormattedMessage defaultMessage="Check now" />
+          {actionLabel}
         </Button>
       }
     />

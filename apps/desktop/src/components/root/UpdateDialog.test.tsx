@@ -10,8 +10,11 @@ vi.mock("react-intl", async (importOriginal) => {
   return reactIntlMockModule(importOriginal);
 });
 vi.mock("../../actions/updater.actions", () => ({
+  cancelUpdateDownload: vi.fn(),
+  closeUpdateDialog: vi.fn(),
   dismissUpdateDialog: vi.fn(),
   installAvailableUpdate: vi.fn(),
+  retryAvailableUpdate: vi.fn(),
 }));
 vi.mock("./ChangelogDialog", () => ({
   ChangelogDialog: ({ open }: { open: boolean }) =>
@@ -42,7 +45,7 @@ describe("update release-history entry point", () => {
     state.updater = {
       ...state.updater,
       dialogOpen: true,
-      status: "ready",
+      status: "available",
       releaseNotes: "### Fixed\n\n- Canonical updater notes.",
     };
     setAppState(state, true);
@@ -58,7 +61,7 @@ describe("update release-history entry point", () => {
       state.updater = {
         ...state.updater,
         dialogOpen: true,
-        status: "ready",
+        status: "available",
         releaseNotes,
       };
       setAppState(state, true);

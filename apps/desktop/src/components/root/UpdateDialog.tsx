@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Chip,
-  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -20,42 +19,29 @@ import { useCallback, useMemo, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import {
+  cancelUpdateDownload,
+  closeUpdateDialog,
   dismissUpdateDialog,
   installAvailableUpdate,
+  retryAvailableUpdate,
 } from "../../actions/updater.actions";
 import { UpdaterStatus } from "../../state/updater.state";
 import { useAppStore } from "../../store";
 import { formatMediumDateTime, formatSize } from "../../utils/format.utils";
 import { ChangelogDialog } from "./ChangelogDialog";
 
-const getUpdaterUiState = ({
-  status,
-  requiresManualInstall,
-  errorMessage,
-  manualInstallerUrl,
-}: {
-  status: UpdaterStatus;
-  requiresManualInstall: boolean;
-  errorMessage: string | null;
-  manualInstallerUrl: string | null;
-}) => {
-  const pkgInstallerOpened = requiresManualInstall && status === "installing";
-  const isUpdating =
-    (status === "downloading" || status === "installing") &&
-    !pkgInstallerOpened;
-  const showProgress = status === "downloading" || status === "installing";
-  const showManualInstallerAction =
-    status === "error" &&
-    isReadOnlyFilesystemInstallError(errorMessage) &&
-    Boolean(manualInstallerUrl);
-
-  return {
-    pkgInstallerOpened,
-    isUpdating,
-    showProgress,
-    showManualInstallerAction,
-  };
-};
+/**
+ * An offer the person has not answered yet.
+ *
+ * `error` only counts while a version is still held: a failed check leaves
+ * nothing to install, and the headline must not claim otherwise.
+ */
+const isOfferUnanswered = (
+  status: UpdaterStatus,
+  hasOfferedVersion: boolean,
+): boolean =>
+  status === "available" ||
+  ((status === "cancelled" || status === "error") && hasOfferedVersion);
 
 const getDownloadPercent = (
   downloadProgress: number | null | undefined,
@@ -97,16 +83,24 @@ const UpdateProgress = ({
   percent: number | null;
   progressLabel: string | null;
 }) => {
-  const installingLabel = requiresManualInstall ? (
-    <FormattedMessage defaultMessage="Opening installer..." />
+  const installing = status === "installing";
+  const statusLabel = installing ? (
+    requiresManualInstall ? (
+      <FormattedMessage defaultMessage="Opening installer..." />
+    ) : (
+      <FormattedMessage defaultMessage="Installing update..." />
+    )
   ) : (
-    <FormattedMessage defaultMessage="Installing update..." />
+    <FormattedMessage defaultMessage="Downloading update..." />
   );
+
   return (
-    <Stack spacing={1} role="status" aria-live="polite">
+    <Stack spacing={1}>
       <LinearProgress
-        variant={percent != null ? "determinate" : "indeterminate"}
-        value={percent ?? undefined}
+        variant={
+          installing || percent == null ? "indeterminate" : "determinate"
+        }
+        value={installing ? undefined : (percent ?? undefined)}
       />
       <Stack
         direction="row"
@@ -115,19 +109,22 @@ const UpdateProgress = ({
           justifyContent: "space-between",
         }}
       >
+        {/*
+          Only the phase is announced. The byte counts beside it change several
+          times a second during a transfer, and a live region over them turns
+          the progress bar into a stream of interruptions for anyone on a screen
+          reader.
+        */}
         <Typography
           variant="caption"
+          role="status"
           sx={{
             color: "text.secondary",
           }}
         >
-          {status === "installing" ? (
-            installingLabel
-          ) : (
-            <FormattedMessage defaultMessage="Downloading update..." />
-          )}
+          {statusLabel}
         </Typography>
-        {progressLabel && (
+        {!installing && progressLabel && (
           <Typography
             variant="caption"
             sx={{
@@ -157,6 +154,14 @@ const UpdateStatusAlerts = ({
   showManualInstallerAction: boolean;
   onOpenManualInstaller: () => void;
 }) => {
+  if (status === "awaitingInstall") {
+    return (
+      <Alert severity="info" variant="outlined">
+        <FormattedMessage defaultMessage="The update is downloaded and verified. mausVoice will install it as soon as your current task finishes." />
+      </Alert>
+    );
+  }
+
   if (status === "installing") {
     return requiresManualInstall ? (
       <Alert severity="success" variant="outlined">
@@ -197,18 +202,46 @@ const UpdateStatusAlerts = ({
   return null;
 };
 
+/**
+ * The dialog's buttons, one set per phase.
+ *
+ * The download runs in the native layer, not in this window, so nothing here
+ * blocks on it: while a transfer is running the choice is between leaving it
+ * running and stopping it, and neither one keeps the window open. That is the
+ * difference from the previous dialog, which disabled both buttons and refused
+ * to close until the transfer finished.
+ */
 const UpdateDialogActions = ({
-  pkgInstallerOpened,
-  isUpdating,
+  status,
+  requiresManualInstall,
   onClose,
+  onDismiss,
   onInstall,
+  onCancelDownload,
+  onRetry,
 }: {
-  pkgInstallerOpened: boolean;
-  isUpdating: boolean;
+  status: UpdaterStatus;
+  requiresManualInstall: boolean;
   onClose: () => void;
+  onDismiss: () => void;
   onInstall: () => void;
+  onCancelDownload: () => void;
+  onRetry: () => void;
 }) => {
-  if (pkgInstallerOpened) {
+  if (status === "downloading" && !requiresManualInstall) {
+    return (
+      <>
+        <Button onClick={onCancelDownload}>
+          <FormattedMessage defaultMessage="Cancel Download" />
+        </Button>
+        <Button variant="contained" onClick={onClose}>
+          <FormattedMessage defaultMessage="Continue in Background" />
+        </Button>
+      </>
+    );
+  }
+
+  if (status === "awaitingInstall" || status === "installing") {
     return (
       <Button onClick={onClose}>
         <FormattedMessage defaultMessage="Close" />
@@ -216,27 +249,40 @@ const UpdateDialogActions = ({
     );
   }
 
+  if (status === "error") {
+    return (
+      <>
+        <Button onClick={onDismiss}>
+          <FormattedMessage defaultMessage="Later" />
+        </Button>
+        <Button variant="contained" onClick={onRetry}>
+          <FormattedMessage defaultMessage="Retry" />
+        </Button>
+      </>
+    );
+  }
+
+  if (status === "available" || status === "cancelled") {
+    return (
+      <>
+        <Button onClick={onDismiss}>
+          <FormattedMessage defaultMessage="Later" />
+        </Button>
+        <Button
+          variant="contained"
+          onClick={onInstall}
+          endIcon={<ArrowUpwardOutlined />}
+        >
+          <FormattedMessage defaultMessage="Download & Install" />
+        </Button>
+      </>
+    );
+  }
+
   return (
-    <>
-      <Button onClick={onClose} disabled={isUpdating}>
-        <FormattedMessage defaultMessage="Later" />
-      </Button>
-      <Button
-        variant="contained"
-        onClick={onInstall}
-        disabled={isUpdating}
-        aria-busy={isUpdating || undefined}
-        endIcon={
-          isUpdating ? (
-            <CircularProgress size={16} color="inherit" aria-hidden="true" />
-          ) : (
-            <ArrowUpwardOutlined />
-          )
-        }
-      >
-        <FormattedMessage defaultMessage="Update" />
-      </Button>
-    </>
+    <Button onClick={onClose}>
+      <FormattedMessage defaultMessage="Close" />
+    </Button>
   );
 };
 
@@ -265,12 +311,13 @@ export const UpdateDialog = () => {
   const offeredChannel = useAppStore((state) => state.updater.offeredChannel);
   const [changelogOpen, setChangelogOpen] = useState(false);
 
-  const ui = getUpdaterUiState({
-    status,
-    requiresManualInstall,
-    errorMessage,
-    manualInstallerUrl,
-  });
+  const showProgress =
+    status === "downloading" ||
+    (status === "installing" && !requiresManualInstall);
+  const showManualInstallerAction =
+    status === "error" &&
+    isReadOnlyFilesystemInstallError(errorMessage) &&
+    Boolean(manualInstallerUrl);
 
   const versionLabel = availableVersion
     ? intl.formatMessage(
@@ -282,6 +329,32 @@ export const UpdateDialog = () => {
     : intl.formatMessage({
         defaultMessage: "A mausVoice update",
       });
+
+  const headline = isOfferUnanswered(status, availableVersion !== null) ? (
+    <FormattedMessage
+      defaultMessage="{label} is ready to install."
+      values={{ label: versionLabel }}
+    />
+  ) : (
+    versionLabel
+  );
+
+  const title = (() => {
+    switch (status) {
+      case "downloading":
+        return <FormattedMessage defaultMessage="Download in progress" />;
+      case "awaitingInstall":
+        return <FormattedMessage defaultMessage="Update ready to install" />;
+      case "installing":
+        return requiresManualInstall ? (
+          <FormattedMessage defaultMessage="Opening installer..." />
+        ) : (
+          <FormattedMessage defaultMessage="Install in progress" />
+        );
+      default:
+        return <FormattedMessage defaultMessage="Update available" />;
+    }
+  })();
 
   const formattedDate = useMemo(
     () => formatMediumDateTime(releaseDate),
@@ -303,13 +376,6 @@ export const UpdateDialog = () => {
       defaultMessage: "Unknown",
     });
 
-  const readyToInstallLabel = intl.formatMessage(
-    {
-      defaultMessage: "{label} is ready to install.",
-    },
-    { label: versionLabel },
-  );
-
   const currentVersionDescription = intl.formatMessage(
     {
       defaultMessage:
@@ -319,18 +385,24 @@ export const UpdateDialog = () => {
   );
 
   const handleClose = useCallback(() => {
-    if (ui.isUpdating) {
-      return;
-    }
-    dismissUpdateDialog();
-  }, [ui.isUpdating]);
+    closeUpdateDialog();
+  }, []);
 
-  const handleInstall = useCallback(async () => {
-    if (ui.isUpdating) {
-      return;
-    }
-    await installAvailableUpdate();
-  }, [ui.isUpdating]);
+  const handleDismiss = useCallback(() => {
+    dismissUpdateDialog();
+  }, []);
+
+  const handleInstall = useCallback(() => {
+    void installAvailableUpdate();
+  }, []);
+
+  const handleRetry = useCallback(() => {
+    void retryAvailableUpdate();
+  }, []);
+
+  const handleCancelDownload = useCallback(() => {
+    void cancelUpdateDownload();
+  }, []);
 
   const handleOpenManualInstaller = useCallback(() => {
     if (!manualInstallerUrl) {
@@ -343,18 +415,12 @@ export const UpdateDialog = () => {
     <>
       <Dialog
         open={dialogOpen}
-        onClose={(_, __) => {
-          if (!ui.isUpdating) {
-            handleClose();
-          }
-        }}
+        onClose={handleClose}
         fullWidth
         maxWidth="sm"
         sx={{ zIndex: LAYERS.dialogRaised }}
       >
-        <DialogTitle>
-          <FormattedMessage defaultMessage="Update available" />
-        </DialogTitle>
+        <DialogTitle>{title}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Stack spacing={0.5}>
@@ -365,7 +431,7 @@ export const UpdateDialog = () => {
                     fontWeight: 600,
                   }}
                 >
-                  {readyToInstallLabel}
+                  {headline}
                 </Typography>
                 {offeredChannel === "beta" && (
                   <Chip
@@ -419,7 +485,7 @@ export const UpdateDialog = () => {
               </Button>
             </Box>
 
-            {ui.showProgress && (
+            {showProgress && (
               <UpdateProgress
                 status={status}
                 requiresManualInstall={requiresManualInstall}
@@ -432,17 +498,20 @@ export const UpdateDialog = () => {
               status={status}
               requiresManualInstall={requiresManualInstall}
               errorMessage={errorMessage}
-              showManualInstallerAction={ui.showManualInstallerAction}
+              showManualInstallerAction={showManualInstallerAction}
               onOpenManualInstaller={handleOpenManualInstaller}
             />
           </Stack>
         </DialogContent>
         <DialogActions>
           <UpdateDialogActions
-            pkgInstallerOpened={ui.pkgInstallerOpened}
-            isUpdating={ui.isUpdating}
+            status={status}
+            requiresManualInstall={requiresManualInstall}
             onClose={handleClose}
-            onInstall={() => void handleInstall()}
+            onDismiss={handleDismiss}
+            onInstall={handleInstall}
+            onCancelDownload={handleCancelDownload}
+            onRetry={handleRetry}
           />
         </DialogActions>
       </Dialog>

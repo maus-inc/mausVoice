@@ -1,10 +1,13 @@
 import {
+  cancelUpdateDownload as pkgCancelUpdateDownload,
   checkForChannelUpdate,
   checkForUpdate,
   closeAvailableUpdate,
+  closeDownloadedUpdate as pkgCloseDownloadedUpdate,
   downloadAndOpenMacInstaller,
+  downloadAvailableUpdate as pkgDownloadAvailableUpdate,
   hasAvailableUpdate,
-  installAvailableUpdate as pkgInstallAvailableUpdate,
+  installDownloadedUpdate as pkgInstallDownloadedUpdate,
   isReadOnlyFilesystemInstallError,
   relaunchApp,
 } from "@maus-inc/desktop-utils";
@@ -12,11 +15,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { getIntl } from "../i18n/intl";
 import {
   INITIAL_UPDATER_STATE,
+  isUpdateOperationActive,
   type UpdaterState,
 } from "../state/updater.state";
 import { getAppState, produceAppState } from "../store";
 import { getPlatform } from "../utils/env.utils";
 import { daysToMilliseconds } from "../utils/time.utils";
+import { isSafeToRestartApp } from "../utils/updater-readiness";
 import { getMyUserPreferences } from "../utils/user.utils";
 import { markSurfaceWindowForNextLaunch } from "../utils/window.utils";
 import { showErrorSnackbar } from "./app.actions";
@@ -32,7 +37,24 @@ const preferredChannel = () =>
 // that joins an in-flight background check must still open the dialog and
 // report its result, rather than being treated as another background check.
 let checkingUserInitiated = false;
-let installingPromise: Promise<void> | null = null;
+let downloadPromise: Promise<void> | null = null;
+/**
+ * Identifies the live transfer. The native side emits progress per chunk with
+ * this id, so a late event from an abandoned attempt cannot move the bar of the
+ * attempt that replaced it.
+ */
+let downloadOperation = 0;
+let activeOperation: number | null = null;
+let cancelRequested = false;
+
+/**
+ * How often download progress may reach the store. The native side reports one
+ * event per network chunk, which on a fast connection is thousands per second;
+ * writing each one re-renders the sidebar, the dialog and the settings row.
+ * The final values are written unconditionally when the transfer settles, so
+ * the displayed total is exact even when the last chunk is throttled.
+ */
+const PROGRESS_FLUSH_MS = 100;
 
 /**
  * Keeps the tray badge in step with the check result. Owned by the action
@@ -53,10 +75,12 @@ const clearedCheckState = (updater: UpdaterState): UpdaterState => ({
   lastCheckedAt: Date.now(),
 });
 
-const isBusy = () => {
-  const { status } = getAppState().updater;
-  return status === "downloading" || status === "installing";
-};
+/**
+ * A check, a channel change, or a second install must not run while the updater
+ * owns a transfer or an accepted offer: the first would release the native
+ * handle or the verified package, the second would restart authorised work.
+ */
+const isBusy = () => isUpdateOperationActive(getAppState().updater.status);
 
 /**
  * Checks the updater endpoint. Pass `{ userInitiated: true }` for a check the
@@ -140,7 +164,7 @@ export const checkForAppUpdates = async (
           (!dismissedUntil || Date.now() >= dismissedUntil)));
 
     produceAppState((draft) => {
-      draft.updater.status = "ready";
+      draft.updater.status = "available";
       draft.updater.currentVersion = update.currentVersion;
       draft.updater.availableVersion = update.version;
       draft.updater.releaseDate = update.releaseDate;
@@ -153,6 +177,7 @@ export const checkForAppUpdates = async (
       draft.updater.downloadProgress = null;
       draft.updater.downloadedBytes = null;
       draft.updater.totalBytes = null;
+      draft.updater.bytesRid = null;
       draft.updater.lastCheckedAt = Date.now();
       draft.updater.upToDateConfirmed = false;
       draft.updater.offeredChannel = updateChannel;
@@ -244,6 +269,27 @@ export const dismissUpdateDialog = (duration = THREE_DAYS_MS): void => {
   });
 };
 
+/**
+ * The dialog's close affordance.
+ *
+ * An unanswered offer is snoozed so the automatic prompt does not return on the
+ * next launch. Anything else — a transfer in progress, a package waiting to
+ * install, a failure — is only hidden: the user asked to get the window out of
+ * the way, not to stop the update, and the sidebar keeps showing it. Snoozing
+ * here instead would leave a download running with nothing on screen
+ * advertising it.
+ */
+export const closeUpdateDialog = (): void => {
+  const { status } = getAppState().updater;
+  if (status === "available" || status === "cancelled") {
+    dismissUpdateDialog();
+    return;
+  }
+  produceAppState((draft) => {
+    draft.updater.dialogOpen = false;
+  });
+};
+
 const installViaManualMacInstaller = async (): Promise<boolean> => {
   const { manualInstallerUrl, manualInstallerSignatureUrl } =
     getAppState().updater;
@@ -290,87 +336,207 @@ const installViaManualMacInstaller = async (): Promise<boolean> => {
   return true;
 };
 
-const installViaBuiltInUpdater = async (): Promise<boolean> => {
+const downloadProgressRatio = (
+  downloadedBytes: number,
+  totalBytes: number | null,
+): number | null =>
+  totalBytes != null && totalBytes > 0
+    ? Math.max(0, Math.min(1, downloadedBytes / totalBytes))
+    : null;
+
+const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
+  const operation = ++downloadOperation;
+  activeOperation = operation;
+  cancelRequested = false;
+
   produceAppState((draft) => {
     draft.updater.status = "downloading";
     draft.updater.errorMessage = null;
     draft.updater.dialogOpen = true;
-    draft.updater.downloadProgress = null;
+    draft.updater.bytesRid = null;
     draft.updater.downloadedBytes = 0;
     draft.updater.totalBytes = null;
+    draft.updater.downloadProgress = null;
+  });
+
+  let latestBytes = 0;
+  let latestTotal: number | null = null;
+  let lastFlush = 0;
+
+  const flush = (force: boolean): void => {
+    const now = Date.now();
+    if (!force && now - lastFlush < PROGRESS_FLUSH_MS) return;
+    lastFlush = now;
+    const downloadedBytes = latestBytes;
+    const totalBytes = latestTotal;
+    produceAppState((draft) => {
+      draft.updater.downloadedBytes = downloadedBytes;
+      draft.updater.totalBytes = totalBytes;
+      draft.updater.downloadProgress = downloadProgressRatio(
+        downloadedBytes,
+        totalBytes,
+      );
+    });
+  };
+
+  try {
+    const result = await pkgDownloadAvailableUpdate(operation, {
+      onProgress: (downloadedBytes, totalBytes) => {
+        latestBytes = downloadedBytes;
+        latestTotal = totalBytes;
+        flush(false);
+      },
+    });
+    flush(true);
+
+    // A cancel that lands after the last chunk still resolves as a completed
+    // transfer. Honour the user's intent and release what will not be
+    // installed, rather than leaving a verified package pinned in memory.
+    const cancelled = result.status === "cancelled" || cancelRequested;
+    if (result.status === "completed" && cancelRequested) {
+      await pkgCloseDownloadedUpdate(result.bytesRid);
+    }
+
+    if (cancelled) {
+      produceAppState((draft) => {
+        draft.updater.status = "cancelled";
+        draft.updater.bytesRid = null;
+        draft.updater.downloadedBytes = null;
+        draft.updater.totalBytes = null;
+        draft.updater.downloadProgress = null;
+      });
+      return false;
+    }
+
+    produceAppState((draft) => {
+      draft.updater.status = "awaitingInstall";
+      draft.updater.bytesRid = result.bytesRid;
+      draft.updater.downloadedBytes = latestTotal ?? latestBytes;
+      draft.updater.totalBytes = latestTotal;
+      draft.updater.downloadProgress = 1;
+    });
+    return true;
+  } catch (error) {
+    if (cancelRequested) {
+      produceAppState((draft) => {
+        draft.updater.status = "cancelled";
+        draft.updater.bytesRid = null;
+        draft.updater.downloadedBytes = null;
+        draft.updater.totalBytes = null;
+        draft.updater.downloadProgress = null;
+      });
+      return false;
+    }
+
+    console.error("Failed to download update", error);
+    produceAppState((draft) => {
+      draft.updater.status = "error";
+      draft.updater.errorMessage = String(error);
+      draft.updater.dialogOpen = true;
+      draft.updater.bytesRid = null;
+      draft.updater.downloadProgress = null;
+      draft.updater.downloadedBytes = null;
+      draft.updater.totalBytes = null;
+    });
+    showErrorSnackbar("Failed to download update. Please try again.");
+    return false;
+  } finally {
+    activeOperation = null;
+    cancelRequested = false;
+  }
+};
+
+/**
+ * Hands the verified package to the platform installer.
+ *
+ * Reached only from `installUpdateWhenSafe`, so the app has already established
+ * that nothing is mid-flight. On success the bundle is replaced and the process
+ * relaunches; the promise rarely settles.
+ */
+const installDownloadedPackage = async (): Promise<void> => {
+  const { bytesRid } = getAppState().updater;
+  if (bytesRid === null) return;
+
+  produceAppState((draft) => {
+    draft.updater.status = "installing";
+    draft.updater.errorMessage = null;
   });
 
   try {
-    await pkgInstallAvailableUpdate({
-      onDownloadStarted: (totalBytes) => {
-        produceAppState((draft) => {
-          draft.updater.status = "downloading";
-          draft.updater.totalBytes = totalBytes;
-          draft.updater.downloadedBytes = 0;
-          draft.updater.downloadProgress =
-            totalBytes && totalBytes > 0 ? 0 : null;
-        });
-      },
-      onDownloadProgress: (downloadedBytes, totalBytes) => {
-        const progress =
-          totalBytes != null && totalBytes > 0
-            ? Math.max(0, Math.min(1, downloadedBytes / totalBytes))
-            : null;
-        produceAppState((draft) => {
-          draft.updater.downloadedBytes = downloadedBytes;
-          draft.updater.downloadProgress = progress;
-        });
-      },
-      onInstalling: () => {
-        produceAppState((draft) => {
-          draft.updater.status = "installing";
-          const { totalBytes, downloadedBytes, downloadProgress } =
-            draft.updater;
-          draft.updater.downloadedBytes = totalBytes ?? downloadedBytes;
-          draft.updater.downloadProgress =
-            totalBytes != null ? 1 : downloadProgress;
-        });
-      },
-    });
+    await pkgInstallDownloadedUpdate(bytesRid);
   } catch (error) {
     const errorMessage = String(error);
-    const platform = getPlatform();
-    const shouldUseManualInstaller =
-      platform === "darwin" && isReadOnlyFilesystemInstallError(errorMessage);
-    console.error("Failed to download or install update", error);
+    console.error("Failed to install the downloaded update", error);
+    await pkgCloseDownloadedUpdate(bytesRid);
 
+    const shouldUseManualInstaller =
+      getPlatform() === "darwin" &&
+      isReadOnlyFilesystemInstallError(errorMessage);
     if (shouldUseManualInstaller) {
       produceAppState((draft) => {
+        draft.updater.bytesRid = null;
         draft.updater.requiresManualInstall = true;
       });
-      return installViaManualMacInstaller();
+      await installViaManualMacInstaller();
+      return;
     }
 
     produceAppState((draft) => {
       draft.updater.status = "error";
       draft.updater.errorMessage = errorMessage;
       draft.updater.dialogOpen = true;
+      draft.updater.bytesRid = null;
       draft.updater.downloadProgress = null;
       draft.updater.downloadedBytes = null;
       draft.updater.totalBytes = null;
     });
     showErrorSnackbar("Failed to install update. Please try again.");
-    return false;
+    return;
   }
 
-  produceAppState((draft) => {
-    draft.updater.status = "installing";
-  });
-
-  return true;
+  markSurfaceWindowForNextLaunch();
+  await closeAvailableUpdate();
+  try {
+    await relaunchApp();
+  } catch (error) {
+    console.error("Failed to relaunch after update", error);
+  }
 };
 
+/**
+ * Installs the downloaded package as soon as the app may quit.
+ *
+ * Called after a download finishes and again whenever the app's activity
+ * changes, so an update accepted mid-dictation installs when the take ends
+ * instead of restarting the app under the user.
+ */
+export const installUpdateWhenSafe = async (): Promise<void> => {
+  const state = getAppState();
+  if (state.updater.status !== "awaitingInstall") return;
+  if (!isSafeToRestartApp(state)) return;
+  await installDownloadedPackage();
+};
+
+/**
+ * Starts the Download & Install operation for the retained offer.
+ *
+ * Single-flight: repeated clicks join the running attempt. The package is
+ * downloaded and verified first and installed only once the app is idle, so
+ * the button never restarts the app mid-dictation.
+ */
 export const installAvailableUpdate = async (): Promise<void> => {
-  if (installingPromise) {
-    return installingPromise;
+  if (downloadPromise) {
+    return downloadPromise;
   }
 
-  if (checkingPromise || !hasAvailableUpdate()) {
+  if (checkingPromise) {
+    return;
+  }
+
+  if (!hasAvailableUpdate()) {
+    // Nothing retained: the offer was released or never made. Re-check rather
+    // than leaving the control inert.
+    await checkForAppUpdates({ userInitiated: true });
     return;
   }
 
@@ -379,36 +545,63 @@ export const installAvailableUpdate = async (): Promise<void> => {
     return; // A new offer needs a new explicit install decision.
   }
 
-  const { requiresManualInstall } = getAppState().updater;
+  const { status, requiresManualInstall } = getAppState().updater;
+  if (status === "installing") {
+    return;
+  }
+  if (status === "awaitingInstall") {
+    await installUpdateWhenSafe();
+    return;
+  }
 
-  const run = requiresManualInstall
-    ? installViaManualMacInstaller
-    : installViaBuiltInUpdater;
+  const run = async (): Promise<void> => {
+    const succeeded = requiresManualInstall
+      ? await installViaManualMacInstaller()
+      : await downloadViaBuiltInUpdater();
 
-  installingPromise = run()
-    .then(async (succeeded) => {
-      if (!succeeded) {
-        return;
-      }
+    if (!succeeded) {
+      return;
+    }
 
-      if (requiresManualInstall) {
-        // The manual macOS installer replaces the app externally; no relaunch
-        // is needed here. Just release the stored update handle.
-        await closeAvailableUpdate();
-        return;
-      }
-
-      markSurfaceWindowForNextLaunch();
+    if (requiresManualInstall) {
+      // The manual macOS installer replaces the app externally; no relaunch
+      // is needed here. Just release the stored update handle.
       await closeAvailableUpdate();
-      try {
-        await relaunchApp();
-      } catch (error) {
-        console.error("Failed to relaunch after update", error);
-      }
-    })
-    .finally(() => {
-      installingPromise = null;
-    });
+      return;
+    }
 
-  await installingPromise;
+    await installUpdateWhenSafe();
+  };
+
+  downloadPromise = run().finally(() => {
+    downloadPromise = null;
+  });
+
+  await downloadPromise;
+};
+
+/**
+ * Abandons the running transfer.
+ *
+ * The state moves to `cancelled` when the download call settles, not here, so
+ * the control cannot claim the transfer stopped before it has. The retained
+ * offer survives, so the same dialog can retry without a new check.
+ */
+export const cancelUpdateDownload = async (): Promise<void> => {
+  const operation = activeOperation;
+  if (operation === null) return;
+
+  try {
+    const signalled = await pkgCancelUpdateDownload(operation);
+    if (signalled) {
+      cancelRequested = true;
+    }
+  } catch (error) {
+    console.error("Failed to cancel the update download", error);
+  }
+};
+
+/** Retries a failed or cancelled attempt against the retained offer. */
+export const retryAvailableUpdate = async (): Promise<void> => {
+  await installAvailableUpdate();
 };

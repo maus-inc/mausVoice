@@ -15,6 +15,7 @@ pub mod recording;
 pub mod term;
 pub mod tone;
 pub mod transcription;
+pub mod updater;
 pub mod user;
 
 pub use api_key::{
@@ -46,4 +47,5 @@ pub use recording::{
 pub use term::Term;
 pub use tone::Tone;
 pub use transcription::{Transcription, TranscriptionAudioSnapshot};
+pub use updater::{UpdaterDownloadOutcome, UpdaterDownloadProgress, EVT_UPDATER_DOWNLOAD};
 pub use user::User;

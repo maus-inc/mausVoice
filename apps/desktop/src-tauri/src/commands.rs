@@ -359,8 +359,9 @@ use tauri_plugin_updater::UpdaterExt;
 
 use crate::domain::{
     ApiKey, ApiKeyCreateRequest, ApiKeyView, AudioChunkPayload, OverlayPhase, OverlayPhasePayload,
-    RecordingLevelPayload, TranscriptionAudioSnapshot, EVT_AUDIO_CHUNK, EVT_OVERLAY_PHASE,
-    EVT_REC_LEVEL,
+    RecordingLevelPayload, TranscriptionAudioSnapshot, UpdaterDownloadOutcome,
+    UpdaterDownloadProgress, EVT_AUDIO_CHUNK, EVT_OVERLAY_PHASE, EVT_REC_LEVEL,
+    EVT_UPDATER_DOWNLOAD,
 };
 use crate::platform::{ChunkCallback, LevelCallback};
 
@@ -8277,6 +8278,144 @@ pub async fn check_for_channel_update(
         }
         None => Ok(None),
     }
+}
+
+/// Holds a downloaded, signature-verified update package between the download
+/// and the install.
+///
+/// The plugin keeps its own copy private, which is why the app cannot drive
+/// download and install as two calls through the plugin's commands. Registering
+/// the bytes in the webview's resource table keeps them owned by the renderer
+/// that started the transfer and released on cancel, on install, or when the
+/// window goes away.
+struct UpdaterDownloadedBytes(Vec<u8>);
+
+impl tauri::Resource for UpdaterDownloadedBytes {}
+
+const UPDATER_DOWNLOAD_BUSY: &str = "An update download is already running";
+
+/// Waits for the cancel signal registered for this operation.
+async fn wait_for_updater_cancel(receiver: &mut tokio::sync::watch::Receiver<bool>) {
+    loop {
+        if *receiver.borrow_and_update() {
+            return;
+        }
+        // A dropped sender means the operation was released, which the
+        // download task only does after this select has resolved. Treating it
+        // as a cancel is the safe direction: nothing is installed.
+        if receiver.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Downloads the update retained under `rid` and verifies its signature.
+///
+/// The plugin's `download_and_install` cannot be abandoned: it streams the
+/// package, verifies it and immediately hands it to the platform installer in
+/// one call. This command runs the same `Update::download` — signature
+/// verification included — but selects against a cancel signal, so a person who
+/// changes their mind mid-transfer leaves no partial package and never reaches
+/// the installer. The verified bytes are registered as a resource instead of
+/// being installed, which is what lets the app wait for an idle moment.
+///
+/// `operation` is the renderer's id for this attempt. Progress events carry it
+/// so a late event from an abandoned attempt cannot move a retry's progress.
+#[tauri::command]
+#[specta::specta]
+pub async fn updater_download(
+    webview: tauri::Webview<tauri::Wry>,
+    rid: u32,
+    operation: u64,
+    downloads: State<'_, crate::state::UpdaterDownloads>,
+) -> Result<UpdaterDownloadOutcome, String> {
+    let update = webview
+        .resources_table()
+        .get::<tauri_plugin_updater::Update>(rid)
+        .map_err(|error| error.to_string())?;
+    // The table owns the handle. Clone it so a cancel leaves the offer intact
+    // for a retry instead of consuming the resource.
+    let update = (*update).clone();
+
+    let mut cancelled = downloads
+        .begin(operation)
+        .ok_or_else(|| UPDATER_DOWNLOAD_BUSY.to_string())?;
+
+    let mut downloaded_bytes: u64 = 0;
+    let mut total_bytes: Option<u64> = None;
+
+    let download = update.download(
+        |chunk_length, content_length| {
+            downloaded_bytes += chunk_length as u64;
+            total_bytes = content_length.or(total_bytes);
+            let _ = webview.emit(
+                EVT_UPDATER_DOWNLOAD,
+                UpdaterDownloadProgress {
+                    operation,
+                    downloaded_bytes,
+                    total_bytes,
+                },
+            );
+        },
+        || {},
+    );
+
+    let outcome = tokio::select! {
+        result = download => Some(result),
+        _ = wait_for_updater_cancel(&mut cancelled) => None,
+    };
+
+    downloads.finish(operation);
+
+    match outcome {
+        None => Ok(UpdaterDownloadOutcome { bytes_rid: None }),
+        Some(Ok(bytes)) => Ok(UpdaterDownloadOutcome {
+            bytes_rid: Some(webview.resources_table().add(UpdaterDownloadedBytes(bytes))),
+        }),
+        Some(Err(error)) => Err(error.to_string()),
+    }
+}
+
+/// Signals the transfer registered under `operation` to stop.
+///
+/// Returns whether a live transfer was signalled. The download call settles on
+/// its own; this only asks it to.
+#[tauri::command]
+#[specta::specta]
+pub fn updater_cancel_download(
+    operation: u64,
+    downloads: State<'_, crate::state::UpdaterDownloads>,
+) -> bool {
+    downloads.cancel(operation)
+}
+
+/// Installs a downloaded package.
+///
+/// Runs the plugin's own `Update::install`, so the platform handoff — bundle
+/// replacement on macOS and Windows, the package manager on Linux — is
+/// unchanged. The caller has already established that the app may quit.
+#[tauri::command]
+#[specta::specta]
+pub fn updater_install(
+    webview: tauri::Webview<tauri::Wry>,
+    update_rid: u32,
+    bytes_rid: u32,
+) -> Result<(), String> {
+    let update = webview
+        .resources_table()
+        .get::<tauri_plugin_updater::Update>(update_rid)
+        .map_err(|error| error.to_string())?;
+    let bytes = webview
+        .resources_table()
+        .get::<UpdaterDownloadedBytes>(bytes_rid)
+        .map_err(|error| error.to_string())?;
+
+    update
+        .install(&bytes.0)
+        .map_err(|error| error.to_string())?;
+
+    let _ = webview.resources_table().close(bytes_rid);
+    Ok(())
 }
 
 #[cfg(test)]

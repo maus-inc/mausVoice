@@ -990,6 +990,7 @@ fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     sweep_orphaned_voice_samples(app.handle(), pool.clone());
     app.manage(crate::state::OverlayState::new());
     app.manage(crate::state::RemoteReceiverState::new());
+    app.manage(crate::state::UpdaterDownloads::default());
     app.manage(crate::state::FloatingWindowState::new());
     app.manage(crate::voice_activation::service::VoiceActivationState::default());
     #[cfg(desktop)]
@@ -1511,6 +1512,9 @@ pub fn build() -> tauri::Builder<tauri::Wry> {
             crate::commands::chat_message_delete_many,
             crate::commands::check_app_location_writable,
             crate::commands::check_for_channel_update,
+            crate::commands::updater_download,
+            crate::commands::updater_cancel_download,
+            crate::commands::updater_install,
             crate::commands::download_and_open_mac_installer,
             crate::commands::set_microphone_linger,
             crate::commands::set_microphone_preroll,
