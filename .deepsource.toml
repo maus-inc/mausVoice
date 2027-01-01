@@ -1,5 +1,27 @@
 version = 1
 
+# The JavaScript analyzer parses `.mjs` as a classic script and raises JS-0833,
+# "'import' and 'export' may appear only with 'sourceType: module'", on every
+# `.mjs` file that imports anything. Nothing configures that away. Measured on
+# pull request #595: `module_system = "es-modules"` leaves the error in place,
+# listing the scripts in `apps/desktop/webdriver/tsconfig.json` with `allowJs`
+# leaves it in place, and an override that disables the JavaScript analyzer for
+# `**/*.mjs` leaves it in place, because a parse error is raised before path
+# overrides apply. The ESM `.js` files in the same directories
+# (`apps/desktop/webdriver/wdio.conf.js`, `driver-paths.js`) parse clean, so the
+# extension decides and not the code.
+#
+# Excluding the extension is the only lever left. A parse error produces no
+# findings, so DeepSource contributes nothing for these files today. The CI
+# `Secret Scan` job runs gitleaks over the whole tree, `.mjs` included, so the
+# Secrets analyzer losing sight of them removes a duplicate and not the only
+# check.
+#
+# Renaming is not the way out. The root `package.json` declares no `type`, so
+# `.mjs` is how a root-level script is ESM, and the tree uses that convention
+# throughout.
+exclude_patterns = ["**/*.mjs"]
+
 # The repo's Node tooling is written as ES modules. `module_system` makes the
 # analyzer parse `.js` as a module, which the harness needs because
 # `apps/desktop/package.json` sets `"type": "module"`.
@@ -9,26 +31,6 @@ enabled = true
 
   [analyzers.meta]
   module_system = "es-modules"
-
-# The JavaScript analyzer parses `.mjs` as a classic script and raises JS-0833,
-# "'import' and 'export' may appear only with 'sourceType: module'", on every
-# `.mjs` file that imports anything. `module_system` does not change that.
-# Measured on pull request #595. All five `.mjs` files in its diff raised it,
-# while the ESM `.js` files in the same directories
-# (`apps/desktop/webdriver/wdio.conf.js`, `driver-paths.js`) parsed clean. The
-# extension decides, not the code. A parse error produces no findings, so
-# analysing those files buys nothing.
-#
-# Renaming is not the way out. The root `package.json` declares no `type`, so
-# `.mjs` is how a root-level script is ESM, and the tree uses that convention
-# throughout. These files stay covered by oxlint, prettier, vitest,
-# `node --test` and `tsc` wherever a tsconfig includes them.
-[[overrides]]
-paths = ["**/*.mjs"]
-
-  [[overrides.analyzers]]
-  name = "javascript"
-  enabled = false
 
 # Minified vendor bundles are third-party code checked into the marketing site:
 # three of them, tens of thousands of characters each, none of them written here.
