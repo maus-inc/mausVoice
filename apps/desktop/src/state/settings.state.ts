@@ -64,8 +64,6 @@ export type SettingsGenerativeState = {
 
 export type SettingsAgentModeState = Omit<SettingsGenerativeState, "mode"> & {
   mode: AgentMode | null;
-  openclawGatewayUrl: string | null;
-  openclawToken: string | null;
 };
 
 export type SettingsState = {
@@ -213,8 +211,6 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
   agentMode: {
     mode: null,
     selectedApiKeyId: null,
-    openclawGatewayUrl: null,
-    openclawToken: null,
   },
   inDictationStyleSwitchingEnabled: false,
   hallucinationFilterEnabled: true,

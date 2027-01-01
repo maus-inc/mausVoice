@@ -30,6 +30,10 @@ pub const PILL_LOADING_INDICATOR_MIGRATION_SQL: &str =
 pub const START_MINIMIZED_MIGRATION_SQL: &str = include_str!("migrations/102_start_minimized.sql");
 pub const API_KEY_CUSTOM_STREAMING_CONFIG_MIGRATION_SQL: &str =
     include_str!("migrations/106_api_key_custom_streaming_config.sql");
+pub const REMOVE_OPENCLAW_AGENT_MODE_MIGRATION_SQL: &str =
+    include_str!("migrations/107_remove_openclaw_agent_mode.sql");
+pub const DROP_OPENCLAW_CREDENTIAL_COLUMNS_MIGRATION_SQL: &str =
+    include_str!("migrations/108_drop_openclaw_credential_columns.sql");
 pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
     include_str!("migrations/104_voice_activation.sql");
 
@@ -775,6 +779,18 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 106,
             description: "add_api_key_custom_streaming_config",
             sql: API_KEY_CUSTOM_STREAMING_CONFIG_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 107,
+            description: "remove_openclaw_agent_mode",
+            sql: REMOVE_OPENCLAW_AGENT_MODE_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            version: 108,
+            description: "drop_openclaw_credential_columns",
+            sql: DROP_OPENCLAW_CREDENTIAL_COLUMNS_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

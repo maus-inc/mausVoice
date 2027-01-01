@@ -1,9 +1,16 @@
 import { Nullable, Tone } from "@maus-inc/types";
 import { getRec } from "@maus-inc/utilities";
 import { getIntl } from "../i18n/intl";
-import type { ToneSnapshot } from "./dictation-style.utils";
+import type { ToneConfig, ToneSnapshot } from "./dictation-style.utils";
+
+export type {
+  StyleToneConfig,
+  TemplateToneConfig,
+  ToneConfig,
+} from "./dictation-style.utils";
 import { AppState } from "../state/app.state";
 import { getEffectiveStylingMode } from "./feature.utils";
+import { resolveLocalStyleProfileForTone } from "./local-style/profiles.utils";
 import { getMyUser, getMyUserPreferences } from "./user.utils";
 
 import {
@@ -444,14 +451,34 @@ const toneKind = (tone: Nullable<Tone>): ToneSnapshot["kind"] => {
   return isLocalStyleTone(tone) ? "local" : "cloud";
 };
 
-/** The tone's id and what it named, captured at one instant. */
+/**
+ * The tone's id and everything it named, captured at one instant. The profile
+ * id and the cloud configuration are read here because neither can be
+ * recovered later: a style can be rebound or replaced while a take is in
+ * flight, and resolving either at finalization would style the words with a
+ * choice the speaker never made.
+ */
 export const toneSnapshot = (
   state: AppState,
   id: Nullable<string>,
 ): ToneSnapshot => {
+  const tone = getToneById(state, id);
+  const kind = toneKind(tone);
+  const localProfileId = tone?.localProfileId ?? null;
   return {
     id: id ?? null,
-    kind: toneKind(getToneById(state, id)),
+    kind,
+    localProfileId,
+    localProfile:
+      kind === "local" && tone
+        ? resolveLocalStyleProfileForTone(
+            tone.id,
+            state.settings.localStyleProfiles,
+            localProfileId,
+          )
+        : null,
+    cloudConfig: kind === "cloud" && tone ? toneToConfig(tone) : null,
+    name: kind === "cloud" ? (tone?.name ?? null) : null,
   };
 };
 
@@ -464,25 +491,6 @@ export const toneSnapshot = (
 export const isToneReadOnly = (
   tone: Pick<Tone, "isSystem" | "isGlobal" | "localProfileId">,
 ): boolean => Boolean(tone.isSystem || tone.isGlobal || tone.localProfileId);
-
-export type TemplateToneConfig = {
-  kind: "template";
-  promptTemplate: string;
-  systemPromptTemplate?: string;
-  category?: string;
-  outputLength?: string;
-  exampleInputOutput?: string;
-};
-
-export type StyleToneConfig = {
-  kind: "style";
-  stylePrompt: string;
-  category?: string;
-  outputLength?: string;
-  exampleInputOutput?: string;
-};
-
-export type ToneConfig = TemplateToneConfig | StyleToneConfig;
 
 const toneToConfig = (tone: Tone): ToneConfig => {
   if (tone.isTemplateTone) {

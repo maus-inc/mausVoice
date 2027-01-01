@@ -368,12 +368,6 @@ const createOnboardingPreferences = (
   agentMode: agentModePreference.mode,
   agentModeApiKeyId:
     agentModePreference.mode === "api" ? agentModePreference.apiKeyId : null,
-  openclawGatewayUrl:
-    agentModePreference.mode === "openclaw"
-      ? agentModePreference.gatewayUrl
-      : null,
-  openclawToken:
-    agentModePreference.mode === "openclaw" ? agentModePreference.token : null,
   lastSeenFeature: null,
   activeDictationLanguage: PRIMARY_LANGUAGE_SENTINEL,
   preferredMicrophone,

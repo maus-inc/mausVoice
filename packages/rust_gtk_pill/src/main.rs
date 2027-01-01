@@ -3,6 +3,7 @@ mod draw;
 mod font;
 mod input;
 mod ipc;
+mod layer_shell;
 mod pill;
 mod state;
 mod x11;
@@ -24,7 +25,7 @@ fn main() {
     let already_x11 = std::env::var("GDK_BACKEND")
         .map(|v| v == "x11")
         .unwrap_or(false);
-    if !already_x11 && !gtk_layer_shell::is_supported() {
+    if !already_x11 && !layer_shell::is_supported() {
         use gtk::prelude::*;
         let is_x11_display = gtk::gdk::Display::default()
             .map(|d| d.type_().name() == "GdkX11Display")

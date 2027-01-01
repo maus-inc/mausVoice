@@ -46,7 +46,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/microphone/MicrophoneSelector.tsx` | `Select:209` (jsx) |
 | `apps/desktop/src/components/onboarding/PersonalCredentialsForm.tsx` | `ConfirmDialog:192` (jsx) |
 | `apps/desktop/src/components/onboarding/SignInAccountStep.tsx` | `Dialog:112` (jsx), `ConfirmDialog:132` (jsx) |
-| `apps/desktop/src/components/onboarding/TipToaster.tsx` | `VoiceTypingTipCard:207` (jsx), `TipCard:223` (jsx), `VoiceTypingTipCard:308` (jsx) |
+| `apps/desktop/src/components/onboarding/TipToaster.tsx` | `VoiceTypingTipCard:213` (jsx), `TipCard:229` (jsx), `VoiceTypingTipCard:337` (jsx) |
 | `apps/desktop/src/components/onboarding/TutorialForm.tsx` | `BouncyTooltip:206` (jsx), `BouncyTooltip:220` (jsx) |
 | `apps/desktop/src/components/root/AppWithLoading.tsx` | `ElevationDeclinedDialog:148` (jsx), `ClearLocalDataDialog:151` (jsx), `UpdateDialog:156` (jsx) |
 | `apps/desktop/src/components/root/ChangelogDialog.tsx` | `Dialog:299` (jsx) |
@@ -84,7 +84,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/SettingRowControls.tsx` | `Select:66` (jsx) |
 | `apps/desktop/src/components/settings/SettingSummaryRow.tsx` | `ConditionalTooltip:218` (jsx) |
 | `apps/desktop/src/components/settings/ShortcutsDialog.tsx` | `Dialog:181` (jsx) |
-| `apps/desktop/src/components/settings/StyleHotkeysDialog.tsx` | `Dialog:580` (jsx) |
+| `apps/desktop/src/components/settings/StyleHotkeysDialog.tsx` | `Dialog:584` (jsx) |
 | `apps/desktop/src/components/settings/UpdateChannelSetting.tsx` | `ConfirmDialog:177` (jsx) |
 | `apps/desktop/src/components/settings/VoiceActivationSettingsSection.tsx` | `ConfirmDialog:1661` (jsx), `SettingSelect:2027` (jsx), `Dialog:2227` (jsx), `VoiceActivationDialog:2478` (jsx) |
 | `apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx` | `PartyPopper:205` (jsx) |

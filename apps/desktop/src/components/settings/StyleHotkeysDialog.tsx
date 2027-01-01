@@ -530,6 +530,10 @@ export const StyleHotkeysDialog = () => {
       produceAppState((draft) => {
         applyReplacedStyleHotkeys(draft, prefix, saved);
       });
+      // The replacement committed, so this is what the next save has to send as
+      // its expected snapshot. Without it a retry after a failed native sync
+      // would send the pre-save rows and be rejected as changed elsewhere.
+      setSnapshot(snapshotStyleHotkeys());
 
       try {
         await syncHotkeyCombosToNative();

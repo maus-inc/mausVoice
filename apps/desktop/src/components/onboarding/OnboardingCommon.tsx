@@ -2,6 +2,7 @@ import { ArrowBack, ArrowForward } from "@mui/icons-material";
 import { Box, Button, Stack, SxProps, Typography } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { useNavigate } from "react-router-dom";
+import { tipStackInsetPadding } from "../../styles/tip-stack-inset";
 import { goBackOnboardingPage } from "../../actions/onboarding.actions";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
 import { getAppState } from "../../store";
@@ -135,7 +136,11 @@ export const OnboardingFormLayout = ({
         viewportSx={{
           display: "flex",
           flexDirection: "column",
-          py: 2,
+          pt: 2,
+          // Onboarding pages scroll their own content, so the end padding is
+          // what keeps the last block clear of a floating tip. The floor keeps
+          // the page's own 16px clear of the footer fade when no tip is up.
+          ...tipStackInsetPadding(16),
         }}
       >
         <Box sx={{ my: "auto" }}>{children}</Box>

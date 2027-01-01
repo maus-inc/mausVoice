@@ -474,7 +474,7 @@ same holds for the popover, tooltip, section and hook wrappers, and for the
 | `components/microphone/MicrophoneSelector.tsx` | `Select:203` | form control | the microphone select inside `dictation-microphone` and `dictation-audio` |
 | `components/onboarding/PersonalCredentialsForm.tsx` | `ConfirmDialog:192` | shared primitive | the onboarding credentials confirmation; the flow is the sign-in step, with no separate overlay |
 | `components/onboarding/SignInAccountStep.tsx` | `Dialog:112`, `ConfirmDialog:132` | shared primitive | the onboarding sign-in step; its confirmation is the shared `ConfirmDialog` |
-| `components/onboarding/TipToaster.tsx` | `VoiceTypingTipCard:207`, `TipCard:223`, `VoiceTypingTipCard:308` | menu or tip caller | `voice-typing-tip`, plus the dashboard tips `dashboard-tip-apps`, `dashboard-tip-style` and `dashboard-tip-dictionary` |
+| `components/onboarding/TipToaster.tsx` | `VoiceTypingTipCard:213`, `TipCard:229`, `VoiceTypingTipCard:337` | menu or tip caller | `voice-typing-tip`, plus the dashboard tips `dashboard-tip-apps`, `dashboard-tip-style` and `dashboard-tip-dictionary` |
 | `components/onboarding/TutorialForm.tsx` | `BouncyTooltip:206`, `BouncyTooltip:220` | tooltip caller | `onboarding-tutorial` |
 | `components/root/AppWithLoading.tsx` | `ElevationDeclinedDialog:148`, `ClearLocalDataDialog:151`, `UpdateDialog:156` | dialog caller | the caller of `elevation-declined`, `update` and `changelog` |
 | `components/root/ChangelogDialog.tsx` | `Dialog:297` | dialog owner | `changelog` |

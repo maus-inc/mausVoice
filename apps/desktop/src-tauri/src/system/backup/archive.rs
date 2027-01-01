@@ -570,7 +570,10 @@ fn extract_entry(
     let mut entry = archive
         .by_index(index)
         .map_err(|error| io_context("Could not read an archive entry", error))?;
-    let name = entry.name().to_string();
+    let name = entry
+        .name()
+        .map_err(|error| io_context("Could not read the archive entry name", error))?
+        .into_owned();
     if name == MANIFEST_ENTRY {
         return Ok(());
     }

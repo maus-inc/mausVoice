@@ -74,6 +74,7 @@ import {
   applyHallucinationFiltering,
   type TranscriptionSegment,
 } from "../utils/hallucination.utils";
+import type { ToneSnapshot } from "../utils/dictation-style.utils";
 import {
   getToneById,
   getToneConfig,
@@ -92,7 +93,11 @@ import {
   applyFastStyle,
   canApplyFastStyle,
 } from "../utils/fast-style.utils";
-import { applyLocalStyleToToneAsync } from "../utils/local-style/engine.utils";
+import {
+  applyLocalStyleAsync,
+  applyLocalStyleToToneAsync,
+} from "../utils/local-style/engine.utils";
+import type { LocalStyleProfile } from "../utils/local-style/local-style.types";
 import { getPendingTranscriptionDeleteIds } from "../utils/pending-transcription-delete";
 import { applyTranscriptionRetention } from "../utils/transcription-retention";
 import { parseLocalProfileToneId } from "../utils/local-style/profiles.utils";
@@ -159,12 +164,13 @@ export type PostProcessInput = {
   rawTranscript: string;
   toneId: Nullable<string>;
   /**
-   * Whether the style this take captured ran on this machine, as it was at
-   * capture time. A profile can be deleted while the take is in flight and a
-   * cloud style can later hold the same id, so the route reads this instead of
-   * resolving the id again. Absent for a fresh selection, which has no gap.
+   * The style this take captured, read at the same instant as `toneId`. A
+   * profile can be deleted while the take is in flight, a style can be
+   * rebound, and a cloud style can later hold the same id, so every route
+   * reads this instead of resolving the id again. Absent only for a fresh
+   * selection, which has no gap.
    */
-  toneIsLocal?: boolean;
+  capturedTone?: ToneSnapshot;
   dictationLanguage?: string;
   /** Number of edit-application failures already recorded for this row. */
   postProcessEditFailureCount?: number | null;
@@ -438,7 +444,8 @@ type RunPostProcessingRequestArgs = {
   state: AppState;
   rawTranscript: string;
   toneId: Nullable<string>;
-  toneName: Nullable<string>;
+  /** The style the take captured, when it captured one. */
+  capturedTone?: ToneSnapshot;
   dictationLanguageOverride?: string;
   genRepo: NonNullable<ReturnType<typeof getGenerateTextRepo>["repo"]>;
   genApiKeyId: Nullable<string>;
@@ -481,8 +488,16 @@ const buildPostProcessingRequest = (
   rawTranscript: string,
   toneId: Nullable<string>,
   dictationLanguage: string,
+  capturedTone?: ToneSnapshot,
 ): { system: string; prompt: string; glossaryTruncated: boolean } | null => {
-  const toneConfig = getToneConfig(state, toneId);
+  // A capture replaces the registry rather than falling back to it. Another
+  // style can take the id while the take is in flight, and sending the words
+  // with its prompt would style them with a choice the speaker never made. A
+  // capture with no cloud configuration is a style that is local or gone, and
+  // neither has a prompt to send.
+  const toneConfig = capturedTone
+    ? capturedTone.cloudConfig
+    : getToneConfig(state, toneId);
   if (!toneConfig) return null;
   const input: PostProcessingPromptInput = {
     transcript: rawTranscript,
@@ -747,16 +762,53 @@ type LocalStyleAttempt = {
   rawTranscript: string;
   toneId: Nullable<string>;
   customProfileId: string | null;
+  /** The profile the take captured, when it captured one. */
+  capturedProfile: LocalStyleProfile | null;
   state: AppState;
   dictionaryTerms: readonly string[] | undefined;
   reason: string;
   language: string;
 };
 
+/**
+ * The profile this attempt runs. A capture answers for itself, so a profile
+ * edited or deleted while the take was in flight cannot restyle it. Without a
+ * capture the live settings answer, which is what a fresh selection wants.
+ *
+ * Off keeps the fixed built-in transforms, and a capture of a built-in already
+ * carries the overrides saved for Local, so the captured profile is read only
+ * when this attempt is allowed to use those overrides.
+ */
+const applyProfile = ({
+  rawTranscript,
+  toneId,
+  capturedProfile,
+  state,
+  usesSavedOverrides,
+  customProfileId,
+  dictionaryTerms,
+  language,
+}: LocalStyleAttempt & { usesSavedOverrides: boolean }) => {
+  if (capturedProfile !== null && usesSavedOverrides) {
+    return applyLocalStyleAsync(rawTranscript, capturedProfile, {
+      dictionaryTerms,
+      language,
+    });
+  }
+  return applyLocalStyleToToneAsync(
+    rawTranscript,
+    toneId,
+    usesSavedOverrides ? state.settings.localStyleProfiles : undefined,
+    { dictionaryTerms, language },
+    customProfileId,
+  );
+};
+
 const applyEngineStyle = async ({
   rawTranscript,
   toneId,
   customProfileId,
+  capturedProfile,
   state,
   dictionaryTerms,
   reason,
@@ -767,21 +819,22 @@ const applyEngineStyle = async ({
   // made for Local change what Off does. A custom profile is the tone itself,
   // so it still reads its definition in Off; a built-in tone keeps the fixed
   // base.
-  const profiles =
-    reason === "off" && !customProfileId
-      ? undefined
-      : state.settings.localStyleProfiles;
+  const usesSavedOverrides = reason !== "off" || customProfileId !== null;
   try {
     return {
       styled:
         (
-          await applyLocalStyleToToneAsync(
+          await applyProfile({
             rawTranscript,
             toneId,
-            profiles,
-            { dictionaryTerms, language },
             customProfileId,
-          )
+            capturedProfile,
+            state,
+            dictionaryTerms,
+            reason,
+            language,
+            usesSavedOverrides,
+          })
         )?.text ?? null,
       failed: false,
     };
@@ -885,6 +938,8 @@ const reportEmptyStyle = (
 type LocalStyleRequest = {
   rawTranscript: string;
   toneId: Nullable<string>;
+  /** The style the take captured, when it captured one. */
+  capturedTone?: ToneSnapshot;
   metadata: PostProcessMetadata;
   warnings: string[];
   reason: "no-llm" | "llm-failed" | "short-input" | "local-mode" | "off";
@@ -899,9 +954,26 @@ type LocalStyleRequest = {
   reportUnsupported: boolean;
 };
 
+/**
+ * The local profile this take runs on. A capture answers for itself, because a
+ * style rebound to another profile while the take was in flight must not change
+ * where the words are styled. Without a capture the live style answers, and a
+ * deleted profile leaves the `local:` id as the only record of what it was.
+ */
+const resolveCapturedProfileId = (
+  tone: Nullable<Tone>,
+  capturedTone: ToneSnapshot | undefined,
+  capturedLocalProfileId: Nullable<string>,
+): Nullable<string> => {
+  if (capturedTone) return capturedTone.localProfileId;
+  if (tone !== null) return tone.localProfileId ?? null;
+  return capturedLocalProfileId;
+};
+
 const buildFastLocalStyle = async ({
   rawTranscript,
   toneId,
+  capturedTone,
   metadata,
   dictionaryTerms,
   reason,
@@ -920,14 +992,21 @@ const buildFastLocalStyle = async ({
   // `local:` id, and its own `localProfileId` is absent, so the prefix alone
   // would read it as a profile.
   const capturedLocalProfileId = parseLocalProfileToneId(effectiveToneId);
-  const customProfileId =
-    tone === null ? capturedLocalProfileId : (tone.localProfileId ?? null);
+  // The take's own capture wins. A style can be rebound to another profile
+  // while the take is in flight, and the speaker chose the profile that was
+  // selected, not the one the id points at now.
+  const customProfileId = resolveCapturedProfileId(
+    tone,
+    capturedTone,
+    capturedLocalProfileId,
+  );
 
   const startedAt = performance.now();
   const { styled, failed } = await resolveStyledText({
     rawTranscript,
     toneId: effectiveToneId,
     customProfileId,
+    capturedProfile: capturedTone?.localProfile ?? null,
     state,
     dictionaryTerms,
     reason,
@@ -970,6 +1049,13 @@ const buildFastLocalStyle = async ({
     styled,
     fastDurationMs: Math.round(performance.now() - startedAt),
   };
+};
+
+const pushLocalUnsupportedWarning = (
+  reason: PostProcessMetadata["postProcessUnsupportedLocalReason"],
+  warnings: string[],
+): void => {
+  warnings.push(localUnsupportedMessage(reason));
 };
 
 const recordFastLocalStyle = (
@@ -1049,11 +1135,133 @@ export const applyFastLocalStyle = async (
   return result;
 };
 
+/**
+ * The recovery path after the provider call fails. A take the local rules
+ * cannot style has no fallback to run, and failing it would cost the speaker
+ * text the ASR already produced, so that case is delivered raw with the failure
+ * recorded.
+ */
+const recoverFromPostProcessFailure = async (
+  error: unknown,
+  {
+    state,
+    rawTranscript,
+    toneId,
+    capturedTone,
+    dictationLanguage,
+    metadata,
+    warnings,
+    postprocessStart,
+  }: {
+    state: AppState;
+    rawTranscript: string;
+    toneId: Nullable<string>;
+    capturedTone?: ToneSnapshot;
+    dictationLanguage: string;
+    metadata: PostProcessMetadata;
+    warnings: string[];
+    postprocessStart: number;
+  },
+): Promise<string> => {
+  // Terminal provider failure (e.g. Cerebras 402) or network error. Degrade
+  // to the deterministic local style so the user still gets styled output,
+  // then record the failure. The LLM call really did fail, so
+  // postProcessFailed stays true and the error category is kept; only the
+  // returned text comes from the local path.
+  //
+  // A take the local rules cannot style has no fallback to run, and failing
+  // it would cost the speaker text the ASR already produced, so that case is
+  // delivered raw with the failure recorded.
+  if (!isLocalLanguageSupported(dictationLanguage, metadata, false)) {
+    return deliverUnstyledAfterProviderFailure(
+      error,
+      metadata,
+      warnings,
+      postprocessStart,
+      rawTranscript,
+    );
+  }
+  const fast = await applyFastLocalStyle({
+    rawTranscript,
+    toneId,
+    capturedTone,
+    metadata,
+    warnings,
+    reason: "llm-failed",
+    dictionaryTerms: collectStyleDictionaryTerms(state),
+    language: dictationLanguage,
+    reportUnsupported: false,
+  });
+  if (fast !== null) {
+    recordPostProcessFailure(
+      error,
+      metadata,
+      warnings,
+      postprocessStart,
+      rawTranscript,
+    );
+    // The local transform produced usable output, so the transcript must
+    // still be delivered. postProcessFailed gates insertion in the dictation
+    // strategy, so leaving it true would send the styled text nowhere and
+    // tell the user styling failed. The provider error is still recorded and
+    // postProcessFallback marks the row as degraded.
+    metadata.postProcessFailed = false;
+    metadata.postProcessFallback = true;
+    metadata.postprocessDurationMs = fast.fastDurationMs;
+    warnings.push(
+      "Fast local style applied instead of the LLM post-processor.",
+    );
+    return fast.styled;
+  }
+
+  // No fast fallback: return raw with failure metadata (dead-letter path)
+  recordPostProcessFailure(
+    error,
+    metadata,
+    warnings,
+    postprocessStart,
+    rawTranscript,
+  );
+  return rawTranscript;
+};
+
+/**
+ * The captured name is the one the speaker picked. Reading the live tone would
+ * attribute the run to whatever holds the id now, after a rename or a release.
+ */
+const resolveToneName = (
+  state: AppState,
+  toneId: Nullable<string>,
+  capturedTone: ToneSnapshot | undefined,
+): Nullable<string> =>
+  capturedTone ? capturedTone.name : (getToneById(state, toneId)?.name ?? null);
+
+/**
+ * A named style that is gone must not be swapped for another one. The run
+ * reports it and delivers the raw transcript, the way the local path reports a
+ * style it cannot apply. A tone read that failed leaves the registry without
+ * the user's styles, so absence is not proof of deletion and the report says
+ * the style could not be loaded instead.
+ */
+const reportUnresolvedStyle = (
+  state: AppState,
+  metadata: PostProcessMetadata,
+  warnings: string[],
+  rawTranscript: string,
+): string => {
+  const reason =
+    state.tones.userTonesComplete === false ? "unavailable" : "profile";
+  markLocalModeUnsupported(metadata, reason);
+  pushLocalUnsupportedWarning(reason, warnings);
+  metadata.postProcessMode = "none";
+  return rawTranscript;
+};
+
 const runPostProcessingRequest = async ({
   state,
   rawTranscript,
   toneId,
-  toneName,
+  capturedTone,
   dictationLanguageOverride,
   genRepo,
   genApiKeyId,
@@ -1071,24 +1279,16 @@ const runPostProcessingRequest = async ({
     rawTranscript,
     toneId,
     dictationLanguage,
+    capturedTone,
   );
   if (!request) {
-    // A named style that is gone must not be swapped for another one. The run
-    // reports it and delivers the raw transcript, the way the local path
-    // reports a style it cannot apply. A tone read that failed leaves the
-    // registry without the user's styles, so absence is not proof of deletion
-    // and the report says the style could not be loaded instead.
-    const reason =
-      state.tones.userTonesComplete === false ? "unavailable" : "profile";
-    markLocalModeUnsupported(metadata, reason);
-    pushLocalUnsupportedWarning(reason, warnings);
-    metadata.postProcessMode = "none";
-    return rawTranscript;
+    return reportUnresolvedStyle(state, metadata, warnings, rawTranscript);
   }
 
   // Attribution starts here, after the style resolved. Recorded earlier, a
   // deleted style still stamped the provider and key onto a run that never
   // contacted either.
+  const toneName = resolveToneName(state, toneId, capturedTone);
   beginPostProcessingRequest({
     metadata,
     toneName,
@@ -1143,65 +1343,16 @@ const runPostProcessingRequest = async ({
       previousEditFailureCount,
     );
   } catch (error) {
-    // Terminal provider failure (e.g. Cerebras 402) or network error. Degrade
-    // to the deterministic local style so the user still gets styled output,
-    // then record the failure. The LLM call really did fail, so
-    // postProcessFailed stays true and the error category is kept; only the
-    // returned text comes from the local path.
-    //
-    // A take the local rules cannot style has no fallback to run, and failing
-    // it would cost the speaker text the ASR already produced, so that case is
-    // delivered raw with the failure recorded.
-    if (!isLocalLanguageSupported(dictationLanguage, metadata, false)) {
-      return deliverUnstyledAfterProviderFailure(
-        error,
-        metadata,
-        warnings,
-        postprocessStart,
-        rawTranscript,
-      );
-    }
-    const fast = await applyFastLocalStyle({
+    return recoverFromPostProcessFailure(error, {
+      state,
       rawTranscript,
       toneId,
-      metadata,
-      warnings,
-      reason: "llm-failed",
-      dictionaryTerms: collectStyleDictionaryTerms(state),
-      language: dictationLanguage,
-      reportUnsupported: false,
-    });
-    if (fast !== null) {
-      recordPostProcessFailure(
-        error,
-        metadata,
-        warnings,
-        postprocessStart,
-        rawTranscript,
-      );
-      // The local transform produced usable output, so the transcript must
-      // still be delivered. postProcessFailed gates insertion in the dictation
-      // strategy, so leaving it true would send the styled text nowhere and
-      // tell the user styling failed. The provider error is still recorded and
-      // postProcessFallback marks the row as degraded.
-      metadata.postProcessFailed = false;
-      metadata.postProcessFallback = true;
-      metadata.postprocessDurationMs = fast.fastDurationMs;
-      warnings.push(
-        "Fast local style applied instead of the LLM post-processor.",
-      );
-      return fast.styled;
-    }
-
-    // No fast fallback: return raw with failure metadata (dead-letter path)
-    recordPostProcessFailure(
-      error,
+      capturedTone,
+      dictationLanguage,
       metadata,
       warnings,
       postprocessStart,
-      rawTranscript,
-    );
-    return rawTranscript;
+    });
   } finally {
     // `withTimeout` aborts a hung request, but a provider can also reject
     // before its network work has fully unwound. Always signal completion so
@@ -1211,22 +1362,16 @@ const runPostProcessingRequest = async ({
   }
 };
 
-const pushLocalUnsupportedWarning = (
-  reason: PostProcessMetadata["postProcessUnsupportedLocalReason"],
-  warnings: string[],
-): void => {
-  warnings.push(localUnsupportedMessage(reason));
-};
-
 type RoutablePostProcessInput = Pick<
   PostProcessInput,
-  "rawTranscript" | "toneId" | "toneIsLocal" | "onPolishStart"
+  "rawTranscript" | "toneId" | "capturedTone" | "onPolishStart"
 > & { dictationLanguage: string };
 
 const applyLocalModePostProcessing = async (
   {
     rawTranscript,
     toneId,
+    capturedTone,
     dictationLanguage,
     onPolishStart,
   }: RoutablePostProcessInput,
@@ -1239,6 +1384,7 @@ const applyLocalModePostProcessing = async (
   const local = await applyFastLocalStyle({
     rawTranscript,
     toneId,
+    capturedTone,
     metadata,
     warnings,
     reason,
@@ -1260,6 +1406,7 @@ const applyNoProviderFallback = async (
   {
     rawTranscript,
     toneId,
+    capturedTone,
     dictationLanguage,
     onPolishStart,
   }: RoutablePostProcessInput,
@@ -1290,6 +1437,7 @@ const applyNoProviderFallback = async (
   const fast = await applyFastLocalStyle({
     rawTranscript,
     toneId,
+    capturedTone,
     metadata,
     warnings,
     reason: "short-input",
@@ -1320,7 +1468,12 @@ const applyNoProviderFallback = async (
 };
 
 const applyShortInputRoute = async (
-  { rawTranscript, toneId, dictationLanguage }: RoutablePostProcessInput,
+  {
+    rawTranscript,
+    toneId,
+    capturedTone,
+    dictationLanguage,
+  }: RoutablePostProcessInput,
   state: AppState,
   metadata: PostProcessMetadata,
   warnings: string[],
@@ -1347,6 +1500,7 @@ const applyShortInputRoute = async (
   const fast = await applyFastLocalStyle({
     rawTranscript,
     toneId,
+    capturedTone,
     metadata,
     warnings,
     reason: "short-input",
@@ -1376,22 +1530,31 @@ const applyShortInputRoute = async (
  * provider. When no capture is available, a missing tone under a `local:` id is
  * still the proof, because only a deleted profile leaves that shape.
  */
-const isLocalStyledTake = (
+/**
+ * With no capture, a missing tone under a `local:` id is the proof, because only
+ * a deleted profile leaves that shape. A cloud tone holding the id is still a
+ * cloud style, so it keeps the provider route.
+ */
+const isDeletedLocalProfileTake = (
   tone: Nullable<Tone>,
   toneId: Nullable<string>,
+): boolean =>
+  tone === null && toneId !== null && parseLocalProfileToneId(toneId) !== null;
+
+const isLocalStyledTake = (
+  tone: Nullable<Tone>,
+  {
+    toneId,
+    capturedTone,
+  }: Pick<RoutablePostProcessInput, "toneId" | "capturedTone">,
   state: AppState,
-  toneIsLocal: boolean | undefined,
 ): boolean => {
-  if (toneIsLocal === true) return true;
-  if (toneIsLocal === false) return false;
+  // A capture answers for itself. Its kind was read while the style still
+  // existed, so a deleted cloud style stays on the provider route and a deleted
+  // local style stays on device, whatever holds the id now.
+  if (capturedTone) return capturedTone.kind === "local";
   if (state.settings.aiPostProcessing.mode === "local") return true;
-  if (isLocalStyleTone(tone)) return true;
-  // With no capture, a missing tone under a `local:` id is the proof, because
-  // only a deleted profile leaves that shape. A cloud tone holding the id is
-  // still a cloud style, so it keeps the provider route.
-  return (
-    tone === null && toneId !== null && parseLocalProfileToneId(toneId) !== null
-  );
+  return isLocalStyleTone(tone) || isDeletedLocalProfileTake(tone, toneId);
 };
 
 const applyPreProviderRoute = async (
@@ -1418,7 +1581,7 @@ const applyPreProviderRoute = async (
       "off",
     );
   }
-  if (!isLocalStyledTake(tone, input.toneId, state, input.toneIsLocal)) {
+  if (!isLocalStyledTake(tone, input, state)) {
     return null;
   }
   return applyLocalModePostProcessing(input, state, metadata, warnings);
@@ -1445,12 +1608,15 @@ const applyPostProcessing = async (
   // route and everything it feeds read the settings as they are now.
   const current = getAppState();
   const tone = getToneById(current, toneId);
+  // The capture travels with the tone id into every route below, so a style
+  // rebound or replaced while this take was in flight cannot change what runs.
+  const capturedTone = input.capturedTone;
   const routed = await applyPreProviderRoute(
     tone,
     {
       rawTranscript,
       toneId,
-      toneIsLocal: input.toneIsLocal,
+      capturedTone,
       dictationLanguage,
       onPolishStart,
     },
@@ -1470,7 +1636,7 @@ const applyPostProcessing = async (
       {
         rawTranscript,
         toneId,
-        toneIsLocal: input.toneIsLocal,
+        capturedTone,
         dictationLanguage,
         onPolishStart,
       },
@@ -1484,7 +1650,7 @@ const applyPostProcessing = async (
     {
       rawTranscript,
       toneId,
-      toneIsLocal: input.toneIsLocal,
+      capturedTone,
       dictationLanguage,
     },
     current,
@@ -1497,7 +1663,7 @@ const applyPostProcessing = async (
     state: current,
     rawTranscript,
     toneId,
-    toneName: tone?.name ?? null,
+    capturedTone,
     dictationLanguageOverride: dictationLanguage,
     genRepo: gen.repo,
     genApiKeyId: gen.apiKeyId,
@@ -2140,6 +2306,27 @@ const abandonStoredRow = (
   return EMPTY_STORE_RESULT;
 };
 
+const recordProviderTiming = (
+  input: StoreTranscriptionInput,
+  lease: LocalDataWriteLease,
+): void => {
+  markPipeline(input.trace, "persisted");
+  const summary = summarizePipeline(input.trace);
+  if (!summary) {
+    return;
+  }
+  const providerKey = buildProviderTimingKey(
+    input.transcriptionMetadata,
+    input.postProcessMetadata,
+  );
+  produceAppState((draft) => {
+    draft.local.providerTiming[providerKey] = appendTimingSample(
+      draft.local.providerTiming[providerKey],
+      summary,
+    );
+  }, lease);
+};
+
 const persistStoredRow = async (
   plan: StorePlan,
 ): Promise<StoreTranscriptionOutput> => {
@@ -2185,27 +2372,6 @@ const persistStoredRow = async (
       finishPendingHistoryEntry(draft.transcriptions, plan.transcriptionId);
     });
   }
-};
-
-const recordProviderTiming = (
-  input: StoreTranscriptionInput,
-  lease: LocalDataWriteLease,
-): void => {
-  markPipeline(input.trace, "persisted");
-  const summary = summarizePipeline(input.trace);
-  if (!summary) {
-    return;
-  }
-  const providerKey = buildProviderTimingKey(
-    input.transcriptionMetadata,
-    input.postProcessMetadata,
-  );
-  produceAppState((draft) => {
-    draft.local.providerTiming[providerKey] = appendTimingSample(
-      draft.local.providerTiming[providerKey],
-      summary,
-    );
-  }, lease);
 };
 
 const storeTranscriptionWithWriteLease = async (

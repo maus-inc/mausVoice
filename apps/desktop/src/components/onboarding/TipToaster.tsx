@@ -1,6 +1,6 @@
 import { stripTrailingCharacters } from "@maus-inc/utilities";
 import { Box, Portal } from "@mui/material";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FormattedMessage,
   defineMessage,
@@ -11,6 +11,12 @@ import { useLocation } from "react-router-dom";
 import { formatVoiceTypingTipBody } from "../../actions/voice-typing-tip.actions";
 import { useAppStore } from "../../store";
 import { visuallyHidden } from "../../styles/a11y";
+import {
+  TIP_STACK_INSET_GAP,
+  TIP_STACK_INSET_VAR,
+  tipStackLift,
+} from "../../styles/tip-stack-inset";
+import { usePublishedCssLength } from "../../styles/use-published-css-length";
 import {
   ONBOARDING_TIPS,
   type OnboardingTip,
@@ -180,7 +186,7 @@ const RightTipStack = ({
     tabIndex={scrollable ? 0 : undefined}
     sx={{
       width: "100%",
-      height: "100%",
+      flex: "0 1 auto",
       minHeight: 0,
       display: "flex",
       flexDirection: "column",
@@ -246,6 +252,29 @@ export const TipToaster = () => {
   const rightStackBottom = import.meta.env.MODE === "preview" ? 68 : 16;
   const scrollable = Boolean(voiceTypingTipPrompt && !dockBottomLeft);
 
+  // A portal mounts its children after the first commit, so the stack element
+  // arrives in a second render. Holding it in state is what lets the inset
+  // effect run once it exists instead of finding a null ref on mount.
+  /** Whether any tip occupies the stack, which is what the reservation is for. */
+  const isAnyTipUp = (
+    tipList: readonly OnboardingTip[],
+    voicePrompt: VoiceTypingTipPromptState | null,
+  ): boolean => tipList.length > 0 || Boolean(voicePrompt);
+
+  const [stack, setStack] = useState<HTMLDivElement | null>(null);
+  // The voice card docks to the other corner when it would cover the focused
+  // field, and the two docks never share a container, so both are measured and
+  // the taller one is the reservation.
+  const [leftDock, setLeftDock] = useState<HTMLDivElement | null>(null);
+  const docks = useMemo(() => [stack, leftDock], [stack, leftDock]);
+
+  usePublishedCssLength(
+    TIP_STACK_INSET_VAR,
+    docks,
+    rightStackBottom + TIP_STACK_INSET_GAP,
+    isAnyTipUp(tips, voiceTypingTipPrompt),
+  );
+
   return (
     <Portal>
       <Box component="span" role="status" sx={visuallyHidden}>
@@ -262,21 +291,20 @@ export const TipToaster = () => {
         )}
       </Box>
       <Box
+        ref={setStack}
         sx={{
           position: "fixed",
           right: 16,
-          // A definite available height lets the compact tip use a percentage
-          // cap that still fits when the document is CSS-zoomed. The transparent
-          // stack itself must never intercept page input.
-          top: 40,
-          bottom: rightStackBottom,
+          // The stack publishes the height it occupies, so it hugs its cards
+          // and stops at the window ceiling instead of stretching over them.
+          bottom: `calc(${rightStackBottom}px + ${tipStackLift})`,
           width: "calc(100% - 32px)",
           maxWidth: 356,
+          maxHeight: "calc(100dvh - 56px)",
           justifyContent: "flex-end",
           zIndex: (stackTheme) => stackTheme.zIndex.tipToaster,
           display: "flex",
           flexDirection: "column",
-          gap: 2,
           alignItems: "flex-end",
           pointerEvents: "none",
         }}
@@ -290,14 +318,15 @@ export const TipToaster = () => {
       </Box>
       {dockBottomLeft && (
         <Box
+          ref={setLeftDock}
           data-voice-typing-tip-dock="bottom-left"
           sx={{
             position: "fixed",
             left: 16,
-            top: 40,
             bottom: 16,
             width: "calc(100% - 32px)",
             maxWidth: 340,
+            maxHeight: "calc(100dvh - 56px)",
             display: "flex",
             flexDirection: "column",
             justifyContent: "flex-end",

@@ -8,6 +8,7 @@ import {
   ensureUiHarness,
   setMatchMedia,
 } from "../../../test/helpers/jsdom-ui-harness";
+import { TIP_STACK_INSET_VAR } from "../../styles/tip-stack-inset";
 import { THEME_PROVIDER_CONFIG, theme } from "../../theme";
 
 vi.mock("react-intl", async (importOriginal) => {
@@ -337,13 +338,39 @@ describe("TipToaster", () => {
     expect(noteCount()).toBe(0);
   });
 
+  it("reserves the stack's height for the page so content scrolls clear", () => {
+    // jsdom lays nothing out, so the height is stubbed. The inset must carry
+    // the measured height plus the corner offset and the gap, or a pane that
+    // pads its own end would still end under the card.
+    const height = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockReturnValue(120);
+    try {
+      const navigate = renderNavigable("/dashboard/styling");
+
+      expect(
+        document.documentElement.style.getPropertyValue(TIP_STACK_INSET_VAR),
+      ).toBe("144px");
+
+      navigate("/dashboard/help");
+
+      expect(
+        document.documentElement.style.getPropertyValue(TIP_STACK_INSET_VAR),
+      ).toBe("0px");
+    } finally {
+      height.mockRestore();
+    }
+  });
+
   it("anchors the stack to the bottom-right corner, under overlays", async () => {
     await renderToaster("/dashboard/styling");
 
     const style = getComputedStyle(stack());
     expect(style.position).toBe("fixed");
     expect(style.right).toBe("16px");
-    expect(style.bottom).toBe("16px");
+    // The corner offset plus whatever a bottom bar on this route published:
+    // with no bar mounted the lift is zero and the card sits at the corner.
+    expect(style.bottom).toBe("calc(16px + var(--tip-stack-lift, 0px))");
     // Below the transient Sonner toasts and the MUI overlay surfaces, above
     // the page content: a toast may sit on a tip, a tip never on a toast.
     expect(style.zIndex).toBe("1100");
@@ -387,7 +414,7 @@ describe("TipToaster", () => {
     // any resize or focus event, so the dock must recompute on scroll alone.
     input.getBoundingClientRect = () =>
       rectAt(window.innerWidth - 250, window.innerHeight - 150);
-    await act(async () => {
+    await act(() => {
       input.dispatchEvent(new Event("scroll"));
     });
 

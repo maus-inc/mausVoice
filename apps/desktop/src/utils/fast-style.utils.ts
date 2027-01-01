@@ -250,15 +250,35 @@ const mergeSpansFrom = (
   return { start: span.start, end, next };
 };
 
-/** One interval per overlapping run, so a caller can mask each interval once. */
+/**
+ * One interval per overlapping run, so a caller can mask each interval once.
+ *
+ * Every kind in the run survives on the merged interval. A downstream sentence
+ * split decides whether a mark inside a span terminates the sentence from the
+ * kind, so a run that dropped it would read a protected quotation as plain
+ * prose and split inside the speaker's text.
+ */
 const mergeSpanList = (
-  spans: ReadonlyArray<{ start: number; end: number }>,
-): Array<{ start: number; end: number }> => {
+  spans: ReadonlyArray<ProtectedSpan>,
+): ProtectedSpan[] => {
   const ordered = [...spans].sort((left, right) => left.start - right.start);
-  const merged: Array<{ start: number; end: number }> = [];
+  const merged: ProtectedSpan[] = [];
   for (let index = 0; index < ordered.length;) {
     const span = mergeSpansFrom(ordered, index);
-    merged.push({ start: span.start, end: span.end });
+    const kinds = new Set<ProtectedSpan["kinds"][number]>();
+    // A member with no kinds is an opaque range the caller asked to leave
+    // alone. Merging it with a detected span must not hand the result a kind,
+    // or the sentence split would treat protected text as ordinary prose.
+    let opaque = false;
+    for (let cursor = index; cursor < span.next; cursor += 1) {
+      if (ordered[cursor].kinds.length === 0) opaque = true;
+      for (const kind of ordered[cursor].kinds) kinds.add(kind);
+    }
+    merged.push({
+      start: span.start,
+      end: span.end,
+      kinds: opaque ? [] : [...kinds],
+    });
     index = span.next;
   }
   return merged;
@@ -952,11 +972,7 @@ type SentenceRange = { start: number; end: number };
  */
 const splitIntoSentenceRanges = (
   text: string,
-  protectedRanges?: ReadonlyArray<{
-    start: number;
-    end: number;
-    kinds?: ProtectedSpan["kinds"];
-  }>,
+  protectedSpans?: ReadonlyArray<ProtectedSpan>,
 ): SentenceRange[] => {
   const body = text.trim();
   if (!body) return [];
@@ -964,15 +980,17 @@ const splitIntoSentenceRanges = (
   if (!CONTAINS_TERMINATOR_RE.test(body)) {
     return [{ start: leading, end: leading + body.length }];
   }
-  // A prepared caller holds the dictionary ranges, and a term that carries a
+  // A prepared caller holds the protected spans, and a term that carries a
   // period is not a sentence end. They index `text`, so the trim moves them.
+  // The kinds travel with each span, because a quoted mark and a dictionary
+  // term's own dot answer the splitter's question differently.
   const spans: ProtectedSpan[] =
-    protectedRanges === undefined
+    protectedSpans === undefined
       ? findProtectedSpans(body)
-      : protectedRanges.map(({ start, end, kinds }) => ({
+      : protectedSpans.map(({ start, end, kinds }) => ({
           start: start - leading,
           end: end - leading,
-          kinds: kinds ?? [],
+          kinds,
         }));
   const cuts: Array<{ start: number; end: number }> = [];
   let start = 0;
@@ -1007,23 +1025,45 @@ const splitIntoSentenceRanges = (
     .filter((range): range is SentenceRange => range !== null);
 };
 
-const splitIntoSentences = (
+/**
+ * One sentence with the one property a caller cannot recover from the string:
+ * whether its last character belongs to a protected span. A dictionary term
+ * saved as "Acme Inc." ends the sentence on its own dot, and the notes pass
+ * drops a sentence-final stop, so without this it rewrote the term.
+ */
+type ProtectedSentence = { text: string; endsInSpan: boolean };
+
+const splitIntoProtectedSentences = (
   text: string,
-  protectedRanges?: ReadonlyArray<{ start: number; end: number }>,
-): string[] =>
+  protectedRanges?: ReadonlyArray<ProtectedSpan>,
+): ProtectedSentence[] =>
   splitIntoSentenceRanges(text, protectedRanges).map(({ start, end }) => {
     const slice = text.slice(start, end);
-    const spans =
+    const spans: ProtectedSpan[] =
       protectedRanges === undefined
         ? findProtectedSpans(slice)
         : protectedRanges
             .map((span) => ({
               start: Math.max(span.start - start, 0),
               end: Math.min(span.end - start, slice.length),
+              kinds: span.kinds,
             }))
             .filter((span) => span.end > span.start);
-    return collapseWhitespaceOutsideSpans(slice, 0, spans, /\s+/gu);
+    return {
+      text: collapseWhitespaceOutsideSpans(slice, 0, spans, /\s+/gu),
+      endsInSpan: spans.some(
+        (span) => slice.length - 1 >= span.start && slice.length - 1 < span.end,
+      ),
+    };
   });
+
+const splitIntoSentences = (
+  text: string,
+  protectedRanges?: ReadonlyArray<ProtectedSpan>,
+): string[] =>
+  splitIntoProtectedSentences(text, protectedRanges).map(
+    (sentence) => sentence.text,
+  );
 
 /**
  * Sentence count under the same definition the transforms split on: a text
@@ -1308,7 +1348,7 @@ const groupSentencesIntoParagraphs = (
 const breakIntoParagraphs = (
   text: string,
   sentencesPerPara = 3,
-  protectedRanges?: ReadonlyArray<{ start: number; end: number }>,
+  protectedRanges?: ReadonlyArray<ProtectedSpan>,
 ): string =>
   groupSentencesIntoParagraphs(
     splitIntoSentences(text, protectedRanges),
@@ -1320,7 +1360,7 @@ const toPolished = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
-  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   // `breakIntoParagraphs` re-joins sentences and moves every offset the
   // caller's spans describe, so the em-dash substitution runs against the raw
@@ -1346,7 +1386,7 @@ const toPolishedBody = (
   startsSentence: boolean,
   prepared: boolean,
   dashDone: boolean,
-  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   // A dictated paragraph break is the speaker's own structure, so it survives
   // the clean-up that flattens every other run of whitespace. Each block is
@@ -1476,8 +1516,8 @@ const joinEmailBlocks = (blocks: string[]): string =>
 const mapSpansToText = (
   raw: string,
   text: string,
-  spans: ReadonlyArray<{ start: number; end: number }>,
-): Array<{ start: number; end: number }> => {
+  spans: ReadonlyArray<ProtectedSpan>,
+): ProtectedSpan[] => {
   let fromText = 0;
   let fromRaw = 0;
   return spans
@@ -1502,9 +1542,9 @@ const mapSpansToText = (
       if (at === -1) return null;
       fromText = at + term.length;
       fromRaw = span.end;
-      return { start: at, end: at + term.length };
+      return { start: at, end: at + term.length, kinds: span.kinds };
     })
-    .filter((span): span is { start: number; end: number } => span !== null);
+    .filter((span): span is ProtectedSpan => span !== null);
 };
 
 const toEmail = (
@@ -1522,7 +1562,7 @@ const toEmail = (
     isFinal: boolean;
     startsSentence: boolean;
     prepared?: boolean;
-    spans?: ReadonlyArray<{ start: number; end: number }>;
+    spans?: ReadonlyArray<ProtectedSpan>;
   },
 ): string => {
   const polished = toPolished(
@@ -1567,7 +1607,7 @@ const toChat = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
-  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   const input = prepareInput(raw, prepared, startsSentence, spans);
   // A prepared input keeps the caller's ranges, so the collapse runs against
@@ -1586,7 +1626,13 @@ const toChat = (
   // against spans it detects itself and would drop the caller's ranges with the
   // protected spacing they describe. The collapse above shortens the runs
   // before a phrase, so the ranges it reports are the ones that describe `text`.
-  const protectedSpans = collapsed ? collapsed.spans : findProtectedSpans(text);
+  const protectedSpans: ProtectedSpan[] = collapsed
+    ? collapsed.spans.map(({ start, end, kinds }) => ({
+        start,
+        end,
+        kinds: kinds ?? [],
+      }))
+    : findProtectedSpans(text);
   const sentences = splitIntoSentenceRanges(text, protectedSpans).map(
     ({ start, end }) => text.slice(start, end),
   );
@@ -1656,7 +1702,7 @@ const toFormal = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
-  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   const polished = toPolished(
     assertWithinChunkSize(raw),
@@ -1694,18 +1740,20 @@ const intersectsSpan = (
 /**
  * Shifts spans after the text they describe lost `offset` leading characters.
  * A span that began before the cut is clamped, and one that ended before it is
- * dropped because none of it is left.
+ * dropped because none of it is left. The kinds travel with the range, because
+ * a moved span still has to answer whether a mark inside it ends a sentence.
  */
 const rebaseSpans = (
-  spans: ReadonlyArray<{ start: number; end: number }>,
+  spans: ReadonlyArray<ProtectedSpan>,
   offset: number,
-): Array<{ start: number; end: number }> =>
+): ProtectedSpan[] =>
   offset === 0
     ? [...spans]
     : spans
         .map((span) => ({
           start: Math.max(0, span.start - offset),
           end: span.end - offset,
+          kinds: span.kinds,
         }))
         .filter((span) => span.end > 0);
 
@@ -1742,8 +1790,8 @@ const prepareInput = (
   raw: string,
   prepared: boolean,
   startsSentence: boolean,
-  spans: ReadonlyArray<{ start: number; end: number }>,
-): { text: string; spans: ReadonlyArray<{ start: number; end: number }> } => {
+  spans: ReadonlyArray<ProtectedSpan>,
+): { text: string; spans: ReadonlyArray<ProtectedSpan> } => {
   if (!prepared) {
     return { text: cleanDictation(raw, startsSentence), spans };
   }
@@ -1762,7 +1810,7 @@ const toPrompt = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
-  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   const input = prepareInput(raw, prepared, startsSentence, spans);
   let text = input.text;
@@ -1855,16 +1903,13 @@ const splitAtUnprotectedSemicolons = (
 ): Array<{ text: string; start: number }> => {
   const parts: Array<{ text: string; start: number }> = [];
   let from = 0;
-  for (let index = 0; index <= sentence.length; index += 1) {
-    const atEnd = index === sentence.length;
-    const breaks =
-      atEnd ||
-      (sentence[index] === ";" &&
-        !intersectsSpan(spans, offset + index, offset + index + 1));
-    if (!breaks) continue;
+  for (let index = 0; index < sentence.length; index += 1) {
+    if (sentence[index] !== ";") continue;
+    if (intersectsSpan(spans, offset + index, offset + index + 1)) continue;
     parts.push({ text: sentence.slice(from, index), start: offset + from });
     from = index + 1;
   }
+  parts.push({ text: sentence.slice(from), start: offset + from });
   return parts;
 };
 
@@ -1876,12 +1921,23 @@ const splitAtUnprotectedSemicolons = (
 export const collapseWhitespaceOutsideSpansWithRanges = (
   value: string,
   offset: number,
-  spans: ReadonlyArray<{ start: number; end: number }>,
+  spans: ReadonlyArray<{
+    start: number;
+    end: number;
+    kinds?: ProtectedSpan["kinds"];
+  }>,
   runs: RegExp = /\s{2,}/gu,
-): { text: string; spans: { start: number; end: number }[] } => {
+): {
+  text: string;
+  spans: { start: number; end: number; kinds?: ProtectedSpan["kinds"] }[];
+} => {
   let out = "";
   let cursor = 0;
-  const mapped: { start: number; end: number }[] = [];
+  const mapped: {
+    start: number;
+    end: number;
+    kinds?: ProtectedSpan["kinds"];
+  }[] = [];
   const flush = (end: number) => {
     out += value.slice(cursor, end).replace(runs, " ");
     cursor = end;
@@ -1891,7 +1947,13 @@ export const collapseWhitespaceOutsideSpansWithRanges = (
     const end = Math.min(span.end - offset, value.length);
     if (start >= end || start >= value.length) continue;
     flush(start);
-    mapped.push({ start: out.length, end: out.length + (end - start) });
+    // The range moves with the run that collapsed before it, and the kinds
+    // travel with it so the caller can still ask what the span is.
+    mapped.push({
+      start: out.length,
+      end: out.length + (end - start),
+      ...(span.kinds ? { kinds: span.kinds } : {}),
+    });
     out += value.slice(start, end);
     cursor = end;
   }
@@ -1903,9 +1965,10 @@ export const collapseWhitespaceOutsideSpansWithRanges = (
   return {
     text,
     spans: mapped
-      .map(({ start, end }) => ({
+      .map(({ start, end, kinds }) => ({
         start: Math.max(start - lead, 0),
         end: Math.min(Math.max(end - lead, 0), text.length),
+        ...(kinds ? { kinds } : {}),
       }))
       .filter(({ start, end }) => end > start),
   };
@@ -1927,7 +1990,7 @@ const toBullets = (
   raw: string,
   startsSentence = true,
   prepared = false,
-  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   const input = prepareInput(raw, prepared, startsSentence, spans);
   const text = input.text;
@@ -2008,7 +2071,7 @@ const toConcise = (
   isFinal = true,
   startsSentence = true,
   prepared = false,
-  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   const input = prepareInput(raw, prepared, startsSentence, spans);
   if (prepared) {
@@ -2132,11 +2195,19 @@ export const isDecisionSentence = (sentence: string): boolean =>
  * and keeps its place, because the note rendering would strip its final period
  * and capitalise its first letter.
  */
-type NoteLine = { text: string; verbatim: boolean };
+type NoteLine = {
+  text: string;
+  verbatim: boolean;
+  /**
+   * The line ends on a protected span, so the sentence-final stop it carries is
+   * the speaker's text and the renderer must not drop it.
+   */
+  keepStop: boolean;
+};
 type NoteBuckets = {
   notes: NoteLine[];
-  decisions: string[];
-  actions: string[];
+  decisions: NoteLine[];
+  actions: NoteLine[];
 };
 
 /**
@@ -2151,17 +2222,29 @@ const classifyForNotes = (
   raw: string,
   startsSentence = true,
   prepared = false,
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): NoteBuckets => {
-  const text = prepared
-    ? assertWithinChunkSize(raw).trim()
-    : cleanDictation(raw, startsSentence);
+  const sized = prepared ? assertWithinChunkSize(raw) : raw;
+  const text = prepared ? sized.trim() : cleanDictation(raw, startsSentence);
+  // The prepared trim moves the caller's spans, and a protected phrase that
+  // carries a period must not become two notes. The raw path re-detects its
+  // own spans inside the splitter, because cleaning rewrote the text.
+  const localSpans =
+    prepared && spans.length > 0
+      ? rebaseSpans(spans, sized.length - sized.trimStart().length)
+      : undefined;
   const notes: NoteLine[] = [];
-  const decisions: string[] = [];
-  const actions: string[] = [];
-  for (const sentence of splitIntoSentences(text)) {
-    if (isDecisionSentence(sentence)) decisions.push(sentence);
-    else if (ACTION_SENTENCE_RE.test(sentence)) actions.push(sentence);
-    else notes.push({ text: sentence, verbatim: false });
+  const decisions: NoteLine[] = [];
+  const actions: NoteLine[] = [];
+  for (const sentence of splitIntoProtectedSentences(text, localSpans)) {
+    const line: NoteLine = {
+      text: sentence.text,
+      verbatim: false,
+      keepStop: sentence.endsInSpan,
+    };
+    if (isDecisionSentence(sentence.text)) decisions.push(line);
+    else if (ACTION_SENTENCE_RE.test(sentence.text)) actions.push(line);
+    else notes.push(line);
   }
   return { notes, decisions, actions };
 };
@@ -2184,33 +2267,28 @@ const mergeNoteBuckets = (
  */
 const renderNotes = (buckets: NoteBuckets): string => {
   const { notes, decisions, actions } = buckets;
+  // The bullet styles drop the sentence-final stop because the line already
+  // reads as a list item. A stop a protected span owns is the speaker's text,
+  // so "Acme Inc." keeps its dot instead of becoming "Acme Inc".
+  const line = (note: NoteLine, marker: string): string =>
+    `${marker}${capitalizeFirst(
+      note.keepStop ? note.text : note.text.replace(/\.$/, ""),
+    )}`;
   const parts: string[] = [];
   if (notes.length > 0) {
     parts.push(
       notes
-        .map((note) =>
-          note.verbatim
-            ? note.text
-            : `- ${capitalizeFirst(note.text.replace(/\.$/, ""))}`,
-        )
+        .map((note) => (note.verbatim ? note.text : line(note, "- ")))
         .join("\n"),
     );
   }
   if (decisions.length > 0) {
     if (parts.length > 0) parts.push("");
-    parts.push(
-      decisions
-        .map((s) => `- ${capitalizeFirst(s.replace(/\.$/, ""))}`)
-        .join("\n"),
-    );
+    parts.push(decisions.map((note) => line(note, "- ")).join("\n"));
   }
   if (actions.length > 0) {
     if (parts.length > 0) parts.push("");
-    parts.push(
-      actions
-        .map((s) => `- [ ] ${capitalizeFirst(s.replace(/\.$/, ""))}`)
-        .join("\n"),
-    );
+    parts.push(actions.map((note) => line(note, "- [ ] ")).join("\n"));
   }
 
   const rendered = parts.join("\n").trim();
@@ -2255,7 +2333,7 @@ const applyStyleToChunk = (
   toneId: string,
   position: { isFirst: boolean; isLast: boolean; startsSentence: boolean },
   prepared = false,
-  spans: ReadonlyArray<{ start: number; end: number }> = [],
+  spans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   switch (toneId) {
     // `POLISHED_TONE_ID` IS the string "default" (`tone.utils.ts:8`), so the
@@ -2328,7 +2406,7 @@ const OVERSIZED_CLOSE = "\uE001";
 
 type MaskedText = {
   text: string;
-  spans: Array<{ start: number; end: number }>;
+  spans: ProtectedSpan[];
   tokens: string[];
   /** The namespace this pass used, so restoration only touches its own markers. */
   prefix: string;
@@ -2356,7 +2434,7 @@ const unusedMarkerPrefix = (text: string): string => {
  */
 const maskOversizedSpans = (
   text: string,
-  spans: ReadonlyArray<{ start: number; end: number }>,
+  spans: ReadonlyArray<ProtectedSpan>,
 ): MaskedText | null => {
   const oversized = spans.filter(
     (span) => span.end - span.start > MAX_INPUT_CHARS,
@@ -2369,12 +2447,15 @@ const maskOversizedSpans = (
 
   let masked = "";
   let cursor = 0;
-  const markerSpans: Array<{ start: number; end: number }> = [];
+  const markerSpans: ProtectedSpan[] = [];
   oversized.forEach((span, index) => {
     masked += text.slice(cursor, span.start);
     markerSpans.push({
       start: masked.length,
       end: masked.length + markers[index].length + OVERSIZED_CLOSE.length,
+      // The marker stands in for text this pass cannot classify, so it is
+      // opaque rather than any of the caller's kinds.
+      kinds: [],
     });
     masked += `${markers[index]}${OVERSIZED_CLOSE}`;
     cursor = span.end;
@@ -2385,7 +2466,7 @@ const maskOversizedSpans = (
     (span, index) =>
       span.end - span.start - markers[index].length - OVERSIZED_CLOSE.length,
   );
-  const moved = spans.map((span) => {
+  const moved: ProtectedSpan[] = spans.map((span) => {
     const parked = oversized.findIndex(
       (candidate) =>
         candidate.start === span.start && candidate.end === span.end,
@@ -2396,7 +2477,11 @@ const maskOversizedSpans = (
       if (oversized[index].end > span.start) break;
       shift += shrinks[index];
     }
-    return { start: span.start - shift, end: span.end - shift };
+    return {
+      start: span.start - shift,
+      end: span.end - shift,
+      kinds: span.kinds,
+    };
   });
 
   return { text: masked, spans: moved, tokens, prefix };
@@ -2419,8 +2504,27 @@ const restoreOversizedTokens = (
   return out;
 };
 
+/** The spans that sit wholly inside `chunk`, moved to its own offsets. */
+const spansWithinChunk = (
+  spans: ReadonlyArray<ProtectedSpan>,
+  chunk: Chunk,
+): ProtectedSpan[] => {
+  const end = chunk.start + chunk.text.length;
+  return spans
+    .filter((span) => span.start >= chunk.start && span.end <= end)
+    .map((span) => ({
+      start: span.start - chunk.start,
+      end: span.end - chunk.start,
+      kinds: span.kinds,
+    }));
+};
+
 /** The notes pass over a set of chunks, in order. */
-const notesFromChunks = (chunks: readonly Chunk[], prepared: boolean): string =>
+const notesFromChunks = (
+  chunks: readonly Chunk[],
+  prepared: boolean,
+  spans: ReadonlyArray<ProtectedSpan> = [],
+): string =>
   renderNotes(
     chunks.reduce<NoteBuckets>(
       (into, chunk) =>
@@ -2431,11 +2535,16 @@ const notesFromChunks = (chunks: readonly Chunk[], prepared: boolean): string =>
           // losing the formatting for the whole dictation.
           chunk.indivisible
             ? {
-                notes: [{ text: chunk.text, verbatim: true }],
+                notes: [{ text: chunk.text, verbatim: true, keepStop: true }],
                 decisions: [],
                 actions: [],
               }
-            : classifyForNotes(chunk.text, chunk.startsSentence, prepared),
+            : classifyForNotes(
+                chunk.text,
+                chunk.startsSentence,
+                prepared,
+                spansWithinChunk(spans, chunk),
+              ),
         ),
       { notes: [], decisions: [], actions: [] },
     ),
@@ -2451,7 +2560,7 @@ const applyToneAcrossChunks = (
   raw: string,
   toneId: string,
   prepared: boolean,
-  extraSpans: ReadonlyArray<{ start: number; end: number }> = [],
+  extraSpans: ReadonlyArray<ProtectedSpan> = [],
 ): string => {
   // A cut that lands inside a URL, a number or a masked code span would split
   // it, and the join puts a space where the split fell.
@@ -2462,9 +2571,13 @@ const applyToneAcrossChunks = (
   if (toneId === NOTES_TONE_ID) {
     const masked = maskOversizedSpans(raw, spans);
     if (masked === null)
-      return notesFromChunks(splitIntoChunks(raw, spans), prepared);
+      return notesFromChunks(splitIntoChunks(raw, spans), prepared, spans);
     const restored = restoreOversizedTokens(
-      notesFromChunks(splitIntoChunks(masked.text, masked.spans), prepared),
+      notesFromChunks(
+        splitIntoChunks(masked.text, masked.spans),
+        prepared,
+        masked.spans,
+      ),
       masked.tokens,
       masked.prefix,
     );
@@ -2472,7 +2585,7 @@ const applyToneAcrossChunks = (
     // the unparked layout is the fallback rather than a broken line. Only this
     // pass's namespace counts; the characters alone can be dictated text.
     if (restored.includes(masked.prefix)) {
-      return notesFromChunks(splitIntoChunks(raw, spans), prepared);
+      return notesFromChunks(splitIntoChunks(raw, spans), prepared, spans);
     }
     return restored;
   }
@@ -2483,7 +2596,6 @@ const applyToneAcrossChunks = (
   return chunks
     .map((chunk, index) => {
       if (chunk.indivisible) return chunk.text;
-      const chunkEnd = chunk.start + chunk.text.length;
       return applyStyleToChunk(
         chunk.text,
         toneId,
@@ -2493,12 +2605,7 @@ const applyToneAcrossChunks = (
           startsSentence: chunk.startsSentence,
         },
         prepared,
-        spans
-          .filter((span) => span.start >= chunk.start && span.end <= chunkEnd)
-          .map((span) => ({
-            start: span.start - chunk.start,
-            end: span.end - chunk.start,
-          })),
+        spansWithinChunk(spans, chunk),
       );
     })
     .join(CHUNK_JOIN_BY_TONE[toneId] ?? " ");
@@ -2804,12 +2911,17 @@ export const applyFastStyleFormatting = (
     return raw;
   }
   try {
-    // The spans describe `raw`, and every one of them moves with the trim.
+    // The spans describe `raw`, and every one of them moves with the trim. A
+    // caller that named no kind still gets a protected range, so an omitted
+    // kind is read as "this text is opaque", never as prose.
+    const spans: ProtectedSpan[] = protectedSpans.map(
+      ({ start, end, kinds }) => ({ start, end, kinds: kinds ?? [] }),
+    );
     return applyToneAcrossChunks(
       trimmed,
       toneId,
       true,
-      rebaseSpans(protectedSpans, raw.length - raw.trimStart().length),
+      rebaseSpans(spans, raw.length - raw.trimStart().length),
     );
   } catch {
     return raw;
