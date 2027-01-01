@@ -19,14 +19,17 @@ import { Box } from "@mui/material";
  * - Glyph edges sit on whole CSS pixels so the stroke covers whole pixels too.
  *   That is why the reference's fractional measurements (a 10.9px minus, an
  *   8.5px painted cross) land on the nearest whole spans that stay centred in
- *   the 16px box: 12px and an 8px diagonal, which paints 9.4px with its 2px
+ *   the 16px box: 12px and a 10px diagonal, which paints 11.4px with its 2px
  *   stroke.
  *
- * The reference also fixes the proportions between the three: the cross is
- * noticeably smaller than the maximize outline, about 0.22 of the cell against
- * 0.4, and the minus is a short thick bar rather than a full-width rule. Drawing
- * all three at the box edge is what made the cluster read as three equal,
- * unlabelled targets.
+ * The reference also fixes the proportions between the three: the cross stays
+ * smaller than the maximize outline, and the minus is a short thick bar rather
+ * than a full-width rule. Drawing all three at the box edge is what made the
+ * cluster read as three equal, unlabelled targets. The cross sits at the upper
+ * end of that smaller band because the packaged Windows close read as too small
+ * against the native Fluent close, whose Dismiss glyph fills about three
+ * quarters of its box. The maximize keeps its custom landscape box; only the
+ * close grew.
  */
 export const CAPTION_GLYPH_SIZE = 16;
 export const CAPTION_GLYPH_STROKE = 2;
@@ -47,7 +50,7 @@ export type CaptionGlyphName = "minimize" | "maximize" | "close";
 export const CAPTION_GLYPHS: Record<CaptionGlyphName, CaptionGlyphShape> = {
   minimize: { kind: "path", d: "M2 8H14" },
   maximize: { kind: "rect", x: 1, y: 3, width: 14, height: 10, rx: 1 },
-  close: { kind: "path", d: "M4 4L12 12M12 4L4 12" },
+  close: { kind: "path", d: "M3 3L13 13M13 3L3 13" },
 };
 
 /**

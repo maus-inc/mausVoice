@@ -116,55 +116,19 @@ export const settleBeforeRelease = async (
 };
 
 /**
- * Whether a finished take may still publish an idle to the pill.
+ * Whether a finished take may publish an idle to the pill.
  *
- * A take that keeps its place on the pill (a serial one: review-before-insert,
- * agent mode) always may -- it owns the surface it is drawing on. A detached
- * take may only fill a pill no recording holds: publishing during a newer
- * recording would repaint a live take as ready, which reads to the user as a
- * click that was taken and thrown away.
+ * The take owns the pill from the end of capture until its transcript has been
+ * inserted, so its idle is the one that returns the surface to the user. The
+ * one exception is an abort: its native stop and cleanup have not finished, so
+ * the microphone is still held and an idle published now would paint a pill a
+ * press cannot use yet.
  */
-export const shouldPublishTakeIdle = (
-  detached: boolean,
-  pill: {
-    hasActiveTake: boolean;
-    activeRecordingMode: string | null;
-    /**
-     * A standalone abort still owns the idle: its native stop and cleanup have
-     * not finished, so the microphone is still held. An idle from a take that
-     * finished meanwhile would paint a pill a press cannot use yet.
-     */
-    teardownOwnsIdle?: boolean;
-  },
-): boolean => {
-  if (pill.teardownOwnsIdle === true) return false;
-  return (
-    !detached || (!pill.hasActiveTake && pill.activeRecordingMode === null)
-  );
-};
-
-/** What a stop hands to the queue once its recorder is free. */
-export type DetachedFinalizeDecision = {
-  mode: "dictate" | "agent";
-  /** Review-before-insert holds the pill open by design, so it stays serial. */
-  reviewBeforeInsert: boolean;
-};
-
-/**
- * Whether a finished take may finalize without the pill still waiting on it.
- *
- * Two cases deliberately stay serial:
- *
- * - Agent mode answers on the pill and keeps its conversation open across
- *   turns (`shouldContinue: true`), so its stop still owns the surface until the
- *   message is sent.
- * - Review-before-insert shows a card the user has to answer, and that card
- *   already blocks a new take. Detaching would release a pill whose only
- *   possible click is refused, which is the defect this whole area exists to
- *   prevent.
- */
-export const shouldDetachFinalize = ({
-  mode,
-  reviewBeforeInsert,
-}: DetachedFinalizeDecision): boolean =>
-  mode === "dictate" && !reviewBeforeInsert;
+export const shouldPublishTakeIdle = (pill: {
+  /**
+   * A standalone abort still owns the idle: its native stop and cleanup have
+   * not finished, so the microphone is still held. An idle from a take that
+   * finished meanwhile would paint a pill a press cannot use yet.
+   */
+  teardownOwnsIdle?: boolean;
+}): boolean => pill.teardownOwnsIdle !== true;

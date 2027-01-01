@@ -16,12 +16,20 @@ import { IntlProvider } from "react-intl";
 import { ThemeProvider } from "@mui/material/styles";
 import { theme } from "../../theme";
 import { premiumSurface } from "../../styles/shadows";
-import { SettingGroup, SettingRow, SettingToggleRow } from "./SettingRow";
+import {
+  columnFor,
+  SettingGroup,
+  SettingRow,
+  SettingToggleRow,
+} from "./SettingRow";
 import { SettingsHighlightContext } from "./settings-highlight";
 import {
+  contentControlColumnSx,
+  controlColumnSx,
   settingsCardContentInset,
   settingsRowLeadingSlotFloor,
   SettingRowText,
+  trailingGlyphColumnSx,
 } from "./setting-row-chassis";
 import { SegmentedControl } from "../common/SegmentedControl";
 
@@ -604,5 +612,35 @@ describe("SettingRow", () => {
 
     expect(container.textContent).toContain("Microphone and feedback");
     expect(container.querySelector('[id="setting-microphone"]')).not.toBeNull();
+  });
+});
+
+describe("SettingRow control column width", () => {
+  it("sizes an action-only row to its pill instead of the fixed value column", () => {
+    // A two-word verb pill in the fixed 240px column left a large blank gap,
+    // which is the misalignment the Name and danger-zone rows showed.
+    expect(columnFor({ action: { label: "Edit" } })).toBe(
+      contentControlColumnSx,
+    );
+  });
+
+  it("sizes a short value beside an action to its content", () => {
+    expect(columnFor({ value: "nuel", action: { label: "Edit" } })).toBe(
+      contentControlColumnSx,
+    );
+  });
+
+  it("keeps the fixed value column for a value-only row so values line up", () => {
+    expect(columnFor({ value: "nuel" })).toBe(controlColumnSx);
+  });
+
+  it("gives a control the content-width column", () => {
+    expect(columnFor({ control: createElement("span") })).toBe(
+      contentControlColumnSx,
+    );
+  });
+
+  it("leaves a pointing row with only its trailing glyph column", () => {
+    expect(columnFor({})).toBe(trailingGlyphColumnSx);
   });
 });

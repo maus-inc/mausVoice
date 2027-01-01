@@ -6,12 +6,18 @@ import type {
   RecordedVoiceSample,
   VoiceActivationTestResult,
 } from "../repos/voice-activation.repo";
+import { TRANSFER_RUNNING_PHASES } from "../state/voice-activation.state";
 import type {
   DisableFailure,
+  VoiceActivationModelPhase,
   VoiceActivationRuntimeState,
 } from "../state/voice-activation.state";
 import { getAppState, setAppState } from "../store";
 import { getLocalTranscriptionSidecarManager } from "../sidecars";
+import type {
+  LocalSidecarDownloadSnapshot,
+  LocalSidecarModelStatus,
+} from "../sidecars/local-transcription.sidecar";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
 import { getLogger } from "../utils/log.utils";
 import {
@@ -68,12 +74,45 @@ const isVoiceActivationEnabled = (): boolean =>
 const runtimeState = (): VoiceActivationRuntimeState =>
   getAppState().voiceActivationRuntime;
 
+const nextModelTransferGeneration = (): number =>
+  runtimeState().modelTransferGeneration + 1;
+
 const updateRuntimeState = (
   patch: Partial<VoiceActivationRuntimeState>,
 ): void => {
   setAppState((state) => ({
     voiceActivationRuntime: { ...state.voiceActivationRuntime, ...patch },
   }));
+};
+
+const beginModelTransfer = (): number => {
+  const generation = nextModelTransferGeneration();
+  updateRuntimeState({ modelTransferGeneration: generation });
+  return generation;
+};
+
+const supersedeModelTransfer = (): void => {
+  updateRuntimeState({
+    modelTransferGeneration: nextModelTransferGeneration(),
+  });
+};
+
+const modelTransferWrites = (generation: number): boolean =>
+  generation === runtimeState().modelTransferGeneration;
+
+/**
+ * Clears a terminal phase left by an earlier attempt, so the next attempt's
+ * failure is reported instead of being hidden behind the old message.
+ */
+export const clearVoiceActivationModelOutcome = (): void => {
+  const phase = runtimeState().modelPhase;
+  if (phase === "cancelled" || phase === "paused" || phase === "failed") {
+    updateRuntimeState({
+      modelPhase: "idle",
+      modelDownload: null,
+      modelError: null,
+    });
+  }
 };
 
 /**
@@ -89,13 +128,43 @@ const acquireActivationLease = async (): Promise<void> => {
   updateRuntimeState({ leaseRelease: release });
 };
 
-const releaseActivationLease = (): void => {
+/**
+ * Removes the lease from the slot and hands it to the caller. The slot is
+ * cleared first, so the handle never looks live after a release that throws, and
+ * a start that lands while an owner still holds this handle acquires a pin of
+ * its own instead of inheriting this one.
+ */
+const takeActivationLease = (): (() => void) | null => {
   const release = runtimeState().leaseRelease;
-  if (!release) return;
-  // Clear the slot before releasing, so the handle never looks live after a
-  // release that throws.
+  if (!release) return null;
   updateRuntimeState({ leaseRelease: null });
-  release();
+  return release;
+};
+
+const releaseActivationLease = (): void => {
+  takeActivationLease()?.();
+};
+
+export const stopVoiceActivation = async (): Promise<void> => {
+  // The lease is held until native teardown confirms, because a rejected stop
+  // can leave the worker armed and releasing first would let the idle sweeper
+  // dispose the sidecar it is still posting to. Taking it out of the slot is
+  // what keeps a start that lands during the stop from inheriting it.
+  const release = takeActivationLease();
+  try {
+    await getVoiceActivationRepo().stop();
+  } catch (error) {
+    // The pin outlives the failure. Hand it back when nothing replaced it, and
+    // release it when a start that landed during the failed stop holds a pin of
+    // its own, so neither path leaks a pin on a sidecar that is still running.
+    if (release) {
+      if (runtimeState().leaseRelease) release();
+      else updateRuntimeState({ leaseRelease: release });
+    }
+    throw error;
+  }
+  updateRuntimeState({ sidecarUrl: null, disableFailure: null });
+  release?.();
 };
 
 type ActivationConfig = {
@@ -269,61 +338,138 @@ export const recoverVoiceActivationSidecar = async (): Promise<void> => {
   await restartVoiceActivationIfEnabled(RECOVERY_RESTART);
 };
 
+/**
+ * Cancels an active activation model download. The in-flight
+ * `downloadVoiceActivationModel` resolves to null and records `cancelled`.
+ * A cancel the sidecar rejects records `cancel-failed` instead, because the
+ * transfer is still running: the failure belongs to the cancel, not to the
+ * download.
+ */
+export const cancelVoiceActivationModelDownload = async (): Promise<void> => {
+  const sidecar = getLocalTranscriptionSidecarManager();
+  // The sidecar runs one job per model, so a cancel stops an install another
+  // feature is waiting on. Report the cancel as not taken and keep following
+  // the transfer, because it is still running and its progress is still real.
+  if (sidecar.hasOtherDownloadConsumer(VOICE_ACTIVATION_MODEL)) {
+    updateRuntimeState({
+      modelPhase: "cancel-failed",
+      modelError: getIntl().formatMessage({
+        defaultMessage: "The speech model download could not be cancelled.",
+      }),
+    });
+    return;
+  }
+  // The cancel owns the outcome from here, so the transfer it stops must not
+  // write its own.
+  supersedeModelTransfer();
+  try {
+    await sidecar.cancelModelDownload({
+      model: VOICE_ACTIVATION_MODEL,
+      preferGpu: false,
+    });
+    updateRuntimeState({ modelPhase: "cancelled", modelDownload: null });
+  } catch (error) {
+    getLogger().warning(
+      `Voice activation model download could not be cancelled: ${String(error)}`,
+    );
+    // The transfer is still running, so report the failed cancel rather than
+    // the cancellation the user asked for. A cancel that rejects after the
+    // transfer already finished must not reopen it as running, so write only
+    // while a transfer phase is current.
+    if (TRANSFER_RUNNING_PHASES.has(runtimeState().modelPhase)) {
+      updateRuntimeState({
+        modelPhase: "cancel-failed",
+        modelError: getIntl().formatMessage({
+          defaultMessage: "The speech model download could not be cancelled.",
+        }),
+      });
+    }
+  }
+};
+
+/**
+ * Drops this feature's interest in a transfer another consumer is waiting on,
+ * and cancels one it owns. Returns whether a cancel was rejected, which leaves
+ * the transfer running.
+ */
+const releaseVoiceActivationTransfer = async (): Promise<boolean> => {
+  const sidecar = getLocalTranscriptionSidecarManager();
+  // Cancelling stops the model job itself, so another feature waiting on the
+  // same transfer would lose its install.
+  if (sidecar.hasOtherDownloadConsumer(VOICE_ACTIVATION_MODEL)) {
+    supersedeModelTransfer();
+    updateRuntimeState({ modelPhase: "idle", modelDownload: null });
+    return false;
+  }
+  if (!TRANSFER_RUNNING_PHASES.has(runtimeState().modelPhase)) return false;
+  await cancelVoiceActivationModelDownload();
+  // A rejected cancel leaves the transfer running and records "cancel-failed".
+  // Keep that outcome so a disable does not hide a transfer that is still
+  // running and a cancellation the user was never told failed.
+  return runtimeState().modelPhase === "cancel-failed";
+};
+
+/** Stops the transfer and the worker, then writes the preference off. */
+const disableVoiceActivation = async (): Promise<boolean> => {
+  const cancelFailed = await releaseVoiceActivationTransfer();
+  // Stop the worker before writing the preference off. A failed stop then
+  // leaves the saved state on, so the switch matches a worker that is still
+  // listening instead of reporting off over a live microphone.
+  await stopVoiceActivation();
+  try {
+    await updateUserPreferences((preferences) => {
+      preferences.voiceActivationEnabled = false;
+    }, saveError());
+  } catch (cause) {
+    // A restart queued before the write can arm a worker between the stop above
+    // and this failure. The flag promises a closed microphone, so stop again
+    // and only claim it when this stop confirms.
+    const stopped = await stopVoiceActivation().then(
+      () => true,
+      () => false,
+    );
+    throw Object.assign(
+      new Error(saveError()),
+      stopped ? { [VOICE_ACTIVATION_STOPPED_FLAG]: true } : {},
+      { cause },
+    );
+  }
+  // A restart queued before the write can arm a worker between the stop above
+  // and this commit, and a start that re-reads the preference can do so before
+  // the write lands. Stopping twice is a no-op, and a second stop that does not
+  // confirm is reported to the caller: the switch reads off, so the person has
+  // to be told the microphone may still be listening.
+  try {
+    await stopVoiceActivation();
+  } catch (error) {
+    getLogger().warning(
+      `Voice activation is saved off but the second stop did not confirm: ${String(error)}`,
+    );
+    return false;
+  }
+  // A failed cancel keeps the transfer running, so leave its outcome for the
+  // next progress event to report.
+  if (!cancelFailed) {
+    updateRuntimeState({ modelPhase: "idle", modelError: null });
+  }
+  return true;
+};
+
 export const setVoiceActivationEnabled = async (
   enabled: boolean,
 ): Promise<boolean> => {
-  if (!enabled) {
-    // Stop the worker before writing the preference off. A failed stop then
-    // leaves the saved state on, so the switch matches a worker that is still
-    // listening instead of reporting off over a live microphone.
-    await stopVoiceActivation();
-    try {
-      await updateUserPreferences((preferences) => {
-        preferences.voiceActivationEnabled = false;
-      }, saveError());
-    } catch (cause) {
-      // A restart queued before the write can arm a worker between the stop
-      // above and this failure. The flag promises a closed microphone, so stop
-      // again and only claim it when this stop confirms.
-      const stopped = await stopVoiceActivation().then(
-        () => true,
-        () => false,
-      );
-      throw Object.assign(
-        new Error(saveError()),
-        stopped ? { [VOICE_ACTIVATION_STOPPED_FLAG]: true } : {},
-        { cause },
-      );
-    }
-    // A restart queued before the write can arm a worker between the stop above
-    // and this commit, and a start that re-reads the preference can do so
-    // before the write lands. Stop again now that the preference is durable.
-    // Stopping twice is a no-op (the worker is taken out of the slot, so the
-    // second stop finds nothing), and a second stop that does not confirm is
-    // reported to the caller instead of logged: the switch reads off, so the
-    // person has to be told the microphone may still be listening.
-    try {
-      await stopVoiceActivation();
-    } catch (error) {
-      getLogger().warning(
-        `Voice activation is saved off but the second stop did not confirm: ${String(error)}`,
-      );
-      return false;
-    }
-    return true;
-  }
+  if (!enabled) return disableVoiceActivation();
   await updateUserPreferences((preferences) => {
     preferences.voiceActivationEnabled = true;
     // Persist the defaults so the stored phrases match what the worker uses
     // when the user enables the feature without editing the fields.
-    if (!preferences.voiceActivationStartPhrase?.trim()) {
-      preferences.voiceActivationStartPhrase =
-        DEFAULT_VOICE_ACTIVATION_START_PHRASE;
-    }
-    if (!preferences.voiceActivationStopPhrase?.trim()) {
-      preferences.voiceActivationStopPhrase =
-        DEFAULT_VOICE_ACTIVATION_STOP_PHRASE;
-    }
+    preferences.voiceActivationStartPhrase =
+      effectiveVoiceActivationStartPhrase(
+        preferences.voiceActivationStartPhrase,
+      );
+    preferences.voiceActivationStopPhrase = effectiveVoiceActivationStopPhrase(
+      preferences.voiceActivationStopPhrase,
+    );
   }, saveError());
   const started = await startVoiceActivation(true);
   if (!started) {
@@ -410,6 +556,104 @@ export const setVoiceActivationAudibleFeedback = async (
   }, saveError());
 };
 
+/**
+ * Reports one progress event. `completed` means the bytes arrived, so the phase
+ * is verification rather than readiness.
+ */
+const reportVoiceActivationProgress = (
+  snapshot: LocalSidecarDownloadSnapshot,
+): void => {
+  if (snapshot.status === "completed") {
+    updateRuntimeState({ modelDownload: snapshot, modelPhase: "verifying" });
+    return;
+  }
+  updateRuntimeState({
+    modelDownload: snapshot,
+    modelPhase: snapshot.status === "paused" ? "paused" : "downloading",
+  });
+};
+
+const voiceActivationDownloadFailure = (
+  status: LocalSidecarModelStatus,
+): string =>
+  status.downloaded
+    ? getIntl().formatMessage({
+        defaultMessage: "The downloaded speech model failed validation.",
+      })
+    : getIntl().formatMessage({
+        defaultMessage: "The speech model could not be downloaded.",
+      });
+
+/** The phase and message a finished transfer settles on. */
+const voiceActivationTransferOutcome = (
+  status: LocalSidecarModelStatus | null,
+  pausedByUser: boolean,
+): { phase: VoiceActivationModelPhase; error: string | null } => {
+  if (!status) {
+    return { phase: pausedByUser ? "paused" : "cancelled", error: null };
+  }
+  if (status.downloaded && status.valid) {
+    return { phase: "ready", error: null };
+  }
+  return { phase: "failed", error: voiceActivationDownloadFailure(status) };
+};
+
+/**
+ * Downloads the activation model, reporting real progress to the store.
+ *
+ * The transfer is observable and cancellable, and the snapshot lives in the app
+ * store so leaving Settings and returning shows the same transfer. It uses the
+ * same sidecar download the transcription catalogue uses; this is the feature's
+ * entry point into it, not a second download manager.
+ */
+export const downloadVoiceActivationModel = async (): Promise<boolean> => {
+  const generation = beginModelTransfer();
+  // Every write is guarded, so a transfer that a cancel or a newer retry
+  // superseded cannot record its outcome over the state that replaced it.
+  const write = (patch: Partial<VoiceActivationRuntimeState>): void => {
+    if (modelTransferWrites(generation)) {
+      updateRuntimeState(patch);
+    }
+  };
+  const sidecar = getLocalTranscriptionSidecarManager();
+  let pausedByUser = false;
+  write({ modelPhase: "downloading", modelDownload: null, modelError: null });
+  try {
+    const status = await sidecar.downloadModel({
+      model: VOICE_ACTIVATION_MODEL,
+      preferGpu: false,
+      onProgress: (snapshot) => {
+        if (!modelTransferWrites(generation)) return;
+        pausedByUser = snapshot.status === "paused";
+        reportVoiceActivationProgress(snapshot);
+      },
+    });
+    // A paused or cancelled job returns null, so the outcome reports the phase
+    // the user actually produced rather than a generic failure.
+    const outcome = voiceActivationTransferOutcome(status, pausedByUser);
+    write({
+      modelPhase: outcome.phase,
+      modelDownload: null,
+      modelError: outcome.error,
+    });
+    return outcome.phase === "ready";
+  } catch (error) {
+    getLogger().warning(
+      `Voice activation model download failed: ${String(error)}`,
+    );
+    // The sidecar text can carry a host, a path or a request detail, so the
+    // card shows a fixed message and the detail stays in the log.
+    write({
+      modelPhase: "failed",
+      modelDownload: null,
+      modelError: getIntl().formatMessage({
+        defaultMessage: "The speech model could not be downloaded.",
+      }),
+    });
+    return false;
+  }
+};
+
 type PreparedModel = { sidecarUrl: string; model: string };
 
 /**
@@ -433,22 +677,14 @@ const prepareLocalModel = async (
       );
       return null;
     }
-    try {
-      const status = await sidecar.downloadModel({
-        model: VOICE_ACTIVATION_MODEL,
-        preferGpu: false,
-      });
-      // A paused or cancelled download returns null; starting the worker on an
-      // unusable model would report activation as enabled with nothing behind it.
-      if (!status) {
-        getLogger().warning(
-          `Voice activation could not prepare the ${VOICE_ACTIVATION_MODEL} model: the download did not complete`,
-        );
-        return null;
-      }
-    } catch (error) {
+    // The observable download reports progress, survives leaving Settings, and
+    // can be cancelled. A paused or cancelled transfer returns false; starting
+    // the worker on an unusable model would report activation as enabled with
+    // nothing behind it.
+    const downloaded = await downloadVoiceActivationModel();
+    if (!downloaded) {
       getLogger().warning(
-        `Voice activation could not prepare the ${VOICE_ACTIVATION_MODEL} model: ${error}`,
+        `Voice activation could not prepare the ${VOICE_ACTIVATION_MODEL} model: the download did not complete`,
       );
       return null;
     }
@@ -471,9 +707,9 @@ const prepareLocalModel = async (
   return { sidecarUrl, model: VOICE_ACTIVATION_MODEL };
 };
 
-const startVoiceActivationInner = async (
+async function startVoiceActivationInner(
   allowDownload: boolean,
-): Promise<boolean> => {
+): Promise<boolean> {
   try {
     const config = resolveActivationConfig();
     if (!config) return false;
@@ -520,21 +756,24 @@ const startVoiceActivationInner = async (
       });
       return false;
     }
-    updateRuntimeState({ sidecarUrl: prepared.sidecarUrl });
+    updateRuntimeState({
+      sidecarUrl: prepared.sidecarUrl,
+      modelPhase: "ready",
+    });
     return true;
   } catch (error) {
     releaseActivationLease();
     getLogger().error(`Voice activation could not be enabled: ${error}`);
     return false;
   }
-};
+}
 
 /**
  * Coalesces concurrent starts. Two callers that both saw no lease could each
  * acquire one and overwrite the slot, leaking the first, so a start already in
  * flight is shared instead of duplicated.
  */
-const startVoiceActivation = (allowDownload: boolean): Promise<boolean> => {
+function startVoiceActivation(allowDownload: boolean): Promise<boolean> {
   const inFlight = runtimeState().startInFlight;
   if (inFlight) return inFlight;
   const start = startVoiceActivationInner(allowDownload).finally(() => {
@@ -542,7 +781,7 @@ const startVoiceActivation = (allowDownload: boolean): Promise<boolean> => {
   });
   updateRuntimeState({ startInFlight: start });
   return start;
-};
+}
 
 /**
  * Re-arms the worker after a restart.
@@ -1054,15 +1293,6 @@ export const loadVoiceActivationSampleAudio = async (
 ): Promise<Blob> => {
   const bytes = await getVoiceActivationRepo().sampleAudio(id);
   return new Blob([new Uint8Array(bytes)], { type: "audio/wav" });
-};
-
-export const stopVoiceActivation = async (): Promise<void> => {
-  // Keep the lease until native teardown is confirmed. A rejected stop can
-  // leave the worker armed, and releasing first would let the idle sweeper
-  // dispose the sidecar it is still posting to.
-  await getVoiceActivationRepo().stop();
-  updateRuntimeState({ sidecarUrl: null, disableFailure: null });
-  releaseActivationLease();
 };
 
 /**

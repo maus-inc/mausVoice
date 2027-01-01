@@ -260,3 +260,100 @@ describe("LocalTranscriptionSidecar stale session handling", () => {
     await expect(session.finalize()).resolves.toMatchObject({ text: "hello" });
   });
 });
+
+describe("LocalTranscriptionSidecar shared model download", () => {
+  /**
+   * A fake sidecar server with the job registry the real one keeps: one job per
+   * model, and a second POST for a model that is already downloading answers
+   * with the running job instead of starting another. That is what lets this
+   * harness tell a joined transfer from an independent one.
+   */
+  const createServer = () => {
+    const jobs = new Map<string, string>();
+    const created: string[] = [];
+    const polls: string[] = [];
+    let jobSeq = 0;
+
+    secureFetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname;
+      const method = init?.method ?? "GET";
+
+      const start = /^\/v1\/models\/([^/]+)\/download$/.exec(path);
+      if (method === "POST" && start) {
+        const model = start[1];
+        let jobId = jobs.get(model);
+        if (!jobId) {
+          jobId = `job-${(jobSeq += 1)}`;
+          jobs.set(model, jobId);
+          created.push(model);
+        }
+        return Promise.resolve(
+          json({ jobId, status: "downloading", progress: 0.1 }),
+        );
+      }
+
+      const poll = /^\/v1\/models\/([^/]+)\/download\/([^/]+)$/.exec(path);
+      if (poll) {
+        polls.push(`${poll[1]}:${poll[2]}`);
+        return Promise.resolve(
+          json({ jobId: poll[2], status: "completed", progress: 1 }),
+        );
+      }
+
+      if (path.endsWith("/status")) {
+        return Promise.resolve(json({ downloaded: true, valid: true }));
+      }
+
+      return Promise.resolve(json({}));
+    });
+
+    return { jobs, created, polls };
+  };
+
+  const startSidecar = () => {
+    const sidecar = new LocalTranscriptionSidecar("cpu");
+    vi.spyOn(sidecar, "ensureStarted").mockResolvedValue({
+      baseUrl: "http://127.0.0.1:1",
+    } as Awaited<ReturnType<typeof sidecar.ensureStarted>>);
+    return sidecar;
+  };
+
+  it("joins the running job for a model instead of starting a second one", async () => {
+    const server = createServer();
+    const sidecar = startSidecar();
+    const firstProgress: number[] = [];
+    const secondProgress: number[] = [];
+
+    const [first, second] = await Promise.all([
+      sidecar.downloadModel("sense-voice", (snapshot) => {
+        firstProgress.push(snapshot.progress ?? 0);
+      }),
+      sidecar.downloadModel("sense-voice", (snapshot) => {
+        secondProgress.push(snapshot.progress ?? 0);
+      }),
+    ]);
+
+    // One job was created for the shared model, and both callers polled it.
+    expect(server.created).toEqual(["sense-voice"]);
+    expect(server.polls).toEqual(["sense-voice:job-1", "sense-voice:job-1"]);
+    expect(first).toEqual({ downloaded: true, valid: true });
+    expect(second).toEqual({ downloaded: true, valid: true });
+    expect(firstProgress).toEqual([0.1, 1]);
+    expect(secondProgress).toEqual([0.1, 1]);
+  });
+
+  it("starts a separate job for a different model", async () => {
+    const server = createServer();
+    const sidecar = startSidecar();
+
+    await Promise.all([
+      sidecar.downloadModel("sense-voice"),
+      sidecar.downloadModel("base"),
+    ]);
+
+    // The counterpart to the join above: two models are two transfers, so the
+    // harness is measuring sharing rather than collapsing every download.
+    expect(server.created).toEqual(["sense-voice", "base"]);
+    expect(server.polls).toEqual(["sense-voice:job-1", "base:job-2"]);
+  });
+});

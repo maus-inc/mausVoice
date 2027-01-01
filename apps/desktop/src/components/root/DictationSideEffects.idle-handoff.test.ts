@@ -26,7 +26,10 @@ import {
   createDictationDeliveryQueue,
   shouldPublishTakeIdle,
 } from "./dictation-delivery-queue";
-import { createDictationStopGate } from "./dictation-stop-gate";
+import {
+  createDictationStopGate,
+  shouldReleasePublishIdle,
+} from "./dictation-stop-gate";
 import { assertDictationStartAvailable } from "./recording-start-gate";
 import { runDictationStop } from "./dictation-stop-runner";
 
@@ -35,11 +38,11 @@ import { runDictationStop } from "./dictation-stop-runner";
  * on the ready-looking pill arrived while the recording-start guard still
  * refused it, and the click was dropped without a trace.
  *
- * That is fixed by the stop gate, and this file now pins the second half of the
- * same rule: the pill must be released as soon as the microphone is free, not
- * when the transcript lands. A stop is two things -- capture, which the user
- * waits for, and finalization, which the user should not -- and only the second
- * one is allowed to outlive the gate.
+ * That is fixed by the stop gate, and this file pins the rule that replaced the
+ * early release: the pill stays busy until the transcript has been inserted. A
+ * stop is two things -- capture and finalization -- and the gate stays held
+ * across both, so no second recording can overlap the previous take's
+ * transcription, polishing or delivery.
  *
  * The sequence below is the one `DictationSideEffects` runs, built from the same
  * helpers it uses: the stop gate, the delivery queue,
@@ -68,6 +71,12 @@ const createSurface = () => {
   let finalization: Promise<void> | null = null;
   /** Finalizations that have not finished yet. */
   let finalizationsInFlight = 0;
+  /** A take that fails instead of holding, to model a failed delivery. */
+  let takeFailure: string | null = null;
+  /** A History write that rejects after the transcript was inserted. */
+  let persistFailure = false;
+  /** A History write the take starts after the gate opens, not before it. */
+  let deferredPersist: (() => Promise<void>) | null = null;
 
   const tellPill = (phase: string) => {
     phases.push(phase);
@@ -92,16 +101,12 @@ const createSurface = () => {
   };
 
   /**
-   * `publishIdleForTake`: a take that no longer owns the pill may not repaint a
-   * newer recording as ready.
+   * `publishIdleForTake`: the idle a finished take owes the pill, unless an
+   * abort in progress still owns it.
    */
-  const publishIdleForTake = (detached: boolean) => {
-    // The production rule, not a copy of it: a take that does not own the pill
-    // may not repaint it as ready.
-    const mayPublish = shouldPublishTakeIdle(detached, {
-      hasActiveTake,
-      activeRecordingMode: hasActiveTake ? "dictate" : null,
-    });
+  const publishIdleForTake = (teardownOwnsIdle = false) => {
+    // The production rule, not a copy of it.
+    const mayPublish = shouldPublishTakeIdle({ teardownOwnsIdle });
     if (!mayPublish) {
       log.push("take-idle-skipped");
       return;
@@ -109,10 +114,22 @@ const createSurface = () => {
     publishIdle();
   };
 
+  /** Teardowns closing a capture; the pill's idle belongs to them until done. */
+  let teardownsInFlight = 0;
+
   const releaseStopGate = () => {
     const idleWasHeld = gate.release();
     log.push("stop-gate-released");
-    if (idleWasHeld) publishIdle();
+    // The production rule, not a copy of it.
+    const shouldPublish = shouldReleasePublishIdle({
+      idleWasHeld,
+      teardownOwnsIdle: teardownsInFlight > 0,
+    });
+    if (!shouldPublish) {
+      log.push("idle-left-to-teardown");
+      return;
+    }
+    publishIdle();
   };
 
   // The capture step resets the controller, and the controller is built from
@@ -129,18 +146,15 @@ const createSurface = () => {
   /**
    * One stop, run by the production orchestration.
    *
-   * The order -- gate held, capture, retire, idle, release, finalize -- is
+   * The order -- gate held, capture, finalize, retire, idle, release -- is
    * `runDictationStop`'s, not this file's: the fixture only supplies the pieces
    * the component supplies in the app (the gate, the phase pipe, the take and
-   * its finalization). A stop that started waiting for the transcript before
-   * releasing the gate would therefore fail these cases, which is what the
-   * earlier hand-rolled copy of the sequence could not promise.
+   * its finalization). A stop that released the gate before finalizing would
+   * therefore fail these cases, which is what the earlier hand-rolled copy of
+   * the sequence could not promise.
    */
   const stop = () =>
-    runDictationStop<
-      { detached: boolean; retiresSurface: boolean },
-      StopResult
-    >({
+    runDictationStop<{ retiresSurface: boolean }, StopResult>({
       holdGate: () => {
         gate.hold();
         log.push("stop-requested");
@@ -156,7 +170,7 @@ const createSurface = () => {
         log.push("recorder-free");
         return {
           status: "captured" as const,
-          take: { detached: true, retiresSurface: true },
+          take: { retiresSurface: true },
         };
       },
       abortFailedStart: async () => {
@@ -175,22 +189,35 @@ const createSurface = () => {
         finalizationsInFlight += 1;
         try {
           await (finalization ?? Promise.resolve());
+          if (takeFailure !== null) {
+            log.push(`insert-failed:${takeFailure}`);
+            throw new Error(takeFailure);
+          }
         } finally {
           finalizationsInFlight -= 1;
         }
-        // The take still asks for idle at the end of its delivery, exactly as
-        // the serial stop used to; the guard is what keeps it off a live pill.
-        publishIdleForTake(true);
+        log.push("transcript-inserted");
+        // The take still asks for idle when its delivery ends, exactly as the
+        // serial stop does; the gate defers it until release. The History write
+        // that follows is handed to the outcome, which runs after the gate
+        // opens, so this fixture cannot serialize the write in front of it.
+        publishIdleForTake();
+        if (persistFailure) {
+          deferredPersist = () =>
+            enqueueHistoryPersist(
+              () => Promise.reject(new Error("history write failed")),
+              "test history write",
+            ).catch((error: unknown) => {
+              log.push(`persist-failed:${String(error)}`);
+            });
+        }
         return { shouldContinue: false };
       },
       reportOutcome: () => {
         log.push("take-reported");
-      },
-      onDetachedHandoff: () => {
-        log.push("finalize-detached");
-      },
-      onDetachedError: (error) => {
-        log.push(`finalize-failed:${String(error)}`);
+        const startPersist = deferredPersist;
+        deferredPersist = null;
+        if (startPersist) void startPersist();
       },
       onCaptureError: (error) => {
         log.push(`capture-failed:${String(error)}`);
@@ -247,8 +274,36 @@ const createSurface = () => {
       tellPill("idle");
       log.push("idle-published");
     },
+    /** Opens a teardown that owns the pill's idle, as a cancel does. */
+    beginTeardown: () => {
+      teardownsInFlight += 1;
+      log.push("teardown-started");
+    },
+    /**
+     * Ends that teardown, publishing the idle it owns unless a newer recording
+     * took the pill.
+     */
+    finishTeardown: (newerRecordingTookThePill = false) => {
+      teardownsInFlight -= 1;
+      log.push("teardown-finished");
+      if (newerRecordingTookThePill) return;
+      publishIdle();
+    },
     recordings: () => recordings,
     hasActiveTake: () => hasActiveTake,
+    /**
+     * Runs one stop directly, so a take that throws reaches the caller the way
+     * the component's awaited stop does.
+     */
+    runStop: stop,
+    /** Makes the next take fail its insertion instead of delivering. */
+    failInsertion: (message = "could not insert the transcript") => {
+      takeFailure = message;
+    },
+    /** Makes the History write after insertion reject. */
+    failHistoryWrite: () => {
+      persistFailure = true;
+    },
     finalizationsInFlight: () => finalizationsInFlight,
     /** Reacts on the frame the idle phase reaches the pill. */
     idleShown: (react: () => void) => {
@@ -273,18 +328,8 @@ const createSurface = () => {
   };
 };
 
-/**
- * Phases drawn after the newest recording phase began. Nothing a finished take
- * does may appear here: repainting a live recording as idle is the lost-click
- * defect in its other direction.
- */
-const phasesAfterLastRecording = (phases: string[]): string[] => {
-  const lastRecording = phases.lastIndexOf("recording");
-  return lastRecording < 0 ? [] : phases.slice(lastRecording + 1);
-};
-
 /** Lets promise continuations run without a timer, so no test sleeps. */
-const settle = async (turns = 12) => {
+const settle = async (turns = 40) => {
   for (let turn = 0; turn < turns; turn += 1) await Promise.resolve();
 };
 
@@ -300,7 +345,7 @@ beforeEach(() => {
 });
 
 describe("idle handoff between one dictation and the next", () => {
-  it("releases the pill while the transcript is still being produced", async () => {
+  it("holds the pill until the transcript has been inserted", async () => {
     const surface = createSurface();
     await startRecording(surface);
     expect(surface.phases).toEqual(["recording"]);
@@ -309,48 +354,44 @@ describe("idle handoff between one dictation and the next", () => {
     surface.controller.toggle();
     await settle();
 
-    // The microphone is free, so the pill is idle and the gate is open even
-    // though the transcript has not arrived. This is the whole point of the
-    // split: the user waits for capture, not for the provider.
-    expect(surface.gate.isHeld()).toBe(false);
-    expect(surface.phases).toEqual(["recording", "loading", "idle"]);
+    // Capture ended, but the take is still transcribing: the gate stays held
+    // and the pill stays busy, so no second recording can begin yet.
+    expect(surface.gate.isHeld()).toBe(true);
+    expect(surface.phases).toEqual(["recording", "loading"]);
     expect(surface.finalizationsInFlight()).toBe(1);
 
     finishFinalization();
     await settle();
+
+    // Insertion completed, so the gate opened and the idle published.
     expect(surface.finalizationsInFlight()).toBe(0);
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.phases.at(-1)).toBe("idle");
   });
 
-  it("starts the next recording while the previous finalize is still running", async () => {
+  it("refuses a second recording while the previous take is still finalizing", async () => {
     const surface = createSurface();
     await startRecording(surface);
 
     const finishFinalization = surface.holdFinalization();
     surface.controller.toggle();
     await settle();
-    expect(surface.phases).toEqual(["recording", "loading", "idle"]);
+    expect(surface.phases).toEqual(["recording", "loading"]);
 
-    // The click the idle pill invites is accepted with a finalize still in
-    // flight; before the split this was exactly the click that was lost.
-    expect(surface.click()).toBe("toggle");
+    // The pill is not idle, so the click is refused and no second recording
+    // starts while the first take is still transcribing.
+    expect(surface.click()).toBe("ignore");
     await settle();
-
-    expect(surface.log).toContain("pill-click-accepted");
-    expect(surface.log).not.toContain("pill-click-rejected");
-    expect(surface.recordings()).toBe(2);
+    expect(surface.log).toContain("pill-click-rejected");
+    expect(surface.recordings()).toBe(1);
     expect(surface.finalizationsInFlight()).toBe(1);
-    expect(surface.phases.slice(0, 3)).toEqual([
-      "recording",
-      "loading",
-      "idle",
-    ]);
-    expect(surface.phases.at(-1)).toBe("recording");
 
     finishFinalization();
     await settle();
+    expect(surface.gate.isHeld()).toBe(false);
   });
 
-  it("keeps the finished take from repainting a live recording as idle", async () => {
+  it("defers the take's idle request and publishes it only at release", async () => {
     const surface = createSurface();
     await startRecording(surface);
 
@@ -358,17 +399,19 @@ describe("idle handoff between one dictation and the next", () => {
     surface.controller.toggle();
     await settle();
 
-    // A second recording is live when the first take finally reports in.
-    surface.click();
-    await settle();
+    // Nothing repainted the pill while the take was still transcribing.
+    expect(surface.phases).toEqual(["recording", "loading"]);
+    expect(surface.log).not.toContain("idle-published");
+
     finishFinalization();
     await settle();
 
-    expect(surface.log).toContain("take-idle-skipped");
-    // The live recording's phase is the last thing the pill was told, and
-    // nothing the finished take did repainted it.
-    expect(surface.phases.at(-1)).toBe("recording");
-    expect(phasesAfterLastRecording(surface.phases)).toEqual([]);
+    // Exactly one idle reached the pill, and it arrived at release.
+    expect(
+      surface.log.filter((step) => step === "idle-published"),
+    ).toHaveLength(1);
+    expect(surface.phases.filter((phase) => phase === "idle")).toHaveLength(1);
+    expect(surface.phases.at(-1)).toBe("idle");
   });
 
   it("accepts the click that lands on the frame the idle phase appears", async () => {
@@ -439,10 +482,10 @@ describe("idle handoff between one dictation and the next", () => {
     await settle();
     expect(storeStarted).toBe(true);
 
-    // A slow write does not hold the gate: the stop still releases it, and the
-    // click on the idle frame starts a second recording while the first row's
-    // WAV is still going out. The hook is armed before the stop because the idle
-    // phase now arrives during the stop, not after finalization.
+    // A slow write does not hold the gate: the stop still releases it once the
+    // transcript has been inserted, and the click on the idle frame starts a
+    // second recording while the first row's WAV is still going out. Persistence
+    // is enqueued behind delivery, so it never sits in front of the gate.
     surface.idleShown(() => {
       surface.click();
     });
@@ -497,22 +540,20 @@ describe("idle handoff between one dictation and the next", () => {
     surface.controller.toggle();
     await settle();
 
-    expect(surface.log.filter((step) => step === "idle-deferred")).toHaveLength(
-      1,
-    );
+    // Still transcribing: nothing has been published to the pill.
     expect(
       surface.log.filter((step) => step === "idle-published"),
-    ).toHaveLength(1);
-    expect(surface.phases.slice(0, 3)).toEqual([
-      "recording",
-      "loading",
-      "idle",
-    ]);
+    ).toHaveLength(0);
+    expect(surface.phases).toEqual(["recording", "loading"]);
 
     finishFinalization();
     await settle();
-    // The take's own request after delivery is not a second phase: the pill was
-    // already idle and nobody claimed a newer recording.
+
+    // Exactly one idle reached the pill, and it arrived at release.
+    expect(
+      surface.log.filter((step) => step === "idle-published"),
+    ).toHaveLength(1);
+    expect(surface.phases.filter((phase) => phase === "idle")).toHaveLength(1);
     expect(surface.phases.at(-1)).toBe("idle");
     expect(surface.recordings()).toBe(1);
   });
@@ -531,6 +572,119 @@ describe("idle handoff between one dictation and the next", () => {
     expect(surface.gate.isHeld()).toBe(true);
     expect(surface.click()).toBe("ignore");
     expect(surface.recordings()).toBe(0);
+  });
+
+  it("keeps the pill busy when a stop finishes while a teardown is closing", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+
+    const finishFinalization = surface.holdFinalization();
+    // A cancel closes the microphone at the same time as the stop, so the
+    // teardown publishes the idle last and a stop that finishes first must not
+    // paint a ready pill over a capture that has not stopped.
+    surface.beginTeardown();
+    surface.controller.toggle();
+    await settle();
+    expect(surface.phases).toEqual(["recording", "loading"]);
+
+    finishFinalization();
+    await settle();
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.log).toContain("idle-left-to-teardown");
+    expect(surface.phases).toEqual(["recording", "loading"]);
+
+    surface.finishTeardown();
+    await settle();
+
+    // The pill was owed exactly one idle, and the teardown that ended last paid
+    // it.
+    expect(surface.phases.filter((phase) => phase === "idle")).toHaveLength(1);
+    expect(surface.phases.at(-1)).toBe("idle");
+  });
+
+  it("releases the pill when the insertion fails", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+    surface.failInsertion();
+
+    // The take throws out of `runTake`, which is the path a delivery failure
+    // takes. The stop still owes the pill the idle it asked for and still owes
+    // the gate, so a failed insert cannot leave a pill that shows a stop in
+    // progress forever.
+    await expect(surface.runStop()).rejects.toThrow(
+      "could not insert the transcript",
+    );
+    await settle();
+
+    expect(surface.log).toContain(
+      "insert-failed:could not insert the transcript",
+    );
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.finalizationsInFlight()).toBe(0);
+    expect(
+      surface.log.filter((step) => step === "idle-published"),
+    ).toHaveLength(1);
+    expect(surface.phases.at(-1)).toBe("idle");
+    // The next recording is admitted, so the failed take did not wedge the pill.
+    surface.controller.toggle();
+    await settle();
+    expect(surface.recordings()).toBe(2);
+  });
+
+  it("keeps the pill free when the History write fails after insertion", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+    surface.failHistoryWrite();
+
+    surface.controller.toggle();
+    await settle();
+
+    const inserted = surface.log.indexOf("transcript-inserted");
+    const idle = surface.log.indexOf("idle-published");
+    expect(inserted).toBeGreaterThanOrEqual(0);
+    expect(idle).toBeGreaterThan(inserted);
+    expect(surface.gate.isHeld()).toBe(false);
+    expect(surface.phases.at(-1)).toBe("idle");
+
+    await flushHistoryPersist();
+    const failed = surface.log.findIndex((step) =>
+      step.startsWith("persist-failed:"),
+    );
+    expect(failed).toBeGreaterThanOrEqual(0);
+    // The take handed the write to the outcome, which runs after the gate, so a
+    // rejecting write cannot sit in front of the idle phase or the next click.
+    expect(failed).toBeGreaterThan(surface.log.indexOf("idle-published"));
+    expect(failed).toBeGreaterThan(surface.log.indexOf("take-reported"));
+    expect(
+      surface.log.filter((step) => step.startsWith("persist-failed:")),
+    ).toHaveLength(1);
+    expect(surface.recordings()).toBe(1);
+  });
+
+  it("does not paint idle over a recording that started after the stop", async () => {
+    const surface = createSurface();
+    await startRecording(surface);
+
+    // A cancel and a stop overlap. The stop finishes first and leaves the idle
+    // to the teardown; a new recording then takes the pill before the teardown
+    // ends, so the teardown's late idle belongs to nobody and must be dropped.
+    const finishFinalization = surface.holdFinalization();
+    surface.beginTeardown();
+    surface.controller.toggle();
+    await settle();
+    finishFinalization();
+    await settle();
+    expect(surface.log).toContain("idle-left-to-teardown");
+
+    surface.controller.toggle();
+    await settle();
+    expect(surface.phases.at(-1)).toBe("recording");
+
+    surface.finishTeardown(true);
+    await settle();
+
+    expect(surface.phases.at(-1)).toBe("recording");
+    expect(surface.phases.filter((phase) => phase === "idle")).toHaveLength(0);
   });
 });
 

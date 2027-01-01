@@ -43,14 +43,4 @@ export abstract class BaseStrategy {
   setCancellationCheck(_isCancelled: () => boolean): void {
     // Nothing to refuse: this strategy never inserts text of its own.
   }
-
-  /**
-   * Mark this strategy's take as detached from the pill.
-   *
-   * A detached take may draw progress labels only on a pill no recording owns;
-   * a serial one still owns the pill it is drawing on.
-   */
-  markDetached(): void {
-    // Nothing to relabel: this strategy does not draw on the pill.
-  }
 }

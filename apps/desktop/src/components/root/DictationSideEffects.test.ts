@@ -929,6 +929,8 @@ describe("postProcessFinalizedTranscript", () => {
       droppedChars?: number;
       postProcessMetadata?: PostProcessMetadata;
       editFailed?: boolean;
+      warnings?: string[];
+      deliveryWarnings?: string[];
     } = {},
   ) => {
     const order: string[] = [];
@@ -949,7 +951,8 @@ describe("postProcessFinalizedTranscript", () => {
             ? { postProcessEditFailed: true }
             : undefined),
         },
-        postProcessWarnings: [],
+        postProcessWarnings: options.warnings ?? [],
+        deliveryWarnings: options.deliveryWarnings ?? [],
         remoteStatus: null,
         remoteDeviceId: null,
       });
@@ -1190,6 +1193,79 @@ describe("postProcessFinalizedTranscript", () => {
     );
   });
 
+  it("shows a delivery warning even when History is missed", async () => {
+    const { input, showToast } = buildInput({
+      storeRejects: true,
+      warnings: [
+        "Some dictated text did not reach the focused field because the paste was blocked.",
+      ],
+      deliveryWarnings: [
+        "Some dictated text did not reach the focused field because the paste was blocked.",
+      ],
+    });
+
+    await expect(runPipeline(input)).resolves.toBeDefined();
+
+    expect(showToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message:
+          "Some dictated text did not reach the focused field because the paste was blocked.",
+        toastType: "error",
+      }),
+    );
+  });
+
+  it("does not raise an error toast for a post-process notice", async () => {
+    const { input, showToast, storeTranscriptionFn } = buildInput({
+      warnings: ["Fast local style applied instead of the LLM post-processor."],
+    });
+
+    await runPipeline(input);
+
+    // The notice belongs on the History row. An error toast would tell the
+    // person their words went missing when the field received every one.
+    const messages = showToast.mock.calls
+      .map(([options]) => options.message)
+      .join(" ");
+    expect(messages).not.toContain("Fast local style applied instead");
+    expect(asStoreCall(storeTranscriptionFn)?.warnings).toContain(
+      "Fast local style applied instead of the LLM post-processor.",
+    );
+  });
+
+  it("shows the delivery warning before the History write settles", async () => {
+    const storeSettled = deferred<void>();
+    let writeSettled = false;
+    const { input, order, showToast, storeTranscriptionFn } = buildInput({
+      deliveryWarnings: [
+        "Some dictated text did not reach the focused field because the paste was blocked.",
+      ],
+    });
+    storeTranscriptionFn.mockImplementationOnce(() => {
+      order.push("store");
+      return storeSettled.promise.then(() => {
+        writeSettled = true;
+        return { transcription: {} as Transcription, wordCount: 0 };
+      });
+    });
+
+    const stopping = runPipeline(input);
+
+    await vi.waitFor(() => {
+      expect(showToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message:
+            "Some dictated text did not reach the focused field because the paste was blocked.",
+          toastType: "error",
+        }),
+      );
+    });
+    // The write is still open, so the warning did not wait for it.
+    expect(writeSettled).toBe(false);
+    storeSettled.resolve();
+    await expect(stopping).resolves.toBeDefined();
+  });
+
   it("offers settings when local styling handled a provider failure", async () => {
     const { input, showToast } = buildInput({
       postProcessMetadata: {
@@ -1390,6 +1466,7 @@ describe("postProcessFinalizedTranscript", () => {
           sanitizedTranscript: "hello world",
           postProcessMetadata: {},
           postProcessWarnings: [],
+          deliveryWarnings: [],
           remoteStatus: null,
           remoteDeviceId: null,
           historyOwner: "review" as const,
@@ -1416,6 +1493,7 @@ describe("postProcessFinalizedTranscript", () => {
           sanitizedTranscript: "hello world",
           postProcessMetadata: {},
           postProcessWarnings: [],
+          deliveryWarnings: [],
           remoteStatus: null,
           remoteDeviceId: null,
           historyOwner: "pill" as const,
@@ -1440,6 +1518,7 @@ describe("postProcessFinalizedTranscript", () => {
           sanitizedTranscript: "hello world",
           postProcessMetadata: {},
           postProcessWarnings: [],
+          deliveryWarnings: [],
           remoteStatus: null,
           remoteDeviceId: null,
           historyOwner: "stop-path" as const,
@@ -1505,6 +1584,7 @@ describe("postProcessFinalizedTranscript", () => {
           sanitizedTranscript: "hello world",
           postProcessMetadata: {},
           postProcessWarnings: [],
+          deliveryWarnings: [],
           remoteStatus: null,
           remoteDeviceId: null,
           historyOwner: "concurrent" as const,
@@ -1547,6 +1627,7 @@ describe("postProcessFinalizedTranscript", () => {
           sanitizedTranscript: "hello world",
           postProcessMetadata: { fastStyleTruncatedChars: 42 },
           postProcessWarnings: [],
+          deliveryWarnings: [],
           remoteStatus: null,
           remoteDeviceId: null,
           historyOwner: "concurrent" as const,
@@ -1615,6 +1696,7 @@ describe("postProcessFinalizedTranscript", () => {
         sanitizedTranscript: "hello world",
         postProcessMetadata: {},
         postProcessWarnings: [],
+        deliveryWarnings: [],
         remoteStatus: null,
         remoteDeviceId: null,
         historyOwner: "stop-path",
@@ -1669,6 +1751,7 @@ describe("postProcessFinalizedTranscript", () => {
         sanitizedTranscript: "hello world",
         postProcessMetadata: {},
         postProcessWarnings: [],
+        deliveryWarnings: [],
         remoteStatus: null,
         remoteDeviceId: null,
         historyOwner: "stop-path",
@@ -1702,6 +1785,7 @@ describe("postProcessFinalizedTranscript", () => {
         sanitizedTranscript: "hello world",
         postProcessMetadata: {},
         postProcessWarnings: [],
+        deliveryWarnings: [],
         remoteStatus: null,
         remoteDeviceId: null,
       });

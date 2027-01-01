@@ -9,14 +9,14 @@ import {
  * The stop ordering, executed rather than described.
  *
  * `DictationSideEffects` owns the closures, but the order it runs them in is
- * this function: gate held, capture, then either a handoff (gate open, idle
- * published, take finalized in the background) or a finalize inside the gate.
- * These cases drive that order with controlled capture, finalize and report
- * promises, so a stop that started waiting for persistence before releasing the
- * gate would fail here instead of being described in a comment.
+ * this function: gate held, capture, the take finalized inside the gate, then
+ * the idle and the release. These cases drive that order with controlled
+ * capture, finalize and report promises, so a stop that opened the gate before
+ * delivery finished, or that waited for persistence before releasing it, would
+ * fail here instead of being described in a comment.
  */
 
-type Take = { detached: boolean; retiresSurface: boolean };
+type Take = { retiresSurface: boolean };
 type Result = { shouldContinue: boolean };
 
 const deferred = <T>() => {
@@ -46,7 +46,7 @@ const createDeps = (
       order.push("capture");
       return Promise.resolve({
         status: "captured" as const,
-        take: { detached: false, retiresSurface: true },
+        take: { retiresSurface: true },
       });
     },
     abortFailedStart: () => {
@@ -65,8 +65,6 @@ const createDeps = (
       return Promise.resolve({ shouldContinue: false });
     },
     reportOutcome: () => order.push("report"),
-    onDetachedHandoff: () => order.push("handoff"),
-    onDetachedError: (error) => order.push(`detached-error:${String(error)}`),
     onCaptureError: (error) => order.push(`capture-error:${String(error)}`),
     onRetireError: (error) => order.push(`retire-error:${String(error)}`),
     ...overrides,
@@ -84,69 +82,10 @@ const createDeps = (
 };
 
 describe("runDictationStop", () => {
-  it("hands a detached take off only once the pill is free", async () => {
+  it("pays the idle and reports when retirement throws", async () => {
+    // Retirement runs inside the gate. A throw there used to skip both the idle
+    // and the release, which refuses every later recording.
     const { deps, order } = createDeps({
-      beginTake: () =>
-        Promise.resolve({
-          status: "captured" as const,
-          take: { detached: true, retiresSurface: true },
-        }),
-    });
-
-    await runDictationStop(deps);
-    await flush();
-
-    // Retire, then idle, then open the gate, and only then start the take: the
-    // click the idle pill invites has to be honourable.
-    expect(order).toEqual([
-      "hold",
-      "capture",
-      "retire",
-      "idle",
-      "release",
-      "handoff",
-      "run",
-      "report",
-    ]);
-  });
-
-  it("does not wait for a detached take before opening the gate", async () => {
-    // The persistence the take starts is the thing the user used to wait for.
-    const finalize = deferred<Result>();
-    const { deps, order } = createDeps({
-      beginTake: () =>
-        Promise.resolve({
-          status: "captured" as const,
-          take: { detached: true, retiresSurface: true },
-        }),
-      runTake: () => {
-        order.push("run");
-        return finalize.promise;
-      },
-    });
-
-    await runDictationStop(deps);
-    await flush();
-
-    expect(order).toContain("release");
-    expect(order).not.toContain("report");
-
-    finalize.resolve({ shouldContinue: false });
-    await flush();
-
-    expect(order.indexOf("report")).toBeGreaterThan(order.indexOf("release"));
-  });
-
-  it("opens the gate and runs the take when retirement throws", async () => {
-    // Retirement is bookkeeping the detached take no longer needs, but it runs
-    // inside the gate. A throw there used to skip both the idle and the release,
-    // which refuses every later recording, and the take never started at all.
-    const { deps, order } = createDeps({
-      beginTake: () =>
-        Promise.resolve({
-          status: "captured" as const,
-          take: { detached: true, retiresSurface: true },
-        }),
       retireSurface: () => {
         order.push("retire");
         throw new Error("surface already gone");
@@ -154,31 +93,28 @@ describe("runDictationStop", () => {
     });
 
     await runDictationStop(deps);
-    await flush();
 
-    expect(order).toContain("retire-error:Error: surface already gone");
     expect(order).toEqual([
       "hold",
       "capture",
+      "run",
       "retire",
       "retire-error:Error: surface already gone",
       "idle",
       "release",
-      "handoff",
-      "run",
       "report",
     ]);
   });
 
-  it("pays the idle and reports when serial retirement throws", async () => {
-    // Serial retirement runs inside the gate, before the idle is asked for. A
-    // throw there used to skip the request, so the gate opened with the pill
-    // still on loading and nothing left to take it off.
+  it("pays the idle and reports when the agent teardown throws", async () => {
+    // The teardown runs inside the gate, before the idle is asked for. A throw
+    // there used to skip the request, so the gate opened with the pill still on
+    // loading and nothing left to take it off.
     const { deps, order } = createDeps({
       beginTake: () =>
         Promise.resolve({
           status: "captured" as const,
-          take: { detached: false, retiresSurface: false },
+          take: { retiresSurface: false },
         }),
       retireSerialSurface: () => {
         order.push("retire-serial");
@@ -200,7 +136,7 @@ describe("runDictationStop", () => {
     ]);
   });
 
-  it("keeps a serial take inside the gate", async () => {
+  it("keeps the take inside the gate", async () => {
     const finalize = deferred<Result>();
     const { deps, order } = createDeps({
       runTake: () => {
@@ -212,8 +148,8 @@ describe("runDictationStop", () => {
     const stop = runDictationStop(deps);
     await flush();
 
-    // Review-before-insert and agent mode hold the pill until the take is done,
-    // which is exactly what every stop did before the split.
+    // The pill stays on loading until delivery finishes: a second recording
+    // must not overlap this take's transcription or insertion.
     expect(order).toEqual(["hold", "capture", "run"]);
 
     finalize.resolve({ shouldContinue: true });
@@ -222,12 +158,12 @@ describe("runDictationStop", () => {
     expect(order.slice(3)).toEqual(["retire", "idle", "release", "report"]);
   });
 
-  it("runs the serial teardown instead of retiring when the take keeps the surface", async () => {
+  it("runs the agent teardown instead of retiring when the take keeps the surface", async () => {
     const { deps, order } = createDeps({
       beginTake: () =>
         Promise.resolve({
           status: "captured" as const,
-          take: { detached: false, retiresSurface: false },
+          take: { retiresSurface: false },
         }),
     });
 
@@ -237,7 +173,7 @@ describe("runDictationStop", () => {
     expect(order).not.toContain("retire");
   });
 
-  it("tells the serial teardown whether the take finished", async () => {
+  it("tells the agent teardown whether the take finished", async () => {
     // A turn that produced nothing is not the turn agent mode keeps its
     // conversation for: it has to give the session and the mode back, or
     // ordinary dictation is refused until the panel is closed.
@@ -245,7 +181,7 @@ describe("runDictationStop", () => {
       beginTake: () =>
         Promise.resolve({
           status: "captured" as const,
-          take: { detached: false, retiresSurface: false },
+          take: { retiresSurface: false },
         }),
       retireSerialSurface: (shouldContinue) =>
         order.push(`retire-serial:${String(shouldContinue)}`),
@@ -280,7 +216,7 @@ describe("runDictationStop", () => {
     expect(order[order.length - 1]).toBe("release");
   });
 
-  it("releases the gate when a serial finalize throws", async () => {
+  it("releases the gate when a finalize throws", async () => {
     const { deps, order } = createDeps({
       runTake: () => Promise.reject(new Error("finalize exploded")),
     });
@@ -296,23 +232,6 @@ describe("runDictationStop", () => {
     expect(order).not.toContain("report");
   });
 
-  it("reports a detached failure without wedging anything", async () => {
-    const { deps, order } = createDeps({
-      beginTake: () =>
-        Promise.resolve({
-          status: "captured" as const,
-          take: { detached: true, retiresSurface: true },
-        }),
-      runTake: () => Promise.reject(new Error("provider down")),
-    });
-
-    await runDictationStop(deps);
-    await flush();
-
-    expect(order).toContain("detached-error:Error: provider down");
-    expect(order).toContain("release");
-  });
-
   it("holds the gate before it captures", async () => {
     const { deps, order } = createDeps();
     const holdBeforeCapture = vi.fn();
@@ -323,7 +242,7 @@ describe("runDictationStop", () => {
         holdBeforeCapture(order.includes("hold"));
         return Promise.resolve({
           status: "captured" as const,
-          take: { detached: false, retiresSurface: true },
+          take: { retiresSurface: true },
         });
       },
     });

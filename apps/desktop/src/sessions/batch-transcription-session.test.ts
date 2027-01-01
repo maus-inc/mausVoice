@@ -89,8 +89,8 @@ beforeEach(() => {
 
 describe("BatchTranscriptionSession language", () => {
   it("transcribes the whole recording in the language it was started in", async () => {
-    // A detached take can reach the provider long after the user moved on to
-    // the next recording. The language belongs to this recording, so it is
+    // A take can reach the provider after the user moved on to the next
+    // recording. The language belongs to this recording, so it is
     // carried into the session rather than read from the live store.
     const session = new BatchTranscriptionSession();
     await session.onRecordingStart(RATE, undefined, {

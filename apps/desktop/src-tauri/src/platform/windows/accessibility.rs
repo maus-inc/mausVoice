@@ -1549,7 +1549,7 @@ pub fn write_accessibility_fields(
                                         None,
                                         true,
                                     )
-                                    .map(|_| ())
+                                    .map_err(|error| error.to_string())
                                 })
                             }
                             JabWriteMethod::KeystrokeSimulation => {
@@ -1845,7 +1845,8 @@ unsafe fn try_write_via_paste(element: &IUIAutomationElement, value: &str) -> Re
 
     // write_accessibility_fields must never restore the clipboard — the caller
     // owns clipboard state and a delayed restore races with subsequent writes.
-    super::input::paste_text_into_focused_field(value, None, true).map(|_| ())
+    super::input::paste_text_into_focused_field(value, None, true)
+        .map_err(|error| error.to_string())
 }
 
 fn get_process_name(pid: u32) -> Option<String> {

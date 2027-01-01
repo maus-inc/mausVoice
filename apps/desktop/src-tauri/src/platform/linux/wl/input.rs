@@ -1,4 +1,6 @@
+use crate::platform::linux::keystroke::KeystrokeFailure;
 use crate::platform::paste_keybind::{parse_paste_keystroke, PasteKeystroke};
+use crate::platform::PasteTextError;
 use std::process::Command;
 use std::sync::Mutex;
 use std::{thread, time::Duration};
@@ -55,22 +57,24 @@ fn is_ydotool_v1() -> bool {
     })
 }
 
-fn ydotool_key(args: &[&str]) -> Result<(), String> {
+fn ydotool_key(args: &[&str]) -> Result<(), KeystrokeFailure> {
     let output = Command::new("ydotool")
         .arg("key")
         .args(args)
         .output()
-        .map_err(|err| format!("ydotool failed: {err}"))?;
+        .map_err(|err| KeystrokeFailure::NotStarted(format!("ydotool failed: {err}")))?;
 
     if output.status.success() {
         Ok(())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(format!("ydotool exited with non-zero status: {stderr}"))
+        Err(KeystrokeFailure::Unconfirmed(format!(
+            "ydotool exited with non-zero status: {stderr}"
+        )))
     }
 }
 
-fn ydotool_paste(style: PasteKeystroke) -> Result<(), String> {
+fn ydotool_paste(style: PasteKeystroke) -> Result<(), KeystrokeFailure> {
     if is_ydotool_v1() {
         match style {
             PasteKeystroke::CtrlV => ydotool_key(&["29:1", "47:1", "47:0", "29:0"]),
@@ -89,11 +93,12 @@ fn ydotool_paste(style: PasteKeystroke) -> Result<(), String> {
 }
 
 fn ydotool_copy() -> Result<(), String> {
-    if is_ydotool_v1() {
+    let copied = if is_ydotool_v1() {
         ydotool_key(&["29:1", "46:1", "46:0", "29:0"])
     } else {
         ydotool_key(&["ctrl+c"])
-    }
+    };
+    copied.map_err(KeystrokeFailure::detail)
 }
 
 // --- wtype (works on Sway/Hyprland via virtual-keyboard protocol) ---
@@ -105,7 +110,12 @@ fn wtype_bin() -> Result<std::path::PathBuf, String> {
 }
 
 pub fn wtype_key(modifiers: &[&str], key: &str) -> Result<(), String> {
-    let mut cmd = Command::new(wtype_bin()?);
+    wtype_chord(modifiers, key).map_err(KeystrokeFailure::detail)
+}
+
+fn wtype_chord(modifiers: &[&str], key: &str) -> Result<(), KeystrokeFailure> {
+    let binary = wtype_bin().map_err(KeystrokeFailure::NotStarted)?;
+    let mut cmd = Command::new(binary);
     for m in modifiers {
         cmd.arg("-M").arg(*m);
     }
@@ -113,17 +123,21 @@ pub fn wtype_key(modifiers: &[&str], key: &str) -> Result<(), String> {
     for m in modifiers.iter().rev() {
         cmd.arg("-m").arg(*m);
     }
-    let status = cmd.status().map_err(|err| format!("wtype failed: {err}"))?;
+    let status = cmd
+        .status()
+        .map_err(|err| KeystrokeFailure::NotStarted(format!("wtype failed: {err}")))?;
     if status.success() {
         Ok(())
     } else {
-        Err("wtype exited with non-zero status".into())
+        Err(KeystrokeFailure::Unconfirmed(
+            "wtype exited with non-zero status".into(),
+        ))
     }
 }
 
 // --- Simulate paste/copy keystrokes ---
 
-fn simulate_paste_keystroke(style: PasteKeystroke) -> Result<(), String> {
+fn simulate_paste_keystroke(style: PasteKeystroke) -> Result<(), KeystrokeFailure> {
     if ydotool_available() {
         log::info!("Using ydotool for paste keystroke ({style:?})");
         return ydotool_paste(style);
@@ -131,9 +145,9 @@ fn simulate_paste_keystroke(style: PasteKeystroke) -> Result<(), String> {
 
     log::info!("ydotool not available, trying wtype for paste keystroke");
     match style {
-        PasteKeystroke::CtrlV => wtype_key(&["ctrl"], "v"),
-        PasteKeystroke::CtrlShiftV => wtype_key(&["ctrl", "shift"], "v"),
-        PasteKeystroke::ShiftInsert => wtype_key(&["shift"], "Insert"),
+        PasteKeystroke::CtrlV => wtype_chord(&["ctrl"], "v"),
+        PasteKeystroke::CtrlShiftV => wtype_chord(&["ctrl", "shift"], "v"),
+        PasteKeystroke::ShiftInsert => wtype_chord(&["shift"], "Insert"),
     }
 }
 
@@ -199,18 +213,39 @@ pub fn paste_text(
     text: &str,
     keybind: Option<&str>,
     skip_clipboard_restore: bool,
-) -> Result<(), String> {
-    paste_via_clipboard(text, keybind, skip_clipboard_restore).or_else(|err| {
-        log::warn!("Wayland paste via keystroke failed ({err}), leaving text on clipboard");
-        clipboard_set(text)
-    })
+) -> Result<(), PasteTextError> {
+    match paste_via_clipboard(text, keybind, skip_clipboard_restore) {
+        Ok(()) => Ok(()),
+        // A chord that never started posted nothing. The text goes back on the
+        // clipboard so it can be pasted by hand, which is what this path did
+        // before the keystroke attempt existed.
+        Err(PasteTextError::NothingDelivered(detail)) => {
+            log::warn!("Wayland paste via keystroke failed ({detail}), leaving text on clipboard");
+            clipboard_set(text).map_err(|err| {
+                PasteTextError::NothingDelivered(format!(
+                    "{detail}; the clipboard could not hold the text either: {err}"
+                ))
+            })
+        }
+        // A chord that ran and failed may have landed. Returning it as a
+        // retryable miss would paste the text twice, so it stays unconfirmed and
+        // the text is still put on the clipboard for a manual paste.
+        Err(error @ PasteTextError::DeliveryUnknown(_)) => {
+            log::warn!("Wayland paste keystroke was posted and unconfirmed ({error})");
+            if let Err(err) = clipboard_set(text) {
+                log::warn!("Could not leave the text on the clipboard either: {err}");
+            }
+            Err(error)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn paste_via_clipboard(
     text: &str,
     keybind: Option<&str>,
     skip_clipboard_restore: bool,
-) -> Result<(), String> {
+) -> Result<(), PasteTextError> {
     let style = parse_paste_keystroke(keybind);
     let previous = if skip_clipboard_restore {
         None
@@ -218,10 +253,10 @@ fn paste_via_clipboard(
         clipboard_get().ok()
     };
 
-    clipboard_set(text)?;
+    clipboard_set(text).map_err(PasteTextError::NothingDelivered)?;
     thread::sleep(Duration::from_millis(40));
 
-    simulate_paste_keystroke(style)?;
+    simulate_paste_keystroke(style).map_err(KeystrokeFailure::into_paste_error)?;
 
     if let Some(old) = previous {
         thread::spawn(move || {
