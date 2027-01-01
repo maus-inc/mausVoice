@@ -69,11 +69,7 @@ export const ModelFailureMessage = ({
             whiteSpace: "pre-wrap",
             overflowWrap: "anywhere",
             color: "text.secondary",
-            "&:focus-visible": {
-              outline: "2px solid",
-              outlineColor: "primary.main",
-              outlineOffset: 2,
-            },
+            ...rowFocusRingSx,
           }}
         >
           {message}

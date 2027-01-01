@@ -99,6 +99,7 @@ const seed = ({
   device = devices[0]?.id ?? "cpu",
   deletes = [],
   statusesLoaded = true,
+  statusesLoading = false,
   statusesError = null,
 }: {
   modelSize?: string;
@@ -109,6 +110,7 @@ const seed = ({
   device?: string;
   deletes?: LocalWhisperModel[];
   statusesLoaded?: boolean;
+  statusesLoading?: boolean;
   statusesError?: string | null;
 } = {}) => {
   setAppState(structuredClone(INITIAL_APP_STATE), true);
@@ -119,6 +121,7 @@ const seed = ({
     draft.settings.aiTranscription.availableDevices = devices as never;
     const management = draft.settings.aiTranscription.localModelManagement;
     management.modelStatusesLoaded = statusesLoaded;
+    management.modelStatusesLoading = statusesLoading;
     management.modelStatusesError = statusesError;
     for (const [model, entry] of Object.entries(statuses)) {
       if (entry) {
@@ -708,7 +711,7 @@ describe("LocalModelManager", () => {
 
   it("speaks for the catalogue while the first status read is open", async () => {
     await retire();
-    seed({ statusesLoaded: false });
+    seed({ statusesLoaded: false, statusesLoading: true });
     ({ container } = await renderManager());
 
     const regions = () =>
@@ -725,6 +728,25 @@ describe("LocalModelManager", () => {
     expect(regions().map((node) => node.textContent)).not.toContain(
       "Checking the local models.",
     );
+  });
+
+  it("stops saying it is checking once the status read fails", async () => {
+    await retire();
+    seed({
+      statusesLoaded: false,
+      statusesLoading: false,
+      statusesError: "sidecar unreachable",
+    });
+    ({ container } = await renderManager());
+
+    // The read is over even though nothing loaded, so the region stops
+    // claiming a check is running and the notice below speaks instead.
+    const regions = () =>
+      Array.from(container.querySelectorAll('[role="status"]'));
+    expect(regions().map((node) => node.textContent)).not.toContain(
+      "Checking the local models.",
+    );
+    expect(container.textContent).toContain("Could not read the local models.");
   });
 
   it("names the chosen GPU when the machine has more than one", async () => {

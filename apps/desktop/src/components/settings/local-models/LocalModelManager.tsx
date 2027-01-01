@@ -259,6 +259,21 @@ const StatusUnavailableNotice = ({
  * The one local model catalogue. Settings and onboarding both render it, so a
  * download started in one context reports the same state in the other.
  */
+/**
+ * Rows stay silent until the first read settles, so one region speaks for the
+ * whole catalogue while that read is open. It stays mounted and empties on
+ * settle, which is what makes the change announce. A read that failed is over,
+ * so it empties there too and leaves the notice to say what happened.
+ */
+const CatalogueStatusRegion = ({ open }: { open: boolean }) => {
+  const intl = useIntl();
+  return (
+    <Box component="span" role="status" sx={visuallyHidden}>
+      {open ? intl.formatMessage(COPY.checking) : ""}
+    </Box>
+  );
+};
+
 export const LocalModelManager = ({
   compact = false,
 }: LocalModelManagerProps) => {
@@ -311,6 +326,9 @@ export const LocalModelManager = ({
   const recommendedModel = capabilities
     ? getRecommendedModel(capabilities)
     : null;
+  // A read that failed is over, so only an open read earns the checking word.
+  const statusReadOpen =
+    !management.modelStatusesLoaded && management.modelStatusesLoading;
 
   return (
     <Stack spacing={2} sx={{ width: "100%", minWidth: 0 }}>
@@ -329,14 +347,7 @@ export const LocalModelManager = ({
         totalCount={LOCAL_MODEL_CATALOGUE.length}
       />
 
-      {/* Rows stay silent until the first read settles, so one region speaks
-          for the whole catalogue while that read is open. It stays mounted and
-          empties on settle, which is what makes the change announce. */}
-      <Box component="span" role="status" sx={visuallyHidden}>
-        {management.modelStatusesLoaded
-          ? ""
-          : intl.formatMessage(COPY.checking)}
-      </Box>
+      <CatalogueStatusRegion open={statusReadOpen} />
 
       <StatusUnavailableNotice
         error={management.modelStatusesError}

@@ -722,7 +722,14 @@ export const cancelLocalTranscriptionModelDownload = async (
       // applied: one parked by another attempt describes a transfer that is no
       // longer the one on the row.
       const parked = settledWhileCancelling.get(model);
-      if (parked && parked.attempt === attempt) {
+      // Ownership came back only when nothing newer took it, so this is the
+      // test for whether the transfer the outcome describes is still the one
+      // on the row. A resume that started during the cancel owns the model
+      // now, and applying the older attempt's end would report that live
+      // transfer as failed and let Retry start a second one over it.
+      const stillOwns =
+        attempt !== undefined && activeDownloadAttempts.get(model) === attempt;
+      if (parked && parked.attempt === attempt && stillOwns) {
         settledWhileCancelling.delete(model);
         await applySettledTransfer(model, parked.settled);
       }
@@ -754,6 +761,31 @@ export const resumeLocalTranscriptionModelDownload = async (
 ): Promise<void> => {
   await downloadLocalTranscriptionModel(model);
 };
+
+export const selectValidLocalTranscriptionFallbackModel =
+  async (): Promise<void> => {
+    const state = getAppState();
+    if (getEffectiveTranscriptionMode(state) !== "local") {
+      return;
+    }
+    const selectionAtStart = state.settings.aiTranscription.modelSize;
+    const sequenceAtStart = modelSelectionSequence;
+    const model = await findFirstValidLocalModel({
+      statuses:
+        state.settings.aiTranscription.localModelManagement.modelStatuses,
+      sidecarManager: getLocalTranscriptionSidecarManager(),
+      preferGpu: getPreferGpu(state),
+    });
+    if (!model) {
+      return;
+    }
+    // A user choice made while validation awaited must win over the fallback,
+    // whether it has committed yet or is still checking.
+    if (!selectionStillOurs(sequenceAtStart, selectionAtStart)) {
+      return;
+    }
+    await setPreferredTranscriptionModelSize(model);
+  };
 
 export const deleteLocalTranscriptionModel = async (
   model: LocalWhisperModel,
@@ -849,28 +881,3 @@ const findFirstValidLocalModel = async ({
   }
   return null;
 };
-
-export const selectValidLocalTranscriptionFallbackModel =
-  async (): Promise<void> => {
-    const state = getAppState();
-    if (getEffectiveTranscriptionMode(state) !== "local") {
-      return;
-    }
-    const selectionAtStart = state.settings.aiTranscription.modelSize;
-    const sequenceAtStart = modelSelectionSequence;
-    const model = await findFirstValidLocalModel({
-      statuses:
-        state.settings.aiTranscription.localModelManagement.modelStatuses,
-      sidecarManager: getLocalTranscriptionSidecarManager(),
-      preferGpu: getPreferGpu(state),
-    });
-    if (!model) {
-      return;
-    }
-    // A user choice made while validation awaited must win over the fallback,
-    // whether it has committed yet or is still checking.
-    if (!selectionStillOurs(sequenceAtStart, selectionAtStart)) {
-      return;
-    }
-    await setPreferredTranscriptionModelSize(model);
-  };

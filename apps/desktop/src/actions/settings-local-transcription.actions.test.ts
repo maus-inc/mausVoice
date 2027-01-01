@@ -14,6 +14,7 @@ import {
   deleteLocalTranscriptionModel,
   downloadLocalTranscriptionModel,
   refreshLocalTranscriptionModelStatuses,
+  resumeLocalTranscriptionModelDownload,
   selectLocalTranscriptionModel,
   selectValidLocalTranscriptionFallbackModel,
 } from "./settings-local-transcription.actions";
@@ -890,6 +891,64 @@ describe("cancelLocalTranscriptionModelDownload", () => {
       getAppState().settings.aiTranscription.localModelManagement.modelDownloads
         .tiny,
     ).toMatchObject({ progress: 0.42 });
+    expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalledWith(
+      expect.stringContaining("sidecar busy"),
+    );
+  });
+
+  it("leaves a newer attempt alone when an older cancel is refused", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
+    const pendings: Array<{
+      resolve: (snapshot: unknown) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    manager.downloadModel.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          pendings.push({ resolve, reject });
+        }),
+    );
+    let refuseCancel: ((error: Error) => void) | undefined;
+    manager.cancelModelDownload.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuseCancel = reject;
+        }),
+    );
+
+    void downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(1),
+    );
+
+    // The cancel leaves ownership before its request, so the transfer it
+    // displaced can settle while the request is still open.
+    const cancelling = cancelLocalTranscriptionModelDownload("tiny");
+    await vi.waitFor(() =>
+      expect(manager.cancelModelDownload).toHaveBeenCalledTimes(1),
+    );
+
+    void resumeLocalTranscriptionModelDownload("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(2),
+    );
+
+    // The attempt the cancel displaced ends after the resume took the model,
+    // so its outcome is parked by a transfer that is no longer on the row.
+    pendings[0]?.resolve(status("tiny", false, false));
+    await vi.waitFor(() => expect(pendings).toHaveLength(2));
+
+    refuseCancel?.(new Error("sidecar busy"));
+    await cancelling;
+
+    // Applying the parked outcome here would report the live transfer as
+    // failed and let Retry start a third attempt over it.
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny,
+    ).toBeUndefined();
     expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalledWith(
       expect.stringContaining("sidecar busy"),
     );

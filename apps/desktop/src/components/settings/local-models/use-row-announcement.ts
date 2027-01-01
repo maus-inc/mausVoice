@@ -1,7 +1,46 @@
 import { useEffect, useRef, useState } from "react";
 import type { IntlShape } from "react-intl";
 import type { LocalModelPresentation } from "../../../utils/local-model-presentation";
-import { announcementLabel } from "./model-row-labels";
+import { announcementLabel, DELETED_ANNOUNCEMENT } from "./model-row-labels";
+
+/**
+ * Verification belongs to the transfer that preceded it, and a delete is the
+ * same kind of short-lived work, so both speak and neither counts as the row's
+ * resting state.
+ */
+const WORKING_KINDS: ReadonlySet<LocalModelPresentation["kind"]> = new Set([
+  "pending",
+  "downloading",
+  "paused",
+  "deleting",
+  "verifying",
+]);
+
+const isWorking = (kind: LocalModelPresentation["kind"]): boolean =>
+  WORKING_KINDS.has(kind);
+
+const spokenWhileWorking = (
+  word: string | null,
+  bucket: number | null,
+  intl: IntlShape,
+): string | null =>
+  word && bucket != null
+    ? `${word} ${intl.formatNumber(bucket / 100, { style: "percent" })}`
+    : word;
+
+/**
+ * Only a delete that ran for this row can have removed it, because a cancelled
+ * download reaches the same resting state without one.
+ */
+const spokenWhenWorkEnds = (
+  workedAsDelete: boolean,
+  kind: LocalModelPresentation["kind"],
+  word: string | null,
+  intl: IntlShape,
+): string | null =>
+  workedAsDelete && kind === "not-installed"
+    ? intl.formatMessage(DELETED_ANNOUNCEMENT)
+    : word;
 
 /**
  * What a screen reader hears while a row works and when the work lands.
@@ -17,6 +56,7 @@ export const useRowAnnouncement = (
 ): string | null => {
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const sawWork = useRef(false);
+  const workedAsDelete = useRef(false);
   const kind = presentation.kind;
   const percent =
     kind === "downloading" || kind === "paused"
@@ -27,29 +67,20 @@ export const useRowAnnouncement = (
   const word = label ? intl.formatMessage(label) : null;
 
   useEffect(() => {
-    // Verification belongs to the transfer that preceded it, and a delete is
-    // the same kind of short-lived work, so both speak and neither counts as
-    // the row's resting state.
-    const active =
-      kind === "pending" ||
-      kind === "downloading" ||
-      kind === "paused" ||
-      kind === "deleting" ||
-      kind === "verifying";
-    if (active) {
+    if (isWorking(kind)) {
       sawWork.current = true;
-      setAnnouncement(
-        word && bucket != null
-          ? `${word} ${intl.formatNumber(bucket / 100, { style: "percent" })}`
-          : word,
-      );
+      workedAsDelete.current = kind === "deleting";
+      setAnnouncement(spokenWhileWorking(word, bucket, intl));
       return;
     }
     if (!sawWork.current) {
       return;
     }
+    setAnnouncement(
+      spokenWhenWorkEnds(workedAsDelete.current, kind, word, intl),
+    );
     sawWork.current = false;
-    setAnnouncement(word);
+    workedAsDelete.current = false;
   }, [kind, bucket, word, intl]);
 
   return announcement;

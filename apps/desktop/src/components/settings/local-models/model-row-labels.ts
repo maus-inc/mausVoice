@@ -43,12 +43,6 @@ const STATE_LABEL: Partial<
  */
 const PENDING_ANNOUNCEMENT = defineMessage({ defaultMessage: "Starting" });
 
-export const announcementLabel = (
-  presentation: LocalModelPresentation,
-): MessageDescriptor | null =>
-  stateLabel(presentation) ??
-  (presentation.kind === "pending" ? PENDING_ANNOUNCEMENT : null);
-
 export const stateLabel = (
   presentation: LocalModelPresentation,
 ): MessageDescriptor | null => {
@@ -59,6 +53,21 @@ export const stateLabel = (
   }
   return STATE_LABEL[presentation.kind] ?? null;
 };
+
+export const announcementLabel = (
+  presentation: LocalModelPresentation,
+): MessageDescriptor | null =>
+  stateLabel(presentation) ??
+  (presentation.kind === "pending" ? PENDING_ANNOUNCEMENT : null);
+
+/**
+ * The word a live region speaks when a delete lands. A model that is gone has
+ * no state label, so without this the row clears its region and says nothing,
+ * while every other short-lived job announces how it ended.
+ */
+export const DELETED_ANNOUNCEMENT = defineMessage({
+  defaultMessage: "Deleted",
+});
 
 /**
  * The sentence a row prints when this machine is a poor fit for the model. It

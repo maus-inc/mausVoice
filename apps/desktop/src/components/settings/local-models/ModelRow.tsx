@@ -121,6 +121,29 @@ const actionPillSx = {
   "& .MuiButton-startIcon": { mr: 0.75, ml: 0 },
 } as const;
 
+const RecoverableDownload = ({ entry, onDownload }: ActionContext) => (
+  <Box>
+    <Button
+      size="small"
+      variant="text"
+      color="inherit"
+      onClick={() => onDownload(entry.id)}
+      sx={{
+        minWidth: 0,
+        p: 0,
+        typography: "caption",
+        color: "text.secondary",
+        textDecoration: "underline",
+        textUnderlineOffset: "2px",
+        "&:hover": { bgcolor: "transparent", color: "text.primary" },
+        ...rowFocusRingSx,
+      }}
+    >
+      <FormattedMessage defaultMessage="Download again" />
+    </Button>
+  </Box>
+);
+
 /**
  * The failure area under the row. It renders nothing when the failure has no
  * text and no recovery to offer, which keeps an empty padded box off the row.
@@ -460,29 +483,6 @@ const transferActions = (ctx: ActionContext): React.ReactNode =>
  * The recovery for a model that is on disk but will not load: download it
  * again, printed beside the error it answers rather than as a second pill.
  */
-const RecoverableDownload = ({ entry, onDownload }: ActionContext) => (
-  <Box>
-    <Button
-      size="small"
-      variant="text"
-      color="inherit"
-      onClick={() => onDownload(entry.id)}
-      sx={{
-        minWidth: 0,
-        p: 0,
-        typography: "caption",
-        color: "text.secondary",
-        textDecoration: "underline",
-        textUnderlineOffset: "2px",
-        "&:hover": { bgcolor: "transparent", color: "text.primary" },
-        ...rowFocusRingSx,
-      }}
-    >
-      <FormattedMessage defaultMessage="Download again" />
-    </Button>
-  </Box>
-);
-
 const installedActions = (ctx: ActionContext): React.ReactNode => {
   switch (ctx.presentation.kind) {
     case "not-installed":
