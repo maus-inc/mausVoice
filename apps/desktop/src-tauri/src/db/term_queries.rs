@@ -3,20 +3,9 @@ use sqlx::{Row, Sqlite, SqlitePool, Transaction};
 use crate::domain::Term;
 
 pub async fn insert_term(pool: SqlitePool, term: &Term) -> Result<Term, sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO terms (id, created_at, created_by_user_id, source_value, destination_value, is_replacement, is_deleted)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )
-    .bind(&term.id)
-    .bind(term.created_at)
-    .bind(&term.created_by_user_id)
-    .bind(&term.source_value)
-    .bind(&term.destination_value)
-    .bind(term.is_replacement as i64)
-    .bind(term.is_deleted as i64)
-    .execute(&pool)
-    .await?;
-
+    let mut transaction = pool.begin().await?;
+    insert_term_in_transaction(&mut transaction, term).await?;
+    transaction.commit().await?;
     Ok(term.clone())
 }
 
