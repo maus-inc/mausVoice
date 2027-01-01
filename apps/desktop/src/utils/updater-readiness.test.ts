@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { INITIAL_APP_STATE, type AppState } from "../state/app.state";
+import { createAgentRunState } from "../state/agent.state";
 import { isSafeToRestartApp } from "./updater-readiness";
 
 const idle = (): AppState => structuredClone(INITIAL_APP_STATE);
@@ -72,10 +73,53 @@ describe("isSafeToRestartApp", () => {
         state.voquillMigration.status = "loading";
       },
     ],
+    [
+      "a typed chat response still streaming",
+      (state: AppState) => {
+        state.streamingMessageById["message-1"] = {
+          toolCalls: [],
+          reasoning: "",
+          isStreaming: true,
+        };
+      },
+    ],
+    [
+      "an agent run waiting on the model",
+      (state: AppState) => {
+        state.agentStateByConversationId["conversation-1"] = {
+          ...createAgentRunState("assistant"),
+          status: "calling-llm",
+        };
+      },
+    ],
+    [
+      "an agent run working through its tools",
+      (state: AppState) => {
+        state.agentStateByConversationId["conversation-1"] = {
+          ...createAgentRunState("assistant"),
+          status: "processing-tools",
+        };
+      },
+    ],
   ])("refuses to restart during %s", (_label, mutate) => {
     const state = idle();
     mutate(state);
     expect(isSafeToRestartApp(state)).toBe(false);
+  });
+
+  it("lets a finished chat run restart", () => {
+    const state = idle();
+    state.streamingMessageById["message-1"] = {
+      toolCalls: [],
+      reasoning: "",
+      isStreaming: false,
+    };
+    state.agentStateByConversationId["conversation-1"] = {
+      ...createAgentRunState("assistant"),
+      status: "done",
+    };
+
+    expect(isSafeToRestartApp(state)).toBe(true);
   });
 
   it("becomes safe again once the work finishes", () => {

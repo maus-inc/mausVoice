@@ -221,6 +221,26 @@ describe("UpdateStatusControl", () => {
     expect(mocks.openUpdateDialog).toHaveBeenCalledTimes(1);
   });
 
+  it("announces the ready state to a screen reader without being focused", async () => {
+    seedUpdater({ status: "downloading", downloadProgress: 0.4 });
+    await renderControl();
+
+    const status = () => container.querySelector("[role='status']");
+    expect(status()?.getAttribute("aria-live")).toBe("polite");
+    // Progress is not spoken: it would announce on every percent.
+    expect(status()?.textContent).toBe("");
+
+    await act(async () => {
+      seedUpdater({ status: "awaitingInstall", downloadProgress: 1 });
+    });
+
+    // The ready state waits for an idle moment, so it can sit in the rail
+    // unseen; the live region is what makes it audible.
+    expect(status()?.textContent).toBe(
+      "Update ready to install, version 0.1.7",
+    );
+  });
+
   it("renders the same state in dark mode", async () => {
     setMatchMedia((query) => query.includes("prefers-color-scheme: dark"));
     seedUpdater({

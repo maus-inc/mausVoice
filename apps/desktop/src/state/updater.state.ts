@@ -52,6 +52,23 @@ export type UpdaterState = {
    * the next check so the "You're up to date" confirmation does not linger.
    */
   upToDateConfirmed: boolean;
+  /**
+   * Counter behind the transfer ids. The native side emits progress per chunk
+   * carrying the transfer's id, so an id that outlives every attempt is what
+   * tells a late event from an abandoned attempt apart from a retry's.
+   */
+  lastOperationId: number;
+  /** The transfer the native side is running, or null when none is. */
+  activeOperationId: number | null;
+  /** The person asked for the live transfer to stop. Cleared when it settles. */
+  cancelRequested: boolean;
+  /**
+   * True while the new bundle is in place and only the relaunch is missing. The
+   * install replaces the app on disk before it returns, so a take that starts
+   * during that call would be ended by the relaunch; this flag lets the relaunch
+   * wait for the app's activity to settle instead of cutting it off.
+   */
+  relaunchPending: boolean;
 };
 
 export const INITIAL_UPDATER_STATE: UpdaterState = {
@@ -73,6 +90,10 @@ export const INITIAL_UPDATER_STATE: UpdaterState = {
   lastCheckedAt: null,
   offeredChannel: null,
   upToDateConfirmed: false,
+  lastOperationId: 0,
+  activeOperationId: null,
+  cancelRequested: false,
+  relaunchPending: false,
 };
 
 /**

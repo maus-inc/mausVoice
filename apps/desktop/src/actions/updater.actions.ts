@@ -1,18 +1,7 @@
-import {
-  cancelUpdateDownload as pkgCancelUpdateDownload,
-  checkForChannelUpdate,
-  checkForUpdate,
-  closeAvailableUpdate,
-  closeDownloadedUpdate as pkgCloseDownloadedUpdate,
-  downloadAndOpenMacInstaller,
-  downloadAvailableUpdate as pkgDownloadAvailableUpdate,
-  hasAvailableUpdate,
-  installDownloadedUpdate as pkgInstallDownloadedUpdate,
-  isReadOnlyFilesystemInstallError,
-  relaunchApp,
-} from "@maus-inc/desktop-utils";
+import type { AvailableUpdateInfo } from "@maus-inc/desktop-utils";
 import { invoke } from "@tauri-apps/api/core";
 import { getIntl } from "../i18n/intl";
+import { getUpdaterRepo } from "../repos";
 import {
   INITIAL_UPDATER_STATE,
   isUpdateOperationActive,
@@ -38,14 +27,6 @@ const preferredChannel = () =>
 // report its result, rather than being treated as another background check.
 let checkingUserInitiated = false;
 let downloadPromise: Promise<void> | null = null;
-/**
- * Identifies the live transfer. The native side emits progress per chunk with
- * this id, so a late event from an abandoned attempt cannot move the bar of the
- * attempt that replaced it.
- */
-let downloadOperation = 0;
-let activeOperation: number | null = null;
-let cancelRequested = false;
 
 /**
  * How often download progress may reach the store. The native side reports one
@@ -71,6 +52,9 @@ const syncMenuIcon = (updateAvailable: boolean): void => {
 
 const clearedCheckState = (updater: UpdaterState): UpdaterState => ({
   ...INITIAL_UPDATER_STATE,
+  // The transfer id counter outlives every attempt: it is the only thing that
+  // tells a late progress event from an abandoned attempt apart from a retry's.
+  lastOperationId: updater.lastOperationId,
   dismissedUntil: updater.dismissedUntil,
   lastCheckedAt: Date.now(),
 });
@@ -81,6 +65,31 @@ const clearedCheckState = (updater: UpdaterState): UpdaterState => ({
  * handle or the verified package, the second would restart authorised work.
  */
 const isBusy = () => isUpdateOperationActive(getAppState().updater.status);
+
+/**
+ * Claims the next transfer id and marks it live before any native work starts.
+ *
+ * The id is allocated here rather than at the native call because a cancel can
+ * arrive while the progress listener is still being attached, and the transfer
+ * must be addressable by then.
+ */
+const beginDownloadOperation = (): number => {
+  let operation = 0;
+  produceAppState((draft) => {
+    operation = draft.updater.lastOperationId + 1;
+    draft.updater.lastOperationId = operation;
+    draft.updater.activeOperationId = operation;
+    draft.updater.cancelRequested = false;
+  });
+  return operation;
+};
+
+const endDownloadOperation = (): void => {
+  produceAppState((draft) => {
+    draft.updater.activeOperationId = null;
+    draft.updater.cancelRequested = false;
+  });
+};
 
 /**
  * Checks the updater endpoint. Pass `{ userInitiated: true }` for a check the
@@ -119,10 +128,13 @@ export const checkForAppUpdates = async (
       draft.updater.upToDateConfirmed = false;
     });
 
-    let update: Awaited<ReturnType<typeof checkForUpdate>>;
+    let update: AvailableUpdateInfo | null;
     const updateChannel = preferredChannel();
     try {
-      update = await checkForChannelUpdate(platform, updateChannel);
+      update = await getUpdaterRepo().checkForChannelUpdate(
+        platform,
+        updateChannel,
+      );
     } catch (error) {
       if (generation !== checkGeneration) return false;
       console.error("Failed to check for updates", error);
@@ -134,7 +146,7 @@ export const checkForAppUpdates = async (
         };
       });
       syncMenuIcon(false);
-      await closeAvailableUpdate();
+      await getUpdaterRepo().closeAvailableUpdate();
       return false;
     }
 
@@ -240,7 +252,7 @@ export const refreshUpdatesForChannelChange = async (): Promise<void> => {
   // from repopulating the resource slot after we have closed it.
   if (previousCheck) await previousCheck;
   if (generation !== checkGeneration) return;
-  await closeAvailableUpdate();
+  await getUpdaterRepo().closeAvailableUpdate();
   if (generation !== checkGeneration) return;
   await checkForAppUpdates();
 };
@@ -249,7 +261,11 @@ const offerMatchesChannel = () =>
   getAppState().updater.offeredChannel === preferredChannel();
 
 export const openUpdateDialog = async (): Promise<void> => {
-  if (!checkingPromise && offerMatchesChannel() && hasAvailableUpdate()) {
+  if (
+    !checkingPromise &&
+    offerMatchesChannel() &&
+    getUpdaterRepo().hasAvailableUpdate()
+  ) {
     produceAppState((draft) => {
       draft.updater.dialogOpen = true;
       // A failure keeps its detail. Opening the control after a failed
@@ -314,7 +330,7 @@ const installViaManualMacInstaller = async (): Promise<boolean> => {
   });
 
   try {
-    await downloadAndOpenMacInstaller(
+    await getUpdaterRepo().downloadAndOpenMacInstaller(
       manualInstallerUrl,
       manualInstallerSignatureUrl,
     );
@@ -361,9 +377,7 @@ const markDownloadCancelled = (): void => {
 };
 
 const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
-  const operation = ++downloadOperation;
-  activeOperation = operation;
-  cancelRequested = false;
+  const operation = beginDownloadOperation();
 
   produceAppState((draft) => {
     draft.updater.status = "downloading";
@@ -396,7 +410,7 @@ const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
   };
 
   try {
-    const result = await pkgDownloadAvailableUpdate(operation, {
+    const result = await getUpdaterRepo().downloadAvailableUpdate(operation, {
       onProgress: (downloadedBytes, totalBytes) => {
         latestBytes = downloadedBytes;
         latestTotal = totalBytes;
@@ -408,9 +422,10 @@ const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
     // A cancel that lands after the last chunk still resolves as a completed
     // transfer. Honour the user's intent and release what will not be
     // installed, rather than leaving a verified package pinned in memory.
-    const cancelled = result.status === "cancelled" || cancelRequested;
-    if (result.status === "completed" && cancelRequested) {
-      await pkgCloseDownloadedUpdate(result.bytesRid);
+    const cancelIntent = getAppState().updater.cancelRequested;
+    const cancelled = result.status === "cancelled" || cancelIntent;
+    if (result.status === "completed" && cancelIntent) {
+      await getUpdaterRepo().closeDownloadedUpdate(result.bytesRid);
     }
 
     if (cancelled) {
@@ -427,7 +442,7 @@ const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
     });
     return true;
   } catch (error) {
-    if (cancelRequested) {
+    if (getAppState().updater.cancelRequested) {
       markDownloadCancelled();
       return false;
     }
@@ -442,20 +457,25 @@ const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
       draft.updater.downloadedBytes = null;
       draft.updater.totalBytes = null;
     });
-    showErrorSnackbar("Failed to download update. Please try again.");
+    showErrorSnackbar(
+      getIntl().formatMessage({
+        defaultMessage: "Failed to download update. Please try again.",
+      }),
+    );
     return false;
   } finally {
-    activeOperation = null;
-    cancelRequested = false;
+    endDownloadOperation();
   }
 };
 
 /**
  * Hands the verified package to the platform installer.
  *
- * Reached only from `installUpdateWhenSafe`, so the app has already established
- * that nothing is mid-flight. On success the bundle is replaced and the process
- * relaunches; the promise rarely settles.
+ * Reached only from `installUpdateWhenSafe`, which checks that nothing is
+ * mid-flight. That check holds for the moment the install starts, not for its
+ * duration: a take or a chat response can begin while the installer runs, so
+ * the relaunch that follows waits for the app to go quiet again instead of
+ * assuming it stayed that way.
  */
 const installDownloadedPackage = async (): Promise<void> => {
   const { bytesRid } = getAppState().updater;
@@ -467,15 +487,15 @@ const installDownloadedPackage = async (): Promise<void> => {
   });
 
   try {
-    await pkgInstallDownloadedUpdate(bytesRid);
+    await getUpdaterRepo().installDownloadedUpdate(bytesRid);
   } catch (error) {
     const errorMessage = String(error);
     console.error("Failed to install the downloaded update", error);
-    await pkgCloseDownloadedUpdate(bytesRid);
+    await getUpdaterRepo().closeDownloadedUpdate(bytesRid);
 
     const shouldUseManualInstaller =
       getPlatform() === "darwin" &&
-      isReadOnlyFilesystemInstallError(errorMessage);
+      getUpdaterRepo().isReadOnlyFilesystemInstallError(errorMessage);
     if (shouldUseManualInstaller) {
       produceAppState((draft) => {
         draft.updater.bytesRid = null;
@@ -499,11 +519,44 @@ const installDownloadedPackage = async (): Promise<void> => {
   }
 
   markSurfaceWindowForNextLaunch();
-  await closeAvailableUpdate();
+  await getUpdaterRepo().closeAvailableUpdate();
+  // The bundle on disk is the new one from here on, so the relaunch is the only
+  // step left. It is deferred rather than immediate: the install can run for
+  // minutes, and a take or a chat response that started meanwhile would be cut
+  // off by the restart.
+  produceAppState((draft) => {
+    draft.updater.relaunchPending = true;
+  });
+  await relaunchWhenSafe();
+};
+
+/**
+ * Restarts into the installed bundle once nothing is mid-flight.
+ *
+ * Called right after the install and again whenever the app's activity changes,
+ * so the restart waits for a take, a History write, a chat response or a review
+ * to finish instead of ending it.
+ */
+const relaunchWhenSafe = async (): Promise<void> => {
+  if (!getAppState().updater.relaunchPending) return;
+  if (!isSafeToRestartApp(getAppState())) return;
+
   try {
-    await relaunchApp();
+    await getUpdaterRepo().relaunchApp();
   } catch (error) {
     console.error("Failed to relaunch after update", error);
+    // The new bundle is already in place, so the app is no longer busy with an
+    // update; leaving `installing` would block every later check and every
+    // retry of the install path.
+    produceAppState((draft) => {
+      draft.updater.status = "error";
+      draft.updater.relaunchPending = false;
+      draft.updater.dialogOpen = true;
+      draft.updater.errorMessage = getIntl().formatMessage({
+        defaultMessage:
+          "The update is installed. Restart mausVoice to finish installing it.",
+      });
+    });
   }
 };
 
@@ -516,6 +569,10 @@ const installDownloadedPackage = async (): Promise<void> => {
  */
 export const installUpdateWhenSafe = async (): Promise<void> => {
   const state = getAppState();
+  if (state.updater.relaunchPending) {
+    await relaunchWhenSafe();
+    return;
+  }
   if (state.updater.status !== "awaitingInstall") return;
   if (!isSafeToRestartApp(state)) return;
   await installDownloadedPackage();
@@ -539,7 +596,7 @@ export const installAvailableUpdate = async (): Promise<void> => {
     return;
   }
 
-  if (!hasAvailableUpdate()) {
+  if (!getUpdaterRepo().hasAvailableUpdate()) {
     // Nothing retained: the offer was released or never made. Re-check rather
     // than leaving the control inert.
     await checkForAppUpdates({ userInitiated: true });
@@ -572,7 +629,7 @@ export const installAvailableUpdate = async (): Promise<void> => {
     if (requiresManualInstall) {
       // The manual macOS installer replaces the app externally; no relaunch
       // is needed here. Just release the stored update handle.
-      await closeAvailableUpdate();
+      await getUpdaterRepo().closeAvailableUpdate();
       return;
     }
 
@@ -594,14 +651,19 @@ export const installAvailableUpdate = async (): Promise<void> => {
  * offer survives, so the same dialog can retry without a new check.
  */
 export const cancelUpdateDownload = async (): Promise<void> => {
-  const operation = activeOperation;
+  const operation = getAppState().updater.activeOperationId;
   if (operation === null) return;
 
+  // Recorded before the native call: the transfer can settle while the
+  // acknowledgement is in flight, and the settlement path reads this flag. A
+  // cancel that lands before the native side registered the transfer is
+  // honoured for the same reason, which asking first would lose.
+  produceAppState((draft) => {
+    draft.updater.cancelRequested = true;
+  });
+
   try {
-    const signalled = await pkgCancelUpdateDownload(operation);
-    if (signalled) {
-      cancelRequested = true;
-    }
+    await getUpdaterRepo().cancelUpdateDownload(operation);
   } catch (error) {
     console.error("Failed to cancel the update download", error);
   }

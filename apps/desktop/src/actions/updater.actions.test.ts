@@ -664,6 +664,80 @@ describe("persistent update lifecycle", () => {
     expect(updaterMock.downloadAvailableUpdate).toHaveBeenCalledOnce();
   });
 
+  it("records cancel intent before asking the native side", async () => {
+    await seedOffer();
+    let finish!: (value: { status: "completed"; bytesRid: number }) => void;
+    updaterMock.downloadAvailableUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    // The native side refuses because the transfer has not registered yet.
+    updaterMock.cancelUpdateDownload.mockResolvedValueOnce(false);
+
+    const download = installAvailableUpdate();
+    await vi.waitFor(() =>
+      expect(getAppState().updater.status).toBe("downloading"),
+    );
+
+    await cancelUpdateDownload();
+
+    expect(getAppState().updater.cancelRequested).toBe(true);
+
+    finish({ status: "completed", bytesRid: 11 });
+    await download;
+
+    // The intent stands even though the acknowledgement said no, so the
+    // package that arrived afterwards is released instead of installed.
+    expect(updaterMock.closeDownloadedUpdate).toHaveBeenCalledWith(11);
+    expect(getAppState().updater.status).toBe("cancelled");
+    expect(updaterMock.installDownloadedUpdate).not.toHaveBeenCalled();
+  });
+
+  it("waits for a take that started during the install before relaunching", async () => {
+    await seedOffer();
+    updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({
+      status: "completed",
+      bytesRid: 12,
+    });
+    // The installer runs for long enough for a take to start under it.
+    updaterMock.installDownloadedUpdate.mockImplementationOnce(async () => {
+      setAppState((state) => ({ ...state, activeRecordingMode: "dictate" }));
+    });
+
+    await installAvailableUpdate();
+
+    expect(updaterMock.relaunchApp).not.toHaveBeenCalled();
+    expect(getAppState().updater.relaunchPending).toBe(true);
+
+    setAppState((state) => ({ ...state, activeRecordingMode: null }));
+    await installUpdateWhenSafe();
+
+    expect(updaterMock.relaunchApp).toHaveBeenCalledOnce();
+  });
+
+  it("clears the busy state and asks for a manual restart when the relaunch fails", async () => {
+    await seedOffer();
+    updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({
+      status: "completed",
+      bytesRid: 13,
+    });
+    updaterMock.relaunchApp.mockRejectedValueOnce(
+      new Error("relaunch refused"),
+    );
+
+    await installAvailableUpdate();
+
+    const { status, relaunchPending, dialogOpen, errorMessage } =
+      getAppState().updater;
+    // The bundle is installed, so the app is not busy with an update any more:
+    // staying in `installing` would block every later check.
+    expect(status).toBe("error");
+    expect(relaunchPending).toBe(false);
+    expect(dialogOpen).toBe(true);
+    expect(errorMessage).toContain("Restart mausVoice");
+  });
+
   it("keeps the failure and the offer when the install step fails", async () => {
     await seedOffer();
     updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({

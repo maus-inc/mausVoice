@@ -216,6 +216,8 @@ export const getToolRepo = (): ToolRepo => {
 
 export { getNativeRepo } from "./native.repo";
 
+export { getUpdaterRepo } from "./updater.repo";
+
 export type GenerateTextRepoOutput = {
   repo: Nullable<BaseGenerateTextRepo>;
   apiKeyId: Nullable<string>;

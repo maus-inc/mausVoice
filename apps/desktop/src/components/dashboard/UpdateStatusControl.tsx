@@ -1,5 +1,6 @@
 import { Box, IconButton, Tooltip } from "@mui/material";
 import { useReducedMotion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, CircleAlert, LoaderCircle } from "lucide-react";
 import { useIntl } from "react-intl";
 import { openUpdateDialog } from "../../actions/updater.actions";
@@ -9,6 +10,7 @@ import {
   cssTransition,
   duration,
   tooltipOpenDelayMs,
+  updaterSpinSeconds,
 } from "../../styles/motion";
 import { chromeInk } from "../../styles/chrome";
 
@@ -97,7 +99,7 @@ const UpdateProgressRing = ({
           transition: cssTransition("stroke-dashoffset", duration.instant),
           ...(indeterminate && !reduceMotion
             ? {
-                animation: "updaterRingSpin 1.2s linear infinite",
+                animation: `updaterRingSpin ${updaterSpinSeconds}s linear infinite`,
                 "@keyframes updaterRingSpin": ringSpinKeyframes,
               }
             : {}),
@@ -127,7 +129,7 @@ const UpdateStatusGlyph = ({
         </>
       );
     case "awaitingInstall":
-      return <Check size={GLYPH_SIZE} strokeWidth={2} aria-hidden="true" />;
+      return <Check size={GLYPH_SIZE} strokeWidth={1.9} aria-hidden="true" />;
     case "installing":
       return (
         <Box
@@ -137,7 +139,7 @@ const UpdateStatusGlyph = ({
             ...(reduceMotion
               ? {}
               : {
-                  animation: "updaterGlyphSpin 1.2s linear infinite",
+                  animation: `updaterGlyphSpin ${updaterSpinSeconds}s linear infinite`,
                   "@keyframes updaterGlyphSpin": glyphSpinKeyframes,
                 }),
           }}
@@ -230,23 +232,56 @@ export const UpdateStatusControl = () => {
     }
   })();
 
+  // Announced once per arrival at a state the person has to notice: the ready
+  // state waits for an idle moment, so it can sit in the rail unseen, and a
+  // failure is the only place the reason is stated. Progress is left out: it
+  // would speak on every percent.
+  const [announcement, setAnnouncement] = useState("");
+  const announcedStatus = useRef(status);
+  useEffect(() => {
+    if (announcedStatus.current === status) return;
+    announcedStatus.current = status;
+    if (status === "awaitingInstall" || status === "error") {
+      setAnnouncement(label);
+    } else {
+      setAnnouncement("");
+    }
+  }, [status, label]);
+
   return (
-    <Tooltip title={label} enterDelay={tooltipOpenDelayMs}>
-      <IconButton
-        aria-label={label}
-        onClick={() => void openUpdateDialog()}
+    <>
+      <Tooltip title={label} enterDelay={tooltipOpenDelayMs}>
+        <IconButton
+          aria-label={label}
+          onClick={() => void openUpdateDialog()}
+          sx={{
+            position: "relative",
+            width: BUTTON_SIZE,
+            height: BUTTON_SIZE,
+            p: 0,
+            color: awaitingAction ? chromeInk : "text.secondary",
+            transition: cssTransition("color"),
+            "&:hover": { color: "text.primary" },
+          }}
+        >
+          <UpdateStatusGlyph status={status} progress={progress} />
+        </IconButton>
+      </Tooltip>
+      <Box
+        component="span"
+        role="status"
+        aria-live="polite"
         sx={{
-          position: "relative",
-          width: BUTTON_SIZE,
-          height: BUTTON_SIZE,
-          p: 0,
-          color: awaitingAction ? chromeInk : "text.secondary",
-          transition: cssTransition("color"),
-          "&:hover": { color: "text.primary" },
+          position: "absolute",
+          width: 1,
+          height: 1,
+          overflow: "hidden",
+          clip: "rect(0 0 0 0)",
+          whiteSpace: "nowrap",
         }}
       >
-        <UpdateStatusGlyph status={status} progress={progress} />
-      </IconButton>
-    </Tooltip>
+        {announcement}
+      </Box>
+    </>
   );
 };

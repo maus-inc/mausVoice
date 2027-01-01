@@ -72,6 +72,13 @@ export const spinContinuous = {
   ease: "linear",
 } as const;
 
+/**
+ * One turn of the updater's ring and glyph. Slower than the pulse a skeleton
+ * uses: the sidebar row sits still beside the label, so a quick spin reads as a
+ * flicker rather than as work in progress.
+ */
+export const updaterSpinSeconds = 1.2;
+
 /** Quiet skeleton breathing cycle: slow symmetric opacity pulse, no bounce. */
 export const skeletonPulse = {
   duration: duration.base * 9,

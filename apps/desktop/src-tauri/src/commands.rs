@@ -8396,7 +8396,25 @@ pub fn updater_cancel_download(
 /// unchanged. The caller has already established that the app may quit.
 #[tauri::command]
 #[specta::specta]
-pub fn updater_install(
+pub async fn updater_install(
+    webview: tauri::Webview<tauri::Wry>,
+    update_rid: u32,
+    bytes_rid: u32,
+) -> Result<(), String> {
+    // The handoff replaces the bundle on disk, and on Linux it also waits for
+    // the authorization prompt and the package manager. A synchronous command
+    // would run all of that on the window's event loop, so the app would stop
+    // painting and stop answering the tray for the length of an install.
+    tauri::async_runtime::spawn_blocking(move || {
+        install_updater_package(webview, update_rid, bytes_rid)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The blocking half of `updater_install`, kept apart so the command itself
+/// only has to move the work off the event loop.
+fn install_updater_package(
     webview: tauri::Webview<tauri::Wry>,
     update_rid: u32,
     bytes_rid: u32,
