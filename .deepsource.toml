@@ -1,9 +1,18 @@
 version = 1
 
-# The repo's Node tooling (apps/desktop/scripts/*.mjs, scripts/*.mjs) is
-# written as ES modules. Without this declaration DeepSource parses .mjs
-# files as classic scripts and reports bogus "'import' and 'export' may
-# appear only with sourceType: module" errors on every one of them.
+# Read this before editing the file. DeepSource does not apply it to this
+# repository. Measured on pull request #595: the JavaScript run reported
+# `module_system: commonjs`, `style_guide: airbnb` and the default
+# `test_patterns`, and the string "es-modules" appeared nowhere in the run
+# configuration, so the settings below never reach the analyzer. A run with this
+# file unchanged, and a run with `exclude_patterns` and an override added,
+# produced the same five JS-0833 parse errors on `.mjs` files. The fix is a
+# dashboard change (Settings > Code Review, the JavaScript module system), not a
+# change here. `docs/decisions/deepsource-parses-mjs-as-script.md` records the
+# measurements.
+#
+# The repo's Node tooling is written as ES modules, so this is the setting the
+# repository wants once the dashboard reads it.
 [[analyzers]]
 name = "javascript"
 enabled = true

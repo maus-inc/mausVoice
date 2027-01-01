@@ -14,6 +14,7 @@ import {
   Typography,
 } from "@mui/material";
 import { openExternalUrl } from "../../utils/open-url.utils";
+import { LAYERS } from "../../styles/layers";
 import { isReadOnlyFilesystemInstallError } from "@maus-inc/desktop-utils";
 import { useCallback, useMemo, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
@@ -349,7 +350,7 @@ export const UpdateDialog = () => {
         }}
         fullWidth
         maxWidth="sm"
-        sx={{ zIndex: 9999 }}
+        sx={{ zIndex: LAYERS.dialogRaised }}
       >
         <DialogTitle>
           <FormattedMessage defaultMessage="Update available" />
