@@ -23,6 +23,8 @@ vi.mock("./local-storage.actions", () => ({
 }));
 
 vi.mock("../utils/log.utils", () => ({
+  describeErrorForLog: (error: unknown) =>
+    error instanceof Error ? error.name : typeof error,
   getLogger: () => ({
     info: vi.fn(),
     warning: termMocks.warning,
@@ -188,6 +190,7 @@ describe("createGlossaryTerms", () => {
     expect(result.failed).toBe(1);
     expect(termMocks.warning).toHaveBeenCalledWith(
       "Could not confirm glossary term creation.",
+      "Error",
     );
     expect(JSON.stringify(termMocks.warning.mock.calls)).not.toContain(
       "Soniya",

@@ -141,6 +141,41 @@ mod tests {
         pool
     }
 
+    /// A throwaway on-disk database, deleted with the directory it lives in.
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Opens a WAL database in a temp directory. The reopen test and the
+    /// killed-writer test both need a real file, and the setup was copied
+    /// into each of them.
+    async fn on_disk_pool(label: &str) -> (TempDir, SqlitePool) {
+        use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("maus-term-{label}-{}-{unique}", std::process::id())),
+        );
+        std::fs::create_dir(&dir.0).unwrap();
+        let options = SqliteConnectOptions::new()
+            .filename(dir.0.join("terms.db"))
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        (dir, pool)
+    }
+
     fn term(id: &str) -> Term {
         Term {
             id: id.to_string(),
@@ -205,32 +240,7 @@ mod tests {
 
     #[tokio::test]
     async fn batch_commit_and_rollback_survive_reopening_an_on_disk_database() {
-        use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        struct TempDir(std::path::PathBuf);
-        impl Drop for TempDir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = TempDir(
-            std::env::temp_dir().join(format!("maus-term-batch-{}-{unique}", std::process::id())),
-        );
-        std::fs::create_dir(&dir.0).unwrap();
-        let options = SqliteConnectOptions::new()
-            .filename(dir.0.join("terms.db"))
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(options.clone())
-            .await
-            .unwrap();
+        let (_dir, pool) = on_disk_pool("batch").await;
         sqlx::raw_sql(include_str!("migrations/003_terms.sql"))
             .execute(&pool)
             .await
@@ -315,34 +325,10 @@ mod tests {
     }
 
     async fn run_killed_writer(mode: &str, expected: &[&str]) {
-        use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
-        use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-        struct TempDir(std::path::PathBuf);
-        impl Drop for TempDir {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = TempDir(
-            std::env::temp_dir().join(format!("maus-term-crash-{}-{unique}", std::process::id())),
-        );
-        std::fs::create_dir(&dir.0).unwrap();
-        let options = SqliteConnectOptions::new()
-            .filename(dir.0.join("terms.db"))
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(options.clone())
-            .await
-            .unwrap();
+        let (dir, pool) = on_disk_pool("crash").await;
         sqlx::raw_sql(include_str!("migrations/003_terms.sql"))
             .execute(&pool)
             .await

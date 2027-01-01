@@ -40,10 +40,10 @@ import {
 } from "../../utils/permission.utils";
 import { useLocation } from "react-router-dom";
 import { setGotStartedAtNow } from "../../actions/user.actions";
-import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import {
   compactDialogOrShortQuery,
   compactDialogWidthQuery,
+  focusableDialogContentSx,
 } from "../../styles/viewport";
 
 const ICON_SIZE = 28;
@@ -350,17 +350,10 @@ export const PermissionsDialog = () => {
         <FormattedMessage defaultMessage="Permissions needed" />
       </DialogTitle>
       <DialogContent
-        role="region"
+        role="group"
         aria-labelledby={dialogTitleId}
         tabIndex={0}
-        sx={{
-          minHeight: 0,
-          "&:focus-visible": {
-            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
-            outlineColor: "primary.main",
-            outlineOffset: -2,
-          },
-        }}
+        sx={focusableDialogContentSx}
       >
         <Stack spacing={3}>
           <Typography variant="body1">

@@ -11,8 +11,10 @@ import {
 import { openExternalUrl } from "../../utils/open-url.utils";
 import { FormattedMessage } from "react-intl";
 import { useId } from "react";
-import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
-import { compactDialogOrShortQuery } from "../../styles/viewport";
+import {
+  compactDialogOrShortQuery,
+  focusableDialogContentSx,
+} from "../../styles/viewport";
 
 type GpuMigrationDialogProps = {
   open: boolean;
@@ -55,15 +57,7 @@ export const GpuMigrationDialog = ({
         role="region"
         aria-labelledby={titleId}
         tabIndex={0}
-        sx={{
-          minHeight: 0,
-          "@media (max-height: 420px)": { pb: 1.5 },
-          "&:focus-visible": {
-            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
-            outlineColor: "primary.main",
-            outlineOffset: -2,
-          },
-        }}
+        sx={focusableDialogContentSx}
       >
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <Alert severity="warning" variant="outlined">

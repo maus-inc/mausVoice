@@ -53,6 +53,7 @@ vi.mock("../../actions/user.actions", async (importOriginal) => {
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { KEYBOARD_LAYOUT_LANGUAGE } from "../../utils/language.utils";
 import { getAppState, produceAppState, setAppState } from "../../store";
+import { LOCAL_PROFILES_UNREADABLE_CODE } from "../../actions/user.actions";
 import {
   LocalStyleProfilesSettings,
   profileOptionLabel,
@@ -368,6 +369,36 @@ describe("LocalStyleProfilesSettings", () => {
     render();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       warning,
+    );
+  });
+
+  it("says a preflight refusal was not saved instead of warning about a late commit", async () => {
+    seed();
+    render();
+    // The stored payload was unreadable, so the action rejects before any
+    // native write starts. Nothing can arrive later, so the uncertain-write
+    // warning would mislead.
+    setLocalStyleProfilesMock.mockRejectedValueOnce(
+      Object.assign(new Error("unreadable"), {
+        code: LOCAL_PROFILES_UNREADABLE_CODE,
+      }),
+    );
+
+    const button = must(
+      Array.from(container.querySelectorAll("button")).find((candidate) =>
+        candidate.textContent?.includes("New profile"),
+      ) ?? null,
+      "new profile button",
+    );
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+
+    expect(getAppState().settings.localStyleSaveUnconfirmed).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(getAppState().snackbarMessage).toContain(
+      "so this change was not saved",
     );
   });
 

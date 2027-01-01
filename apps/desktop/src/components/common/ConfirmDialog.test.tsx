@@ -245,6 +245,31 @@ it.each([
   },
 );
 
+it("lands on the explanation on entry without any help from the test", async () => {
+  // The sibling test drives focus by hand. This one opens the dialog and does
+  // nothing, so it proves MUI's own entry focus reaches the paper the guard
+  // compares against, which is the premise the guard depends on.
+  await act(async () => {
+    root.render(
+      createElement(ConfirmDialog, {
+        isOpen: true,
+        title: "Join beta?",
+        content: "Beta builds may be unstable.",
+        onCancel: vi.fn(),
+        onConfirm: vi.fn(),
+        focusContentOnOpen: true,
+      }),
+    );
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const region = dialog.querySelector<HTMLElement>('[role="region"]')!;
+  expect(region).not.toBeNull();
+  expect(document.activeElement).toBe(region);
+});
+
 it("focuses a requested explanation without stealing a choice made during entry", async () => {
   const show = async (open: boolean) => {
     await act(async () => {

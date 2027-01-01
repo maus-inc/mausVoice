@@ -17,7 +17,6 @@ import { openExternalUrl } from "../../utils/open-url.utils";
 import { LAYERS } from "../../styles/layers";
 import { isReadOnlyFilesystemInstallError } from "@maus-inc/desktop-utils";
 import { useCallback, useId, useMemo, useState } from "react";
-import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import {
@@ -28,7 +27,10 @@ import { UpdaterStatus } from "../../state/updater.state";
 import { useAppStore } from "../../store";
 import { formatMediumDateTime, formatSize } from "../../utils/format.utils";
 import { ChangelogDialog } from "./ChangelogDialog";
-import { compactDialogOrShortQuery } from "../../styles/viewport";
+import {
+  compactDialogOrShortQuery,
+  focusableDialogContentSx,
+} from "../../styles/viewport";
 
 const getUpdaterUiState = ({
   status,
@@ -372,15 +374,7 @@ export const UpdateDialog = () => {
           role="region"
           aria-labelledby={titleId}
           tabIndex={0}
-          sx={{
-            minHeight: 0,
-            "@media (max-height: 420px)": { pb: 1.5 },
-            "&:focus-visible": {
-              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
-              outlineColor: "primary.main",
-              outlineOffset: -2,
-            },
-          }}
+          sx={focusableDialogContentSx}
         >
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Stack spacing={0.5}>

@@ -139,7 +139,9 @@ export const AIPostProcessingDialog = () => {
       aria-labelledby={titleId}
       slotProps={{
         paper: {
-          sx: compactDialogPaperSx(),
+          sx: compactDialogPaperSx({
+            container: { "& [data-api-key-id]": { p: 0.5 } },
+          }),
         },
       }}
     >

@@ -96,9 +96,13 @@ export const AudioDialog = () => {
               },
             },
             [compactDialogContainerQuery]: {
+              // The content keeps MUI's own scrolling and its ability to
+              // shrink. Fixed height with visible overflow let the wrapped
+              // slider explanations grow the paper past its max height and
+              // push the actions out of the viewport.
               "& .MuiDialogContent-root": {
-                flex: "0 0 auto",
-                overflow: "visible",
+                flex: "0 1 auto",
+                minHeight: 0,
                 px: 1.5,
                 minWidth: 0,
               },

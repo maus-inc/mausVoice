@@ -160,14 +160,26 @@ const clearRemovedToneIds = (
  * picker reads. A local profile has no prompt, so it is never sent to a
  * provider; it only exists in this preference.
  */
+/**
+ * The stored payload could not be read, so the write never started. Callers can
+ * tell this apart from an uncertain native write, which may still commit.
+ */
+export const LOCAL_PROFILES_UNREADABLE_CODE = "local_profiles_unreadable";
+
+export const isLocalProfilesUnreadable = (error: unknown): boolean =>
+  typeof error === "object" &&
+  error !== null &&
+  (error as { code?: unknown }).code === LOCAL_PROFILES_UNREADABLE_CODE;
+
 export const setLocalStyleProfiles = (
   update: LocalStyleProfilesUpdate,
 ): Promise<void> => {
   if (!getAppState().settings.localStyleProfilesReadable) {
+    const refusal = new Error(
+      "The stored local profiles could not be read completely because the list was truncated or held an invalid entry, so this change was not saved.",
+    );
     return Promise.reject(
-      new Error(
-        "The stored local profiles could not be read completely because the list was truncated or held an invalid entry, so this change was not saved.",
-      ),
+      Object.assign(refusal, { code: LOCAL_PROFILES_UNREADABLE_CODE }),
     );
   }
   const applyUpdate = (current: LocalStyleProfilesConfig) =>

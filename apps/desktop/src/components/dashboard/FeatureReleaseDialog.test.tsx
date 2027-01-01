@@ -51,6 +51,11 @@ describe("FeatureReleaseDialog", () => {
       expect(dialog?.getAttribute("aria-label")).toBe(
         "A more powerful mausVoice",
       );
+      // The dialog carries no title element, so each page title is the
+      // outermost heading and the settings sections under it are h3.
+      const pageTitle = dialog?.querySelector("h2");
+      expect(pageTitle?.textContent).toBe("Set Your Shortcut");
+      expect(dialog?.querySelector("h1")).toBeNull();
     } finally {
       act(() => root.unmount());
       container.remove();

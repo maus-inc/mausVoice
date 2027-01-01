@@ -29,6 +29,10 @@ pub struct RemoteFinalTextReceivedPayload {
 
 const RENDERER_RECEIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// A stable code rather than an English sentence, so the renderer owns the
+/// wording and the user reads it in their own language.
+pub(crate) const RECEIVER_STOPPED_WHILE_STARTING: &str = "receiver_stopped_while_starting";
+
 struct RendererReceipt<'a>(&'a AppHandle, EventId);
 
 impl Drop for RendererReceipt<'_> {
@@ -73,7 +77,7 @@ pub async fn start(
             closed_rx,
             receiver_generation,
         ) {
-            return Err("Receiver was stopped while starting".to_string());
+            return Err(RECEIVER_STOPPED_WHILE_STARTING.to_string());
         }
     }
 

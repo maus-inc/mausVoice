@@ -38,7 +38,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 describe("permissions dialog", () => {
-  it("provides a named keyboard-scrollable explanation and identifies both enable actions", async () => {
+  it("provides a named keyboard-scrollable body and identifies both enable actions", async () => {
     const state = structuredClone(INITIAL_APP_STATE);
     state.permissions.microphone = {
       kind: "microphone",
@@ -61,10 +61,14 @@ describe("permissions dialog", () => {
       ),
     );
     const dialog = document.querySelector('[role="dialog"]')!;
-    const region = dialog.querySelector<HTMLElement>('[role="region"]');
-    expect(region?.tabIndex).toBe(0);
+    // A group, not a region: the body takes focus so a keyboard scrolls it,
+    // and naming it as a landmark would duplicate the dialog name in the
+    // landmark list.
+    expect(dialog.querySelector('[role="region"]')).toBeNull();
+    const body = dialog.querySelector<HTMLElement>('[role="group"]');
+    expect(body?.tabIndex).toBe(0);
     expect(
-      document.getElementById(region!.getAttribute("aria-labelledby")!)
+      document.getElementById(body!.getAttribute("aria-labelledby")!)
         ?.textContent,
     ).toBe("Permissions needed");
     const buttons = Array.from(dialog.querySelectorAll("button"));

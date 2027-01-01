@@ -143,6 +143,21 @@ const logger: Logger = {
   },
 };
 
+/**
+ * A cause line that stays diagnosable without carrying user data. A persist
+ * failure can quote the dictionary term or transcript it failed on, so only the
+ * error type and a machine code survive.
+ */
+export const describeErrorForLog = (error: unknown): string => {
+  if (!(error instanceof Error)) {
+    return typeof error;
+  }
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" || typeof code === "number"
+    ? `${error.name} ${code}`
+    : error.name;
+};
+
 export const getLogger = (): Logger => logger;
 
 export const initLogging = async (): Promise<void> => {

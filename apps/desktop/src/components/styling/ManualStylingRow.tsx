@@ -406,7 +406,7 @@ export const ManualStylingRow = ({ id }: ManualStylingRowProps) => {
       <ListTile
         onClick={handleSelect}
         leading={<SelectionMarker isSelected={isSelected} />}
-        ariaPressed={isSelected}
+        ariaCurrent={isSelected ? "true" : undefined}
         title={tone?.name}
         subtitle={
           <Typography

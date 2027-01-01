@@ -297,6 +297,7 @@ const ClearLocalDataActions = ({
   isClearing,
   clearStarted,
   confirmationMatches,
+  failed,
   hint,
   close,
   handleClear,
@@ -304,6 +305,7 @@ const ClearLocalDataActions = ({
   isClearing: boolean;
   clearStarted: boolean;
   confirmationMatches: boolean;
+  failed: boolean;
   hint: string | null;
   close: () => void;
   handleClear: () => Promise<void>;
@@ -311,9 +313,12 @@ const ClearLocalDataActions = ({
   const confirmRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const button = confirmRef.current;
-    if (!isClearing || !button || document.activeElement !== button) return;
+    if (!button || document.activeElement !== button) return;
+    // Runs on the start of the clear and again when the failure banner grows
+    // the body, since the banner can push the button the person is on out of
+    // view at exactly the moment they need it.
     revealFocusedButton(button);
-  }, [isClearing]);
+  }, [isClearing, failed]);
 
   return (
     <DialogActions
@@ -536,6 +541,7 @@ export const ClearLocalDataDialog = () => {
         isClearing={isClearing}
         clearStarted={clearStarted}
         confirmationMatches={confirmationMatches}
+        failed={errorMessage !== null}
         hint={hint}
         close={close}
         handleClear={handleClear}

@@ -5,12 +5,21 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   create: vi.fn(),
   terms: vi.fn(),
+  listTerms: vi.fn(),
   notice: vi.fn(),
   error: vi.fn(),
+  dictionaryStatus: { current: "success" },
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("./dictionary.actions", () => ({ createGlossaryTerms: mocks.create }));
-vi.mock("../store", () => ({ getAppState: () => ({}) }));
+vi.mock("../store", () => ({
+  getAppState: () => ({
+    dictionary: { status: mocks.dictionaryStatus.current },
+  }),
+}));
+vi.mock("../repos", () => ({
+  getTermRepo: () => ({ listTerms: mocks.listTerms }),
+}));
 vi.mock("../utils/app.utils", () => ({ collectTermValues: mocks.terms }));
 vi.mock("../utils/overlay.utils", () => ({
   sendPillFlashMessage: mocks.notice,
@@ -42,6 +51,8 @@ const intl = {
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.terms.mockReturnValue([]);
+  mocks.listTerms.mockResolvedValue([]);
+  mocks.dictionaryStatus.current = "success";
   mocks.invoke.mockResolvedValue("  Quokka  ");
 });
 
@@ -168,6 +179,26 @@ describe("selection dictionary hotkey", () => {
       toastType: "error",
       duration: UNCONFIRMED_SELECTION_NOTICE_MS,
     });
+  });
+
+  it("asks the database when the dictionary store has not loaded", async () => {
+    // A loading or failed load leaves the store empty, so the cheap check
+    // cannot see a term that is already persisted.
+    mocks.dictionaryStatus.current = "error";
+    mocks.listTerms.mockResolvedValue([{ sourceValue: "Quokka" }]);
+    await addSelectedTextToDictionary(intl);
+    expect(mocks.listTerms).toHaveBeenCalledOnce();
+    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.notice).toHaveBeenCalledWith(
+      '"Quokka" is already in your dictionary',
+    );
+  });
+
+  it("does not read the database once the dictionary store has loaded", async () => {
+    mocks.listTerms.mockResolvedValue([{ sourceValue: "Quokka" }]);
+    await addSelectedTextToDictionary(intl);
+    expect(mocks.listTerms).not.toHaveBeenCalled();
+    expect(mocks.create).toHaveBeenCalledWith(["Quokka"]);
   });
 
   it("does not write existing, empty, or oversized selections", async () => {

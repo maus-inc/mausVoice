@@ -1,5 +1,7 @@
 import type { SxProps, Theme } from "@mui/material/styles";
 
+import { FOCUS_OUTLINE_WIDTH } from "./a11y";
+
 /**
  * Viewport thresholds for the compact dialog shell.
  *
@@ -45,6 +47,19 @@ export const compactDialogContainerQuery = containerQuery(
 
 /** Narrow window, or a short one, which both crowd the dialog header. */
 export const compactDialogOrShortQuery = `@media (max-width: ${COMPACT_DIALOG_WIDTH_PX}px), (max-height: ${COMPACT_DIALOG_SHORT_HEIGHT_PX}px)`;
+
+/** A dialog body that can take focus so a keyboard scrolls it: the shared
+ * short-height padding and the frame focus ring, in one place so a body that
+ * opts into focus does not repeat either rule. */
+export const focusableDialogContentSx: SxProps<Theme> = {
+  minHeight: 0,
+  [`@media (max-height: ${COMPACT_DIALOG_SHORT_HEIGHT_PX}px)`]: { pb: 1.5 },
+  "&:focus-visible": {
+    outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+    outlineColor: "primary.main",
+    outlineOffset: -2,
+  },
+};
 
 /**
  * Paper slot overrides shared by the settings dialogs that fill the window on a
@@ -92,7 +107,6 @@ export const compactDialogPaperSx = ({
   containerType: "inline-size",
   [compactDialogContainerQuery]: {
     "& .MuiDialogContent-root": { px: 1 },
-    "& [data-api-key-id]": { p: 0.5 },
     ...container,
   },
   ...compactDialogPaperFrame(tight),

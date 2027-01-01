@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { IntlShape } from "react-intl";
+import { getTermRepo } from "../repos";
 import { getAppState } from "../store";
 import { collectTermValues } from "../utils/app.utils";
 import { getLogger } from "../utils/log.utils";
@@ -16,6 +17,29 @@ export const UNCONFIRMED_SELECTION_NOTICE_MS = 8_000;
 // published. This set covers just concurrent hotkey requests in this renderer;
 // it does not reconcile a rejected write or survive an app restart.
 const pendingSelections = new Set<string>();
+
+/**
+ * The store is the cheap check, but it stays empty until the dictionary load
+ * succeeds, so a stale or failed load would let a persisted term be added a
+ * second time. When the store has not loaded, ask the database instead.
+ */
+const isAlreadyInDictionary = async (key: string): Promise<boolean> => {
+  const state = getAppState();
+  if (
+    collectTermValues(state).some((value) => value.trim().toLowerCase() === key)
+  ) {
+    return true;
+  }
+  if (state.dictionary.status === "success") return false;
+  try {
+    const persisted = await getTermRepo().listTerms();
+    return persisted.some(
+      (term) => term.sourceValue.trim().toLowerCase() === key,
+    );
+  } catch {
+    return false;
+  }
+};
 
 export const addSelectedTextToDictionary = async (
   intl: IntlShape,
@@ -48,13 +72,8 @@ export const addSelectedTextToDictionary = async (
   // pending: an optimistic row is not confirmation.
   if (pendingSelections.has(key)) return;
 
-  // This state check avoids ordinary duplicate additions, but is not proof of
-  // the outcome of an earlier unconfirmed write.
-  if (
-    collectTermValues(getAppState()).some(
-      (value) => value.trim().toLowerCase() === key,
-    )
-  ) {
+  // Adaptive rather than state-only: see `isAlreadyInDictionary`.
+  if (await isAlreadyInDictionary(key)) {
     sendPillFlashMessage(
       intl.formatMessage(
         { defaultMessage: '"{text}" is already in your dictionary' },

@@ -8,13 +8,15 @@ import {
 } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { useId } from "react";
-import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import {
   launchNormallyAfterElevationDecline,
   quitAfterElevationDecline,
 } from "../../actions/elevation.actions";
 import { useAppStore } from "../../store";
-import { compactDialogOrShortQuery } from "../../styles/viewport";
+import {
+  compactDialogOrShortQuery,
+  focusableDialogContentSx,
+} from "../../styles/viewport";
 
 /**
  * Shown when the Windows UAC elevation prompt for admin-on-startup is
@@ -64,15 +66,7 @@ export const ElevationDeclinedDialog = () => {
         role="region"
         aria-labelledby={titleId}
         tabIndex={0}
-        sx={{
-          minHeight: 0,
-          "@media (max-height: 420px)": { pb: 1.5 },
-          "&:focus-visible": {
-            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
-            outlineColor: "primary.main",
-            outlineOffset: -2,
-          },
-        }}
+        sx={focusableDialogContentSx}
       >
         <Typography
           id={descriptionId}

@@ -130,7 +130,8 @@ describe("pending paste review messages", () => {
     await render();
 
     expect(container.textContent).toContain("Paste action waiting for you");
-    expect(container.querySelector("h3")?.textContent).toBe(
+    // h2, so the card sits directly under the page's h1 heading.
+    expect(container.querySelector("h2")?.textContent).toBe(
       "Paste action waiting for you",
     );
     // The field is a MUI `TextField` with `multiline`, which renders a

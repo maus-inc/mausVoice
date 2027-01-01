@@ -11,7 +11,7 @@ import {
   dictionaryMutationRevision,
   waitForDictionaryMutations,
 } from "../utils/dictionary-mutations";
-import { getLogger } from "../utils/log.utils";
+import { describeErrorForLog, getLogger } from "../utils/log.utils";
 import {
   type LocalDataWriteLease,
   getLocalDataClearGeneration,
@@ -130,7 +130,7 @@ const addGlossaryTerm = async (
       // All glossary creation paths satisfy the onboarding checklist.
       markDictionaryChecklist(lease);
     },
-    () => {
+    (error) => {
       produceAppState((draft) => {
         draft.termById = Object.fromEntries(
           Object.entries(draft.termById).filter(([id]) => id !== newTerm.id),
@@ -139,7 +139,10 @@ const addGlossaryTerm = async (
           (id) => id !== newTerm.id,
         );
       }, lease);
-      getLogger().warning("Could not confirm glossary term creation.");
+      getLogger().warning(
+        "Could not confirm glossary term creation.",
+        describeErrorForLog(error),
+      );
       result.failed += 1;
     },
     lease,

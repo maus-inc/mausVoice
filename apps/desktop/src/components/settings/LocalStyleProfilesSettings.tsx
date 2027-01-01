@@ -57,6 +57,7 @@ import {
 } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import {
+  isLocalProfilesUnreadable,
   setLocalStyleProfileOverrides,
   setLocalStyleProfiles,
   type LocalStyleProfileOverridesUpdate,
@@ -1139,6 +1140,11 @@ const withNewProfile = (
   };
 };
 
+const STYLE_SAVE_REFUSED = defineMessage({
+  defaultMessage:
+    "The saved styles could not be read completely, so this change was not saved. Reopen this dialog and try again.",
+});
+
 const STYLE_SAVE_UNCONFIRMED = defineMessage({
   defaultMessage:
     "The style change could not be confirmed and may apply later. Further edits could be overwritten.",
@@ -1166,25 +1172,34 @@ const useLocalProfileWrites = ({
       mounted.current = false;
     };
   }, []);
-  const notifySaveFailed = useCallback(() => {
-    // Rejection does not prove that the native write was discarded or settled.
-    // Keep the warning in this renderer even if this editor unmounts or a later
-    // save succeeds; neither event rules out an earlier late commit.
-    produceAppState((draft) => {
-      draft.settings.localStyleSaveUnconfirmed = true;
-    });
-    // While this editor is mounted the adjacent alert announces the issue and
-    // remains keyboard reachable. A toast can cover the whole small dialog;
-    // reserve it for a result that arrives after the editor has gone away.
-    const state = getAppState();
-    if (
-      !mounted.current ||
-      !state.settings.aiPostProcessingDialogOpen ||
-      getEffectivePostProcessingMode(state) !== "local"
-    ) {
-      showErrorSnackbar(intl.formatMessage(STYLE_SAVE_UNCONFIRMED));
-    }
-  }, [intl]);
+  const notifySaveFailed = useCallback(
+    (error: unknown) => {
+      if (isLocalProfilesUnreadable(error)) {
+        // The write never started, so nothing can arrive later and the
+        // "may apply later" warning would be a lie. Say what happened.
+        showErrorSnackbar(intl.formatMessage(STYLE_SAVE_REFUSED));
+        return;
+      }
+      // Rejection does not prove that the native write was discarded or
+      // settled. Keep the warning in this renderer even if this editor unmounts
+      // or a later save succeeds; neither rules out an earlier late commit.
+      produceAppState((draft) => {
+        draft.settings.localStyleSaveUnconfirmed = true;
+      });
+      // While this editor is mounted the adjacent alert announces the issue and
+      // remains keyboard reachable. A toast can cover the whole small dialog;
+      // reserve it for a result that arrives after the editor has gone away.
+      const state = getAppState();
+      if (
+        !mounted.current ||
+        !state.settings.aiPostProcessingDialogOpen ||
+        getEffectivePostProcessingMode(state) !== "local"
+      ) {
+        showErrorSnackbar(intl.formatMessage(STYLE_SAVE_UNCONFIRMED));
+      }
+    },
+    [intl],
+  );
 
   const saveProfiles = useCallback(
     (
@@ -1196,7 +1211,7 @@ const useLocalProfileWrites = ({
         .then(() => onSuccess?.())
         .catch((error: unknown) => {
           getLogger().error("Failed to save local style profiles", error);
-          notifySaveFailed();
+          notifySaveFailed(error);
           onFailure?.();
         });
     },
@@ -1207,7 +1222,7 @@ const useLocalProfileWrites = ({
     (toneId: string, update: LocalStyleProfileOverridesUpdate): void => {
       setLocalStyleProfileOverrides(toneId, update).catch((error: unknown) => {
         getLogger().error("Failed to save local style overrides", error);
-        notifySaveFailed();
+        notifySaveFailed(error);
       });
     },
     [notifySaveFailed],

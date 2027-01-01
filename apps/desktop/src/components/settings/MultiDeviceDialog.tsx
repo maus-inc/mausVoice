@@ -611,6 +611,23 @@ const restoreReceiverSettings = async (
   }
 };
 
+/**
+ * The receiver command codes the person can act on, mapped to their language.
+ * Anything else passes through, because replacing an unexpected failure with a
+ * vague sentence hides the cause the person needs to report.
+ */
+const RECEIVER_STOPPED_CODE = "receiver_stopped_while_starting";
+
+const describeReceiverFailure = (error: unknown, intl: IntlShape): string => {
+  const text = String(error);
+  if (text.includes(RECEIVER_STOPPED_CODE)) {
+    return intl.formatMessage({
+      defaultMessage: "The receiver stopped while starting. Turn it on again.",
+    });
+  }
+  return text;
+};
+
 const reportReceiverPortFailure = async (
   error: unknown,
   restartAttempted: boolean,
@@ -619,7 +636,7 @@ const reportReceiverPortFailure = async (
   intl: IntlShape,
 ): Promise<void> => {
   if (isLocalDataClearRequested()) {
-    showErrorSnackbar(error);
+    showErrorSnackbar(describeReceiverFailure(error, intl));
     return;
   }
   const restored = await restoreReceiverSettings(
@@ -674,7 +691,7 @@ const useReceiverSettings = ({
         await stopRemoteReceiver();
       }
     } catch (error) {
-      showErrorSnackbar(error);
+      showErrorSnackbar(describeReceiverFailure(error, intl));
     } finally {
       receiverBusyRef.current = false;
       setReceiverBusy(false);
@@ -769,7 +786,7 @@ const useReceiverSettings = ({
       await navigator.clipboard.writeText(invite);
       showSnackbar("Multi-device pairing invite copied.", { mode: "success" });
     } catch (error) {
-      showErrorSnackbar(error);
+      showErrorSnackbar(describeReceiverFailure(error, intl));
     }
   };
 
@@ -835,7 +852,9 @@ const useSenderSettings = ({
       const firstReceiver =
         pairedDevices.find((device) => device.role === "receiver") ?? null;
       if (!firstReceiver) {
-        showErrorSnackbar("Pair a receiver first.");
+        showErrorSnackbar(
+          intl.formatMessage({ defaultMessage: "Pair a receiver first." }),
+        );
         return;
       }
       // Sequencing matters here. Enabling the output and naming its target are
@@ -870,7 +889,11 @@ const useSenderSettings = ({
 
   const handleSendTest = async () => {
     if (!remoteTargetDeviceId) {
-      showErrorSnackbar("Select a paired receiver first.");
+      showErrorSnackbar(
+        intl.formatMessage({
+          defaultMessage: "Select a paired receiver first.",
+        }),
+      );
       return;
     }
     if (testBusyRef.current) {
@@ -882,7 +905,7 @@ const useSenderSettings = ({
     try {
       await sendRemoteTestOutput(remoteTargetDeviceId);
     } catch (error) {
-      showErrorSnackbar(error);
+      showErrorSnackbar(describeReceiverFailure(error, intl));
     } finally {
       testBusyRef.current = false;
       setTestBusy(false);
@@ -1620,7 +1643,7 @@ const PairedDeviceRow = ({ device, onEdit }: PairedDeviceRowProps) => {
       await navigator.clipboard.writeText(value);
       showSnackbar(successMessage, { mode: "success" });
     } catch (error) {
-      showErrorSnackbar(error);
+      showErrorSnackbar(describeReceiverFailure(error, intl));
     }
   };
 
@@ -1632,7 +1655,7 @@ const PairedDeviceRow = ({ device, onEdit }: PairedDeviceRowProps) => {
         { mode: "success" },
       );
     } catch (error) {
-      showErrorSnackbar(error);
+      showErrorSnackbar(describeReceiverFailure(error, intl));
     }
   };
 

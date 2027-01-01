@@ -87,7 +87,7 @@ const openRowContextMenu = () => {
 };
 
 describe("ManualStylingRow action menu", () => {
-  it("exposes selected state on the row without nesting a Radio input", () => {
+  it("announces the selected row as current without nesting a Radio input", () => {
     setAppState({
       userById: {
         "local-user-id": {
@@ -103,7 +103,9 @@ describe("ManualStylingRow action menu", () => {
     const row = container.querySelector<HTMLElement>(
       '[data-manual-style-row="tone1"] .MuiListItemButton-root',
     )!;
-    expect(row.getAttribute("aria-pressed")).toBe("true");
+    // aria-current, not aria-pressed: the row represents the current style
+    // in a set instead of being a toggle button that can be un-pressed.
+    expect(row.getAttribute("aria-current")).toBe("true");
     expect(row.querySelector("input")).toBeNull();
   });
 
